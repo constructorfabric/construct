@@ -26,7 +26,10 @@ data class WidgetState(
     val numbers: DashboardNumbers?,
     /** What the widget counts the time of: its own source, the document's, or the AI sessions. */
     val source: Source,
-)
+) {
+    /** Whether a row of this widget's table opens sessions: the computer sends them for AI sessions only. */
+    val rowsOpenSessions: Boolean get() = source == Source.AI_SESSIONS
+}
 
 /** Everything the Dashboard page shows, in one immutable value. */
 data class DashboardState(

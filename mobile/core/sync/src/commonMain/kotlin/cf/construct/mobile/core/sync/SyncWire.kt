@@ -13,12 +13,21 @@ import kotlinx.serialization.json.put
 internal class Cut : Exception("The sync was cut.")
 
 /** One part cannot be had now (an error the computer gave for it); the sync goes on without it. */
-internal class PartUnavailable : Exception("The computer cannot give this part now.")
+internal class PartUnavailable(
+    /** The computer does not know the command (an older computer), as against one that cannot answer it now. */
+    val refused: Boolean = false,
+) : Exception("The computer cannot give this part now.")
 
 /** The part changed while its pages were read: the pages do not fit together, and the part is read again. */
 internal class PartChanged : Exception("The part changed while it was read.")
 
 private const val ERASING = "erasing"
+
+/**
+ * What an older computer, which has no such sync command, answers to it. A refusal of a request it knows is not
+ * this.
+ */
+private const val UNKNOWN_COMMAND = "unknown command"
 
 /** What the computer answered to a command that lists: a page of items, and where the next one starts. */
 internal class Page(
@@ -45,7 +54,8 @@ internal class Check(
 private fun JsonObject.failure() {
     if (get("ok") == JsonPrimitive(true)) return
     // The computer's error texts are fixed words, but what is answered is never put into this phone's own text.
-    throw if ((get("error") as? JsonPrimitive)?.content == ERASING) Cut() else PartUnavailable()
+    val error = (get("error") as? JsonPrimitive)?.content
+    throw if (error == ERASING) Cut() else PartUnavailable(refused = error == UNKNOWN_COMMAND)
 }
 
 internal fun ComputerChannel.check(): Check {
