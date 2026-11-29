@@ -5,11 +5,14 @@ import { t } from '../translation';
 import styles from './app.module.css';
 import { ListRow } from './components/ListRow';
 import { MenuItem } from './components/MenuItem';
+import { activeThread, answeringConversations } from './chat-state';
 import type { Chat } from './useChat';
 
 /** The sidebar part of the chat page: New chat and the conversations. */
 export function ConversationList({ chat }: { readonly chat: Chat }): ReactNode {
-  const { conversations, active, running, notice } = chat.state;
+  const { conversations, notice } = chat.state;
+  const active = activeThread(chat.state).conversation;
+  const answering = answeringConversations(chat.state);
 
   return (
     <SidebarGroup aria-label={t('ConversationList.Title')}>
@@ -19,7 +22,6 @@ export function ConversationList({ chat }: { readonly chat: Chat }): ReactNode {
             id="chat-new"
             icon={<Plus aria-hidden />}
             label={t('ConversationList.New')}
-            disabled={running}
             onSelect={chat.newChat}
           />
         </SidebarMenu>
@@ -33,7 +35,9 @@ export function ConversationList({ chat }: { readonly chat: Chat }): ReactNode {
                 icon={<MessageCircle aria-hidden />}
                 title={title}
                 active={conversation.id === active}
-                disabled={running}
+                // The agent does not delete a conversation while it answers.
+                status={answering.has(conversation.id) ? t('ConversationList.Answering') : undefined}
+                actionDisabled={answering.has(conversation.id)}
                 action={{
                   label: t('ConversationList.Delete', { title }),
                   icon: <Trash2 aria-hidden />,

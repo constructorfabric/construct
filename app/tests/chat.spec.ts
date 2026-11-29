@@ -6,6 +6,7 @@ import {
   expectNoPolicyViolations,
   expect,
   openApp,
+  openSettings,
   windowText,
   withStandIn,
 } from './fixtures';
@@ -22,6 +23,32 @@ const turns = (page: Page) => page.locator('[data-role]');
 /** The role of each turn and tool line of the thread, in the order it is shown. */
 const roles = (page: Page) =>
   turns(page).evaluateAll((all) => all.map((element) => element.getAttribute('data-role')));
+
+/** The row of the conversation that began with `message`. */
+const rowOf = (page: Page, message: string) => rows(page).filter({ hasText: message });
+/** The word a row shows while its conversation answers. */
+const answering = (page: Page, message: string) =>
+  rowOf(page, message).locator('[data-row-status]');
+/** The button of a row that opens its conversation. */
+const openRow = (page: Page, message: string) => rowOf(page, message).getByRole('button').first();
+
+/**
+ * Starts to count the ends of answers that the window is told of, for a test that is on another
+ * page while an answer ends. Returns what waits until the window has been told of one.
+ */
+async function watchEnds(page: Page): Promise<() => Promise<unknown>> {
+  await page.evaluate(() => {
+    const ends = { count: 0 };
+    Reflect.set(window, 'answerEnds', ends);
+    window.constructAgent.onChatEvent((chatEvent) => {
+      if (chatEvent.event === 'done' || chatEvent.event === 'error') {
+        ends.count += 1;
+      }
+    });
+  });
+  return () =>
+    page.waitForFunction(() => (Reflect.get(window, 'answerEnds') as { count: number }).count > 0);
+}
 
 async function atBottom(page: Page): Promise<boolean> {
   return page.locator('#chat-thread').evaluate((element) => {
@@ -95,10 +122,9 @@ test('the answer streams in, Enter sends and Shift+Enter is a new line', async (
   await expect(user(page)).toContainText('first line');
   await expect(user(page)).toContainText('second line');
 
-  // Send waits for the answer: typing is allowed, sending is not.
+  // Typing and sending stay allowed while the answer goes on: the next message may go at once.
   await input(page).fill('next');
-  await expect(page.locator('#chat-send-button')).toBeDisabled();
-  await input(page).press('Enter');
+  await expect(page.locator('#chat-send-button')).toBeEnabled();
   expect(provider.seen.length).toBe(1);
 
   provider.release();
@@ -330,12 +356,11 @@ test('an answer that ended while the person was away is in the thread', async ({
   await ask(page, 'long answer please');
   await expect(assistant(page)).toContainText('Part');
 
-  // Settings enables Delete all once the window has the conversation in its list, and the list is
-  // read when the window gets the end of the answer: so that is when the answer ended while away.
+  // The window is told of the end of the answer while the person is on Settings.
+  const ended = await watchEnds(page);
   await goTo(page, 'Settings');
-  await expect(page.locator('#chat-delete-all')).toBeDisabled();
   provider.release();
-  await expect(page.locator('#chat-delete-all')).toBeEnabled();
+  await ended();
 
   await goTo(page, 'Chat');
   await expect(assistant(page)).toHaveText('Part two end.');
@@ -353,11 +378,11 @@ test('an answer that failed while the person was away shows its reason', async (
   await ask(page, 'long answer please');
   await expect(assistant(page)).toContainText('Part');
 
-  // As in the test above, Delete all turns enabled when the window has got the end of the answer.
+  // As in the test above, the window is told of the end of the answer on Settings.
+  const ended = await watchEnds(page);
   await goTo(page, 'Settings');
-  await expect(page.locator('#chat-delete-all')).toBeDisabled();
   provider.drop();
-  await expect(page.locator('#chat-delete-all')).toBeEnabled();
+  await ended();
   await goTo(page, 'Chat');
   await expect(page.locator('#chat-failure')).toBeVisible();
   await expect(page.locator('#chat-failure')).not.toContainText('Stopped');
@@ -414,6 +439,118 @@ test('Delete all in Settings stops an answer that is running', async ({ page, pr
   await expect(rows(page)).toHaveCount(0);
   await expect(page.locator('#chat-empty')).toBeVisible();
   await expect(page.locator('#chat-stop-button')).toHaveCount(0);
+});
+
+test('Delete all in Settings stops the answers of every conversation', async ({
+  page,
+  provider,
+}) => {
+  provider.scripts = [
+    { chunks: ['Part ', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+    { chunks: ['Part ', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+    { chunks: ['Part ', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+  ];
+  await configure(page, { address: provider.url });
+  await ask(page, 'question A');
+  await expect(assistant(page)).toContainText('Part');
+  await expect(rows(page)).toHaveCount(1);
+  // A second answer in the same conversation, and a third in a new one.
+  await ask(page, 'question A again');
+  await expect.poll(() => provider.streaming()).toBe(2);
+  await page.locator('#chat-new').click();
+  await ask(page, 'question B');
+  await expect.poll(() => provider.streaming()).toBe(3);
+  await expect(rows(page)).toHaveCount(2);
+
+  await goTo(page, 'Settings');
+  await page.locator('#chat-delete-all').click();
+  await page.locator('#chat-delete-all-confirm').click();
+  await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs * 2 }).toBe(3);
+  await goTo(page, 'Chat');
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.locator('#chat-empty')).toBeVisible();
+  await expect(page.locator('#chat-stop-button')).toHaveCount(0);
+  await expect(page.locator('#chat-failure')).toHaveCount(0);
+});
+
+test('a chat message is answered while the dashboard setup runs', async ({ session }) => {
+  const asked: string[] = [];
+  const chats: { conversation: string; title: string; time: string }[] = [];
+  let phase = 'idle';
+  const setupReply = (): string =>
+    JSON.stringify({ state: phase, sessions: 2, text_bytes: 1536, sent: 0, received: 0 });
+  await withStandIn(
+    session,
+    (line) => {
+      if (line === 'dashboard-setup-start {"days":30}') {
+        phase = 'writing_files';
+        return setupReply();
+      }
+      if (line === 'dashboard-setup-status') {
+        return setupReply();
+      }
+      if (line.startsWith('dashboard-numbers ')) {
+        return JSON.stringify({
+          total_minutes: 600,
+          session_count: 12,
+          hidden_project_count: 0,
+          groups: [],
+          days: [{ label: '2026-11-18', minutes: 600 }],
+        });
+      }
+      if (line === 'settings-get') {
+        return JSON.stringify({
+          model: { base_url: 'https://example.invalid/v1', model: 'example-model', api_key_set: true },
+          collection: { enabled: true, claude_code: true, codex: true, screen: false },
+          supports: { screen: false },
+          notice: null,
+        });
+      }
+      if (line === 'chat-list') {
+        return JSON.stringify({ conversations: chats });
+      }
+      if (line.startsWith('chat-send ')) {
+        const { message } = JSON.parse(line.slice('chat-send '.length)) as { message: string };
+        asked.push(message);
+        chats.unshift({ conversation: 'c-1', title: message, time: '2026-01-01T10:00:00Z' });
+        return [
+          { event: 'start', conversation: 'c-1' },
+          { event: 'delta', text: 'The setup goes on, ' },
+          { event: 'delta', text: 'and this is answered.' },
+          { event: 'done' },
+        ]
+          .map((event) => JSON.stringify(event))
+          .join('\n');
+      }
+      return runningStatus;
+    },
+    async (page) => {
+      await openSettings(page, 'Dashboard');
+      await page.locator('#setup-start').click();
+      await expect(page.locator('[data-step="writing_files"]')).toHaveAttribute(
+        'data-state',
+        'running',
+      );
+
+      await goTo(page, 'Chat');
+      await ask(page, 'a question while the setup runs');
+      await expect(turns(page)).toHaveText([
+        'a question while the setup runs',
+        'The setup goes on, and this is answered.',
+      ]);
+      await expect(page.getByText('Another answer is still running.')).toHaveCount(0);
+      await expect(page.locator('#chat-failure')).toHaveCount(0);
+      expect(asked).toEqual(['a question while the setup runs']);
+
+      // The setup is not touched by the answer.
+      await goTo(page, 'Settings');
+      await expect(page.locator('[data-step="writing_files"]')).toHaveAttribute(
+        'data-state',
+        'running',
+      );
+      await expect(page.locator('#setup-cancel')).toBeVisible();
+    },
+  );
 });
 
 test('neither the key nor the message is in the agent log, the status answer or the output', async ({
@@ -533,7 +670,7 @@ test('a message typed while a conversation is being read stays in the box and is
   ]);
 });
 
-test('a second conversation chosen while one is being read is ignored', async ({
+test('of two conversations chosen while one is being read, the last one is shown', async ({
   page,
   provider,
   session,
@@ -550,18 +687,16 @@ test('a second conversation chosen while one is being read is ignored', async ({
 
   session.agent.kill('SIGSTOP');
   try {
-    await rows(page).nth(1).getByRole('button').first().click();
+    await openRow(page, 'older').click();
     await expect(page.getByLabel('Loading the conversation')).toBeVisible();
-    // A second read would be the other conversation; it must not start.
-    await rows(page).nth(0).getByRole('button').first().click({ force: true });
+    // The person changes their mind before the first read ends.
+    await openRow(page, 'newer').click();
   } finally {
     session.agent.kill('SIGCONT');
   }
-  await expect(turns(page)).toHaveText(['older', 'answer to older']);
-  await expect(rows(page).nth(1).getByRole('button').first()).toHaveAttribute(
-    'aria-current',
-    'true',
-  );
+  await expect(turns(page)).toHaveText(['newer', 'answer to newer']);
+  await expect(openRow(page, 'newer')).toHaveAttribute('aria-current', 'true');
+  await expect(openRow(page, 'older')).not.toHaveAttribute('aria-current', 'true');
 });
 
 test('an example question is sent by a click', async ({ page, provider }) => {
@@ -574,30 +709,185 @@ test('an example question is sent by a click', async ({ page, provider }) => {
   await expect(page.locator('#chat-empty')).toHaveCount(0);
 });
 
-test('New chat, open and delete are off while an answer runs', async ({ page, provider }) => {
-  provider.script = { chunks: ['First answer.'], pauseMs: 0 };
+test('New chat and the rows stay on while an answer runs, and only Delete of the row that answers is off', async ({
+  page,
+  provider,
+}) => {
+  provider.scripts = [
+    { chunks: ['First answer.'], pauseMs: 0 },
+    { chunks: ['Part ', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+  ];
   await configure(page, { address: provider.url });
   await ask(page, 'first');
   await expect(assistant(page)).toHaveText('First answer.');
   await expect(rows(page)).toHaveCount(1);
-
-  provider.script = { chunks: ['Part ', 'never'], pauseMs: 0, holdAt: 1, forever: true };
   await ask(page, 'second');
   await expect(assistant(page).last()).toContainText('Part');
-  const controls = [
-    page.locator('#chat-new'),
-    rows(page).first().getByRole('button').first(),
-    rows(page).first().getByRole('button').last(),
-  ];
-  for (const control of controls) {
-    await expect(control).toBeDisabled();
-  }
 
+  const open = rows(page).first().getByRole('button').first();
+  const remove = rows(page).first().getByRole('button').last();
+  await expect(page.locator('#chat-new')).toBeEnabled();
+  await expect(open).toBeEnabled();
+  await expect(remove).toBeDisabled();
+
+  await page.locator('#chat-new').click();
+  await expect(page.locator('#chat-empty')).toBeVisible();
+  await open.click();
+  await expect(assistant(page).last()).toContainText('Part');
   await page.locator('#chat-stop-button').click();
   await expect(page.locator('#chat-failure')).toContainText('Stopped');
-  for (const control of controls) {
-    await expect(control).toBeEnabled();
-  }
+  await expect(remove).toBeEnabled();
+});
+
+test('a new chat is answered while another answer goes on, and both answers are whole', async ({
+  page,
+  provider,
+}) => {
+  provider.scripts = [
+    { chunks: ['Alpha ', 'goes ', 'on.'], pauseMs: 0, holdAt: 1 },
+    { chunks: ['Beta answer.'], pauseMs: 0 },
+  ];
+  await configure(page, { address: provider.url });
+  await ask(page, 'question A');
+  await expect(assistant(page)).toHaveText('Alpha');
+  await expect(rows(page)).toHaveCount(1);
+
+  await page.locator('#chat-new').click();
+  await ask(page, 'question B');
+  await expect(turns(page)).toHaveText(['question B', 'Beta answer.']);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(answering(page, 'question A')).toHaveText('Answering');
+  await expect(answering(page, 'question B')).toHaveCount(0);
+
+  // The person opens A: what has come is there, and the rest fills in while they look.
+  await openRow(page, 'question A').click();
+  await expect(turns(page)).toHaveText(['question A', 'Alpha']);
+  await expect(page.locator('#chat-stop-button')).toBeVisible();
+  provider.release();
+  await expect(turns(page)).toHaveText(['question A', 'Alpha goes on.']);
+  await expect(page.locator('#chat-failure')).toHaveCount(0);
+  await expect(page.locator('[data-row-status]')).toHaveCount(0);
+
+  // Back in B: its own answer, with nothing of A's in it.
+  await openRow(page, 'question B').click();
+  await expect(turns(page)).toHaveText(['question B', 'Beta answer.']);
+  expect(provider.aborted()).toBe(0);
+});
+
+test('Stop ends the answers of the open conversation and leaves the answer of another going', async ({
+  page,
+  provider,
+}) => {
+  provider.scripts = [
+    { chunks: ['Alpha ', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+    { chunks: ['Beta ', 'goes ', 'on.'], pauseMs: 0, holdAt: 1 },
+  ];
+  await configure(page, { address: provider.url });
+  await ask(page, 'question A');
+  await expect(assistant(page)).toHaveText('Alpha');
+  await expect(rows(page)).toHaveCount(1);
+  await page.locator('#chat-new').click();
+  await ask(page, 'question B');
+  await expect(assistant(page)).toHaveText('Beta');
+  await expect(rows(page)).toHaveCount(2);
+
+  await openRow(page, 'question A').click();
+  await expect(assistant(page)).toHaveText('Alpha');
+  await page.locator('#chat-stop-button').click();
+  await expect(page.locator('#chat-failure')).toContainText('Stopped');
+  await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs }).toBe(1);
+  await expect(answering(page, 'question A')).toHaveCount(0);
+  await expect(answering(page, 'question B')).toHaveText('Answering');
+
+  provider.release();
+  await openRow(page, 'question B').click();
+  await expect(turns(page)).toHaveText(['question B', 'Beta goes on.']);
+  await expect(page.locator('#chat-failure')).toHaveCount(0);
+  await expect(page.locator('[data-row-status]')).toHaveCount(0);
+  expect(provider.aborted()).toBe(1);
+});
+
+test('two messages sent one after the other in one conversation are both answered', async ({
+  page,
+  provider,
+}) => {
+  provider.scripts = [
+    { chunks: ['First ', 'answer.'], pauseMs: 0, holdAt: 1 },
+    { chunks: ['Second answer.'], pauseMs: 0 },
+  ];
+  await configure(page, { address: provider.url });
+  await ask(page, 'first');
+  await expect(assistant(page)).toHaveText('First');
+  // The box takes the next message while the first answer goes on.
+  await expect(input(page)).toBeEnabled();
+  await ask(page, 'second');
+  await expect(turns(page)).toHaveText(['first', 'First', 'second', 'Second answer.']);
+
+  provider.release();
+  await expect(turns(page)).toHaveText(['first', 'First answer.', 'second', 'Second answer.']);
+  await expect(page.locator('#chat-failure')).toHaveCount(0);
+  await expect(page.locator('#chat-stop-button')).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test('each conversation keeps its own scroll position', async ({ page, provider }) => {
+  const lines = (name: string) =>
+    Array.from({ length: 60 }, (_, index) => `- ${name} line ${String(index)}\n`);
+  provider.scripts = [
+    { chunks: lines('alpha'), pauseMs: 0 },
+    { chunks: lines('beta'), pauseMs: 0 },
+  ];
+  await configure(page, { address: provider.url });
+  await ask(page, 'count alpha');
+  await expect(assistant(page)).toContainText('alpha line 59');
+  await page.locator('#chat-new').click();
+  await ask(page, 'count beta');
+  await expect(assistant(page)).toContainText('beta line 59');
+  await expect(page.locator('#chat-stop-button')).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(2);
+
+  // Beta is read to the bottom; Alpha is scrolled up to its top. A stream this fast may leave the
+  // thread a little short of the end, so the reader goes to the end here.
+  const thread = page.locator('#chat-thread');
+  await thread.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await openRow(page, 'count alpha').click();
+  await expect(assistant(page)).toContainText('alpha line 59');
+  await thread.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect.poll(() => atBottom(page)).toBe(false);
+  await openRow(page, 'count beta').click();
+  await expect(assistant(page)).toContainText('beta line 59');
+  await expect.poll(() => atBottom(page)).toBe(true);
+
+  await openRow(page, 'count alpha').click();
+  await expect(assistant(page)).toContainText('alpha line 59');
+  expect(await thread.evaluate((element) => element.scrollTop)).toBeLessThan(100);
+  expect(await atBottom(page)).toBe(false);
+  await openRow(page, 'count beta').click();
+  await expect.poll(() => atBottom(page)).toBe(true);
+});
+
+test('screenshots of the list with two conversations that answer, in the light and the dark theme', async ({
+  page,
+  provider,
+}) => {
+  provider.scripts = [
+    { chunks: ['Here is what I know so far:\n', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+    { chunks: ['Rust is a good choice for ', 'never'], pauseMs: 0, holdAt: 1, forever: true },
+  ];
+  await configure(page, { address: provider.url });
+  await ask(page, 'What do you know about me?');
+  await expect(assistant(page)).toContainText('what I know');
+  await page.locator('#chat-new').click();
+  await ask(page, 'I mostly write Rust');
+  await expect(assistant(page)).toContainText('Rust is a good choice');
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.locator('[data-row-status]')).toHaveText(['Answering', 'Answering']);
+  await screenshotBothThemes(page, 'chat-list-two-answering');
 });
 
 test('screenshots of a conversation in the light and the dark theme', async ({

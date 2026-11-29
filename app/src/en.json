@@ -154,6 +154,7 @@
   "ConversationList.Untitled": "Untitled",
   "ConversationList.Delete": "Delete conversation: {{title}}",
   "ConversationList.Notice": "Not done: {{reason}}",
+  "ConversationList.Answering": "Answering",
   "Thread.Label": "Conversation",
   "ChatPage.Loading": "Loading the conversation",
   "ChatPage.LoadFailed": "The conversation cannot be shown: {{reason}}",

@@ -2,17 +2,25 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { deleteAll } from '../chat-protocol';
 import type { ChatEvent, ConversationSummary } from '../chat-protocol';
 import { deleteAllChats } from './chat-delete';
-import { chatReducer, initialChatState, listRetryMs } from './chat-state';
+import {
+  activeThread,
+  answeringConversations,
+  canSend,
+  chatReducer,
+  initialChatState,
+  listRetryMs,
+} from './chat-state';
 import type { ChatState } from './chat-state';
 
 export interface Chat {
   readonly state: ChatState;
   readonly newChat: () => void;
   readonly open: (conversation: string) => void;
-  /** Whether the message went out: not while an answer runs or a conversation is read. */
+  /** Whether the message went out: not while the open conversation is being read. */
   readonly send: (message: string) => boolean;
-  /** Sends the last message again, after an answer that failed or was stopped. */
-  readonly retry: () => void;
+  /** Sends again the message of the answer `call` that failed or was stopped. */
+  readonly retry: (call: string) => void;
+  /** Stops the answers of the open conversation. */
   readonly stop: () => void;
   readonly remove: (conversation: string) => void;
   /** Deletes every conversation; resolves with the agent's reason when it could not. */
@@ -22,17 +30,19 @@ export interface Chat {
 }
 
 /**
- * The chat's state and what it does with the agent. It lives above the pages, so an answer goes on
- * while the person is on another page; only the app closing ends it, and so do Stop, Delete all
- * and the unmount of the hook.
+ * The chat's state and what it does with the agent. It lives above the pages, so answers go on
+ * while the person is on another page; only the app closing ends them, and so do Stop, Delete all
+ * and the unmount of the hook. Any number of answers run at once, each under a name of its own.
  */
 export function useChat(agentRunning: boolean): Chat {
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
   // What the callbacks below read when they run, so they stay the same function.
   const latest = useRef(state);
   latest.current = state;
-  // Callers waiting for the running answer to end.
-  const endWaiters = useRef<(() => void)[]>([]);
+  // The answers that have not ended. It is changed at once, where the state waits for a render.
+  const live = useRef(new Set<string>());
+  // Callers waiting for every answer to end.
+  const idleWaiters = useRef<(() => void)[]>([]);
   // Whether a read of the list has worked since the window opened.
   const listed = useRef(false);
 
@@ -76,60 +86,79 @@ export function useChat(agentRunning: boolean): Chat {
     }
   }, [agentRunning, refresh]);
 
+  /** The answer `call` is over: whoever waits for all of them to end is told when none is left. */
+  const ended = useCallback((call: string): void => {
+    live.current.delete(call);
+    if (live.current.size === 0) {
+      idleWaiters.current.splice(0).forEach((resolve) => resolve());
+    }
+  }, []);
+
   useEffect(() => {
     return window.constructAgent.onChatEvent((event: ChatEvent) => {
       switch (event.event) {
         case 'start':
-          dispatch({ type: 'started', conversation: event.conversation });
+          dispatch({ type: 'started', call: event.call, conversation: event.conversation });
+          // The conversation is stored now: it joins the list while it answers.
+          void refresh();
           break;
         case 'delta':
-          dispatch({ type: 'delta', text: event.text });
+          dispatch({ type: 'delta', call: event.call, text: event.text });
           break;
         case 'tool':
-          dispatch({ type: 'tool', line: event.line });
+          dispatch({ type: 'tool', call: event.call, line: event.line });
           break;
         case 'done':
-          dispatch({ type: 'done', stopped: event.stopped });
+          dispatch({ type: 'done', call: event.call, stopped: event.stopped });
+          ended(event.call);
           void refresh();
-          endWaiters.current.splice(0).forEach((resolve) => resolve());
           break;
         case 'error':
-          dispatch({ type: 'failed', reason: event.reason });
+          dispatch({ type: 'failed', call: event.call, reason: event.reason });
+          ended(event.call);
           void refresh();
-          endWaiters.current.splice(0).forEach((resolve) => resolve());
           break;
       }
     });
-  }, [refresh]);
+  }, [refresh, ended]);
 
   useEffect(
     () => () => {
-      void window.constructAgent.stopAnswer();
+      void window.constructAgent.stopAllAnswers();
     },
     [],
   );
 
-  const send = useCallback((message: string): boolean => {
-    if (latest.current.running || latest.current.loading || message.trim() === '') {
-      return false;
-    }
-    dispatch({ type: 'sending', message });
-    void window.constructAgent
-      .sendMessage({ conversation: latest.current.active, message })
-      .then((result) => {
-        if (!result.ok) {
-          dispatch({ type: 'send-refused', reason: result.error });
-        }
-      });
-    return true;
-  }, []);
+  /** Sends `message` in the open thread; `retry` is the failed call whose message it is again. */
+  const submit = useCallback(
+    (message: string, retry: string | null): boolean => {
+      const thread = activeThread(latest.current);
+      if (!canSend(thread) || message.trim() === '') {
+        return false;
+      }
+      const call = crypto.randomUUID();
+      live.current.add(call);
+      dispatch({ type: 'sending', call, message, retry });
+      void window.constructAgent
+        .sendMessage({ call, conversation: thread.conversation, message })
+        .then((result) => {
+          if (!result.ok) {
+            dispatch({ type: 'send-refused', call, reason: result.error });
+            ended(call);
+          }
+        });
+      return true;
+    },
+    [ended],
+  );
 
   const open = useCallback((conversation: string) => {
-    // One read at a time: a second one could land after the user has sent a message.
-    if (latest.current.running || latest.current.loading) {
+    const kept = latest.current.threads.find((thread) => thread.conversation === conversation);
+    dispatch({ type: 'open', conversation });
+    // A thread that is held already has its messages; one that failed to read is read again.
+    if (kept !== undefined && kept.loadError === null) {
       return;
     }
-    dispatch({ type: 'opening', conversation });
     void window.constructAgent.getConversation(conversation).then((result) => {
       dispatch(
         result.ok
@@ -141,7 +170,8 @@ export function useChat(agentRunning: boolean): Chat {
 
   const remove = useCallback(
     (which: string) => {
-      if (latest.current.running) {
+      // The agent does not delete a conversation that answers.
+      if (answeringConversations(latest.current).has(which)) {
         return;
       }
       void window.constructAgent.deleteConversation(which).then((result) => {
@@ -149,9 +179,7 @@ export function useChat(agentRunning: boolean): Chat {
           dispatch({ type: 'notice', notice: result.error });
           return;
         }
-        if (which === latest.current.active) {
-          dispatch({ type: 'new-chat' });
-        }
+        dispatch({ type: 'deleted', conversation: which });
         void refresh();
       });
     },
@@ -161,49 +189,54 @@ export function useChat(agentRunning: boolean): Chat {
   return {
     state,
     newChat: useCallback(() => {
-      if (!latest.current.running) {
-        dispatch({ type: 'new-chat' });
-      }
+      dispatch({ type: 'new-chat' });
     }, []),
     open,
-    send,
-    retry: useCallback(() => {
-      send(latest.current.lastMessage);
-    }, [send]),
+    send: useCallback((message: string) => submit(message, null), [submit]),
+    retry: useCallback(
+      (call: string) => {
+        const failed = activeThread(latest.current).failures.find((entry) => entry.call === call);
+        if (failed !== undefined) {
+          submit(failed.message, call);
+        }
+      },
+      [submit],
+    ),
     stop: useCallback(() => {
-      void window.constructAgent.stopAnswer();
+      const { calls } = activeThread(latest.current);
+      // The agent stops by conversation: one call stops the answers of all of its conversation. A
+      // new chat that has no conversation yet has one answer.
+      for (const call of calls.slice(0, 1)) {
+        void window.constructAgent.stopAnswer(call.id);
+      }
     }, []),
     remove,
     removeAll: useCallback(async () => {
       const result = await deleteAllChats({
-        running: () => latest.current.running,
-        stopAndWait: async (ms) => {
-          const ended = new Promise<void>((resolve) => {
-            endWaiters.current.push(resolve);
-            setTimeout(resolve, ms);
-          });
-          void window.constructAgent.stopAnswer();
-          await ended;
-        },
+        running: () => live.current.size > 0,
+        stopAndWait: (ms) =>
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, ms);
+            idleWaiters.current.push(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+            void window.constructAgent.stopAllAnswers();
+          }),
         remove: () => window.constructAgent.deleteConversation(deleteAll),
       });
       if (!result.ok) {
         return result.error;
       }
-      dispatch({ type: 'new-chat' });
+      dispatch({ type: 'deleted-all' });
       await refresh();
       return null;
     }, [refresh]),
     reload: useCallback(() => {
       void refresh().then((conversations) => {
         // The open conversation stays unless the agent no longer has it.
-        const { active } = latest.current;
-        if (
-          conversations !== null &&
-          active !== '' &&
-          !conversations.some((entry) => entry.id === active)
-        ) {
-          dispatch({ type: 'new-chat' });
+        if (conversations !== null) {
+          dispatch({ type: 'reloaded', conversations });
         }
       });
     }, [refresh]),
