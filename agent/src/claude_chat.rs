@@ -1,46 +1,48 @@
 //! A chat turn answered by Claude Code (the `claude-code` harness).
 //!
-//! The turn runs in `claude -p --input-format stream-json --output-format stream-json --verbose
-//! --include-partial-messages`, as a process of its own, in its own process group, with the
-//! workspace folder as its working directory. `--session-id <conversation>` starts the session of
-//! a new conversation and `--resume <conversation>` goes on with it, also after an agent restart,
-//! since Claude Code keeps its sessions itself.
-//!
-//! Claude Code's own tools are not confined by the workspace folder's handle, so they are
-//! confined by what it is told: `--permission-mode dontAsk` (anything not allowed is refused,
-//! never asked), `--allowedTools` for `Read`, `Glob`, `Grep`, `Write` and `Edit` only, a deny list
-//! for the shell and the network, no MCP servers, and the folder as `cwd`.
-//!
-//! The person's sign-in is Claude Code's own: no key and no inherited Claude Code variable is
-//! passed on, `--bare` is never given (it skips the subscription), and no credential file or
-//! keychain entry is opened. What it writes to stderr is read to classify a failure, kept in
-//! memory and dropped; neither stderr nor an answer is ever logged.
-//!
-//! Stop sends an `interrupt` control request and waits a moment for the turn to end; whatever has
-//! not ended by then is killed, as a group. No `claude` process outlives its turn.
+//! The turn runs `claude -p` with stream-json in and out, as a process group of its own with the
+//! workspace folder as its working directory; Stop sends an `interrupt` request, then kills the
+//! group. Claude Code's tools are not confined by the folder's handle, so they are by its rules:
+//! `dontAsk`, writes scoped to the folder, a deny list, only the person's own settings. Its
+//! sign-in is its own: no key or inherited Claude Code variable is passed, never `--bare`, no
+//! credential file is opened. stderr is kept in memory to tell a failure and never logged.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use chat_core::chat::{External, ExternalRun, ExternalTurn, Outcome, Step, StepFn};
-use serde_json::{Value, json};
+use chat_core::chat::{External, ExternalRun, ExternalTurn, Outcome, StepFn};
+use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::claude_code::Search;
+use crate::claude_stream::{Event, Reader, Steps, signed_out};
 use crate::settings::{Harness, Settings};
 
-/// How long after the interrupt the turn may take to end by itself: Stop ends within 2 seconds.
-const INTERRUPT_GRACE: Duration = Duration::from_millis(1200);
-/// How long a finished turn's process may take to exit before it is killed.
+/// How long after the interrupt the turn may take to end by itself. With the kill and the wait
+/// after it, Stop ends within 2 seconds.
+const INTERRUPT_GRACE: Duration = Duration::from_millis(1000);
+/// How long a process that gave its result may take to exit before it is killed.
 const EXIT_GRACE: Duration = Duration::from_millis(1500);
-/// Most bytes of stderr kept, to classify a failure.
+/// How long the leader of a killed group is waited for.
+const KILLED_WAIT: Duration = Duration::from_millis(500);
+/// How long the interrupt request may take to be written.
+const WRITE_LIMIT: Duration = Duration::from_millis(200);
+/// How long stderr is waited for once the process is gone.
+const STDERR_WAIT: Duration = Duration::from_millis(300);
+/// Silence from `claude` after which the turn is given up.
+const IDLE_LIMIT: Duration = Duration::from_secs(300);
+/// Most bytes of stderr kept, to tell a failure.
 const STDERR_LIMIT: u64 = 16 * 1024;
+/// Most bytes of one output line kept; a longer one is dropped. The bound on the memory of a turn.
+const LINE_LIMIT: usize = 4 * 1024 * 1024;
 /// Most bytes read from stdout for one turn.
 const STDOUT_LIMIT: u64 = 256 * 1024 * 1024;
-const ALLOWED_TOOLS: &str = "Read,Glob,Grep,Write,Edit";
+/// Most entries looked at when the workspace folder is checked for a link that leads out.
+const WALK_LIMIT: usize = 20_000;
+/// What `claude` may not use, whatever the person's own settings allow.
 const DENIED_TOOLS: &str = "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,Agent,NotebookEdit,SlashCommand,Skill,TodoWrite";
 
 /// The chat harness over Claude Code.
@@ -50,6 +52,9 @@ pub struct ClaudeChat {
     cwd: PathBuf,
     /// Where `claude` is, when not searched for (tests).
     program: Option<PathBuf>,
+    /// Where to search, in place of this process's own (tests).
+    search: Option<Search>,
+    idle: Duration,
 }
 
 impl ClaudeChat {
@@ -59,6 +64,8 @@ impl ClaudeChat {
             settings,
             cwd: workspace,
             program: None,
+            search: None,
+            idle: IDLE_LIMIT,
         }
     }
 
@@ -69,26 +76,46 @@ impl ClaudeChat {
         self
     }
 
+    /// Search `search` for `claude`, not this process's own `PATH` and home.
+    #[must_use]
+    pub fn with_search(mut self, search: Search) -> Self {
+        self.search = Some(search);
+        self
+    }
+
+    /// Give a turn up after `idle` of silence.
+    #[must_use]
+    pub fn with_idle(mut self, idle: Duration) -> Self {
+        self.idle = idle;
+        self
+    }
+
     fn find(&self) -> Option<PathBuf> {
         if let Some(program) = &self.program {
             return Some(program.clone());
         }
-        let home = crate::ipc::absolute_env_path("HOME");
-        crate::claude_code::find(std::env::var_os("PATH").as_deref(), home.as_deref())
-            .map(|found| found.path)
+        let search = self.search.clone().unwrap_or_else(Search::from_env);
+        crate::claude_code::find(&search).map(|found| found.path)
     }
 
     async fn turn(&self, turn: ExternalTurn<'_>, step: StepFn<'_>) -> Outcome {
         let Some(program) = self.find() else {
             return Outcome::Failed("Claude Code is not installed".into());
         };
-        if std::fs::create_dir_all(&self.cwd).is_err() {
+        let root =
+            std::fs::create_dir_all(&self.cwd).and_then(|()| std::fs::canonicalize(&self.cwd));
+        let Ok(root) = root else {
             return Outcome::Failed("the workspace folder cannot be opened".into());
+        };
+        if let Err(reason) = no_link_leads_out(&root) {
+            return Outcome::Failed(reason.into());
         }
         let mut resume = turn.resume;
-        let mut step = step;
         for _ in 0..2 {
-            match self.attempt(&program, &turn, resume, &mut step).await {
+            match self
+                .attempt(&program, &root, &turn, resume, &mut *step)
+                .await
+            {
                 Attempt::Ended(outcome) => return outcome,
                 // The session is not where it was thought to be: try the other way once.
                 Attempt::WrongSession => resume = !resume,
@@ -100,74 +127,68 @@ impl ClaudeChat {
     async fn attempt(
         &self,
         program: &Path,
+        root: &Path,
         turn: &ExternalTurn<'_>,
         resume: bool,
-        step: &mut StepFn<'_>,
+        step: Steps<'_>,
     ) -> Attempt {
         let mut command = Command::new(program);
         command
-            .args([
-                "-p",
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-                "--permission-mode",
-                "dontAsk",
-                "--allowedTools",
-                ALLOWED_TOOLS,
-                "--disallowedTools",
-                DENIED_TOOLS,
-                "--strict-mcp-config",
-                if resume { "--resume" } else { "--session-id" },
-                turn.conversation,
-            ])
-            .current_dir(&self.cwd)
+            .args(arguments(root, resume, turn.conversation))
+            .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .process_group(0);
-        for (name, _) in std::env::vars_os() {
-            if crate::claude_code::is_inherited(&name) {
-                command.env_remove(&name);
-            }
-        }
-        command.env_remove("ELECTRON_RUN_AS_NODE");
+        crate::claude_code::scrub_here(command.as_std_mut());
         if resume {
+            // As T3 Code does on a resume (ClaudeAdapterV2.ts, where it sets them): the CLI is
+            // told the person resumes, so it does not run a failed request again by itself.
             command.env("CLAUDE_CODE_RESUME_INTERRUPTED_TURN", "1");
             command.env("CLAUDE_CODE_RESUME_REASON", "user_resume");
         }
         let Ok(mut child) = command.spawn() else {
             return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
         };
-        let group = child.id();
+        let mut group = Group(child.id());
         let stderr = child.stderr.take().map(drain_stderr);
-        let outcome = self.drive(&mut child, turn, step).await;
-        end_process(&mut child, group).await;
-        let stderr = stderr_text(stderr).await;
-        match outcome {
+        let mut reader = Reader::default();
+        let driven = self.drive(&mut child, turn, &mut reader, &mut *step).await;
+        let stopped = matches!(driven, Driven::Ended(Outcome::Stopped));
+        reader.close_open(
+            &mut *step,
+            if stopped {
+                "stopped by the user"
+            } else {
+                "no result"
+            },
+        );
+        // A turn that gave its result is let exit by itself; any other is killed at once.
+        let graceful = reader.finished() && !stopped;
+        end_process(&mut child, &group, graceful).await;
+        group.disarm();
+        let said = format!("{} {}", stderr_text(stderr).await, reader.said()).to_ascii_lowercase();
+        let wrong_session = !reader.produced()
+            && if resume {
+                said.contains("no conversation found")
+            } else {
+                said.contains("already in use")
+            };
+        match driven {
+            Driven::Ended(_) | Driven::Closed if wrong_session && !stopped => Attempt::WrongSession,
             Driven::Ended(outcome) => Attempt::Ended(outcome),
-            Driven::Closed { saw_output } => {
-                let said = stderr.to_ascii_lowercase();
-                if !saw_output
-                    && (said.contains("no conversation found") || said.contains("already in use"))
-                {
-                    return Attempt::WrongSession;
-                }
-                Attempt::Ended(Outcome::Failed(closed_reason(&said)))
-            }
+            Driven::Closed => Attempt::Ended(Outcome::Failed(closed_reason(&said))),
         }
     }
 
-    /// Send the message and read the turn until it ends, is stopped or the output closes.
+    /// Send the message and read the turn until it ends, is stopped, goes quiet or closes.
     async fn drive(
         &self,
         child: &mut Child,
         turn: &ExternalTurn<'_>,
-        step: &mut StepFn<'_>,
+        reader: &mut Reader,
+        step: Steps<'_>,
     ) -> Driven {
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Driven::Ended(Outcome::Failed("Claude Code does not start".into()));
@@ -176,33 +197,35 @@ impl ClaudeChat {
             "type": "user",
             "message": { "role": "user", "content": [{ "type": "text", "text": turn.message }] },
         });
-        if stdin
-            .write_all(format!("{message}\n").as_bytes())
-            .await
-            .is_err()
-            || stdin.flush().await.is_err()
-        {
-            return Driven::Closed { saw_output: false };
+        // A message larger than the pipe, to a `claude` that does not read, would block here.
+        let message = message.to_string();
+        tokio::select! {
+            biased;
+            () = turn.cancel.cancelled() => return Driven::Ended(Outcome::Stopped),
+            written = write_line(&mut stdin, &message) => {
+                if written.is_err() {
+                    return Driven::Closed;
+                }
+            }
         }
-        let mut lines = BufReader::new(stdout.take(STDOUT_LIMIT)).lines();
-        let mut state = Reader::new(&self.cwd);
+        let mut lines = Lines::new(stdout);
+        let group = child.id();
         let mut interrupted_at: Option<Instant> = None;
         // The process is gone but something it started may hold the pipe: what it wrote is read
         // for a moment, then the turn is over.
         let mut exited_at: Option<Instant> = None;
-        let group = child.id();
+        let mut last = Instant::now();
         loop {
-            let deadline = match (interrupted_at, exited_at) {
-                (_, Some(at)) => Some(at + EXIT_GRACE),
-                (Some(at), None) => Some(at + INTERRUPT_GRACE),
-                (None, None) => None,
-            };
-            let next = async {
-                match deadline {
-                    Some(at) => timeout_at(at, lines.next_line()).await.ok(),
-                    None => Some(lines.next_line().await),
-                }
-            };
+            let mut wake = last + self.idle;
+            for at in [
+                interrupted_at.map(|at| at + INTERRUPT_GRACE),
+                exited_at.map(|at| at + EXIT_GRACE),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                wake = wake.min(at);
+            }
             let line = tokio::select! {
                 biased;
                 () = turn.cancel.cancelled(), if interrupted_at.is_none() => {
@@ -211,51 +234,50 @@ impl ClaudeChat {
                         "request_id": "stop",
                         "request": { "subtype": "interrupt" },
                     });
-                    let _ = stdin.write_all(format!("{request}\n").as_bytes()).await;
-                    let _ = stdin.flush().await;
+                    let _ = timeout(WRITE_LIMIT, write_line(&mut stdin, &request.to_string())).await;
                     interrupted_at = Some(Instant::now());
                     continue;
+                }
+                () = sleep_until(wake) => {
+                    if interrupted_at.is_some() {
+                        return Driven::Ended(Outcome::Stopped);
+                    }
+                    if exited_at.is_some() {
+                        return Driven::Closed;
+                    }
+                    return Driven::Ended(Outcome::Failed("timeout".into()));
                 }
                 _ = child.wait(), if exited_at.is_none() => {
                     kill_group(group);
                     exited_at = Some(Instant::now());
                     continue;
                 }
-                line = next => line,
+                line = lines.next() => line,
             };
-            let line = match line {
-                // Past the grace: the turn did not end by itself.
-                None if exited_at.is_some() && interrupted_at.is_none() => {
-                    return Driven::Closed {
-                        saw_output: state.saw_output,
-                    };
-                }
-                None => return Driven::Ended(Outcome::Stopped),
-                Some(Ok(Some(line))) => line,
-                Some(_) => {
-                    if interrupted_at.is_some() {
-                        return Driven::Ended(Outcome::Stopped);
-                    }
-                    return Driven::Closed {
-                        saw_output: state.saw_output,
-                    };
-                }
+            last = Instant::now();
+            let Ok(Some(line)) = line else {
+                return if interrupted_at.is_some() {
+                    Driven::Ended(Outcome::Stopped)
+                } else {
+                    Driven::Closed
+                };
             };
-            match state.line(&line, step) {
+            let Line::Bytes(bytes) = line else {
+                continue;
+            };
+            match reader.line(&bytes, &mut *step) {
                 Event::Continue => {}
                 Event::Finished(outcome) => {
                     drop(stdin);
-                    let outcome = if interrupted_at.is_some() && outcome != Outcome::Done {
-                        Outcome::Stopped
-                    } else {
-                        outcome
-                    };
-                    return Driven::Ended(outcome);
+                    return Driven::Ended(
+                        if interrupted_at.is_some() && outcome != Outcome::Done {
+                            Outcome::Stopped
+                        } else {
+                            outcome
+                        },
+                    );
                 }
                 Event::ClientGone => return Driven::Ended(Outcome::Stopped),
-            }
-            if interrupted_at.is_some() && turn.cancel.is_cancelled() && state.finished {
-                return Driven::Ended(Outcome::Stopped);
             }
         }
     }
@@ -279,19 +301,147 @@ enum Attempt {
 enum Driven {
     Ended(Outcome),
     /// The output closed with no `result`.
-    Closed {
-        saw_output: bool,
-    },
+    Closed,
 }
 
-enum Event {
-    Continue,
-    Finished(Outcome),
-    ClientGone,
+/// The arguments of `claude` for a turn in the folder `root`.
+fn arguments(root: &Path, resume: bool, conversation: &str) -> Vec<String> {
+    // Rules name an absolute path as `//` and the path without its first slash.
+    let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
+    let list = |kinds: &[&str], scope: &str| {
+        kinds
+            .iter()
+            .map(|kind| format!("{kind}({scope})"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let own_settings = format!(
+        "//{}/.claude/**",
+        root.to_string_lossy().trim_start_matches('/')
+    );
+    let denied = format!(
+        "{DENIED_TOOLS},{}",
+        list(&["Read", "Edit", "Write"], &own_settings)
+    );
+    [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-mode",
+        "dontAsk",
+        "--allowedTools",
+        &list(&["Read", "Edit", "Write"], &scope),
+        "--disallowedTools",
+        &denied,
+        "--strict-mcp-config",
+        // Only the person's own settings: a file the workspace holds cannot widen the rules.
+        "--setting-sources",
+        "user",
+        if resume { "--resume" } else { "--session-id" },
+        conversation,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// Whether no link in `root` leads out of it: Claude Code follows links its allow rules do not
+/// look through. A folder with a link out, a link that cannot be resolved, or too many entries to
+/// look at is refused, with a plain reason.
+fn no_link_leads_out(root: &Path) -> Result<(), &'static str> {
+    const REASON: &str = "the workspace folder holds a link that leads outside it";
+    let mut pending = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return Err("the workspace folder cannot be read");
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return Err("the workspace folder cannot be read");
+            };
+            seen += 1;
+            if seen > WALK_LIMIT {
+                return Err("the workspace folder holds too many files to be checked");
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                return Err("the workspace folder cannot be read");
+            };
+            if kind.is_symlink() {
+                match std::fs::canonicalize(&path) {
+                    Ok(target) if target.starts_with(root) => {}
+                    _ => return Err(REASON),
+                }
+            } else if kind.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One line to the process: the text and a newline.
+async fn write_line(stdin: &mut ChildStdin, text: &str) -> std::io::Result<()> {
+    stdin.write_all(format!("{text}\n").as_bytes()).await?;
+    stdin.flush().await
+}
+
+enum Line {
+    Bytes(Vec<u8>),
+    /// A line longer than [`LINE_LIMIT`], dropped.
+    TooLong,
+}
+
+/// The lines of stdout, none held longer than [`LINE_LIMIT`]. Cancel safe: what is read stays.
+struct Lines {
+    input: BufReader<tokio::io::Take<ChildStdout>>,
+    line: Vec<u8>,
+    over: bool,
+}
+
+impl Lines {
+    fn new(stdout: ChildStdout) -> Self {
+        Self {
+            input: BufReader::new(stdout.take(STDOUT_LIMIT)),
+            line: Vec::new(),
+            over: false,
+        }
+    }
+
+    async fn next(&mut self) -> std::io::Result<Option<Line>> {
+        loop {
+            let chunk = self.input.fill_buf().await?;
+            if chunk.is_empty() {
+                return Ok(None);
+            }
+            let end = chunk.iter().position(|&b| b == b'\n');
+            let take = end.unwrap_or(chunk.len());
+            if !self.over {
+                self.line.extend_from_slice(&chunk[..take]);
+                if self.line.len() > LINE_LIMIT {
+                    self.over = true;
+                    self.line = Vec::new();
+                }
+            }
+            self.input.consume(take + usize::from(end.is_some()));
+            if end.is_some() {
+                let line = std::mem::take(&mut self.line);
+                return Ok(Some(if std::mem::take(&mut self.over) {
+                    Line::TooLong
+                } else {
+                    Line::Bytes(line)
+                }));
+            }
+        }
+    }
 }
 
 /// Drains stderr into memory, so a full pipe never blocks the process: the first bytes are kept
-/// for [`stderr_text`], the rest dropped.
+/// to tell a failure, the rest dropped.
 fn drain_stderr(mut pipe: tokio::process::ChildStderr) -> tokio::task::JoinHandle<String> {
     tokio::spawn(async move {
         let mut bytes = Vec::new();
@@ -302,227 +452,17 @@ fn drain_stderr(mut pipe: tokio::process::ChildStderr) -> tokio::task::JoinHandl
 }
 
 async fn stderr_text(handle: Option<tokio::task::JoinHandle<String>>) -> String {
-    match handle {
-        Some(handle) => timeout(Duration::from_millis(300), handle)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default(),
-        None => String::new(),
-    }
+    let Some(handle) = handle else {
+        return String::new();
+    };
+    let aborter = handle.abort_handle();
+    let text = timeout(STDERR_WAIT, handle).await;
+    // A process outside the group may hold the pipe: the task does not outlive the turn.
+    aborter.abort();
+    text.ok().and_then(Result::ok).unwrap_or_default()
 }
 
-/// Reads the lines of one turn.
-#[allow(clippy::struct_excessive_bools)]
-struct Reader {
-    cwd: String,
-    saw_output: bool,
-    /// Text came as deltas in the message that is going.
-    streamed: bool,
-    seen_calls: HashSet<String>,
-    /// When Claude Code said the limit resets (epoch seconds).
-    resets_at: Option<i64>,
-    limit_hit: bool,
-    finished: bool,
-}
-
-impl Reader {
-    fn new(cwd: &Path) -> Self {
-        let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-        Self {
-            cwd: cwd.to_string_lossy().into_owned(),
-            saw_output: false,
-            streamed: false,
-            seen_calls: HashSet::new(),
-            resets_at: None,
-            limit_hit: false,
-            finished: false,
-        }
-    }
-
-    fn line(&mut self, line: &str, step: &mut StepFn<'_>) -> Event {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            return Event::Continue;
-        };
-        self.saw_output = true;
-        match v["type"].as_str() {
-            Some("stream_event") => self.stream_event(&v["event"], step),
-            Some("assistant") => self.assistant(&v["message"], step),
-            Some("user") => Self::results(&v["message"], step),
-            Some("rate_limit_event") => {
-                let info = &v["rate_limit_info"];
-                if info["status"].as_str() == Some("rejected") {
-                    self.limit_hit = true;
-                }
-                if let Some(at) = info["resetsAt"].as_i64() {
-                    self.resets_at = Some(at);
-                }
-                Event::Continue
-            }
-            Some("result") => {
-                self.finished = true;
-                Event::Finished(self.result(&v))
-            }
-            _ => Event::Continue,
-        }
-    }
-
-    fn stream_event(&mut self, event: &Value, step: &mut StepFn<'_>) -> Event {
-        match event["type"].as_str() {
-            Some("message_start") => self.streamed = false,
-            Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
-                if let Some(text) = event["delta"]["text"].as_str().filter(|t| !t.is_empty()) {
-                    self.streamed = true;
-                    if !step(Step::Text(text)) {
-                        return Event::ClientGone;
-                    }
-                }
-            }
-            _ => {}
-        }
-        Event::Continue
-    }
-
-    fn assistant(&mut self, message: &Value, step: &mut StepFn<'_>) -> Event {
-        let Some(blocks) = message["content"].as_array() else {
-            return Event::Continue;
-        };
-        for block in blocks {
-            match block["type"].as_str() {
-                Some("text") if !self.streamed => {
-                    if let Some(text) = block["text"].as_str().filter(|t| !t.is_empty())
-                        && !step(Step::Text(text))
-                    {
-                        return Event::ClientGone;
-                    }
-                }
-                Some("tool_use") => {
-                    let id = block["id"].as_str().unwrap_or_default();
-                    if id.is_empty() || !self.seen_calls.insert(id.to_owned()) {
-                        continue;
-                    }
-                    let name = block["name"].as_str().unwrap_or("tool");
-                    let (arguments, line) = self.call(name, &block["input"]);
-                    if !step(Step::Call {
-                        id,
-                        name,
-                        arguments: &arguments,
-                        line: &line,
-                    }) {
-                        return Event::ClientGone;
-                    }
-                }
-                _ => {}
-            }
-        }
-        // The text the deltas gave is stored; a later message starts again.
-        Event::Continue
-    }
-
-    fn results(message: &Value, step: &mut StepFn<'_>) -> Event {
-        let Some(blocks) = message["content"].as_array() else {
-            return Event::Continue;
-        };
-        for block in blocks.iter().filter(|b| b["type"] == "tool_result") {
-            let id = block["tool_use_id"].as_str().unwrap_or_default();
-            let mut text = match &block["content"] {
-                Value::String(s) => s.clone(),
-                Value::Array(parts) => parts
-                    .iter()
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                _ => String::new(),
-            };
-            if block["is_error"].as_bool() == Some(true) {
-                text = format!("Error: {text}");
-            }
-            if !step(Step::Result { id, text: &text }) {
-                return Event::ClientGone;
-            }
-        }
-        Event::Continue
-    }
-
-    /// The arguments as the chat's own tools write them (`path`, not `file_path`, relative to the
-    /// workspace folder), and the line to show.
-    fn call(&self, name: &str, input: &Value) -> (String, String) {
-        let mut args = input.as_object().cloned().unwrap_or_default();
-        if let Some(path) = args.remove("file_path") {
-            args.insert("path".into(), path);
-        }
-        if let Some(Value::String(path)) = args.get_mut("path")
-            && let Some(rest) = path.strip_prefix(&self.cwd)
-        {
-            *path = rest.trim_start_matches('/').to_owned();
-        }
-        let target = ["path", "pattern"]
-            .iter()
-            .find_map(|k| args.get(*k).and_then(Value::as_str))
-            .unwrap_or_default();
-        let line = if target.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{name} {target}")
-        };
-        (Value::Object(args).to_string(), line)
-    }
-
-    fn result(&self, v: &Value) -> Outcome {
-        if v["is_error"].as_bool() != Some(true) && v["subtype"] == "success" {
-            return Outcome::Done;
-        }
-        let said = v["result"]
-            .as_str()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if self.limit_hit || (said.contains("limit") && said.contains("reset")) {
-            return Outcome::Failed(self.limit_reason(&said));
-        }
-        if signed_out(&said) {
-            return Outcome::Failed(crate::claude_code::SIGN_IN_HINT.to_owned());
-        }
-        if v["subtype"] == "error_during_execution" {
-            // What an interrupt ends with; the caller maps it to a stop when one was asked.
-            return Outcome::Failed("Claude Code stopped the answer".into());
-        }
-        Outcome::Failed("Claude Code could not answer".into())
-    }
-
-    fn limit_reason(&self, said: &str) -> String {
-        if let Some(at) = self.resets_at
-            && let Ok(t) = time::OffsetDateTime::from_unix_timestamp(at)
-        {
-            return format!(
-                "usage limit reached, resets {:04}-{:02}-{:02} {:02}:{:02} UTC",
-                t.year(),
-                u8::from(t.month()),
-                t.day(),
-                t.hour(),
-                t.minute()
-            );
-        }
-        match said.split_once("resets") {
-            Some((_, rest)) if !rest.trim().is_empty() && rest.len() < 60 => {
-                format!("usage limit reached, resets{}", rest.trim_end())
-            }
-            _ => "usage limit reached".into(),
-        }
-    }
-}
-
-fn signed_out(said: &str) -> bool {
-    [
-        "not logged in",
-        "/login",
-        "invalid api key",
-        "authentication",
-    ]
-    .iter()
-    .any(|p| said.contains(p))
-}
-
-/// Why the output closed with no result, from what stderr said.
+/// Why the output closed with no result, from what was said (lower case).
 fn closed_reason(said: &str) -> String {
     if signed_out(said) {
         crate::claude_code::SIGN_IN_HINT.to_owned()
@@ -533,26 +473,45 @@ fn closed_reason(said: &str) -> String {
     }
 }
 
-/// End the process of a turn and everything it started: the group is killed, then the child is
-/// waited for.
-async fn end_process(child: &mut Child, group: Option<u32>) {
-    // A turn that finished by itself closed stdin; give it a moment to exit.
-    if timeout(EXIT_GRACE, child.wait()).await.is_err() {
-        let _ = child.start_kill();
+/// The process group of a turn: killed when this is dropped, unless the turn ended it.
+struct Group(Option<u32>);
+
+impl Group {
+    fn kill(&self) {
+        kill_group(self.0);
     }
-    kill_group(group);
-    let _ = timeout(Duration::from_secs(2), child.wait()).await;
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
 }
 
-/// `kill -KILL -<pgid>`: the workspace forbids unsafe code, so the signal goes through the
-/// program that sends it.
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// End the process of a turn and everything it started. A `graceful` end waits for the process
+/// to exit by itself first.
+async fn end_process(child: &mut Child, group: &Group, graceful: bool) {
+    if graceful && timeout(EXIT_GRACE, child.wait()).await.is_ok() {
+        // Gone by itself: what it started is ended with the group.
+        group.kill();
+        return;
+    }
+    // The group is signalled while its leader is not yet reaped, so the number is not another's.
+    group.kill();
+    let _ = timeout(KILLED_WAIT, child.wait()).await;
+}
+
+/// Kill the process group `group`. Not an error when it is already gone.
 fn kill_group(group: Option<u32>) {
-    if let Some(pid) = group {
-        let _ = std::process::Command::new("/bin/kill")
-            .args(["-KILL", "--", &format!("-{pid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    use rustix::process::{Pid, Signal, kill_process_group};
+    if let Some(pid) = group
+        .and_then(|pid| i32::try_from(pid).ok())
+        .and_then(Pid::from_raw)
+    {
+        let _ = kill_process_group(pid, Signal::KILL);
     }
 }

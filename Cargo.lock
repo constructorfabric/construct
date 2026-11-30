@@ -2186,6 +2186,7 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest",
+ "rustix",
  "rustls",
  "schemars",
  "serde",

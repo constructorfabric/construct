@@ -13,6 +13,8 @@ pub mod claude_chat;
 #[cfg(unix)]
 pub mod claude_code;
 #[cfg(unix)]
+pub mod claude_stream;
+#[cfg(unix)]
 pub mod dashboard;
 #[cfg(unix)]
 pub mod dashboard_details;

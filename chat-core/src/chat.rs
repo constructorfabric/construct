@@ -113,12 +113,12 @@ impl Piece<'_> {
 pub enum Step<'a> {
     /// A piece of the answer text.
     Text(&'a str),
-    /// A tool call starts: its id, name, arguments (a JSON text) and the short line to show.
+    /// A tool call starts: its id, name and arguments (a JSON text). The chat makes the line to
+    /// show, as it does for a model's call.
     Call {
         id: &'a str,
         name: &'a str,
         arguments: &'a str,
-        line: &'a str,
     },
     /// The result of the call `id`.
     Result { id: &'a str, text: &'a str },
@@ -537,6 +537,18 @@ impl Chat {
             return;
         }
         let slot = self.acquire_with_stop(&conversation, &cancel);
+        // A harness outside the chat has one session for a conversation: one turn at a time.
+        if external.is_some()
+            && lock(&inner.running)
+                .iter()
+                .filter(|r| r.conversation == conversation)
+                .count()
+                > 1
+        {
+            drop(slot);
+            out(&event_error("busy"));
+            return;
+        }
         // One message at a time is checked and stored: the second sees the first's turn.
         let intake = lock(&inner.intake);
         // Read once the slot is held: a `chat-delete` cannot slip in between.
@@ -572,6 +584,7 @@ impl Chat {
             _ => None,
         }
         .filter(|time| !self.answering(&conversation, time));
+        let message = request.message.clone();
         let user = Record::Turn(Turn {
             tool: SOURCE.into(),
             session: conversation.clone(),
@@ -599,15 +612,6 @@ impl Chat {
             return;
         }
         if let Some(external) = external {
-            let message = match self.read(&conversation) {
-                Ok(records) => last_user_text(&records),
-                Err(_) => None,
-            };
-            let Some(message) = message else {
-                drop(slot);
-                out(&event_error("cannot read"));
-                return;
-            };
             let end = self
                 .answer_external(
                     external.as_ref(),
@@ -621,11 +625,7 @@ impl Chat {
                     out,
                 )
                 .await;
-            let line = match end {
-                End::Done => json!({ "event": "done" }).to_string(),
-                End::Stopped => json!({ "event": "done", "stopped": true }).to_string(),
-                End::Failed(f) => event_error(&f.reason()),
-            };
+            let line = end_line(end);
             // Only how it ended, never the text or what the harness said.
             eprintln!("chat: answer ended: {line}");
             drop(slot);
@@ -673,11 +673,7 @@ impl Chat {
         }
         // Everything is stored before the last line is written, so a client that has seen the end
         // can read the whole conversation back.
-        let line = match end {
-            End::Done => json!({ "event": "done" }).to_string(),
-            End::Stopped => json!({ "event": "done", "stopped": true }).to_string(),
-            End::Failed(f) => event_error(&f.reason()),
-        };
+        let line = end_line(end);
         // The line only says how it ended: never the text, never what the provider said.
         eprintln!(
             "chat: answer ended: {line}, sent {} bytes, received {} bytes",
@@ -704,7 +700,11 @@ impl Chat {
         let mut gone = false;
         let outcome = {
             let mut step = |step: Step<'_>| -> bool {
-                if !saved || gone {
+                if !saved {
+                    return false;
+                }
+                // A call is always answered, a gone client or not; nothing else is told then.
+                if gone && !matches!(step, Step::Result { .. }) {
                     return false;
                 }
                 match step {
@@ -716,7 +716,6 @@ impl Chat {
                         id,
                         name,
                         arguments,
-                        line,
                     } => {
                         let pending = std::mem::take(&mut text);
                         if !pending.is_empty()
@@ -737,7 +736,8 @@ impl Chat {
                             saved = false;
                             return false;
                         }
-                        gone = !out(&Piece::Tool(line).event());
+                        let line = self.inner.tools.line(name, arguments);
+                        gone = !out(&Piece::Tool(&line).event());
                     }
                     Step::Result { id, text } => {
                         if self
@@ -1408,12 +1408,13 @@ async fn refusal(status: StatusCode, response: reqwest::Response) -> Failure {
     }
 }
 
-/// The text of the last user turn.
-fn last_user_text(records: &[Record]) -> Option<String> {
-    records.iter().rev().find_map(|r| match r {
-        Record::Turn(t) if t.role == Role::User => Some(t.text.clone()),
-        _ => None,
-    })
+/// The last line of an answer, from how it ended.
+fn end_line(end: End) -> String {
+    match end {
+        End::Done => json!({ "event": "done" }).to_string(),
+        End::Stopped => json!({ "event": "done", "stopped": true }).to_string(),
+        End::Failed(f) => event_error(&f.reason()),
+    }
 }
 
 /// A record time strictly after `last` (milliseconds since the epoch) and after the clock's
