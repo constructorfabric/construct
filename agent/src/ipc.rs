@@ -7,7 +7,11 @@
 //! service of the agent is registered, and no `service` when that cannot be told; `database`
 //! and `construct` are each `{"state": ..., "reason": ...}`, see [`status_response`]),
 //! `settings-get`, `settings-set <JSON object>` (the fields to change; see `settings`), and
-//! `settings-test [JSON object]` (the checks on the model; see `model_test`).
+//! `settings-test [JSON object]` (the checks on the model; see `model_test`). With the
+//! `claude-code` harness chosen (the `chat.harness` setting, or `"harness"` in the request) it
+//! answers one line for Claude Code instead, without tokens (see `claude_code`): `result` is
+//! `works`, `not installed`, `not signed in` or `does not start`. `status` has a `chat` object
+//! with the `harness` and a `label` such as `Claude Code (Max)`.
 //! `backfill [JSON object]` sends the prompts of the past to Construct (see `manage`).
 //! `memory-erase` switches all collection off, has Construct erase everything about the person and
 //! erases the agent's own copies: the collected sessions, the chats and the activity time (see
