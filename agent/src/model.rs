@@ -90,7 +90,10 @@ impl ModelHealth {
 /// The outcome of the calls, shared between the gateway and the socket threads. What `status`
 /// shows is [`ModelState::health`], which also looks at the settings.
 #[derive(Clone, Debug, Default)]
-pub struct ModelState(Arc<Mutex<StateInner>>);
+pub struct ModelState(
+    Arc<Mutex<StateInner>>,
+    #[cfg(unix)] crate::claude_code::Cache,
+);
 
 #[derive(Debug, Default)]
 struct StateInner {
@@ -100,6 +103,13 @@ struct StateInner {
 }
 
 impl ModelState {
+    /// The last check of Claude Code, kept so `status` does not start it on every call.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn claude_code(&self) -> &crate::claude_code::Cache {
+        &self.1
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, StateInner> {
         crate::sync::lock(&self.0)
     }
