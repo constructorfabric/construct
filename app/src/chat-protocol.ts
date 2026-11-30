@@ -18,14 +18,25 @@ export interface ChatMessage {
 }
 
 /** What the agent says while it answers, line by line. `reason` is one of its fixed texts. */
-export type ChatEvent =
+export type AnswerEvent =
   | { readonly event: 'start'; readonly conversation: string }
   | { readonly event: 'delta'; readonly text: string }
   | { readonly event: 'tool'; readonly line: string }
   | { readonly event: 'done'; readonly stopped: boolean }
   | { readonly event: 'error'; readonly reason: string };
 
+/**
+ * What the window hears of an answer: the agent's event, with the call it belongs to and the
+ * conversation of that call. The conversation of a new chat is empty until its `start`.
+ */
+export type ChatEvent = AnswerEvent & {
+  readonly call: string;
+  readonly conversation: string;
+};
+
 export interface ChatInput {
+  /** The window's own name for this answer; its events carry it. Never the same for two answers. */
+  readonly call: string;
   /** An id, or empty for a new conversation. */
   readonly conversation: string;
   readonly message: string;
@@ -49,9 +60,15 @@ export interface ChatApi {
   readonly getConversation: (conversation: string) => Promise<GetResult>;
   /** One conversation, or `all`. */
   readonly deleteConversation: (which: string) => Promise<DeleteResult>;
+  /** Starts an answer, whatever other answers run. Each answer has a connection of its own. */
   readonly sendMessage: (input: ChatInput) => Promise<SendResult>;
-  /** Asks the agent to end the running answer; the end comes as an event. */
-  readonly stopAnswer: () => Promise<void>;
+  /**
+   * Asks the agent to end the answers of the conversation that this call belongs to; the ends
+   * come as events. The answers of any other conversation go on.
+   */
+  readonly stopAnswer: (call: string) => Promise<void>;
+  /** The same for every answer that runs. */
+  readonly stopAllAnswers: () => Promise<void>;
   /** Returns the function that removes the listener. */
   readonly onChatEvent: (listener: (event: ChatEvent) => void) => () => void;
 }
@@ -61,6 +78,7 @@ export const CHAT_GET_CHANNEL = 'chat:get';
 export const CHAT_DELETE_CHANNEL = 'chat:delete';
 export const CHAT_SEND_CHANNEL = 'chat:send';
 export const CHAT_STOP_CHANNEL = 'chat:stop';
+export const CHAT_STOP_ALL_CHANNEL = 'chat:stop-all';
 export const CHAT_EVENT_CHANNEL = 'chat:event';
 
 /** What the app says itself, next to the agent's reasons. */
@@ -71,20 +89,30 @@ export const reasonUnreadable = 'unreadable answer';
 export const deleteAll = 'all';
 
 const conversationId = /^[0-9a-f-]{1,64}$/i;
+const callId = /^[0-9a-z-]{1,64}$/i;
 
 /** The input of a bridge call, which comes from the window and so is checked. */
 export function parseChatInput(value: unknown): ChatInput | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { conversation, message } = value;
-  if (typeof conversation !== 'string' || typeof message !== 'string') {
+  const { call, conversation, message } = value;
+  if (
+    typeof call !== 'string' ||
+    typeof conversation !== 'string' ||
+    typeof message !== 'string'
+  ) {
     return null;
   }
-  if (conversation !== '' && !conversationId.test(conversation)) {
+  if (!isCallId(call) || (conversation !== '' && !conversationId.test(conversation))) {
     return null;
   }
-  return { conversation, message };
+  return { call, conversation, message };
+}
+
+/** Whether `value`, which comes from the window, can name a call. */
+export function isCallId(value: unknown): value is string {
+  return typeof value === 'string' && callId.test(value);
 }
 
 /** Whether `value`, which comes from the window, can go into a `chat-get` or `chat-delete` line. */
@@ -93,7 +121,7 @@ export function isConversationId(value: unknown): value is string {
 }
 
 /** `chat-send {...}`; the message is JSON-encoded, so it cannot end the line. */
-export function chatSendLine(input: ChatInput): string {
+export function chatSendLine(input: Pick<ChatInput, 'conversation' | 'message'>): string {
   return `chat-send ${JSON.stringify({ conversation: input.conversation, message: input.message })}`;
 }
 
@@ -101,7 +129,7 @@ export function chatSendLine(input: ChatInput): string {
  * One line of a `chat-send` answer: `null` for an event the window does not know, an error for
  * anything else.
  */
-export function parseChatEvent(line: string): ChatEvent | null {
+export function parseChatEvent(line: string): AnswerEvent | null {
   const reply = parseLine(line);
   switch (reply.event) {
     case 'start':

@@ -45,6 +45,7 @@ export interface Connector {
   readonly unreadable: number;
   /** When the last turn was stored, in milliseconds since the epoch; absent until one is, or from an older agent. */
   readonly lastTurnAt?: number;
+  readonly notInstalled: boolean;
 }
 
 /** What the apps and websites collection does: samples, is switched off, lacks a permission, or failed. */
@@ -183,6 +184,7 @@ export function parseConnectors(value: unknown): readonly Connector[] | undefine
       skipped: isCount(entry.skipped) ? entry.skipped : 0,
       unreadable: isCount(entry.unreadable) ? entry.unreadable : 0,
       ...(Number.isNaN(lastTurnAt) ? {} : { lastTurnAt }),
+      notInstalled: entry.not_installed === true,
     });
   }
   return connectors;

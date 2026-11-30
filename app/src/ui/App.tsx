@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
 import { ChatPage } from './ChatPage';
-import type { ThreadPosition } from './ChatPage';
+import type { ThreadPositions } from './ChatPage';
 import { AgentStatusLine } from './components/AgentStatusLine';
 import { ConnectorIndicators } from './components/ConnectorIndicators';
 import { MenuItem } from './components/MenuItem';
@@ -46,8 +46,8 @@ export function App(): ReactNode {
   const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
-  // Where the thread was scrolled to, kept here because the chat page is gone on other pages.
-  const threadPosition = useRef<ThreadPosition>({ atBottom: true, top: 0 });
+  // Where each conversation was scrolled to, kept here because the chat page is gone on other pages.
+  const threadPositions = useRef<ThreadPositions>(new Map());
   const erasing = useErasing(chat.reload);
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
@@ -129,7 +129,7 @@ export function App(): ReactNode {
         {page === 'chat' ? (
           <ChatPage
             chat={chat}
-            position={threadPosition.current}
+            positions={threadPositions.current}
             modelSet={modelSet}
             profileAvailable={profileAvailable}
             onOpenSettings={() => {

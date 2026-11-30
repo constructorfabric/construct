@@ -74,6 +74,7 @@ import {
   CHAT_GET_CHANNEL,
   CHAT_LIST_CHANNEL,
   CHAT_SEND_CHANNEL,
+  CHAT_STOP_ALL_CHANNEL,
   CHAT_STOP_CHANNEL,
 } from './chat-protocol';
 import type { ChatEvent, DeleteResult, GetResult, ListResult, SendResult } from './chat-protocol';
@@ -108,7 +109,8 @@ const api: ConstructAgentApi = {
   deleteConversation: (which) =>
     ipcRenderer.invoke(CHAT_DELETE_CHANNEL, which) as Promise<DeleteResult>,
   sendMessage: (input) => ipcRenderer.invoke(CHAT_SEND_CHANNEL, input) as Promise<SendResult>,
-  stopAnswer: () => ipcRenderer.invoke(CHAT_STOP_CHANNEL) as Promise<void>,
+  stopAnswer: (call) => ipcRenderer.invoke(CHAT_STOP_CHANNEL, call) as Promise<void>,
+  stopAllAnswers: () => ipcRenderer.invoke(CHAT_STOP_ALL_CHANNEL) as Promise<void>,
   getDashboardNumbers: (input) =>
     ipcRenderer.invoke(DASHBOARD_NUMBERS_CHANNEL, input) as Promise<DashboardResult>,
   getDashboardDocument: () =>

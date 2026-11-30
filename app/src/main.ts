@@ -27,6 +27,7 @@ import {
   CHAT_GET_CHANNEL,
   CHAT_LIST_CHANNEL,
   CHAT_SEND_CHANNEL,
+  CHAT_STOP_ALL_CHANNEL,
   CHAT_STOP_CHANNEL,
 } from './chat-protocol';
 import { createDashboardHandlers } from './dashboard-calls';
@@ -284,7 +285,8 @@ function startApp(): void {
     ipcMain.handle(CHAT_GET_CHANNEL, (_event, conversation: unknown) => chat.get(conversation));
     ipcMain.handle(CHAT_DELETE_CHANNEL, (_event, which: unknown) => chat.remove(which));
     ipcMain.handle(CHAT_SEND_CHANNEL, (_event, input: unknown) => chat.send(input));
-    ipcMain.handle(CHAT_STOP_CHANNEL, () => chat.stop());
+    ipcMain.handle(CHAT_STOP_CHANNEL, (_event, call: unknown) => chat.stop(call));
+    ipcMain.handle(CHAT_STOP_ALL_CHANNEL, () => chat.stopAll());
     app.on('before-quit', chat.close);
     const dashboard = createDashboardHandlers({ env: process.env, platform: process.platform });
     ipcMain.handle(DASHBOARD_NUMBERS_CHANNEL, (_event, input: unknown) => dashboard.numbers(input));

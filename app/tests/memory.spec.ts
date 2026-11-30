@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { settingsReply } from './dashboard-shared';
 import { expect, test, windowText } from './fixtures';
 import type { Session } from './fixtures';
 import {
@@ -19,11 +20,7 @@ function agentAnswer(host: Host): (line: string) => string {
     line.startsWith('settings-get') && host.settingsFail
       ? JSON.stringify({ error: 'settings unavailable' })
       : line.startsWith('settings-get')
-        ? JSON.stringify({
-            model: { base_url: '', model: '', api_key_set: false },
-            collection: { enabled: host.collecting, claude_code: true, codex: true, screen: false },
-            supports: { screen: false },
-          })
+        ? settingsReply(host.collecting)
         : JSON.stringify({ status: 'running', version: '0.1.0', pid: 42 });
 }
 

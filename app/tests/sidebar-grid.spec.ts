@@ -94,7 +94,7 @@ test('a title too long for the sidebar is cut on screen, and the row and its too
   await expect(shown).toHaveCount(2);
 });
 
-test('a row that is switched off while an answer runs takes the focus and shows its whole title', async ({
+test('a row that answers keeps its title cut with an ellipsis, next to the word that says it answers', async ({
   page,
   provider,
 }) => {
@@ -107,56 +107,26 @@ test('a row that is switched off while an answer runs takes the focus and shows 
   provider.script = { chunks: ['Part ', 'never'], pauseMs: 0, holdAt: 1, forever: true };
   await ask(page, 'second');
   await expect(assistant(page).last()).toContainText('Part');
-  const open = rows(page).first().getByRole('button').first();
-  await expect(open).toBeDisabled();
-
-  // A click on a switched-off item changes nothing: no new chat, and the open one stays open.
-  const turns = page.locator('[data-role]');
-  const before = await turns.allInnerTexts();
-  await page.locator('#chat-new').click({ force: true });
-  await open.click({ force: true });
-  await expect(turns).toHaveText(before);
-  await expect(assistant(page).last()).toContainText('Part');
-  await expect(open).toHaveAttribute('aria-current', 'true');
-  await expect(page.locator('#chat-new')).toBeDisabled();
-  const remove = rows(page).first().getByRole('button').last();
-  expect(await remove.evaluate((button) => getComputedStyle(button).opacity)).not.toBe('1');
-
-  // The row takes the focus from the keyboard, and the whole title shows without a pointer.
-  const shown = page.getByText(longTitle, { exact: true });
-  await expect(shown).toHaveCount(1);
-  await page.mouse.move(1000, 400);
-  await page.locator('#chat-new').focus();
-  await page.keyboard.press('Tab');
-  await expect(open).toBeFocused();
-  await expect(shown).toHaveCount(2);
-  // With no fill, the ring is the only sign of the focus on a switched-off item that is not open:
-  // it is drawn, and the item is not dimmed, so the ring is not either.
-  await page.keyboard.press('Shift+Tab');
-  await expect(page.locator('#chat-new')).toBeFocused();
-  const ring = await page.locator('#chat-new').evaluate((item) => {
-    const style = getComputedStyle(item);
-    return {
-      style: style.outlineStyle,
-      width: style.outlineWidth,
-      color: style.outlineColor,
-      fill: style.backgroundColor,
-      opacity: style.opacity,
-    };
-  });
-  expect(ring.style).toBe('solid');
-  expect(ring.width).not.toBe('0px');
-  expect(ring.color).not.toBe('rgba(0, 0, 0, 0)');
-  expect(ring.fill).toBe('rgba(0, 0, 0, 0)');
-  expect(ring.opacity).toBe('1');
-  // With the focus elsewhere, the pointer opens it too.
-  await page.locator('#chat-input').focus();
-  await page.mouse.move(1000, 400);
-  await expect(shown).toHaveCount(1);
-  await open.hover();
-  await expect(shown).toHaveCount(2);
-  await page.locator('#chat-stop-button').click();
+  const row = rows(page).first();
+  const open = row.getByRole('button').first();
+  await expect(row.locator('[data-row-status]')).toHaveText('Answering');
+  // The row stays usable, and only its Delete is off: the agent does not delete a running answer.
   await expect(open).toBeEnabled();
+  await expect(page.locator('#chat-new')).toBeEnabled();
+  await expect(row.getByRole('button').last()).toBeDisabled();
+
+  const title = open.locator('span').first();
+  await expect(title).toHaveText(longTitle);
+  expect(await title.evaluate((span) => span.scrollWidth > span.clientWidth)).toBe(true);
+  expect(await title.evaluate((span) => getComputedStyle(span).textOverflow)).toBe('ellipsis');
+  // The word is whole, and the row does not grow past the sidebar.
+  const status = row.locator('[data-row-status]');
+  expect(await status.evaluate((span) => span.scrollWidth <= span.clientWidth)).toBe(true);
+  expect(await open.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true);
+
+  await page.locator('#chat-stop-button').click();
+  await expect(row.locator('[data-row-status]')).toHaveCount(0);
+  await expect(row.getByRole('button').last()).toBeEnabled();
 });
 
 test('the sidebar in both themes at the smallest, the initial and a full-screen window', async ({
