@@ -350,9 +350,16 @@
   margin-block: var(--space-4);
 }
 
+.memoryTitle {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
 .memorySearch {
+  flex: 0 1 20rem;
   max-width: 20rem;
   min-width: 12rem;
+  width: auto;
 }
 
 .memoryCards {
@@ -370,6 +377,9 @@
 }
 
 .cardOpen {
+  color: var(--foreground);
+  font-size: var(--text-body-size);
+  font-weight: 600;
   height: auto;
   justify-content: flex-start;
   padding: 0;

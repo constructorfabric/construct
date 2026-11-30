@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Card,
+  CardAction,
   CardContent,
   CardHeader,
   CardTitle,
@@ -177,9 +178,11 @@ function ThingCard({
               {thing.name}
             </Button>
           </CardTitle>
-          <Text typography="meta" tone="muted" render={<span />} className={styles.cardChanged}>
-            {agoText(card.changed, now)}
-          </Text>
+          <CardAction>
+            <Text typography="meta" tone="muted" render={<span />} className={styles.cardChanged}>
+              {agoText(card.changed, now)}
+            </Text>
+          </CardAction>
         </CardHeader>
         <CardContent>
           {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
@@ -269,7 +272,7 @@ function List({
   return (
     <>
       <div className={styles.memoryHead}>
-        <div>
+        <div className={styles.memoryTitle}>
           <Heading typography="display" render={<h1 />}>
             {t('MemoryPage.Title')}
           </Heading>
