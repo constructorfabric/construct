@@ -47,6 +47,10 @@ impl Stand {
         let (data, socket) = (base.join("data"), base.join("run").join("agent.sock"));
         let (addr, bodies) = provider(turns);
         let settings = Settings::open(&base.join("config")).unwrap();
+        // A person who has answered the first-start question: collection follows the switches.
+        settings
+            .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
         let model = json!({ "model": {
             "base_url": format!("http://127.0.0.1:{}/v1", addr.port()), "model": "m", "api_key": "k" } });
         settings

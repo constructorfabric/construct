@@ -47,6 +47,10 @@ impl Stand {
         ));
         let _ = std::fs::remove_dir_all(&root);
         let settings = Settings::open(&root.join("config")).unwrap();
+        // A person who has answered the first-start question: collection follows the switches.
+        settings
+            .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
         // A model is set, so a queued prompt would really be sent.
         let model =
             json!({ "model": { "base_url": "http://127.0.0.1:9", "model": "m", "api_key": "k" } });

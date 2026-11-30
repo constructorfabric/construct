@@ -217,6 +217,10 @@ impl Rig {
         before(&data);
         let (addr, bodies) = provider(turns);
         let settings = Settings::open(&base.join("config")).unwrap();
+        // A person who has answered the first-start question: collection follows the switches.
+        settings
+            .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
         use_provider(&settings, addr);
         let workspace = Arc::new(Workspace::open(&data).unwrap());
         ensure_default(&workspace).unwrap();

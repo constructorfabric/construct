@@ -298,6 +298,12 @@ impl OwnStore for Erase {
 /// only from the next pass.
 pub type Switch = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+/// Tells whether the person has yet to answer the first-start question. While it says so, a pass
+/// reads nothing at all and saves no position, so that once the person agrees each chosen source
+/// is read from nothing, its last 30 days included, and a source left off starts under the plain
+/// rule of [`Switch`] from then on.
+pub type Hold = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Whether the switch, when there is one, lets `tool` be stored.
 fn is_on(switch: Option<&Switch>, tool: &str) -> bool {
     switch.is_none_or(|on| on(tool))
@@ -333,11 +339,22 @@ pub fn snapshots(data_dir: &Path) -> Vec<Box<dyn Snapshot>> {
 /// unreadable progress file), the reason is in the status of every tool.
 #[must_use]
 pub fn spawn(tools: Registry, paths: io::Result<(PathBuf, PathBuf)>, stats: &Stats) -> Sender<()> {
-    spawn_observed(tools, Vec::new(), paths, stats, None, None, None, None)
+    spawn_observed(
+        tools,
+        Vec::new(),
+        paths,
+        stats,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
 }
 
 /// Like [`spawn`], with the [`Snapshot`] sources to read besides the tools, a [`Switch`] that
-/// decides per source whether its sessions are stored, an [`Observer`] that is told of every new
+/// decides per source whether its sessions are stored, a [`Hold`] that keeps every source unread
+/// until the person has answered, an [`Observer`] that is told of every new
 /// turn, a [`Recorder`] that is told of every new record and the [`Erase`] handle of the
 /// person's erasure.
 #[must_use]
@@ -348,6 +365,7 @@ pub fn spawn_observed(
     paths: io::Result<(PathBuf, PathBuf)>,
     stats: &Stats,
     switch: Option<Switch>,
+    hold: Option<Hold>,
     observer: Option<Observer>,
     recorder: Option<Recorder>,
     erase: Option<Erase>,
@@ -372,6 +390,10 @@ pub fn spawn_observed(
         .map(|follower| follower.with_snapshots(snapshots))
         .map(|follower| match switch {
             Some(switch) => follower.with_switch(switch),
+            None => follower,
+        })
+        .map(|follower| match hold {
+            Some(hold) => follower.with_hold(hold),
             None => follower,
         })
         .map(|follower| match erase {
@@ -420,6 +442,8 @@ pub struct Follower<S: Sink> {
     read_errors: HashMap<String, String>,
     /// Which tools may be stored; all of them when there is none.
     switch: Option<Switch>,
+    /// Keeps every source unread while the person has not answered; none when there is none.
+    hold: Option<Hold>,
     /// The person's erasure, when the follower is given one.
     erase: Option<Erase>,
     /// The tools and sources that have not been read while switched on since an erasure: while
@@ -451,6 +475,7 @@ impl<S: Sink> Follower<S> {
             checked: HashMap::new(),
             read_errors: HashMap::new(),
             switch: None,
+            hold: None,
             erase: None,
             unsettled: HashSet::new(),
         })
@@ -535,6 +560,13 @@ impl<S: Sink> Follower<S> {
         self
     }
 
+    /// Reads nothing at all while `hold` says the person has not answered (see [`Hold`]).
+    #[must_use]
+    pub fn with_hold(mut self, hold: Hold) -> Self {
+        self.hold = Some(hold);
+        self
+    }
+
     /// Looks at every file once. A tool whose files cannot be listed, or a file that cannot
     /// be read, is shown in `status` and left for the next pass.
     ///
@@ -549,6 +581,16 @@ impl<S: Sink> Follower<S> {
         let _pass = erase.as_ref().map(|e| crate::sync::lock(&e.0.pass));
         self.forget_if_erased();
         let names = self.names();
+        // Before the person answers, nothing is read and no position is saved: every source is off.
+        if self.hold.as_ref().is_some_and(|held| held()) {
+            for name in &names {
+                self.stats.update(name, |s| {
+                    s.off = true;
+                    s.scanning = false;
+                });
+            }
+            return Ok(());
+        }
         let Self {
             tools,
             snapshots,

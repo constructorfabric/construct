@@ -98,6 +98,10 @@ fn settings_with(base_url: &str, key: &str) -> Settings {
     let dir = std::env::temp_dir().join(format!("cb-gateway-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let settings = Settings::open(&dir).unwrap();
+    // A person who has answered the first-start question: collection follows the switches.
+    settings
+        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
     save(&settings, base_url, "gpt-4.1", key);
     settings
 }
@@ -513,6 +517,10 @@ async fn an_address_in_a_hand_edited_file_that_would_send_the_key_in_the_clear_i
     });
     std::fs::write(dir.join("settings.json"), file.to_string()).unwrap();
     let settings = Settings::open(&dir).unwrap();
+    // A person who has answered the first-start question: collection follows the switches.
+    settings
+        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
     let state = ModelState::default();
     let gateway = gateway_with(settings.clone(), state.clone());
     let err = gateway

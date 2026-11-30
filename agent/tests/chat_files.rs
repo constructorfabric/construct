@@ -49,6 +49,10 @@ impl Stand {
         let (data, socket) = (base.join("data"), base.join("run").join("agent.sock"));
         let (addr, bodies) = provider(turns);
         let settings = Settings::open(&base.join("config")).unwrap();
+        // A person who has answered the first-start question: collection follows the switches.
+        settings
+            .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
         let model = json!({ "model": {
             "base_url": format!("http://127.0.0.1:{}/v1", addr.port()), "model": "m", "api_key": "k" } });
         settings
@@ -369,6 +373,10 @@ fn the_program_gives_the_chat_the_tools_and_logs_no_content_and_no_path() {
     )
     .unwrap();
     let settings = Settings::open(&config).unwrap();
+    // A person who has answered the first-start question: collection follows the switches.
+    settings
+        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
     let update = json!({ "model": { "base_url": program_provider(CONTENT), "model": "m",
         "api_key": "k" } });
     settings

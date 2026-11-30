@@ -408,6 +408,10 @@ fn the_socket_command_runs_the_test_over_the_store() {
     let dir =
         std::env::temp_dir().join(format!("construct-agent-model-test-{}", std::process::id()));
     let settings = Settings::open(&dir.join("config")).unwrap();
+    // A person who has answered the first-start question: collection follows the switches.
+    settings
+        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
     let socket = dir.join("run").join("agent.sock");
     let server = Server::bind(&socket).unwrap().with_settings(settings);
     thread::spawn(move || server.serve());

@@ -32,11 +32,23 @@ fn the_agent_follows_the_claude_logs_of_its_home() {
         ),
     )
     .unwrap();
+    // The person has answered the first-start question; before that the agent reads nothing.
+    let config = construct_agent::settings::config_dir_from(
+        Some(dir.join("config")),
+        Some(dir.join("home")),
+        cfg!(target_os = "macos"),
+    )
+    .unwrap();
+    construct_agent::settings::Settings::open(&config)
+        .unwrap()
+        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
 
     let agent = Agent(
         Command::new(env!("CARGO_BIN_EXE_construct-agent"))
             .arg("run")
             .env("HOME", dir.join("home"))
+            .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_RUNTIME_DIR", dir.join("run"))
             .env("XDG_DATA_HOME", dir.join("data"))
             .env("TMPDIR", dir.join("run"))

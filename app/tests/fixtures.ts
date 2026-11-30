@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -276,6 +277,18 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
     const claudeHome = mkdtempSync(path.join(tmpdir(), 'cb-claude-'));
     const configHome = path.join(homeDir, '.config');
     const logPath = path.join(logDir, 'agent.log');
+    // The person has answered the first-start question and kept the switches as they are: a
+    // test that is about the question, or about collection being off, writes its own file.
+    const settingsDir =
+      process.platform === 'darwin'
+        ? path.join(homeDir, 'Library', 'Application Support', 'construct')
+        : path.join(configHome, 'construct');
+    mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      path.join(settingsDir, 'settings.json'),
+      JSON.stringify({ version: 1, answered: true }),
+      { mode: 0o600 },
+    );
     const env = stringEnv({
       XDG_RUNTIME_DIR: runtimeDir,
       TMPDIR: runtimeDir,

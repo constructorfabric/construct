@@ -329,6 +329,10 @@ fn status_shows_the_saved_model_name_and_whether_the_settings_hold_a_complete_mo
     let path = temp_socket("model");
     let root = path.parent().unwrap().parent().unwrap().to_path_buf();
     let settings = Settings::open(&root.join("config")).unwrap();
+    // A person who has answered the first-start question: collection follows the switches.
+    settings
+        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
     let model = ModelState::default();
     let server = Server::bind(&path)
         .unwrap()

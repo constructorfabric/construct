@@ -187,6 +187,10 @@ impl Env {
         let socket = base.join("run").join("construct").join("agent.sock");
         let data = base.join("data");
         let settings = Settings::open(&base.join("config")).unwrap();
+        // A person who has answered the first-start question: collection follows the switches.
+        settings
+            .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
         let update = json!({ "model": { "base_url": base_url, "model": "m", "api_key": KEY } });
         settings
             .apply(Update::parse(&update.to_string()).unwrap())

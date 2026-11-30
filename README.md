@@ -41,7 +41,8 @@ Open Status in the app to see why the Construct agent is unavailable on Windows.
 - **Reads your AI tools.** The agent follows the session logs of Claude Code and Codex, and the chats
   and Cowork sessions the Claude app keeps on a Mac, and turns every prompt and answer into a record,
   within seconds. Their files are only opened for reading; the Claude app's cache is read from a copy
-  that is removed after each read.
+  that is removed after each read. Nothing is read until you agree: on a new install every source is
+  off, and once you agree, the sources you chose are read from their last 30 days.
 - **Keeps the records on your computer.** The agent stores the records as plain files in its data directory.
 - **Runs the Construct gear.** On Linux x86_64 and on macOS (Apple Silicon) the agent starts the Construct gear inside itself, next to an
   embedded PostgreSQL database with pgvector that serves graph storage. Nothing listens beyond your machine:
