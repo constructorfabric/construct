@@ -15,6 +15,7 @@ import {
   writeLine,
 } from './fixtures';
 import type { Session } from './fixtures';
+import { screenshotBothThemes } from './screenshots';
 
 // The agent looks at the session files every 5 seconds. A wait is for several passes, so a slow
 // runner does not turn it red; a wait that ends at once when the agent has done what it should.
@@ -152,12 +153,78 @@ const master = (page: Page): Locator =>
   page.getByRole('switch', { name: 'Collect from my coding tools' });
 const claude = (page: Page): Locator => page.getByRole('switch', { name: 'Claude Code' });
 const codex = (page: Page): Locator => page.getByRole('switch', { name: 'Codex' });
+const chatgpt = (page: Page): Locator => page.getByRole('switch', { name: 'ChatGPT' });
+const claudeApp = (page: Page): Locator =>
+  page.getByRole('switch', { name: 'Claude', exact: true });
 
-test('the three switches start on', async ({ collectionPage: page }) => {
-  for (const toggle of [master(page), claude(page), codex(page)]) {
+/** Both themes, with the Collection section at the top of the window instead of the form above it. */
+async function screenshotSection(page: Page, name: string): Promise<void> {
+  await page.locator('#collection-section-title').evaluate((heading) => {
+    heading.scrollIntoView({ block: 'start' });
+  });
+  await screenshotBothThemes(page, name);
+}
+
+/** Whether the agent's own `status` shows `source` switched off. */
+function offInAgent(session: Session, source: string): boolean {
+  const status: unknown = JSON.parse(
+    execFileSync(agentBinary, ['status'], { env: session.env, encoding: 'utf8' }),
+  );
+  if (!isRecord(status) || !isRecord(status.connectors)) {
+    return false;
+  }
+  const entry = status.connectors[source];
+  return isRecord(entry) && entry.off === true;
+}
+
+test('the switches start on', async ({ collectionPage: page }) => {
+  for (const toggle of [master(page), claude(page), codex(page), chatgpt(page), claudeApp(page)]) {
     await expect(toggle).toBeChecked();
     await expect(toggle).toBeEnabled();
   }
+});
+
+test('the ChatGPT and Claude app switches each turn their own source off in the agent', async ({
+  session,
+  collectionPage: page,
+}) => {
+  await chatgpt(page).click();
+  await expect(chatgpt(page)).not.toBeChecked();
+  await expect.poll(() => offInAgent(session, 'chatgpt'), { timeout: waitMs }).toBe(true);
+  expect(offInAgent(session, 'codex')).toBe(false);
+  expect(offInAgent(session, 'claude-app')).toBe(false);
+
+  await claudeApp(page).click();
+  await expect(claudeApp(page)).not.toBeChecked();
+  await expect.poll(() => offInAgent(session, 'claude-app'), { timeout: waitMs }).toBe(true);
+
+  await chatgpt(page).click();
+  await expect(chatgpt(page)).toBeChecked();
+  await expect.poll(() => offInAgent(session, 'chatgpt'), { timeout: waitMs }).toBe(false);
+  expect(offInAgent(session, 'claude-app')).toBe(true);
+});
+
+test('an app that is not on this computer says so, and stops saying it once it is', async ({
+  session,
+  collectionPage: page,
+}) => {
+  const support = path.join(session.homeDir, 'Library', 'Application Support');
+  const chatgptHint = page.locator('#collection-chatgpt-hint');
+  const claudeAppHint = page.locator('#collection-claude-app-hint');
+  await expect(chatgptHint).toHaveText('Not installed on this computer.');
+  await expect(claudeAppHint).toHaveText('Not installed on this computer.');
+  await screenshotSection(page, 'collection-apps-not-installed');
+
+  mkdirSync(path.join(support, 'Codex'), { recursive: true });
+  await expect(chatgptHint).toHaveCount(0, { timeout: waitMs });
+  await expect(claudeAppHint).toHaveText('Not installed on this computer.');
+
+  mkdirSync(path.join(support, 'Claude'), { recursive: true });
+  await expect(claudeAppHint).toHaveText(
+    'Only conversations opened in the Claude app on this computer.',
+    { timeout: waitMs },
+  );
+  await screenshotSection(page, 'collection-apps-installed');
 });
 
 test('the switches can be reached and operated by keyboard', async ({ collectionPage: page }) => {
@@ -166,6 +233,11 @@ test('the switches can be reached and operated by keyboard', async ({ collection
   await page.keyboard.press('Space');
   await expect(master(page)).not.toBeChecked();
   await expect(codex(page)).toBeDisabled();
+  // The two app sources are on on their own, and show off under the master.
+  for (const toggle of [chatgpt(page), claudeApp(page)]) {
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeDisabled();
+  }
   await page.keyboard.press('Space');
   await expect(master(page)).toBeChecked();
 
@@ -176,6 +248,14 @@ test('the switches can be reached and operated by keyboard', async ({ collection
   await page.keyboard.press('Space');
   await expect(codex(page)).not.toBeChecked();
   await expect(claude(page)).toBeChecked();
+
+  await page.keyboard.press('Tab');
+  await expect(chatgpt(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(claudeApp(page)).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(claudeApp(page)).not.toBeChecked();
+  await expect(chatgpt(page)).toBeChecked();
 });
 
 test('Codex off collects nothing written meanwhile, and Codex on collects what comes after', async ({
@@ -226,14 +306,16 @@ test('the master switch turns both tools off and keeps what each tool had', asyn
   collectionPage: page,
 }) => {
   test.setTimeout(4 * waitMs);
-  // Codex has its own switch off before the master goes off.
+  // Codex and ChatGPT have their own switch off before the master goes off.
   await codex(page).click();
   await expect(codex(page)).not.toBeChecked();
+  await chatgpt(page).click();
+  await expect(chatgpt(page)).not.toBeChecked();
 
   await master(page).click();
   await expect(master(page)).not.toBeChecked();
-  // Under an off master both show off and cannot be changed.
-  for (const toggle of [claude(page), codex(page)]) {
+  // Under an off master every source shows off and cannot be changed.
+  for (const toggle of [claude(page), codex(page), chatgpt(page), claudeApp(page)]) {
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toBeDisabled();
   }
@@ -250,6 +332,8 @@ test('the master switch turns both tools off and keeps what each tool had', asyn
   await expect(claude(page)).toBeChecked();
   await expect(claude(page)).toBeEnabled();
   await expect(codex(page)).not.toBeChecked();
+  await expect(chatgpt(page)).not.toBeChecked();
+  await expect(claudeApp(page)).toBeChecked();
   claudePrompt(session, 'claude after on');
   codexSession.prompt('codex still off');
   await expect
@@ -266,6 +350,8 @@ test('the switches keep their state when the app and the agent are restarted', a
     await openSettings(page, 'Collection');
     await codex(page).click();
     await expect(codex(page)).not.toBeChecked();
+    await claudeApp(page).click();
+    await expect(claudeApp(page)).not.toBeChecked();
   });
   await restartAgent(session);
 
@@ -274,6 +360,8 @@ test('the switches keep their state when the app and the agent are restarted', a
     await expect(master(page)).toBeChecked();
     await expect(claude(page)).toBeChecked();
     await expect(codex(page)).not.toBeChecked();
+    await expect(chatgpt(page)).toBeChecked();
+    await expect(claudeApp(page)).not.toBeChecked();
 
     await master(page).click();
     await expect(master(page)).not.toBeChecked();

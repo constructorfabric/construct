@@ -9,6 +9,14 @@ import { SwitchRow } from './components/SwitchRow';
 import { OutcomeMessage } from './ModelSettingsForm';
 import { ScreenGrants } from './ScreenGrants';
 
+/** Whether the running agent says the app of `source` is not on this computer. */
+function notInstalled(status: AgentStatus | null, source: string): boolean {
+  return (
+    status?.state === 'running' &&
+    (status.connectors ?? []).some((c) => c.name === source && c.notInstalled)
+  );
+}
+
 export function CollectionSettingsForm({
   settings,
   supportsScreen,
@@ -73,6 +81,28 @@ export function CollectionSettingsForm({
           checked={settings.enabled && settings.codex}
           disabled={!settings.enabled}
           onChange={(codex) => void save({ codex })}
+        />
+        <SwitchRow
+          id="collection-chatgpt"
+          label={t('CollectionSettingsForm.ChatGpt')}
+          description={
+            notInstalled(status, 'chatgpt') ? t('CollectionSettingsForm.NotInstalled') : undefined
+          }
+          checked={settings.enabled && settings.chatgpt}
+          disabled={!settings.enabled}
+          onChange={(chatgpt) => void save({ chatgpt })}
+        />
+        <SwitchRow
+          id="collection-claude-app"
+          label={t('CollectionSettingsForm.ClaudeApp')}
+          description={
+            notInstalled(status, 'claude-app')
+              ? t('CollectionSettingsForm.NotInstalled')
+              : t('CollectionSettingsForm.ClaudeAppHint')
+          }
+          checked={settings.enabled && settings.claudeApp}
+          disabled={!settings.enabled}
+          onChange={(claudeApp) => void save({ claudeApp })}
         />
       </div>
       {supportsScreen && (

@@ -19,6 +19,10 @@ export interface CollectionSettings {
   readonly enabled: boolean;
   readonly claudeCode: boolean;
   readonly codex: boolean;
+  /** The ChatGPT app's chats. */
+  readonly chatgpt: boolean;
+  /** The Claude app's chats and Cowork sessions. */
+  readonly claudeApp: boolean;
   /** The time in the person's apps and websites: off until the person turns it on. */
   readonly screen: boolean;
 }
@@ -130,8 +134,8 @@ export function parseCollectionInput(value: unknown): CollectionInput | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { enabled, claudeCode, codex, screen } = value;
-  const given = [enabled, claudeCode, codex, screen];
+  const { enabled, claudeCode, codex, chatgpt, claudeApp, screen } = value;
+  const given = [enabled, claudeCode, codex, chatgpt, claudeApp, screen];
   if (given.every((flag) => flag === undefined)) {
     return null;
   }
@@ -142,6 +146,8 @@ export function parseCollectionInput(value: unknown): CollectionInput | null {
     ...(typeof enabled === 'boolean' && { enabled }),
     ...(typeof claudeCode === 'boolean' && { claudeCode }),
     ...(typeof codex === 'boolean' && { codex }),
+    ...(typeof chatgpt === 'boolean' && { chatgpt }),
+    ...(typeof claudeApp === 'boolean' && { claudeApp }),
     ...(typeof screen === 'boolean' && { screen }),
   };
 }
@@ -152,6 +158,8 @@ export function collectionSetLine(input: CollectionInput): string {
     enabled: input.enabled,
     claude_code: input.claudeCode,
     codex: input.codex,
+    chatgpt: input.chatgpt,
+    claude_app: input.claudeApp,
     screen: input.screen,
   };
   return `settings-set ${JSON.stringify({ collection })}`;
@@ -209,7 +217,9 @@ export function parseSettingsReply(line: string): SettingsResult {
     !isRecord(collection) ||
     typeof collection.enabled !== 'boolean' ||
     typeof collection.claude_code !== 'boolean' ||
-    typeof collection.codex !== 'boolean'
+    typeof collection.codex !== 'boolean' ||
+    typeof collection.chatgpt !== 'boolean' ||
+    typeof collection.claude_app !== 'boolean'
   ) {
     throw new Error('the agent reply has no collection settings');
   }
@@ -228,6 +238,8 @@ export function parseSettingsReply(line: string): SettingsResult {
       enabled: collection.enabled,
       claudeCode: collection.claude_code,
       codex: collection.codex,
+      chatgpt: collection.chatgpt,
+      claudeApp: collection.claude_app,
       screen: collection.screen,
     },
     supportsScreen: supports.screen,

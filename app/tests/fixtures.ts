@@ -40,6 +40,8 @@ export interface Session {
   readonly agent: ChildProcess;
   readonly appArgs: readonly string[];
   readonly env: Record<string, string>;
+  /** The agent's `HOME`, private to the test. */
+  readonly homeDir: string;
   /** The agent's `XDG_CONFIG_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. */
   readonly configHome: string;
   readonly codexHome: string;
@@ -315,6 +317,7 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
           return agent;
         },
         env,
+        homeDir,
         configHome,
         codexHome,
         claudeHome,
