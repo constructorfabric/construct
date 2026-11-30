@@ -1,4 +1,5 @@
 import { webAddress } from './external';
+import { panelUserAgent } from './link-panel';
 
 /** What the Glasshouse page and the main process say to each other, and the rules for addresses. */
 
@@ -139,11 +140,7 @@ export function startAddress(
  * token stays: sites read it.
  */
 export function glasshouseUserAgent(base: string, version: string): string {
-  const keep = base
-    .split(' ')
-    .filter((token) => !token.startsWith('Electron/') && !token.endsWith(`/${version}`))
-    .join(' ');
-  return `${keep} Construct/${version}`;
+  return `${panelUserAgent(base, version)} Construct/${version}`;
 }
 
 /** What a failed load means for the person, by Chromium's error code. */

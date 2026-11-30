@@ -458,5 +458,18 @@
   "MemoryPage.Empty.Unknown": "Things appear here as Construct learns them. Whether collection is on is not known right now.",
   "MemoryPage.Unavailable.Agent": "The agent is not running, so there is nothing to show. Start it and this page fills in by itself.",
   "MemoryPage.Unavailable.NotReady": "Construct is not ready yet. This page fills in by itself when it is.",
-  "MemoryPage.Unavailable.Other": "Memory is not available: {{reason}}"
+  "MemoryPage.Unavailable.Other": "Memory is not available: {{reason}}",
+  "LinkPanel.Label": "Opened link",
+  "LinkPanel.Back": "Back",
+  "LinkPanel.Forward": "Forward",
+  "LinkPanel.Reload": "Reload",
+  "LinkPanel.Address": "Address",
+  "LinkPanel.Loading": "Loading",
+  "LinkPanel.OpenOutside": "Open in system browser",
+  "LinkPanel.Close": "Close",
+  "LinkPanel.DownloadRefused": "Downloads are not saved here. Open the page in the system browser to download.",
+  "Browser.Leave.Message": "Leave this page?",
+  "Browser.Leave.Detail": "Changes you made on it may not be saved.",
+  "Browser.Leave.Leave": "Leave",
+  "Browser.Leave.Stay": "Stay"
 }

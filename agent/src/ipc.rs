@@ -7,7 +7,11 @@
 //! service of the agent is registered, and no `service` when that cannot be told; `database`
 //! and `construct` are each `{"state": ..., "reason": ...}`, see [`status_response`]),
 //! `settings-get`, `settings-set <JSON object>` (the fields to change; see `settings`), and
-//! `settings-test [JSON object]` (the checks on the model; see `model_test`).
+//! `settings-test [JSON object]` (the checks on the model; see `model_test`). With the
+//! `claude-code` harness chosen (the `chat.harness` setting) it
+//! answers one line for Claude Code instead, without tokens (see `claude_code`): `result` is
+//! `works`, `not installed`, `not signed in` or `does not start`. `status` has a `chat` object
+//! with the `harness` and a `label` such as `Claude Code (Max)`.
 //! `backfill [JSON object]` sends the prompts of the past to Construct (see `manage`).
 //! `memory-erase` switches all collection off, has Construct erase everything about the person and
 //! erases the agent's own copies: the collected sessions, the chats and the activity time (see
@@ -56,6 +60,7 @@ pub fn status_response(
     connectors: &serde_json::Value,
     model: &str,
     model_state: &str,
+    chat: &serde_json::Value,
     service_registered: Option<bool>,
     facts: Option<serde_json::Value>,
     activity: Option<serde_json::Value>,
@@ -70,6 +75,7 @@ pub fn status_response(
         "connectors": connectors,
         "model": model,
         "model_state": model_state,
+        "chat": chat,
     });
     if let Some(facts) = facts {
         reply["facts"] = facts;
@@ -183,7 +189,7 @@ mod unix {
     use crate::model::{ModelHealth, ModelState};
     use crate::phone::Service as Phones;
     use crate::screen::Screen;
-    use crate::settings::{Settings, Update};
+    use crate::settings::{Harness, Settings, Update};
 
     /// Mode of the `construct` runtime directory: the user only.
     const DIR_MODE: u32 = 0o700;
@@ -561,7 +567,39 @@ mod unix {
         phones: Option<&'a Phones>,
     }
 
+    /// The model name and the `chat` field of `status`: which harness the chat runs on. Claude
+    /// Code is asked only while it is the chosen one, and a check of the last 15 seconds is reused.
+    fn chat_status(
+        harness: Option<Harness>,
+        model_name: String,
+        model_state: ModelHealth,
+        model: &ModelState,
+    ) -> (String, serde_json::Value) {
+        if harness == Some(Harness::ClaudeCode) {
+            let health = model.claude_code().get();
+            let mut chat = health.to_json();
+            chat["label"] = health.label().into();
+            let name = if health.works() {
+                "Claude Code".to_string()
+            } else {
+                model_name
+            };
+            return (name, chat);
+        }
+        let label = if model_state == ModelHealth::NotConfigured {
+            "my model (not set)"
+        } else {
+            "my model"
+        };
+        (
+            model_name,
+            serde_json::json!({ "harness": "model", "label": label }),
+        )
+    }
+
     /// Never log, or return in an error, any part of `line`: it can hold a key.
+    // One arm for each command of the socket.
+    #[allow(clippy::too_many_lines)]
     fn reply(line: &[u8], shared: &Shared) -> String {
         let settings = shared.settings;
         let Ok(line) = std::str::from_utf8(line) else {
@@ -582,18 +620,27 @@ mod unix {
             },
         );
         match (command, settings) {
-            ("status", _) if argument.is_empty() => status_response(
-                std::process::id(),
-                &shared.database.to_json(),
-                &shared.construct.to_json(),
-                &shared.connectors.to_json(),
-                &model_name,
-                model_state.as_str(),
-                (shared.service)(),
-                shared.manage.map(Manager::status),
-                shared.activity.map(Feed::to_json),
-                shared.screen.map(Screen::status),
-            ),
+            ("status", _) if argument.is_empty() => {
+                let (model_name, chat) = chat_status(
+                    settings.map(Settings::harness),
+                    model_name,
+                    model_state,
+                    shared.model,
+                );
+                status_response(
+                    std::process::id(),
+                    &shared.database.to_json(),
+                    &shared.construct.to_json(),
+                    &shared.connectors.to_json(),
+                    &model_name,
+                    model_state.as_str(),
+                    &chat,
+                    (shared.service)(),
+                    shared.manage.map(Manager::status),
+                    shared.activity.map(Feed::to_json),
+                    shared.screen.map(Screen::status),
+                )
+            }
             ("backfill", _) => shared.manage.map_or_else(
                 || error_response("backfill is not available"),
                 |manage| manage.backfill(argument),
@@ -725,6 +772,14 @@ mod unix {
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(Some(chat::WRITE_TIMEOUT))?;
         let mut out = stream.try_clone()?;
+        if settings.harness() == Harness::ClaudeCode {
+            // No tokens: the version and the sign-in only. The answer is kept for `status`.
+            let health = shared.model.claude_code().refresh();
+            let mut answer = health.to_json();
+            answer["label"] = health.label().into();
+            writeln!(stream, "{answer}")?;
+            return Ok(Some(()));
+        }
         crate::model_test::run(
             argument,
             &settings.model(),
@@ -851,6 +906,7 @@ mod tests {
             &serde_json::json!({}),
             "not set",
             "not_configured",
+            &serde_json::json!({ "harness": "model" }),
             None,
             None,
             None,
@@ -861,6 +917,7 @@ mod tests {
         assert_eq!(v["pid"], 7);
         assert_eq!(v["database"], database);
         assert_eq!(v["construct"], construct);
+        assert_eq!(v["chat"]["harness"], "model");
         assert!(v.get("service").is_none());
         assert!(v.get("facts").is_none());
     }
@@ -875,6 +932,7 @@ mod tests {
             &serde_json::json!({}),
             "m",
             "configured",
+            &serde_json::json!({ "harness": "model" }),
             Some(true),
             None,
             None,

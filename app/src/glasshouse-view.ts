@@ -1,5 +1,6 @@
-import { app, clipboard, ClipboardItem, session, WebContentsView } from 'electron';
-import type { BrowserWindow, ClipboardBookmark, Session } from 'electron';
+import { app, clipboard, ClipboardItem } from 'electron';
+import type { BrowserWindow, ClipboardBookmark, Session, WebContents } from 'electron';
+import { BrowserPage, isBounds } from './browser-view';
 import {
   BLOCKED_NOTICE_MS,
   ClipboardHold,
@@ -10,49 +11,11 @@ import {
   screenshotModeOf,
   GLASSHOUSE_STATE_CHANNEL,
   glasshouseUserAgent,
-  problemOf,
   startAddress,
   typedAddress,
   withSandbox,
 } from './glasshouse';
-import type {
-  BlockedAction,
-  Bounds,
-  GlasshouseProblem,
-  GlasshouseState,
-  GoResult,
-} from './glasshouse';
-
-const isBounds = (raw: unknown): raw is Bounds => {
-  if (typeof raw !== 'object' || raw === null) {
-    return false;
-  }
-  return ['x', 'y', 'width', 'height'].every((key) => {
-    const value: unknown = Reflect.get(raw, key);
-    return typeof value === 'number' && Number.isFinite(value);
-  });
-};
-
-/** Makes the page's session refuse what the page must never get, and name the browser in its requests. */
-function configureSession(ses: Session): string {
-  const userAgent = glasshouseUserAgent(ses.getUserAgent(), app.getVersion());
-  ses.setUserAgent(userAgent);
-  // Camera, microphone, location, notifications and the rest are refused without a prompt.
-  ses.setPermissionRequestHandler((_contents, _permission, callback) => {
-    callback(false);
-  });
-  ses.setPermissionCheckHandler(() => false);
-  ses.setDevicePermissionHandler(() => false);
-  // A document without `allow-modals` cannot print: Chromium ignores `window.print()` there.
-  ses.webRequest.onHeadersReceived((details, callback) => {
-    if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') {
-      callback({});
-      return;
-    }
-    callback({ responseHeaders: withSandbox(details.responseHeaders ?? {}) });
-  });
-  return userAgent;
-}
+import type { BlockedAction, GlasshouseState, GoResult } from './glasshouse';
 
 /** What the clipboard held: every type of every item, and a text that tells two clipboards apart. */
 interface Saved {
@@ -104,17 +67,34 @@ const systemClipboard = {
   },
 };
 
+/** Sandboxes every document and frame the page loads, which keeps it from printing. */
+function configureSession(ses: Session): void {
+  // A document without `allow-modals` cannot print: Chromium ignores `window.print()` there.
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') {
+      callback({});
+      return;
+    }
+    callback({ responseHeaders: withSandbox(details.responseHeaders ?? {}) });
+  });
+}
+
 /**
- * The web page of the Glasshouse page: one view that lives as long as the app does, so it keeps
- * running while another page is open. The page's own window has no connection to it but the box
- * it is shown in.
+ * The web page of the Glasshouse page, on a `BrowserPage`: made when the page is first shown, it
+ * keeps running while another page of the app is open. What restricted mode adds to `BrowserPage`:
+ * - the sandbox header on every document, so the page cannot print;
+ * - the refused shortcuts (print, developer tools) and print, each said in the app's window;
+ * - the clipboard, kept to the page and put back when it loses the focus;
+ * - the window kept out of screenshots while the page is shown, or a notice where it cannot be;
+ * - the start address, and a page that closed itself shown as stopped, with Reload.
+ * Like the link panel's, the page gets no download, no developer tools and no permission prompt;
+ * unlike it, it gets no permission at all and keeps Electron's choice of client certificate.
  */
 export class Glasshouse {
-  private view: WebContentsView | null = null;
-  private problem: GlasshouseProblem | null = null;
-  // What was last asked for: a failed or crashed load is tried again from here.
-  private attempt = '';
-  private shown = false;
+  private readonly page: BrowserPage;
+  private bounds: unknown = null;
+  // The address of a page that closed itself: it shows as stopped until Reload or a new address.
+  private closedAt: string | null = null;
   // The start address waits here while the notice about the screenshot shows.
   private pendingStart: string | null = null;
   private blocked: BlockedAction | null = null;
@@ -133,18 +113,42 @@ export class Glasshouse {
   ) {
     this.screenshot = screenshotModeOf(platform);
     this.screen = new ScreenGuard(this.screenshot);
+    this.page = new BrowserPage(window, {
+      partition: GLASSHOUSE_PARTITION,
+      userAgent: (base) => glasshouseUserAgent(base, app.getVersion()),
+      // Camera, microphone, location, notifications and the rest are refused without a prompt.
+      permissions: new Set(),
+      refuseClientCertificates: false,
+      configureSession,
+      configurePage: (contents) => {
+        this.configurePage(contents);
+      },
+      // A download is refused; nothing is saved, and the app's window says so.
+      onDownload: () => {
+        this.refuse('download');
+      },
+      onChange: () => {
+        this.publish();
+      },
+      onCrash: () => {
+        void this.clipboard.release();
+      },
+      // A page that closed itself is not made again on its own: one that closes itself as it
+      // loads would do so for ever. It shows as stopped, and Reload makes it again.
+      onClosed: (address) => {
+        void this.clipboard.release();
+        this.closedAt = address;
+        this.publish();
+      },
+    });
   }
 
   state(): GlasshouseState {
-    const contents = this.view?.webContents;
-    const history = contents?.navigationHistory;
+    const navigation = this.page.navigation();
     return {
-      address: contents?.getURL() || this.attempt,
-      loading: contents?.isLoading() ?? false,
-      canGoBack: history?.canGoBack() ?? false,
-      canGoForward: history?.canGoForward() ?? false,
+      ...navigation,
+      ...(this.closedAt === null ? {} : { address: this.closedAt, problem: { kind: 'crashed' } }),
       noStartAddress: startAddress(this.env) === null,
-      problem: this.problem,
       screenshot: this.screenshot,
       waiting: this.pendingStart !== null,
       blocked: this.blocked,
@@ -153,30 +157,22 @@ export class Glasshouse {
 
   show(rawBounds: unknown): GlasshouseState {
     const window = this.window();
-    if (window === null || !isBounds(rawBounds)) {
+    if (window === null || window.isDestroyed() || !isBounds(rawBounds)) {
       return this.state();
     }
-    const view = this.view ?? this.create();
-    const bounds = {
-      x: Math.round(rawBounds.x),
-      y: Math.round(rawBounds.y),
-      width: Math.max(0, Math.round(rawBounds.width)),
-      height: Math.max(0, Math.round(rawBounds.height)),
-    };
-    view.setBounds(bounds);
+    if (this.closedAt === null && this.page.ensure()) {
+      this.start();
+    }
+    this.page.show(rawBounds);
+    this.bounds = rawBounds;
     this.watch(window);
     this.screen.show(window);
-    this.shown = true;
-    view.setVisible(this.problem === null);
-    if (!window.contentView.children.includes(view)) {
-      window.contentView.addChildView(view);
-    }
     return this.state();
   }
 
   hide(): void {
-    this.shown = false;
-    this.view?.setVisible(false);
+    this.bounds = null;
+    this.page.hide();
     this.screen.hide();
     void this.clipboard.release();
   }
@@ -187,38 +183,78 @@ export class Glasshouse {
       return 'refused';
     }
     this.pendingStart = null;
-    this.open(address);
+    this.reopen();
+    this.page.load(address);
     return 'opened';
   }
 
   step(raw: unknown): void {
-    const contents = this.view?.webContents;
-    if (contents === undefined) {
+    const closedAt = this.closedAt;
+    if (closedAt !== null) {
+      // Only Reload brings back a page that closed itself, at its address or the start address.
+      if (raw === 'reload') {
+        this.reopen();
+        const address = closedAt === '' ? startAddress(this.env) : closedAt;
+        if (address !== null) {
+          this.page.load(address);
+        }
+      }
       return;
     }
-    if (raw === 'continue') {
-      const start = this.pendingStart;
-      this.pendingStart = null;
-      if (start === null) {
-        return;
-      }
-      this.open(start);
-    } else if (raw === 'back' || raw === 'forward') {
-      // The page it goes to replaces a failed one; a load that fails again sets the problem again.
-      this.setProblem(null);
-      if (raw === 'back') {
-        contents.navigationHistory.goBack();
-      } else {
-        contents.navigationHistory.goForward();
-      }
-      this.publish();
-    } else if (raw === 'reload') {
-      if (this.problem !== null && this.attempt !== '') {
-        this.open(this.attempt);
-      } else {
-        contents.reload();
-      }
+    if (raw !== 'continue') {
+      this.page.step(raw);
+      return;
     }
+    const start = this.pendingStart;
+    this.pendingStart = null;
+    if (start !== null && this.page.isOpen()) {
+      this.page.load(start);
+    }
+  }
+
+  /** Makes a new page for one that closed itself, in the box the page was last shown in. */
+  private reopen(): void {
+    if (this.closedAt === null) {
+      return;
+    }
+    this.closedAt = null;
+    this.page.ensure();
+    this.page.show(this.bounds);
+  }
+
+  /** A new page opens the start address, or waits with it while the notice about the screenshot shows. */
+  private start(): void {
+    const start = startAddress(this.env);
+    if (start !== null && this.screenshot === 'open') {
+      // The person reads the notice about the screenshot first; the page asks to go on.
+      this.pendingStart = start;
+    } else if (start !== null) {
+      this.page.load(start);
+    }
+  }
+
+  /** Restricted mode's listeners on the page: shortcuts, the clipboard and print. */
+  private configurePage(contents: WebContents): void {
+    contents.on('before-input-event', (event, input) => {
+      const action = refusedShortcut(input, this.platform);
+      if (action !== null) {
+        event.preventDefault();
+        this.refuse(action);
+      }
+    });
+    contents.on('input-event', (_event, input) => {
+      // The clipboard is read at the first sign of the page (a hover); a click or a key means it has the focus.
+      if (isFocusInput(input.type)) {
+        this.clipboard.engage();
+      } else {
+        this.clipboard.take();
+      }
+    });
+    contents.on('console-message', (event) => {
+      if (/Ignored call to 'print\(\)'/.test(event.message)) {
+        this.refuse('print');
+      }
+    });
   }
 
   /** The clipboard goes back at each moment the page may stop having the focus. */
@@ -255,119 +291,10 @@ export class Glasshouse {
     this.publish();
   }
 
-  private open(address: string): void {
-    this.attempt = address;
-    this.setProblem(null);
-    void this.view?.webContents.loadURL(address).catch(() => {
-      // A refused or aborted load is reported by `did-fail-load`.
-    });
-    this.publish();
-  }
-
-  private setProblem(problem: GlasshouseProblem | null): void {
-    this.problem = problem;
-    this.view?.setVisible(this.shown && problem === null);
-  }
-
   private publish(): void {
     const window = this.window();
     if (window !== null && !window.isDestroyed()) {
       window.webContents.send(GLASSHOUSE_STATE_CHANNEL, this.state());
     }
-  }
-
-  private create(): WebContentsView {
-    const ses = session.fromPartition(GLASSHOUSE_PARTITION);
-    const userAgent = configureSession(ses);
-    // A download is refused; nothing is saved, and the app's window says so.
-    ses.on('will-download', (event) => {
-      event.preventDefault();
-      this.refuse('download');
-    });
-    // No preload, no Node, a sandbox and a session of its own: the page reaches nothing of the app.
-    const view = new WebContentsView({
-      webPreferences: {
-        session: ses,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        // No developer tools for the page, whatever opens them: a shortcut, the menu or a script.
-        devTools: false,
-      },
-    });
-    const contents = view.webContents;
-    contents.on('before-input-event', (event, input) => {
-      const action = refusedShortcut(input, this.platform);
-      if (action !== null) {
-        event.preventDefault();
-        this.refuse(action);
-      }
-    });
-    contents.on('input-event', (_event, input) => {
-      // The clipboard is read at the first sign of the page (a hover); a click or a key means it has the focus.
-      if (isFocusInput(input.type)) {
-        this.clipboard.engage();
-      } else {
-        this.clipboard.take();
-      }
-    });
-    contents.on('console-message', (event) => {
-      if (/Ignored call to 'print\(\)'/.test(event.message)) {
-        this.refuse('print');
-      }
-    });
-    contents.setUserAgent(userAgent);
-    // A page that asks for a new window gets it in the same page.
-    contents.setWindowOpenHandler(({ url }) => {
-      const address = typedAddress(url);
-      if (address !== null) {
-        this.open(address);
-      }
-      return { action: 'deny' };
-    });
-    // A page's own navigation and a server's redirect both stop at an address that is not a web one:
-    // what Chromium does with such a redirect differs by scheme, and some it hands to the system.
-    const guard = (event: { url: string; preventDefault: () => void }): void => {
-      if (typedAddress(event.url) === null) {
-        event.preventDefault();
-      }
-    };
-    contents.on('will-navigate', guard);
-    contents.on('will-redirect', guard);
-    contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
-      // -3 is a load that another one replaced.
-      if (isMainFrame && code !== -3) {
-        this.attempt = url;
-        this.setProblem(problemOf(code));
-      }
-      this.publish();
-    });
-    contents.on('render-process-gone', () => {
-      void this.clipboard.release();
-      this.setProblem({ kind: 'crashed' });
-      this.publish();
-    });
-    contents.on('did-start-loading', () => {
-      this.publish();
-    });
-    contents.on('did-stop-loading', () => {
-      this.publish();
-    });
-    contents.on('did-navigate-in-page', () => {
-      this.publish();
-    });
-    contents.on('did-navigate', () => {
-      this.attempt = contents.getURL();
-      this.publish();
-    });
-    this.view = view;
-    const start = startAddress(this.env);
-    if (start !== null && this.screenshot === 'open') {
-      // The person reads the notice about the screenshot first; the page asks to go on.
-      this.pendingStart = start;
-    } else if (start !== null) {
-      this.open(start);
-    }
-    return view;
   }
 }
