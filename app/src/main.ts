@@ -53,6 +53,15 @@ import {
   GLASSHOUSE_STEP_CHANNEL,
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
+import {
+  LINK_PANEL_CLOSE_CHANNEL,
+  LINK_PANEL_GET_CHANNEL,
+  LINK_PANEL_HIDE_CHANNEL,
+  LINK_PANEL_OPEN_CHANNEL,
+  LINK_PANEL_SHOW_CHANNEL,
+  LINK_PANEL_STEP_CHANNEL,
+} from './link-panel';
+import { LinkPanel } from './link-panel-view';
 import { createMemoryHandlers } from './memory-calls';
 import {
   MEMORY_DELETE_CHANNEL,
@@ -332,6 +341,21 @@ function startApp(): void {
     ipcMain.handle(GLASSHOUSE_STEP_CHANNEL, (_event, step: unknown) => {
       glasshouse.step(step);
     });
+    // A link of a chat answer opens beside the chat; the page is made by the first link, and goes
+    // when the person closes the panel.
+    const linkPanel = new LinkPanel(() => mainWindow);
+    ipcMain.handle(LINK_PANEL_OPEN_CHANNEL, (_event, url: unknown) => linkPanel.open(url));
+    ipcMain.handle(LINK_PANEL_SHOW_CHANNEL, (_event, bounds: unknown) => linkPanel.show(bounds));
+    ipcMain.handle(LINK_PANEL_HIDE_CHANNEL, () => {
+      linkPanel.hide();
+    });
+    ipcMain.handle(LINK_PANEL_STEP_CHANNEL, (_event, step: unknown) => {
+      linkPanel.step(step);
+    });
+    ipcMain.handle(LINK_PANEL_CLOSE_CHANNEL, () => {
+      linkPanel.close();
+    });
+    ipcMain.handle(LINK_PANEL_GET_CHANNEL, () => linkPanel.state());
     // The handlers come first: a second launch can open a window while the dialog is up.
     if (await moveToApplications()) {
       return;

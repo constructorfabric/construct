@@ -37,22 +37,3 @@
   margin: 0;
   padding: 0 var(--space-3) var(--space-2);
 }
-
-/* The web page is drawn over this box by the main process; the texts below show when it is not. */
-.view {
-  align-items: center;
-  display: flex;
-  flex: 1;
-  justify-content: center;
-  min-height: 0;
-}
-
-.message {
-  display: grid;
-  gap: var(--space-3);
-  justify-items: center;
-  margin: 0;
-  max-width: 28rem;
-  padding: var(--space-4);
-  text-align: center;
-}

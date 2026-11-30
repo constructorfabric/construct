@@ -1,0 +1,122 @@
+import { app } from 'electron';
+import type { BrowserWindow } from 'electron';
+import { BrowserPage } from './browser-view';
+import { webAddress } from './external';
+import {
+  DOWNLOAD_NOTICE_MS,
+  LINK_PANEL_PARTITION,
+  LINK_PANEL_PERMISSIONS,
+  LINK_PANEL_STATE_CHANNEL,
+  closedLinkPanel,
+  panelUserAgent,
+} from './link-panel';
+import type { LinkPanelState } from './link-panel';
+
+/**
+ * The web page of the link panel: the page a link of a chat answer opened, beside the chat. It is
+ * the Glasshouse page's browser without restricted mode. It is made when a link opens it and goes,
+ * with its history, when the person closes the panel, when the page closes itself and when the
+ * window closes. While another page of the app is open it stays, out of sight.
+ */
+export class LinkPanel {
+  private readonly page: BrowserPage;
+  private downloadRefused = false;
+  private downloadTimer: NodeJS.Timeout | null = null;
+  private readonly watched = new WeakSet<BrowserWindow>();
+
+  constructor(private readonly window: () => BrowserWindow | null) {
+    this.page = new BrowserPage(window, {
+      partition: LINK_PANEL_PARTITION,
+      userAgent: (base) => panelUserAgent(base, app.getVersion()),
+      permissions: LINK_PANEL_PERMISSIONS,
+      // A chat answer links to whatever the model was given: no site signs in as the person's device.
+      refuseClientCertificates: true,
+      // A download is not saved from the panel; the panel says so and offers the system browser.
+      onDownload: () => {
+        this.refuseDownload();
+      },
+      onChange: () => {
+        this.publish();
+      },
+      onClosed: () => {
+        this.clearDownloadNotice();
+        this.publish();
+      },
+    });
+  }
+
+  state(): LinkPanelState {
+    if (!this.page.isOpen()) {
+      return closedLinkPanel;
+    }
+    return { open: true, ...this.page.navigation(), downloadRefused: this.downloadRefused };
+  }
+
+  /** Opens a web address in the panel, making its page if the panel was closed. */
+  open(raw: unknown): boolean {
+    const address = webAddress(raw);
+    if (address === null) {
+      return false;
+    }
+    this.page.ensure();
+    this.page.load(address);
+    return true;
+  }
+
+  show(rawBounds: unknown): LinkPanelState {
+    const window = this.window();
+    if (window !== null && !this.watched.has(window)) {
+      this.watched.add(window);
+      // Nothing of the page runs, or plays, once its window is gone.
+      window.on('closed', () => {
+        this.close();
+      });
+    }
+    this.page.show(rawBounds);
+    return this.state();
+  }
+
+  hide(): void {
+    this.page.hide();
+  }
+
+  step(raw: unknown): void {
+    this.page.step(raw);
+  }
+
+  close(): void {
+    if (!this.page.isOpen()) {
+      return;
+    }
+    this.page.close();
+    this.clearDownloadNotice();
+    this.publish();
+  }
+
+  private refuseDownload(): void {
+    this.clearDownloadNotice();
+    this.downloadRefused = true;
+    this.downloadTimer = setTimeout(() => {
+      this.downloadRefused = false;
+      this.downloadTimer = null;
+      this.publish();
+    }, DOWNLOAD_NOTICE_MS);
+    this.downloadTimer.unref();
+    this.publish();
+  }
+
+  private clearDownloadNotice(): void {
+    if (this.downloadTimer !== null) {
+      clearTimeout(this.downloadTimer);
+      this.downloadTimer = null;
+    }
+    this.downloadRefused = false;
+  }
+
+  private publish(): void {
+    const window = this.window();
+    if (window !== null && !window.isDestroyed()) {
+      window.webContents.send(LINK_PANEL_STATE_CHANNEL, this.state());
+    }
+  }
+}

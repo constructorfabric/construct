@@ -63,7 +63,9 @@ Open Status in the app to see why the Construct agent is unavailable on Windows.
   can test the call, and can remove the key. The key is never written to a log or shown in the status. A
   change applies to the next call, with no restart.
 - **Chat.** The Chat page streams the model's answers as Markdown, lets you stop an answer, and keeps your
-  conversations on your computer.
+  conversations on your computer. A link in an answer opens in a panel beside the chat, with Back, Forward,
+  Reload and a button that opens the page in your system browser; the page has its own cookies, apart from
+  the app and the Glasshouse page, and does not save downloads.
 
 The window follows the light or dark theme of your system.
 
