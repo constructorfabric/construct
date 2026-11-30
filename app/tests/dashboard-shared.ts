@@ -15,6 +15,8 @@ export function settingsReply(
       enabled: collecting,
       claude_code: collecting,
       codex: collecting,
+      chatgpt: collecting,
+      claude_app: collecting,
       screen: screen.on,
     },
     supports: { screen: screen.supported },

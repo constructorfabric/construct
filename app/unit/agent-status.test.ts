@@ -207,8 +207,34 @@ describe('the connectors of a status reply', () => {
           skipped: 1,
           unreadable: 0,
           lastTurnAt: Date.parse(at),
+          notInstalled: false,
         },
-        { name: 'codex', state: 'scanning', turns: 0, skipped: 0, unreadable: 0 },
+        {
+          name: 'codex',
+          state: 'scanning',
+          turns: 0,
+          skipped: 0,
+          unreadable: 0,
+          notInstalled: false,
+        },
+      ],
+    });
+  });
+
+  it('reads a tool whose app is not installed, and nothing but `true` as such', () => {
+    const status = parseStatusReply(
+      JSON.stringify({
+        ...base,
+        connectors: {
+          chatgpt: { turns: 0, not_installed: true },
+          'claude-app': { turns: 0, not_installed: 'yes' },
+        },
+      }),
+    );
+    expect(status).toMatchObject({
+      connectors: [
+        { name: 'chatgpt', notInstalled: true },
+        { name: 'claude-app', notInstalled: false },
       ],
     });
   });
