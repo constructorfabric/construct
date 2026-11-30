@@ -12,27 +12,22 @@
 //! The agent starts at login without the person's shell `PATH`, so besides `PATH` the usual
 //! install places are searched, and the answer says which one held the program.
 //!
-//! This runner is not the one of `browser_tabs`: that one is made for `osascript` and returns
-//! its text or "unavailable", while a check here needs the exit status of the call.
+//! The calls run with the limited runner of `browser_tabs`, which gives the exit status too.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 /// The limit for one call of `claude` in a Test.
 pub const CALL_LIMIT: Duration = Duration::from_secs(8);
-/// The limit for one call of `claude` in `status`, whose caller waits a few seconds at most.
-pub const STATUS_LIMIT: Duration = Duration::from_secs(2);
+/// The limit for one call of `claude` in `status`, whose caller waits a few seconds at most. On a
+/// real install `--version` takes 0.06 s and `auth status` 0.9 s.
+pub const STATUS_LIMIT: Duration = Duration::from_millis(2500);
 /// How long `status` reuses an earlier check before it asks again.
 pub const CACHE_TTL: Duration = Duration::from_secs(15);
-/// Most bytes read from either pipe.
-const MAX_OUTPUT: u64 = 32 * 1024;
 /// The text the answer gives a person who is not signed in.
 pub const SIGN_IN_HINT: &str = "Sign in by running `claude` in a terminal";
 
@@ -44,8 +39,9 @@ pub struct Found {
     pub place: &'static str,
 }
 
-/// The install places searched after `PATH`, under the home directory or absolute.
-fn places(home: Option<&Path>) -> Vec<(&'static str, PathBuf)> {
+/// The install places searched after `PATH`: under the home directory, and the system's own when
+/// `system` is set.
+fn places(home: Option<&Path>, system: bool) -> Vec<(&'static str, PathBuf)> {
     let mut list = Vec::new();
     if let Some(home) = home {
         list.push(("~/.local/bin", home.join(".local/bin")));
@@ -54,9 +50,11 @@ fn places(home: Option<&Path>) -> Vec<(&'static str, PathBuf)> {
         list.push(("~/.volta/bin", home.join(".volta/bin")));
         list.push(("~/.bun/bin", home.join(".bun/bin")));
     }
-    list.push(("Homebrew", PathBuf::from("/opt/homebrew/bin")));
-    list.push(("/usr/local/bin", PathBuf::from("/usr/local/bin")));
-    list.push(("/usr/bin", PathBuf::from("/usr/bin")));
+    if system {
+        list.push(("Homebrew", PathBuf::from("/opt/homebrew/bin")));
+        list.push(("/usr/local/bin", PathBuf::from("/usr/local/bin")));
+        list.push(("/usr/bin", PathBuf::from("/usr/bin")));
+    }
     list
 }
 
@@ -66,12 +64,17 @@ fn is_program(path: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// Where to look for `claude`: a `PATH` and a home directory. The agent's own are
-/// [`Search::from_env`]; the tests give theirs.
+/// Where to look for `claude`, and the environment it starts with. The agent's own are
+/// [`Search::from_env`]; the tests give theirs, so no program of the machine they run on counts.
 #[derive(Clone, Debug)]
 pub struct Search {
     pub path: Option<OsString>,
     pub home: Option<PathBuf>,
+    /// Whether the system's own places (Homebrew, `/usr/local/bin`, `/usr/bin`) are searched.
+    pub system: bool,
+    /// The environment `claude` starts with, before the keys and the variables of a parent
+    /// Claude Code session are taken out.
+    pub env: Vec<(OsString, OsString)>,
 }
 
 impl Search {
@@ -80,6 +83,8 @@ impl Search {
         Self {
             path: std::env::var_os("PATH"),
             home: crate::ipc::absolute_env_path("HOME"),
+            system: true,
+            env: std::env::vars_os().collect(),
         }
     }
 }
@@ -96,7 +101,7 @@ pub fn find(search: &Search) -> Option<Found> {
         .filter(|d| d.is_absolute())
         .map(|d| ("PATH", d));
     on_path
-        .chain(places(search.home.as_deref()))
+        .chain(places(search.home.as_deref(), search.system))
         .map(|(place, dir)| (place, dir.join("claude")))
         .find(|(_, candidate)| is_program(candidate))
         .map(|(place, path)| Found { path, place })
@@ -203,72 +208,22 @@ fn is_scrubbed(name: &OsStr) -> bool {
     upper.starts_with("ANTHROPIC_") || upper == "CLAUDECODE" || upper.starts_with("CLAUDE_CODE_")
 }
 
-/// Remove from `command` every variable of `names` that [`is_scrubbed`].
-fn scrub(command: &mut Command, names: impl Iterator<Item = OsString>) {
-    for name in names.filter(|n| is_scrubbed(n)) {
-        command.env_remove(&name);
-    }
-}
-
-/// Runs `program` with `args`, killing it after `limit`; `None` when it cannot start, hangs, or
-/// writes too much. The environment is cleaned of keys and of inherited Claude Code variables.
-fn run(program: &Path, args: &[&str], limit: Duration) -> Option<Done> {
+/// Runs `program` with `args` and the environment of `search` less what [`is_scrubbed`] names;
+/// `None` when it cannot start, outlives `limit`, or writes too much.
+fn run(search: &Search, program: &Path, args: &[&str], limit: Duration) -> Option<Done> {
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    scrub(&mut command, std::env::vars_os().map(|(name, _)| name));
-    let mut child = command.spawn().ok()?;
-    let (tx, rx) = mpsc::channel();
-    for (index, pipe) in [
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let tx = tx.clone();
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(pipe) = pipe {
-                let _ = pipe.take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
-            }
-            let _ = tx.send((index, bytes));
-        });
-    }
-    drop(tx);
-    let deadline = Instant::now() + limit;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let mut out = Vec::new();
-    for _ in 0..2 {
-        // stderr is read to keep the pipe empty, and dropped.
-        match rx.recv_timeout(Duration::from_secs(2)) {
-            Ok((0, bytes)) => out = bytes,
-            Ok(_) => {}
-            Err(_) => return None,
-        }
-    }
-    (out.len() as u64 <= MAX_OUTPUT).then(|| Done {
-        success: status.success(),
-        out: String::from_utf8_lossy(&out).into_owned(),
+    command.args(args).env_clear();
+    command.envs(
+        search
+            .env
+            .iter()
+            .filter(|(name, _)| !is_scrubbed(name))
+            .map(|(name, value)| (name, value)),
+    );
+    let ran = crate::browser_tabs::run_command(command, limit)?;
+    Some(Done {
+        success: ran.status.success(),
+        out: String::from_utf8_lossy(&ran.out).into_owned(),
     })
 }
 
@@ -316,7 +271,7 @@ pub fn check(search: &Search, limit: Duration) -> Health {
             reason,
         }
     };
-    let Some(v) = run(&found.path, &["--version"], limit) else {
+    let Some(v) = run(search, &found.path, &["--version"], limit) else {
         return does_not_start("it did not answer in time or could not be started");
     };
     if !v.success {
@@ -325,7 +280,7 @@ pub fn check(search: &Search, limit: Duration) -> Health {
     let Some(version) = version_of(&v.out) else {
         return does_not_start("its version could not be read");
     };
-    let Some(auth) = run(&found.path, &["auth", "status"], limit) else {
+    let Some(auth) = run(search, &found.path, &["auth", "status"], limit) else {
         return does_not_start("`claude auth status` did not answer in time");
     };
     let json: Option<Value> = serde_json::from_str(auth.out.trim()).ok();
@@ -388,12 +343,12 @@ impl Cache {
         health
     }
 
-    /// Check now, with the longer limit of a Test, and keep the answer.
+    /// Check now, with the longer limit of a Test, and keep the answer. The lock is not held
+    /// while `claude` runs, so a `status` that comes meanwhile is not kept waiting for a Test.
     #[must_use]
     pub fn refresh(&self) -> Health {
-        let mut last = crate::sync::lock(&self.last);
         let health = check(&self.search, CALL_LIMIT);
-        *last = Some((Instant::now(), health.clone()));
+        *crate::sync::lock(&self.last) = Some((Instant::now(), health.clone()));
         health
     }
 }
@@ -421,6 +376,16 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// A search that sees `dir` as its `PATH` and nothing else of this machine.
+    fn on_path(dir: &Path) -> Search {
+        Search {
+            path: Some(dir.into()),
+            home: None,
+            system: false,
+            env: Vec::new(),
+        }
+    }
+
     const LIMIT: Duration = Duration::from_secs(3);
 
     fn run_fake(body: &str) -> Health {
@@ -429,13 +394,6 @@ mod tests {
         let h = check(&on_path(&dir), LIMIT);
         let _ = fs::remove_dir_all(dir);
         h
-    }
-
-    fn on_path(dir: &Path) -> Search {
-        Search {
-            path: Some(dir.into()),
-            home: None,
-        }
     }
 
     const SIGNED_IN: &str = r#"case "$1" in
@@ -490,10 +448,8 @@ esac"#;
     #[test]
     fn missing_is_not_installed() {
         let dir = scratch("missing");
-        let search = Search {
-            path: Some(dir.clone().into()),
-            home: Some(dir.clone()),
-        };
+        let mut search = on_path(&dir);
+        search.home = Some(dir.clone());
         let h = check(&search, LIMIT);
         assert_eq!(h, Health::NotInstalled);
         let j = h.to_json();
@@ -523,12 +479,23 @@ esac"#;
 
     #[test]
     fn an_answer_over_the_cap_does_not_start() {
-        let body = r#"case "$1" in --version) echo 2.1.0;; auth) head -c 200000 /dev/zero | tr '\0' x;; esac"#;
-        let dir = scratch("flood");
-        fake(&dir, body);
-        let h = check(&on_path(&dir), Duration::from_millis(500));
-        let _ = fs::remove_dir_all(dir);
-        assert!(matches!(h, Health::DoesNotStart { .. }), "{h:?}");
+        let cap = crate::browser_tabs::MAX_OUTPUT;
+        // One that is still writing when the limit comes, and one that wrote a little over the cap
+        // and exited at once.
+        for bytes in [cap * 6, cap + 8 * 1024] {
+            let body = format!(
+                r#"case "$1" in --version) echo 2.1.0;; auth) head -c {bytes} /dev/zero | tr '\0' x;; esac"#
+            );
+            let dir = scratch("flood");
+            fake(&dir, &body);
+            let started = Instant::now();
+            let h = check(&on_path(&dir), Duration::from_secs(2));
+            let _ = fs::remove_dir_all(dir);
+            assert!(matches!(h, Health::DoesNotStart { .. }), "{bytes}: {h:?}");
+            if bytes < cap * 2 {
+                assert!(started.elapsed() < Duration::from_secs(1), "{bytes}");
+            }
+        }
     }
 
     #[test]
@@ -557,20 +524,16 @@ esac"#;
             let bin = home.join(relative);
             fs::create_dir_all(&bin).unwrap();
             fake(&bin, SIGNED_IN);
-            let search = Search {
-                path: None,
-                home: Some(home.clone()),
-            };
+            let mut search = on_path(&home);
+            search.path = None;
+            search.home = Some(home.clone());
             let found = find(&search).unwrap();
             assert_eq!((found.place, found.path), (place, bin.join("claude")));
             // A `claude` on PATH wins.
             let other = scratch("onpath");
             fake(&other, SIGNED_IN);
-            let with_path = Search {
-                path: Some(other.clone().into()),
-                home: Some(home.clone()),
-            };
-            assert_eq!(find(&with_path).unwrap().place, "PATH");
+            search.path = Some(other.clone().into());
+            assert_eq!(find(&search).unwrap().place, "PATH");
             let _ = fs::remove_dir_all(home);
             let _ = fs::remove_dir_all(other);
         }
@@ -593,31 +556,35 @@ esac"#;
     }
 
     #[test]
-    fn keys_and_inherited_claude_variables_are_not_passed_on() {
-        let mut command = Command::new("claude");
-        let names = [
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "CLAUDECODE",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CONFIG_DIR",
-            "HOME",
-            "PATH",
-        ];
-        scrub(&mut command, names.iter().map(Into::into));
-        let removed: Vec<_> = command
-            .get_envs()
-            .filter(|(_, value)| value.is_none())
-            .map(|(name, _)| name.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(
-            removed,
-            [
-                "ANTHROPIC_API_KEY",
-                "ANTHROPIC_AUTH_TOKEN",
-                "CLAUDECODE",
-                "CLAUDE_CODE_SESSION_ID"
-            ]
-        );
+    fn the_answer_of_a_test_is_what_status_reuses() {
+        let dir = scratch("refresh");
+        fake(&dir, SIGNED_IN);
+        let cache = Cache::new(on_path(&dir));
+        assert!(cache.refresh().works());
+        let reused = cache.get_with(|| panic!("`status` checked again"));
+        assert!(reused.works());
+    }
+
+    #[test]
+    fn keys_and_the_variables_of_a_parent_session_do_not_reach_claude() {
+        let body = r#"if [ -n "$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN$CLAUDECODE$CLAUDE_CODE_SESSION_ID" ]; then exit 9; fi
+[ "$CLAUDE_CONFIG_DIR" = /somewhere ] || exit 8
+case "$1" in --version) echo 2.1.0;; auth) echo '{"loggedIn":true}';; esac"#;
+        let dir = scratch("env");
+        fake(&dir, body);
+        let mut search = on_path(&dir);
+        search.env = [
+            ("ANTHROPIC_API_KEY", "sk-test-secret"),
+            ("ANTHROPIC_AUTH_TOKEN", "t"),
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "abc"),
+            ("CLAUDE_CONFIG_DIR", "/somewhere"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()))
+        .to_vec();
+        let h = check(&search, LIMIT);
+        let _ = fs::remove_dir_all(dir);
+        assert!(h.works(), "{h:?}");
+        assert!(!format!("{:?}", h.to_json()).contains("sk-test-secret"));
     }
 }

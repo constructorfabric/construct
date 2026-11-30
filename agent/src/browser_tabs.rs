@@ -33,7 +33,7 @@ const MIN_CALL: Duration = Duration::from_millis(50);
 /// How long the pipes are waited for once the program has ended.
 const PIPE_WAIT: Duration = Duration::from_millis(100);
 /// The most a program may print. A longer answer is not stored cut: it is no answer.
-const MAX_OUTPUT: u64 = 32 * 1024;
+pub(crate) const MAX_OUTPUT: u64 = 32 * 1024;
 /// Separates the fields of an answer (never in a title or an address).
 const FIELD: char = '\u{1f}';
 /// What the script answers when the browser is not running.
@@ -181,17 +181,22 @@ fn run_osascript(script: &str, limit: Duration) -> Answer {
     run_limited("osascript", &["-e", script], limit)
 }
 
-/// Runs `program` and gives up on it, killing it, after `limit`.
-fn run_limited(program: &str, args: &[&str], limit: Duration) -> Answer {
-    let Ok(mut child) = Command::new(program)
-        .args(args)
+/// What a finished call left: its exit status and what it wrote to each pipe.
+pub(crate) struct Ran {
+    pub status: std::process::ExitStatus,
+    pub out: Vec<u8>,
+    pub err: Vec<u8>,
+}
+
+/// Runs `command` (its pipes are set here) and gives up on it, killing it, after `limit`. `None`
+/// when it cannot start, outlives the limit, or writes more than [`MAX_OUTPUT`] to stdout.
+pub(crate) fn run_command(mut command: Command, limit: Duration) -> Option<Ran> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-    else {
-        return Answer::Unavailable;
-    };
+        .ok()?;
     let (tx, rx) = mpsc::channel();
     for (index, pipe) in [
         child
@@ -223,10 +228,10 @@ fn run_limited(program: &str, args: &[&str], limit: Duration) -> Answer {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             _ => {
-                // A hung browser: the call is given up, and the program with it.
+                // A hung program: the call is given up, and the program with it.
                 let _ = child.kill();
                 let _ = child.wait();
-                return Answer::Unavailable;
+                return None;
             }
         }
     };
@@ -235,18 +240,28 @@ fn run_limited(program: &str, args: &[&str], limit: Duration) -> Answer {
         match rx.recv_timeout(PIPE_WAIT) {
             Ok((0, bytes)) => out = bytes,
             Ok((_, bytes)) => err = bytes,
-            Err(_) => return Answer::Unavailable,
+            Err(_) => return None,
         }
     }
     if out.len() as u64 > MAX_OUTPUT {
         // The program may still be writing into a pipe nobody reads.
         let _ = child.kill();
         let _ = child.wait();
-        return Answer::Unavailable;
+        return None;
     }
-    let err = String::from_utf8_lossy(&err);
-    if status.success() {
-        Answer::Text(trim_line_break(&String::from_utf8_lossy(&out)).to_owned())
+    Some(Ran { status, out, err })
+}
+
+/// Runs `program` and gives up on it, killing it, after `limit`.
+fn run_limited(program: &str, args: &[&str], limit: Duration) -> Answer {
+    let mut command = Command::new(program);
+    command.args(args);
+    let Some(ran) = run_command(command, limit) else {
+        return Answer::Unavailable;
+    };
+    let err = String::from_utf8_lossy(&ran.err);
+    if ran.status.success() {
+        Answer::Text(trim_line_break(&String::from_utf8_lossy(&ran.out)).to_owned())
     } else if err.contains(NOT_ALLOWED_CODE) {
         Answer::NotAllowed
     } else {
