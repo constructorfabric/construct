@@ -500,7 +500,7 @@ test('a chat message is answered while the dashboard setup runs', async ({ sessi
         });
       }
       if (line === 'settings-get') {
-        return settingsReply(true);
+        return settingsReply(true, { supported: false, on: false }, true);
       }
       if (line === 'chat-list') {
         return JSON.stringify({ conversations: chats });
