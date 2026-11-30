@@ -9,7 +9,9 @@ import {
   isDeletableFactId,
   parseEraseReply,
   parseErasing,
-  parseFactsPage,
+  parseProfile,
+  parseProfileNode,
+  parseVersionPage,
   reasonAgentNotRunning,
   reasonNotReady,
 } from './memory-protocol';
@@ -17,33 +19,24 @@ import type {
   EraseResult,
   ErasingResult,
   FactDeleteResult,
-  FactsResult,
-  MemoryFact,
+  NodeResult,
+  ProfileResult,
   VersionResult,
 } from './memory-protocol';
 
 /** The person the agent's host serves: the one identity of a desktop. */
 const personId = '11111111-6a88-4768-9dfc-6bcd5187d9ed';
 const connectionFile = 'connection.json';
-/** The gear cuts a larger page to this. */
-const pageSize = 200;
 
-/**
- * How the calls to the gear are bounded: the wait for one answer, the time for a whole list over
- * its pages, an answer's size, and the pages followed.
- */
+/** How the calls to the gear are bounded: the wait for one answer, and an answer's size. */
 export interface MemoryLimits {
   readonly deadlineMs: number;
-  readonly readMs: number;
   readonly maxBodyBytes: number;
-  readonly maxPages: number;
 }
 
 export const memoryLimits: MemoryLimits = {
   deadlineMs: 5000,
-  readMs: 30_000,
-  maxBodyBytes: 2 * 1024 * 1024,
-  maxPages: 50,
+  maxBodyBytes: 8 * 1024 * 1024,
 };
 
 /**
@@ -55,7 +48,9 @@ export const memoryLimits: MemoryLimits = {
 export const eraseLimits: CallLimits = { deadlineMs: 180_000, maxReplyChars: 4096 };
 
 export interface MemoryHandlers {
-  readonly facts: () => Promise<FactsResult>;
+  readonly profile: () => Promise<ProfileResult>;
+  /** The id comes from the window, so it is checked here before it is put in a route. */
+  readonly node: (factId: unknown) => Promise<NodeResult>;
   readonly version: () => Promise<VersionResult>;
   /** The id comes from the window, so it is checked here before it is put in a route. */
   readonly remove: (factId: unknown) => Promise<FactDeleteResult>;
@@ -121,17 +116,23 @@ async function readConnection(where: Where): Promise<Connection> {
 
 /**
  * One request to the host on the loopback address, with the token. It succeeds on a status in
- * `accepted`: with the JSON body when `readBody` is set, else without reading the body. Any other
- * status, or a body that is too large or not JSON, is a gear that is not ready.
+ * `accepted`, and answers it with the status and the JSON body: the body is read when `readBody`
+ * says so for the status, else it is not read. Any other status, or a body that is too large or not
+ * JSON, is a gear that is not ready.
  */
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
 function send(
   connection: Connection,
   method: 'GET' | 'DELETE',
   route: string,
   limits: MemoryLimits,
   accepted: readonly number[],
-  readBody: boolean,
-): Promise<unknown> {
+  readBody: (status: number) => boolean,
+): Promise<Answer> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const settle = (finish: () => void): void => {
@@ -158,11 +159,12 @@ function send(
           });
           return;
         }
-        if (!readBody) {
+        const status = response.statusCode ?? 0;
+        if (!readBody(status)) {
           response.resume();
           settle(() => {
             request.destroy();
-            resolve(undefined);
+            resolve({ status, body: undefined });
           });
           return;
         }
@@ -182,7 +184,7 @@ function send(
         response.on('end', () => {
           settle(() => {
             try {
-              resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+              resolve({ status, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
             } catch {
               reject(notReady());
             }
@@ -215,19 +217,8 @@ function subjectRoute(tail: string): string {
   return `/construct/v1/subjects/${personId}/${tail}`;
 }
 
-function factsRoute(query: string): string {
-  return subjectRoute(`facts?${query}`);
-}
-
-async function readPage(
-  where: Where,
-  query: string,
-  limits: MemoryLimits,
-): Promise<ReturnType<typeof parseFactsPage>> {
-  // The file is read again for every page: the host may have come back in between.
-  const connection = await readConnection(where);
-  return parseFactsPage(await send(connection, 'GET', factsRoute(query), limits, [200], true));
-}
+const always = (): boolean => true;
+const never = (): boolean => false;
 
 function failure(error: unknown): { readonly ok: false; readonly error: string } {
   return { ok: false, error: error instanceof MemoryFailure ? error.message : reasonNotReady };
@@ -235,51 +226,56 @@ function failure(error: unknown): { readonly ok: false; readonly error: string }
 
 /**
  * The calls of the Memory page to the gear's own routes for the person. The window asks for
- * "the facts", "the version" and "delete this fact"; the port and the token stay here, and every failure
- * is answered as a value with a fixed reason.
+ * "the profile", "this node", "the version" and "forget this node"; the port and the token stay here,
+ * and every failure is answered as a value with a fixed reason.
  */
 export function createMemoryHandlers(
   where: Where,
   limits: MemoryLimits = memoryLimits,
 ): MemoryHandlers {
   return {
-    facts: async () => {
+    profile: async () => {
       try {
-        const facts: MemoryFact[] = [];
-        let version: number | null = null;
-        let cursor: string | null = null;
-        const seen = new Set<string>();
-        const readUntil = Date.now() + limits.readMs;
-        for (let pages = 0; ; pages += 1) {
-          // The pages together have `readMs`; a request has what is left of it, or `deadlineMs`.
-          const left = readUntil - Date.now();
-          if (pages >= limits.maxPages || left <= 0) {
-            throw notReady();
-          }
-          const pageLimits = { ...limits, deadlineMs: Math.min(limits.deadlineMs, left) };
-          const query: string =
-            cursor === null
-              ? `limit=${pageSize}`
-              : `limit=${pageSize}&cursor=${encodeURIComponent(cursor)}`;
-          const page = await readPage(where, query, pageLimits);
-          if (page === null) {
-            throw notReady();
-          }
-          // The version of the first page: a change while the pages are read shows at the next look.
-          if (pages === 0) {
-            version = page.version;
-          }
-          facts.push(...page.facts);
-          if (page.nextCursor === null) {
-            return { ok: true, facts, version };
-          }
-          // A cursor that comes again would never end.
-          if (seen.has(page.nextCursor)) {
-            throw notReady();
-          }
-          seen.add(page.nextCursor);
-          cursor = page.nextCursor;
+        const connection = await readConnection(where);
+        const { body } = await send(
+          connection,
+          'GET',
+          subjectRoute('profile'),
+          limits,
+          [200],
+          always,
+        );
+        const categories = parseProfile(body);
+        if (categories === null) {
+          throw notReady();
         }
+        return { ok: true, categories };
+      } catch (error) {
+        return failure(error);
+      }
+    },
+    node: async (factId) => {
+      try {
+        if (typeof factId !== 'string' || !isDeletableFactId(factId)) {
+          throw notReady();
+        }
+        const connection = await readConnection(where);
+        const { status, body } = await send(
+          connection,
+          'GET',
+          subjectRoute(`profile/nodes/${encodeURIComponent(factId)}`),
+          limits,
+          [200, 404],
+          (answered) => answered === 200,
+        );
+        if (status === 404) {
+          return { ok: false, missing: true };
+        }
+        const node = parseProfileNode(body);
+        if (node === null) {
+          throw notReady();
+        }
+        return { ok: true, node };
       } catch (error) {
         return failure(error);
       }
@@ -297,7 +293,7 @@ export function createMemoryHandlers(
           subjectRoute(`facts/${encodeURIComponent(factId)}`),
           limits,
           [204, 404],
-          false,
+          never,
         );
         return { ok: true };
       } catch (error) {
@@ -315,7 +311,7 @@ export function createMemoryHandlers(
       try {
         const connection = await readConnection(where);
         const erasing = parseErasing(
-          await send(connection, 'GET', subjectRoute('settings'), limits, [200], true),
+          (await send(connection, 'GET', subjectRoute('settings'), limits, [200], always)).body,
         );
         if (erasing === null) {
           throw notReady();
@@ -327,11 +323,20 @@ export function createMemoryHandlers(
     },
     version: async () => {
       try {
-        const page = await readPage(where, 'limit=1', limits);
-        if (page === null) {
+        const connection = await readConnection(where);
+        const { body } = await send(
+          connection,
+          'GET',
+          subjectRoute('facts?limit=1'),
+          limits,
+          [200],
+          always,
+        );
+        const version = parseVersionPage(body);
+        if (version === undefined) {
           throw notReady();
         }
-        return { ok: true, version: page.version };
+        return { ok: true, version };
       } catch (error) {
         return failure(error);
       }

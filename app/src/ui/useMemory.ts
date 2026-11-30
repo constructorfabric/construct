@@ -1,58 +1,97 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MemoryFact } from '../memory-protocol';
+import type { NodeResult, ProfileCategory } from '../memory-protocol';
 import { lostAgent as message } from './lost-agent';
 
 /** How often the open page asks for the profile's version. */
 const versionPollMs = 3000;
 
-/** What the page knows of the person's facts. */
+/** What the page knows of the person's profile. */
 export type MemoryState =
   | { readonly kind: 'reading' }
   | { readonly kind: 'failed'; readonly reason: string }
   | {
       readonly kind: 'ready';
-      readonly facts: readonly MemoryFact[];
+      readonly categories: readonly ProfileCategory[];
       /** Whether the agent collects the user's work; `null` when the settings could not say. */
       readonly collecting: boolean | null;
     };
 
-/** What the last delete came to; it stays until the next one. */
+/** What the last forget came to; it stays until the next one. */
 export type DeleteNotice =
-  | { readonly kind: 'deleted' }
-  | { readonly kind: 'failed'; readonly fact: string; readonly reason: string };
+  | { readonly kind: 'deleted'; readonly name: string }
+  | { readonly kind: 'failed'; readonly name: string; readonly reason: string };
 
 export interface Memory {
   readonly state: MemoryState;
   readonly notice: DeleteNotice | null;
-  /** Whether a delete is waiting for the gear; one at a time, so the notice is always its own. */
+  /** Whether a forget is waiting for the gear; one at a time, so the notice is always its own. */
   readonly deleting: boolean;
   /**
-   * Deletes a fact; its row leaves the page only once the gear has said it is gone. `name` is
-   * what the notice calls the fact.
+   * Forgets a node with what it owns; it leaves the page only once the gear has said it is gone.
+   * `name` is what the notice calls it. Answers whether it is gone.
    */
-  readonly remove: (factId: string, name: string) => Promise<void>;
+  readonly remove: (factId: string, name: string) => Promise<boolean>;
+  /** Reads one node; a read is kept until the profile changes. */
+  readonly readNode: (factId: string) => Promise<NodeResult>;
+}
+
+/** The nodes that go with a forgotten one: what it owns, however deep. */
+function withOwned(categories: readonly ProfileCategory[], factId: string): ReadonlySet<string> {
+  const gone = new Set([factId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const category of categories) {
+      for (const fact of category.facts) {
+        if (fact.owner !== undefined && gone.has(fact.owner) && !gone.has(fact.fact_id)) {
+          gone.add(fact.fact_id);
+          grew = true;
+        }
+      }
+    }
+  }
+  return gone;
 }
 
 /**
- * The facts of the person. While the page is open it asks for the profile's version now and then
- * (one fact per call) and reads the list again when the version is not the one it has, so a new
- * fact appears by itself. After a failure the next look reads the list again.
+ * The person's profile. While the page is open it asks for the profile's version now and then and
+ * reads the profile again when the version is not the one it has, so a new node appears by itself.
+ * After a failure the next look reads the profile again.
  *
- * `remove` deletes one fact, one at a time, and `notice` tells how the last delete ended. A fact
- * leaves `state` only once the gear has said it is gone, and a list read that began before the
- * delete is dropped, so it cannot bring the fact back.
+ * `remove` forgets one node, one at a time, and `notice` tells how the last one ended. A node
+ * leaves `state` only once the gear has said it is gone, and a read that began before the forget is
+ * dropped, so it cannot bring the node back.
  */
 export function useMemory(): Memory {
   const [state, setState] = useState<MemoryState>({ kind: 'reading' });
   const [notice, setNotice] = useState<DeleteNotice | null>(null);
   const [deleting, setDeleting] = useState(false);
-  /** Counts the facts deleted; a read that began before a delete must not bring its row back. */
+  /** Counts the nodes forgotten; a read that began before one must not bring it back. */
   const deleted = useRef(0);
   const busy = useRef(false);
-  const remove = useCallback(async (factId: string, name: string): Promise<void> => {
+  /** The node reads of this profile; a new profile makes them old. */
+  const nodes = useRef(new Map<string, Promise<NodeResult>>());
+  const readNode = useCallback((factId: string): Promise<NodeResult> => {
+    const known = nodes.current.get(factId);
+    if (known !== undefined) {
+      return known;
+    }
+    const read = window.constructAgent
+      .getMemoryNode(factId)
+      .catch((error: unknown): NodeResult => ({ ok: false, error: message(error) }));
+    nodes.current.set(factId, read);
+    // A failed read is not kept: asking again may work.
+    void read.then((result) => {
+      if (!result.ok && nodes.current.get(factId) === read) {
+        nodes.current.delete(factId);
+      }
+    });
+    return read;
+  }, []);
+  const remove = useCallback(async (factId: string, name: string): Promise<boolean> => {
     // The state of `deleting` shows after a render; this holds at once, for a second click.
     if (busy.current) {
-      return;
+      return false;
     }
     busy.current = true;
     setDeleting(true);
@@ -64,16 +103,26 @@ export function useMemory(): Memory {
         reply = { ok: false as const, error: message(error) };
       }
       if (!reply.ok) {
-        setNotice({ kind: 'failed', fact: name, reason: reply.error });
-        return;
+        setNotice({ kind: 'failed', name, reason: reply.error });
+        return false;
       }
       deleted.current += 1;
-      setNotice({ kind: 'deleted' });
-      setState((current) =>
-        current.kind === 'ready'
-          ? { ...current, facts: current.facts.filter((fact) => fact.fact_id !== factId) }
-          : current,
-      );
+      nodes.current.clear();
+      setNotice({ kind: 'deleted', name });
+      setState((current) => {
+        if (current.kind !== 'ready') {
+          return current;
+        }
+        const gone = withOwned(current.categories, factId);
+        return {
+          ...current,
+          categories: current.categories.map((category) => ({
+            ...category,
+            facts: category.facts.filter((fact) => !gone.has(fact.fact_id)),
+          })),
+        };
+      });
+      return true;
     } finally {
       busy.current = false;
       setDeleting(false);
@@ -83,7 +132,7 @@ export function useMemory(): Memory {
     let cancelled = false;
     let version: number | null = null;
     let loaded = false;
-    let busy = false;
+    let looking = false;
     const fail = (reason: string): void => {
       loaded = false;
       if (!cancelled) {
@@ -92,32 +141,36 @@ export function useMemory(): Memory {
     };
     const load = async (): Promise<void> => {
       const startedAt = deleted.current;
-      const [facts, settings] = await Promise.all([
-        window.constructAgent.getMemoryFacts(),
+      // The version is read before the profile: a change in between shows at the next look.
+      const versionReply = await window.constructAgent.getMemoryVersion();
+      const [profile, settings] = await Promise.all([
+        window.constructAgent.getMemoryProfile(),
         window.constructAgent.getSettings(),
       ]);
-      // A list read before a delete may still hold the fact: the next look reads it again.
+      // A read before a forget may still hold the node: the next look reads it again.
       if (cancelled || startedAt !== deleted.current) {
         return;
       }
-      if (!facts.ok) {
-        fail(facts.error);
+      if (!profile.ok) {
+        fail(profile.error);
         return;
       }
       loaded = true;
-      version = facts.version;
+      // A version that cannot be read is a version no look will match, so the next look reads again.
+      version = versionReply.ok ? versionReply.version : -1;
+      nodes.current.clear();
       setState({
         kind: 'ready',
-        facts: facts.facts,
+        categories: profile.categories,
         collecting: settings.ok ? settings.collection.enabled : null,
       });
     };
     const look = async (): Promise<void> => {
       // A slow call is waited for, not stacked on.
-      if (busy) {
+      if (looking) {
         return;
       }
-      busy = true;
+      looking = true;
       try {
         if (!loaded) {
           await load();
@@ -135,7 +188,7 @@ export function useMemory(): Memory {
       } catch (error) {
         fail(message(error));
       } finally {
-        busy = false;
+        looking = false;
       }
     };
     void look();
@@ -147,5 +200,5 @@ export function useMemory(): Memory {
       clearInterval(timer);
     };
   }, []);
-  return { state, notice, deleting, remove };
+  return { state, notice, deleting, remove, readNode };
 }

@@ -3,8 +3,7 @@ import { configure, input, test } from './chat-helpers';
 import { expect, withStandIn } from './fixtures';
 import type { OpenedApp, Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
-import { newHost, openMemory, withHostAndAgent } from './memory-host';
-import type { Fact } from './memory-host';
+import { fillOnboarding, newHost, openMemory, withHostAndAgent } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
 
 const sizes = [
@@ -151,8 +150,6 @@ const refreshDeadlineMs = 10_000;
 /** The space of a page's column between blocks, in pixels: `--space-4` and `--space-8`. */
 const normalGap = 16;
 const wideGap = 32;
-/** The space between the groups of the memory tree, in pixels: `--space-6`. */
-const groupGap = 24;
 
 /** The page has exactly `blocks` blocks, and every neighbouring pair is `gap` pixels apart. */
 async function expectBlocksApart(
@@ -173,39 +170,27 @@ const memoryAgent = (line: string): string =>
     ? settingsReply(true)
     : JSON.stringify({ status: 'running', version: '0.1.0', pid: 42 });
 
-const someFacts: Fact[] = [
-  { entity_kind: 'identity', property: 'full_name', value: 'Ada Lovelace' },
-  { entity_kind: 'role', property: 'job_title', value: 'Engineer' },
-  { entity_kind: 'skill', property: 'skills', value: { name: 'Rust' } },
-];
-
-async function checkMemory(session: Session, facts: Fact[], shot: string): Promise<void> {
+async function checkMemory(session: Session, filled: boolean, shot: string): Promise<void> {
   const host = newHost(session);
-  host.facts = facts;
+  if (filled) {
+    fillOnboarding(host);
+  }
   await withHostAndAgent(session, host, memoryAgent, async (page) => {
     host.announce();
     await openMemory(page).click();
     await expect(page.locator('#memory-collection')).toBeVisible();
-    await expect(page.locator(facts.length === 0 ? '#memory-empty' : '#memory-tree')).toBeVisible();
+    await expect(page.locator(filled ? '#memory-cards' : '#memory-empty')).toBeVisible();
     await expectBlocksApart(page, 3, normalGap, 'Memory');
-    const groups = await page
-      .locator('#memory-tree section')
-      .evaluateAll((kinds) => kinds.map((kind) => kind.getBoundingClientRect()));
-    expect(groups, 'the groups of the tree').toHaveLength(facts.length);
-    expect(
-      groups.slice(1).map((group, index) => group.top - (groups[index]?.bottom ?? 0)),
-      'the space between two groups',
-    ).toEqual(groups.slice(1).map(() => groupGap));
     await screenshotBothThemes(page, shot);
   });
 }
 
 test('on the Memory page the collection line and the empty box are apart', async ({ session }) => {
-  await checkMemory(session, [], 'memory-empty-spacing');
+  await checkMemory(session, false, 'memory-empty-spacing');
 });
 
-test('on the Memory page the collection line and a list are apart', async ({ session }) => {
-  await checkMemory(session, someFacts, 'memory-list-spacing');
+test('on the Memory page the collection line and the cards are apart', async ({ session }) => {
+  await checkMemory(session, true, 'memory-list-spacing');
 });
 
 const days = (label: string) => ({ label, minutes: 30 });

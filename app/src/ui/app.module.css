@@ -332,56 +332,224 @@
   justify-content: space-between;
 }
 
-/* The groups of the memory tree are a step further apart than the blocks of a page. */
-.memoryTree {
+/* The Memory page: a head with the space switch, tabs, a bar with the search, cards in a grid. */
+.memoryHead {
+  align-items: flex-start;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
 }
 
-.factList.factList {
-  gap: var(--space-1);
-}
-
-.factItem {
-  padding-block: var(--space-1);
-}
-
-.factRow {
+.memoryBar {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
+  margin-block: var(--space-4);
+}
+
+.memorySearch {
+  max-width: 20rem;
+  min-width: 12rem;
+}
+
+.memoryCards {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+}
+
+.thingCard {
+  min-width: 0;
+}
+
+.cardTitle {
+  min-width: 0;
+}
+
+.cardOpen {
+  height: auto;
+  justify-content: flex-start;
+  padding: 0;
+  text-align: start;
+  white-space: normal;
+}
+
+.cardChanged {
+  white-space: nowrap;
+}
+
+.cardSummary {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.cardRows {
+  display: grid;
   gap: var(--space-1);
+  margin: 0;
+}
+
+.cardRow {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 5rem minmax(0, 1fr);
+}
+
+.cardRow dt {
+  color: var(--muted-foreground);
+}
+
+.cardRow dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cardCounts {
+  display: flex;
+  font-weight: 600;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+
+.cardFrom {
+  margin: var(--space-2) 0 0;
+  text-align: end;
+}
+
+.mark_overdue,
+.text_overdue {
+  color: var(--danger-foreground);
+  font-weight: 600;
+}
+
+.mark_soon,
+.text_soon {
+  color: var(--warning-foreground);
+  font-weight: 600;
+}
+
+.mark_later,
+.mark_done {
+  color: var(--muted-foreground);
+}
+
+.backLink {
+  align-self: flex-start;
+}
+
+.thingHeader {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-4);
+  justify-content: space-between;
+  margin-block-end: var(--space-4);
+}
+
+.thingCounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: var(--space-2) 0 0;
+}
+
+.thingColumns {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+}
+
+.thingColumn {
+  align-content: start;
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.thingPanel {
+  min-width: 0;
+}
+
+.thingSummary {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.thingFields {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.thingField {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 6rem minmax(0, 1fr);
+}
+
+.thingField dt {
+  color: var(--muted-foreground);
+}
+
+.thingField dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.thingRows {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.thingRow {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.learnedRow {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.metric {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.crossed {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.tick {
+  height: var(--icon-size-sm);
+  margin-inline-end: var(--space-1);
+  vertical-align: text-bottom;
+  width: var(--icon-size-sm);
+}
+
+.srOnly {
+  border: 0;
+  clip: rect(0, 0, 0, 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
 }
 
 .deleteDone:focus {
   outline: none;
-}
-
-.factBody {
-  flex: 1;
-  min-width: 0;
-}
-
-.branchTrigger {
-  padding: var(--space-1) var(--space-2);
-}
-
-.branchLabel {
-  align-items: center;
-  display: inline-flex;
-  gap: var(--space-2);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.branchLabel svg {
-  flex: none;
-  height: var(--icon-size-sm);
-  width: var(--icon-size-sm);
-}
-
-.branchContent {
-  padding-inline-start: var(--space-6);
 }
 
 .setupText {

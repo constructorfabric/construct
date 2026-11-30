@@ -1,0 +1,505 @@
+import { differenceInCalendarDays, format, startOfDay } from 'date-fns';
+import type {
+  JsonValue,
+  NodeFields,
+  ProfileCategory,
+  ProfileNode,
+  ProfileNodeFact,
+} from '../memory-protocol';
+import { t } from '../translation';
+
+/** A sorted copy. */
+function sorted<T>(items: readonly T[], compare: (first: T, second: T) => number): T[] {
+  return [...items].sort(compare);
+}
+
+export type Space = 'work' | 'personal';
+
+/** The tabs of a space, in the order the prototype shows them, by the kind each one lists. */
+export const tabKinds: Readonly<Record<Space, readonly string[]>> = {
+  work: ['project', 'product', 'activity', 'team', 'competitor', 'person', 'customer', 'partner'],
+  personal: ['person', 'project', 'activity'],
+};
+
+const thingKinds: ReadonlySet<string> = new Set(tabKinds.work);
+
+/** The kinds of the things the person works with, which a page of their own opens. */
+export function isThingKind(kind: string): boolean {
+  return thingKinds.has(kind);
+}
+
+/** What the text of a field says: its text, or `''` when it holds no text or number. */
+export function textOf(fields: NodeFields, key: string): string {
+  const value = fields[key];
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
+}
+
+/** The plain name of a key: the key with spaces and a capital. */
+export function fieldName(key: string): string {
+  const spaced = key.replaceAll(/[_-]+/g, ' ').trim();
+  return spaced === '' ? key : spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** A thing with no `space` counts as work. */
+export function spaceOf(node: ProfileNodeFact): Space {
+  return node.value.space === 'personal' ? 'personal' : 'work';
+}
+
+/** What the page shows of one thing: its name and what the profile read gives with it. */
+export interface Thing {
+  readonly id: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly space: Space;
+  readonly status: string;
+  readonly summary: string;
+  readonly storedAt: Date;
+  readonly fields: NodeFields;
+}
+
+export function thingOf(node: ProfileNodeFact): Thing {
+  const { value } = node;
+  return {
+    id: node.fact_id,
+    kind: node.entity_kind,
+    name: textOf(value, 'name'),
+    space: spaceOf(node),
+    // A person has no status: what they do is the line under their name.
+    status: textOf(value, 'status') || textOf(value, 'profession'),
+    summary: textOf(value, 'summary') || textOf(value, 'description'),
+    storedAt: new Date(node.stored_at),
+    fields: value,
+  };
+}
+
+export type CommitmentKind = 'action' | 'promise' | 'follow-up';
+
+export interface Commitment {
+  readonly id: string;
+  readonly kind: CommitmentKind;
+  readonly text: string;
+  /** The due day, as a local date. */
+  readonly due: Date | null;
+  readonly done: boolean;
+  readonly storedAt: Date;
+}
+
+export interface Decision {
+  readonly id: string;
+  readonly text: string;
+  /** When it was decided; the day it was stored when the gear has no date. */
+  readonly date: Date;
+}
+
+export interface Question {
+  readonly id: string;
+  readonly text: string;
+  readonly askedAt: Date;
+  readonly answer: string;
+}
+
+export interface Metric {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+  readonly note: string;
+}
+
+/** A day written `YYYY-MM-DD`, as a local date; `null` for anything else. */
+export function parseDay(text: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (match === null) {
+    return null;
+  }
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function commitmentKind(value: string): CommitmentKind {
+  return value === 'promise' || value === 'follow-up' ? value : 'action';
+}
+
+export function commitmentOf(node: ProfileNodeFact): Commitment | null {
+  const text = textOf(node.value, 'text');
+  return text === ''
+    ? null
+    : {
+        id: node.fact_id,
+        kind: commitmentKind(textOf(node.value, 'kind')),
+        text,
+        due: parseDay(textOf(node.value, 'due')),
+        done: node.value.done === true,
+        storedAt: new Date(node.stored_at),
+      };
+}
+
+export function decisionOf(node: ProfileNodeFact): Decision | null {
+  const text = textOf(node.value, 'text');
+  return text === ''
+    ? null
+    : {
+        id: node.fact_id,
+        text,
+        date: parseDay(textOf(node.value, 'date')) ?? startOfDay(new Date(node.stored_at)),
+      };
+}
+
+export function questionOf(node: ProfileNodeFact): Question | null {
+  const text = textOf(node.value, 'text');
+  return text === ''
+    ? null
+    : {
+        id: node.fact_id,
+        text,
+        askedAt: parseDay(textOf(node.value, 'asked_at')) ?? startOfDay(new Date(node.stored_at)),
+        answer: textOf(node.value, 'answer'),
+      };
+}
+
+export function metricOf(node: ProfileNodeFact): Metric | null {
+  const label = textOf(node.value, 'label');
+  return label === ''
+    ? null
+    : {
+        id: node.fact_id,
+        label,
+        value: textOf(node.value, 'value'),
+        note: textOf(node.value, 'note'),
+      };
+}
+
+/** A day is due soon when it falls today or in the next two days. */
+export const dueSoonDays = 2;
+
+export type DueTone = 'overdue' | 'soon' | 'later' | 'done';
+
+export interface DueMark {
+  readonly tone: DueTone;
+  readonly text: string;
+}
+
+function dayText(day: Date, today: Date): string {
+  return format(day, day.getFullYear() === today.getFullYear() ? 'd MMM' : 'd MMM yyyy');
+}
+
+/** The mark of a commitment: how its due day stands against today. `null` for a done one with no day. */
+export function dueMark(commitment: Commitment, now: Date): DueMark | null {
+  if (commitment.done) {
+    return { tone: 'done', text: t('MemoryPage.Due.Done') };
+  }
+  if (commitment.due === null) {
+    return null;
+  }
+  const today = startOfDay(now);
+  const days = differenceInCalendarDays(commitment.due, today);
+  const date = dayText(commitment.due, today);
+  if (days < 0) {
+    return { tone: 'overdue', text: t('MemoryPage.Due.Overdue', { date }) };
+  }
+  if (days === 0) {
+    return { tone: 'soon', text: t('MemoryPage.Due.Today') };
+  }
+  if (days === 1) {
+    return { tone: 'soon', text: t('MemoryPage.Due.Tomorrow') };
+  }
+  if (days <= dueSoonDays) {
+    return { tone: 'soon', text: t('MemoryPage.Due.InDays', { days, date }) };
+  }
+  return { tone: 'later', text: t('MemoryPage.Due.Later', { date }) };
+}
+
+export interface Counts {
+  readonly overdue: number;
+  readonly dueSoon: number;
+}
+
+/** The open commitments that are overdue, and those due today or in the next two days. */
+export function countDue(commitments: readonly Commitment[], now: Date): Counts {
+  let overdue = 0;
+  let dueSoon = 0;
+  const today = startOfDay(now);
+  for (const commitment of commitments) {
+    if (commitment.done || commitment.due === null) {
+      continue;
+    }
+    const days = differenceInCalendarDays(commitment.due, today);
+    if (days < 0) {
+      overdue += 1;
+    } else if (days <= dueSoonDays) {
+      dueSoon += 1;
+    }
+  }
+  return { overdue, dueSoon };
+}
+
+/** Open ones first, the earliest due day first, then the done ones, the newest first. */
+export function byUrgency(commitments: readonly Commitment[]): Commitment[] {
+  return sorted(commitments, (first, second) => {
+    if (first.done !== second.done) {
+      return first.done ? 1 : -1;
+    }
+    if (first.done) {
+      return second.storedAt.getTime() - first.storedAt.getTime();
+    }
+    if (first.due !== null && second.due !== null) {
+      return first.due.getTime() - second.due.getTime();
+    }
+    return first.due === null ? (second.due === null ? 0 : 1) : -1;
+  });
+}
+
+/** The newest first. */
+export function newestDecisions(decisions: readonly Decision[]): Decision[] {
+  return sorted(decisions, (first, second) => second.date.getTime() - first.date.getTime());
+}
+
+/** The profile as the page reads it: the things, and the entries each one owns. */
+export interface Book {
+  readonly things: readonly Thing[];
+  readonly entries: ReadonlyMap<string, readonly ProfileNodeFact[]>;
+}
+
+export function buildBook(categories: readonly ProfileCategory[]): Book {
+  const things: Thing[] = [];
+  const entries = new Map<string, ProfileNodeFact[]>();
+  for (const category of categories) {
+    for (const fact of category.facts) {
+      if (thingKinds.has(fact.entity_kind)) {
+        things.push(thingOf(fact));
+      } else if (fact.owner !== undefined) {
+        const list = entries.get(fact.owner) ?? [];
+        list.push(fact);
+        entries.set(fact.owner, list);
+      }
+    }
+  }
+  return { things, entries };
+}
+
+/** The tabs of a space: the kinds it has things of, with their counts. */
+export function tabsOf(
+  book: Book,
+  space: Space,
+): { readonly kind: string; readonly count: number }[] {
+  return tabKinds[space].flatMap((kind) => {
+    const count = book.things.filter(
+      (thing) => thing.kind === kind && thing.space === space,
+    ).length;
+    return count === 0 ? [] : [{ kind, count }];
+  });
+}
+
+/** The things of one tab whose name holds the search text, in the order of their names. */
+export function thingsOf(book: Book, space: Space, kind: string, search: string): Thing[] {
+  const wanted = search.trim().toLocaleLowerCase();
+  return sorted(
+    book.things.filter(
+      (thing) =>
+        thing.kind === kind &&
+        thing.space === space &&
+        (wanted === '' || thing.name.toLocaleLowerCase().includes(wanted)),
+    ),
+    (first, second) => first.name.localeCompare(second.name),
+  );
+}
+
+export interface Card {
+  readonly thing: Thing;
+  readonly next: { readonly text: string; readonly mark: DueMark | null } | null;
+  readonly decided: { readonly text: string; readonly day: string } | null;
+  readonly counts: Counts;
+  /** The latest time the thing or one of its entries changed. */
+  readonly changed: Date;
+}
+
+/** What the card of a thing shows, from the profile read alone. */
+export function cardOf(thing: Thing, book: Book, now: Date): Card {
+  const owned = book.entries.get(thing.id) ?? [];
+  const commitments = owned.flatMap((node) => {
+    const commitment = node.entity_kind === 'commitment' ? commitmentOf(node) : null;
+    return commitment === null ? [] : [commitment];
+  });
+  const decisions = owned.flatMap((node) => {
+    const decision = node.entity_kind === 'decision' ? decisionOf(node) : null;
+    return decision === null ? [] : [decision];
+  });
+  const [next] = byUrgency(commitments.filter((commitment) => !commitment.done));
+  const [decision] = newestDecisions(decisions);
+  const changed = owned.reduce(
+    (latest, node) => Math.max(latest, Date.parse(node.stored_at)),
+    thing.storedAt.getTime(),
+  );
+  return {
+    thing,
+    next: next === undefined ? null : { text: next.text, mark: dueMark(next, now) },
+    decided:
+      decision === undefined
+        ? null
+        : { text: decision.text, day: dayText(decision.date, startOfDay(now)) },
+    counts: countDue(commitments, now),
+    changed: new Date(changed),
+  };
+}
+
+/** How long ago a time was, in the words of the prototype: "2 h ago", "Yesterday", "Last week". */
+export function agoText(time: Date, now: Date): string {
+  const minutes = Math.max(0, Math.floor((now.getTime() - time.getTime()) / 60_000));
+  if (minutes < 1) {
+    return t('MemoryPage.Ago.Now');
+  }
+  if (minutes < 60) {
+    return t('MemoryPage.Ago.Minutes', { count: minutes });
+  }
+  if (minutes < 24 * 60) {
+    return t('MemoryPage.Ago.Hours', { count: Math.floor(minutes / 60) });
+  }
+  const days = differenceInCalendarDays(now, time);
+  if (days <= 1) {
+    return t('MemoryPage.Ago.Yesterday');
+  }
+  if (days < 7) {
+    return t('MemoryPage.Ago.Days', { count: days });
+  }
+  if (days < 14) {
+    return t('MemoryPage.Ago.LastWeek');
+  }
+  if (days < 60) {
+    return t('MemoryPage.Ago.Weeks', { count: Math.floor(days / 7) });
+  }
+  return format(time, 'd MMM yyyy');
+}
+
+/** What a thing's page shows, from one node read. */
+export interface ThingPage {
+  readonly thing: Thing;
+  readonly counts: Counts;
+  /** The fields besides the name, the status and the summary, and what the links add, as rows. */
+  readonly rows: readonly { readonly label: string; readonly value: string }[];
+  readonly actions: readonly Commitment[];
+  readonly promises: readonly Commitment[];
+  readonly followUps: readonly Commitment[];
+  readonly decisions: readonly Decision[];
+  readonly questions: readonly Question[];
+  readonly metrics: readonly Metric[];
+  /** The people who work on the thing, with the role and the task of each. */
+  readonly working: readonly Working[];
+  /** The things linked to this one that a page of their own opens, but for those listed above. */
+  readonly related: readonly Related[];
+  readonly learnedFrom: readonly { readonly tool: string; readonly count: number }[];
+}
+
+export interface Working {
+  readonly id: string;
+  readonly name: string;
+  /** What the person does on it: the task, else the role. */
+  readonly what: string;
+  readonly since: Date | null;
+}
+
+export interface Related {
+  readonly id: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly summary: string;
+}
+
+const shownFields = new Set(['name', 'status', 'summary', 'description', 'space']);
+
+function scalarText(value: JsonValue | undefined): string {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+}
+
+/** The kinds the page's own sections draw, so that "Related" does not list them twice. */
+const worksOn = 'works_on';
+
+function ownedOf<T>(
+  node: ProfileNode,
+  kind: string,
+  read: (fact: ProfileNodeFact) => T | null,
+): T[] {
+  return node.owned.flatMap((fact) => {
+    const one = fact.entity_kind === kind ? read(fact) : null;
+    return one === null ? [] : [one];
+  });
+}
+
+export function pageOf(node: ProfileNode, now: Date): ThingPage {
+  const thing = thingOf(node.node);
+  const commitments = ownedOf(node, 'commitment', commitmentOf);
+  const urgent = byUrgency(commitments);
+  const working: Working[] = [];
+  const related = new Map<string, Related>();
+  const named = (link: string, direction: string): string =>
+    node.neighbours
+      .filter((group) => group.link === link)
+      .flatMap((group) => group.neighbours)
+      .filter((neighbour) => neighbour.direction === direction)
+      .map((neighbour) => textOf(neighbour.node.value, 'name'))
+      .filter((name) => name !== '')
+      .join(', ');
+  for (const group of node.neighbours) {
+    for (const neighbour of group.neighbours) {
+      const other = neighbour.node;
+      if (other.fact_id === thing.id) {
+        continue;
+      }
+      const otherThing = thingOf(other);
+      if (
+        group.link === worksOn &&
+        neighbour.direction === 'in' &&
+        other.entity_kind === 'person'
+      ) {
+        working.push({
+          id: other.fact_id,
+          name: otherThing.name,
+          what: scalarText(neighbour.fields.task) || scalarText(neighbour.fields.role),
+          since: parseDay(scalarText(neighbour.fields.since)),
+        });
+      } else if (isThingKind(other.entity_kind) || other.entity_kind === 'me') {
+        related.set(other.fact_id, {
+          id: other.fact_id,
+          kind: other.entity_kind,
+          name: otherThing.name,
+          summary: otherThing.summary,
+        });
+      }
+    }
+  }
+  const rows: { label: string; value: string }[] = Object.entries(node.node.value).flatMap(
+    ([key, value]) => {
+      const text = shownFields.has(key) ? '' : scalarText(value);
+      return text === '' ? [] : [{ label: fieldName(key), value: text }];
+    },
+  );
+  if (thing.kind === 'person') {
+    for (const [label, value] of [
+      [t('MemoryPage.Row.Team'), named('member_of', 'out')],
+      [t('MemoryPage.Row.WorksOn'), named(worksOn, 'out')],
+    ] as const) {
+      if (value !== '') {
+        rows.push({ label, value });
+      }
+    }
+  }
+  return {
+    thing,
+    counts: countDue(commitments, now),
+    rows,
+    actions: urgent.filter((commitment) => commitment.kind === 'action'),
+    promises: urgent.filter((commitment) => commitment.kind === 'promise'),
+    followUps: urgent.filter((commitment) => commitment.kind === 'follow-up'),
+    decisions: newestDecisions(ownedOf(node, 'decision', decisionOf)),
+    questions: sorted(
+      ownedOf(node, 'question', questionOf),
+      (first, second) =>
+        Number(first.answer !== '') - Number(second.answer !== '') ||
+        second.askedAt.getTime() - first.askedAt.getTime(),
+    ),
+    metrics: ownedOf(node, 'metric', metricOf),
+    working: sorted(working, (first, second) => first.name.localeCompare(second.name)),
+    related: sorted([...related.values()], (first, second) =>
+      first.name.localeCompare(second.name),
+    ),
+    learnedFrom: node.learned_from,
+  };
+}

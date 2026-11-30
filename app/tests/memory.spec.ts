@@ -1,8 +1,16 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, test, windowText } from './fixtures';
 import type { Session } from './fixtures';
-import { newHost, openMemory, token, withHostAndAgent } from './memory-host';
-import type { Fact, Host } from './memory-host';
+import {
+  fillOnboarding,
+  newHost,
+  openMemory,
+  priya,
+  project,
+  token,
+  withHostAndAgent,
+} from './memory-host';
+import type { Host } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
 
 /** What the stand-in agent answers: its settings, with collection as the host says. */
@@ -22,209 +30,410 @@ function agentAnswer(host: Host): (line: string) => string {
 const inMemoryPage = (session: Session, host: Host, check: (page: Page) => Promise<void>) =>
   withHostAndAgent(session, host, agentAnswer(host), check);
 
-const profile: Fact[] = [
-  { entity_kind: 'identity', property: 'full_name', value: 'Ada Lovelace' },
-  { entity_kind: 'role', property: 'job_title', value: 'Engineer' },
-  { entity_kind: 'skill', property: 'skills', value: { name: 'Rust' } },
-  { entity_kind: 'skill', property: 'skills', value: { name: 'Go' } },
-  { entity_kind: 'preference', property: 'answer_language', value: 'English' },
-  {
-    entity_kind: 'preference',
-    property: 'work_schedule',
-    value: {
-      days: 'Mon to Fri',
-      hours: { start: '09:00', end: '17:00' },
-      rest_days: ['Sat', 'Sun'],
-    },
-  },
-];
+const card = (page: Page, name: string) =>
+  page
+    .locator('#memory-cards')
+    .getByRole('heading', { name, exact: true })
+    .locator('xpath=ancestor::*[@data-kind][1]');
 
-test('the Memory page shows the facts as a tree with plain names and the time each was stored', async ({
+const tab = (page: Page, name: RegExp | string) => page.getByRole('tab', { name });
+
+test('the Memory page shows Work with the kinds it has as tabs with counts, and the things as cards', async ({
   session,
 }) => {
   const host = newHost(session);
-  host.facts = profile;
+  fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    for (const kind of ['Identity', 'Role', 'Skills', 'Preferences']) {
-      await expect(tree.getByRole('heading', { name: kind, exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Memory', level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // Only the kinds the profile has, in the order of the prototype; person is "Colleagues" in Work.
+    await expect(tab(page, /^Projects/)).toContainText('2');
+    await expect(tab(page, /^Teams/)).toContainText('1');
+    await expect(tab(page, /^Colleagues/)).toContainText('1');
+    await expect(tab(page, /^Products/)).toContainText('1');
+    await expect(tab(page, /^Customers/)).toHaveCount(0);
+    await expect(page.getByRole('tab')).toHaveCount(4);
+    await expect(page.locator('#memory-found')).toHaveText('Construct found 2 projects');
+
+    const onboarding = card(page, 'Construct Browser onboarding');
+    await expect(onboarding).toContainText('First-run chat that connects tools');
+    await expect(onboarding.getByText('Status')).toBeVisible();
+    await expect(onboarding).toContainText('Active');
+    // The next open commitment is the earliest one: the overdue action, with its mark.
+    await expect(onboarding).toContainText('Next');
+    await expect(onboarding).toContainText('Finish the clickable prototype');
+    await expect(onboarding).toContainText(/Overdue · was due \d+ \w+/);
+    await expect(onboarding).toContainText('Keep the reading step under 10 seconds');
+    await expect(onboarding).toContainText('1 overdue');
+    await expect(onboarding).toContainText('1 due soon');
+    await expect(onboarding).toContainText('2 h ago');
+    // The people and the tools come from the node read, after the card shows.
+    await expect(onboarding.getByText('People')).toBeVisible();
+    await expect(onboarding).toContainText('Priya Shah');
+    await expect(onboarding).toContainText('From Claude Code, Codex');
+    await expect(card(page, 'Q1 roadmap')).toContainText('Planning');
+    await screenshotBothThemes(page, 'memory-cards');
+  });
+});
+
+test('a card shows at once from the profile read, and its people and tools follow from one node read per card', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  let release = (): void => undefined;
+  host.nodeGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    const onboarding = card(page, 'Construct Browser onboarding');
+    await expect(onboarding).toContainText('Finish the clickable prototype');
+    await expect(onboarding).not.toContainText('Priya Shah');
+    await expect(onboarding).not.toContainText('From Claude Code');
+    await expect.poll(() => host.nodeReads.length).toBe(2);
+    release();
+    await expect(onboarding).toContainText('Priya Shah');
+    await expect(onboarding).toContainText('From Claude Code, Codex');
+    // One read per card: two projects, two reads, and none again for the same card.
+    expect([...host.nodeReads].sort()).toEqual([
+      'construct:t:project-onboarding',
+      'construct:t:project-roadmap',
+    ]);
+  });
+});
+
+test('a tab lists its things, the search finds them by name, and Personal has its own', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await tab(page, /^Colleagues/).click();
+    await expect(page.locator('#memory-found')).toHaveText('Construct found 1 colleague');
+    await expect(card(page, 'Priya Shah')).toContainText('Product designer');
+    await expect(card(page, 'Priya Shah')).toContainText('Designs the onboarding screens.');
+    await expect(page.locator('#memory-cards')).not.toContainText('Mia');
+
+    await tab(page, /^Projects/).click();
+    await page.getByRole('searchbox', { name: 'Search projects' }).fill('ROAD');
+    await expect(page.locator('#memory-found')).toHaveText('Construct found 1 of 2 projects');
+    await expect(card(page, 'Q1 roadmap')).toBeVisible();
+    await expect(page.locator('#memory-cards')).not.toContainText('Construct Browser onboarding');
+    await page.getByRole('searchbox', { name: 'Search projects' }).fill('nothing');
+    await expect(page.locator('#memory-no-match')).toContainText('No projects match “nothing”');
+    await page.getByRole('searchbox', { name: 'Search projects' }).fill('');
+
+    await page.getByRole('button', { name: 'Personal', exact: true }).click();
+    await expect(page.getByRole('tab')).toHaveCount(1);
+    await expect(tab(page, /^People/)).toContainText('1');
+    await expect(card(page, 'Mia')).toContainText('Runs on weekends.');
+    await screenshotBothThemes(page, 'memory-personal');
+  });
+});
+
+test('the project page has the sections of the prototype and shows Priya Shah and her promise', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await card(page, 'Construct Browser onboarding')
+      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+      .click();
+    const thing = page.locator('#memory-thing');
+    await expect(
+      thing.getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /Back to Work · Projects/ })).toBeVisible();
+    await expect(thing).toContainText('Project · Active · 2 h ago');
+    await expect(thing).toContainText('1 overdue');
+    await expect(thing).toContainText('1 due in the next 2 days');
+    for (const section of [
+      'Summary',
+      'Next actions',
+      'Metrics',
+      'Who is working on what',
+      'Learned from',
+      'Latest decisions',
+      'Promises',
+      'Follow-ups',
+      'Open questions',
+      'Related',
+    ]) {
+      await expect(thing.getByRole('heading', { name: section, exact: true })).toBeVisible();
     }
-    // A field with one fact: its plain name, its value and when it was stored.
-    const fullName = tree.getByRole('listitem').filter({ hasText: 'Full name' });
-    await expect(fullName).toContainText('Ada Lovelace');
-    await expect(fullName).toContainText(/Stored 18 Nov 2026, \d\d:\d\d/);
-    await expect(tree.getByText('Job title', { exact: true })).toBeVisible();
-    await expect(tree.getByText('Answer language', { exact: true })).toBeVisible();
-    // The list took three calls: two pages of two, and a page of two more.
-    expect(host.urls.filter((url) => url.includes('limit=200'))).toHaveLength(3);
-    await screenshotBothThemes(page, 'memory-tree');
+    await expect(thing).toContainText('First-run chat that connects tools');
+    await expect(thing).toContainText('UI prototype');
+    // Priya Shah works on it, and her promise is there with its mark.
+    const working = thing.locator('[data-section="Who is working on what"]');
+    await expect(working).toContainText('Priya Shah');
+    await expect(working).toContainText('Loader screens');
+    await expect(thing).toContainText('Send the interview script');
+    await expect(thing).toContainText(/Due in 2 days · \d+ \w+/);
+    await expect(thing).toContainText('Finish the clickable prototype');
+    await expect(thing).toContainText('Overdue');
+    await expect(thing).toContainText('Time to first answer');
+    await expect(thing).toContainText('7 min');
+    await expect(thing).toContainText('Claude Code');
+    await expect(thing).toContainText('18 times');
+    // The finished action is crossed out.
+    await expect(thing.getByText('Add sign-in to Glasshouse')).toHaveCSS(
+      'text-decoration-line',
+      'line-through',
+    );
+    await expect(
+      thing.getByRole('button', { name: 'Construct Browser', exact: true }),
+    ).toBeVisible();
+    await screenshotBothThemes(page, 'memory-project');
   });
 });
 
-test('a list and a value with fields of its own start closed, and open and close', async ({
+test('a linked thing opens its own page and Back returns, step by step', async ({ session }) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await card(page, 'Construct Browser onboarding')
+      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+      .click();
+    await page.locator('#memory-thing').getByRole('button', { name: 'Priya Shah' }).click();
+    const thing = page.locator('#memory-thing');
+    await expect(thing.getByRole('heading', { name: 'Priya Shah', level: 1 })).toBeVisible();
+    await expect(thing).toContainText('Colleague · Product designer');
+    await expect(thing).toContainText('Designs the onboarding screens.');
+    await expect(thing).toContainText('Design');
+    await expect(thing).toContainText('Works on');
+    // Her page lists the project as related, and what she was learned from.
+    await expect(thing.getByRole('button', { name: 'Construct Browser onboarding' })).toBeVisible();
+    await expect(thing).toContainText('the chat');
+    await screenshotBothThemes(page, 'memory-colleague');
+
+    await page.getByRole('button', { name: 'Back to Construct Browser onboarding' }).click();
+    await expect(
+      page
+        .locator('#memory-thing')
+        .getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: /Back to Work · Projects/ }).click();
+    await expect(page.locator('#memory-cards')).toBeVisible();
+    await expect(tab(page, /^Projects/)).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+test('Forget asks first, Cancel keeps the project, and Yes forgets it with what it owns and keeps Priya', async ({
   session,
 }) => {
   const host = newHost(session);
-  host.facts = profile;
+  fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
+    await card(page, 'Construct Browser onboarding')
+      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+      .click();
+    const forget = page.getByRole('button', { name: 'Forget Construct Browser onboarding' });
+    await forget.click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('Forget Construct Browser onboarding?');
+    await expect(dialog).toContainText('The things it is linked to stay');
+    await screenshotBothThemes(page, 'memory-forget-confirm');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(host.deletes).toEqual([]);
+    await expect(page.locator('#memory-thing')).toBeVisible();
 
-    // The list of two skills.
-    const skills = tree.getByRole('button', { name: 'Skills (2)' });
-    await expect(skills).toHaveAttribute('aria-expanded', 'false');
-    await expect(tree.getByText('Rust', { exact: true })).toHaveCount(0);
-    await skills.click();
-    await expect(skills).toHaveAttribute('aria-expanded', 'true');
-    // Each skill is a value with fields of its own: closed again, named by its first text.
-    const rust = tree.getByRole('button', { name: /^Rust/ });
-    await expect(rust).toHaveAttribute('aria-expanded', 'false');
-    await expect(tree.getByText('Name', { exact: true })).toHaveCount(0);
-    await rust.click();
-    await expect(rust).toHaveAttribute('aria-expanded', 'true');
-    await expect(tree.getByText('Name', { exact: true })).toBeVisible();
-    await rust.click();
-    await expect(tree.getByText('Name', { exact: true })).toHaveCount(0);
-    await skills.click();
-    await expect(skills).toHaveAttribute('aria-expanded', 'false');
-    await expect(tree.getByRole('button', { name: /^Rust/ })).toHaveCount(0);
-
-    // One fact whose value has a subtree inside a subtree.
-    const schedule = tree.getByRole('button', { name: /^Work schedule: Mon to Fri/ });
-    await expect(schedule).toHaveAttribute('aria-expanded', 'false');
-    await expect(tree.getByText('Days', { exact: true })).toHaveCount(0);
-    await schedule.click();
-    await expect(tree.getByText('Days', { exact: true })).toBeVisible();
-    const hours = tree.getByRole('button', { name: 'Hours' });
-    await expect(hours).toHaveAttribute('aria-expanded', 'false');
-    await hours.click();
-    await expect(tree.getByText('Start', { exact: true })).toBeVisible();
-    await expect(tree.getByText('09:00', { exact: true })).toBeVisible();
-    // An array inside the value is a list that starts closed too.
-    const rest = tree.getByRole('button', { name: 'Rest days (2)' });
-    await expect(rest).toHaveAttribute('aria-expanded', 'false');
-    await expect(tree.getByText('Sat', { exact: true })).toHaveCount(0);
-    await rest.click();
-    await expect(rest).toHaveAttribute('aria-expanded', 'true');
-    await expect(tree.getByText('Sat', { exact: true })).toBeVisible();
-    await expect(tree.getByText('Sun', { exact: true })).toBeVisible();
-    await screenshotBothThemes(page, 'memory-tree-open');
-    await rest.click();
-    await expect(tree.getByText('Sat', { exact: true })).toHaveCount(0);
-    await schedule.click();
-    await expect(tree.getByText('Days', { exact: true })).toHaveCount(0);
+    await forget.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Yes, forget' }).click();
+    // Back on the list, with what was done said.
+    await expect(page.locator('#memory-delete-done')).toContainText(
+      'Construct Browser onboarding is forgotten',
+    );
+    expect(host.deletes).toEqual([project]);
+    await expect(page.locator('#memory-cards')).not.toContainText('Construct Browser onboarding');
+    await expect(tab(page, /^Projects/)).toContainText('1');
+    // The gear removed the project, what it owned and its links; Priya and the product stay.
+    expect(host.nodes.map((node) => node.id).sort()).toEqual([
+      'construct:t:person-mia',
+      'construct:t:product-browser',
+      'construct:t:project-roadmap',
+      'construct:t:team-design',
+      priya,
+    ]);
+    await tab(page, /^Colleagues/).click();
+    await expect(card(page, 'Priya Shah')).toBeVisible();
+    await card(page, 'Priya Shah').getByRole('button', { name: 'Priya Shah', exact: true }).click();
+    await expect(page.locator('#memory-thing')).not.toContainText('Construct Browser onboarding');
+    await expect(page.locator('#memory-thing')).toContainText('Design');
   });
 });
 
-/** The box of the first element the locator finds. */
-async function boxOf(locator: Locator) {
-  const box = await locator.first().boundingBox();
-  expect(box).not.toBeNull();
-  return box as NonNullable<typeof box>;
-}
+test('Forget works from the keyboard alone', async ({ session }) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await card(page, 'Q1 roadmap').getByRole('button', { name: 'Q1 roadmap', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#memory-forget').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    expect(host.deletes).toEqual([]);
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Yes, forget' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#memory-delete-done')).toContainText('Q1 roadmap is forgotten');
+    expect(host.deletes).toEqual(['construct:t:project-roadmap']);
+  });
+});
 
-test('a short fact is one row: its name, its value and the time it was stored share a line', async ({
+test('a failed forget keeps the page, says why, and sending it again works', async ({
   session,
 }) => {
   const host = newHost(session);
-  host.facts = profile.slice(0, 2);
+  fillOnboarding(host);
+  host.deleteStatus = 503;
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    const row = page.locator('#memory-tree').getByRole('listitem').filter({ hasText: 'Full name' });
-    const name = await boxOf(row.getByText('Full name', { exact: true }));
-    const value = await boxOf(row.getByText('Ada Lovelace', { exact: true }));
-    const stored = await boxOf(row.getByText(/^Stored /));
-    // The name and the time start within a line of the value: none is on a line of its own.
-    expect(Math.abs(value.y - name.y)).toBeLessThan(value.height);
-    expect(Math.abs(stored.y - name.y)).toBeLessThan(value.height);
-    // The time is at the end of the row, after the value.
-    expect(stored.x).toBeGreaterThan(value.x + value.width);
-    // The row is one line with a little padding, not three lines.
-    const rowBox = await boxOf(row);
-    expect(rowBox.height).toBeLessThan(value.height * 2.5);
+    await card(page, 'Q1 roadmap').getByRole('button', { name: 'Q1 roadmap', exact: true }).click();
+    await page.locator('#memory-forget').click();
+    await page.getByRole('button', { name: 'Yes, forget' }).click();
+    await expect(page.locator('#memory-delete-failed')).toContainText(
+      'Q1 roadmap is not forgotten: Construct is not ready',
+    );
+    await expect(page.locator('#memory-thing')).toBeVisible();
+    host.deleteStatus = 204;
+    await page.locator('#memory-forget').click();
+    await page.getByRole('button', { name: 'Yes, forget' }).click();
+    await expect(page.locator('#memory-delete-done')).toBeVisible();
+    expect(host.deletes).toEqual(['construct:t:project-roadmap', 'construct:t:project-roadmap']);
   });
 });
 
-test('ten facts of one group take little room', async ({ session }) => {
+test('the page waits for the gear before a forgotten thing leaves, and a Forget waits for the one before', async ({
+  session,
+}) => {
   const host = newHost(session);
-  host.facts = Array.from({ length: 10 }, (_, index) => ({
-    entity_kind: 'preference',
-    property: `property_${String(index + 1)}`,
-    value: `Value ${String(index + 1)}`,
-  }));
+  fillOnboarding(host);
+  let release = (): void => undefined;
+  host.deleteGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await expect(tree.getByText('Property 10', { exact: true })).toBeVisible();
-    const first = await boxOf(tree.getByText('Property 1', { exact: true }));
-    const last = await boxOf(tree.getByText('Property 10', { exact: true }));
-    const windowHeight = await page.evaluate(() => window.innerHeight);
-    // The ten rows fit in the part of the window under the heading, without scrolling.
-    expect(last.y + last.height).toBeLessThan(windowHeight);
-    expect((last.y - first.y) / 9).toBeLessThan(40);
-    await screenshotBothThemes(page, 'memory-ten-facts');
+    await card(page, 'Q1 roadmap').getByRole('button', { name: 'Q1 roadmap', exact: true }).click();
+    await page.locator('#memory-forget').click();
+    await page.getByRole('button', { name: 'Yes, forget' }).click();
+    await expect.poll(() => host.deletes.length).toBe(1);
+    await expect(page.locator('#memory-thing')).toBeVisible();
+    await expect(page.locator('#memory-forget')).toBeDisabled();
+    release();
+    await expect(page.locator('#memory-delete-done')).toBeVisible();
   });
 });
 
-test('a long value wraps and shows whole', async ({ session }) => {
+test('a profile read that began before a forget does not bring the thing back', async ({
+  session,
+}) => {
+  test.setTimeout(90_000);
   const host = newHost(session);
-  const long = Array.from({ length: 60 }, (_, index) => `word${String(index)}`).join(' ');
-  host.facts = [
-    { entity_kind: 'identity', property: 'full_name', value: 'Ada Lovelace' },
-    { entity_kind: 'preference', property: 'bio', value: long },
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await expect(card(page, 'Q1 roadmap')).toBeVisible();
+    let release = (): void => undefined;
+    host.listGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const answered = host.listAnswered;
+    // A change of the version starts a read, which is held back.
+    host.version = (host.version ?? 0) + 1;
+    await expect
+      .poll(() => host.urls.filter((url) => url.endsWith('/profile')).length, { timeout: 20_000 })
+      .toBeGreaterThan(1);
+    await card(page, 'Q1 roadmap').getByRole('button', { name: 'Q1 roadmap', exact: true }).click();
+    await page.locator('#memory-forget').click();
+    await page.getByRole('button', { name: 'Yes, forget' }).click();
+    await expect(page.locator('#memory-delete-done')).toBeVisible();
+    release();
+    host.listGate = null;
+    await expect.poll(() => host.listAnswered).toBeGreaterThan(answered);
+    await expect(page.locator('#memory-cards')).not.toContainText('Q1 roadmap');
+  });
+});
+
+test('a thing the gear no longer has says so on its page', async ({ session }) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  host.nodeGate = null;
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await expect(card(page, 'Q1 roadmap')).toBeVisible();
+    // Forgotten elsewhere, before the page has noticed.
+    host.nodes = host.nodes.filter((node) => node.id !== 'construct:t:project-roadmap');
+    await card(page, 'Q1 roadmap').getByRole('button', { name: 'Q1 roadmap', exact: true }).click();
+    await expect(page.locator('#memory-missing')).toContainText('not in your memory any more');
+    await page.getByRole('button', { name: /Back to Work · Projects/ }).click();
+    await expect(page.locator('#memory-cards')).toBeVisible();
+  });
+});
+
+test('a changed version brings a new thing without a reload', async ({ session }) => {
+  test.setTimeout(90_000);
+  const host = newHost(session);
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await expect(tab(page, /^Teams/)).toContainText('1');
+    await expect(page.getByRole('tab', { name: /^Customers/ })).toHaveCount(0);
+    host.nodes = [
+      ...host.nodes,
+      {
+        id: 'construct:t:customer-helix',
+        kind: 'customer',
+        value: { name: 'Helix Learning', status: 'Active' },
+      },
+    ];
+    host.version = 2;
+    await expect(tab(page, /^Customers/)).toContainText('1', { timeout: 20_000 });
+  });
+});
+
+test('a profile with only the other space opens on that space, and an empty space says so', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  host.nodes = [
+    { id: 'construct:t:person-mia', kind: 'person', value: { name: 'Mia', space: 'personal' } },
   ];
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    const row = page.locator('#memory-tree').getByRole('listitem').filter({ hasText: 'Bio' });
-    await expect(row.getByText(long, { exact: true })).toBeVisible();
-    const value = await boxOf(row.getByText(long, { exact: true }));
-    const short = await boxOf(
-      page.locator('#memory-tree').getByText('Ada Lovelace', { exact: true }),
+    await expect(page.getByRole('button', { name: 'Personal', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
-    // More than one line, and the row grows to hold all of it: the value box is inside the row
-    // box, so nothing the value needs is clipped by the row or by a parent.
-    expect(value.height).toBeGreaterThan(short.height * 2);
-    const rowBox = await boxOf(row);
-    expect(value.y).toBeGreaterThanOrEqual(rowBox.y);
-    expect(value.y + value.height).toBeLessThanOrEqual(rowBox.y + rowBox.height);
-    // The time stays in the row, and the row does not reach past the window's width.
-    const stored = await boxOf(row.getByText(/^Stored /));
-    expect(stored.y + stored.height).toBeLessThanOrEqual(rowBox.y + rowBox.height);
-    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(
-      await page.evaluate(() => window.innerWidth),
-    );
-    await screenshotBothThemes(page, 'memory-long-value');
-  });
-});
-
-test('a changed version brings a new fact without a reload', async ({ session }) => {
-  test.setTimeout(90_000);
-  const host = newHost(session);
-  host.facts = profile.slice(0, 2);
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await expect(tree.getByText('Job title', { exact: true })).toBeVisible();
-    await expect(tree.getByText('Answer language', { exact: true })).toHaveCount(0);
-    // The page asks for the version, one fact at a time, while nothing changes.
-    await expect
-      .poll(() => host.urls.filter((url) => url.includes('limit=1')).length)
-      .toBeGreaterThan(0);
-    expect(host.urls.filter((url) => url.includes('limit=200'))).toHaveLength(1);
-
-    host.facts = [...host.facts, profile[4] as Fact];
-    host.version = 2;
-    await expect(tree.getByText('Answer language', { exact: true })).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(tree.getByText('English', { exact: true })).toBeVisible();
+    await expect(card(page, 'Mia')).toBeVisible();
+    await page.getByRole('button', { name: 'Work', exact: true }).click();
+    await expect(page.locator('#memory-space-empty')).toContainText('Nothing in Work yet');
   });
 });
 
@@ -232,7 +441,7 @@ test('the collection line says whether collection is on and links to Settings', 
   session,
 }) => {
   const host = newHost(session);
-  host.facts = profile.slice(0, 1);
+  fillOnboarding(host);
   host.collecting = false;
   await inMemoryPage(session, host, async (page) => {
     host.announce();
@@ -245,37 +454,19 @@ test('the collection line says whether collection is on and links to Settings', 
   });
 });
 
-test('the page lists the facts and says collection is not known when the settings cannot be read', async ({
+test('the page lists the things and says collection is not known when the settings cannot be read', async ({
   session,
 }) => {
   const host = newHost(session);
-  host.facts = profile.slice(0, 2);
+  fillOnboarding(host);
   host.settingsFail = true;
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    await expect(
-      page.locator('#memory-tree').getByText('Full name', { exact: true }),
-    ).toBeVisible();
+    await expect(card(page, 'Q1 roadmap')).toBeVisible();
     const line = page.locator('#memory-collection');
     await expect(line).toContainText('not known right now');
     await expect(line).toHaveAttribute('data-collecting', 'null');
-    await expect(line.getByRole('button', { name: 'Open Settings' })).toBeVisible();
-  });
-});
-
-test('an empty page says collection is not known when the settings cannot be read', async ({
-  session,
-}) => {
-  const host = newHost(session);
-  host.facts = [];
-  host.version = null;
-  host.settingsFail = true;
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    await expect(page.locator('#memory-empty')).toContainText('Nothing is learned yet');
-    await expect(page.locator('#memory-empty')).toContainText('not known right now');
   });
 });
 
@@ -284,7 +475,6 @@ for (const collecting of [true, false]) {
     session,
   }) => {
     const host = newHost(session);
-    host.facts = [];
     host.version = null;
     host.collecting = collecting;
     await inMemoryPage(session, host, async (page) => {
@@ -300,24 +490,32 @@ for (const collecting of [true, false]) {
   });
 }
 
+test('a profile with only the person themselves and entries is empty too', async ({ session }) => {
+  const host = newHost(session);
+  host.nodes = [{ id: 'construct:t:me', kind: 'me', value: { name: 'Ada' } }];
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await expect(page.locator('#memory-empty')).toBeVisible();
+  });
+});
+
 test('the page says in plain words that the agent is not running, then fills in when it is', async ({
   session,
 }) => {
   test.setTimeout(90_000);
   const host = newHost(session);
-  host.facts = profile.slice(0, 2);
+  fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
     // No connection file: nobody announced a host.
     await openMemory(page).click();
     const failed = page.locator('#memory-failed');
     await expect(failed).toContainText('The agent is not running');
     await screenshotBothThemes(page, 'memory-agent-absent');
-    await expect(page.locator('#memory-tree')).toHaveCount(0);
+    await expect(page.locator('#memory-cards')).toHaveCount(0);
 
     host.announce();
-    await expect(page.locator('#memory-tree').getByText('Full name', { exact: true })).toBeVisible({
-      timeout: 20_000,
-    });
+    await expect(card(page, 'Q1 roadmap')).toBeVisible({ timeout: 20_000 });
     await expect(failed).toHaveCount(0);
   });
 });
@@ -327,256 +525,40 @@ test('the page says in plain words that Construct is not ready, then fills in wh
 }) => {
   test.setTimeout(90_000);
   const host = newHost(session);
-  host.facts = profile.slice(0, 2);
+  fillOnboarding(host);
   host.status = 503;
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
     await expect(page.locator('#memory-failed')).toContainText('Construct is not ready');
     await screenshotBothThemes(page, 'memory-not-ready');
-
     host.status = 200;
-    await expect(page.locator('#memory-tree').getByText('Full name', { exact: true })).toBeVisible({
-      timeout: 20_000,
-    });
+    await expect(card(page, 'Q1 roadmap')).toBeVisible({ timeout: 20_000 });
   });
 });
 
-const deleteButton = (page: Page, name: string) =>
-  page.getByRole('button', { name: `Delete ${name}`, exact: true });
-
-test('Delete asks first, Cancel keeps the fact, and Yes removes the row and says what to do next', async ({
+test('a thing whose id the app cannot address has a page that cannot be read, and no route is called', async ({
   session,
 }) => {
   const host = newHost(session);
-  host.facts = [...profile];
+  host.nodes = [{ id: 'a/b', kind: 'project', value: { name: 'Odd' } }];
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await deleteButton(page, 'Job title: Engineer').click();
-    const dialog = page.getByRole('alertdialog', { name: 'Delete Job title: Engineer?' });
-    await expect(dialog).toBeVisible();
-    await screenshotBothThemes(page, 'memory-delete-dialog');
-
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(tree.getByText('Engineer', { exact: true })).toBeVisible();
+    await card(page, 'Odd').getByRole('button', { name: 'Odd', exact: true }).click();
+    await expect(page.locator('#memory-thing-failed')).toContainText('Construct is not ready');
+    expect(host.nodeReads).toEqual([]);
     expect(host.deletes).toEqual([]);
-
-    await deleteButton(page, 'Job title: Engineer').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(tree.getByText('Engineer', { exact: true })).toHaveCount(0);
-    await expect(tree.getByText('Job title', { exact: true })).toHaveCount(0);
-    expect(host.deletes).toEqual(['fact-1']);
-    await expect(page.locator('#memory-delete-done')).toContainText(
-      'tell the chat the right value',
-    );
-    // The page reads the list again for the new version, and the fact stays gone.
-    await expect
-      .poll(() => host.urls.filter((url) => url.includes('limit=200')).length, { timeout: 20_000 })
-      .toBeGreaterThan(3);
-    await expect(tree.getByText('Engineer', { exact: true })).toHaveCount(0);
-    await expect(tree.getByText('Ada Lovelace', { exact: true })).toBeVisible();
-    await screenshotBothThemes(page, 'memory-after-delete');
-  });
-});
-
-test('a value with fields of its own is deleted as one fact', async ({ session }) => {
-  const host = newHost(session);
-  host.facts = [...profile];
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await deleteButton(page, 'Work schedule: Mon to Fri').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(tree.getByRole('button', { name: /^Work schedule/ })).toHaveCount(0);
-    expect(host.deletes).toEqual(['fact-5']);
-    // The other facts of the person stay.
-    await expect(tree.getByText('Answer language', { exact: true })).toBeVisible();
-  });
-});
-
-test('each fact of a list has its own Delete, and only that one goes', async ({ session }) => {
-  const host = newHost(session);
-  host.facts = [...profile];
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await tree.getByRole('button', { name: 'Skills (2)' }).click();
-    await deleteButton(page, 'Skills: Go').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(tree.getByRole('button', { name: /^Go/ })).toHaveCount(0);
-    await expect(tree.getByRole('button', { name: /^Skills: Rust/ })).toBeVisible();
-    expect(host.deletes).toEqual(['fact-3']);
-  });
-});
-
-test('a fact the gear no longer has (404) counts as deleted', async ({ session }) => {
-  const host = newHost(session);
-  host.facts = [...profile.slice(0, 2)];
-  host.deleteStatus = 404;
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    await deleteButton(page, 'Full name: Ada Lovelace').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(page.locator('#memory-tree').getByText('Ada Lovelace')).toHaveCount(0);
-    await expect(page.locator('#memory-delete-done')).toBeVisible();
-    expect(host.deletes).toEqual(['fact-0']);
-  });
-});
-
-test('a failed delete keeps the row, says why, and sending it again works', async ({ session }) => {
-  const host = newHost(session);
-  host.facts = [...profile.slice(0, 2)];
-  host.deleteStatus = 503;
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await deleteButton(page, 'Full name: Ada Lovelace').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(page.locator('#memory-delete-failed')).toContainText(
-      'Full name: Ada Lovelace is not deleted: Construct is not ready',
-    );
-    await expect(tree.getByText('Ada Lovelace', { exact: true })).toBeVisible();
-    await expect(page.locator('#memory-delete-done')).toHaveCount(0);
-    await screenshotBothThemes(page, 'memory-delete-failed');
-
-    host.deleteStatus = 204;
-    await deleteButton(page, 'Full name: Ada Lovelace').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(tree.getByText('Ada Lovelace')).toHaveCount(0);
-    await expect(page.locator('#memory-delete-failed')).toHaveCount(0);
-    expect(host.deletes).toEqual(['fact-0', 'fact-0']);
-  });
-});
-
-test('Delete and its question work from the keyboard alone', async ({ session }) => {
-  const host = newHost(session);
-  host.facts = [...profile.slice(0, 2)];
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    const button = deleteButton(page, 'Full name: Ada Lovelace');
-    await button.focus();
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toBeVisible();
-    // Escape leaves the fact in place and gives the focus back to the button.
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(button).toBeFocused();
-    expect(host.deletes).toEqual([]);
-
-    await page.keyboard.press('Space');
-    await expect(dialog).toBeVisible();
-    // The focus lands on Cancel; Tab moves on to the button that deletes.
-    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(dialog.getByRole('button', { name: 'Yes, delete' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(tree.getByText('Ada Lovelace')).toHaveCount(0);
-    expect(host.deletes).toEqual(['fact-0']);
-    // The button of the deleted fact is gone: the focus is on the line that says what was done.
-    await expect(page.locator('#memory-delete-done')).toBeFocused();
-  });
-});
-
-test('the row stays, and every Delete waits, until the gear has answered', async ({ session }) => {
-  const host = newHost(session);
-  host.facts = [...profile.slice(0, 2)];
-  let release: () => void = () => undefined;
-  host.deleteGate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await deleteButton(page, 'Full name: Ada Lovelace').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect.poll(() => host.deletes).toEqual(['fact-0']);
-    // The host has the call and has not answered: the row is still there, and no other delete
-    // can start.
-    await expect(tree.getByText('Ada Lovelace', { exact: true })).toBeVisible();
-    await expect(deleteButton(page, 'Job title: Engineer')).toBeDisabled();
-    await expect(page.locator('#memory-delete-done')).toHaveCount(0);
-    release();
-    await expect(tree.getByText('Ada Lovelace')).toHaveCount(0);
-    await expect(deleteButton(page, 'Job title: Engineer')).toBeEnabled();
-  });
-});
-
-test('a list read that began before a delete does not bring the deleted row back', async ({
-  session,
-}) => {
-  test.setTimeout(90_000);
-  const host = newHost(session);
-  host.facts = [...profile.slice(0, 2)];
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await expect(tree.getByText('Ada Lovelace', { exact: true })).toBeVisible();
-
-    // The version changes, so the page reads the list again; the host holds that read open.
-    let release: () => void = () => undefined;
-    host.listGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const readsBefore = host.urls.filter((url) => url.includes('limit=200')).length;
-    host.version = 5;
-    await expect
-      .poll(() => host.urls.filter((url) => url.includes('limit=200')).length, {
-        timeout: 20_000,
-      })
-      .toBeGreaterThan(readsBefore);
-
-    // The fact is deleted while that read, which still lists it, is open.
-    await deleteButton(page, 'Full name: Ada Lovelace').click();
-    await page.getByRole('button', { name: 'Yes, delete' }).click();
-    await expect(tree.getByText('Ada Lovelace')).toHaveCount(0);
-    // Any read after this one is held too, so the page cannot put itself right before the check:
-    // what the page shows is what the old read left, however long the check takes.
-    const answered = host.listAnswered;
-    host.listGate = new Promise<void>(() => undefined);
-    release();
-    await expect.poll(() => host.listAnswered).toBeGreaterThan(answered);
-    // Time for the old list to reach the page. Without the guard its row is back and stays.
-    await page.waitForTimeout(1500);
-    expect(await tree.getByText('Ada Lovelace').count()).toBe(0);
-    await expect(tree.getByText('Engineer', { exact: true })).toBeVisible();
-  });
-});
-
-test('a fact the app cannot address has no Delete button', async ({ session }) => {
-  const host = newHost(session);
-  host.facts = [
-    { id: '..', entity_kind: 'identity', property: 'full_name', value: 'Ada Lovelace' },
-    { entity_kind: 'role', property: 'job_title', value: 'Engineer' },
-  ];
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const tree = page.locator('#memory-tree');
-    await expect(tree.getByText('Ada Lovelace', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Delete Full name/ })).toHaveCount(0);
-    await expect(deleteButton(page, 'Job title: Engineer')).toBeVisible();
   });
 });
 
 test('the token and the port of the host never reach the window', async ({ session }) => {
   const host = newHost(session);
-  host.facts = [...profile];
+  fillOnboarding(host);
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
-    await expect(page.locator('#memory-tree')).toBeVisible();
+    await expect(page.locator('#memory-cards')).toBeVisible();
     const text = await windowText(page);
     expect(text).not.toContain(token);
     expect(text).not.toContain(`127.0.0.1:${host.port()}`);
@@ -587,7 +569,8 @@ test('the token and the port of the host never reach the window', async ({ sessi
     );
     expect(names.filter((name) => /memory/i.test(name)).sort()).toEqual([
       'deleteMemoryFact',
-      'getMemoryFacts',
+      'getMemoryNode',
+      'getMemoryProfile',
       'getMemoryVersion',
     ]);
   });

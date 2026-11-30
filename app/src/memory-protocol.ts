@@ -9,33 +9,69 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
-/** The categories of a person's profile, as the gear names them. */
-export const entityKinds = ['identity', 'role', 'skill', 'preference'] as const;
-export type EntityKind = (typeof entityKinds)[number];
+/** A node's fields, as the gear holds them: the object of the node's kind. */
+export type NodeFields = { readonly [key: string]: JsonValue };
 
 /**
- * One fact of the person, with the gear's own names. Only what the Memory page shows is kept: who
- * a fact came from and its review state are not shown yet.
+ * One node of the person's profile, with the gear's own names: a fact whose `property` is its kind and
+ * whose `value` is the object of its fields. Who it came from and when its source asserted it are not
+ * shown, so they are not kept.
  */
-export interface MemoryFact {
+export interface ProfileNodeFact {
+  /** The node's kind by its registered name, such as `project` or `commitment`. */
+  readonly entity_kind: string;
   readonly fact_id: string;
-  readonly entity_kind: EntityKind;
-  /** The property by its plain key, such as `skills`. */
   readonly property: string;
-  /** A string, or an object for a property with fields of its own. */
-  readonly value: JsonValue;
-  /** When the fact was stored, as the gear writes it (RFC 3339). */
+  readonly value: NodeFields;
+  /** The id of the node that owns this one; an entry (a commitment, a decision) has one. */
+  readonly owner?: string;
+  /** When the gear stored the node (RFC 3339). */
   readonly stored_at: string;
 }
 
-export type FactsResult =
-  | {
-      readonly ok: true;
-      readonly facts: readonly MemoryFact[];
-      /** The profile's version; `null` for a person without a profile. */
-      readonly version: number | null;
-    }
+/** The nodes of one kind. */
+export interface ProfileCategory {
+  readonly entity_kind: string;
+  readonly facts: readonly ProfileNodeFact[];
+}
+
+export type ProfileResult =
+  | { readonly ok: true; readonly categories: readonly ProfileCategory[] }
   | { readonly ok: false; readonly error: string };
+
+/** A node one link away: which way the link goes, its fields, and the node. */
+export interface Neighbour {
+  /** `out` when the link starts at the node read, `in` when it ends there. */
+  readonly direction: string;
+  readonly fields: NodeFields;
+  readonly node: ProfileNodeFact;
+}
+
+/** The neighbours of a node by one link kind, such as `works_on`. */
+export interface NeighbourGroup {
+  readonly link: string;
+  readonly neighbours: readonly Neighbour[];
+}
+
+/** A tool and how many times it taught the profile what a node holds. */
+export interface ToolCount {
+  readonly tool: string;
+  readonly count: number;
+}
+
+/** One node with what it owns, what it links to and where it was learned. */
+export interface ProfileNode {
+  readonly node: ProfileNodeFact;
+  readonly owned: readonly ProfileNodeFact[];
+  readonly neighbours: readonly NeighbourGroup[];
+  readonly learned_from: readonly ToolCount[];
+}
+
+export type NodeResult =
+  | { readonly ok: true; readonly node: ProfileNode }
+  /** The gear has no such node (any more): forgotten here or elsewhere. */
+  | { readonly ok: false; readonly missing: true }
+  | { readonly ok: false; readonly missing?: false; readonly error: string };
 
 export type VersionResult =
   | { readonly ok: true; readonly version: number | null }
@@ -77,7 +113,7 @@ export function isDeletableFactId(factId: string): boolean {
   return factIdShape.test(factId) && factId !== '.' && factId !== '..';
 }
 
-/** Whether a fact is gone: it was deleted, or it was already not there. */
+/** Whether a node is gone: it was forgotten, or it was already not there. */
 export type FactDeleteResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly error: string };
@@ -96,11 +132,16 @@ export type ErasingResult =
   | { readonly ok: false; readonly error: string };
 
 export interface MemoryApi {
-  /** Every fact of the person, over all pages, with the profile's version at the first page. */
-  readonly getMemoryFacts: () => Promise<FactsResult>;
+  /** The person's profile: its nodes by kind. */
+  readonly getMemoryProfile: () => Promise<ProfileResult>;
+  /** One node with what it owns, what it links to and where it was learned. */
+  readonly getMemoryNode: (factId: string) => Promise<NodeResult>;
   /** Only the profile's version, from a page of one fact. */
   readonly getMemoryVersion: () => Promise<VersionResult>;
-  /** Deletes one fact by its id. Sending it again after a failure is safe. */
+  /**
+   * Forgets one node by its id, with the nodes it owns and its links; the nodes it links to stay.
+   * Sending it again after a failure is safe.
+   */
   readonly deleteMemoryFact: (factId: string) => Promise<FactDeleteResult>;
   /** Asks the agent to erase everything about the person; it does not wait for the end. */
   readonly eraseEverything: () => Promise<EraseResult>;
@@ -108,7 +149,8 @@ export interface MemoryApi {
   readonly getErasing: () => Promise<ErasingResult>;
 }
 
-export const MEMORY_FACTS_CHANNEL = 'memory:facts';
+export const MEMORY_PROFILE_CHANNEL = 'memory:profile';
+export const MEMORY_NODE_CHANNEL = 'memory:node';
 export const MEMORY_VERSION_CHANNEL = 'memory:version';
 export const MEMORY_DELETE_CHANNEL = 'memory:delete';
 export const MEMORY_ERASE_CHANNEL = 'memory:erase';
@@ -142,43 +184,126 @@ function limitDepth(value: unknown, depth: number): JsonValue {
   );
 }
 
-function isEntityKind(value: unknown): value is EntityKind {
-  return entityKinds.some((kind) => kind === value);
+const kindShape = /^[a-z][a-z0-9_]{0,63}$/;
+
+function parseKind(value: unknown): string | null {
+  return typeof value === 'string' && kindShape.test(value) ? value : null;
 }
 
-function parseFact(value: unknown): MemoryFact | null {
+function parseFields(value: unknown): NodeFields | null {
+  // The gear stores the object of a node's fields; nothing else is a node the page can draw.
+  return isRecord(value) && !Array.isArray(value) ? (limitDepth(value, 0) as NodeFields) : null;
+}
+
+function parseNodeFact(value: unknown, kind: string | null): ProfileNodeFact | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { fact_id, entity_kind, property, value: factValue, stored_at } = value;
+  const { fact_id, property, value: fields, owner, stored_at } = value;
+  const entityKind = kind ?? parseKind(value.entity_kind);
+  const parsed = parseFields(fields);
   if (
+    entityKind === null ||
     typeof fact_id !== 'string' ||
-    !isEntityKind(entity_kind) ||
     typeof property !== 'string' ||
     property === '' ||
     typeof stored_at !== 'string' ||
     Number.isNaN(Date.parse(stored_at)) ||
-    // The gear stores a string or an object; nothing else is a fact the page can draw.
-    !(typeof factValue === 'string' || (isRecord(factValue) && !Array.isArray(factValue)))
+    (owner !== undefined && owner !== null && typeof owner !== 'string') ||
+    parsed === null
   ) {
     return null;
   }
-  return { fact_id, entity_kind, property, value: limitDepth(factValue, 0), stored_at };
+  return {
+    entity_kind: entityKind,
+    fact_id,
+    property,
+    value: parsed,
+    ...(typeof owner === 'string' ? { owner } : {}),
+    stored_at,
+  };
 }
 
-/** One page of the facts list. */
-export interface FactsPage {
-  readonly facts: readonly MemoryFact[];
-  readonly nextCursor: string | null;
-  readonly version: number | null;
+function parseAll<T>(items: unknown, parse: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(items)) {
+    return null;
+  }
+  const parsed: T[] = [];
+  for (const item of items) {
+    const one = parse(item);
+    if (one === null) {
+      return null;
+    }
+    parsed.push(one);
+  }
+  return parsed;
+}
+
+/** The profile read, or `null` when its answer is not of the shape the gear documents. */
+export function parseProfile(body: unknown): readonly ProfileCategory[] | null {
+  if (!isRecord(body)) {
+    return null;
+  }
+  return parseAll(body.categories, (category) => {
+    if (!isRecord(category)) {
+      return null;
+    }
+    const kind = parseKind(category.entity_kind);
+    const facts =
+      kind === null ? null : parseAll(category.facts, (fact) => parseNodeFact(fact, kind));
+    return kind === null || facts === null ? null : { entity_kind: kind, facts };
+  });
+}
+
+function parseNeighbour(value: unknown): Neighbour | null {
+  if (!isRecord(value) || typeof value.direction !== 'string') {
+    return null;
+  }
+  const fields = parseFields(value.fields ?? {});
+  const node = parseNodeFact(value.node, null);
+  return fields === null || node === null ? null : { direction: value.direction, fields, node };
+}
+
+function parseToolCount(value: unknown): ToolCount | null {
+  return isRecord(value) &&
+    typeof value.tool === 'string' &&
+    typeof value.count === 'number' &&
+    Number.isSafeInteger(value.count) &&
+    value.count >= 0
+    ? { tool: value.tool, count: value.count }
+    : null;
+}
+
+/** The read of one node, or `null` when its answer is not of the shape the gear documents. */
+export function parseProfileNode(body: unknown): ProfileNode | null {
+  if (!isRecord(body)) {
+    return null;
+  }
+  const node = parseNodeFact(body.node, null);
+  const owned = parseAll(body.owned, (item) => parseNodeFact(item, null));
+  const neighbours = parseAll(body.neighbours, (group) => {
+    if (!isRecord(group) || typeof group.link !== 'string') {
+      return null;
+    }
+    const list = parseAll(group.neighbours, parseNeighbour);
+    return list === null ? null : { link: group.link, neighbours: list };
+  });
+  const learned = parseAll(body.learned_from, parseToolCount);
+  return node === null || owned === null || neighbours === null || learned === null
+    ? null
+    : { node, owned, neighbours, learned_from: learned };
 }
 
 const maxCursorChars = 4096;
 
-/** The gear's page, or `null` when its answer is not of the shape the gear documents. */
-export function parseFactsPage(body: unknown): FactsPage | null {
+/**
+ * The profile's version from a page of the facts list: the page's own facts are not read, only the
+ * shape of the page and its `version`. `undefined` when the answer is not of the shape the gear
+ * documents; `null` for a person without a profile.
+ */
+export function parseVersionPage(body: unknown): number | null | undefined {
   if (!isRecord(body) || !Array.isArray(body.items) || !isRecord(body.page_info)) {
-    return null;
+    return undefined;
   }
   const { next_cursor: cursor } = body.page_info;
   if (
@@ -186,23 +311,13 @@ export function parseFactsPage(body: unknown): FactsPage | null {
     cursor !== null &&
     (typeof cursor !== 'string' || cursor === '' || cursor.length > maxCursorChars)
   ) {
-    return null;
+    return undefined;
   }
   const { version } = body;
-  if (
-    version !== undefined &&
-    version !== null &&
-    !(typeof version === 'number' && Number.isSafeInteger(version) && version >= 0)
-  ) {
+  if (version === undefined || version === null) {
     return null;
   }
-  const facts: MemoryFact[] = [];
-  for (const item of body.items) {
-    const fact = parseFact(item);
-    if (fact === null) {
-      return null;
-    }
-    facts.push(fact);
-  }
-  return { facts, nextCursor: cursor ?? null, version: version ?? null };
+  return typeof version === 'number' && Number.isSafeInteger(version) && version >= 0
+    ? version
+    : undefined;
 }
