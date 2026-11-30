@@ -129,11 +129,13 @@ pub fn error_response(message: &str) -> String {
     serde_json::json!({ "error": message }).to_string()
 }
 
+#[cfg(unix)]
 use crate::settings::Harness;
 
 /// The harness a `settings-test` request asks for (its `harness` field, else `stored`) and the
 /// request without that field, for the model Test. `None` when the request is not a JSON object
 /// or names a harness that does not exist.
+#[cfg(unix)]
 #[must_use]
 pub fn split_harness(argument: &str, stored: Harness) -> Option<(Harness, String)> {
     if argument.is_empty() {
@@ -954,6 +956,7 @@ mod tests {
         assert!(v.get("facts").is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_test_request_names_its_harness_or_takes_the_stored_one() {
         let split = |a: &str, h| split_harness(a, h);
