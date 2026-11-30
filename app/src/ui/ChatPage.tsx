@@ -36,9 +36,9 @@ import { useDelayedLoader } from './components/useDelayedLoader';
 import { Markdown } from './markdown';
 import type { Chat } from './useChat';
 
-/** Opens an address in the system browser; the window itself never leaves its page. */
+/** Opens an address in the panel beside the chat; the window itself never leaves its page. */
 function openLink(address: string): void {
-  void window.constructAgent.openLink(address);
+  void window.constructAgent.openInPanel(address);
 }
 
 /** How far from the bottom the thread still counts as "at the bottom", in pixels. */

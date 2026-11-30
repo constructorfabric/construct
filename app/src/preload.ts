@@ -38,6 +38,16 @@ import {
 } from './glasshouse';
 import type { Bounds, GlasshouseState, GoResult } from './glasshouse';
 import {
+  LINK_PANEL_CLOSE_CHANNEL,
+  LINK_PANEL_GET_CHANNEL,
+  LINK_PANEL_HIDE_CHANNEL,
+  LINK_PANEL_OPEN_CHANNEL,
+  LINK_PANEL_SHOW_CHANNEL,
+  LINK_PANEL_STATE_CHANNEL,
+  LINK_PANEL_STEP_CHANNEL,
+} from './link-panel';
+import type { LinkPanelState } from './link-panel';
+import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
@@ -145,6 +155,23 @@ const api: ConstructAgentApi = {
     ipcRenderer.on(GLASSHOUSE_STATE_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(GLASSHOUSE_STATE_CHANNEL, handler);
+    };
+  },
+  openInPanel: (url) => ipcRenderer.invoke(LINK_PANEL_OPEN_CHANNEL, url) as Promise<boolean>,
+  showLinkPanel: (bounds: Bounds) =>
+    ipcRenderer.invoke(LINK_PANEL_SHOW_CHANNEL, bounds) as Promise<LinkPanelState>,
+  hideLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_HIDE_CHANNEL) as Promise<void>,
+  stepLinkPanel: (step) => ipcRenderer.invoke(LINK_PANEL_STEP_CHANNEL, step) as Promise<void>,
+  closeLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_CLOSE_CHANNEL) as Promise<void>,
+  getLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_GET_CHANNEL) as Promise<LinkPanelState>,
+  onLinkPanelState: (listener) => {
+    // Only the state goes through, never Electron's own event object.
+    const handler = (_event: IpcRendererEvent, state: LinkPanelState): void => {
+      listener(state);
+    };
+    ipcRenderer.on(LINK_PANEL_STATE_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(LINK_PANEL_STATE_CHANNEL, handler);
     };
   },
   onChatEvent: (listener) => {

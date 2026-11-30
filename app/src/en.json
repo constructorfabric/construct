@@ -387,5 +387,18 @@
   "Glasshouse.Problem.Offline": "The page cannot open: there is no network connection.",
   "Glasshouse.Problem.Certificate": "The page cannot open: the site's certificate is not trusted.",
   "Glasshouse.Problem.Crashed": "The page stopped working.",
-  "Glasshouse.Problem.Other": "The page cannot open."
+  "Glasshouse.Problem.Other": "The page cannot open.",
+  "LinkPanel.Label": "Opened link",
+  "LinkPanel.Back": "Back",
+  "LinkPanel.Forward": "Forward",
+  "LinkPanel.Reload": "Reload",
+  "LinkPanel.Address": "Address",
+  "LinkPanel.Loading": "Loading",
+  "LinkPanel.OpenOutside": "Open in system browser",
+  "LinkPanel.Close": "Close",
+  "LinkPanel.DownloadRefused": "Downloads are not saved here. Open the page in the system browser to download.",
+  "Browser.Leave.Message": "Leave this page?",
+  "Browser.Leave.Detail": "Changes you made on it may not be saved.",
+  "Browser.Leave.Leave": "Leave",
+  "Browser.Leave.Stay": "Stay"
 }

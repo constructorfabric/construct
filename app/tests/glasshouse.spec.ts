@@ -1,11 +1,9 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import net from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
-import { expect, openApp, test as base } from './fixtures';
-import { startSite } from './glasshouse-site';
+import { expect, openApp, recordDownloads, recordNavigations, test as base } from './fixtures';
+import { closedPort, cookieNames, inPage, paths, siteFixture } from './glasshouse-site';
 import { screenshotBothThemes } from './screenshots';
 import type { Site } from './glasshouse-site';
 
@@ -19,15 +17,7 @@ interface Launched {
 type Launch = (options?: { trust?: boolean; start?: string }) => Promise<Launched>;
 
 const test = base.extend<{ site: Site; launch: Launch }>({
-  // eslint-disable-next-line no-empty-pattern
-  site: async ({}, use) => {
-    const site = await startSite();
-    try {
-      await use(site);
-    } finally {
-      await site.close();
-    }
-  },
+  site: siteFixture,
   // Opens the app the way a test does: the site's certificate accepted when `trust` (the default),
   // the start address from `start`. An empty variable means "no start address", so no test reaches
   // the built-in one on the internet, whatever the environment of the run says.
@@ -57,43 +47,6 @@ async function go(page: Page, address: string): Promise<void> {
   await addressBar(page).fill(address);
   await addressBar(page).press('Enter');
 }
-
-/** Runs a script in the web page whose address starts with `base`, as a click would, and returns its result. */
-async function inPage(app: ElectronApplication, base: string, script: string): Promise<unknown> {
-  // The address bar shows an address as soon as it is asked for; the page may not be there yet.
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const found = await app.evaluate(
-      ({ webContents }, base) =>
-        webContents.getAllWebContents().some((c) => c.getURL().startsWith(base)),
-      base,
-    );
-    if (found) {
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return app.evaluate(
-    ({ webContents }, { base, script }) => {
-      const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith(base));
-      if (contents === undefined) {
-        throw new Error(`no page at ${base}`);
-      }
-      return contents.executeJavaScript(script, true) as Promise<unknown>;
-    },
-    { base, script },
-  );
-}
-
-/** A port on this machine that nothing listens on. */
-async function closedPort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
-const paths = (site: Site) => site.hits.map((hit) => hit.path);
 
 test('every request of the page, and of what it opens, names Construct and keeps Chrome', async ({
   launch,
@@ -235,11 +188,7 @@ test('a cookie lives on after a restart, for the page only', async ({ launch, si
   const first = await launch({ start: `${site.url}/cookie` });
   await openGlasshouse(first.page);
   await expect.poll(() => paths(site)).toContain('/cookie');
-  const cookies = (name: string) =>
-    first.app.evaluate(async ({ session }, name) => {
-      const ses = name === '' ? session.defaultSession : session.fromPartition(name);
-      return (await ses.cookies.get({})).map((cookie) => cookie.name);
-    }, name);
+  const cookies = (name: string) => cookieNames(first.app, name);
   await expect.poll(() => cookies('persist:glasshouse')).toEqual(['remembered']);
   expect(await cookies('')).toEqual([]);
   await first.app.evaluate(({ session }) =>
@@ -392,20 +341,7 @@ test('a page or a redirect cannot take the page to a non-web address, and a wind
   const urls = () =>
     app.evaluate(({ webContents }) => webContents.getAllWebContents().map((c) => c.getURL()));
   const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
-  // Listeners that run after the product's: `prevented` says what the product's guards did.
-  await app.evaluate(({ webContents }, base) => {
-    const seen: { event: string; url: string; prevented: boolean }[] = [];
-    Object.assign(globalThis, { navigations: seen });
-    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith(base));
-    const record =
-      (name: string) =>
-      (event: { url: string; defaultPrevented: boolean }): void => {
-        seen.push({ event: name, url: event.url, prevented: event.defaultPrevented });
-      };
-    contents?.on('will-navigate', record('will-navigate'));
-    contents?.on('will-redirect', record('will-redirect'));
-  }, site.url);
-  const navigations = () => app.evaluate(() => Reflect.get(globalThis, 'navigations') as unknown[]);
+  const navigations = await recordNavigations(app, site.url);
 
   // A script that sends the page to an address the system would hand to another program: the
   // product's guard stops it, and the page stays where it is.
@@ -444,23 +380,13 @@ test('a download is refused, nothing is saved, and the app says so', async ({ la
   const dir = mkdtempSync(path.join(tmpdir(), 'cb-save-'));
   await openGlasshouse(page);
   await expect.poll(() => paths(site)).toContain('/second');
-  // A listener of the test, added after the product's own, sees whether the download was stopped,
-  // and offers a place to save to as a person's choice would: the file must still not appear.
-  await app.evaluate(({ session }, dir) => {
-    const seen: boolean[] = [];
-    Object.assign(globalThis, { downloads: seen });
-    session.fromPartition('persist:glasshouse').on('will-download', (event, item) => {
-      seen.push(event.defaultPrevented);
-      item.setSavePath(`${dir}/report.txt`);
-    });
-  }, dir);
+  // The download is offered a place to save to: the file must still not appear.
+  const downloads = await recordDownloads(app, 'persist:glasshouse', dir);
   await go(page, `${site.url}/download`);
   await expect(page.locator('#glasshouse-blocked')).toHaveText(
     'Download is blocked in restricted mode.',
   );
-  expect(await app.evaluate(() => Reflect.get(globalThis, 'downloads') as boolean[])).toEqual([
-    true,
-  ]);
+  expect(await downloads()).toEqual([true]);
   expect(readdirSync(dir)).toEqual([]);
   rmSync(dir, { recursive: true, force: true });
 });

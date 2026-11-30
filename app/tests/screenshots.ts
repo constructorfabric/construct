@@ -1,4 +1,5 @@
-import type { CDPSession, Page } from '@playwright/test';
+import type { CDPSession, ElectronApplication, Page } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 type Scheme = 'light' | 'dark';
@@ -45,5 +46,79 @@ export async function screenshotBothThemes(page: Page, name: string): Promise<vo
   const cdp = await page.context().newCDPSession(page);
   for (const scheme of ['light', 'dark'] as const) {
     await screenshotInTheme(page, cdp, scheme, name);
+  }
+}
+
+/** A page the main process draws over the window, as a PNG, and where it is in the window. */
+interface DrawnView {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly png: string;
+}
+
+/**
+ * Like `screenshotBothThemes`, with the web pages the main process draws over the window (the
+ * link panel, the Glasshouse page) put in their boxes: a screenshot of the window alone shows
+ * those boxes empty.
+ */
+export async function screenshotWindowBothThemes(
+  app: ElectronApplication,
+  page: Page,
+  name: string,
+): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  for (const scheme of ['light', 'dark'] as const) {
+    await screenshotInTheme(page, cdp, scheme, name);
+    const file = path.join(screenshotDir, `${name}-${scheme}.png`);
+    const views: DrawnView[] = await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      const shown = (window?.contentView.children ?? []).filter(
+        (child) => 'webContents' in child && child.getVisible(),
+      );
+      return Promise.all(
+        shown.map(async (child) => {
+          const view = child as Electron.WebContentsView;
+          const image = await view.webContents.capturePage();
+          return { ...view.getBounds(), png: image.toPNG().toString('base64') };
+        }),
+      );
+    });
+    if (views.length === 0) {
+      continue;
+    }
+    const base = (await page.screenshot()).toString('base64');
+    // The window's own page puts the pictures together, so the tests need no image library.
+    const merged = await page.evaluate(
+      async ({ base, views }) => {
+        const bitmap = (png: string) =>
+          createImageBitmap(
+            new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' }),
+          );
+        const window = await bitmap(base);
+        const scale = window.width / innerWidth;
+        const canvas = document.createElement('canvas');
+        canvas.width = window.width;
+        canvas.height = window.height;
+        const context = canvas.getContext('2d');
+        if (context === null) {
+          throw new Error('no 2D context');
+        }
+        context.drawImage(window, 0, 0);
+        for (const view of views) {
+          context.drawImage(
+            await bitmap(view.png),
+            view.x * scale,
+            view.y * scale,
+            view.width * scale,
+            view.height * scale,
+          );
+        }
+        return canvas.toDataURL('image/png').split(',')[1] ?? '';
+      },
+      { base, views },
+    );
+    writeFileSync(file, Buffer.from(merged, 'base64'));
   }
 }

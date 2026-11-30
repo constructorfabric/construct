@@ -1,25 +1,21 @@
 import { Button, Input } from '@gears-frontx/ui-kit';
 import { ArrowLeft, ArrowRight, Lock, RotateCw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { BlockedAction, GlasshouseProblem, GlasshouseState } from '../glasshouse';
+import type { BlockedAction, Bounds, GlasshouseState } from '../glasshouse';
 import { t } from '../translation';
+import { BrowserBox, boxMessage } from './BrowserBox';
 import styles from './glasshouse.module.css';
-
-const problemTexts = {
-  'not-found': 'Glasshouse.Problem.NotFound',
-  refused: 'Glasshouse.Problem.Refused',
-  offline: 'Glasshouse.Problem.Offline',
-  certificate: 'Glasshouse.Problem.Certificate',
-  crashed: 'Glasshouse.Problem.Crashed',
-  other: 'Glasshouse.Problem.Other',
-} as const satisfies Record<GlasshouseProblem['kind'], string>;
 
 const blockedTexts = {
   download: 'Glasshouse.Blocked.Download',
   print: 'Glasshouse.Blocked.Print',
   tools: 'Glasshouse.Blocked.Tools',
 } as const satisfies Record<BlockedAction, string>;
+
+const hideGlasshouse = (): void => {
+  void window.constructAgent.hideGlasshouse();
+};
 
 /**
  * A browser: an address bar with back, forward and reload, and the web page below it. The page is
@@ -30,7 +26,6 @@ export function GlasshousePage(): ReactNode {
   const [state, setState] = useState<GlasshouseState | null>(null);
   const [draft, setDraft] = useState('');
   const [refused, setRefused] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const address = state?.address ?? '';
 
   // The address bar follows the page, redirects included.
@@ -38,29 +33,9 @@ export function GlasshousePage(): ReactNode {
     setDraft(address);
   }, [address]);
 
-  useEffect(() => {
-    const api = window.constructAgent;
-    const element = box.current;
-    if (element === null) {
-      return undefined;
-    }
-    const place = (): void => {
-      const rect = element.getBoundingClientRect();
-      void api
-        .showGlasshouse({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
-        .then(setState);
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    window.addEventListener('resize', place);
-    const stop = api.onGlasshouseState(setState);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', place);
-      stop();
-      void api.hideGlasshouse();
-    };
+  useEffect(() => window.constructAgent.onGlasshouseState(setState), []);
+  const show = useCallback((bounds: Bounds) => {
+    void window.constructAgent.showGlasshouse(bounds).then(setState);
   }, []);
 
   const waiting = state?.waiting ?? false;
@@ -151,21 +126,19 @@ export function GlasshousePage(): ReactNode {
           {t('Glasshouse.Refused')}
         </p>
       ) : null}
-      <div ref={box} className={styles.view}>
-        {problem === null ? null : (
-          <div id="glasshouse-problem" role="alert" className={styles.message}>
-            <p>{t(problemTexts[problem.kind])}</p>
-            <Button type="button" variant="outline" size="sm" onClick={step('reload')}>
-              {t('Glasshouse.Reload')}
-            </Button>
-          </div>
-        )}
+      <BrowserBox
+        id="glasshouse"
+        problem={problem}
+        show={show}
+        hide={hideGlasshouse}
+        reload={step('reload')}
+      >
         {empty ? (
-          <p id="glasshouse-empty" className={styles.message}>
+          <p id="glasshouse-empty" className={boxMessage}>
             {t('Glasshouse.NoStartAddress')}
           </p>
         ) : null}
-      </div>
+      </BrowserBox>
     </div>
   );
 }
