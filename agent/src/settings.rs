@@ -116,13 +116,12 @@ fn is_false(value: &bool) -> bool {
 
 /// What the chat runs on. Kept here, not in `chat_core`'s `Model`, which the phone shares.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Harness {
     /// The person's own model (address, name, key).
     #[default]
-    #[serde(rename = "model")]
     Model,
     /// The Claude Code that is signed in on this computer.
-    #[serde(rename = "claude-code")]
     ClaudeCode,
 }
 
@@ -136,21 +135,17 @@ impl Harness {
     }
 }
 
-/// The harness as the file holds it: only `claude-code` is Claude Code.
+/// The harness as the file holds it: a value this version does not know (another name, or no
+/// string at all) reads as the model, so the file stays readable.
 fn lenient_harness<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Harness, D::Error> {
-    let name = String::deserialize(d)?;
-    Ok(if name == "claude-code" {
-        Harness::ClaudeCode
-    } else {
-        Harness::Model
-    })
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// The chat's settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Chat {
-    // A name this version does not know reads as the model, so the file stays readable.
     #[serde(deserialize_with = "lenient_harness")]
     harness: Harness,
 }
@@ -619,6 +614,17 @@ mod tests {
         let again = Settings::open(&dir).unwrap();
         assert_eq!(again.harness(), Harness::Model);
         assert!(again.collection().enabled);
+        for odd in ["null", "7", r#"{"a":1}"#] {
+            fs::write(
+                dir.join(FILE_NAME),
+                format!(r#"{{"version":1,"chat":{{"harness":{odd}}}}}"#),
+            )
+            .unwrap();
+            let again = Settings::open(&dir).unwrap();
+            assert_eq!(again.harness(), Harness::Model, "{odd}");
+            assert!(again.collection().enabled, "{odd}");
+            assert!(!dir.join("settings.json.corrupt").exists(), "{odd}");
+        }
         let _ = fs::remove_dir_all(dir);
     }
 

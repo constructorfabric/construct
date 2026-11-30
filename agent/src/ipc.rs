@@ -8,7 +8,7 @@
 //! and `construct` are each `{"state": ..., "reason": ...}`, see [`status_response`]),
 //! `settings-get`, `settings-set <JSON object>` (the fields to change; see `settings`), and
 //! `settings-test [JSON object]` (the checks on the model; see `model_test`). With the
-//! `claude-code` harness chosen (the `chat.harness` setting, or `"harness"` in the request) it
+//! `claude-code` harness chosen (the `chat.harness` setting) it
 //! answers one line for Claude Code instead, without tokens (see `claude_code`): `result` is
 //! `works`, `not installed`, `not signed in` or `does not start`. `status` has a `chat` object
 //! with the `harness` and a `label` such as `Claude Code (Max)`.
@@ -129,30 +129,6 @@ pub fn error_response(message: &str) -> String {
     serde_json::json!({ "error": message }).to_string()
 }
 
-#[cfg(unix)]
-use crate::settings::Harness;
-
-/// The harness a `settings-test` request asks for (its `harness` field, else `stored`) and the
-/// request without that field, for the model Test. `None` when the request is not a JSON object
-/// or names a harness that does not exist.
-#[cfg(unix)]
-#[must_use]
-pub fn split_harness(argument: &str, stored: Harness) -> Option<(Harness, String)> {
-    if argument.is_empty() {
-        return Some((stored, String::new()));
-    }
-    let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(argument) else {
-        return None;
-    };
-    let harness = match map.remove("harness") {
-        None => stored,
-        Some(serde_json::Value::String(name)) if name == "model" => Harness::Model,
-        Some(serde_json::Value::String(name)) if name == "claude-code" => Harness::ClaudeCode,
-        Some(_) => return None,
-    };
-    Some((harness, serde_json::Value::Object(map).to_string()))
-}
-
 /// The path in the environment variable `var`, when it is set to an absolute path.
 #[must_use]
 pub fn absolute_env_path(var: &str) -> Option<PathBuf> {
@@ -199,9 +175,7 @@ mod unix {
     use std::thread;
     use std::time::Duration;
 
-    use super::{
-        MAX_REQUEST, error_response, split_harness, status_response, unknown_command_response,
-    };
+    use super::{MAX_REQUEST, error_response, status_response, unknown_command_response};
     use crate::activity::Feed;
     use crate::chat::{self, Chat};
     use crate::dashboard_details::Details;
@@ -798,15 +772,7 @@ mod unix {
         stream.set_read_timeout(None)?;
         stream.set_write_timeout(Some(chat::WRITE_TIMEOUT))?;
         let mut out = stream.try_clone()?;
-        let Some((harness, rest)) = split_harness(argument, settings.harness()) else {
-            writeln!(
-                stream,
-                "{}",
-                error_response("invalid settings-test request")
-            )?;
-            return Ok(Some(()));
-        };
-        if harness == Harness::ClaudeCode {
+        if settings.harness() == Harness::ClaudeCode {
             // No tokens: the version and the sign-in only. The answer is kept for `status`.
             let health = shared.model.claude_code().refresh();
             let mut answer = health.to_json();
@@ -815,7 +781,7 @@ mod unix {
             return Ok(Some(()));
         }
         crate::model_test::run(
-            &rest,
+            argument,
             &settings.model(),
             crate::model_test::DEADLINE,
             &mut line_writer(&mut out),
@@ -954,35 +920,6 @@ mod tests {
         assert_eq!(v["chat"]["harness"], "model");
         assert!(v.get("service").is_none());
         assert!(v.get("facts").is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_test_request_names_its_harness_or_takes_the_stored_one() {
-        let split = |a: &str, h| split_harness(a, h);
-        assert_eq!(
-            split("", Harness::ClaudeCode),
-            Some((Harness::ClaudeCode, String::new()))
-        );
-        assert_eq!(
-            split(
-                r#"{"harness":"model","progress":true}"#,
-                Harness::ClaudeCode
-            ),
-            Some((Harness::Model, r#"{"progress":true}"#.to_string()))
-        );
-        assert_eq!(
-            split(r#"{"progress":true}"#, Harness::Model).unwrap().0,
-            Harness::Model
-        );
-        assert_eq!(
-            split(r#"{"harness":"claude-code"}"#, Harness::Model)
-                .unwrap()
-                .0,
-            Harness::ClaudeCode
-        );
-        assert!(split(r#"{"harness":"x"}"#, Harness::Model).is_none());
-        assert!(split("[1]", Harness::Model).is_none());
     }
 
     #[test]

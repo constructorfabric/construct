@@ -90,10 +90,12 @@ impl ModelHealth {
 /// The outcome of the calls, shared between the gateway and the socket threads. What `status`
 /// shows is [`ModelState::health`], which also looks at the settings.
 #[derive(Clone, Debug, Default)]
-pub struct ModelState(
-    Arc<Mutex<StateInner>>,
-    #[cfg(unix)] crate::claude_code::Cache,
-);
+pub struct ModelState {
+    inner: Arc<Mutex<StateInner>>,
+    /// The last check of Claude Code, for `status` (see `claude_code`).
+    #[cfg(unix)]
+    claude: crate::claude_code::Cache,
+}
 
 #[derive(Debug, Default)]
 struct StateInner {
@@ -103,15 +105,26 @@ struct StateInner {
 }
 
 impl ModelState {
+    /// The state with Claude Code looked for in `search` instead of the agent's own `PATH` and
+    /// home; for the tests.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn with_claude_search(search: crate::claude_code::Search) -> Self {
+        Self {
+            inner: Arc::default(),
+            claude: crate::claude_code::Cache::new(search),
+        }
+    }
+
     /// The last check of Claude Code, kept so `status` does not start it on every call.
     #[cfg(unix)]
     #[must_use]
     pub fn claude_code(&self) -> &crate::claude_code::Cache {
-        &self.1
+        &self.claude
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, StateInner> {
-        crate::sync::lock(&self.0)
+        crate::sync::lock(&self.inner)
     }
 
     /// The state for `status`, from the saved model and the last refusal. A refusal counts
