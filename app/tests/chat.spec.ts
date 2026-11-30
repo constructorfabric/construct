@@ -11,6 +11,7 @@ import {
   withStandIn,
 } from './fixtures';
 import { ask, assistant, configure, input, rows, test, toolLines } from './chat-helpers';
+import { settingsReply } from './dashboard-shared';
 import { closedPort, goodKey, goodModel } from './provider';
 import { screenshotBothThemes } from './screenshots';
 import { listRetryMs } from '../src/ui/chat-state';
@@ -499,12 +500,7 @@ test('a chat message is answered while the dashboard setup runs', async ({ sessi
         });
       }
       if (line === 'settings-get') {
-        return JSON.stringify({
-          model: { base_url: 'https://example.invalid/v1', model: 'example-model', api_key_set: true },
-          collection: { enabled: true, claude_code: true, codex: true, screen: false },
-          supports: { screen: false },
-          notice: null,
-        });
+        return settingsReply(true);
       }
       if (line === 'chat-list') {
         return JSON.stringify({ conversations: chats });
