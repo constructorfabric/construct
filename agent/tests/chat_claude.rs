@@ -329,12 +329,15 @@ fn stopped(script: &str, options: &Options, message: &str) -> (Rig, Vec<Value>, 
     (rig, events, took)
 }
 
+/// Whether the process runs. One that was killed and that nobody has reaped yet (a container
+/// without an init) is a zombie, and gone.
 fn alive(pid: &str) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&out.stdout);
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 fn child_is_gone(rig: &Rig) {
