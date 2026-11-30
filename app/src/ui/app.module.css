@@ -159,6 +159,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The sources of the first-start question; a long list scrolls with the dialog, under its header. */
+.consentSources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .tools {
   display: flex;
   flex-direction: column;
@@ -175,11 +182,18 @@
   padding: 0;
 }
 
+/* The permissions take the full width of their section: the text gets what the state and the button leave. */
+.grantList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .grant {
   align-items: center;
   display: grid;
   gap: var(--space-4);
-  grid-template-columns: minmax(0, 1fr) 10rem auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
 .grantName {

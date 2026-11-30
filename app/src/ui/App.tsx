@@ -15,6 +15,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
 import { ChatPage } from './ChatPage';
 import type { ThreadPositions } from './ChatPage';
+import { ConsentDialog } from './ConsentDialog';
 import { AgentStatusLine } from './components/AgentStatusLine';
 import { ConnectorIndicators } from './components/ConnectorIndicators';
 import { MenuItem } from './components/MenuItem';
@@ -29,6 +30,7 @@ import { SettingsPage } from './SettingsPage';
 import { StatusPage } from './StatusPage';
 import { useAgentStatus } from './useAgentStatus';
 import { useChat } from './useChat';
+import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
 
@@ -54,6 +56,8 @@ export function App(): ReactNode {
   const erasing = useErasing(chat.reload);
   // A link of a chat answer opens beside the chat; the page stays while another page is open.
   const linkPanel = useLinkPanel();
+  // On first start nothing is collected until the person answers; allowing opens the Time tracker.
+  const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
     if (page === 'chat') {
@@ -163,6 +167,19 @@ export function App(): ReactNode {
           />
         )}
       </PageFrame>
+      {consent.sources === null ? null : (
+        <ConsentDialog
+          sources={consent.sources}
+          switchOn={consent.switchOn}
+          status={status}
+          onAnswered={(collecting) => {
+            consent.done();
+            if (collecting) {
+              setPage('dashboard');
+            }
+          }}
+        />
+      )}
     </SidebarProvider>
   );
 }

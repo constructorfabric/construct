@@ -555,5 +555,16 @@
   "MemoryPage.Empty.Unknown": "Things appear here as Construct learns them. Whether collection is on is not known right now.",
   "MemoryPage.Unavailable.Agent": "The agent is not running, so there is nothing to show. Start it and this page fills in by itself.",
   "MemoryPage.Unavailable.NotReady": "Construct is not ready yet. This page fills in by itself when it is.",
-  "MemoryPage.Unavailable.Other": "Memory is not available: {{reason}}"
+  "MemoryPage.Unavailable.Other": "Memory is not available: {{reason}}",
+  "Consent.Title": "Before Construct collects anything",
+  "Consent.Description": "Choose what Construct may read. Everything stays on this computer, and nothing is read until you allow it.",
+  "Consent.Reads.claude_code": "Your prompts and its answers, with the folder and git branch. Not tool calls or their output.",
+  "Consent.Reads.codex": "Your prompts and its answers, with the folder and git branch. Not tool calls or their output.",
+  "Consent.Reads.chatgpt": "Your chats in the ChatGPT app on this computer.",
+  "Consent.Reads.claude_app": "Your chats and Cowork sessions in the Claude app on this computer.",
+  "Consent.Reads.screen": "Which app and website is in front, and when you are away. It needs the permissions below.",
+  "Consent.Afterwards": "When you allow it, Construct reads the last 30 days of what you chose and opens the Time tracker. You can change this in Settings at any time.",
+  "Consent.Allow": "Allow selected",
+  "Consent.NotNow": "Not now",
+  "Consent.Starting": "Construct is still starting. You can allow it in a moment."
 }

@@ -38,7 +38,8 @@ async function withFakeAgent(
 
 const collection =
   '"collection":{"enabled":true,"claude_code":true,"codex":false,"chatgpt":true,"claude_app":true,"screen":true},' +
-  '"supports":{"screen":true},"notice":null';
+  '"supports":{"screen":true},"notice":null,"answered":true,' +
+  '"sources":["claude_code","codex","chatgpt","claude_app","screen"]';
 const saved = `{"model":{"base_url":"https://x/v1","model":"m","api_key_set":true},${collection}}`;
 const collectionOut = {
   collection: {
@@ -51,6 +52,8 @@ const collectionOut = {
   },
   supportsScreen: true,
   notice: null,
+  answered: true,
+  sources: ['claude_code', 'codex', 'chatgpt', 'claude_app', 'screen'],
 };
 
 describe('the settings handlers', () => {
@@ -222,6 +225,32 @@ describe('the settings handlers', () => {
           ...collectionOut,
         });
         expect(lines).toEqual(['settings-set {"collection":{"enabled":true,"claude_code":false}}']);
+      },
+    );
+  });
+
+  it('answerCollection sends the answer with the chosen sources in one call', async () => {
+    await withFakeAgent(
+      () => saved,
+      async (handlers, lines) => {
+        const result = await handlers.answerCollection({
+          allow: true,
+          chosen: { claude_code: true, codex: false },
+        });
+        expect(result.ok).toBe(true);
+        expect(lines).toEqual([
+          'settings-set {"answered":true,"collection":{"enabled":true,"claude_code":true,"codex":false}}',
+        ]);
+      },
+    );
+  });
+
+  it('answerCollection refuses an answer it cannot read without asking the agent', async () => {
+    await withFakeAgent(
+      () => saved,
+      async (handlers, lines) => {
+        expect((await handlers.answerCollection({ allow: true, chosen: { x: 1 } })).ok).toBe(false);
+        expect(lines).toEqual([]);
       },
     );
   });

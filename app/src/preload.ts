@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
+  SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -197,6 +198,8 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(SETTINGS_CLAUDE_CODE_CHANNEL) as Promise<ClaudeCodeCheck>,
   saveCollection: (input) =>
     ipcRenderer.invoke(SETTINGS_COLLECTION_CHANNEL, input) as Promise<SettingsResult>,
+  answerCollection: (answer) =>
+    ipcRenderer.invoke(SETTINGS_ANSWER_CHANNEL, answer) as Promise<SettingsResult>,
 };
 
 contextBridge.exposeInMainWorld('constructAgent', api);

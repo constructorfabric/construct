@@ -7,11 +7,23 @@ import type { Session } from './fixtures';
 /** The window's clock stands at Wednesday 18 November 2026, so the week is a known one. */
 export const now = new Date(2026, 10, 18, 10, 0, 0);
 
-/** What the agent answers to `settings-get`; `keySet` tells whether the model has its key. */
+/** The sources the agent asks about: every one it knows, `screen` only where it can record it. */
+export function agentSources(screenSupported: boolean): string[] {
+  return ['claude_code', 'codex', 'chatgpt', 'claude_app', ...(screenSupported ? ['screen'] : [])];
+}
+
+/**
+ * What the agent answers to `settings-get`; `keySet` tells whether the model has its key, and
+ * `question` is the first-start question's state, by default answered, asking about every source
+ * the agent knows.
+ */
 export function settingsReply(
   collecting: boolean,
   screen: { readonly supported: boolean; readonly on: boolean } = { supported: false, on: false },
   keySet = false,
+  question: { readonly answered: boolean; readonly sources?: readonly string[] } = {
+    answered: true,
+  },
 ): string {
   return JSON.stringify({
     model: { base_url: 'https://example.invalid/v1', model: 'example-model', api_key_set: keySet },
@@ -25,6 +37,8 @@ export function settingsReply(
     },
     supports: { screen: screen.supported },
     notice: null,
+    answered: question.answered,
+    sources: question.sources ?? agentSources(screen.supported),
   });
 }
 

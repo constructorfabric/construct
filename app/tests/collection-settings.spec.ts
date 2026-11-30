@@ -1,14 +1,14 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { isRecord } from '../src/agent-json';
 import {
-  agentBinary,
+  agentStatus,
   checkInApp,
   claudeFile,
   claudePrompt,
   expect,
+  offInAgent,
   openSettings,
   restartAgent,
   test as base,
@@ -20,14 +20,6 @@ import { screenshotBothThemes } from './screenshots';
 // The agent looks at the session files every 5 seconds. A wait is for several passes, so a slow
 // runner does not turn it red; a wait that ends at once when the agent has done what it should.
 const waitMs = 60_000;
-
-/** The agent's own `status` reply, or undefined when it is not an object. */
-function agentStatus(session: Session): Record<string, unknown> | undefined {
-  const status: unknown = JSON.parse(
-    execFileSync(agentBinary, ['status'], { env: session.env, encoding: 'utf8' }),
-  );
-  return isRecord(status) ? status : undefined;
-}
 
 /**
  * Waits until the agent's Construct host is ready. The agent turns collection on only once it can
@@ -165,13 +157,6 @@ async function screenshotSection(page: Page, name: string): Promise<void> {
     heading.scrollIntoView({ block: 'start' });
   });
   await screenshotBothThemes(page, name);
-}
-
-/** Whether the agent's own `status` shows `source` switched off; undefined when it lists no such source. */
-function offInAgent(session: Session, source: string): boolean | undefined {
-  const connectors = agentStatus(session)?.connectors;
-  const entry = isRecord(connectors) ? connectors[source] : undefined;
-  return isRecord(entry) ? entry.off === true : undefined;
 }
 
 test('the switches start on', async ({ collectionPage: page }) => {
@@ -375,13 +360,16 @@ test('an agent that started with collection off says why, and the master switch 
   session,
 }) => {
   await session.stopAgent();
-  const dir = path.join(session.configHome, 'construct');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, 'settings.json'), '{ not json');
+  writeFileSync(session.settingsFile, '{ not json');
   await session.startAgent();
   await expectHostReady(session);
 
   await checkInApp(session, async (page) => {
+    // Not a first start: the notice in Settings asks, not the first-start question.
+    await expect(page.locator('html')).toHaveAttribute('data-consent-question', 'none', {
+      timeout: waitMs,
+    });
+    await expect(page.locator('#consent-dialog')).toHaveCount(0);
     await openSettings(page, 'Collection');
     await expect(page.locator('#collection-notice')).toContainText('unreadable');
     await expect(master(page)).not.toBeChecked();
