@@ -373,6 +373,8 @@ export function agoText(time: Date, now: Date): string {
 export interface ThingPage {
   readonly thing: Thing;
   readonly counts: Counts;
+  /** The latest time the thing or one of its entries changed. */
+  readonly changed: Date;
   /** The fields besides the name, the status and the summary, and what the links add, as rows. */
   readonly rows: readonly { readonly label: string; readonly value: string }[];
   readonly actions: readonly Commitment[];
@@ -484,6 +486,12 @@ export function pageOf(node: ProfileNode, now: Date): ThingPage {
   return {
     thing,
     counts: countDue(commitments, now),
+    changed: new Date(
+      node.owned.reduce(
+        (latest, fact) => Math.max(latest, Date.parse(fact.stored_at)),
+        thing.storedAt.getTime(),
+      ),
+    ),
     rows,
     actions: urgent.filter((commitment) => commitment.kind === 'action'),
     promises: urgent.filter((commitment) => commitment.kind === 'promise'),

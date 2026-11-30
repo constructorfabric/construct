@@ -71,7 +71,7 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
     await expect(onboarding).toContainText('Keep the reading step under 10 seconds');
     await expect(onboarding).toContainText('1 overdue');
     await expect(onboarding).toContainText('1 due soon');
-    await expect(onboarding).toContainText('2 h ago');
+    await expect(onboarding).toContainText('1 h ago');
     // The people and the tools come from the node read, after the card shows.
     await expect(onboarding.getByText('People')).toBeVisible();
     await expect(onboarding).toContainText('Priya Shah');
@@ -156,7 +156,7 @@ test('the project page has the sections of the prototype and shows Priya Shah an
       thing.getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: /Back to Work · Projects/ })).toBeVisible();
-    await expect(thing).toContainText('Project · Active · 2 h ago');
+    await expect(thing).toContainText('Project · Active · 1 h ago');
     await expect(thing).toContainText('1 overdue');
     await expect(thing).toContainText('1 due in the next 2 days');
     for (const section of [

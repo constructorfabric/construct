@@ -437,7 +437,7 @@ export function MemoryThing({
                   {[
                     kindNoun(page.thing.kind, page.thing.space),
                     page.thing.status,
-                    agoText(page.thing.storedAt, now),
+                    agoText(page.changed, now),
                   ]
                     .filter((part) => part !== '')
                     .join(' · ')}
