@@ -232,10 +232,26 @@ class SyncEngine(
             channel.pages("sync-dashboard", token = document.token) {
                 progress(StepProgress(SyncStep.DASHBOARD, copied = it))
             }
-        val numbers = read.items.mapNotNull(::dashboardNumbers)
+        val numbers = withSessions(read.items.mapNotNull(::dashboardNumbers), sessions(channel, read.token))
         progress(StepProgress(SyncStep.DASHBOARD, numbers.size, numbers.size, done = true))
         return DashboardUpdate(read.token, document.zone, document.document?.let(::dashboardDocument), numbers)
     }
+
+    /**
+     * The sessions behind the groups. A computer that does not know the command (an older one) refuses it, and the
+     * numbers are then kept without them. Any other failure leaves the whole dashboard as it was, to be read at a
+     * later sync, so that numbers are never committed without the sessions a computer would have sent. A part that
+     * changed meanwhile is read again, as the numbers are.
+     */
+    private fun sessions(
+        channel: ComputerChannel,
+        token: String,
+    ): List<SessionsItem> =
+        try {
+            channel.pages("sync-dashboard-sessions", token = token).items.mapNotNull(::sessionsItem)
+        } catch (refusal: PartUnavailable) {
+            if (refusal.refused) emptyList() else throw refusal
+        }
 
     /** One transaction of the copy. A copy that moved on, or cannot be written, is a sync that is cut. */
     @Suppress("TooGenericExceptionCaught")

@@ -1458,6 +1458,7 @@ async fn the_local_socket_serves_the_phone_commands_and_answers_an_error_without
 // ---- Sync: the facts, the chats and the dashboard numbers ----
 
 mod sync {
+    use std::collections::BTreeSet;
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     use connectors::{Author, Record, Role as ChatRole, ToolCall, ToolResult, Turn};
@@ -1999,6 +2000,229 @@ mod sync {
             .unwrap();
         assert_eq!(week["input"]["days"][6]["label"], "2026-10-25");
         assert_eq!(week["input"]["days"][6]["end"], "2026-10-25T23:00:00Z");
+    }
+
+    /// 300 sessions of one project on one day, each two minutes, three minutes apart; and one
+    /// session of a day far older than the others.
+    fn heavy_day() -> Vec<SessionMinutes> {
+        let first = minute_number("2026-11-02T08:00:00Z").unwrap();
+        let mut sessions: Vec<SessionMinutes> = (0..300)
+            .map(|i| {
+                let mut s = session(&format!("s{i:03}-private-words-of-a-message"), &[]);
+                s.project = "/w/shop".into();
+                s.minutes = vec![first + 3 * i, first + 3 * i + 1];
+                s
+            })
+            .collect();
+        sessions.push(session(
+            "old",
+            &["2026-01-10T09:00:00Z", "2026-01-10T09:01:00Z"],
+        ));
+        sessions
+    }
+
+    #[tokio::test]
+    async fn the_sessions_of_each_group_come_in_pages_with_no_text_and_add_up_to_the_group() {
+        let rig = rig().await;
+        rig.fake.change(|d| d.sessions = heavy_day());
+        let mut phone = rig.phone().await;
+        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (items, first) = pull(&mut phone, json!({"cmd": "sync-dashboard-sessions"})).await;
+
+        assert!(items.iter().all(|i| i["kind"] == "sessions"), "{items:?}");
+        // A heavy day does not fit one item, and no page is longer than a line of the channel
+        // (`pull` checks it).
+        assert!(items.len() > 3, "{}", items.len());
+        let bytes: usize = items.iter().map(|i| i.to_string().len()).sum();
+        eprintln!(
+            "heavy day and its week: 300 sessions, {} items, {bytes} bytes",
+            items.len()
+        );
+        // About 160 bytes for each of the 600 rows; the bound keeps a growth of the row visible.
+        assert!(bytes < 150_000, "{bytes}");
+        assert!(!first["token"].is_null());
+        // No text of a message: a row has these fields and nothing else.
+        let fields: BTreeSet<&str> = [
+            "start", "end", "minutes", "tool", "project", "ticket", "session",
+        ]
+        .into_iter()
+        .collect();
+        let mut seen = 0;
+        for item in &items {
+            for row in item["rows"].as_array().unwrap() {
+                let keys: BTreeSet<&str> = row
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                assert_eq!(keys, fields);
+                // Only the first characters of the id are sent, never the whole of it.
+                assert!(row["session"].as_str().unwrap().len() <= 8);
+                seen += 1;
+            }
+        }
+        // The 300 sessions are behind the day and behind the week that holds it.
+        assert_eq!(seen, 600);
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.to_string().contains("private-words"))
+        );
+
+        // For the days of a numbers entry that have sessions, those of a group add up to it.
+        let mut checked = 0;
+        for entry in numbers.iter().filter(|n| n["widget"] == "by-project") {
+            for group in entry["answer"]["groups"].as_array().unwrap() {
+                let rows: Vec<&Value> = items
+                    .iter()
+                    .filter(|i| i["input"] == entry["input"] && i["group"] == group["key"])
+                    .flat_map(|i| i["rows"].as_array().unwrap())
+                    .collect();
+                if rows.is_empty() {
+                    continue;
+                }
+                let sum: u64 = rows.iter().map(|r| r["minutes"].as_u64().unwrap()).sum();
+                assert_eq!(
+                    sum.to_string(),
+                    format!("{:.0}", group["minutes"].as_f64().unwrap()),
+                    "{entry}"
+                );
+                checked += 1;
+            }
+        }
+        // The day and the week of the heavy day.
+        assert_eq!(checked, 2);
+        // The numbers pages stay as they were: they hold no sessions.
+        assert!(numbers.iter().all(|n| n["kind"] == "numbers"));
+    }
+
+    #[tokio::test]
+    async fn the_sessions_are_not_sent_for_days_long_before_the_newest_and_a_changed_part_is_said()
+    {
+        let rig = rig().await;
+        rig.fake.change(|d| d.sessions = heavy_day());
+        let mut phone = rig.phone().await;
+        let (numbers, first) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (items, sessions_first) =
+            pull(&mut phone, json!({"cmd": "sync-dashboard-sessions"})).await;
+        let old: Vec<&Value> = numbers
+            .iter()
+            .filter(|n| {
+                n["input"]["days"][0]["label"] == "2026-01-05"
+                    || n["input"]["days"][0]["label"] == "2026-01-10"
+            })
+            .collect();
+        assert!(!old.is_empty());
+        assert!(
+            items
+                .iter()
+                .all(|i| old.iter().all(|o| o["input"] != i["input"]))
+        );
+
+        // The same token as the numbers; an older one is told it changed.
+        assert_eq!(sessions_first["token"], first["token"]);
+        phone
+            .send(&json!({"cmd": "sync-dashboard-sessions", "token": "stale"}))
+            .await;
+        let reply = phone.recv().await.unwrap();
+        assert_eq!(reply["changed"], true);
+    }
+
+    fn rows_of(items: &[Value]) -> usize {
+        items
+            .iter()
+            .map(|i| i["rows"].as_array().unwrap().len())
+            .sum()
+    }
+
+    fn labels_of(items: &[Value]) -> BTreeSet<String> {
+        items
+            .iter()
+            .filter(|i| i["input"]["days"].as_array().unwrap().len() == 1)
+            .map(|i| i["input"]["days"][0]["label"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_sessions_cutoff_is_sixty_two_days_before_the_newest_day() {
+        let rig = rig().await;
+        // The newest day is 2026-11-02; 62 days before it is 2026-09-01, which is still sent, and
+        // the day before that is not.
+        rig.fake.change(|d| {
+            d.sessions = vec![
+                session("new", &["2026-11-02T09:00:00Z", "2026-11-02T09:01:00Z"]),
+                session("edge", &["2026-09-01T09:00:00Z", "2026-09-01T09:01:00Z"]),
+                session("past", &["2026-08-31T09:00:00Z", "2026-08-31T09:01:00Z"]),
+            ];
+        });
+        let mut phone = rig.phone().await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard-sessions"})).await;
+        let days = labels_of(&items);
+        assert!(days.contains("2026-11-02"), "{days:?}");
+        assert!(days.contains("2026-09-01"), "{days:?}");
+        assert!(!days.contains("2026-08-31"), "{days:?}");
+    }
+
+    #[tokio::test]
+    async fn changed_activity_gives_new_rows_and_not_the_ones_kept_before() {
+        let rig = rig().await;
+        rig.fake.change(|d| d.sessions = heavy_day());
+        let mut phone = rig.phone().await;
+        let (before, _) = pull(&mut phone, json!({"cmd": "sync-dashboard-sessions"})).await;
+        assert_eq!(rows_of(&before), 600);
+
+        // One more session on the same day, in the same project.
+        rig.fake.change(|d| {
+            let mut more = session("late", &["2026-11-02T06:00:00Z", "2026-11-02T06:01:00Z"]);
+            more.project = "/w/shop".into();
+            d.sessions.push(more);
+        });
+        let (after, _) = pull(&mut phone, json!({"cmd": "sync-dashboard-sessions"})).await;
+        // The day and its week each hold the 301st session now.
+        assert_eq!(rows_of(&after), 602);
+    }
+
+    #[tokio::test]
+    async fn a_row_with_very_long_names_stays_in_one_line_and_its_names_are_cut() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut s = session("long", &["2026-11-02T09:00:00Z", "2026-11-02T09:01:00Z"]);
+            s.project = format!("/w/{}", "p".repeat(5000));
+            s.ticket = "T".repeat(5000);
+            d.sessions = vec![s];
+        });
+        let mut phone = rig.phone().await;
+        // `pull` checks that no line is over the channel's limit.
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard-sessions"})).await;
+        assert!(!items.is_empty());
+        for item in &items {
+            assert!(item.to_string().len() <= construct_agent::phone::sync::ITEM_MAX);
+            for row in item["rows"].as_array().unwrap() {
+                assert!(row["project"].as_str().unwrap().chars().count() <= 200);
+                assert!(row["ticket"].as_str().unwrap().chars().count() <= 200);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_entry_whose_item_would_not_fit_a_line_is_sent_as_nothing_and_the_sync_goes_on() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut s = session("huge", &["2026-11-02T09:00:00Z", "2026-11-02T09:01:00Z"]);
+            // A group key of this length gives an item over a line, whatever the rows are.
+            s.project = format!("/w/{}", "p".repeat(20_000));
+            d.sessions = vec![
+                s,
+                session("small", &["2026-11-03T09:00:00Z", "2026-11-03T09:01:00Z"]),
+            ];
+        });
+        let mut phone = rig.phone().await;
+        // `pull` checks that no line is over the channel's limit.
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard-sessions"})).await;
+        let days = labels_of(&items);
+        assert!(!days.contains("2026-11-02"), "{days:?}");
+        assert!(days.contains("2026-11-03"), "{days:?}");
     }
 
     #[tokio::test]
