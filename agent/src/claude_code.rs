@@ -170,13 +170,16 @@ struct Done {
     out: String,
 }
 
+/// Whether the variable `name` is a key or a Claude Code variable that is not passed on.
+pub(crate) fn is_inherited(name: &std::ffi::OsStr) -> bool {
+    let upper = name.to_string_lossy().to_ascii_uppercase();
+    upper.starts_with("ANTHROPIC_") || upper.starts_with("CLAUDE")
+}
+
 /// Remove from `command` every variable of `names` that is a key or a Claude Code variable.
 fn scrub(command: &mut Command, names: impl Iterator<Item = std::ffi::OsString>) {
-    for name in names {
-        let upper = name.to_string_lossy().to_ascii_uppercase();
-        if upper.starts_with("ANTHROPIC_") || upper.starts_with("CLAUDE") {
-            command.env_remove(&name);
-        }
+    for name in names.filter(|n| is_inherited(n)) {
+        command.env_remove(&name);
     }
 }
 
