@@ -31,8 +31,11 @@ export interface Memory {
    * `name` is what the notice calls it. Answers whether it is gone.
    */
   readonly remove: (factId: string, name: string) => Promise<boolean>;
-  /** Reads one node; a read is kept until the profile changes. */
-  readonly readNode: (factId: string) => Promise<NodeResult>;
+  /**
+   * Reads one node. A read is kept until the profile changes, for the cards that show the same
+   * node again; `fresh` asks the gear again, as a page that opens does.
+   */
+  readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
 }
 
 /** The nodes that go with a forgotten one: what it owns, however deep. */
@@ -71,8 +74,8 @@ export function useMemory(): Memory {
   const busy = useRef(false);
   /** The node reads of this profile; a new profile makes them old. */
   const nodes = useRef(new Map<string, Promise<NodeResult>>());
-  const readNode = useCallback((factId: string): Promise<NodeResult> => {
-    const known = nodes.current.get(factId);
+  const readNode = useCallback((factId: string, fresh = false): Promise<NodeResult> => {
+    const known = fresh ? undefined : nodes.current.get(factId);
     if (known !== undefined) {
       return known;
     }

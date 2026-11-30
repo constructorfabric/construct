@@ -369,7 +369,7 @@ export function MemoryThing({
   readonly backLabel: string;
   readonly notice: DeleteNotice | null;
   readonly deleting: boolean;
-  readonly readNode: (factId: string) => Promise<NodeResult>;
+  readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
   readonly onBack: () => void;
   readonly onOpen: (id: string) => void;
   readonly onForget: (id: string, name: string) => void;
@@ -378,7 +378,7 @@ export function MemoryThing({
   const [read, setRead] = useState<Read>({ kind: 'reading' });
   useEffect(() => {
     let cancelled = false;
-    void readNode(id).then((result) => {
+    void readNode(id, true).then((result) => {
       if (cancelled) {
         return;
       }

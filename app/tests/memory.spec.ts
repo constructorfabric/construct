@@ -265,10 +265,10 @@ test('Forget asks first, Cancel keeps the project, and Yes forgets it with what 
     // The gear removed the project, what it owned and its links; Priya and the product stay.
     expect(host.nodes.map((node) => node.id).sort()).toEqual([
       'construct:t:person-mia',
+      priya,
       'construct:t:product-browser',
       'construct:t:project-roadmap',
       'construct:t:team-design',
-      priya,
     ]);
     await tab(page, /^Colleagues/).click();
     await expect(card(page, 'Priya Shah')).toBeVisible();

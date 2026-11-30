@@ -265,7 +265,7 @@ export function fillOnboarding(host: Host): void {
         stage: 'UI prototype',
         summary: 'First-run chat that connects tools and builds the plan.',
       },
-      storedAt: ago(2 * 3_600_000),
+      storedAt: ago(2 * 3_600_000 + 600_000),
     },
     {
       id: 'construct:t:project-roadmap',

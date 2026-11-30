@@ -135,7 +135,7 @@ function ThingCard({
   readonly card: CardData;
   readonly now: Date;
   readonly version: unknown;
-  readonly readNode: (factId: string) => Promise<NodeResult>;
+  readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
   readonly onOpen: (id: string) => void;
 }): ReactNode {
   const { thing } = card;
@@ -257,7 +257,7 @@ function List({
   readonly book: Book;
   readonly version: unknown;
   readonly now: Date;
-  readonly readNode: (factId: string) => Promise<NodeResult>;
+  readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
   readonly onOpen: (id: string) => void;
   readonly list: ListState;
 }): ReactNode {
