@@ -9,7 +9,6 @@ import { SwitchRow } from './components/SwitchRow';
 import { OutcomeMessage } from './ModelSettingsForm';
 import { ScreenGrants } from './ScreenGrants';
 
-/** Whether the running agent says the app of `source` is not on this computer. */
 function notInstalled(status: AgentStatus | null, source: string): boolean {
   return (
     status?.state === 'running' &&

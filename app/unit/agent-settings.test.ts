@@ -69,6 +69,9 @@ describe('parseModelInput', () => {
   });
 });
 
+/** The switches of a `collection` reply that are on in most cases; a case adds `screen` or changes one. */
+const allOn = '"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true';
+
 describe('parseSettingsReply', () => {
   it('reads the model section', () => {
     const line =
@@ -94,7 +97,9 @@ describe('parseSettingsReply', () => {
   it('reads the screen switch and whether this computer supports it', () => {
     const line =
       '{"model":{"base_url":"u","model":"m","api_key_set":true},' +
-      '"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":true},' +
+      '"collection":{' +
+      allOn +
+      ',"screen":true},' +
       '"supports":{"screen":true},"notice":null}';
     expect(parseSettingsReply(line)).toMatchObject({
       ok: true,
@@ -104,21 +109,15 @@ describe('parseSettingsReply', () => {
   });
 
   it.each([
-    [
-      'no screen switch',
-      '"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true},"supports":{"screen":true}',
-    ],
+    ['no screen switch', '"collection":{' + allOn + '},"supports":{"screen":true}'],
     [
       'a screen switch that is not a boolean',
-      '"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":"on"},"supports":{"screen":true}',
+      '"collection":{' + allOn + ',"screen":"on"},"supports":{"screen":true}',
     ],
-    [
-      'no support answer',
-      '"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":false}',
-    ],
+    ['no support answer', '"collection":{' + allOn + ',"screen":false}'],
     [
       'a support answer that is not a boolean',
-      '"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":false},"supports":{"screen":"yes"}',
+      '"collection":{' + allOn + ',"screen":false},"supports":{"screen":"yes"}',
     ],
   ])('rejects a reply with %s', (_name, rest) => {
     const line = `{"model":{"base_url":"u","model":"m","api_key_set":true},${rest}}`;
@@ -132,7 +131,7 @@ describe('parseSettingsReply', () => {
   ])('has no notice when the agent %s', (_name, notice) => {
     const line =
       '{"model":{"base_url":"u","model":"m","api_key_set":true},' +
-      `"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":false},` +
+      `"collection":{${allOn},"screen":false},` +
       `"supports":{"screen":false}${notice}}`;
     expect(parseSettingsReply(line)).toEqual({
       ok: true,

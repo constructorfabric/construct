@@ -45,7 +45,6 @@ export interface Connector {
   readonly unreadable: number;
   /** When the last turn was stored, in milliseconds since the epoch; absent until one is, or from an older agent. */
   readonly lastTurnAt?: number;
-  /** The tool's app is not on this computer. */
   readonly notInstalled: boolean;
 }
 

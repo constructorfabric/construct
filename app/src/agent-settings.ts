@@ -19,7 +19,6 @@ export interface CollectionSettings {
   readonly enabled: boolean;
   readonly claudeCode: boolean;
   readonly codex: boolean;
-  /** The ChatGPT app's chats. */
   readonly chatgpt: boolean;
   /** The Claude app's chats and Cowork sessions. */
   readonly claudeApp: boolean;

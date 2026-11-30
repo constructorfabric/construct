@@ -21,6 +21,14 @@ import { screenshotBothThemes } from './screenshots';
 // runner does not turn it red; a wait that ends at once when the agent has done what it should.
 const waitMs = 60_000;
 
+/** The agent's own `status` reply, or undefined when it is not an object. */
+function agentStatus(session: Session): Record<string, unknown> | undefined {
+  const status: unknown = JSON.parse(
+    execFileSync(agentBinary, ['status'], { env: session.env, encoding: 'utf8' }),
+  );
+  return isRecord(status) ? status : undefined;
+}
+
 /**
  * Waits until the agent's Construct host is ready. The agent turns collection on only once it can
  * ask the host, and refuses until then, so a switch pressed right after a start would be refused.
@@ -29,13 +37,7 @@ async function expectHostReady(session: Session): Promise<void> {
   await expect
     .poll(
       () => {
-        const status: unknown = JSON.parse(
-          execFileSync(agentBinary, ['status'], { env: session.env, encoding: 'utf8' }),
-        );
-        if (!isRecord(status)) {
-          return undefined;
-        }
-        const host = status.construct;
+        const host = agentStatus(session)?.construct;
         return isRecord(host) ? host.state : host;
       },
       { timeout: waitMs },
@@ -165,16 +167,11 @@ async function screenshotSection(page: Page, name: string): Promise<void> {
   await screenshotBothThemes(page, name);
 }
 
-/** Whether the agent's own `status` shows `source` switched off. */
-function offInAgent(session: Session, source: string): boolean {
-  const status: unknown = JSON.parse(
-    execFileSync(agentBinary, ['status'], { env: session.env, encoding: 'utf8' }),
-  );
-  if (!isRecord(status) || !isRecord(status.connectors)) {
-    return false;
-  }
-  const entry = status.connectors[source];
-  return isRecord(entry) && entry.off === true;
+/** Whether the agent's own `status` shows `source` switched off; undefined when it lists no such source. */
+function offInAgent(session: Session, source: string): boolean | undefined {
+  const connectors = agentStatus(session)?.connectors;
+  const entry = isRecord(connectors) ? connectors[source] : undefined;
+  return isRecord(entry) ? entry.off === true : undefined;
 }
 
 test('the switches start on', async ({ collectionPage: page }) => {
@@ -233,7 +230,6 @@ test('the switches can be reached and operated by keyboard', async ({ collection
   await page.keyboard.press('Space');
   await expect(master(page)).not.toBeChecked();
   await expect(codex(page)).toBeDisabled();
-  // The two app sources are on on their own, and show off under the master.
   for (const toggle of [chatgpt(page), claudeApp(page)]) {
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toBeDisabled();
@@ -300,7 +296,7 @@ test('Claude Code off collects nothing written meanwhile, and on collects what c
     .toEqual(['typed after on']);
 });
 
-test('the master switch turns both tools off and keeps what each tool had', async ({
+test('the master switch turns every source off and keeps what each had', async ({
   session,
   codexSession,
   collectionPage: page,
