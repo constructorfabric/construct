@@ -4,13 +4,14 @@ import type { Whose } from '../src/dashboard-protocol';
 /** The window's clock stands at Wednesday 18 November 2026, so the week is a known one. */
 export const now = new Date(2026, 10, 18, 10, 0, 0);
 
-/** What the agent answers to `settings-get`. */
+/** What the agent answers to `settings-get`; `keySet` tells whether the model has its key. */
 export function settingsReply(
   collecting: boolean,
   screen: { readonly supported: boolean; readonly on: boolean } = { supported: false, on: false },
+  keySet = false,
 ): string {
   return JSON.stringify({
-    model: { base_url: 'https://example.invalid/v1', model: 'example-model', api_key_set: false },
+    model: { base_url: 'https://example.invalid/v1', model: 'example-model', api_key_set: keySet },
     collection: {
       enabled: collecting,
       claude_code: collecting,
