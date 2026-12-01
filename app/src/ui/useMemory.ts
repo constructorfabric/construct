@@ -125,6 +125,8 @@ export function useMemory(): Memory {
       }
       deleted.current += 1;
       nodes.current.clear();
+      // The reads still waiting were asked for the old profile: the cards ask again.
+      waiting.current = [];
       setNotice({ kind: 'deleted', name });
       setState((current) => {
         if (current.kind !== 'ready') {
@@ -176,6 +178,8 @@ export function useMemory(): Memory {
       // A version that cannot be read is a version no look will match, so the next look reads again.
       version = versionReply.ok ? versionReply.version : -1;
       nodes.current.clear();
+      // The reads still waiting were asked for the old profile: the cards ask again.
+      waiting.current = [];
       setState({
         kind: 'ready',
         categories: profile.categories,
