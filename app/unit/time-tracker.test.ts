@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GroupMinutes } from '../src/dashboard-protocol';
 import {
   csvName,
@@ -210,5 +210,57 @@ describe('the period of the toolbar', () => {
     expect(reachesToday(new Date(2026, 10, 16), 'week', wednesday)).toBe(true);
     expect(reachesToday(new Date(2026, 10, 15), 'week', wednesday)).toBe(false);
     expect(reachesToday(new Date(2026, 10, 23), 'week', wednesday)).toBe(true);
+  });
+});
+
+describe('the period of the toolbar where the clocks change', () => {
+  const zone = process.env.TZ;
+  beforeEach(() => {
+    process.env.TZ = 'Europe/Berlin';
+  });
+  afterEach(() => {
+    if (zone === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = zone;
+    }
+  });
+
+  it('names the day before a change of the clocks as yesterday, in spring and in autumn', () => {
+    // Sunday 29 March 2026 has 23 hours and Sunday 25 October 2026 has 25.
+    expect(trackerLabel(new Date(2026, 2, 29), 'day', new Date(2026, 2, 30))).toBe(
+      'Yesterday · Sun, Mar 29',
+    );
+    expect(trackerLabel(new Date(2026, 9, 25), 'day', new Date(2026, 9, 26))).toBe(
+      'Yesterday · Sun, Oct 25',
+    );
+    expect(trackerLabel(new Date(2026, 2, 28), 'day', new Date(2026, 2, 30))).toBe('Sat, Mar 28');
+  });
+
+  it('names the week of a change of the clocks as last week, in spring and in autumn', () => {
+    expect(trackerLabel(new Date(2026, 2, 25), 'week', new Date(2026, 2, 30))).toBe(
+      'Last week · Mar 23 – Mar 29',
+    );
+    expect(trackerLabel(new Date(2026, 9, 21), 'week', new Date(2026, 9, 26))).toBe(
+      'Last week · Oct 19 – Oct 25',
+    );
+    expect(trackerLabel(new Date(2026, 2, 29), 'week', new Date(2026, 2, 26))).toBe(
+      'This week · Mar 23 – Mar 29',
+    );
+  });
+
+  it('names a week across New Year', () => {
+    expect(trackerLabel(new Date(2026, 11, 30), 'week', new Date(2026, 11, 30))).toBe(
+      'This week · Dec 28 – Jan 3',
+    );
+    expect(trackerLabel(new Date(2027, 0, 1), 'week', new Date(2027, 0, 5))).toBe(
+      'Last week · Dec 28 – Jan 3',
+    );
+  });
+
+  it('says a week that holds the change of the clocks reaches today on its last day', () => {
+    expect(reachesToday(new Date(2026, 2, 23), 'week', new Date(2026, 2, 29))).toBe(true);
+    expect(reachesToday(new Date(2026, 2, 22), 'week', new Date(2026, 2, 29))).toBe(false);
+    expect(reachesToday(new Date(2026, 9, 25), 'day', new Date(2026, 9, 25))).toBe(true);
   });
 });
