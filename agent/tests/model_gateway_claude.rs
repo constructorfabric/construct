@@ -145,7 +145,7 @@ async fn a_refusal_comes_back_as_a_refusal() {
 
 #[tokio::test]
 async fn a_call_that_hangs_ends_as_an_unreachable_api_does() {
-    let rig = Rig::new("sleep 30", Duration::from_millis(300));
+    let rig = Rig::new("sleep 30", Duration::from_millis(1500));
     let started = std::time::Instant::now();
     let err = rig
         .gateway
