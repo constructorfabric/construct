@@ -168,11 +168,10 @@ impl ClaudeChat {
             return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
         };
         let mut group = Group(child.id());
-        let _ = step(Step::Session(session));
         let stderr = child.stderr.take().map(drain_stderr);
         let mut reader = Reader::default();
         let driven = self
-            .drive(&mut child, turn, resume, &mut reader, &mut *step)
+            .drive(&mut child, turn, (resume, session), &mut reader, &mut *step)
             .await;
         let stopped = matches!(driven, Driven::Ended(Outcome::Stopped));
         reader.close_open(
@@ -206,7 +205,7 @@ impl ClaudeChat {
         &self,
         child: &mut Child,
         turn: &ExternalTurn<'_>,
-        resume: bool,
+        (resume, session): (bool, &str),
         reader: &mut Reader,
         step: Steps<'_>,
     ) -> Driven {
@@ -228,6 +227,9 @@ impl ClaudeChat {
                 }
             }
         }
+        // The session has the message from here on, so it is the one that has seen the turn. The
+        // answer says only whether the client is gone, which the reading below finds out itself.
+        let _ = step(Step::Session(session));
         let mut lines = Lines::new(stdout);
         let group = child.id();
         let mut interrupted_at: Option<Instant> = None;
@@ -324,14 +326,17 @@ enum Driven {
     Closed,
 }
 
-/// The content blocks of the message of a turn. The prompt before the person's text is the same
-/// from turn to turn, so the cache holds: a new session first gets the conversation so far, and
-/// the facts come after the person's text, in a turn of their own only when they changed. They are
-/// never in the system prompt and never in the stored turn, which the phone copy and the learning
-/// of facts read.
+/// The content blocks of the message of a turn. What goes before the person's text is the same from
+/// turn to turn, so the prompt cache holds. A session that has not seen the conversation (a new
+/// one, or one the chat did not expect to use) first gets it, as it is in the records, and the
+/// facts. The facts come after the person's text, as a second block of the same message, and for a
+/// session that has seen the conversation only when they changed. They are never in the system
+/// prompt and never in the stored turn, which the phone copy and the learning of facts read.
 fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
+    // The session the chat knew had seen everything, and it is the one that runs.
+    let seen = resume && turn.resume.is_some();
     let mut blocks = Vec::new();
-    if !resume && !turn.earlier.is_empty() {
+    if !seen && !turn.earlier.is_empty() {
         blocks.push(json!({ "type": "text", "text": format!(
             "This conversation is continued from an earlier one. This is what was said so far, \
              for your context; do not answer it again.\n<earlier>\n{}\n</earlier>",
@@ -339,7 +344,7 @@ fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
         )}));
     }
     blocks.push(json!({ "type": "text", "text": turn.message }));
-    if !resume || turn.facts_changed {
+    if !seen || turn.facts_changed {
         blocks.push(json!({ "type": "text", "text": format!(
             "(A note from the app, not from the user, to read before you answer. What is known \
              about the user: {}\nThis replaces any earlier such note.)",

@@ -1867,6 +1867,8 @@ mod sync {
         let mut records = vec![turn(ChatRole::User, "Hi")];
         records.extend(call("1", chat_core::recall::NAME));
         records.extend(call("2", "read_file"));
+        // The marker of a Claude Code session is the chat's own, as the facts call is.
+        records.extend(call("3", "claude_session"));
         records.push(turn(ChatRole::Assistant, "Hello"));
         let items = chat_items(&records, &|name, _| format!("Ran {name}"));
         assert_eq!(
@@ -1879,6 +1881,7 @@ mod sync {
         );
         assert!(!json!(items).to_string().contains("RESULT TEXT"));
         assert!(!json!(items).to_string().contains(chat_core::recall::NAME));
+        assert!(!json!(items).to_string().contains("claude_session"));
     }
 
     #[tokio::test]

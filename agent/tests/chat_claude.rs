@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 mod common;
 
-use common::{chunk, done, head, read_request};
+use common::scripted::{Turn, provider};
 
 struct Rig {
     base: PathBuf,
@@ -70,7 +70,7 @@ impl Rig {
             "read -r message\nprintf '%s\\n' \"$message\" > \"$d/message.txt\"\n"
         };
         let body = format!(
-            "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\npwd > \"$d/cwd.txt\"\nenv > \"$d/env.txt\"\n{read}{script}\n"
+            "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\nprintf '%s\\n' \"$@\" >> \"$d/args-all.txt\"\npwd > \"$d/cwd.txt\"\nenv > \"$d/env.txt\"\n{read}{script}\n"
         );
         fs::write(&program, body).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -142,6 +142,11 @@ impl Rig {
             .iter()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
+    }
+
+    /// The arguments of every launch so far.
+    fn all_args(&self) -> String {
+        self.read("args-all.txt")
     }
 
     fn args(&self) -> Vec<String> {
@@ -765,7 +770,8 @@ fn the_facts_follow_the_user_turn_only_when_they_change_and_never_reach_the_syst
     // The same facts are not sent again.
     rig.send(&id, "second");
     assert_eq!(blocks(&rig), ["second"]);
-    // Facts that changed are, after the user turn, as the memory-off text of `recall_facts`.
+    // Facts that changed are sent after the user turn, as the memory-off text `recall_facts`
+    // gives a model.
     memory(&rig, false);
     rig.send(&id, "third");
     let third = blocks(&rig);
@@ -773,13 +779,14 @@ fn the_facts_follow_the_user_turn_only_when_they_change_and_never_reach_the_syst
     assert!(third[1].contains("Error: memory is off"), "{third:?}");
     rig.send(&id, "fourth");
     assert_eq!(blocks(&rig), ["fourth"]);
-    // The facts are in no argument of `claude`, so not in the system prompt.
-    let args = rig.args().join("\n");
+    // The facts are in no argument of any launch, the first and the third included, which are the
+    // turns that sent them: so they are not in the system prompt either.
+    let args = rig.all_args();
     assert!(
         !args.contains("memory is off") && !args.contains("No facts"),
         "{args}"
     );
-    assert!(!args.contains("system-prompt"), "{args}");
+    assert_eq!(args.matches("--session-id").count(), 1, "{args}");
     // The stored user turns hold only what the person said; the facts are a hidden call.
     let records = rig.records(&id);
     let users: Vec<_> = records
@@ -798,20 +805,20 @@ fn the_facts_follow_the_user_turn_only_when_they_change_and_never_reach_the_syst
     assert!(records.iter().any(|r| r["name"] == "claude_session"));
 }
 
-/// A provider that answers every request with `ok`.
-fn provider() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let _ = read_request(&mut stream);
-            head(&mut stream);
-            chunk(&mut stream, "ok");
-            done(&mut stream);
-        }
-    });
-    format!("http://127.0.0.1:{port}/v1")
+/// A model that answers `ok` every time, set as the chat's model; the bodies of its requests.
+fn model(rig: &Rig) -> Arc<Mutex<Vec<String>>> {
+    let (addr, bodies) = provider((0..8).map(|_| Turn::Text("ok")).collect());
+    rig.settings
+        .apply(
+            Update::parse(
+                &json!({ "model": { "base_url": format!("http://{addr}/v1"), "model": "m",
+                    "api_key": "k" } })
+                .to_string(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    bodies
 }
 
 fn harness(rig: &Rig, name: &str) {
@@ -823,15 +830,7 @@ fn harness(rig: &Rig, name: &str) {
 #[test]
 fn turns_a_model_answered_reach_the_next_session_and_a_seen_conversation_is_resumed() {
     let rig = Rig::new(&echo(&[delta("claude says"), success()]));
-    let url = provider();
-    rig.settings
-        .apply(
-            Update::parse(
-                &json!({ "model": { "base_url": url, "model": "m", "api_key": "k" } }).to_string(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+    let bodies = model(&rig);
     harness(&rig, "model");
     let id = conversation_of(&rig.send("", "first"));
     assert!(rig.read("message.txt").is_empty(), "claude was not asked");
@@ -879,4 +878,124 @@ fn turns_a_model_answered_reach_the_next_session_and_a_seen_conversation_is_resu
     rig.send(&id, "sixth");
     assert_eq!(after(&rig.args(), "--resume"), session);
     assert_eq!(blocks(&rig), ["sixth"]);
+    // The model never saw the marker of a session, a call it was not offered.
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies.iter().all(|b| !b.contains("claude_session")));
+}
+
+/// The way `claude` is told apart per launch: `case $n` below picks a script by the launch's
+/// number.
+fn by_launch(cases: &[(u32, String)], otherwise: &str) -> String {
+    let mut script =
+        String::from("n=$(cat \"$d/n\" || echo 0); n=$((n+1)); echo $n > \"$d/n\"\ncase $n in\n");
+    for (n, body) in cases {
+        let _ = write!(script, "{n})\n{body}\n;;\n");
+    }
+    let _ = write!(script, "*)\n{otherwise}\n;;\nesac\n");
+    script
+}
+
+#[test]
+fn a_session_that_is_not_where_it_was_thought_still_gets_the_conversation_and_the_facts() {
+    // Resumed, but Claude Code has not got the session: the new one is told everything.
+    let gone = format!(
+        "if printf '%s' \"$*\" | grep -q -- '--resume'; then echo 'No conversation found with session ID: x' >&2; exit 1; fi\n{}",
+        echo(&[delta("hello"), success()])
+    );
+    let rig = Rig::new(&gone);
+    model(&rig);
+    harness(&rig, "model");
+    let id = conversation_of(&rig.send("", "first"));
+    harness(&rig, "claude-code");
+    rig.send(&id, "second");
+    rig.send(&id, "third");
+    let third = blocks(&rig);
+    assert_eq!(third.len(), 3, "{third:?}");
+    assert!(
+        third[0].contains("User: first\nAssistant: ok\nUser: second\nAssistant: hello"),
+        "{third:?}"
+    );
+    assert_eq!(third[1], "third");
+    assert!(third[2].contains("No facts."), "{third:?}");
+    let args = rig.args();
+    assert!(!args.iter().any(|a| a == "--resume"));
+    assert_ne!(after(&args, "--session-id"), id);
+    // A new session whose id is taken (a conversation Claude Code answered before the chat kept
+    // markers): the session is continued, and is told the conversation too.
+    let taken = format!(
+        "if printf '%s' \"$*\" | grep -q -- '--session-id'; then echo 'Error: Session ID is already in use.' >&2; exit 1; fi\n{}",
+        echo(&[delta("hello"), success()])
+    );
+    let rig = Rig::new(&taken);
+    model(&rig);
+    harness(&rig, "model");
+    let id = conversation_of(&rig.send("", "first"));
+    harness(&rig, "claude-code");
+    rig.send(&id, "second");
+    let second = blocks(&rig);
+    assert_eq!(second.len(), 3, "{second:?}");
+    assert!(
+        second[0].contains("User: first\nAssistant: ok"),
+        "{second:?}"
+    );
+    assert!(second[2].contains("No facts."), "{second:?}");
+    assert_eq!(after(&rig.args(), "--resume"), id);
+}
+
+#[test]
+fn a_retried_message_is_told_the_facts_that_changed_and_a_failed_turn_starts_a_new_session() {
+    let ok = echo(&[delta("fine"), success()]);
+    let script = by_launch(
+        &[
+            // The second launch is refused: a usage limit, no answer.
+            (
+                2,
+                echo(
+                    &[json!({"type":"result","subtype":"success","is_error":true,
+                        "result":"You've hit your limit"})
+                    .to_string()],
+                ),
+            ),
+            // The fourth gives half an answer and dies.
+            (4, format!("{}exit 1", echo(&[delta("half")]))),
+        ],
+        &ok,
+    );
+    let rig = Rig::new(&script);
+    let id = conversation_of(&rig.send("", "first"));
+    memory(&rig, false);
+    let refused = rig.send(&id, "second");
+    assert_eq!(refused.last().unwrap()["event"], "error");
+    // The retry: the session that saw `first` is continued, the changed facts reach it, and
+    // neither the message nor the facts are stored twice.
+    let again = rig.send(&id, "second");
+    assert_eq!(again.last().unwrap(), &json!({"event":"done"}), "{again:?}");
+    let blocks_now = blocks(&rig);
+    assert_eq!(blocks_now[0], "second");
+    assert!(
+        blocks_now[1].contains("Error: memory is off"),
+        "{blocks_now:?}"
+    );
+    assert_eq!(after(&rig.args(), "--resume"), id);
+    let records = rig.records(&id);
+    let count = |pred: &dyn Fn(&Value) -> bool| records.iter().filter(|r| pred(r)).count();
+    assert_eq!(
+        count(&|r| r["kind"] == "turn" && r["text"] == "second"),
+        1,
+        "{records:?}"
+    );
+    assert_eq!(count(&|r| r["name"] == "recall_facts"), 1);
+    // Half an answer is stored and the turn failed: the session cannot be known to have seen it,
+    // so the next turn starts a new one, with the conversation, and not the used id.
+    let crashed = rig.send(&id, "third");
+    assert_eq!(crashed.last().unwrap()["event"], "error");
+    rig.send(&id, "fourth");
+    let fourth = blocks(&rig);
+    assert!(fourth[0].contains("Assistant: half"), "{fourth:?}");
+    assert!(fourth[0].contains("User: third"), "{fourth:?}");
+    assert_eq!(fourth[1], "fourth");
+    let args = rig.args();
+    assert!(!args.iter().any(|a| a == "--resume"));
+    assert_ne!(after(&args, "--session-id"), id);
 }

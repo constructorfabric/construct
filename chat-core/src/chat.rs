@@ -597,26 +597,33 @@ impl Chat {
         }
         .filter(|time| !self.answering(&conversation, time));
         let message = request.message.clone();
-        // What a harness with a session of its own has seen: the records before this message (a
-        // retried message is not one of them).
+        // The records before this message; a retried message is not one of them.
         let before = match &retried {
-            Some(time) => history
-                .iter()
-                .rposition(|r| matches!(r, Record::Turn(t) if &t.time == time))
-                .map_or(&history[..], |at| &history[..at]),
+            Some(time) => {
+                let at = history
+                    .iter()
+                    .rposition(|r| matches!(r, Record::Turn(t) if &t.time == time));
+                &history[..at.unwrap_or(history.len())]
+            }
             None => &history[..],
         };
-        let resume = handoff::session(before);
-        let earlier = if external.is_some() && resume.is_none() {
-            handoff::earlier(before)
+        // What a harness with a session of its own has seen of them. The conversation so far is
+        // made for every turn of such a harness: it goes to a session that has not seen it,
+        // whichever way that is found out when the turn runs.
+        let (resume, earlier, fresh) = if external.is_some() {
+            (
+                handoff::session(before),
+                handoff::earlier(before),
+                // The first session of a conversation has its id; a later one must not take a
+                // used id.
+                if handoff::used(before) {
+                    Uuid::new_v4().to_string()
+                } else {
+                    conversation.clone()
+                },
+            )
         } else {
-            String::new()
-        };
-        // The first session of a conversation has its id; a later one must not take a used id.
-        let fresh = if handoff::used(before) {
-            Uuid::new_v4().to_string()
-        } else {
-            conversation.clone()
+            (None, String::new(), String::new())
         };
         let user = Record::Turn(Turn {
             tool: SOURCE.into(),
@@ -645,7 +652,9 @@ impl Chat {
             return;
         }
         if let Some(external) = external {
-            let Ok((facts, facts_changed)) = self.recall(&conversation, &history, &mut last).await
+            let Ok((facts, facts_changed)) = self
+                .recall(&conversation, &history, before, &mut last)
+                .await
             else {
                 drop(slot);
                 out(&event_error("cannot save"));
@@ -681,7 +690,7 @@ impl Chat {
             return;
         };
         if self
-            .recall(&conversation, &history, &mut last)
+            .recall(&conversation, &history, &history, &mut last)
             .await
             .is_err()
         {
@@ -689,7 +698,7 @@ impl Chat {
             out(&event_error("cannot save"));
             return;
         }
-        let Ok(records) = self.read(&conversation) else {
+        let Ok(records) = self.read_for_model(&conversation) else {
             drop(slot);
             out(&event_error("cannot read"));
             return;
@@ -819,11 +828,15 @@ impl Chat {
     }
 
     /// Store the `recall_facts` call and its result after the user's turn when the text of the
-    /// result differs from the last one in `history` (none yet counts as no facts).
+    /// result differs from the last one in `history` (none yet counts as no facts). Answers the
+    /// text and whether it differs from the last one in `before`, the records before the message
+    /// (the same as `history`, but for a retried message, whose failed attempt may have stored
+    /// the pair already): a harness that keeps a session is told only of facts that changed.
     async fn recall(
         &self,
         conversation: &str,
         history: &[Record],
+        before: &[Record],
         last: &mut Option<i64>,
     ) -> io::Result<(String, bool)> {
         let inner = &self.inner;
@@ -832,21 +845,11 @@ impl Chat {
         } else {
             recall::MEMORY_OFF.to_string()
         };
-        if text == recall::last_result(history) {
-            return Ok((text, false));
+        if text != recall::last_result(history) {
+            self.store_hidden_pair(conversation, last, recall::NAME, "{}", &text)?;
         }
-        let call_id = format!("call_{}", Uuid::new_v4().simple());
-        self.store(&Record::ToolCall(ToolCall {
-            tool: SOURCE.into(),
-            session: conversation.into(),
-            time: next_time(last),
-            call_id: call_id.clone(),
-            name: recall::NAME.into(),
-            arguments: "{}".into(),
-        }))
-        .map(|_| ())?;
-        self.store_result(conversation, last, &call_id, &text)?;
-        Ok((text, true))
+        let changed = text != recall::last_result(before);
+        Ok((text, changed))
     }
 
     /// Store the hidden pair that says `session` has seen the conversation up to here.
@@ -856,17 +859,35 @@ impl Chat {
         last: &mut Option<i64>,
         session: &str,
     ) -> io::Result<()> {
+        self.store_hidden_pair(
+            conversation,
+            last,
+            handoff::SEEN,
+            &handoff::marker_arguments(session),
+            handoff::SEEN_RESULT,
+        )
+    }
+
+    /// Store a synthetic call of the chat's own, `name` with `arguments`, and its `result`.
+    fn store_hidden_pair(
+        &self,
+        conversation: &str,
+        last: &mut Option<i64>,
+        name: &str,
+        arguments: &str,
+        result: &str,
+    ) -> io::Result<()> {
         let call_id = format!("call_{}", Uuid::new_v4().simple());
         self.store(&Record::ToolCall(ToolCall {
             tool: SOURCE.into(),
             session: conversation.into(),
             time: next_time(last),
             call_id: call_id.clone(),
-            name: handoff::SEEN.into(),
-            arguments: handoff::marker_arguments(session),
+            name: name.into(),
+            arguments: arguments.into(),
         }))
         .map(|_| ())?;
-        self.store_result(conversation, last, &call_id, handoff::SEEN_RESULT)
+        self.store_result(conversation, last, &call_id, result)
     }
 
     /// The stored records of the conversation a request names: none for a new one, and the
@@ -924,6 +945,12 @@ impl Chat {
 
     fn read(&self, conversation: &str) -> io::Result<Vec<Record>> {
         lock(&self.inner.sink).read_session(SOURCE, conversation)
+    }
+
+    /// The records a model is shown: without the markers of a harness's session, a call it was
+    /// never offered.
+    fn read_for_model(&self, conversation: &str) -> io::Result<Vec<Record>> {
+        self.read(conversation).map(handoff::without_markers)
     }
 
     /// Appends one record and makes it durable (the session only, never the readers' progress).
@@ -998,7 +1025,7 @@ impl Chat {
             if let Err(end) = self.run_calls(&run, conversation, calls, last, emit).await {
                 return end;
             }
-            records = match self.read(conversation) {
+            records = match self.read_for_model(conversation) {
                 Ok(records) => records,
                 Err(_) => return End::Failed(Failure::Internal),
             };
@@ -1313,8 +1340,8 @@ impl Chat {
     }
 
     /// The JSON lines for `chat-get`, one per record, oldest first. The tool records are marked
-    /// `hidden`: the window does not show them. A call that is not the facts call also gets an entry
-    /// of its own, a turn of the role `tool` whose text is its line, made from the stored arguments
+    /// `hidden`: the window does not show them. A call that is not one of the chat's own (the facts,
+    /// the marker of a harness's session: [`handoff::hidden`]) also gets an entry of its own, a turn of the role `tool` whose text is its line, made from the stored arguments
     /// so it reads the same after a restart.
     #[must_use]
     pub fn get(&self, conversation: &str) -> Vec<String> {
