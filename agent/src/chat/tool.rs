@@ -2,7 +2,9 @@
 //!
 //! The name, the description, the argument schema and the order of every tool are in
 //! `tools/desktop.json`, bundled with the app and read once at the start of the host (see
-//! [`desktop_config`]); a tool here only has a handler. The trait and the list type are the
+//! [`desktop_config`]); a tool here only has a handler. The one exception is the PM's two tools
+//! in [`super::pm`], added after the list is made with `ChatTools::extended`: they are for the
+//! desktop only, and the file is also bundled by the phone and pinned by its golden request. The trait and the list type are the
 //! `chat-core` crate's.
 
 use std::sync::{Arc, OnceLock};

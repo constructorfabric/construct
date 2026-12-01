@@ -261,7 +261,8 @@ pub fn is_unattended(person_prompts: i64, unattended_prompts: i64, unknown_promp
 }
 
 /// The blocks of one session, as `(first, last)` minutes, both counted.
-fn blocks(minutes: &[i64]) -> Vec<(i64, i64)> {
+#[must_use]
+pub fn blocks(minutes: &[i64]) -> Vec<(i64, i64)> {
     let mut sorted = minutes.to_vec();
     sorted.sort_unstable();
     sorted.dedup();

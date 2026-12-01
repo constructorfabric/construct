@@ -323,6 +323,14 @@ impl ChatTools {
         })
     }
 
+    /// This list with `more` tools after them, each with its own description and schema.
+    ///
+    /// # Errors
+    /// As [`ChatTools::new`].
+    pub fn extended(&self, more: Vec<Arc<dyn ChatTool>>) -> Result<Self, InvalidTool> {
+        Self::new(self.tools.iter().cloned().chain(more).collect())
+    }
+
     /// The list the file `config` describes, each tool run by the handler of its name: the order,
     /// the descriptions and the schemas are the file's. A handler the file has no entry for is not
     /// offered.
