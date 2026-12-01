@@ -1,12 +1,7 @@
 import { parseLine, replyError } from './agent-json';
 
 /** How a Claude Code check ended; the agent's `result` of a Test with Claude Code chosen. */
-export const claudeCodeResults = [
-  'works',
-  'not installed',
-  'not signed in',
-  'does not start',
-] as const;
+const claudeCodeResults = ['works', 'not installed', 'not signed in', 'does not start'] as const;
 
 export type ClaudeCodeResultName = (typeof claudeCodeResults)[number];
 
@@ -15,8 +10,6 @@ export interface ClaudeCodeResult {
   readonly result: ClaudeCodeResultName;
   /** The agent's own line next to the result, such as `Signed in with Max`. */
   readonly text: string;
-  readonly installed: boolean;
-  readonly signedIn: boolean;
   readonly version?: string;
   /** How the person is signed in: a plan such as `Max`, an API key, or another provider. */
   readonly signedInWith?: string;
@@ -42,13 +35,7 @@ export function parseClaudeCodeReply(line: string): ClaudeCodeCheck {
   }
   const { result } = reply;
   const known = claudeCodeResults.find((name) => name === result);
-  if (
-    reply.harness !== 'claude-code' ||
-    known === undefined ||
-    typeof reply.text !== 'string' ||
-    typeof reply.installed !== 'boolean' ||
-    typeof reply.signed_in !== 'boolean'
-  ) {
+  if (reply.harness !== 'claude-code' || known === undefined || typeof reply.text !== 'string') {
     throw new Error('the agent reply is not a Claude Code check');
   }
   return {
@@ -56,8 +43,6 @@ export function parseClaudeCodeReply(line: string): ClaudeCodeCheck {
     claudeCode: {
       result: known,
       text: reply.text,
-      installed: reply.installed,
-      signedIn: reply.signed_in,
       ...(typeof reply.version === 'string' ? { version: reply.version } : {}),
       ...(typeof reply.signed_in_with === 'string' ? { signedInWith: reply.signed_in_with } : {}),
     },

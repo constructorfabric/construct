@@ -16,8 +16,6 @@ describe('parseClaudeCodeReply', () => {
       claudeCode: {
         result: 'works',
         text: 't',
-        installed: true,
-        signedIn: true,
         version: '2.1.0',
         signedInWith: 'Max',
       },
@@ -25,11 +23,9 @@ describe('parseClaudeCodeReply', () => {
   });
 
   it.each(['not installed', 'not signed in', 'does not start'] as const)('reads %s', (result) => {
-    expect(
-      parseClaudeCodeReply(line(`"result":"${result}","installed":false,"signed_in":false`)),
-    ).toEqual({
+    expect(parseClaudeCodeReply(line(`"result":"${result}"`))).toEqual({
       ok: true,
-      claudeCode: { result, text: 't', installed: false, signedIn: false },
+      claudeCode: { result, text: 't' },
     });
   });
 
@@ -49,11 +45,16 @@ describe('parseClaudeCodeReply', () => {
     ).toThrow('not a Claude Code check');
   });
 
-  it.each([
-    ['an unknown result', '"result":"odd","installed":true,"signed_in":true'],
-    ['no installed flag', '"result":"works","signed_in":true'],
-    ['no sign-in flag', '"result":"works","installed":true'],
-  ])('refuses %s', (_name, body) => {
-    expect(() => parseClaudeCodeReply(line(body))).toThrow('not a Claude Code check');
+  it.each([['an unknown result', '"result":"odd","installed":true,"signed_in":true']])(
+    'refuses %s',
+    (_name, body) => {
+      expect(() => parseClaudeCodeReply(line(body))).toThrow('not a Claude Code check');
+    },
+  );
+
+  it('refuses an answer with no text', () => {
+    expect(() => parseClaudeCodeReply('{"harness":"claude-code","result":"works"}')).toThrow(
+      'not a Claude Code check',
+    );
   });
 });

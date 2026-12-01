@@ -9,7 +9,7 @@ export interface ModelSettings {
 }
 
 /** What the chat runs on: the Claude Code on this computer, or the person's own model. */
-export const harnesses = ['model', 'claude-code'] as const;
+const harnesses = ['model', 'claude-code'] as const;
 export type Harness = (typeof harnesses)[number];
 
 export function isHarness(value: unknown): value is Harness {

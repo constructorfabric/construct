@@ -84,16 +84,13 @@ describe('the settings handlers', () => {
 
   it('checkClaudeCode asks settings-test and reads the one line, as a value', async () => {
     await withFakeAgent(
-      () =>
-        '{"harness":"claude-code","result":"not signed in","text":"t","installed":true,"signed_in":false,"version":"2.1.0"}',
+      () => '{"harness":"claude-code","result":"not signed in","text":"t","version":"2.1.0"}',
       async (handlers, lines) => {
         expect(await handlers.checkClaudeCode()).toEqual({
           ok: true,
           claudeCode: {
             result: 'not signed in',
             text: 't',
-            installed: true,
-            signedIn: false,
             version: '2.1.0',
           },
         });

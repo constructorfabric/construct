@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import type { ClaudeCodeResultName } from '../src/claude-code-protocol';
+import type { Harness } from '../src/agent-settings';
 import { settingsReply } from './dashboard-shared';
 import {
   checkInApp,
@@ -11,10 +13,10 @@ import {
   withStandIn,
 } from './fixtures';
 import type { Session } from './fixtures';
-import { screenshotBothThemes } from './screenshots';
+import { screenshotBothThemes, screenshotInTheme } from './screenshots';
 
-type ClaudeCode = 'works' | 'not installed' | 'not signed in' | 'does not start';
-type Harness = 'model' | 'claude-code';
+// The stand-in plays the agent's wire format, with the window's own names for what it carries.
+type ClaudeCode = ClaudeCodeResultName;
 
 interface Agent {
   harness: Harness;
@@ -74,7 +76,6 @@ function claudeCodeAnswer(kind: ClaudeCode): string {
         text: 'Claude Code does not start: it did not answer in time',
         installed: true,
         signed_in: false,
-        version: '2.1.0',
       });
   }
 }
@@ -146,27 +147,41 @@ test('My model is chosen by default and shows its form, and no Claude Code block
   });
 });
 
-test('choosing Claude Code saves it and shows what it finds, and My model brings its form back', async ({
+test('choosing Claude Code saves it and shows what it finds, and My model brings its form back, in each theme', async ({
   session,
 }) => {
   const agent = newAgent();
   await withAgent(session, agent, async (page) => {
-    await claudeCodeRadio(page).click();
-    await expect(claudeCodeRadio(page)).toBeChecked();
-    await expect(status(page)).toContainText('Installed, version 2.1.0');
-    await expect(status(page)).toContainText('Signed in with Max');
-    await expect(outcome(page)).toContainText('Works. Signed in with Max.');
-    await expect(page.getByLabel('Address')).toBeHidden();
-    expect(agent.harness).toBe('claude-code');
-    expect(agent.lines).toContain('settings-set {"chat":{"harness":"claude-code"}}');
-    await screenshotBothThemes(page, 'harness-claude-code');
+    const cdp = await page.context().newCDPSession(page);
+    for (const scheme of ['light', 'dark'] as const) {
+      // Each save below is made under the theme, not only photographed in it.
+      await cdp.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: scheme }],
+      });
+      await claudeCodeRadio(page).click();
+      await expect(claudeCodeRadio(page)).toBeChecked();
+      await expect(status(page).locator('> *')).toHaveText([
+        'Installed, version 2.1.0',
+        'Signed in with Max',
+      ]);
+      await expect(outcome(page)).toContainText('Works. Signed in with Max.');
+      await expect(page.getByLabel('Address')).toBeHidden();
+      expect(agent.harness).toBe('claude-code');
+      await screenshotInTheme(page, cdp, scheme, 'harness-claude-code');
 
-    await modelRadio(page).click();
-    await expect(modelRadio(page)).toBeChecked();
-    await expect(page.getByLabel('Address')).toBeVisible();
-    await expect(testButton(page)).toHaveCount(0);
-    expect(agent.harness).toBe('model');
-    await screenshotBothThemes(page, 'harness-model-saved');
+      await modelRadio(page).click();
+      await expect(modelRadio(page)).toBeChecked();
+      await expect(page.getByLabel('Address')).toBeVisible();
+      await expect(testButton(page)).toHaveCount(0);
+      expect(agent.harness).toBe('model');
+      await screenshotInTheme(page, cdp, scheme, 'harness-model-saved');
+    }
+    expect(agent.lines.filter((line) => line.startsWith('settings-set '))).toEqual([
+      'settings-set {"chat":{"harness":"claude-code"}}',
+      'settings-set {"chat":{"harness":"model"}}',
+      'settings-set {"chat":{"harness":"claude-code"}}',
+      'settings-set {"chat":{"harness":"model"}}',
+    ]);
   });
 });
 
@@ -210,36 +225,26 @@ test('the check and the Test show a spinner while they wait, and then the result
   });
 });
 
-for (const [kind, text, lines, absent] of [
-  [
-    'not installed',
-    'Claude Code is not installed on this computer.',
-    ['Not installed'],
-    ['Signed in', 'Not signed in'],
-  ],
+for (const [kind, text, lines] of [
+  ['not installed', 'Claude Code is not installed on this computer.', ['Not installed']],
   [
     'not signed in',
     'Sign in by running `claude` in a terminal.',
     ['Installed, version 2.1.0', 'Not signed in'],
-    ['Signed in with'],
   ],
   [
     'does not start',
     'Claude Code does not start: it did not answer in time',
-    ['Installed, version 2.1.0'],
-    ['Signed in', 'Not signed in'],
+    // The real agent sends no version here, and its sign-in is unknown.
+    ['Installed'],
   ],
 ] as const) {
   test(`Test says ${kind}`, async ({ session }) => {
     await withAgent(session, newAgent(kind, 'claude-code'), async (page) => {
       await expect(outcome(page)).toContainText(text);
       await expect(outcome(page)).toHaveAttribute('role', 'alert');
-      for (const line of lines) {
-        await expect(status(page)).toContainText(line);
-      }
-      for (const line of absent) {
-        await expect(status(page)).not.toContainText(line);
-      }
+      // The whole block, line by line: nothing else is in it.
+      await expect(status(page).locator('> *')).toHaveText([...lines]);
       await screenshotBothThemes(page, `harness-${kind.replaceAll(' ', '-')}`);
     });
   });

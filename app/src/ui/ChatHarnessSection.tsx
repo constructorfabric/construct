@@ -163,8 +163,8 @@ function ClaudeCodeStatus({ check }: { readonly check: Check }): ReactNode {
 }
 
 /**
- * What is known, by how the check ended: a Claude Code that does not start was never asked for
- * its sign-in, so no sign-in line is shown for it.
+ * What is known, by how the check ended: of a Claude Code that does not start the sign-in is
+ * unknown, so no sign-in line is shown for it.
  */
 function statusLines(
   result: ClaudeCodeResultName,
