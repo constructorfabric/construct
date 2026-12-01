@@ -51,6 +51,7 @@ describe('the dashboard handlers', () => {
         sessionCount: 1,
         days: [{ label: '2026-11-16', minutes: 30 }],
         groups: [],
+        activities: [],
         hiddenProjects: 0,
       });
       expect(lines).toEqual([

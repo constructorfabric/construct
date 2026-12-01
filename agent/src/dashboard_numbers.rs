@@ -112,12 +112,16 @@ pub struct TaskRow {
     pub activity: String,
     /// Empty for a task with no ticket.
     pub ticket: String,
+    /// True when the model could not tell which activity the work is.
+    pub unclear: bool,
 }
 
-/// The five parts of a key of [`Grouping::Line`]: name, product, activity, ticket, project.
-fn line_parts(key: &str) -> Option<[&str; 5]> {
+/// The six parts of a key of [`Grouping::Line`]: name, product, activity, ticket, project and
+/// whether the activity is unclear (`1`, else empty).
+fn line_parts(key: &str) -> Option<[&str; 6]> {
     let mut parts = key.split(LINE_SEPARATOR);
     let line = [
+        parts.next()?,
         parts.next()?,
         parts.next()?,
         parts.next()?,
@@ -130,7 +134,7 @@ fn line_parts(key: &str) -> Option<[&str; 5]> {
 impl TaskRow {
     /// The task a key of [`Grouping::Line`] stands for.
     fn of(key: &str) -> Option<Self> {
-        let [name, product, activity, ticket, project] = line_parts(key)?;
+        let [name, product, activity, ticket, project, unclear] = line_parts(key)?;
         Some(Self {
             name: name.to_owned(),
             // A task with no product has an empty one, as with the ticket.
@@ -147,6 +151,7 @@ impl TaskRow {
             } else {
                 ticket.to_owned()
             },
+            unclear: unclear == "1",
         })
     }
 }
@@ -200,6 +205,7 @@ impl Answer {
                         "project": task.project,
                         "activity": task.activity,
                         "ticket": task.ticket,
+                        "unclear": task.unclear,
                     });
                 }
                 group
@@ -208,6 +214,13 @@ impl Answer {
                 "label": label,
                 "minutes": minutes,
             })).collect::<Vec<_>>(),
+            // The common list, for the page to show an activity that has no work: with the rows
+            // of tasks only.
+            "activities": if self.groups.iter().any(|g| g.task.is_some()) {
+                crate::activity::common::to_json()
+            } else {
+                Value::Array(Vec::new())
+            },
         })
     }
 }
@@ -622,7 +635,7 @@ pub fn tracker(
         .groups
         .iter()
         .filter_map(|group| {
-            let [name, product, activity, ticket, project] = line_parts(&group.key)?;
+            let [name, product, activity, ticket, project, _] = line_parts(&group.key)?;
             Some(TrackerLine {
                 name: name.to_owned(),
                 product: product.to_owned(),
@@ -826,7 +839,7 @@ mod tests {
 
     fn session(project: &str, minutes: &[i64]) -> SessionMinutes {
         SessionMinutes {
-            task: crate::activity::tasks::Task::default(),
+            tasks: Vec::new(),
             tool: "claude".to_owned(),
             session: project.to_owned(),
             project: project.to_owned(),
@@ -844,6 +857,25 @@ mod tests {
             start,
             end,
         }
+    }
+
+    #[test]
+    fn a_row_is_read_from_a_whole_key_and_from_no_other() {
+        let sep = LINE_SEPARATOR;
+        let whole =
+            format!("Rivals{sep}No product{sep}Market analysis{sep}No ticket{sep}Learn{sep}1");
+        let row = TaskRow::of(&whole).unwrap();
+        assert_eq!(
+            (
+                row.name.as_str(),
+                row.product.as_str(),
+                row.ticket.as_str(),
+                row.unclear
+            ),
+            ("Rivals", "", "", true)
+        );
+        assert!(TaskRow::of(&format!("a{sep}b{sep}c")).is_none());
+        assert!(TaskRow::of(&format!("{whole}{sep}extra")).is_none());
     }
 
     #[test]

@@ -775,6 +775,74 @@
   min-width: 0;
 }
 
+.activities {
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+}
+
+.activitiesTitle {
+  font-size: 1em;
+  font-weight: 600;
+  margin: 0;
+}
+
+.activityGroupHead {
+  align-items: baseline;
+  display: flex;
+  gap: var(--space-4);
+  justify-content: space-between;
+}
+
+.activityGroupName {
+  font-weight: 600;
+}
+
+.activityFrequency {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+}
+
+.activityRows {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.activityRow {
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: var(--space-4);
+  justify-content: space-between;
+  padding-block: var(--space-2);
+}
+
+.activityBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.activityName {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.activityReview {
+  background: var(--accent);
+  border-radius: 999px;
+  color: var(--accent-foreground);
+  font-size: 0.75em;
+  margin-inline-start: var(--space-2);
+  padding: 0 var(--space-2);
+}
+
 /* The title keeps the place it has on every page; the switch sits level with its top. */
 .trackerHead {
   align-items: flex-start;

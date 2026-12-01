@@ -17,7 +17,7 @@ pub fn session(
     minutes: &[i64],
 ) -> SessionMinutes {
     SessionMinutes {
-        task: construct_agent::activity::tasks::Task::default(),
+        tasks: Vec::new(),
         tool: tool.to_owned(),
         session: name.to_owned(),
         project: project.to_owned(),

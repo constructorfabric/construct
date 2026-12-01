@@ -1508,7 +1508,7 @@ mod sync {
 
     fn session(name: &str, times: &[&str]) -> SessionMinutes {
         SessionMinutes {
-            task: construct_agent::activity::tasks::Task::default(),
+            tasks: Vec::new(),
             tool: "claude".into(),
             session: name.into(),
             project: format!("/w/{name}"),
@@ -2057,11 +2057,12 @@ mod sync {
         rig.fake.change(|d| {
             let named = |name: &str, product: &str, activity: &str, times: &[&str]| {
                 let mut s = session(name, times);
-                s.task = construct_agent::activity::tasks::Task {
+                s.tasks = vec![construct_agent::activity::tasks::Task {
                     name: format!("Task {name}"),
                     product: product.into(),
                     activity: activity.into(),
-                };
+                    unclear: false,
+                }];
                 s
             };
             d.sessions = vec![
@@ -2074,7 +2075,7 @@ mod sync {
                 named(
                     "b",
                     "Atlas",
-                    "Market research",
+                    "Market analysis",
                     &["2026-11-02T10:00:00Z", "2026-11-04T10:00:00Z"],
                 ),
                 // An unattended session is not work time.
@@ -2163,11 +2164,12 @@ mod sync {
                 .map(|i| {
                     let mut s = session(&format!("s{i}"), &[]);
                     s.minutes = vec![minute_number("2026-11-02T08:00:00Z").unwrap() + i];
-                    s.task = construct_agent::activity::tasks::Task {
+                    s.tasks = vec![construct_agent::activity::tasks::Task {
                         name: format!("{i:03} {}", "n".repeat(70)),
                         product: "p".repeat(70),
                         activity: "Planning".into(),
-                    };
+                        unclear: false,
+                    }];
                     s
                 })
                 .collect();
@@ -2216,7 +2218,10 @@ mod sync {
         pull_tracker(&mut phone).await;
         let before = rig.tokens().await["dashboard"].clone();
         rig.fake.change(|d| {
-            d.sessions[0].task.name = "Renamed".into();
+            d.sessions[0].tasks = vec![construct_agent::activity::tasks::Task {
+                name: "Renamed".into(),
+                ..Default::default()
+            }];
         });
         assert_ne!(rig.tokens().await["dashboard"], before);
         let tracker = pull_tracker(&mut phone).await;

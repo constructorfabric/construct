@@ -1,5 +1,6 @@
 import { addDays, differenceInCalendarDays, format, startOfDay } from 'date-fns';
 import type {
+  CommonActivity,
   DashboardDocument,
   GroupMinutes,
   Period,
@@ -21,6 +22,8 @@ export const spentByValues: readonly SpentBy[] = ['project', 'activity', 'ticket
 export interface Task extends TaskRow {
   readonly key: string;
   readonly minutes: number;
+  /** How many sessions the task was counted from. */
+  readonly sessions: number;
 }
 
 /** One row of the time spent. */
@@ -57,7 +60,9 @@ export function trackerPeriod(widget: Widget, view: TrackerView): Period {
  */
 export function tasksOf(groups: readonly GroupMinutes[], total: number): Task[] {
   const tasks = groups.flatMap((group) =>
-    group.task === undefined ? [] : [{ ...group.task, key: group.key, minutes: group.minutes }],
+    group.task === undefined
+      ? []
+      : [{ ...group.task, key: group.key, minutes: group.minutes, sessions: group.sessions }],
   );
   const floors = tasks.map((task) => Math.floor(task.minutes));
   let left = Math.round(total) - floors.reduce((sum, minutes) => sum + minutes, 0);
@@ -228,4 +233,50 @@ export function trackerLabel(day: Date, view: TrackerView, today: Date): string 
 /** Whether the period the page stands on is the one that has today in it, or is after it. */
 export function reachesToday(day: Date, view: TrackerView, today: Date): boolean {
   return view === 'day' ? startOfDay(day) >= startOfDay(today) : mondayOf(day) >= mondayOf(today);
+}
+
+/** One activity of the common list with what was recorded for it in the period. */
+export interface ActivityRow {
+  readonly name: string;
+  /** Whole minutes; zero when nothing was recorded. */
+  readonly minutes: number;
+  /** How many sessions the work came from: a session counts once for each of its tasks. */
+  readonly occurrences: number;
+  /** True when one of the occurrences is unclear and waits for a review. */
+  readonly review: boolean;
+  /** The distinct names of the tasks behind the time, the longest first. */
+  readonly work: readonly string[];
+}
+
+/** The activities of one group of the common list, with the group's frequency. */
+export interface ActivityGroup {
+  readonly name: string;
+  /** The target frequency of the group's work. */
+  readonly frequency: string;
+  readonly rows: readonly ActivityRow[];
+}
+
+/** The common list with the tasks matched to it, in the order of the list. */
+export function activityGroups(
+  tasks: readonly Task[],
+  activities: readonly CommonActivity[],
+): ActivityGroup[] {
+  const groups = new Map<string, { head: CommonActivity; rows: ActivityRow[] }>();
+  for (const activity of activities) {
+    const own = tasks.filter((task) => task.activity === activity.name);
+    const group = groups.get(activity.group) ?? { head: activity, rows: [] };
+    group.rows.push({
+      name: activity.name,
+      minutes: own.reduce((sum, task) => sum + task.minutes, 0),
+      occurrences: own.reduce((sum, task) => sum + task.sessions, 0),
+      review: own.some((task) => task.unclear),
+      work: [...new Set(own.map((task) => task.name))],
+    });
+    groups.set(activity.group, group);
+  }
+  return [...groups.values()].map(({ head, rows }) => ({
+    name: head.group,
+    frequency: head.frequency,
+    rows,
+  }));
 }

@@ -21,7 +21,7 @@ fn run(start: &str, count: i64) -> Vec<i64> {
 
 fn session(name: &str, folder: &str, unattended: bool, minutes: Vec<i64>) -> SessionMinutes {
     SessionMinutes {
-        task: construct_agent::activity::tasks::Task::default(),
+        tasks: Vec::new(),
         tool: "claude".into(),
         session: name.into(),
         project: project_of(folder),

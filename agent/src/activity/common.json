@@ -1,0 +1,74 @@
+{
+  "category": "Business research",
+  "groups": [
+    {
+      "name": "Identify the opportunity",
+      "description": "Understand what change in the market, customer behavior, technology, or business creates an opportunity.",
+      "frequency": "Once",
+      "activities": [
+        "Market analysis",
+        "Trend identification",
+        "Competitive landscape review",
+        "Industry research",
+        "Emerging technology assessment"
+      ]
+    },
+    {
+      "name": "Understand the problem",
+      "description": "Determine which problems are worth solving.",
+      "frequency": "Once",
+      "activities": [
+        "Customer interviews",
+        "Observation and workflow analysis",
+        "Jobs-to-be-done analysis",
+        "Pain point mapping",
+        "Existing solution evaluation"
+      ]
+    },
+    {
+      "name": "Define target customers",
+      "description": "Decide who the product is for.",
+      "frequency": "Once",
+      "activities": [
+        "Segmentation",
+        "Persona definition",
+        "Customer prioritization",
+        "Buyer vs user analysis"
+      ]
+    },
+    {
+      "name": "Quantify the value",
+      "description": "Estimate whether solving the problem matters.",
+      "frequency": "Once",
+      "activities": [
+        "TAM/SAM/SOM estimation",
+        "Economic analysis",
+        "Business case modeling",
+        "ROI estimation",
+        "Value chain analysis"
+      ]
+    },
+    {
+      "name": "Explore the solution space",
+      "description": "Evaluate possible approaches without committing.",
+      "frequency": "Once",
+      "activities": [
+        "Concept generation",
+        "Technical feasibility discussions",
+        "Prototype evaluation",
+        "Alternative analysis"
+      ]
+    },
+    {
+      "name": "Define strategic positioning",
+      "description": "Decide why the product should win: the unique differentiators, such as special skills, key people, relationships, ecosystem and channel.",
+      "frequency": "Once",
+      "activities": [
+        "Differentiation analysis",
+        "Positioning",
+        "Ecosystem assessment",
+        "Pricing and monetization thinking"
+      ]
+    }
+  ]
+}

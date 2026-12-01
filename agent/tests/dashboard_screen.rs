@@ -37,7 +37,7 @@ fn block(start: &str, seconds: u64, app: &str, site: &str, project: &str, ticket
 
 fn folder(path: &str) -> SessionMinutes {
     SessionMinutes {
-        task: construct_agent::activity::tasks::Task::default(),
+        tasks: Vec::new(),
         tool: "claude".to_owned(),
         session: path.to_owned(),
         project: path.to_owned(),
