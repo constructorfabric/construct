@@ -6,6 +6,7 @@ import cf.construct.mobile.core.connection.ComputerAccess
 import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.connection.ComputerLink
 import cf.construct.mobile.core.connection.ComputerReach
+import cf.construct.mobile.core.connection.PHONE_PROTOCOL
 import cf.construct.mobile.core.connection.PairResult
 import cf.construct.mobile.core.connection.PhoneConnection
 import cf.construct.mobile.core.connection.phoneConnectionOver
@@ -17,6 +18,7 @@ import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.GroupMinutes
+import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.WidgetKind
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -71,7 +73,7 @@ class RealAgentSyncTest {
     @After
     fun tearDown() = started.forEach { it.stop() }
 
-    private fun connection(version: Int = 1): PhoneConnection =
+    private fun connection(version: Int = PHONE_PROTOCOL): PhoneConnection =
         phoneConnectionOver(
             JvmPhoneTransport(),
             secret,
@@ -194,6 +196,14 @@ class RealAgentSyncTest {
         assertEquals(3, week.totalMinutes)
         assertEquals(listOf("app"), week.groups.map { it.key })
         assertEquals(GroupMinutes("app", 3, 1.0, 1), week.groups.single())
+        // The Time tracker as the program counts it: the same three minutes, in one task of the project.
+        val day = copy.timeTracker(TrackerSpan.DAY, "2026-11-02")
+        assertNotNull(day)
+        assertEquals(3, day.totalMinutes)
+        assertEquals(listOf("app"), day.tasks.map { it.project })
+        assertEquals(3, day.tasks.sumOf { it.minutes })
+        assertEquals(7, copy.timeTracker(TrackerSpan.WEEK, "2026-11-02")?.days?.size)
+        assertNull(copy.timeTracker(TrackerSpan.DAY, "2026-11-03"))
         assertEquals("UTC", copy.syncRecord().zone)
         assertTrue(copy.syncRecord().firstCopyDone)
         assertEquals(listOf(SyncStep.MEMORY, SyncStep.CHATS, SyncStep.DASHBOARD), progress.map { it.step }.distinct())

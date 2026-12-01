@@ -159,7 +159,9 @@ impl Task {
         format!("{} · {} · {ticket}", self.name_key(), self.product_key())
     }
 
-    fn name_key(&self) -> &str {
+    /// The name a report groups by.
+    #[must_use]
+    pub fn name_key(&self) -> &str {
         if self.name.is_empty() {
             UNNAMED
         } else {

@@ -10,6 +10,8 @@ import cf.construct.mobile.core.model.DocumentState
 import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.flow.Flow
 
 /** Why `getConversation` fails for an id the copy does not hold. */
@@ -70,6 +72,15 @@ interface MemoryApi {
 
 interface DashboardApi {
     suspend fun getDashboardNumbers(input: DashboardInput): Outcome<DashboardNumbers>
+
+    /**
+     * The computer's Time tracker over the day that starts on [start] (`2026-12-01`), or over the week whose Monday
+     * it is. A period the computer has not sent fails: that is "not sent", and not a period with no time.
+     */
+    suspend fun getTimeTracker(
+        span: TrackerSpan,
+        start: String,
+    ): Outcome<TimeTrackerPeriod>
 
     /** The last good document, or none, and the problem of the file as it is now. */
     suspend fun getDashboardDocument(): Outcome<DocumentState>
