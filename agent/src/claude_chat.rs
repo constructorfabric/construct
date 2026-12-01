@@ -143,10 +143,6 @@ impl ClaudeChat {
         resume: bool,
         step: Steps<'_>,
     ) -> Attempt {
-        // `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set, and is removed with the other
-        // `CLAUDE_CODE_*` variables: Claude Code reads it as a request to run the interrupted
-        // turn again (T3 Code sets it because it wants that). Here the person's next message is
-        // the turn, so a stopped request is not repeated.
         let mut command = claude_command(
             program,
             search,
@@ -316,6 +312,10 @@ pub(crate) fn claude_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
+    // `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set, and is removed with the other
+    // `CLAUDE_CODE_*` variables: Claude Code reads it as a request to run the interrupted turn
+    // again (T3 Code sets it because it wants that). Here the person's next message is the turn,
+    // so a stopped request is not repeated.
     command.env_clear();
     command.envs(crate::claude_code::scrubbed_env(search));
     command
@@ -496,14 +496,15 @@ pub(crate) async fn stderr_text(handle: Option<tokio::task::JoinHandle<String>>)
 fn closed_reason(said: &str) -> String {
     if signed_out(said) {
         crate::claude_code::SIGN_IN_HINT.to_owned()
-    } else if said.contains("limit") && said.contains("reset") {
+    } else if crate::claude_stream::usage_limit(said) {
         "usage limit reached".into()
     } else {
         "Claude Code stopped unexpectedly".into()
     }
 }
 
-/// The process group of a turn: killed when this is dropped, unless the turn ended it.
+/// The process group of a `claude` start (a chat turn or a model call): killed when this is
+/// dropped, unless the start ended it.
 pub(crate) struct Group(pub(crate) Option<u32>);
 
 impl Group {

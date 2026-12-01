@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use construct_agent::claude_code::Search;
 use construct_agent::claude_model::ClaudeModel;
 use construct_agent::model::{ModelGateway, ModelState};
 use construct_agent::settings::{Settings, Update};
@@ -28,6 +29,12 @@ impl Rig {
     /// A gateway on Claude Code whose `claude` is the shell `script`, which runs after the
     /// prompt on stdin is kept in `prompt.txt`.
     fn new(script: &str, attempt: Duration) -> Self {
+        Self::build(script, attempt, "claude-code", None)
+    }
+
+    /// As [`Rig::new`], with the harness `harness` and `claude` looked for as `search` says (its
+    /// environment is what `claude` starts with, less the scrubbed variables).
+    fn build(script: &str, attempt: Duration, harness: &str, search: Option<Search>) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let base = std::env::temp_dir().join(format!(
             "cb-claude-model-{}-{}",
@@ -43,10 +50,14 @@ impl Rig {
         fs::write(&program, body).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let settings = Settings::open(&base.join("config")).unwrap();
+        let update = json!({ "chat": { "harness": harness } });
         settings
-            .apply(Update::parse(r#"{"chat":{"harness":"claude-code"}}"#).unwrap())
+            .apply(Update::parse(&update.to_string()).unwrap())
             .unwrap();
-        let claude = ClaudeModel::new(base.join("data/model-gateway")).with_program(program);
+        let mut claude = ClaudeModel::new(base.join("data/model-gateway")).with_program(program);
+        if let Some(search) = search {
+            claude = claude.with_search(search);
+        }
         let gateway = ModelGateway::with_attempt_timeout(settings, ModelState::default(), attempt)
             .unwrap()
             .with_claude(claude);
@@ -189,6 +200,7 @@ async fn a_claude_that_is_signed_out_is_a_401() {
         body_json(response).await["error"]["type"],
         "authentication_error"
     );
+    assert_eq!(rig.runs(), 1);
 }
 
 #[tokio::test]
@@ -265,9 +277,177 @@ async fn a_json_answer_is_asked_for_and_checked() {
 
 #[tokio::test]
 async fn claude_starts_without_a_key_or_a_parent_sessions_variables() {
-    let rig = Rig::new(&result("a fact"), SECOND);
+    let search = Search {
+        path: None,
+        home: None,
+        system: false,
+        env: [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/tmp"),
+            ("ANTHROPIC_API_KEY", "sk-planted"),
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_OAUTH_TOKEN", "planted"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()))
+        .to_vec(),
+    };
+    let rig = Rig::build(&result("a fact"), SECOND, "claude-code", Some(search));
     rig.call(plain()).await;
     let env = rig.read("env.txt");
-    assert!(!env.contains("ANTHROPIC_API_KEY"));
-    assert!(!env.contains("CLAUDECODE="));
+    assert!(
+        env.contains("PATH=/usr/bin:/bin"),
+        "the environment is passed: {env}"
+    );
+    for planted in [
+        "ANTHROPIC_API_KEY",
+        "CLAUDECODE=",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "sk-planted",
+    ] {
+        assert!(!env.contains(planted), "{planted} reached claude");
+    }
+    // The person's own memory is not read, and no settings of theirs are loaded.
+    assert!(env.contains("CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"));
+    assert!(env.contains("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"));
+    let args = rig.read("args.txt");
+    let args: Vec<&str> = args.lines().collect();
+    let at = args.iter().position(|a| *a == "--setting-sources").unwrap();
+    assert_eq!(args[at + 1], "project");
+}
+
+#[tokio::test]
+async fn a_field_that_is_not_known_is_refused_and_the_tuning_ones_are_not() {
+    let rig = Rig::new(&result("x"), SECOND);
+    for (key, value) in [
+        ("stop", json!(["END"])),
+        ("logprobs", json!(true)),
+        (
+            "tool_choice",
+            json!({ "type": "function", "function": { "name": "f" } }),
+        ),
+        ("web_search_options", json!({})),
+        ("response_format", json!({ "type": "grammar" })),
+    ] {
+        let mut body = plain();
+        body[key] = value;
+        assert_eq!(
+            rig.call(body).await.status(),
+            StatusCode::BAD_REQUEST,
+            "{key}"
+        );
+    }
+    assert_eq!(rig.runs(), 0);
+    let mut tuned = plain();
+    for (key, value) in [
+        ("max_tokens", json!(100)),
+        ("temperature", json!(0.2)),
+        ("reasoning_effort", json!("low")),
+        ("tools", json!([])),
+        ("n", json!(1)),
+    ] {
+        tuned[key] = value;
+    }
+    assert_eq!(rig.call(tuned).await.status(), StatusCode::OK);
+    assert_eq!(rig.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_json_answer_must_fit_what_was_asked() {
+    let schema = json!({ "type": "object", "required": ["facts"] });
+    let mut with_schema = plain();
+    with_schema["response_format"] = json!({
+        "type": "json_schema",
+        "json_schema": { "name": "facts", "schema": schema },
+    });
+    // JSON, but not what the schema asks for: never passed on as the answer.
+    let rig = Rig::new(&result("{\"other\":1}"), Duration::from_secs(1));
+    let err = rig
+        .gateway
+        .proxy_request(SecurityContext::anonymous(), request(&with_schema))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        oagw_sdk::ServiceGatewayError::from(err),
+        oagw_sdk::ServiceGatewayError::Unavailable { .. }
+    ));
+    assert_eq!(rig.runs(), 3);
+    // A bare number is no `json_object`.
+    let mut object = plain();
+    object["response_format"] = json!({ "type": "json_object" });
+    let rig = Rig::new(&result("5"), Duration::from_secs(1));
+    assert!(
+        rig.gateway
+            .proxy_request(SecurityContext::anonymous(), request(&object))
+            .await
+            .is_err()
+    );
+    // A schema that is no schema is a 400.
+    let mut broken = plain();
+    broken["response_format"] = json!({
+        "type": "json_schema",
+        "json_schema": { "name": "x", "schema": { "type": 12 } },
+    });
+    assert_eq!(rig.call(broken).await.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn with_my_model_chosen_the_call_goes_to_the_api_and_claude_is_not_started() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf).await;
+            let body = r#"{"choices":[{"message":{"role":"assistant","content":"from the api"}}]}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    let rig = Rig::build(&result("from claude"), SECOND, "model", None);
+    let model =
+        json!({ "model": { "base_url": url, "model": "m", "api_key": "sk-test-key-0123456789" } });
+    // The settings of the rig are not reachable: a gateway of its own shares the same file.
+    let settings = Settings::open(&rig.base.join("config")).unwrap();
+    settings
+        .apply(Update::parse(&model.to_string()).unwrap())
+        .unwrap();
+    let gateway = ModelGateway::new(settings, ModelState::default())
+        .unwrap()
+        .with_claude(
+            ClaudeModel::new(rig.base.join("data/model-gateway"))
+                .with_program(rig.base.join("bin/claude")),
+        );
+    let response = gateway
+        .proxy_request(SecurityContext::anonymous(), request(&plain()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["choices"][0]["message"]["content"],
+        "from the api"
+    );
+    assert_eq!(rig.runs(), 0);
+}
+
+#[tokio::test]
+async fn claude_code_as_the_harness_with_no_claude_attached_is_unavailable() {
+    let rig = Rig::new(&result("x"), SECOND);
+    let gateway = ModelGateway::new(
+        Settings::open(&rig.base.join("config")).unwrap(),
+        ModelState::default(),
+    )
+    .unwrap();
+    let err = gateway
+        .proxy_request(SecurityContext::anonymous(), request(&plain()))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        oagw_sdk::ServiceGatewayError::from(err),
+        oagw_sdk::ServiceGatewayError::Unavailable { .. }
+    ));
+    assert_eq!(rig.runs(), 0);
 }
