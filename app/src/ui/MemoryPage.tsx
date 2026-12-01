@@ -257,17 +257,20 @@ function Property({
 
 function Kind({
   group,
+  index,
   deleting,
   onDelete,
 }: {
   readonly group: TreeKind;
+  /** The group's place on the page; the heading's id comes from it, as a kind may hold spaces. */
+  readonly index: number;
   readonly deleting: boolean;
   readonly onDelete: (factId: string, name: string) => void;
 }): ReactNode {
   return (
-    <section aria-labelledby={`memory-kind-${group.kind}`}>
-      <Heading id={`memory-kind-${group.kind}`} typography="heading-1" render={<h2 />}>
-        {t(`MemoryPage.Kind.${group.kind}`)}
+    <section aria-labelledby={`memory-kind-${index}`}>
+      <Heading id={`memory-kind-${index}`} typography="heading-1" render={<h2 />}>
+        {group.name}
       </Heading>
       <ItemGroup className={styles.factList}>
         {group.properties.map((property) => (
@@ -372,9 +375,10 @@ export function MemoryPage({ onOpenSettings }: { readonly onOpenSettings: () => 
                 </Empty>
               ) : (
                 <div id="memory-tree" className={styles.memoryTree}>
-                  {buildTree(state.facts).map((group) => (
+                  {buildTree(state.facts).map((group, index) => (
                     <Kind
                       key={group.kind}
+                      index={index}
                       group={group}
                       deleting={deleting}
                       onDelete={(factId, name) => {
