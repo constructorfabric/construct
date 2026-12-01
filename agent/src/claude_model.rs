@@ -54,6 +54,11 @@ const IGNORED: &[&str] = &[
     "safety_identifier",
     "stream_options",
     "parallel_tool_calls",
+    // Refused when they are set, tolerated as null: checked by name.
+    "logprobs",
+    "top_logprobs",
+    "stop",
+    "logit_bias",
     // Refused when they ask for something, checked by name.
     "tools",
     "functions",
