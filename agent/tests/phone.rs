@@ -1467,8 +1467,8 @@ mod sync {
     use construct_agent::dashboard_numbers::{Data as Activity, respond};
     use construct_agent::phone::MIN_PROTOCOL;
     use construct_agent::phone::sync::{
-        ChatRead, Data, Engine, FactsRead, ITEM_MAX, OTHER_TASKS, Reason, Zone, chat_items,
-        chat_read, known_kind,
+        ChatRead, Data, Engine, FactsRead, ITEM_MAX, OTHER_TASKS, ProfileRead, Reason, Zone,
+        chat_items, chat_read, known_kind,
     };
 
     use super::*;
@@ -1479,6 +1479,7 @@ mod sync {
     struct Inner {
         version: Option<u64>,
         facts: Vec<Value>,
+        profile: ProfileRead,
         chats: Vec<ChatRead>,
         sessions: Vec<SessionMinutes>,
         blocks: Vec<Block>,
@@ -1533,6 +1534,7 @@ mod sync {
                 inner: Mutex::new(Inner {
                     version: Some(1),
                     facts: vec![fact("f1", FACT_TEXT)],
+                    profile: ProfileRead::default(),
                     chats: vec![ChatRead {
                         id: "c1".into(),
                         title: "First".into(),
@@ -1576,6 +1578,7 @@ mod sync {
             Ok(FactsRead {
                 version: inner.version,
                 facts: inner.facts.clone(),
+                profile: inner.profile.clone(),
             })
         }
 
@@ -1919,6 +1922,116 @@ mod sync {
         let kept: Vec<&Value> = items.iter().filter(|i| known_kind(i).is_some()).collect();
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[1]["text"], "after");
+    }
+
+    fn thing(id: &str, kind: &str, space: &str, owner: Option<&str>) -> Value {
+        let mut node = json!({
+            "fact_id": id, "entity_kind": kind, "property": kind,
+            "value": {"name": format!("name of {id}"), "space": space},
+            "stored_at": "2026-11-02T10:00:00Z",
+        });
+        if let Some(owner) = owner {
+            node["owner"] = json!(owner);
+        }
+        node
+    }
+
+    fn detail(links: &[(&str, &str, &str)], tools: &[(&str, u64)]) -> Value {
+        json!({
+            "neighbours": links.iter().map(|(link, direction, other)| json!({
+                "link": link,
+                "neighbours": [{
+                    "direction": direction, "fields": {"since": "2026"},
+                    "node": thing(other, "project", "work", None),
+                }],
+            })).collect::<Vec<_>>(),
+            "learned_from": tools.iter()
+                .map(|(tool, count)| json!({"tool": tool, "count": count}))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    #[tokio::test]
+    async fn the_linked_profile_comes_with_the_facts_and_a_forgotten_thing_is_gone_with_a_new_token()
+     {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            d.version = Some(5);
+            d.profile = ProfileRead {
+                nodes: vec![
+                    thing("p1", "project", "work", None),
+                    thing("t1", "tool", "personal", None),
+                    thing("c1", "commitment", "work", Some("p1")),
+                ],
+                details: [
+                    (
+                        "p1".to_owned(),
+                        detail(&[("uses", "out", "t1")], &[("claude", 3)]),
+                    ),
+                    ("t1".to_owned(), detail(&[("uses", "in", "p1")], &[])),
+                    ("c1".to_owned(), detail(&[], &[])),
+                ]
+                .into(),
+            };
+        });
+        let mut phone = rig.phone().await;
+        let (items, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let before = page["token"].clone();
+        let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            ["fact", "thing", "thing", "thing", "link", "learned"]
+        );
+        assert_eq!(items[1]["space"], "work");
+        assert_eq!(items[2]["space"], "personal");
+        assert_eq!(items[3]["owner"], "p1");
+        assert_eq!(
+            items[4],
+            json!({"kind": "link", "from": "p1", "link": "uses", "to": "t1",
+                   "fields": {"since": "2026"}})
+        );
+        assert_eq!(
+            items[5],
+            json!({"kind": "learned", "id": "p1", "tool": "claude", "count": 3})
+        );
+        // The check's token is the page's, and an old phone keeps only the kinds it knows.
+        assert_eq!(rig.tokens().await["facts"], before);
+        assert_eq!(items.iter().filter(|i| known_kind(i).is_some()).count(), 1);
+
+        // t1 is forgotten on the computer: its node, and the link to it, are gone.
+        rig.fake.change(|d| {
+            d.version = Some(6);
+            d.profile.nodes.retain(|n| n["fact_id"] != "t1");
+            d.profile.details.remove("t1");
+            d.profile
+                .details
+                .insert("p1".to_owned(), detail(&[], &[("claude", 3)]));
+        });
+        let (items, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["fact", "thing", "thing", "learned"]);
+        assert_ne!(page["token"], before);
+        assert_eq!(rig.tokens().await["facts"], page["token"]);
+        // A phone that sends the old token is told to start again.
+        phone
+            .send(&json!({"cmd": "sync-facts", "token": before}))
+            .await;
+        assert_eq!(phone.recv().await.unwrap()["changed"], true);
+    }
+
+    #[tokio::test]
+    async fn a_thing_with_a_long_value_is_cut_to_fit_a_line_and_says_so() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut node = thing("p1", "project", "work", None);
+            node["value"] = json!({"name": "n", "summary": "é".repeat(20_000)});
+            d.profile.nodes = vec![node];
+        });
+        let mut phone = rig.phone().await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let thing = items.iter().find(|i| i["kind"] == "thing").unwrap();
+        assert_eq!(thing["cut"], true);
+        assert!(thing.to_string().len() <= phone_pairing::MAX_LINE);
     }
 
     #[tokio::test]

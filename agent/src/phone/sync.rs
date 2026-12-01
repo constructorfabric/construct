@@ -6,7 +6,8 @@
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
 //! changes only for what an old phone cannot read. The kinds of format 1 are `fact`, `chat`,
-//! `message`, `tool` and `numbers`; `tracker` is skipped by a reader that does not know it (a phone of protocol 1).
+//! `message`, `tool` and `numbers`; `tracker`, `thing`, `link` and `learned` are skipped by a
+//! reader that does not know them (a phone of protocol 1).
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
@@ -21,6 +22,15 @@
 //!   `time` and, when the gear gives one, `tool`. `value` is a string or an object, as the gear
 //!   has it; a value that had to be cut is a string (its JSON text) and the item has `"cut": true`,
 //!   so a reader takes either type.
+//!   The same page then has the linked profile, after the `fact` items: a `thing` item for each
+//!   node (`id`, `entity_kind`, `property`, `value` (the node's fields, cut like a fact's), `time`
+//!   and, when the gear gives them, `space` (`work` or `personal`) and `owner` (the id of the node
+//!   an entry belongs to)); a `link` item for each link (`from`, `link` (its kind), `to` and its
+//!   `fields`), once, as the gear lists it from the node it starts at; and a `learned` item for each
+//!   tool that taught the profile a node (`id` of the node, `tool`, `count`). A node that was
+//!   forgotten on the computer, with what it owned and its links, is no longer on the page, and
+//!   its change is a new `token`, so the phone copies the page again. The profile is part of the
+//!   `facts` token.
 //! * `sync-chats`: one `chat` item per chat started on this computer (`id`, `title`, `started`,
 //!   `count` of its items); `sync-chat` with an `id` gives that chat's `message` items (`role`,
 //!   `time`, `text`) and `tool` items (`time`, `line`). The hidden `recall_facts` calls are not
@@ -98,6 +108,18 @@ pub struct FactsRead {
     /// The facts, each as the gear lists it: `fact_id`, `entity_kind`, `property`, `value`,
     /// `stored_at` and, when it has one, `tool`.
     pub facts: Vec<Value>,
+    /// The linked profile, when the gear has one; empty otherwise.
+    pub profile: ProfileRead,
+}
+
+/// The linked profile as the gear gives it: its nodes, and for each one the read of the node.
+#[derive(Clone, Debug, Default)]
+pub struct ProfileRead {
+    /// The nodes of every kind, each as the profile lists it: `fact_id`, `entity_kind`,
+    /// `property`, `value`, `stored_at` and, for an entry, `owner`.
+    pub nodes: Vec<Value>,
+    /// The answer of the node route for each id: its neighbours by link kind and `learned_from`.
+    pub details: BTreeMap<String, Value>,
 }
 
 /// One chat, already in the items of the format.
@@ -294,7 +316,7 @@ pub const ITEM_MAX: usize = 14 * 1024;
 
 /// The keys whose text may be cut. A fact's `value` is one of them: a value that is an object is
 /// cut as its JSON text and then is a string.
-const CUTTABLE: [&str; 4] = ["text", "line", "title", "value"];
+const CUTTABLE: [&str; 5] = ["text", "line", "title", "value", "fields"];
 
 fn cut_chars(text: &str, keep: usize) -> String {
     text.chars().take(keep).collect()
@@ -312,7 +334,7 @@ fn limited(mut item: Value) -> Value {
     for key in CUTTABLE {
         let text = match object.get(key) {
             Some(Value::String(text)) => text.clone(),
-            Some(other) if key == "value" => other.to_string(),
+            Some(other) if key == "value" || key == "fields" => other.to_string(),
             _ => continue,
         };
         let is_text = matches!(object.get(key), Some(Value::String(_)));
@@ -397,6 +419,70 @@ fn fold_into_other(list: &mut Vec<Value>) {
         "minutes": minutes,
         "session_count": sessions,
     }));
+}
+
+fn profile_items(profile: &ProfileRead) -> Vec<Value> {
+    let mut things = Vec::new();
+    let mut links = Vec::new();
+    let mut learned = Vec::new();
+    for raw in &profile.nodes {
+        let text = |key: &str| raw.get(key).and_then(Value::as_str);
+        let (Some(id), Some(kind), Some(property), Some(value), Some(time)) = (
+            text("fact_id"),
+            text("entity_kind"),
+            text("property"),
+            raw.get("value"),
+            text("stored_at"),
+        ) else {
+            continue;
+        };
+        let mut item = json!({
+            "kind": "thing",
+            "id": id,
+            "entity_kind": kind,
+            "property": property,
+            "value": value,
+            "time": time,
+        });
+        if let Some(space) = text("space").or_else(|| value.get("space").and_then(Value::as_str)) {
+            item["space"] = json!(space);
+        }
+        if let Some(owner) = text("owner") {
+            item["owner"] = json!(owner);
+        }
+        things.push(item);
+        let Some(detail) = profile.details.get(id) else {
+            continue;
+        };
+        for group in detail["neighbours"].as_array().into_iter().flatten() {
+            let Some(link) = group["link"].as_str() else {
+                continue;
+            };
+            for neighbour in group["neighbours"].as_array().into_iter().flatten() {
+                let (Some("out"), Some(to)) = (
+                    neighbour["direction"].as_str(),
+                    neighbour["node"]["fact_id"].as_str(),
+                ) else {
+                    continue;
+                };
+                links.push(json!({
+                    "kind": "link",
+                    "from": id,
+                    "link": link,
+                    "to": to,
+                    "fields": neighbour.get("fields").cloned().unwrap_or_else(|| json!({})),
+                }));
+            }
+        }
+        for source in detail["learned_from"].as_array().into_iter().flatten() {
+            if let (Some(tool), Some(count)) = (source["tool"].as_str(), source["count"].as_u64()) {
+                learned.push(json!({"kind": "learned", "id": id, "tool": tool, "count": count}));
+            }
+        }
+    }
+    things.extend(links);
+    things.extend(learned);
+    things
 }
 
 fn fact_item(raw: &Value) -> Option<Value> {
@@ -778,6 +864,7 @@ impl Engine {
                     .facts
                     .iter()
                     .filter_map(fact_item)
+                    .chain(profile_items(&read.profile))
                     .map(|i| i.to_string())
                     .collect::<Vec<_>>()
                     .iter()
@@ -792,7 +879,12 @@ impl Engine {
             return failure("facts unavailable");
         };
         let token = token("facts", &Self::facts_basis(&read));
-        let items: Vec<Value> = read.facts.iter().filter_map(fact_item).collect();
+        let items: Vec<Value> = read
+            .facts
+            .iter()
+            .filter_map(fact_item)
+            .chain(profile_items(&read.profile))
+            .collect();
         page(&token, &items, ask.after)
     }
 
