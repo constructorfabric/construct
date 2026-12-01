@@ -143,22 +143,12 @@ impl ClaudeChat {
         resume: bool,
         step: Steps<'_>,
     ) -> Attempt {
-        let mut command = Command::new(program);
-        command
-            .args(arguments(root, resume, turn.conversation))
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .process_group(0);
-        // Only what the agent started with, less the keys and a parent Claude Code's variables.
-        command.env_clear();
-        command.envs(crate::claude_code::scrubbed_env(search));
-        // `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set, and is removed with the other
-        // `CLAUDE_CODE_*` variables: Claude Code reads it as a request to run the interrupted
-        // turn again (T3 Code sets it because it wants that). Here the person's next message is
-        // the turn, so a stopped request is not repeated.
+        let mut command = claude_command(
+            program,
+            search,
+            root,
+            arguments(root, resume, turn.conversation),
+        );
         let Ok(mut child) = command.spawn() else {
             return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
         };
@@ -302,6 +292,33 @@ impl External for ClaudeChat {
     fn run<'a>(&'a self, turn: ExternalTurn<'a>, step: StepFn<'a>) -> ExternalRun<'a> {
         Box::pin(self.turn(turn, step))
     }
+}
+
+/// A `claude` process in the folder `root`, as every start of it is made: a process group of its
+/// own, killed when dropped, the three pipes, and only what the agent started with less the
+/// keys and a parent Claude Code's variables. The chat turn and the model gateway start it here.
+pub(crate) fn claude_command(
+    program: &Path,
+    search: &Search,
+    root: &Path,
+    args: Vec<String>,
+) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .process_group(0);
+    // `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set, and is removed with the other
+    // `CLAUDE_CODE_*` variables: Claude Code reads it as a request to run the interrupted turn
+    // again (T3 Code sets it because it wants that). Here the person's next message is the turn,
+    // so a stopped request is not repeated.
+    command.env_clear();
+    command.envs(crate::claude_code::scrubbed_env(search));
+    command
 }
 
 enum Attempt {
@@ -453,7 +470,9 @@ impl Lines {
 
 /// Drains stderr into memory, so a full pipe never blocks the process: the first bytes are kept
 /// to tell a failure, the rest dropped.
-fn drain_stderr(mut pipe: tokio::process::ChildStderr) -> tokio::task::JoinHandle<String> {
+pub(crate) fn drain_stderr(
+    mut pipe: tokio::process::ChildStderr,
+) -> tokio::task::JoinHandle<String> {
     tokio::spawn(async move {
         let mut bytes = Vec::new();
         let _ = (&mut pipe).take(STDERR_LIMIT).read_to_end(&mut bytes).await;
@@ -462,7 +481,7 @@ fn drain_stderr(mut pipe: tokio::process::ChildStderr) -> tokio::task::JoinHandl
     })
 }
 
-async fn stderr_text(handle: Option<tokio::task::JoinHandle<String>>) -> String {
+pub(crate) async fn stderr_text(handle: Option<tokio::task::JoinHandle<String>>) -> String {
     let Some(handle) = handle else {
         return String::new();
     };
@@ -477,22 +496,23 @@ async fn stderr_text(handle: Option<tokio::task::JoinHandle<String>>) -> String 
 fn closed_reason(said: &str) -> String {
     if signed_out(said) {
         crate::claude_code::SIGN_IN_HINT.to_owned()
-    } else if said.contains("limit") && said.contains("reset") {
+    } else if crate::claude_stream::usage_limit(said) {
         "usage limit reached".into()
     } else {
         "Claude Code stopped unexpectedly".into()
     }
 }
 
-/// The process group of a turn: killed when this is dropped, unless the turn ended it.
-struct Group(Option<u32>);
+/// The process group of a `claude` start (a chat turn or a model call): killed when this is
+/// dropped, unless the start ended it.
+pub(crate) struct Group(pub(crate) Option<u32>);
 
 impl Group {
-    fn kill(&self) {
+    pub(crate) fn kill(&self) {
         kill_group(self.0);
     }
 
-    fn disarm(&mut self) {
+    pub(crate) fn disarm(&mut self) {
         self.0 = None;
     }
 }
@@ -505,7 +525,7 @@ impl Drop for Group {
 
 /// End the process of a turn and everything it started. A `graceful` end waits for the process
 /// to exit by itself first.
-async fn end_process(child: &mut Child, group: &Group, graceful: bool) {
+pub(crate) async fn end_process(child: &mut Child, group: &Group, graceful: bool) {
     if graceful && timeout(EXIT_GRACE, child.wait()).await.is_ok() {
         // Gone by itself: what it started is ended with the group.
         group.kill();
@@ -517,7 +537,7 @@ async fn end_process(child: &mut Child, group: &Group, graceful: bool) {
 }
 
 /// Kill the process group `group`. Not an error when it is already gone.
-fn kill_group(group: Option<u32>) {
+pub(crate) fn kill_group(group: Option<u32>) {
     use rustix::process::{Pid, Signal, kill_process_group};
     if let Some(pid) = group
         .and_then(|pid| i32::try_from(pid).ok())

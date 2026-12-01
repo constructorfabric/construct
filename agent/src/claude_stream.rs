@@ -183,7 +183,7 @@ impl Reader {
         if v["is_error"].as_bool() != Some(true) && v["subtype"] == "success" {
             return Outcome::Done;
         }
-        if self.limit_hit || (self.said.contains("limit") && self.said.contains("reset")) {
+        if self.limit_hit || usage_limit(&self.said) {
             return Outcome::Failed(self.limit_reason());
         }
         if signed_out(&self.said) {
@@ -215,6 +215,13 @@ impl Reader {
     }
 }
 
+/// Whether `said` (lower case) tells that the usage limit is reached ("Claude AI usage limit
+/// reached|<time>", "you've hit your limit, resets at ...").
+#[must_use]
+pub fn usage_limit(said: &str) -> bool {
+    said.contains("limit") && (said.contains("reset") || said.contains("usage"))
+}
+
 /// Whether `said` (lower case) tells that Claude Code is not signed in.
 #[must_use]
 pub fn signed_out(said: &str) -> bool {
@@ -231,6 +238,15 @@ pub fn signed_out(said: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usage_limit_is_told_with_or_without_a_reset_time() {
+        // The older wording names no reset; the newer one does.
+        assert!(usage_limit("claude ai usage limit reached|1900000000"));
+        assert!(usage_limit("you've hit your limit · resets 3pm"));
+        assert!(!usage_limit("rate limited by the proxy"));
+        assert!(!usage_limit("5 hour usage report"));
+    }
 
     fn run(lines: &[&str]) -> (Vec<String>, Vec<Outcome>) {
         let mut reader = Reader::default();
