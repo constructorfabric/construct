@@ -236,8 +236,11 @@ pub(crate) fn bounded_call<S: ?Sized + Send + Sync + 'static, T: Send + 'static>
     let (tx, rx) = mpsc::channel();
     let target = Arc::clone(target);
     thread::spawn(move || {
-        let _permit = permit;
-        let _ = tx.send(f(target.as_ref()));
+        let answer = f(target.as_ref());
+        // The permit goes back before the answer goes out, so a caller that has the answer never
+        // finds its own earlier call still counted. A panic in `f` drops the permit too.
+        drop(permit);
+        let _ = tx.send(answer);
     });
     rx.recv_timeout(limit).map_err(|e| match e {
         RecvTimeoutError::Timeout => "the signals did not answer in time",
@@ -748,5 +751,29 @@ impl OwnStore for Screen {
         shown.samples_today = 0;
         shown.last_sample = None;
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nothing;
+
+    /// A call that has answered has already given its permit back, so the next call never finds
+    /// it held, however busy the machine is.
+    #[test]
+    fn an_answered_call_has_given_its_permit_back() {
+        let target = Arc::new(Nothing);
+        let permits = Arc::new(Semaphore::new(1));
+        for round in 0..2000 {
+            let answer = bounded_call(
+                &target,
+                &permits,
+                Duration::from_secs(5),
+                move |_: &Nothing| round,
+            );
+            assert_eq!(answer, Ok(round), "round {round}");
+        }
     }
 }
