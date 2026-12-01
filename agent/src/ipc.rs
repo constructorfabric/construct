@@ -568,7 +568,7 @@ mod unix {
     }
 
     /// The model name and the `chat` field of `status`: which harness the chat runs on. Claude
-    /// Code is asked only while it is the chosen one, and a check of the last minute is reused.
+    /// Code is asked only while it is the chosen one, and a check of the last 15 seconds is reused.
     fn chat_status(
         harness: Option<Harness>,
         model_name: String,

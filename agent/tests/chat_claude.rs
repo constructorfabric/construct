@@ -81,6 +81,8 @@ impl Rig {
             harness.with_search(Search {
                 path: Some(base.join("bin").into()),
                 home: None,
+                system: false,
+                env: Vec::new(),
             })
         } else {
             harness.with_program(program)

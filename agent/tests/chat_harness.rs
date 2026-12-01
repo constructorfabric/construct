@@ -49,6 +49,8 @@ fn agent(name: &str, body: Option<&str>) -> impl Fn(&str) -> Value {
     let state = ModelState::with_claude_search(Search {
         path: Some(bin.into()),
         home: None,
+        system: false,
+        env: Vec::new(),
     });
     let socket = dir.join("run").join("agent.sock");
     let server = Server::bind(&socket)

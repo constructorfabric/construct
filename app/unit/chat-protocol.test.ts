@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   chatSendLine,
+  isCallId,
   isConversationId,
   parseChatEvent,
   parseChatInput,
@@ -54,7 +55,7 @@ describe('parseChatEvent', () => {
 });
 
 describe('the lines the app sends', () => {
-  it('keeps a message with a newline inside one line', () => {
+  it('keeps a message with a newline inside one line, and leaves the call out of it', () => {
     const line = chatSendLine({ conversation: '', message: 'a\nb "c"' });
     expect(line.split('\n')).toHaveLength(1);
     expect(JSON.parse(line.slice('chat-send '.length))).toEqual({
@@ -63,15 +64,23 @@ describe('the lines the app sends', () => {
     });
   });
 
-  it('accepts only a conversation that is empty or an id', () => {
-    expect(parseChatInput({ conversation: '', message: 'hi' })).toEqual({
+  it('accepts only a conversation that is empty or an id, and a call that is a plain name', () => {
+    const call = '7b0c1e52-93ad-4f01-a0f4-5c2d8e6b1a39';
+    expect(parseChatInput({ call, conversation: '', message: 'hi' })).toEqual({
+      call,
       conversation: '',
       message: 'hi',
     });
-    expect(parseChatInput({ conversation: id, message: 'hi' })?.conversation).toBe(id);
-    expect(parseChatInput({ conversation: 'all', message: 'hi' })).toBeNull();
-    expect(parseChatInput({ conversation: '', message: 5 })).toBeNull();
+    expect(parseChatInput({ call, conversation: id, message: 'hi' })?.conversation).toBe(id);
+    expect(parseChatInput({ call, conversation: 'all', message: 'hi' })).toBeNull();
+    expect(parseChatInput({ call, conversation: '', message: 5 })).toBeNull();
+    expect(parseChatInput({ conversation: '', message: 'hi' })).toBeNull();
+    expect(parseChatInput({ call: '', conversation: '', message: 'hi' })).toBeNull();
+    expect(parseChatInput({ call: 'a b', conversation: '', message: 'hi' })).toBeNull();
+    expect(parseChatInput({ call: 'a'.repeat(65), conversation: '', message: 'hi' })).toBeNull();
     expect(parseChatInput('x')).toBeNull();
+    expect(isCallId(call)).toBe(true);
+    expect(isCallId(`${call}\nchat-delete all`)).toBe(false);
     expect(isConversationId(`${id} extra`)).toBe(false);
     expect(isConversationId(`${id}\nchat-delete all`)).toBe(false);
   });

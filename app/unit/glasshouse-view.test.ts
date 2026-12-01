@@ -1,71 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { made, standInWindow } from './electron-stand-in';
 
-// Stand-ins for the parts of Electron the page's view uses; each test reads what they were told.
-const made = vi.hoisted(() => ({
-  views: [] as { loaded: string[]; visible: boolean[] }[],
-}));
-
-vi.mock('electron', () => {
-  const session = {
-    getUserAgent: () => 'Mozilla/5.0 Chrome/1.0 Electron/1.0 app/1.0.0',
-    setUserAgent: () => undefined,
-    setPermissionRequestHandler: () => undefined,
-    setPermissionCheckHandler: () => undefined,
-    setDevicePermissionHandler: () => undefined,
-    webRequest: { onHeadersReceived: () => undefined },
-    on: () => undefined,
-  };
-  class WebContentsView {
-    readonly record = { loaded: [] as string[], visible: [] as boolean[] };
-    readonly webContents = {
-      setUserAgent: () => undefined,
-      setWindowOpenHandler: () => undefined,
-      on: () => undefined,
-      getURL: () => '',
-      isLoading: () => false,
-      navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-      loadURL: (address: string) => {
-        this.record.loaded.push(address);
-        return Promise.resolve();
-      },
-    };
-    constructor() {
-      made.views.push(this.record);
-    }
-    setBounds = () => undefined;
-    setVisible = (on: boolean) => {
-      this.record.visible.push(on);
-    };
-  }
-  return {
-    app: { getVersion: () => '1.0.0' },
-    session: { fromPartition: () => session },
-    clipboard: { read: () => Promise.resolve([]), clear: () => undefined },
-    ClipboardItem: class {},
-    WebContentsView,
-  };
-});
+vi.mock('electron', async () => (await import('./electron-stand-in')).electron);
 
 const { Glasshouse } = await import('../src/glasshouse-view');
+const { GLASSHOUSE_STATE_CHANNEL } = await import('../src/glasshouse');
 
 const bounds = { x: 0, y: 0, width: 100, height: 100 };
 
-/** A window that records the capture protection it is given, and what is added to it. */
-function standInWindow() {
-  const protection: boolean[] = [];
-  const children: unknown[] = [];
-  const window = {
-    setContentProtection: (on: boolean) => protection.push(on),
-    isDestroyed: () => false,
-    on: () => undefined,
-    webContents: { on: () => undefined, send: () => undefined },
-    contentView: { children, addChildView: (view: unknown) => children.push(view) },
-  };
-  return { window, protection };
-}
-
 const make = (platform: NodeJS.Platform, env: Record<string, string> = {}) => {
-  const stand = standInWindow();
+  const stand = standInWindow(GLASSHOUSE_STATE_CHANNEL);
   const glasshouse = new Glasshouse(
     () => stand.window as never,
     { CONSTRUCT_GLASSHOUSE_URL: 'https://example.com/', ...env },
@@ -75,7 +19,7 @@ const make = (platform: NodeJS.Platform, env: Record<string, string> = {}) => {
 };
 
 beforeEach(() => {
-  made.views.length = 0;
+  made.reset();
 });
 
 describe('the Glasshouse page, on a window stand-in', () => {
@@ -105,9 +49,9 @@ describe('the Glasshouse page, on a window stand-in', () => {
     const state = glasshouse.show(bounds);
     expect(state.screenshot).toBe('open');
     expect(state.waiting).toBe(true);
-    expect(made.views[0]?.loaded).toEqual([]);
+    expect(made.views[0]?.webContents.loaded).toEqual([]);
     glasshouse.step('continue');
-    expect(made.views[0]?.loaded).toEqual(['https://example.com/']);
+    expect(made.views[0]?.webContents.loaded).toEqual(['https://example.com/']);
     expect(glasshouse.state().waiting).toBe(false);
   });
 
@@ -116,7 +60,7 @@ describe('the Glasshouse page, on a window stand-in', () => {
     glasshouse.show(bounds);
     glasshouse.go('https://typed.example/');
     glasshouse.step('continue');
-    expect(made.views[0]?.loaded).toEqual(['https://typed.example/']);
+    expect(made.views[0]?.webContents.loaded).toEqual(['https://typed.example/']);
   });
 
   it('on macOS and Windows, opens the start address at once, with nothing to wait for', () => {
@@ -124,7 +68,50 @@ describe('the Glasshouse page, on a window stand-in', () => {
       made.views.length = 0;
       const { glasshouse } = make(platform);
       expect(glasshouse.show(bounds).waiting, platform).toBe(false);
-      expect(made.views[0]?.loaded, platform).toEqual(['https://example.com/']);
+      expect(made.views[0]?.webContents.loaded, platform).toEqual(['https://example.com/']);
+    }
+  });
+
+  it('shows a page that closed itself as stopped, and makes no new one until Reload', () => {
+    const { glasshouse, children, sent } = make('darwin');
+    glasshouse.show(bounds);
+    const first = made.views[0];
+    first?.webContents.navigate('https://example.com/closing');
+    first?.webContents.fire('destroyed');
+    expect(children).toEqual([]);
+    expect(glasshouse.state()).toMatchObject({
+      address: 'https://example.com/closing',
+      problem: { kind: 'crashed' },
+    });
+    expect(sent.at(-1)).toMatchObject({ problem: { kind: 'crashed' } });
+    // Showing the page again, or Back, makes no new page: one that closes itself as it loads
+    // would otherwise be made and closed for as long as it is on the screen.
+    glasshouse.show(bounds);
+    glasshouse.step('back');
+    expect(made.views).toHaveLength(1);
+
+    glasshouse.step('reload');
+    expect(made.views).toHaveLength(2);
+    expect(made.views[1]?.webContents.loaded).toEqual(['https://example.com/closing']);
+    expect(children).toEqual([made.views[1]]);
+    expect(glasshouse.state().problem).toBeNull();
+  });
+
+  it('makes a new page for an address typed after the page closed itself', () => {
+    const { glasshouse } = make('darwin');
+    glasshouse.show(bounds);
+    made.views[0]?.webContents.fire('destroyed');
+    expect(glasshouse.go('https://typed.example/')).toBe('opened');
+    expect(made.views).toHaveLength(2);
+    expect(made.views[1]?.webContents.loaded).toEqual(['https://typed.example/']);
+  });
+
+  it('refuses every permission, the clipboard included', () => {
+    const { glasshouse } = make('darwin');
+    glasshouse.show(bounds);
+    const ses = made.sessions.get('persist:glasshouse');
+    for (const permission of ['clipboard-sanitized-write', 'fullscreen', 'notifications']) {
+      expect(ses?.ask(permission), permission).toBe(false);
     }
   });
 });

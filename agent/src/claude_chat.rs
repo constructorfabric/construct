@@ -90,16 +90,16 @@ impl ClaudeChat {
         self
     }
 
-    fn find(&self) -> Option<PathBuf> {
+    fn find(&self, search: &Search) -> Option<PathBuf> {
         if let Some(program) = &self.program {
             return Some(program.clone());
         }
-        let search = self.search.clone().unwrap_or_else(Search::from_env);
-        crate::claude_code::find(&search).map(|found| found.path)
+        crate::claude_code::find(search).map(|found| found.path)
     }
 
     async fn turn(&self, turn: ExternalTurn<'_>, step: StepFn<'_>) -> Outcome {
-        let Some(program) = self.find() else {
+        let search = self.search.clone().unwrap_or_else(Search::from_env);
+        let Some(program) = self.find(&search) else {
             return Outcome::Failed("Claude Code is not installed".into());
         };
         let root =
@@ -113,7 +113,7 @@ impl ClaudeChat {
         let mut resume = turn.resume;
         for _ in 0..2 {
             match self
-                .attempt(&program, &root, &turn, resume, &mut *step)
+                .attempt(&program, &search, &root, &turn, resume, &mut *step)
                 .await
             {
                 Attempt::Ended(outcome) => return outcome,
@@ -127,6 +127,7 @@ impl ClaudeChat {
     async fn attempt(
         &self,
         program: &Path,
+        search: &Search,
         root: &Path,
         turn: &ExternalTurn<'_>,
         resume: bool,
@@ -141,7 +142,9 @@ impl ClaudeChat {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .process_group(0);
-        crate::claude_code::scrub_here(command.as_std_mut());
+        // Only what the agent started with, less the keys and a parent Claude Code's variables.
+        command.env_clear();
+        command.envs(crate::claude_code::scrubbed_env(search));
         if resume {
             // As T3 Code does on a resume (ClaudeAdapterV2.ts, where it sets them): the CLI is
             // told the person resumes, so it does not run a failed request again by itself.

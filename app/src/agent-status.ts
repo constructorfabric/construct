@@ -3,6 +3,7 @@ import type { ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
+import type { LinkPanelApi } from './link-panel';
 import type { DashboardSetupApi } from './dashboard-setup-protocol';
 import type { ExternalApi } from './external';
 import type { MemoryApi } from './memory-protocol';
@@ -45,6 +46,7 @@ export interface Connector {
   readonly unreadable: number;
   /** When the last turn was stored, in milliseconds since the epoch; absent until one is, or from an older agent. */
   readonly lastTurnAt?: number;
+  readonly notInstalled: boolean;
 }
 
 /** What the apps and websites collection does: samples, is switched off, lacks a permission, or failed. */
@@ -102,6 +104,7 @@ export type ConstructAgentApi = ModelSettingsApi &
   DashboardSetupApi &
   ExternalApi &
   GlasshouseApi &
+  LinkPanelApi &
   MemoryApi &
   PhoneApi & {
     readonly getStatus: () => Promise<AgentStatus>;
@@ -183,6 +186,7 @@ export function parseConnectors(value: unknown): readonly Connector[] | undefine
       skipped: isCount(entry.skipped) ? entry.skipped : 0,
       unreadable: isCount(entry.unreadable) ? entry.unreadable : 0,
       ...(Number.isNaN(lastTurnAt) ? {} : { lastTurnAt }),
+      notInstalled: entry.not_installed === true,
     });
   }
   return connectors;
