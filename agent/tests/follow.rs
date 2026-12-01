@@ -1336,3 +1336,52 @@ fn a_fresh_agent_with_a_tool_off_reads_nothing_of_it_and_a_session_that_appears_
     assert_eq!(t.stored("codex", CODEX_SESSION), ["x3"]);
     assert_eq!(t.stored("codex", NEW_SESSION), ["n1"]);
 }
+
+/// The name Claude Code gives the project folder of a session run in `folder`.
+fn project_name(folder: &Path) -> String {
+    folder
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+#[test]
+fn the_followed_claude_code_leaves_out_the_folders_the_agent_runs_claude_in() {
+    let root = std::env::temp_dir().join(format!("follow-own-folders-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("real")).unwrap();
+    let root = root.canonicalize().unwrap();
+    // The data directory is reached through a link, and the gateway's folder is not there yet.
+    let data = root.join("data");
+    std::os::unix::fs::symlink(root.join("real"), &data).unwrap();
+    fs::create_dir_all(data.join("workspace")).unwrap();
+    let projects = root.join("projects");
+    let own = [
+        project_name(&data.join("workspace")),
+        project_name(&root.join("real/workspace")),
+        project_name(&data.join("model-gateway")),
+        project_name(&root.join("real/model-gateway")),
+    ];
+    for project in own.iter().map(String::as_str).chain(["-w-app"]) {
+        fs::create_dir_all(projects.join(project)).unwrap();
+        fs::write(projects.join(project).join("s-1.jsonl"), "").unwrap();
+    }
+    let tools = follow::tools(Some(&data));
+    let files = tools
+        .get("claude-code")
+        .unwrap()
+        .find_files(&projects)
+        .unwrap()
+        .files;
+    assert_eq!(files, [projects.join("-w-app/s-1.jsonl")]);
+    // Without a data directory nothing is known to leave out.
+    let all = follow::tools(None)
+        .get("claude-code")
+        .unwrap()
+        .find_files(&projects)
+        .unwrap()
+        .files;
+    assert_eq!(all.len(), 5);
+    let _ = fs::remove_dir_all(&root);
+}

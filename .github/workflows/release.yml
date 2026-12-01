@@ -144,14 +144,56 @@ jobs:
           path: ${{ matrix.path }}
           if-no-files-found: error
 
-  # The disk image signed with the Developer ID certificate and notarized. It runs for a release tag or a manual
-  # run, in the `release` environment that holds the certificate and the notarization login,
-  # and a pull request skips it. Without it, or when it fails, `publish` ships the ad hoc image of `build`.
-  build-macos-signed:
+  # Whether the `release` environment holds the macOS signing material: all five secrets set, none of them, or
+  # a partial set, which is a misconfiguration and fails the run. A job-level `if:` cannot read `secrets`, so
+  # the decision is made here and read through `needs` by the signed build.
+  signing:
     needs: version
     if: >-
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref_type == 'tag')) &&
+      contains(fromJSON(vars.RELEASE_REPOSITORIES || '["constructorfabric/construct"]'), github.repository)
+    name: Check the signing secrets
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 5
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Check the signing secrets
+        id: check
+        shell: bash
+        env:
+          MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=()
+          for name in MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "${#missing[@]}" -eq 5 ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The release environment has no macOS signing secrets, so the release ships the ad hoc disk image."
+          elif [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::The release environment lacks these secrets: ${missing[*]}"
+            exit 1
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The disk image signed with the Developer ID certificate and notarized. It runs for a release tag or a manual
+  # run whose `release` environment holds the certificate and the notarization login, and a pull request skips it.
+  # Without the secrets the job is skipped and `publish` ships the ad hoc image of `build`; when it fails,
+  # the run fails and `publish` still ships the ad hoc image.
+  build-macos-signed:
+    needs: [version, signing]
+    if: >-
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref_type == 'tag')) &&
+      needs.signing.outputs.configured == 'true' &&
       contains(fromJSON(vars.RELEASE_REPOSITORIES || '["constructorfabric/construct"]'), github.repository)
     name: Build (macos-arm64, signed and notarized)
     runs-on: macos-15
@@ -323,7 +365,7 @@ jobs:
       !cancelled() && needs.version.result == 'success' &&
       needs.build-linux.result == 'success' && needs.build.result == 'success' &&
       needs.smoke.result == 'success'
-    needs: [version, build-linux, build, smoke, build-windows, build-macos-signed]
+    needs: [version, signing, build-linux, build, smoke, build-windows, build-macos-signed]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -8,7 +8,7 @@ import { t } from '../translation';
 import { CollectionSettingsForm } from './CollectionSettingsForm';
 import { DelayedLoader } from './components/DelayedLoader';
 import { DashboardSetupSection } from './DashboardSetupSection';
-import { ModelSettingsForm } from './ModelSettingsForm';
+import { ChatHarnessSection } from './ChatHarnessSection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
 import { YourDataSection } from './YourDataSection';
@@ -54,8 +54,12 @@ export function SettingsPage({
 
   const sections = loaded?.ok === true && (
     <>
-      <ModelSettingsForm
+      <ChatHarnessSection
+        harness={loaded.harness}
         settings={loaded.model}
+        onHarness={(harness) =>
+          setLoaded((current) => (current?.ok ? { ...current, harness } : current))
+        }
         onSettings={(model) =>
           setLoaded((current) => (current?.ok ? { ...current, model } : current))
         }

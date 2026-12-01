@@ -332,56 +332,223 @@
   justify-content: space-between;
 }
 
-/* The groups of the memory tree are a step further apart than the blocks of a page. */
-.memoryTree {
+/* The Memory page: a head with the space switch, tabs, a bar with the search, cards in a grid. */
+.memoryHead {
+  align-items: flex-start;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
 }
 
-.factList.factList {
-  gap: var(--space-1);
-}
-
-.factItem {
-  padding-block: var(--space-1);
-}
-
-.factRow {
+.memoryBar {
   align-items: center;
   display: flex;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
+  margin-block: var(--space-4);
 }
 
-.deleteDone:focus {
-  outline: none;
-}
-
-.factBody {
-  flex: 1;
+.memoryTitle {
+  flex: 1 1 20rem;
   min-width: 0;
 }
 
-.branchTrigger {
-  padding: var(--space-1) var(--space-2);
+.memorySearch {
+  flex: 0 1 20rem;
+  max-width: 20rem;
+  min-width: 12rem;
+  width: auto;
 }
 
-.branchLabel {
-  align-items: center;
-  display: inline-flex;
-  gap: var(--space-2);
+.memoryCards {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+}
+
+.thingCard {
   min-width: 0;
+}
+
+.cardTitle {
+  min-width: 0;
+}
+
+.cardOpen {
+  color: var(--foreground);
+  font-size: var(--text-body-size);
+  font-weight: 600;
+  height: auto;
+  justify-content: flex-start;
+  padding: 0;
+  text-align: start;
+  white-space: normal;
+}
+
+.cardChanged {
+  white-space: nowrap;
+}
+
+.cardSummary {
+  margin: 0 0 var(--space-3);
   overflow-wrap: anywhere;
 }
 
-.branchLabel svg {
-  flex: none;
+.cardRows {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.cardRow {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 5rem minmax(0, 1fr);
+}
+
+.cardRow dt {
+  color: var(--muted-foreground);
+}
+
+.cardRow dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cardCounts {
+  display: flex;
+  font-weight: 600;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+
+.cardFrom {
+  margin: var(--space-2) 0 0;
+  text-align: end;
+}
+
+.mark_overdue,
+.text_overdue {
+  color: var(--danger-foreground);
+  font-weight: 600;
+}
+
+.mark_soon,
+.text_soon {
+  color: var(--warning-foreground);
+  font-weight: 600;
+}
+
+.mark_later,
+.mark_done {
+  color: var(--muted-foreground);
+}
+
+.backLink {
+  align-self: flex-start;
+}
+
+.thingHeader {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-4);
+  justify-content: space-between;
+  margin-block-end: var(--space-4);
+}
+
+.thingCounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: var(--space-2) 0 0;
+}
+
+.thingColumns {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+}
+
+.thingColumn {
+  align-content: start;
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.thingPanel {
+  min-width: 0;
+}
+
+.thingSummary {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.thingFields {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.thingField {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 6rem minmax(0, 1fr);
+}
+
+.thingField dt {
+  color: var(--muted-foreground);
+}
+
+.thingField dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.thingRows {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.thingRow {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.learnedRow {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.metric {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.crossed {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.tick {
   height: var(--icon-size-sm);
+  margin-inline-end: var(--space-1);
+  vertical-align: text-bottom;
   width: var(--icon-size-sm);
 }
 
-.branchContent {
-  padding-inline-start: var(--space-6);
+
+.deleteDone:focus {
+  outline: none;
 }
 
 .setupText {
@@ -486,4 +653,129 @@
 .phoneRow p {
   margin: var(--space-1) 0 0;
   color: var(--muted-foreground);
+}
+
+/* The Time tracker: time spent by project, activity or ticket, and the list of tasks. */
+.spent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.spentHead {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
+}
+
+.spentTotal {
+  font-size: var(--text-heading-size, 1.5rem);
+  font-weight: 600;
+  margin: 0;
+}
+
+.spentRows,
+.taskRows {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.spentRow {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(8rem, 1fr) minmax(6rem, 3fr) minmax(10rem, auto);
+  padding-block: var(--space-2);
+}
+
+.spentRow:first-child {
+  border-top: 0;
+}
+
+.spentName {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.spentSub,
+.taskMeta {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+}
+
+.spentBar {
+  min-width: 0;
+}
+
+.spentNumber,
+.taskTime {
+  text-align: end;
+  white-space: nowrap;
+}
+
+.ticketLink {
+  background: none;
+  border: 0;
+  color: var(--primary);
+  cursor: pointer;
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  padding: 0;
+  text-align: start;
+}
+
+.ticketLink:hover {
+  text-decoration: underline;
+}
+
+.taskList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.taskFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.taskFilter {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.taskRow {
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: var(--space-4);
+  justify-content: space-between;
+  padding-block: var(--space-2);
+}
+
+.taskHead {
+  border-top: 0;
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+  font-weight: 600;
+}
+
+.taskBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The title keeps the place it has on every page; the switch sits level with its top. */
+.trackerHead {
+  align-items: flex-start;
 }

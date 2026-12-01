@@ -1,8 +1,10 @@
 import { isCount, isRecord } from './agent-json';
-import type { ModelSettingsApi } from './agent-settings';
+import { isHarness } from './agent-settings';
+import type { Harness, ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
+import type { LinkPanelApi } from './link-panel';
 import type { DashboardSetupApi } from './dashboard-setup-protocol';
 import type { ExternalApi } from './external';
 import type { MemoryApi } from './memory-protocol';
@@ -15,6 +17,12 @@ import type { Grant, GrantName } from './screen-grants';
  * such field; `not_supported` where the app has no way to register it (Windows).
  */
 export type StartAtLogin = 'registered' | 'not_registered' | 'unknown' | 'not_supported';
+
+/** The `chat` field of the status: the harness the chat uses and its label. */
+export interface ChatHarness {
+  readonly harness: Harness;
+  readonly label: string;
+}
 
 /** The state of a part the agent runs: its database or the Construct gear. */
 export type PartState = 'ready' | 'starting' | 'failed';
@@ -82,6 +90,8 @@ export type AgentStatus =
       /** The model's name as the agent sends it (`not set` when none is configured). */
       readonly model?: string;
       readonly startAtLogin: StartAtLogin;
+      /** What the chat runs on, such as `Claude Code (Max)`; absent from an older agent. */
+      readonly chat?: ChatHarness;
       /** Absent when the agent does not tell it, or tells it in a way the window does not know. */
       readonly database?: Part;
       readonly construct?: Part;
@@ -103,6 +113,7 @@ export type ConstructAgentApi = ModelSettingsApi &
   DashboardSetupApi &
   ExternalApi &
   GlasshouseApi &
+  LinkPanelApi &
   MemoryApi &
   PhoneApi & {
     readonly getStatus: () => Promise<AgentStatus>;
@@ -132,6 +143,7 @@ export function parseStatusReply(line: string): AgentStatus {
   if ('model' in reply && typeof reply.model !== 'string') {
     throw new Error('the agent reply has a model that is not text');
   }
+  const chat = 'chat' in reply ? parseChat(reply.chat) : undefined;
   const database = 'database' in reply ? parsePart(reply.database) : undefined;
   const construct = 'construct' in reply ? parsePart(reply.construct) : undefined;
   const grants = 'screen' in reply ? parseGrants(reply.screen) : undefined;
@@ -143,12 +155,24 @@ export function parseStatusReply(line: string): AgentStatus {
     pid: reply.pid,
     ...('model' in reply && typeof reply.model === 'string' ? { model: reply.model } : {}),
     startAtLogin,
+    ...(chat === undefined ? {} : { chat }),
     ...(database === undefined ? {} : { database }),
     ...(construct === undefined ? {} : { construct }),
     ...(grants === undefined ? {} : { grants }),
     ...(screen === undefined ? {} : { screen }),
     ...(connectors === undefined ? {} : { connectors }),
   };
+}
+
+/** The `chat` field; one the window does not know is skipped, as the rest of the status still shows. */
+export function parseChat(value: unknown): ChatHarness | undefined {
+  if (!isRecord(value) || typeof value.label !== 'string' || value.label.trim() === '') {
+    return undefined;
+  }
+  if (!isHarness(value.harness)) {
+    return undefined;
+  }
+  return { harness: value.harness, label: value.label.trim() };
 }
 
 /**

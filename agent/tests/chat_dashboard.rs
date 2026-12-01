@@ -12,7 +12,7 @@ use std::thread;
 use construct_agent::chat::Chat;
 use construct_agent::chat::tool::ChatTools;
 use construct_agent::chat::tool::standard_tools;
-use construct_agent::dashboard::{ACTIVITY_FILE, default_activity};
+use construct_agent::dashboard::ACTIVITY_FILE;
 use construct_agent::dashboard_numbers::respond;
 use construct_agent::ipc::Server;
 use construct_agent::settings::Settings;
@@ -25,6 +25,8 @@ mod common;
 use common::scripted::{Turn, provider};
 use common::sessions::{at, fixture, render_tool};
 use common::stand::{connect, deadlines, use_provider};
+
+include!("common/classic.rs");
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -235,12 +237,13 @@ fn a_question_about_the_week_renders_the_numbers_of_the_pages_command() {
         Turn::Calls(vec![("render_dashboard", json!({}))]),
         Turn::Text("Here is your week."),
     ]);
-    let document = default_activity();
+    let document = classic_activity();
+    stand.write(&document.to_string());
     let events = stand.say();
     is_done(&events);
     assert_eq!(Stand::lines(&events), ["Looked at your dashboard"]);
 
-    let mut expected = String::from("Dashboard \"Activity\"\n");
+    let mut expected = String::from("Dashboard \"Classic\"\n");
     for (id, kind, bars, by) in [
         ("total", "total", false, ""),
         ("per-day", "bars_per_day", true, ""),
@@ -266,7 +269,7 @@ fn a_question_about_the_week_renders_the_numbers_of_the_pages_command() {
     // The shape, written out once on the fixed fixture (the numbers above come from the command).
     assert_eq!(
         results[0],
-        "Dashboard \"Activity\"
+        "Dashboard \"Classic\"
 Widget total (total, this_week, own sessions)
   Total: 1 h 20 min (3 sessions)
 Widget per-day (bars_per_day, this_week, own sessions)
@@ -311,7 +314,7 @@ fn a_period_with_a_grouping_renders_that_table_and_leaves_the_file_alone() {
         Turn::Text("Done."),
     ]);
     let before = stand.file();
-    let document = default_activity();
+    let document = classic_activity();
     let events = stand.say();
     is_done(&events);
     assert_eq!(
@@ -354,7 +357,7 @@ fn hidden_and_renamed_projects_are_left_out_and_named_as_the_page_does() {
         )]),
         Turn::Text("Done."),
     ]);
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["blog"]);
     document["payload"]["project_names"] = json!({ "/w/shop": "The shop" });
     stand.write(&document.to_string());
@@ -378,7 +381,7 @@ fn a_document_with_errors_returns_them_with_their_places() {
         Turn::Calls(vec![("render_dashboard", json!({}))]),
         Turn::Text("It does not pass."),
     ]);
-    let mut broken = default_activity();
+    let mut broken = classic_activity();
     broken["payload"]["period"] = json!("next_year");
     stand.write(&broken.to_string());
     let events = stand.say();
@@ -476,4 +479,29 @@ fn the_tool_list_is_the_same_in_every_request_and_holds_the_tool_once() {
         results[1].contains("Total: 0 min (0 sessions)"),
         "{results:?}"
     );
+}
+
+#[test]
+fn the_time_trackers_blocks_are_rendered_by_task_with_the_parts_of_a_row_named() {
+    // The file the stand starts with is the default document: the Time tracker's two blocks.
+    let stand = Stand::new(vec![
+        Turn::Calls(vec![("render_dashboard", json!({}))]),
+        Turn::Text("Here is your week."),
+    ]);
+    is_done(&stand.say());
+    let results = stand.results();
+    let text = results.first().unwrap();
+    assert!(text.contains("Widget time-spent (time_spent, this_week, own sessions, by task)"));
+    assert!(text.contains("Widget tasks (task_list, this_week, own sessions, by task)"));
+    assert!(text.contains("A row is: task / product / project / activity / ticket"));
+    // A row holds no separator character and names the parts of its task.
+    assert!(!text.contains('\u{1f}'));
+    assert!(
+        text.contains(
+            "  Unnamed task / No product / shop / Not classified / SHOP-7: 55 min, 69%, 2"
+        )
+    );
+    assert!(text.contains(
+        "  Unnamed task / No product / blog / Not classified / No ticket: 25 min, 31%, 1"
+    ));
 }

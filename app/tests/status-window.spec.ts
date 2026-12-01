@@ -313,7 +313,7 @@ test('the sidebar switches between the Chat, Dashboard, Status and Settings page
   await expect(page.locator('#agent-status')).toHaveText('running');
 
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Time tracker', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute(
     'aria-current',
     'page',

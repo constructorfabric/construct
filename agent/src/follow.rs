@@ -350,6 +350,15 @@ pub fn source_names(tools: &Registry) -> Vec<&'static str> {
         .collect()
 }
 
+/// The tools the agent follows, for the data directory `data_dir`: Claude Code leaves out the
+/// sessions the agent starts itself (see [`crate::workspace::agent_session_folders`]).
+#[cfg(unix)]
+#[must_use]
+pub fn tools(data_dir: Option<&Path>) -> Registry {
+    let own = data_dir.map(crate::workspace::agent_session_folders);
+    Registry::builtin_apart(&own.unwrap_or_default())
+}
+
 /// The snapshot sources the agent reads. Each copies its store into a folder of its own under
 /// `data_dir` while it reads it.
 #[must_use]

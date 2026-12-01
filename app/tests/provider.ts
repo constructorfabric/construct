@@ -38,13 +38,17 @@ export interface Provider {
   ignoresTools: boolean;
   /** What a streamed answer is made of. */
   script: Script;
+  /** Scripts for the next streamed requests, one for each: a request takes the first. */
+  scripts: Script[];
   /** Tool calls for the next streamed requests, one call for each: a request takes the first. */
   calls: ToolCall[];
   /** How many pieces the provider has sent, over all requests. */
   readonly sent: () => number;
   /** Streamed requests the client closed before the provider was done. */
   readonly aborted: () => number;
-  /** Lets a streamed answer go on from its `holdAt`. */
+  /** Streamed answers the provider has begun and not yet ended or lost. */
+  readonly streaming: () => number;
+  /** Lets every streamed answer that waits at its `holdAt` go on. */
   readonly release: () => void;
   /** Cuts the connection of every streamed answer that is running, as a failing network would. */
   readonly drop: () => void;
@@ -97,14 +101,12 @@ export async function startProvider(): Promise<{ provider: Provider; server: Ser
   let sent = 0;
   let aborted = 0;
   const streaming = new Set<ServerResponse>();
-  let open = (): void => undefined;
-  const state = { gate: new Promise<void>(() => undefined) };
-  const newGate = (): void => {
-    state.gate = new Promise<void>((resolve) => {
-      open = resolve;
+  // Each streamed request has its own gate, so answers that run together wait apart.
+  const openers = new Set<() => void>();
+  const newGate = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      openers.add(resolve);
     });
-  };
-  newGate();
   const provider: Provider = {
     url: '',
     seen,
@@ -112,11 +114,16 @@ export async function startProvider(): Promise<{ provider: Provider; server: Ser
     delayMs: 0,
     ignoresTools: false,
     script: { chunks: ['pong'], pauseMs: 0 },
+    scripts: [],
     calls: [],
     sent: () => sent,
     aborted: () => aborted,
+    streaming: () => streaming.size,
     release: () => {
-      open();
+      for (const open of openers) {
+        open();
+      }
+      openers.clear();
     },
     drop: () => {
       for (const response of streaming) {
@@ -125,7 +132,11 @@ export async function startProvider(): Promise<{ provider: Provider; server: Ser
     },
   };
 
-  const stream = async (response: ServerResponse, script: Script): Promise<void> => {
+  const stream = async (
+    response: ServerResponse,
+    script: Script,
+    gate: Promise<void>,
+  ): Promise<void> => {
     let closed = false;
     streaming.add(response);
     response.on('close', () => {
@@ -138,7 +149,7 @@ export async function startProvider(): Promise<{ provider: Provider; server: Ser
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     for (const [index, content] of script.chunks.entries()) {
       if (index === script.holdAt) {
-        await (script.forever === true ? new Promise<void>(() => undefined) : state.gate);
+        await (script.forever === true ? new Promise<void>(() => undefined) : gate);
       } else if (index > 0) {
         await sleep(script.pauseMs);
       }
@@ -187,10 +198,10 @@ export async function startProvider(): Promise<{ provider: Provider; server: Ser
       } else if (model !== goodModel) {
         answer(404, { error: { message: `no such model, request ${raw}` } });
       } else if (body.stream === true) {
-        newGate();
+        const gate = newGate();
         const call = provider.calls.shift();
         if (call === undefined) {
-          void stream(response, provider.script);
+          void stream(response, provider.scripts.shift() ?? provider.script, gate);
         } else {
           streamCall(response, call);
         }

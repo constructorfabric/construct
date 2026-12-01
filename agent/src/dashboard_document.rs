@@ -21,7 +21,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::dashboard::{ACTIVITY_FILE, ensure_default_for, offer_screen, validate_activity};
+use crate::dashboard::{
+    ACTIVITY_FILE, ensure_default_for, migrate_earlier_default, offer_screen, validate_activity,
+};
 use crate::dashboard_projects::Edit;
 use crate::sync::lock;
 use crate::workspace::{Error, Workspace};
@@ -94,6 +96,11 @@ impl Dashboard {
             editing: Mutex::new(()),
         }));
         dashboard.guarded(|| {
+            // A page that is still the default of earlier builds becomes the Time tracker. A file
+            // that cannot be read or written now is skipped on purpose: the page keeps working on
+            // its old document, and the next start tries again.
+            let _ =
+                migrate_earlier_default(&dashboard.0.workspace, MAX_BYTES, dashboard.screen_on());
             dashboard.offer_screen();
             dashboard.pass(true);
         });

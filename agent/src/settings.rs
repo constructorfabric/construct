@@ -121,12 +121,49 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// What the chat runs on. Kept here, not in `chat_core`'s `Model`, which the phone shares.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Harness {
+    /// The person's own model (address, name, key).
+    #[default]
+    Model,
+    /// The Claude Code that is signed in on this computer.
+    ClaudeCode,
+}
+
+impl Harness {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::ClaudeCode => "claude-code",
+        }
+    }
+}
+
+/// The harness as the file holds it: a value this version does not know (another name, or no
+/// string at all) reads as the model, so the file stays readable.
+fn lenient_harness<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Harness, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// The chat's settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Chat {
+    #[serde(deserialize_with = "lenient_harness")]
+    harness: Harness,
+}
+
 /// The content of the file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Data {
     version: u32,
     model: Model,
+    chat: Chat,
     collection: Collection,
     /// Set when the file was unreadable and the agent started with collection off; cleared when
     /// the user sets `collection.enabled`. The app shows an information badge while it is set.
@@ -149,6 +186,7 @@ impl Default for Data {
         Self {
             version: VERSION,
             model: Model::default(),
+            chat: Chat::default(),
             collection: Collection::default(),
             recovered: false,
             answered: false,
@@ -228,10 +266,17 @@ impl std::error::Error for Error {}
 #[serde(deny_unknown_fields, default)]
 pub struct Update {
     model: Option<ModelUpdate>,
+    chat: Option<ChatUpdate>,
     collection: Option<CollectionUpdate>,
     /// `true` records the person's answer to the first-start question, in the same step as the
     /// switches it came with. An answer cannot be taken back, so `false` is refused.
     answered: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct ChatUpdate {
+    harness: Option<Harness>,
 }
 
 #[derive(Default, Deserialize)]
@@ -357,6 +402,9 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
             next.model.api_key = Some(key);
         }
     }
+    if let Some(harness) = update.chat.and_then(|c| c.harness) {
+        next.chat.harness = harness;
+    }
     if let Some(c) = update.collection {
         // Setting the switch, either way, is the user's answer to the notice.
         if c.enabled.is_some() {
@@ -439,6 +487,12 @@ impl Settings {
     #[must_use]
     pub fn model(&self) -> Model {
         self.lock().model.clone()
+    }
+
+    /// What the chat runs on; read for every answer, so a change applies to the next one.
+    #[must_use]
+    pub fn harness(&self) -> Harness {
+        self.lock().chat.harness
     }
 
     #[must_use]
@@ -535,6 +589,7 @@ impl Settings {
                 "model": data.model.model,
                 "api_key_set": data.model.api_key.is_some(),
             },
+            "chat": { "harness": data.chat.harness.as_str() },
             "collection": data.collection,
             // What this computer can collect.
             "supports": { "screen": screen },
@@ -602,6 +657,52 @@ mod tests {
         let file: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
         assert_eq!(file["version"], VERSION);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_harness_defaults_to_the_model_and_the_choice_is_kept() {
+        let dir = scratch("harness");
+        let s = Settings::open(&dir).unwrap();
+        assert_eq!(s.harness(), Harness::Model);
+        let harness = |s: &Settings| {
+            let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+            v["chat"]["harness"].clone()
+        };
+        assert_eq!(harness(&s), "model");
+        let reader = s.clone();
+        s.apply(update(r#"{"chat":{"harness":"claude-code"}}"#))
+            .unwrap();
+        assert_eq!(reader.harness(), Harness::ClaudeCode);
+        assert_eq!(harness(&s), "claude-code");
+        assert_eq!(Settings::open(&dir).unwrap().harness(), Harness::ClaudeCode);
+        // Another change leaves it; a bad name is refused.
+        s.apply(update(r#"{"model":{"model":"m"}}"#)).unwrap();
+        assert_eq!(s.harness(), Harness::ClaudeCode);
+        assert_eq!(
+            Update::parse(r#"{"chat":{"harness":"nope"}}"#).unwrap_err(),
+            Error::InvalidRequest
+        );
+        // A file with a name this version does not know stays readable, as the model.
+        fs::write(
+            dir.join(FILE_NAME),
+            r#"{"version":1,"chat":{"harness":"future"}}"#,
+        )
+        .unwrap();
+        let again = Settings::open(&dir).unwrap();
+        assert_eq!(again.harness(), Harness::Model);
+        assert!(again.collection().enabled);
+        for odd in ["null", "7", r#"{"a":1}"#] {
+            fs::write(
+                dir.join(FILE_NAME),
+                format!(r#"{{"version":1,"chat":{{"harness":{odd}}}}}"#),
+            )
+            .unwrap();
+            let again = Settings::open(&dir).unwrap();
+            assert_eq!(again.harness(), Harness::Model, "{odd}");
+            assert!(again.collection().enabled, "{odd}");
+            assert!(!dir.join("settings.json.corrupt").exists(), "{odd}");
+        }
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -386,6 +386,81 @@ export async function recordOpenedLinks(
   return () => app.evaluate(() => Reflect.get(globalThis, 'openedLinks') as string[]);
 }
 
+/**
+ * Stops every request of the link panel's page before it leaves the machine, and returns the
+ * addresses the panel was asked to open.
+ */
+export async function recordPanelLinks(app: ElectronApplication): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ session }) => {
+    const asked: string[] = [];
+    Object.assign(globalThis, { panelLinks: asked });
+    session.fromPartition('persist:links').webRequest.onBeforeRequest((details, callback) => {
+      if (details.resourceType === 'mainFrame') {
+        asked.push(details.url);
+      }
+      callback({ cancel: true });
+    });
+  });
+  return () => app.evaluate(() => Reflect.get(globalThis, 'panelLinks') as string[]);
+}
+
+/** A navigation of a page, and whether the product's guard stopped it. */
+export interface RecordedNavigation {
+  readonly event: 'will-navigate' | 'will-redirect';
+  readonly url: string;
+  readonly prevented: boolean;
+}
+
+/**
+ * Listens, after the product's own listeners, to the navigations of the page whose address starts
+ * with `base`, and returns them: `prevented` says what the product's guard did.
+ */
+export async function recordNavigations(
+  app: ElectronApplication,
+  base: string,
+): Promise<() => Promise<RecordedNavigation[]>> {
+  await app.evaluate(({ webContents }, base) => {
+    const seen: { event: string; url: string; prevented: boolean }[] = [];
+    Object.assign(globalThis, { navigations: seen });
+    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith(base));
+    if (contents === undefined) {
+      throw new Error(`no page at ${base}`);
+    }
+    const record =
+      (name: string) =>
+      (event: { url: string; defaultPrevented: boolean }): void => {
+        seen.push({ event: name, url: event.url, prevented: event.defaultPrevented });
+      };
+    contents.on('will-navigate', record('will-navigate'));
+    contents.on('will-redirect', record('will-redirect'));
+  }, base);
+  return () => app.evaluate(() => Reflect.get(globalThis, 'navigations') as RecordedNavigation[]);
+}
+
+/**
+ * Listens, after the product's own listener, to the downloads of the session of `partition`:
+ * offers each a place in `dir` to save to, as a person's choice would, and returns whether each
+ * was stopped.
+ */
+export async function recordDownloads(
+  app: ElectronApplication,
+  partition: string,
+  dir: string,
+): Promise<() => Promise<boolean[]>> {
+  await app.evaluate(
+    ({ session }, { partition, dir }) => {
+      const seen: boolean[] = [];
+      Object.assign(globalThis, { downloads: seen });
+      session.fromPartition(partition).on('will-download', (event, item) => {
+        seen.push(event.defaultPrevented);
+        item.setSavePath(`${dir}/report.txt`);
+      });
+    },
+    { partition, dir },
+  );
+  return () => app.evaluate(() => Reflect.get(globalThis, 'downloads') as boolean[]);
+}
+
 /** The line the agent answers on its socket when it runs, with `fields` added or replaced. */
 export function runningReply(fields: Record<string, unknown>): string {
   return JSON.stringify({

@@ -3,8 +3,9 @@
 //! Construct looks up `dyn ServiceGatewayClientV1` in its client hub for every model call and
 //! posts the planner's chat-completions request to `/{upstream_alias}`. OAGW 0.7.0 needs a
 //! credential store and a tenant resolver at start, which the host does not have, so the host
-//! registers [`ModelGateway`] instead. It forwards the request to the user's OpenAI-compatible
-//! API (`{base_url}/chat/completions`) with the user's key.
+//! registers [`ModelGateway`] instead. With the harness set to My model it forwards the request
+//! to the user's OpenAI-compatible API (`{base_url}/chat/completions`) with the user's key; with
+//! Claude Code it answers with `claude -p` (see `claude_model`) and no key is used.
 //!
 //! The address, the model name and the key come from the settings store on every call, so a
 //! change made in Settings takes effect on the next call, without a restart. The model name
@@ -28,6 +29,8 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+#[cfg(unix)]
+use crate::settings::Harness;
 use crate::settings::Settings;
 pub use chat_core::model::ANSWER_LIMIT;
 pub(crate) use chat_core::model::Target;
@@ -90,7 +93,12 @@ impl ModelHealth {
 /// The outcome of the calls, shared between the gateway and the socket threads. What `status`
 /// shows is [`ModelState::health`], which also looks at the settings.
 #[derive(Clone, Debug, Default)]
-pub struct ModelState(Arc<Mutex<StateInner>>);
+pub struct ModelState {
+    inner: Arc<Mutex<StateInner>>,
+    /// The last check of Claude Code, for `status` (see `claude_code`).
+    #[cfg(unix)]
+    claude: crate::claude_code::Cache,
+}
 
 #[derive(Debug, Default)]
 struct StateInner {
@@ -100,8 +108,26 @@ struct StateInner {
 }
 
 impl ModelState {
+    /// The state with Claude Code looked for in `search` instead of the agent's own `PATH` and
+    /// home; for the tests.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn with_claude_search(search: crate::claude_code::Search) -> Self {
+        Self {
+            inner: Arc::default(),
+            claude: crate::claude_code::Cache::new(search),
+        }
+    }
+
+    /// The last check of Claude Code, kept so `status` does not start it on every call.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn claude_code(&self) -> &crate::claude_code::Cache {
+        &self.claude
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, StateInner> {
-        crate::sync::lock(&self.0)
+        crate::sync::lock(&self.inner)
     }
 
     /// The state for `status`, from the saved model and the last refusal. A refusal counts
@@ -133,6 +159,10 @@ pub struct ModelGateway {
     settings: Settings,
     client: reqwest::Client,
     state: ModelState,
+    /// How Claude Code is started when the harness is Claude Code.
+    #[cfg(unix)]
+    claude: Option<crate::claude_model::ClaudeModel>,
+    attempt_timeout: Duration,
 }
 
 impl fmt::Debug for ModelGateway {
@@ -166,7 +196,19 @@ impl ModelGateway {
             settings,
             client,
             state,
+            #[cfg(unix)]
+            claude: None,
+            attempt_timeout: timeout,
         })
+    }
+
+    /// Answer the calls with Claude Code, through `claude`, while the harness is Claude Code.
+    /// Without it such a call is refused.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn with_claude(mut self, claude: crate::claude_model::ClaudeModel) -> Self {
+        self.claude = Some(claude);
+        self
     }
 
     /// One attempt: the answer's status and body, or why there is none.
@@ -301,6 +343,20 @@ impl ServiceGatewayClientV1 for ModelGateway {
             .await
             .map_err(|_| CanonicalError::internal("the request body could not be read").create())?;
         // The settings are read for every call: a change in Settings is used by the next one.
+        #[cfg(unix)]
+        if self.settings.harness() == Harness::ClaudeCode {
+            let Some(claude) = &self.claude else {
+                eprintln!("model: Claude Code is the harness but the host has no folder for it");
+                return Err(CanonicalError::service_unavailable().create());
+            };
+            return match claude
+                .complete(&body, ATTEMPTS, self.attempt_timeout, RETRY_PAUSE)
+                .await
+            {
+                Some((status, answer)) => Ok(answer_response(status, answer)),
+                None => Err(CanonicalError::service_unavailable().create()),
+            };
+        }
         let Some(target) = Target::from_settings(&self.settings.model()) else {
             eprintln!("model: not configured, set the address, the model and the key in Settings");
             return Err(CanonicalError::service_unavailable().create());

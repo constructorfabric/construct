@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
 import { ChatPage } from './ChatPage';
-import type { ThreadPosition } from './ChatPage';
+import type { ThreadPositions } from './ChatPage';
 import { AgentStatusLine } from './components/AgentStatusLine';
 import { ConnectorIndicators } from './components/ConnectorIndicators';
 import { MenuItem } from './components/MenuItem';
@@ -22,12 +22,15 @@ import { PageFrame } from './components/PageFrame';
 import { ConversationList } from './ConversationList';
 import { DashboardPage } from './DashboardPage';
 import { GlasshousePage } from './GlasshousePage';
+import { LinkPanel } from './LinkPanel';
+import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { SettingsPage } from './SettingsPage';
 import { StatusPage } from './StatusPage';
 import { useAgentStatus } from './useAgentStatus';
 import { useChat } from './useChat';
 import { useErasing } from './useErasing';
+import { useLinkPanel } from './useLinkPanel';
 
 type Page = 'chat' | 'dashboard' | 'memory' | 'glasshouse' | 'status' | 'settings';
 
@@ -46,9 +49,11 @@ export function App(): ReactNode {
   const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
-  // Where the thread was scrolled to, kept here because the chat page is gone on other pages.
-  const threadPosition = useRef<ThreadPosition>({ atBottom: true, top: 0 });
+  // Where each conversation was scrolled to, kept here because the chat page is gone on other pages.
+  const threadPositions = useRef<ThreadPositions>(new Map());
   const erasing = useErasing(chat.reload);
+  // A link of a chat answer opens beside the chat; the page stays while another page is open.
+  const linkPanel = useLinkPanel();
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
     if (page === 'chat') {
@@ -127,15 +132,19 @@ export function App(): ReactNode {
         }
       >
         {page === 'chat' ? (
-          <ChatPage
-            chat={chat}
-            position={threadPosition.current}
-            modelSet={modelSet}
-            profileAvailable={profileAvailable}
-            onOpenSettings={() => {
-              setPage('settings');
-            }}
-          />
+          // The chat stays in the same place of the tree, so opening a link keeps what is typed.
+          <div className={linkPanel.open ? splitStyles.split : splitStyles.single}>
+            <ChatPage
+              chat={chat}
+              positions={threadPositions.current}
+              modelSet={modelSet}
+              profileAvailable={profileAvailable}
+              onOpenSettings={() => {
+                setPage('settings');
+              }}
+            />
+            {linkPanel.open ? <LinkPanel state={linkPanel} /> : null}
+          </div>
         ) : page === 'status' ? (
           <StatusPage status={status} />
         ) : page === 'dashboard' ? (

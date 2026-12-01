@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use common::pg_stand::PgStand;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::Feed;
-use construct_agent::dashboard::{ACTIVITY_FILE, default_activity};
+use construct_agent::dashboard::ACTIVITY_FILE;
 use construct_agent::dashboard_details::Details;
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::ipc::{Server, request};
@@ -23,6 +23,8 @@ use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
 use construct_agent::workspace::Workspace;
 use serde_json::{Value, json};
+
+include!("common/classic.rs");
 
 fn prompt(session: &str, time: &str, folder: &str, branch: &str) -> Record {
     Record::Turn(Turn {
@@ -72,7 +74,7 @@ async fn start(name: &str, records: bool) -> Stand {
     }
     let workspace = Arc::new(Workspace::open(&pg.root.join("workspace")).unwrap());
     workspace
-        .write(ACTIVITY_FILE, &default_activity().to_string())
+        .write(ACTIVITY_FILE, &classic_activity().to_string())
         .unwrap();
     let dashboard = Dashboard::open(Arc::clone(&workspace));
     let settings = Settings::open(&pg.root.join("config")).unwrap();

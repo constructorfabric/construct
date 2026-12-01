@@ -30,26 +30,44 @@ import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { reasonText } from './chat-reasons';
-import type { Failure } from './chat-state';
+import { activeThread, isAnswering, isMoving, isWaiting } from './chat-state';
+import type { Failed } from './chat-state';
 import { useDelayedLoader } from './components/useDelayedLoader';
 import { Markdown } from './markdown';
 import type { Chat } from './useChat';
 
-/** Opens an address in the system browser; the window itself never leaves its page. */
+/** Opens an address in the panel beside the chat; the window itself never leaves its page. */
 function openLink(address: string): void {
-  void window.constructAgent.openLink(address);
+  void window.constructAgent.openInPanel(address);
 }
 
 /** How far from the bottom the thread still counts as "at the bottom", in pixels. */
 const bottomSlackPx = 48;
 
 /**
- * Where the reader left the thread. It is kept above the page, which is gone while the person is on
+ * Where the reader left a thread. It is kept above the page, which is gone while the person is on
  * another page, so that coming back finds the thread where it was.
  */
 export interface ThreadPosition {
   atBottom: boolean;
   top: number;
+}
+
+/** The place of each conversation in its thread: a conversation keeps its own. */
+export type ThreadPositions = Map<string, ThreadPosition>;
+
+function positionOf(positions: ThreadPositions, place: string): ThreadPosition {
+  let position = positions.get(place);
+  if (position === undefined) {
+    position = { atBottom: true, top: 0 };
+    positions.set(place, position);
+  }
+  return position;
+}
+
+/** The id of one of the failures shown: the first keeps the plain id, the rest are numbered. */
+function failureId(base: string, index: number): string {
+  return index === 0 ? base : `${base}-${String(index + 1)}`;
 }
 
 const exampleKeys = ['EmptyChat.ExampleKnow', 'EmptyChat.ExampleRust'] as const;
@@ -59,29 +77,33 @@ export function ChatPage({
   modelSet,
   profileAvailable,
   onOpenSettings,
-  position,
+  positions,
 }: {
   readonly chat: Chat;
-  readonly position: ThreadPosition;
+  readonly positions: ThreadPositions;
   /** Whether the agent has a model; `false` only when it says so. */
   readonly modelSet: boolean;
   /** Whether the Construct gear can give the profile; `false` only when the agent says so. */
   readonly profileAvailable: boolean;
   readonly onOpenSettings: () => void;
 }): ReactNode {
-  const { messages, running, streaming, failure, loading, loadError, active } = chat.state;
+  const thread = activeThread(chat.state);
+  const { messages, loading, loadError, failures } = thread;
+  const active = thread.key;
   // A conversation that reads quickly shows no loader. Each conversation has its own wait, so
   // opening the next one never takes over the loader of the last. The messages are never held
-  // back for the loader; a read that failed or an answer that is on its way ends it.
+  // back for the loader; a read that failed ends it.
   const delayed = useDelayedLoader(loading, active);
-  const showLoader = delayed && loadError === null && !running;
+  const showLoader = delayed && loadError === null;
   const last = messages.at(-1);
-  const noModelFailure = failure?.kind === 'reason' && failure.reason === 'no model';
-  const empty = messages.length === 0 && !loading && loadError === null && failure === null;
+  const noModelFailure = failures.some(
+    ({ failure }) => failure.kind === 'reason' && failure.reason === 'no model',
+  );
+  const empty = messages.length === 0 && !loading && loadError === null && failures.length === 0;
   // What follows the messages in the thread; the last of them is what the thread follows down.
   const trailing: { readonly id: string; readonly node: ReactNode }[] = [];
   // A tool line that shimmers already says that the agent works.
-  if (running && !streaming && last?.role !== 'tool') {
+  if (isWaiting(thread) && last?.role !== 'tool') {
     trailing.push({
       id: 'waiting',
       node: <Spinner id="chat-waiting" aria-label={t('Thread.Waiting')} />,
@@ -99,32 +121,50 @@ export function ChatPage({
       node: <Alert variant="destructive">{t('ChatPage.LoadFailed', { reason: loadError })}</Alert>,
     });
   }
-  if (failure !== null) {
+  failures.forEach((failed, index) => {
     trailing.push({
-      id: 'failure',
+      id: `failure-${failed.call}`,
       node: (
-        <FailureMessage failure={failure} onRetry={chat.retry} onOpenSettings={onOpenSettings} />
+        <FailureMessage
+          failed={failed}
+          index={index}
+          onRetry={chat.retry}
+          onOpenSettings={onOpenSettings}
+        />
       ),
     });
-  }
+  });
   const lastId = trailing.at(-1)?.id ?? `message-${messages.length - 1}`;
-  // Whether the reader is at the bottom: only then does a growing answer pull the thread down.
-  // A conversation has its own place in the thread: what was kept belongs to the one before.
-  const shownConversation = useRef(active);
-  if (shownConversation.current !== active) {
-    shownConversation.current = active;
-    position.atBottom = true;
-    position.top = 0;
+  // Where the reader is in each conversation: the place of a conversation is its own, and a new
+  // chat has none until the agent names it.
+  const place = thread.conversation === '' ? thread.key : thread.conversation;
+  const shown = useRef({ thread: thread.key, place });
+  if (shown.current.thread === thread.key && shown.current.place !== place) {
+    // The agent named the new chat that is open: it is the same thread, with the place it has.
+    positions.set(place, positionOf(positions, shown.current.place));
+    shown.current = { thread: thread.key, place };
   }
+  const position = positionOf(positions, place);
+  // Whether the reader is at the bottom: only then does a growing answer pull the thread down.
   const atBottom = useRef(position.atBottom);
-  // What the thread was scrolled to when the page came back; used once, by the first thing shown.
+  // What the thread was scrolled to when it came back; used once, by the first thing shown.
   const returnedTo = useRef<number | null>(position.atBottom ? null : position.top);
+  // Where the thread is put back once its messages are there, which may be after a read.
+  const restore = useRef<number | null>(returnedTo.current);
+  if (shown.current.thread !== thread.key) {
+    // Another thread is open: what the reader left there comes back with it.
+    shown.current = { thread: thread.key, place };
+    atBottom.current = position.atBottom;
+    returnedTo.current = position.atBottom ? null : position.top;
+    restore.current = returnedTo.current;
+  }
   const viewport = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (returnedTo.current !== null && viewport.current !== null) {
-      viewport.current.scrollTop = returnedTo.current;
+    if (restore.current !== null && !loading && viewport.current !== null) {
+      viewport.current.scrollTop = restore.current;
+      restore.current = null;
     }
-  }, []);
+  }, [active, loading]);
 
   return (
     <div className={styles.chat}>
@@ -155,10 +195,7 @@ export function ChatPage({
                 >
                   {message.role === 'tool' ? (
                     // Only the newest line of a running answer moves; the rest are still.
-                    <ToolLine
-                      text={message.text}
-                      moving={running && index === messages.length - 1}
-                    />
+                    <ToolLine text={message.text} moving={isMoving(thread, index)} />
                   ) : (
                     <Message
                       align={message.role === 'user' ? 'end' : 'start'}
@@ -203,7 +240,7 @@ export function ChatPage({
           <JumpToEnd />
           <FollowNewest
             lastId={lastId}
-            size={last?.text.length ?? 0}
+            size={messages.reduce((total, message) => total + message.text.length, 0)}
             lastIsUser={last?.role === 'user'}
             atBottom={atBottom}
             returnedTo={returnedTo}
@@ -330,22 +367,33 @@ function EmptyChat({ onExample }: { readonly onExample: (message: string) => voi
 }
 
 function FailureMessage({
-  failure,
+  failed,
+  index,
   onRetry,
   onOpenSettings,
 }: {
-  readonly failure: Failure;
-  readonly onRetry: () => void;
+  readonly failed: Failed;
+  /** Its place among the failures of the thread: each one has ids of its own. */
+  readonly index: number;
+  readonly onRetry: (call: string) => void;
   readonly onOpenSettings: () => void;
 }): ReactNode {
+  const { failure } = failed;
   const retry = (
-    <Button id="chat-retry" variant="outline" size="sm" onClick={onRetry}>
+    <Button
+      id={failureId('chat-retry', index)}
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        onRetry(failed.call);
+      }}
+    >
       {t('FailureMessage.Retry')}
     </Button>
   );
   if (failure.kind === 'stopped') {
     return (
-      <Alert id="chat-failure">
+      <Alert id={failureId('chat-failure', index)}>
         <span className={styles.alertContent}>
           {t('FailureMessage.Stopped')}
           {retry}
@@ -355,12 +403,17 @@ function FailureMessage({
   }
   const text = reasonText(failure.reason);
   return (
-    <Alert id="chat-failure" variant="destructive">
+    <Alert id={failureId('chat-failure', index)} variant="destructive">
       <span className={styles.alertContent}>
         {/* The reasons are fixed texts, and each of them has its key in the table. */}
         {t(text.key as Parameters<typeof t>[0], text.values)}
         {text.settings ? (
-          <Button id="chat-failure-settings" variant="outline" size="sm" onClick={onOpenSettings}>
+          <Button
+            id={failureId('chat-failure-settings', index)}
+            variant="outline"
+            size="sm"
+            onClick={onOpenSettings}
+          >
             {t('FailureMessage.OpenSettings')}
           </Button>
         ) : null}
@@ -373,17 +426,18 @@ function FailureMessage({
 function Composer({ chat }: { readonly chat: Chat }): ReactNode {
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
-  const { running, active } = chat.state;
+  const thread = activeThread(chat.state);
+  const answering = isAnswering(thread);
 
-  // Typing is for a thread that is open: a new chat, a chosen conversation, or a finished answer.
+  // Typing is for a thread that is open: a new chat or a chosen conversation. The box is never
+  // shut while an answer runs, since the person may send another message at any time.
   useEffect(() => {
-    if (!running) {
-      input.current?.focus();
-    }
-  }, [running, active]);
+    input.current?.focus();
+  }, [thread.key]);
 
   const send = (): void => {
-    // The draft stays when the chat refuses it (a conversation is still being read).
+    // The draft stays when the chat refuses it (a conversation is still being read, or a new chat
+    // has not been named by the agent yet).
     if (chat.send(draft)) {
       setDraft('');
     }
@@ -414,7 +468,7 @@ function Composer({ chat }: { readonly chat: Chat }): ReactNode {
       />
       <InputGroupAddon align="block-end">
         <div className={styles.composerActions}>
-          {running ? (
+          {answering ? (
             <Button
               id="chat-stop-button"
               variant="outline"
@@ -427,7 +481,7 @@ function Composer({ chat }: { readonly chat: Chat }): ReactNode {
             id="chat-send-button"
             icon={<ArrowUp />}
             aria-label={t('Composer.Send')}
-            disabled={running || draft.trim() === ''}
+            disabled={draft.trim() === ''}
             onClick={send}
           />
         </div>

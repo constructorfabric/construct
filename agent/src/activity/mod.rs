@@ -39,6 +39,7 @@ pub mod assign;
 pub mod findings;
 pub mod rules;
 pub mod screen_time;
+pub mod tasks;
 
 /// The database the store lives in; the agent creates it when it is missing.
 pub const DBNAME: &str = "activity";
@@ -437,8 +438,9 @@ impl Store {
             changed.push((stored.tool, stored.session));
         }
         tx.commit().await.map_err(|e| err("commit", e))?;
-        self.changed();
+        // The new findings first: a read between the two steps would cache the old tasks.
         *lock(&self.findings) = new;
+        self.changed();
         Ok(changed)
     }
 
@@ -570,6 +572,7 @@ impl Store {
             .into_iter()
             .map(|(tool, session, texts)| ((tool, session), texts))
             .collect();
+        let tasks = lock(&self.findings).tasks().clone();
         let mut sessions: Vec<rules::SessionMinutes> = Vec::with_capacity(minutes.len());
         for row in &rows {
             let fail = |e| err("read a session", e);
@@ -591,6 +594,10 @@ impl Store {
                 ticket: row.try_get("ticket").map_err(fail)?,
                 area: row.try_get("area").map_err(fail)?,
                 collection: row.try_get("collection").map_err(fail)?,
+                task: tasks
+                    .get(&(tool.clone(), session.clone()))
+                    .cloned()
+                    .unwrap_or_default(),
                 unattended: rules::is_unattended(
                     row.try_get("person_prompts").map_err(fail)?,
                     row.try_get("unattended_prompts").map_err(fail)?,

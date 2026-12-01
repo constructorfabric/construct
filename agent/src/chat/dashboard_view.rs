@@ -19,7 +19,9 @@ use serde_json::Value;
 use time::{Date, Duration, Month};
 
 use super::tool::ChatTool;
+use crate::activity::assign::NO_TICKET;
 use crate::activity::rules::Day;
+use crate::activity::tasks::NO_PRODUCT;
 use crate::dashboard::{Filter, GroupBy, Period, Sessions, Source, WidgetKind};
 use crate::dashboard_numbers::{
     Answer, Data, Payload, Spec, check_counting, count, payload_of, spec_of, spec_without_widget,
@@ -32,7 +34,7 @@ pub const NAME: &str = "render_dashboard";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool: give period and group_by \
 together, or neither; period is one of today, this_week, last_week, this_month, last_month, \
 last_7_days, last_30_days; source is one of ai_sessions, on_screen; sessions is one of own, \
-unattended, all, for ai_sessions only; group_by is one of project, ticket, tool, collection, day \
+unattended, all, for ai_sessions only; group_by is one of project, ticket, tool, collection, activity, product, task, day \
 for ai_sessions, and project, ticket, app, site, day for on_screen; filter has projects, tickets \
 and tools, each a list of names, and tools is for ai_sessions only";
 
@@ -183,6 +185,9 @@ const fn group_name(group: GroupBy) -> &'static str {
         GroupBy::Ticket => "ticket",
         GroupBy::Tool => "tool",
         GroupBy::Collection => "collection",
+        GroupBy::Activity => "activity",
+        GroupBy::Product => "product",
+        GroupBy::Task => "task",
         GroupBy::Day => "day",
         GroupBy::App => "app",
         GroupBy::Site => "site",
@@ -211,6 +216,8 @@ const fn kind_name(kind: WidgetKind) -> &'static str {
         WidgetKind::BarsPerDay => "bars_per_day",
         WidgetKind::Table => "table",
         WidgetKind::DaySummary => "day_summary",
+        WidgetKind::TimeSpent => "time_spent",
+        WidgetKind::TaskList => "task_list",
     }
 }
 
@@ -320,11 +327,35 @@ fn write_answer(
             Source::OnScreen => "blocks",
         };
         let _ = writeln!(text, "  By {by}: time, share, {noun}");
-        for row in &answer.groups {
+        if answer.groups.iter().any(|row| row.task.is_some()) {
             let _ = writeln!(
                 text,
-                "  {}: {}, {:.0}%, {}",
-                row.key,
+                "  A row is: task / product / project / activity / ticket"
+            );
+        }
+        for row in &answer.groups {
+            let key = row.task.as_ref().map_or_else(
+                || row.key.clone(),
+                |task| {
+                    let ticket = if task.ticket.is_empty() {
+                        NO_TICKET
+                    } else {
+                        task.ticket.as_str()
+                    };
+                    let product = if task.product.is_empty() {
+                        NO_PRODUCT
+                    } else {
+                        task.product.as_str()
+                    };
+                    format!(
+                        "{} / {product} / {} / {} / {ticket}",
+                        task.name, task.project, task.activity
+                    )
+                },
+            );
+            let _ = writeln!(
+                text,
+                "  {key}: {}, {:.0}%, {}",
                 minutes(row.minutes),
                 row.share * 100.0,
                 row.sessions
@@ -418,6 +449,8 @@ impl RenderDashboard {
             let by = grouped
                 .then_some(match widget.kind {
                     WidgetKind::DaySummary => Some(GroupBy::Project),
+                    // Both are counted by task, and the page adds the tasks up.
+                    WidgetKind::TimeSpent | WidgetKind::TaskList => Some(GroupBy::Task),
                     _ => widget.group_by,
                 })
                 .flatten();

@@ -107,6 +107,55 @@ impl Piece<'_> {
     }
 }
 
+/// What a harness outside the chat (Claude Code) reports while it answers a turn. The chat stores
+/// it as it does a model answer: the text before a call is one assistant turn, then the call and
+/// its result.
+pub enum Step<'a> {
+    /// A piece of the answer text.
+    Text(&'a str),
+    /// A tool call starts: its id, name and arguments (a JSON text). The chat makes the line to
+    /// show, as it does for a model's call.
+    Call {
+        id: &'a str,
+        name: &'a str,
+        arguments: &'a str,
+    },
+    /// The result of the call `id`.
+    Result { id: &'a str, text: &'a str },
+}
+
+/// The turn a harness outside the chat answers.
+pub struct ExternalTurn<'a> {
+    pub conversation: &'a str,
+    pub message: &'a str,
+    /// The conversation has had an answer before, so the harness continues its own session.
+    pub resume: bool,
+    pub cancel: &'a CancellationToken,
+}
+
+/// How a turn of a harness outside the chat ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Stopped,
+    /// The plain reason the chat tells the client.
+    Failed(String),
+}
+
+/// What a step handler tells the harness: `false` when the client is gone.
+pub type StepFn<'a> = &'a mut dyn FnMut(Step<'_>) -> bool;
+/// The answer of [`External::run`].
+pub type ExternalRun<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Outcome> + 'a>>;
+
+/// A harness that answers the turns itself, in place of the model of the settings.
+pub trait External: Send + Sync {
+    /// Whether it answers now (the person chose it).
+    fn takes(&self) -> bool;
+
+    /// Answer `turn`, reporting every step; return once it has ended, and leave nothing running.
+    fn run<'a>(&'a self, turn: ExternalTurn<'a>, step: StepFn<'a>) -> ExternalRun<'a>;
+}
+
 /// What the requests of one answer share: the model, the stop and the count of bytes.
 #[derive(Clone, Copy)]
 pub struct Run<'a> {
@@ -175,6 +224,8 @@ pub enum Failure {
     Cut,
     CannotSave,
     Internal,
+    /// A harness outside the chat gave this plain reason.
+    Reason(String),
 }
 
 impl Failure {
@@ -192,6 +243,7 @@ impl Failure {
             Self::Cut => "cut".into(),
             Self::CannotSave => "cannot save".into(),
             Self::Internal => "error".into(),
+            Self::Reason(reason) => reason.clone(),
         }
     }
 }
@@ -225,6 +277,7 @@ struct Inner {
     /// The tools a sub-agent has: the list without the sub-agent tool.
     sub_tools: ChatTools,
     usage: Option<Arc<dyn Fn(Usage) + Send + Sync>>,
+    external: Option<Arc<dyn External>>,
     /// Every model call that goes, in any number.
     running: Mutex<Vec<Running>>,
     next_call: AtomicU64,
@@ -351,6 +404,7 @@ impl Chat {
                 tools: ChatTools::default(),
                 sub_tools: ChatTools::default(),
                 usage: None,
+                external: None,
                 running: Mutex::new(Vec::new()),
                 next_call: AtomicU64::new(0),
                 intake: Mutex::new(()),
@@ -400,6 +454,15 @@ impl Chat {
     pub fn with_usage(mut self, report: impl Fn(Usage) + Send + Sync + 'static) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
             inner.usage = Some(Arc::new(report));
+        }
+        self
+    }
+
+    /// Let `external` answer the turns while it takes them. Call it before the chat is cloned.
+    #[must_use]
+    pub fn with_external(mut self, external: Arc<dyn External>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.external = Some(external);
         }
         self
     }
@@ -467,11 +530,25 @@ impl Chat {
         } else {
             request.conversation.clone()
         };
-        let Some(target) = Target::from_settings(&inner.source.model()) else {
+        let external = inner.external.as_ref().filter(|e| e.takes());
+        let target = Target::from_settings(&inner.source.model());
+        if external.is_none() && target.is_none() {
             out(&event_error("no model"));
             return;
-        };
+        }
         let slot = self.acquire_with_stop(&conversation, &cancel);
+        // A harness outside the chat has one session for a conversation: one turn at a time.
+        if external.is_some()
+            && lock(&inner.running)
+                .iter()
+                .filter(|r| r.conversation == conversation)
+                .count()
+                > 1
+        {
+            drop(slot);
+            out(&event_error("busy"));
+            return;
+        }
         // One message at a time is checked and stored: the second sees the first's turn.
         let intake = lock(&inner.intake);
         // Read once the slot is held: a `chat-delete` cannot slip in between.
@@ -485,6 +562,9 @@ impl Chat {
             }
         };
 
+        let resume = history
+            .iter()
+            .any(|r| matches!(r, Record::Turn(t) if t.role == Role::Assistant));
         let mut last = history.iter().filter_map(|r| millis(r.time())).max();
         // A failed answer with no text leaves its user turn as the last record: sending the same
         // text again is a retry and answers that turn, it does not store the message a second
@@ -504,6 +584,7 @@ impl Chat {
             _ => None,
         }
         .filter(|time| !self.answering(&conversation, time));
+        let message = request.message.clone();
         let user = Record::Turn(Turn {
             tool: SOURCE.into(),
             session: conversation.clone(),
@@ -530,6 +611,32 @@ impl Chat {
         if !out(&json!({ "event": "start", "conversation": conversation }).to_string()) {
             return;
         }
+        if let Some(external) = external {
+            let end = self
+                .answer_external(
+                    external.as_ref(),
+                    ExternalTurn {
+                        conversation: &conversation,
+                        message: &message,
+                        resume,
+                        cancel: &cancel,
+                    },
+                    &mut last,
+                    out,
+                )
+                .await;
+            let line = end_line(end);
+            // Only how it ended, never the text or what the harness said.
+            eprintln!("chat: answer ended: {line}");
+            drop(slot);
+            out(&line);
+            return;
+        }
+        let Some(target) = target else {
+            drop(slot);
+            out(&event_error("no model"));
+            return;
+        };
         if self
             .recall(&conversation, &history, &mut last)
             .await
@@ -566,11 +673,7 @@ impl Chat {
         }
         // Everything is stored before the last line is written, so a client that has seen the end
         // can read the whole conversation back.
-        let line = match end {
-            End::Done => json!({ "event": "done" }).to_string(),
-            End::Stopped => json!({ "event": "done", "stopped": true }).to_string(),
-            End::Failed(f) => event_error(&f.reason()),
-        };
+        let line = end_line(end);
         // The line only says how it ended: never the text, never what the provider said.
         eprintln!(
             "chat: answer ended: {line}, sent {} bytes, received {} bytes",
@@ -580,6 +683,87 @@ impl Chat {
         // must not meet `busy`.
         drop(slot);
         out(&line);
+    }
+
+    /// The answer of a harness outside the chat: its steps are stored and told as a model's are.
+    /// The text of a stopped or failed answer is kept.
+    async fn answer_external(
+        &self,
+        external: &dyn External,
+        turn: ExternalTurn<'_>,
+        last: &mut Option<i64>,
+        out: &mut dyn FnMut(&str) -> bool,
+    ) -> End {
+        let conversation = turn.conversation.to_owned();
+        let mut text = String::new();
+        let mut saved = true;
+        let mut gone = false;
+        let outcome = {
+            let mut step = |step: Step<'_>| -> bool {
+                if !saved {
+                    return false;
+                }
+                // A call is always answered, a gone client or not; nothing else is told then.
+                if gone && !matches!(step, Step::Result { .. }) {
+                    return false;
+                }
+                match step {
+                    Step::Text(piece) => {
+                        text.push_str(piece);
+                        gone = !out(&Piece::Text(piece).event());
+                    }
+                    Step::Call {
+                        id,
+                        name,
+                        arguments,
+                    } => {
+                        let pending = std::mem::take(&mut text);
+                        if !pending.is_empty()
+                            && self.store_text(&conversation, last, pending).is_err()
+                        {
+                            saved = false;
+                            return false;
+                        }
+                        let call = Record::ToolCall(ToolCall {
+                            tool: SOURCE.into(),
+                            session: conversation.clone(),
+                            time: next_time(last),
+                            call_id: id.into(),
+                            name: name.into(),
+                            arguments: arguments.into(),
+                        });
+                        if self.store(&call).is_err() {
+                            saved = false;
+                            return false;
+                        }
+                        let line = self.inner.tools.line(name, arguments);
+                        gone = !out(&Piece::Tool(&line).event());
+                    }
+                    Step::Result { id, text } => {
+                        if self
+                            .store_result(&conversation, last, id, &limited(text.to_owned()))
+                            .is_err()
+                        {
+                            saved = false;
+                        }
+                    }
+                }
+                saved && !gone
+            };
+            external.run(turn, &mut step).await
+        };
+        if !text.is_empty() && self.store_text(&conversation, last, text).is_err() {
+            saved = false;
+        }
+        if !saved {
+            return End::Failed(Failure::CannotSave);
+        }
+        match outcome {
+            _ if gone => End::Stopped,
+            Outcome::Done => End::Done,
+            Outcome::Stopped => End::Stopped,
+            Outcome::Failed(reason) => End::Failed(Failure::Reason(reason)),
+        }
     }
 
     /// Store the `recall_facts` call and its result after the user's turn when the text of the
@@ -1221,6 +1405,15 @@ async fn refusal(status: StatusCode, response: reqwest::Response) -> Failure {
             }
         }
         _ => Failure::Status(status.as_u16()),
+    }
+}
+
+/// The last line of an answer, from how it ended.
+fn end_line(end: End) -> String {
+    match end {
+        End::Done => json!({ "event": "done" }).to_string(),
+        End::Stopped => json!({ "event": "done", "stopped": true }).to_string(),
+        End::Failed(f) => event_error(&f.reason()),
     }
 }
 

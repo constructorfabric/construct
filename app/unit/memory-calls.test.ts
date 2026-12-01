@@ -12,24 +12,31 @@ import { startFakeAgent } from './fake-agent';
 const token = 'ab'.repeat(32);
 const person = '11111111-6a88-4768-9dfc-6bcd5187d9ed';
 
-function fact(id: string, property = 'skills', value: unknown = { name: id }): object {
+function node(id: string, kind = 'project', value: unknown = { name: id }, owner?: string): object {
   return {
     fact_id: id,
-    entity_kind: 'skill',
-    property,
+    property: kind,
     value,
+    ...(owner === undefined ? {} : { owner }),
     origin: { kind: 'agent' },
     stored_at: '2026-11-18T10:30:00Z',
   };
 }
 
+function profile(kind: string, facts: object[]): string {
+  return JSON.stringify({ subject_id: person, categories: [{ entity_kind: kind, facts }] });
+}
+
 function page(items: object[], next: string | null, version: number | null = 7): string {
   return JSON.stringify({
     items,
-    page_info: { next_cursor: next, prev_cursor: null, limit: 200 },
+    page_info: { next_cursor: next, prev_cursor: null, limit: 1 },
     version,
   });
 }
+
+const notReady = { ok: false, error: 'Construct is not ready' };
+const notRunning = { ok: false, error: 'the agent is not running' };
 
 interface Seen {
   readonly method: string | undefined;
@@ -85,44 +92,131 @@ const json =
   };
 
 describe('the memory handlers', () => {
-  it('follow the cursor over three pages and give every fact with the first version', async () => {
-    const pages = new Map([
-      ['', page([fact('a'), fact('b')], 'second', 7)],
-      ['second', page([fact('c')], 'third', 8)],
-      ['third', page([fact('d')], null, 9)],
-    ]);
+  it('read the profile from its route with the token and give its nodes by kind', async () => {
     await withHost(
-      (request, response) => {
-        const cursor = new URL(request.url ?? '', 'http://x').searchParams.get('cursor') ?? '';
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(pages.get(cursor));
-      },
+      json(
+        JSON.stringify({
+          subject_id: person,
+          categories: [
+            { entity_kind: 'project', facts: [node('construct:t:p1')] },
+            {
+              entity_kind: 'commitment',
+              facts: [
+                node(
+                  'construct:t:c1',
+                  'commitment',
+                  { text: 'Send it', kind: 'promise' },
+                  'construct:t:p1',
+                ),
+              ],
+            },
+          ],
+        }),
+      ),
       async (_dir, _port, seen, handlers) => {
-        const result = await handlers().facts();
-        expect(result.ok && result.facts.map((f) => f.fact_id)).toEqual(['a', 'b', 'c', 'd']);
-        expect(result.ok && result.version).toBe(7);
-        expect(seen.map((s) => s.url)).toEqual([
-          `/construct/v1/subjects/${person}/facts?limit=200`,
-          `/construct/v1/subjects/${person}/facts?limit=200&cursor=second`,
-          `/construct/v1/subjects/${person}/facts?limit=200&cursor=third`,
+        const result = await handlers().profile();
+        expect(result.ok && result.categories.map((c) => c.entity_kind)).toEqual([
+          'project',
+          'commitment',
         ]);
-        // The token goes to the host as a bearer token, and nowhere else.
-        expect(seen.every((s) => s.authorization === `Bearer ${token}`)).toBe(true);
+        expect(result.ok && result.categories[1]?.facts[0]?.owner).toBe('construct:t:p1');
+        expect(seen).toEqual([
+          {
+            method: 'GET',
+            url: `/construct/v1/subjects/${person}/profile`,
+            authorization: `Bearer ${token}`,
+          },
+        ]);
         expect(JSON.stringify(result)).not.toContain(token);
       },
     );
   });
 
+  it('give no categories for a person without nodes', async () => {
+    await withHost(
+      json(JSON.stringify({ subject_id: person, categories: [] })),
+      async (_dir, _port, _seen, handlers) => {
+        expect(await handlers().profile()).toEqual({ ok: true, categories: [] });
+      },
+    );
+  });
+
+  it('read one node with what it owns, its neighbours by link kind and where it was learned', async () => {
+    const priya = {
+      entity_kind: 'person',
+      ...node('construct:t:priya', 'person', { name: 'Priya Shah' }),
+    };
+    await withHost(
+      json(
+        JSON.stringify({
+          node: { entity_kind: 'project', ...node('construct:t:p1') },
+          owned: [
+            {
+              entity_kind: 'commitment',
+              ...node('construct:t:c1', 'commitment', { text: 'Send it' }, 'construct:t:p1'),
+            },
+          ],
+          neighbours: [
+            {
+              link: 'works_on',
+              neighbours: [{ direction: 'in', fields: { role: 'Designer' }, node: priya }],
+            },
+          ],
+          learned_from: [{ tool: 'Claude Code', count: 3 }],
+        }),
+      ),
+      async (_dir, _port, seen, handlers) => {
+        const result = await handlers().node('construct:t:p1');
+        expect(result.ok && result.node.node.entity_kind).toBe('project');
+        expect(result.ok && result.node.owned[0]?.owner).toBe('construct:t:p1');
+        expect(result.ok && result.node.neighbours[0]?.neighbours[0]?.node.value).toEqual({
+          name: 'Priya Shah',
+        });
+        expect(result.ok && result.node.learned_from).toEqual([{ tool: 'Claude Code', count: 3 }]);
+        expect(seen.map((s) => s.url)).toEqual([
+          `/construct/v1/subjects/${person}/profile/nodes/construct%3At%3Ap1`,
+        ]);
+      },
+    );
+  });
+
+  it('say a node is missing for a 404, and read no body of it', async () => {
+    await withHost(
+      (_request, response) => response.writeHead(404).end('not json'),
+      async (_dir, _port, _seen, handlers) => {
+        expect(await handlers().node('gone')).toEqual({ ok: false, missing: true });
+      },
+    );
+  });
+
+  it('refuse a node id that is not an id, without calling the host', async () => {
+    await withHost(json('{}'), async (_dir, _port, seen, handlers) => {
+      for (const bad of ['', '.', '..', '../profile', 'a/b', 7, null]) {
+        expect(await handlers().node(bad)).toEqual(notReady);
+      }
+      expect(seen).toEqual([]);
+    });
+  });
+
   it('read one fact for the version', async () => {
-    await withHost(json(page([fact('a')], 'more', 12)), async (_dir, _port, seen, handlers) => {
+    await withHost(json(page([node('a')], 'more', 12)), async (_dir, _port, seen, handlers) => {
       expect(await handlers().version()).toEqual({ ok: true, version: 12 });
       expect(seen.map((s) => s.url)).toEqual([`/construct/v1/subjects/${person}/facts?limit=1`]);
     });
   });
 
+  it('read the version of a page whose facts are of kinds the page does not know', async () => {
+    await withHost(
+      json(page([{ ...node('a'), entity_kind: 'pets' }], null, 3)),
+      async (_dir, _port, _seen, handlers) => {
+        expect(await handlers().version()).toEqual({ ok: true, version: 3 });
+      },
+    );
+  });
+
   it('give a null version for a person without a profile', async () => {
     await withHost(json(page([], null, null)), async (_dir, _port, _seen, handlers) => {
-      expect(await handlers().facts()).toEqual({ ok: true, facts: [], version: null });
+      expect(await handlers().version()).toEqual({ ok: true, version: null });
     });
   });
 
@@ -131,109 +225,116 @@ describe('the memory handlers', () => {
       () => undefined,
       async (_dir, _port, _seen, handlers) => {
         const started = Date.now();
-        const result = await handlers({ ...memoryLimits, deadlineMs: 150 }).facts();
-        expect(result).toEqual({ ok: false, error: 'Construct is not ready' });
+        const result = await handlers({ ...memoryLimits, deadlineMs: 150 }).profile();
+        expect(result).toEqual(notReady);
         expect(Date.now() - started).toBeLessThan(2000);
       },
     );
   });
 
-  it('give up when the pages together take longer than the time for a whole read', async () => {
-    let count = 0;
-    await withHost(
-      (_request, response) => {
-        count += 1;
-        // Each page is within the deadline of one request, and together they are not.
-        setTimeout(() => {
-          response.writeHead(200, { 'Content-Type': 'application/json' });
-          response.end(page([fact(`f${count}`)], `cursor-${count}`));
-        }, 120);
-      },
-      async (_dir, _port, _seen, handlers) => {
-        const started = Date.now();
-        const result = await handlers({ ...memoryLimits, deadlineMs: 1000, readMs: 400 }).facts();
-        expect(result).toEqual({ ok: false, error: 'Construct is not ready' });
-        expect(Date.now() - started).toBeLessThan(1500);
-        expect(count).toBeLessThan(10);
-      },
-    );
-  });
-
-  it('keep a fact whose value is nested deeper than the page draws, as text, with the rest', async () => {
+  it('keep a node whose value is nested deeper than the page draws, as text, with the rest', async () => {
     let deep: unknown = 'bottom';
     for (let level = 0; level < 12; level += 1) {
       deep = { next: deep };
     }
     await withHost(
-      json(page([fact('a', 'skills', deep), fact('b')], null)),
+      json(profile('project', [node('a', 'project', deep as object), node('b')])),
       async (_dir, _port, _seen, handlers) => {
-        const result = await handlers().facts();
-        expect(result.ok && result.facts.map((f) => f.fact_id)).toEqual(['a', 'b']);
+        const result = await handlers().profile();
+        const facts = result.ok ? (result.categories[0]?.facts ?? []) : [];
+        expect(facts.map((f) => f.fact_id)).toEqual(['a', 'b']);
         // Eight levels of objects are kept; what is below is its JSON text.
-        let value: unknown = result.ok ? result.facts[0]?.value : null;
-        for (let level = 0; level < 8; level += 1) {
+        let value: unknown = facts[0]?.value;
+        for (let level = 0; level < 7; level += 1) {
           value = (value as { next: unknown }).next;
         }
-        expect(typeof value).toBe('string');
-        expect(value).toContain('bottom');
+        expect(typeof (value as { next: unknown }).next).toBe('string');
+        expect(JSON.stringify(value)).toContain('bottom');
       },
     );
   });
 
   it('refuse an answer that is larger than the body limit', async () => {
     await withHost(
-      json(page([fact('a', 'background', 'x'.repeat(5000))], null)),
+      json(profile('project', [node('a', 'project', { name: 'x'.repeat(5000) })])),
       async (_dir, _port, _seen, handlers) => {
-        const result = await handlers({ ...memoryLimits, maxBodyBytes: 1024 }).facts();
-        expect(result).toEqual({ ok: false, error: 'Construct is not ready' });
+        expect(await handlers({ ...memoryLimits, maxBodyBytes: 1024 }).profile()).toEqual(notReady);
       },
     );
-  });
-
-  it('stop at the page limit when the pages never end', async () => {
-    let count = 0;
-    await withHost(
-      (_request, response) => {
-        count += 1;
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(page([fact(`f${count}`)], `cursor-${count}`));
-      },
-      async (_dir, _port, _seen, handlers) => {
-        const result = await handlers({ ...memoryLimits, maxPages: 3 }).facts();
-        expect(result).toEqual({ ok: false, error: 'Construct is not ready' });
-        expect(count).toBe(3);
-      },
-    );
-  });
-
-  it('stop when the same cursor comes again', async () => {
-    await withHost(json(page([fact('a')], 'same')), async (_dir, _port, seen, handlers) => {
-      expect(await handlers().facts()).toEqual({ ok: false, error: 'Construct is not ready' });
-      expect(seen).toHaveLength(2);
-    });
   });
 
   it.each([
     ['not JSON', 'not json'],
     ['not an object', '[]'],
-    ['no items', JSON.stringify({ page_info: {}, version: 1 })],
-    ['an unknown category', page([{ ...fact('a'), entity_kind: 'mood' }], null)],
-    ['a value that is a number', page([fact('a', 'skills', 42)], null)],
-    ['a time that is not a time', page([{ ...fact('a'), stored_at: 'soon' }], null)],
-    ['a version that is text', JSON.stringify({ items: [], page_info: {}, version: 'x' })],
-    ['a cursor that is a number', JSON.stringify({ items: [], page_info: { next_cursor: 3 } })],
-  ])('call an answer with %s a wrong shape', async (_name, body) => {
+    ['no categories', JSON.stringify({ subject_id: person })],
+    ['a category with no kind', JSON.stringify({ categories: [{ facts: [] }] })],
+    [
+      'a kind that is no name',
+      JSON.stringify({ categories: [{ entity_kind: '../x', facts: [] }] }),
+    ],
+    [
+      'a value that is a number',
+      profile('project', [node('a', 'project', 42 as unknown as object)]),
+    ],
+    ['a time that is not a time', profile('project', [{ ...node('a'), stored_at: 'soon' }])],
+    ['an owner that is a number', profile('commitment', [{ ...node('a'), owner: 3 }])],
+  ])('call a profile answer with %s a wrong shape', async (_name, body) => {
     await withHost(json(body), async (_dir, _port, _seen, handlers) => {
-      expect(await handlers().facts()).toEqual({ ok: false, error: 'Construct is not ready' });
-      expect(await handlers().version()).toEqual({ ok: false, error: 'Construct is not ready' });
+      expect(await handlers().profile()).toEqual(notReady);
+    });
+  });
+
+  it.each([
+    ['not JSON', 'not json'],
+    ['no items', JSON.stringify({ page_info: {}, version: 1 })],
+    ['a version that is text', JSON.stringify({ items: [], page_info: {}, version: 'x' })],
+  ])('call a version answer with %s a wrong shape', async (_name, body) => {
+    await withHost(json(body), async (_dir, _port, _seen, handlers) => {
+      expect(await handlers().version()).toEqual(notReady);
+    });
+  });
+
+  it.each([
+    ['no owner list', JSON.stringify({ node: { entity_kind: 'project', ...node('a') } })],
+    [
+      'a neighbour with no direction',
+      JSON.stringify({
+        node: { entity_kind: 'project', ...node('a') },
+        owned: [],
+        neighbours: [{ link: 'works_on', neighbours: [{ fields: {}, node: node('b') }] }],
+        learned_from: [],
+      }),
+    ],
+    [
+      'a count that is not a number',
+      JSON.stringify({
+        node: { entity_kind: 'project', ...node('a') },
+        owned: [],
+        neighbours: [],
+        learned_from: [{ tool: 'Codex', count: 'many' }],
+      }),
+    ],
+  ])('call a node answer with %s a wrong shape', async (_name, body) => {
+    await withHost(json(body), async (_dir, _port, _seen, handlers) => {
+      expect(await handlers().node('a')).toEqual(notReady);
     });
   });
 
   it.each([401, 404, 500, 503])('say the gear is not ready for the status %i', async (status) => {
     await withHost(json('{}', status), async (_dir, _port, _seen, handlers) => {
-      expect(await handlers().facts()).toEqual({ ok: false, error: 'Construct is not ready' });
+      expect(await handlers().profile()).toEqual(notReady);
+      expect(await handlers().version()).toEqual(notReady);
     });
   });
+
+  it.each([401, 500, 503])(
+    'say the gear is not ready for a node read with the status %i',
+    async (status) => {
+      await withHost(json('{}', status), async (_dir, _port, _seen, handlers) => {
+        expect(await handlers().node('a')).toEqual(notReady);
+      });
+    },
+  );
 
   it('say the agent is not running when there is no connection file', async () => {
     const runtimeDir = mkdtempSync(path.join(tmpdir(), 'cb-unit-'));
@@ -242,8 +343,9 @@ describe('the memory handlers', () => {
         env: { XDG_RUNTIME_DIR: runtimeDir },
         platform: 'linux',
       });
-      expect(await handlers.facts()).toEqual({ ok: false, error: 'the agent is not running' });
-      expect(await handlers.version()).toEqual({ ok: false, error: 'the agent is not running' });
+      expect(await handlers.profile()).toEqual(notRunning);
+      expect(await handlers.node('a')).toEqual(notRunning);
+      expect(await handlers.version()).toEqual(notRunning);
     } finally {
       rmSync(runtimeDir, { recursive: true, force: true });
     }
@@ -260,31 +362,37 @@ describe('the memory handlers', () => {
         path.join(runtimeDir, 'construct', 'connection.json'),
         JSON.stringify({ port, token }),
       );
-      expect(await handlers().facts()).toEqual({ ok: false, error: 'the agent is not running' });
+      expect(await handlers().profile()).toEqual(notRunning);
     });
   });
 
   it('read the connection file again at every call', async () => {
-    await withHost(json(page([fact('a')], null)), async (runtimeDir, _port, _seen, handlers) => {
-      const memory = handlers();
-      expect((await memory.facts()).ok).toBe(true);
-      const other = createServer((_request, response) => {
-        response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.end(page([fact('b'), fact('c')], null, 99));
-      });
-      await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
-      const { port } = other.address() as AddressInfo;
-      writeFileSync(
-        path.join(runtimeDir, 'construct', 'connection.json'),
-        JSON.stringify({ port, token }),
-      );
-      try {
-        const result = await memory.facts();
-        expect(result.ok && result.facts.map((f) => f.fact_id)).toEqual(['b', 'c']);
-      } finally {
-        await new Promise((resolve) => other.close(resolve));
-      }
-    });
+    await withHost(
+      json(profile('project', [node('a')])),
+      async (runtimeDir, _port, _seen, handlers) => {
+        const memory = handlers();
+        expect((await memory.profile()).ok).toBe(true);
+        const other = createServer((_request, response) => {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end(profile('project', [node('b'), node('c')]));
+        });
+        await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+        const { port } = other.address() as AddressInfo;
+        writeFileSync(
+          path.join(runtimeDir, 'construct', 'connection.json'),
+          JSON.stringify({ port, token }),
+        );
+        try {
+          const result = await memory.profile();
+          expect(result.ok && result.categories[0]?.facts.map((f) => f.fact_id)).toEqual([
+            'b',
+            'c',
+          ]);
+        } finally {
+          await new Promise((resolve) => other.close(resolve));
+        }
+      },
+    );
   });
 
   it.each([
@@ -296,7 +404,7 @@ describe('the memory handlers', () => {
   ])('say the gear is not ready for a connection file with %s', async (_name, text) => {
     await withHost(json('{}'), async (runtimeDir, _port, _seen, handlers) => {
       writeFileSync(path.join(runtimeDir, 'construct', 'connection.json'), text);
-      expect(await handlers().facts()).toEqual({ ok: false, error: 'Construct is not ready' });
+      expect(await handlers().profile()).toEqual(notReady);
     });
   });
 
@@ -384,7 +492,7 @@ describe('the memory handlers', () => {
     await withHost(
       () => undefined,
       async (_dir, _port, _seen, handlers) => {
-        const result = await handlers({ ...memoryLimits, deadlineMs: 150 }).remove('fact-1');
+        const result = await handlers({ ...memoryLimits, deleteDeadlineMs: 150 }).remove('fact-1');
         expect(result).toEqual({ ok: false, error: 'Construct is not ready' });
       },
     );

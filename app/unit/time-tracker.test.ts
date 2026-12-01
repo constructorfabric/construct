@@ -1,0 +1,214 @@
+import { describe, expect, it } from 'vitest';
+import type { GroupMinutes } from '../src/dashboard-protocol';
+import {
+  csvName,
+  distinct,
+  filterTasks,
+  percent,
+  reachesToday,
+  spentRows,
+  tasksCsv,
+  tasksOf,
+  trackerLabel,
+  trackerTime,
+} from '../src/ui/time-tracker';
+
+/** The sample week: Monday 23 to Sunday 29 November 2026. */
+const week = new Date(2026, 10, 25);
+
+function row(
+  name: string,
+  project: string,
+  activity: string,
+  ticket: string,
+  minutes: number,
+): GroupMinutes {
+  return {
+    key: `${name}|${project}|${activity}|${ticket}`,
+    minutes,
+    share: 0,
+    sessions: 1,
+    task: { name, product: '', project, activity, ticket },
+  };
+}
+
+/** The sample week's nine tasks, in minutes. */
+const sample: GroupMinutes[] = [
+  row('Fix iOS login bug', 'Mobile app', 'Development', 'MOB-214', 370),
+  row('Draft Q1 roadmap', 'Q1 planning', 'Planning', 'PLAN-31', 270),
+  row('Write onboarding spec', 'Mobile app', 'Documentation', 'MOB-220', 200),
+  row('Demo for Tuesday review', 'Website', 'Meetings', 'WEB-118', 165),
+  row('Interview two designers', 'Team', 'Hiring', '', 120),
+  row('Send Q1 budget to finance', 'Q1 planning', 'Planning', 'PLAN-29', 75),
+  row('Pricing page copy review', 'Website', 'Documentation', '', 50),
+  row('1:1 with Mark', 'Team', 'Meetings', '', 45),
+  row('Reply to Anna on launch date', 'Website', 'Communication', 'WEB-121', 25),
+];
+const total = 1320;
+
+describe('the tasks of the Time tracker', () => {
+  it('keeps the minutes of a task and orders them, the longest first', () => {
+    const tasks = tasksOf(sample, total);
+    expect(tasks.map((task) => task.name)[0]).toBe('Fix iOS login bug');
+    expect(tasks.reduce((sum, task) => sum + task.minutes, 0)).toBe(total);
+  });
+
+  it('makes the whole minutes of the tasks add up to the total', () => {
+    const groups = [
+      row('A', 'p', 'Development', '', 10.4),
+      row('B', 'p', 'Development', '', 10.4),
+      row('C', 'p', 'Development', '', 10.4),
+    ];
+    const tasks = tasksOf(groups, 31.2);
+    expect(tasks.reduce((sum, task) => sum + task.minutes, 0)).toBe(31);
+  });
+
+  it('leaves out the rows of a table, which have no task', () => {
+    const tasks = tasksOf([{ key: 'x', minutes: 5, share: 1, sessions: 1 }], 5);
+    expect(tasks).toEqual([]);
+  });
+
+  it('adds the tasks up by project, activity type and ticket, each way to the total', () => {
+    const tasks = tasksOf(sample, total);
+    for (const by of ['project', 'activity', 'ticket'] as const) {
+      const rows = spentRows(tasks, by);
+      expect(rows.reduce((sum, one) => sum + one.minutes, 0)).toBe(total);
+    }
+    const byProject = spentRows(tasks, 'project');
+    expect(byProject.map((one) => [one.name, one.minutes, one.tasks])).toEqual([
+      ['Mobile app', 570, 2],
+      ['Q1 planning', 345, 2],
+      ['Website', 240, 3],
+      ['Team', 165, 2],
+    ]);
+    expect(percent(570, total)).toBe(43);
+  });
+
+  it('puts the time with no ticket last', () => {
+    const rows = spentRows(tasksOf(sample, total), 'ticket');
+    expect(rows.at(-1)).toMatchObject({ name: 'No ticket', minutes: 215, tasks: 3 });
+    expect(rows[0]).toMatchObject({ name: 'MOB-214', project: 'Mobile app' });
+  });
+
+  it('filters the list by project and by activity and lists what a filter can pick', () => {
+    const tasks = tasksOf(sample, total);
+    expect(filterTasks(tasks, '', '')).toHaveLength(9);
+    expect(filterTasks(tasks, 'Website', '').map((task) => task.name)).toEqual([
+      'Demo for Tuesday review',
+      'Pricing page copy review',
+      'Reply to Anna on launch date',
+    ]);
+    expect(filterTasks(tasks, 'Website', 'Documentation')).toHaveLength(1);
+    expect(distinct(tasks, 'project')).toEqual(['Mobile app', 'Q1 planning', 'Team', 'Website']);
+  });
+
+  it('writes whole hours without minutes', () => {
+    expect(trackerTime(45)).toBe('45 min');
+    expect(trackerTime(240)).toBe('4 h');
+    expect(trackerTime(570)).toBe('9 h 30 min');
+  });
+});
+
+describe('the CSV of a week', () => {
+  const lines = tasksCsv(tasksOf(sample, total), week, 'week').split('\r\n');
+
+  it('starts with the byte-order mark and the six columns', () => {
+    expect(lines[0]).toBe('\u{FEFF}Period,Project,Activity type,Task,Ticket,Hours');
+  });
+
+  it('has one row for each task and then the total', () => {
+    expect(lines[1]).toBe(
+      '2026-11-23 to 2026-11-29,Mobile app,Development,Fix iOS login bug,MOB-214,6.17',
+    );
+    expect(lines[5]).toBe('2026-11-23 to 2026-11-29,Team,Hiring,Interview two designers,,2.00');
+    expect(lines.slice(1, 10)).toHaveLength(9);
+    expect(lines[10]).toBe('');
+    expect(lines[11]).toBe('Total,,,,,22.00');
+  });
+
+  it('has the totals by project and by activity type with their shares', () => {
+    const at = lines.indexOf('By project,,,,,Hours,Share');
+    expect(lines.slice(at + 1, at + 5)).toEqual([
+      'Mobile app,,,,,9.50,43%',
+      'Q1 planning,,,,,5.75,26%',
+      'Website,,,,,4.00,18%',
+      'Team,,,,,2.75,13%',
+    ]);
+    const types = lines.indexOf('By activity type,,,,,Hours,Share');
+    expect(lines.slice(types + 1, types + 3)).toEqual([
+      'Development,,,,,6.17,28%',
+      'Planning,,,,,5.75,26%',
+    ]);
+    expect(lines[types - 1]).toBe('');
+  });
+
+  it('quotes a cell that holds a comma, a quote or a line break', () => {
+    const tasks = tasksOf([row('Say "hi", then go', 'p', 'Meetings', '', 60)], 60);
+    expect(tasksCsv(tasks, week, 'day').split('\r\n')[1]).toBe(
+      '2026-11-25,p,Meetings,"Say ""hi"", then go",,1.00',
+    );
+  });
+
+  it.each(['=', '+', '-', '@', '\t', '\r'])(
+    'does not let a task that starts with %j run as a formula',
+    (lead) => {
+      const tasks = tasksOf([row(`${lead}SUM(A1)`, `${lead}p`, 'Meetings', `${lead}T-1`, 60)], 60);
+      const line = tasksCsv(tasks, week, 'day').split('\r\n')[1] ?? '';
+      expect(line).toContain(`'${lead}SUM(A1)`);
+      expect(line).toContain(`'${lead}p`);
+      expect(line).toContain(`'${lead}T-1`);
+      expect(line.endsWith(',1.00')).toBe(true);
+    },
+  );
+
+  it('lists the longest first whatever the order of the agent', () => {
+    const shuffled = [sample[8], sample[0], sample[4]].flatMap((one) => (one ? [one] : []));
+    const tasks = tasksOf(shuffled, 515);
+    expect(tasks.map((task) => task.minutes)).toEqual([370, 120, 25]);
+    expect(spentRows(tasks, 'project').map((one) => one.minutes)).toEqual([370, 120, 25]);
+  });
+
+  it('names the file by the view and the first day', () => {
+    expect(csvName(week, 'week')).toBe('time-tracker-week-2026-11-23.csv');
+    expect(csvName(week, 'day')).toBe('time-tracker-day-2026-11-25.csv');
+  });
+});
+
+describe('the period of the toolbar', () => {
+  const wednesday = new Date(2026, 10, 18);
+
+  it('names a day as today, yesterday or by its date, across a month and a year', () => {
+    expect(trackerLabel(wednesday, 'day', wednesday)).toBe('Today · Wed, Nov 18');
+    expect(trackerLabel(new Date(2026, 10, 17), 'day', wednesday)).toBe('Yesterday · Tue, Nov 17');
+    expect(trackerLabel(new Date(2026, 9, 31), 'day', wednesday)).toBe('Sat, Oct 31');
+    expect(trackerLabel(new Date(2026, 0, 1), 'day', new Date(2026, 0, 2))).toBe(
+      'Yesterday · Thu, Jan 1',
+    );
+    expect(trackerLabel(new Date(2025, 11, 31), 'day', new Date(2026, 0, 1))).toBe(
+      'Yesterday · Wed, Dec 31',
+    );
+  });
+
+  it('names a week from Monday to Sunday, with a Sunday in the week before', () => {
+    const sunday = new Date(2026, 10, 22);
+    const nextMonday = new Date(2026, 10, 23);
+    expect(trackerLabel(wednesday, 'week', wednesday)).toBe('This week · Nov 16 – Nov 22');
+    expect(trackerLabel(sunday, 'week', wednesday)).toBe('This week · Nov 16 – Nov 22');
+    expect(trackerLabel(new Date(2026, 10, 15), 'week', wednesday)).toBe(
+      'Last week · Nov 9 – Nov 15',
+    );
+    expect(trackerLabel(new Date(2026, 10, 9), 'week', wednesday)).toBe(
+      'Last week · Nov 9 – Nov 15',
+    );
+    expect(trackerLabel(new Date(2026, 10, 8), 'week', wednesday)).toBe('Nov 2 – Nov 8');
+    expect(trackerLabel(nextMonday, 'week', sunday)).toBe('Nov 23 – Nov 29');
+  });
+
+  it('says the period reaches today from the day or the week it stands on', () => {
+    expect(reachesToday(wednesday, 'day', wednesday)).toBe(true);
+    expect(reachesToday(new Date(2026, 10, 17), 'day', wednesday)).toBe(false);
+    expect(reachesToday(new Date(2026, 10, 16), 'week', wednesday)).toBe(true);
+    expect(reachesToday(new Date(2026, 10, 15), 'week', wednesday)).toBe(false);
+    expect(reachesToday(new Date(2026, 10, 23), 'week', wednesday)).toBe(true);
+  });
+});

@@ -189,6 +189,25 @@ mod tests {
     }
 
     #[test]
+    fn the_projects_and_products_of_the_linked_profile_are_listed() {
+        // The body of the gear's profile read for the default schema: a node is a fact stored
+        // under the property named like its kind, the value is the object of its fields, and a
+        // project or a product belongs to the profile root, so it has no owner.
+        let body = r#"{"subject_id":"s","categories":[
+            {"entity_kind":"product","facts":[{"fact_id":"3","property":"product","value":{"name":"Atlas","status":"released","summary":"The mapping tool"},"owner":null,"origin":{"kind":"user"},"stored_at":"2026-01-02T00:00:00Z"}]},
+            {"entity_kind":"project","facts":[
+                {"fact_id":"2","property":"project","value":{"name":"Borealis","status":"planned"},"owner":null,"origin":{"kind":"user"},"stored_at":"2026-01-03T00:00:00Z"},
+                {"fact_id":"1","property":"project","value":{"name":"Apollo","status":"active"},"owner":null,"origin":{"kind":"user"},"stored_at":"2026-01-01T00:00:00Z"}]}]}"#;
+        // The text the model reads has one line per node, the kind twice (`kind.property`).
+        assert_eq!(
+            render(body.as_bytes()).unwrap().unwrap(),
+            format!(
+                "{HEADER}\nproduct.product: {{\"name\":\"Atlas\",\"status\":\"released\",\"summary\":\"The mapping tool\"}}\nproject.project: {{\"name\":\"Apollo\",\"status\":\"active\"}}\nproject.project: {{\"name\":\"Borealis\",\"status\":\"planned\"}}"
+            )
+        );
+    }
+
+    #[test]
     fn no_facts_and_no_profile_render_nothing() {
         assert_eq!(render(br#"{"categories":[]}"#).unwrap(), None);
         assert_eq!(

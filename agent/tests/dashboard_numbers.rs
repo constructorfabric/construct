@@ -12,9 +12,10 @@ use construct_agent::activity::assign;
 use construct_agent::activity::rules::{
     Day, Grouping, Kind, PARTS_PER_MINUTE, SessionMinutes, calculate, calculate_named,
 };
-use construct_agent::dashboard::default_activity;
 use construct_agent::dashboard_numbers::{Spec, numbers, respond};
 use serde_json::{Value, json};
+
+include!("common/classic.rs");
 
 /// Three UTC days of the week of 2026-11-09 (a Monday).
 fn week() -> Vec<Day> {
@@ -61,7 +62,7 @@ fn parts(minutes: &Value) -> u64 {
 #[test]
 fn the_numbers_of_a_widget_equal_those_of_the_time_rules_for_the_same_input() {
     let sessions = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     let expected = |kind, grouping| calculate(&sessions, &week(), kind, grouping).unwrap();
 
     let table = ask(&document, &widget_request("by-project"), &sessions);
@@ -115,7 +116,7 @@ fn the_numbers_of_a_widget_equal_those_of_the_time_rules_for_the_same_input() {
 #[test]
 fn a_period_with_a_kind_a_filter_and_a_grouping_is_asked_without_a_widget() {
     let sessions = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     let request = json!({
         "sessions": "all",
         "group_by": "tool",
@@ -142,7 +143,7 @@ fn a_period_with_a_kind_a_filter_and_a_grouping_is_asked_without_a_widget() {
 #[test]
 fn a_hidden_project_is_out_of_the_total_and_the_answer_counts_the_hidden() {
     let sessions = fixture();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["blog", "never-worked-on"]);
 
     let answer = ask(&document, &widget_request("total"), &sessions);
@@ -165,7 +166,7 @@ fn a_hidden_project_is_out_of_the_total_and_the_answer_counts_the_hidden() {
         .collect();
     assert_eq!(keys, ["shop"]);
 
-    let shown = ask(&default_activity(), &widget_request("total"), &sessions);
+    let shown = ask(&classic_activity(), &widget_request("total"), &sessions);
     assert_eq!(shown["hidden_project_count"], 0);
 }
 
@@ -178,7 +179,7 @@ fn a_hidden_project_with_time_only_outside_the_days_is_not_counted() {
         "",
         &run(at("2026-10-01T09:00"), 10),
     )];
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["old"]);
     let answer = ask(&document, &widget_request("total"), &sessions);
     assert_eq!(answer["hidden_project_count"], 0);
@@ -187,7 +188,7 @@ fn a_hidden_project_with_time_only_outside_the_days_is_not_counted() {
 #[test]
 fn a_rename_merges_two_rows_of_one_name() {
     let sessions = fixture();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["project_names"] = json!({ "shop": "Store", "blog": "Store" });
 
     let table = ask(&document, &widget_request("by-project"), &sessions);
@@ -199,7 +200,7 @@ fn a_rename_merges_two_rows_of_one_name() {
     // Both projects are one group, so the minute they share on the 10th is counted once, by
     // the rules: the same as the total of the unrenamed report.
     let plain = ask(
-        &default_activity(),
+        &classic_activity(),
         &widget_request("by-project"),
         &sessions,
     );
@@ -210,7 +211,7 @@ fn a_rename_merges_two_rows_of_one_name() {
 #[test]
 fn a_name_the_page_gives_a_project_shows_in_its_row() {
     let sessions = fixture();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["project_names"] = json!({ "/w/shop": "The shop" });
     let table = ask(&document, &widget_request("by-project"), &sessions);
     let keys: Vec<_> = table["groups"]
@@ -226,7 +227,7 @@ fn a_name_the_page_gives_a_project_shows_in_its_row() {
 #[test]
 fn a_widget_of_its_own_sessions_and_filter_counts_by_them() {
     let sessions = fixture();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["widgets"][2]["sessions"] = json!("unattended");
     document["payload"]["widgets"][2]["filter"] = json!({ "tools": ["claude"] });
     let table = ask(&document, &widget_request("by-project"), &sessions);
@@ -242,14 +243,14 @@ fn a_widget_of_its_own_sessions_and_filter_counts_by_them() {
 
 #[test]
 fn an_unknown_widget_is_an_error_with_a_plain_reason() {
-    let reply = ask(&default_activity(), &widget_request("nope"), &fixture());
+    let reply = ask(&classic_activity(), &widget_request("nope"), &fixture());
     assert_eq!(
         reply,
         json!({ "error": "there is no widget \"nope\" in the dashboard" })
     );
 
     let long = "x".repeat(500);
-    let reply = ask(&default_activity(), &widget_request(&long), &fixture());
+    let reply = ask(&classic_activity(), &widget_request(&long), &fixture());
     assert_eq!(
         reply,
         json!({ "error": "there is no such widget in the dashboard" })
@@ -268,7 +269,7 @@ fn a_widget_asked_without_a_good_document_is_an_error() {
 
 #[test]
 fn a_request_that_cannot_be_used_says_why_and_repeats_nothing() {
-    let document = default_activity();
+    let document = classic_activity();
     let day = |start: &str, end: &str| json!({ "label": "d", "start": start, "end": end });
     let cases = [
         ("not json secret-value".to_owned(), "the request is not a JSON object the command knows"),
@@ -332,7 +333,7 @@ fn a_request_that_cannot_be_used_says_why_and_repeats_nothing() {
 
 #[test]
 fn the_store_not_being_ready_is_the_answer_and_nothing_is_read_for_a_bad_request() {
-    let document = default_activity();
+    let document = classic_activity();
     let reply = respond(&widget_request("total"), Some(&document), |_| {
         Err::<Vec<SessionMinutes>, _>("the activity time is being built")
     });
@@ -379,7 +380,7 @@ fn a_heavy_month_is_answered_in_full() {
             })
         })
         .collect();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["p3/app"]);
     let request = json!({ "widget": "by-project", "days": days }).to_string();
 
@@ -440,7 +441,7 @@ fn total_parts(kept: &[SessionMinutes], kind: Kind) -> u64 {
 #[test]
 fn the_sessions_of_the_page_count_for_a_widget_that_names_none() {
     let sessions = fixture();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["sessions"] = json!("all");
     let answer = ask(&document, &widget_request("by-project"), &sessions);
     assert_eq!(
@@ -453,7 +454,7 @@ fn the_sessions_of_the_page_count_for_a_widget_that_names_none() {
 #[test]
 fn the_summary_of_the_day_and_the_bars_have_their_own_shape() {
     let sessions = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     let summary = ask(&document, &widget_request("end-of-day"), &sessions);
     assert_eq!(summary["widget"]["kind"], "day_summary");
     assert_eq!(
@@ -468,7 +469,7 @@ fn the_summary_of_the_day_and_the_bars_have_their_own_shape() {
 #[test]
 fn a_filter_keeps_the_tickets_the_tools_and_the_names_it_lists() {
     let sessions = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     let ask_with = |filter: Value, group_by: &str| {
         let request = json!({ "filter": filter, "group_by": group_by, "days": days_json() });
         ask(&document, &request.to_string(), &sessions)
@@ -498,7 +499,7 @@ fn a_filter_keeps_the_tickets_the_tools_and_the_names_it_lists() {
     );
 
     // A name the page gives a project is a name for a filter too.
-    let mut renamed = default_activity();
+    let mut renamed = classic_activity();
     renamed["payload"]["project_names"] = json!({ "shop": "Store" });
     let request =
         json!({ "filter": { "projects": ["Store"] }, "group_by": "project", "days": days_json() });
@@ -515,7 +516,7 @@ fn a_project_keeps_its_name_when_the_folder_of_the_same_name_is_hidden() {
         session("claude", "one", "/a/api", "", &run(day, 10)),
         session("claude", "two", "/b/api", "", &run(day + 60, 10)),
     ];
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["b/api"]);
     let answer = ask(&document, &widget_request("by-project"), &sessions);
     assert_eq!(keys(&answer), ["a/api"]);
@@ -546,7 +547,7 @@ fn the_hidden_count_is_of_folders_the_rules_give_time_in_the_days_each_on_its_ow
         session("claude", "b", "/y/one", "", &run(day + 60, 5)),
         session("claude", "out", "/w/out", "", &run(day + 600, 5)),
     ];
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["project_names"] = json!({ "x/one": "One", "y/one": "One" });
     document["payload"]["hidden_projects"] = json!(["bridge", "script", "own", "One", "out"]);
 
@@ -624,7 +625,7 @@ fn a_request_is_refused_while_the_settings_of_the_page_cannot_be_used() {
         json!({ "error": "the dashboard document is not available" }).to_string()
     );
 
-    let mut broken = default_activity();
+    let mut broken = classic_activity();
     broken["payload"]["hidden_projects"] = json!("blog");
     let reply = respond(&period, Some(&broken), |_| Ok(fixture()));
     assert_eq!(
@@ -642,7 +643,7 @@ fn the_days_are_checked_before_the_store_is_read() {
     .to_string();
     let reply = respond(
         &overlap,
-        Some(&default_activity()),
+        Some(&classic_activity()),
         |_| -> Result<Vec<SessionMinutes>, _> {
             panic!("a day set that cannot be used does not read the store")
         },
@@ -659,14 +660,14 @@ mod on_the_socket {
     use std::time::Duration;
 
     use construct_agent::activity::Feed;
-    use construct_agent::dashboard::{ACTIVITY_FILE, default_activity};
+    use construct_agent::dashboard::ACTIVITY_FILE;
     use construct_agent::dashboard_document::Dashboard;
     use construct_agent::dashboard_numbers::Numbers;
     use construct_agent::ipc::{Server, request};
     use construct_agent::workspace::Workspace;
     use serde_json::{Value, json};
 
-    use super::days_json;
+    use super::{classic_activity, days_json};
 
     /// The socket dispatch and the document hand-off, with an activity store that is not built:
     /// the answers that do not need the store.
@@ -676,7 +677,7 @@ mod on_the_socket {
         let _ = std::fs::remove_dir_all(&root);
         let workspace = Arc::new(Workspace::open(&root.join("data")).unwrap());
         workspace
-            .write(ACTIVITY_FILE, &default_activity().to_string())
+            .write(ACTIVITY_FILE, &classic_activity().to_string())
             .unwrap();
         let dashboard = Dashboard::open(workspace);
         let feed = Feed::new();
@@ -711,4 +712,63 @@ mod on_the_socket {
         .unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+#[test]
+fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
+    use construct_agent::activity::tasks::Task;
+    let task = |name: &str, activity: &str| Task {
+        name: name.to_owned(),
+        product: String::new(),
+        activity: activity.to_owned(),
+    };
+    let mut sessions = vec![
+        session(
+            "claude",
+            "a",
+            "/w/shop",
+            "SHOP-7",
+            &run(at("2026-11-09T10:00"), 30),
+        ),
+        session(
+            "claude",
+            "b",
+            "/w/blog",
+            "",
+            &run(at("2026-11-10T10:00"), 10),
+        ),
+    ];
+    sessions[0].task = task("Fix the cart", "Development");
+    sessions[1].task = task("Write the post", "Documentation");
+    let mut document = classic_activity();
+    document["payload"]["widgets"] = json!([
+        { "id": "spent", "kind": "time_spent", "group_by": "ticket",
+          "position": { "column": 0, "row": 0, "width": 12, "height": 3 } },
+        { "id": "tasks", "kind": "task_list",
+          "position": { "column": 0, "row": 3, "width": 12, "height": 5 } },
+    ]);
+    for id in ["spent", "tasks"] {
+        let answer = ask(&document, &widget_request(id), &sessions);
+        let rows = answer["groups"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{answer}");
+        assert_eq!(
+            rows[0]["task"],
+            json!({
+                "name": "Fix the cart", "product": "", "project": "shop",
+                "activity": "Development",
+                "ticket": "SHOP-7",
+            })
+        );
+        // A task with no ticket has an empty one, and a session with no label a name of its own.
+        assert_eq!(rows[1]["task"]["ticket"], "");
+        let total: f64 = rows.iter().map(|r| r["minutes"].as_f64().unwrap()).sum();
+        assert!((total - answer["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
+    }
+    // A table still answers as it did: a key and no task.
+    let table = ask(
+        &classic_activity(),
+        &widget_request("by-project"),
+        &sessions,
+    );
+    assert!(table["groups"][0].get("task").is_none());
 }

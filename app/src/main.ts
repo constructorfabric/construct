@@ -9,8 +9,10 @@ import {
   registrationDecision,
 } from './agent-service';
 import {
+  SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
+  SETTINGS_HARNESS_CHANNEL,
   SETTINGS_REMOVE_KEY_CHANNEL,
   SETTINGS_SAVE_CHANNEL,
   SETTINGS_TEST_CHANNEL,
@@ -27,6 +29,7 @@ import {
   CHAT_GET_CHANNEL,
   CHAT_LIST_CHANNEL,
   CHAT_SEND_CHANNEL,
+  CHAT_STOP_ALL_CHANNEL,
   CHAT_STOP_CHANNEL,
 } from './chat-protocol';
 import { createDashboardHandlers } from './dashboard-calls';
@@ -52,12 +55,22 @@ import {
   GLASSHOUSE_STEP_CHANNEL,
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
+import {
+  LINK_PANEL_CLOSE_CHANNEL,
+  LINK_PANEL_GET_CHANNEL,
+  LINK_PANEL_HIDE_CHANNEL,
+  LINK_PANEL_OPEN_CHANNEL,
+  LINK_PANEL_SHOW_CHANNEL,
+  LINK_PANEL_STEP_CHANNEL,
+} from './link-panel';
+import { LinkPanel } from './link-panel-view';
 import { createMemoryHandlers } from './memory-calls';
 import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
-  MEMORY_FACTS_CHANNEL,
+  MEMORY_NODE_CHANNEL,
+  MEMORY_PROFILE_CHANNEL,
   MEMORY_VERSION_CHANNEL,
 } from './memory-protocol';
 import { offerMoveToApplications } from './move-to-applications';
@@ -283,7 +296,8 @@ function startApp(): void {
     ipcMain.handle(CHAT_GET_CHANNEL, (_event, conversation: unknown) => chat.get(conversation));
     ipcMain.handle(CHAT_DELETE_CHANNEL, (_event, which: unknown) => chat.remove(which));
     ipcMain.handle(CHAT_SEND_CHANNEL, (_event, input: unknown) => chat.send(input));
-    ipcMain.handle(CHAT_STOP_CHANNEL, () => chat.stop());
+    ipcMain.handle(CHAT_STOP_CHANNEL, (_event, call: unknown) => chat.stop(call));
+    ipcMain.handle(CHAT_STOP_ALL_CHANNEL, () => chat.stopAll());
     app.on('before-quit', chat.close);
     const dashboard = createDashboardHandlers({ env: process.env, platform: process.platform });
     ipcMain.handle(DASHBOARD_NUMBERS_CHANNEL, (_event, input: unknown) => dashboard.numbers(input));
@@ -296,7 +310,8 @@ function startApp(): void {
       dashboard.project(change),
     );
     const memory = createMemoryHandlers({ env: process.env, platform: process.platform });
-    ipcMain.handle(MEMORY_FACTS_CHANNEL, () => memory.facts());
+    ipcMain.handle(MEMORY_PROFILE_CHANNEL, () => memory.profile());
+    ipcMain.handle(MEMORY_NODE_CHANNEL, (_event, factId: unknown) => memory.node(factId));
     ipcMain.handle(MEMORY_VERSION_CHANNEL, () => memory.version());
     ipcMain.handle(MEMORY_DELETE_CHANNEL, (_event, factId: unknown) => memory.remove(factId));
     ipcMain.handle(MEMORY_ERASE_CHANNEL, () => memory.erase());
@@ -317,6 +332,10 @@ function startApp(): void {
       clipboard.writeText(text);
     });
     ipcMain.handle(COPY_TEXT_CHANNEL, (_event, text: unknown) => copyText(text));
+    ipcMain.handle(SETTINGS_HARNESS_CHANNEL, (_event, harness: unknown) =>
+      settings.saveHarness(harness),
+    );
+    ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
     ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
       settings.saveCollection(input),
     );
@@ -330,6 +349,21 @@ function startApp(): void {
     ipcMain.handle(GLASSHOUSE_STEP_CHANNEL, (_event, step: unknown) => {
       glasshouse.step(step);
     });
+    // A link of a chat answer opens beside the chat; the page is made by the first link, and goes
+    // when the person closes the panel.
+    const linkPanel = new LinkPanel(() => mainWindow);
+    ipcMain.handle(LINK_PANEL_OPEN_CHANNEL, (_event, url: unknown) => linkPanel.open(url));
+    ipcMain.handle(LINK_PANEL_SHOW_CHANNEL, (_event, bounds: unknown) => linkPanel.show(bounds));
+    ipcMain.handle(LINK_PANEL_HIDE_CHANNEL, () => {
+      linkPanel.hide();
+    });
+    ipcMain.handle(LINK_PANEL_STEP_CHANNEL, (_event, step: unknown) => {
+      linkPanel.step(step);
+    });
+    ipcMain.handle(LINK_PANEL_CLOSE_CHANNEL, () => {
+      linkPanel.close();
+    });
+    ipcMain.handle(LINK_PANEL_GET_CHANNEL, () => linkPanel.state());
     // The handlers come first: a second launch can open a window while the dialog is up.
     if (await moveToApplications()) {
       return;

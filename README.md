@@ -64,7 +64,9 @@ Open Status in the app to see why the Construct agent is unavailable on Windows.
   can test the call, and can remove the key. The key is never written to a log or shown in the status. A
   change applies to the next call, with no restart.
 - **Chat.** The Chat page streams the model's answers as Markdown, lets you stop an answer, and keeps your
-  conversations on your computer.
+  conversations on your computer. A link in an answer opens in a panel beside the chat, with Back, Forward,
+  Reload and a button that opens the page in your system browser; the page has its own cookies, apart from
+  the app and the Glasshouse page, and does not save downloads.
 
 The window follows the light or dark theme of your system.
 
@@ -223,8 +225,9 @@ make build app-deps
 Electron Forge writes the disk image to `app/out/make/dmg/arm64/`. A disk image built this way, or
 by a pull request, uses an ad hoc signature and ships without notarization. The disk image of a release
 (a `v*` tag, or a manual run of the Desktop release workflow) is signed with the team's Developer ID
-certificate and notarized in the `release` environment, and it opens without the
-Gatekeeper exception below.
+certificate and notarized when the `release` environment holds the signing secrets, and then it opens
+without the Gatekeeper exception below. Without them the release ships the ad hoc image, which needs
+the exception.
 
 1. Open the disk image and drag **Construct Browser** into **Applications**. For an update, quit the
    running app first and choose **Replace** when prompted.

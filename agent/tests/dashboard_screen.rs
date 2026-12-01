@@ -14,13 +14,15 @@ use construct_agent::activity::rules::Day;
 use construct_agent::activity::rules::{SessionMinutes, minute_number};
 use construct_agent::activity::screen_time::Block;
 use construct_agent::chat::dashboard_view::{self, Calendar};
-use construct_agent::dashboard::{Source, default_activity};
+use construct_agent::dashboard::Source;
 use construct_agent::dashboard_details::{respond_sessions, respond_summary};
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_numbers::{Data, Spec, count, respond};
 use construct_agent::dashboard_screen::ScreenGrouping;
 use construct_agent::workspace::Workspace;
 use serde_json::{Value, json};
+
+include!("common/classic.rs");
 
 fn block(start: &str, seconds: u64, app: &str, site: &str, project: &str, ticket: &str) -> Block {
     Block {
@@ -35,6 +37,7 @@ fn block(start: &str, seconds: u64, app: &str, site: &str, project: &str, ticket
 
 fn folder(path: &str) -> SessionMinutes {
     SessionMinutes {
+        task: construct_agent::activity::tasks::Task::default(),
         tool: "claude".to_owned(),
         session: path.to_owned(),
         project: path.to_owned(),
@@ -122,7 +125,7 @@ fn groups(answer: &Value) -> Vec<(String, f64)> {
 #[test]
 fn every_grouping_adds_up_to_the_total() {
     let data = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     for group_by in ["project", "ticket", "app", "site", "day"] {
         let answer = ask(&document, &screen(Some(group_by)), &data);
         let total = answer["total_minutes"].as_f64().unwrap();
@@ -175,7 +178,7 @@ fn every_grouping_adds_up_to_the_total() {
 
 #[test]
 fn the_total_and_the_bars_need_no_grouping() {
-    let answer = ask(&default_activity(), &screen(None), &fixture());
+    let answer = ask(&classic_activity(), &screen(None), &fixture());
     assert!(answer["groups"].as_array().unwrap().is_empty());
     let days: Vec<f64> = answer["days"]
         .as_array()
@@ -187,7 +190,7 @@ fn the_total_and_the_bars_need_no_grouping() {
     // A day with no block is in the days and in a table by day, with no time.
     let mut empty = fixture();
     empty.blocks = Vec::new().into();
-    let answer = ask(&default_activity(), &screen(Some("day")), &empty);
+    let answer = ask(&classic_activity(), &screen(Some("day")), &empty);
     assert!(same(answer["total_minutes"].as_f64().unwrap(), 0.0));
     assert_eq!(answer["groups"].as_array().unwrap().len(), 3);
 }
@@ -195,7 +198,7 @@ fn the_total_and_the_bars_need_no_grouping() {
 #[test]
 fn the_blocks_of_a_group_add_up_to_its_number() {
     let data = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     for group_by in ["project", "ticket", "app", "site", "day"] {
         let answer = ask(&document, &screen(Some(group_by)), &data);
         for group in answer["groups"].as_array().unwrap() {
@@ -231,7 +234,7 @@ fn a_block_shows_its_times_app_site_project_and_ticket_and_nothing_else() {
     request["utc_offset_minutes"] = json!(120);
     let reply: Value = serde_json::from_str(&respond_sessions(
         &request.to_string(),
-        Some(&default_activity()),
+        Some(&classic_activity()),
         |_| Ok(fixture()),
     ))
     .unwrap();
@@ -260,7 +263,7 @@ fn a_block_shows_its_times_app_site_project_and_ticket_and_nothing_else() {
     request["group"] = json!("2026-11-10");
     let reply: Value = serde_json::from_str(&respond_sessions(
         &request.to_string(),
-        Some(&default_activity()),
+        Some(&classic_activity()),
         |_| Ok(fixture()),
     ))
     .unwrap();
@@ -274,7 +277,7 @@ fn a_document_with_no_source_reads_as_ai_sessions() {
     data.sessions[0].minutes = (0..30)
         .map(|n| minute_number("2026-11-10T09:00").unwrap() + n)
         .collect();
-    let document = default_activity();
+    let document = classic_activity();
     assert!(document["payload"].get("source").is_none());
     let widget = json!({ "widget": "by-project", "days": days_json() });
     let mut page = ask(&document, &widget, &data);
@@ -305,7 +308,7 @@ fn a_document_with_no_source_reads_as_ai_sessions() {
 #[test]
 fn a_page_source_is_every_widgets_unless_the_widget_has_its_own() {
     let data = fixture();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["source"] = json!("on_screen");
     // The widgets of AI sessions say so; the summary of the day has no other source.
     document["payload"]["widgets"][0]["source"] = json!("ai_sessions");
@@ -337,7 +340,7 @@ fn a_page_source_is_every_widgets_unless_the_widget_has_its_own() {
 #[test]
 fn a_hidden_project_and_a_page_name_apply() {
     let data = fixture();
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["shop"]);
     document["payload"]["project_names"] = json!({ "blog": "Journal" });
     let answer = ask(&document, &screen(Some("project")), &data);
@@ -356,7 +359,7 @@ fn a_hidden_project_and_a_page_name_apply() {
     );
     assert_eq!(answer["hidden_project_count"], 1);
     // A project hidden by the name the page shows for it, and one that has no time in the days.
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["project_names"] = json!({ "shop": "Store" });
     document["payload"]["hidden_projects"] = json!(["Store", "never-worked-on"]);
     let answer = ask(&document, &screen(None), &data);
@@ -380,7 +383,7 @@ fn a_hidden_project_and_a_page_name_apply() {
 #[test]
 fn a_filter_keeps_the_projects_and_tickets_it_lists() {
     let data = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     let mut request = screen(Some("app"));
     request["filter"] = json!({ "tickets": ["No ticket"] });
     let answer = ask(&document, &request, &data);
@@ -396,7 +399,7 @@ fn a_filter_keeps_the_projects_and_tickets_it_lists() {
 #[test]
 fn what_the_source_cannot_answer_is_refused_in_plain_words() {
     let data = fixture();
-    let document = default_activity();
+    let document = classic_activity();
     let refused = |request: &Value| {
         ask(&document, request, &data)["error"]
             .as_str()
@@ -423,7 +426,7 @@ fn what_the_source_cannot_answer_is_refused_in_plain_words() {
     let request = json!({ "group_by": "site", "days": days_json() });
     assert_eq!(
         refused(&request),
-        "AI sessions are grouped by project, ticket, tool, collection or day"
+        "AI sessions are grouped by project, ticket, tool, collection, activity, product, task or day"
     );
     let request = json!({ "widget": "total", "source": "on_screen", "days": days_json() });
     assert_eq!(
@@ -483,7 +486,7 @@ fn the_chat_tool_answers_as_the_page_for_the_same_request() {
             })
         })
         .collect();
-    let document = default_activity();
+    let document = classic_activity();
     for group_by in ["project", "ticket", "app", "site", "day"] {
         let text = tool
             .run(
@@ -644,7 +647,7 @@ fn a_request_for_a_month_answers_within_a_second() {
 fn a_request_asks_for_the_data_of_its_source_only() {
     // What `read_data` then reads for each source (blocks only for On screen) is one match in the
     // store reader, and the store test below asks for On screen through it.
-    let document = default_activity();
+    let document = classic_activity();
     let seen = std::cell::Cell::new(None);
     let load = |source| {
         seen.set(Some(source));
@@ -661,7 +664,7 @@ fn a_request_asks_for_the_data_of_its_source_only() {
     // On a page that has widgets of both sources, a widget reads the data of its own.
     let document = construct_agent::dashboard::default_activity_with_screen();
     for (widget, source) in [
-        ("total", Source::AiSessions),
+        ("tasks", Source::AiSessions),
         ("screen-total", Source::OnScreen),
     ] {
         seen.set(None);

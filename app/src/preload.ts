@@ -1,14 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import {
+  SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
+  SETTINGS_HARNESS_CHANNEL,
   SETTINGS_REMOVE_KEY_CHANNEL,
   SETTINGS_SAVE_CHANNEL,
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
 import type { ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import type { ClaudeCodeCheck } from './claude-code-protocol';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
   DASHBOARD_NUMBERS_CHANNEL,
@@ -38,17 +41,29 @@ import {
 } from './glasshouse';
 import type { Bounds, GlasshouseState, GoResult } from './glasshouse';
 import {
+  LINK_PANEL_CLOSE_CHANNEL,
+  LINK_PANEL_GET_CHANNEL,
+  LINK_PANEL_HIDE_CHANNEL,
+  LINK_PANEL_OPEN_CHANNEL,
+  LINK_PANEL_SHOW_CHANNEL,
+  LINK_PANEL_STATE_CHANNEL,
+  LINK_PANEL_STEP_CHANNEL,
+} from './link-panel';
+import type { LinkPanelState } from './link-panel';
+import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
-  MEMORY_FACTS_CHANNEL,
+  MEMORY_NODE_CHANNEL,
+  MEMORY_PROFILE_CHANNEL,
   MEMORY_VERSION_CHANNEL,
 } from './memory-protocol';
 import type {
   EraseResult,
   ErasingResult,
   FactDeleteResult,
-  FactsResult,
+  NodeResult,
+  ProfileResult,
   VersionResult,
 } from './memory-protocol';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL } from './agent-status';
@@ -72,6 +87,7 @@ import {
   CHAT_GET_CHANNEL,
   CHAT_LIST_CHANNEL,
   CHAT_SEND_CHANNEL,
+  CHAT_STOP_ALL_CHANNEL,
   CHAT_STOP_CHANNEL,
 } from './chat-protocol';
 import type { ChatEvent, DeleteResult, GetResult, ListResult, SendResult } from './chat-protocol';
@@ -106,7 +122,8 @@ const api: ConstructAgentApi = {
   deleteConversation: (which) =>
     ipcRenderer.invoke(CHAT_DELETE_CHANNEL, which) as Promise<DeleteResult>,
   sendMessage: (input) => ipcRenderer.invoke(CHAT_SEND_CHANNEL, input) as Promise<SendResult>,
-  stopAnswer: () => ipcRenderer.invoke(CHAT_STOP_CHANNEL) as Promise<void>,
+  stopAnswer: (call) => ipcRenderer.invoke(CHAT_STOP_CHANNEL, call) as Promise<void>,
+  stopAllAnswers: () => ipcRenderer.invoke(CHAT_STOP_ALL_CHANNEL) as Promise<void>,
   getDashboardNumbers: (input) =>
     ipcRenderer.invoke(DASHBOARD_NUMBERS_CHANNEL, input) as Promise<DashboardResult>,
   getDashboardDocument: () =>
@@ -117,7 +134,9 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(DASHBOARD_SESSIONS_CHANNEL, input) as Promise<SessionsResult>,
   getDashboardSummary: (input) =>
     ipcRenderer.invoke(DASHBOARD_SUMMARY_CHANNEL, input) as Promise<SummaryResult>,
-  getMemoryFacts: () => ipcRenderer.invoke(MEMORY_FACTS_CHANNEL) as Promise<FactsResult>,
+  getMemoryProfile: () => ipcRenderer.invoke(MEMORY_PROFILE_CHANNEL) as Promise<ProfileResult>,
+  getMemoryNode: (factId: string) =>
+    ipcRenderer.invoke(MEMORY_NODE_CHANNEL, factId) as Promise<NodeResult>,
   getMemoryVersion: () => ipcRenderer.invoke(MEMORY_VERSION_CHANNEL) as Promise<VersionResult>,
   deleteMemoryFact: (factId: string) =>
     ipcRenderer.invoke(MEMORY_DELETE_CHANNEL, factId) as Promise<FactDeleteResult>,
@@ -145,6 +164,23 @@ const api: ConstructAgentApi = {
       ipcRenderer.removeListener(GLASSHOUSE_STATE_CHANNEL, handler);
     };
   },
+  openInPanel: (url) => ipcRenderer.invoke(LINK_PANEL_OPEN_CHANNEL, url) as Promise<boolean>,
+  showLinkPanel: (bounds: Bounds) =>
+    ipcRenderer.invoke(LINK_PANEL_SHOW_CHANNEL, bounds) as Promise<LinkPanelState>,
+  hideLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_HIDE_CHANNEL) as Promise<void>,
+  stepLinkPanel: (step) => ipcRenderer.invoke(LINK_PANEL_STEP_CHANNEL, step) as Promise<void>,
+  closeLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_CLOSE_CHANNEL) as Promise<void>,
+  getLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_GET_CHANNEL) as Promise<LinkPanelState>,
+  onLinkPanelState: (listener) => {
+    // Only the state goes through, never Electron's own event object.
+    const handler = (_event: IpcRendererEvent, state: LinkPanelState): void => {
+      listener(state);
+    };
+    ipcRenderer.on(LINK_PANEL_STATE_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(LINK_PANEL_STATE_CHANNEL, handler);
+    };
+  },
   onChatEvent: (listener) => {
     // Only the event goes through, never Electron's own event object.
     const handler = (_event: IpcRendererEvent, chatEvent: ChatEvent): void => {
@@ -155,6 +191,10 @@ const api: ConstructAgentApi = {
       ipcRenderer.removeListener(CHAT_EVENT_CHANNEL, handler);
     };
   },
+  saveHarness: (harness) =>
+    ipcRenderer.invoke(SETTINGS_HARNESS_CHANNEL, harness) as Promise<SettingsResult>,
+  checkClaudeCode: () =>
+    ipcRenderer.invoke(SETTINGS_CLAUDE_CODE_CHANNEL) as Promise<ClaudeCodeCheck>,
   saveCollection: (input) =>
     ipcRenderer.invoke(SETTINGS_COLLECTION_CHANNEL, input) as Promise<SettingsResult>,
 };

@@ -3,10 +3,12 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { gate } from './fixtures';
+import type { ElectronApplication } from '@playwright/test';
+import { expect, gate } from './fixtures';
 
 /** One request the test site received. */
 export interface Hit {
@@ -61,6 +63,11 @@ const pages: Record<string, string> = {
      <button id="print" onclick="window.print()">print</button>`,
   ),
   '/echo': page('<h1>Echo</h1>'),
+  // A page that asks before it is left, once something was typed into it.
+  '/form': page(
+    `<input id="field">
+     <script>addEventListener('beforeunload', (event) => { event.preventDefault(); event.returnValue = 'unsaved'; });</script>`,
+  ),
   '/other': page('<h1>Other</h1>'),
 };
 
@@ -159,4 +166,66 @@ export function startSite(): Promise<Site> {
       });
     });
   });
+}
+
+/** The site's test fixture: a site for the test, closed after it. */
+// Playwright wants an object pattern here, even when the fixture needs nothing.
+// eslint-disable-next-line no-empty-pattern
+export async function siteFixture({}, use: (site: Site) => Promise<void>): Promise<void> {
+  const site = await startSite();
+  try {
+    await use(site);
+  } finally {
+    await site.close();
+  }
+}
+
+/** The paths the site was asked for, in order. */
+export const paths = (site: Site): string[] => site.hits.map((hit) => hit.path);
+
+/** A port on this machine that nothing listens on. */
+export async function closedPort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+/**
+ * Runs a script in the web page whose address starts with `base`, as a click would, once that page
+ * has loaded, and returns its result.
+ */
+export async function inPage(
+  app: ElectronApplication,
+  base: string,
+  script: string,
+): Promise<unknown> {
+  // The address bar shows an address as soon as it is asked for; the page may not be there yet.
+  const loaded = () =>
+    app.evaluate(async ({ webContents }, base) => {
+      const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith(base));
+      return contents !== undefined && !contents.isLoading()
+        ? ((await contents.executeJavaScript('document.readyState')) as string)
+        : 'loading';
+    }, base);
+  await expect.poll(loaded).toBe('complete');
+  return app.evaluate(
+    ({ webContents }, { base, script }) => {
+      const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith(base));
+      if (contents === undefined) {
+        throw new Error(`no page at ${base}`);
+      }
+      return contents.executeJavaScript(script, true) as Promise<unknown>;
+    },
+    { base, script },
+  );
+}
+
+/** The names of the cookies of a session: `''` is the app's own, any other a partition. */
+export function cookieNames(app: ElectronApplication, partition: string): Promise<string[]> {
+  return app.evaluate(async ({ session }, partition) => {
+    const ses = partition === '' ? session.defaultSession : session.fromPartition(partition);
+    return (await ses.cookies.get({})).map((cookie) => cookie.name);
+  }, partition);
 }

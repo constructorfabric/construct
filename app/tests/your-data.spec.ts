@@ -3,8 +3,8 @@ import { rows } from './chat-helpers';
 import { settingsReply } from './dashboard-shared';
 import { expect, openSettings, test } from './fixtures';
 import type { Session } from './fixtures';
-import { newHost, openMemory, withHostAndAgent } from './memory-host';
-import type { Fact, Host } from './memory-host';
+import { fillOnboarding, newHost, openMemory, withHostAndAgent } from './memory-host';
+import type { Host } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
 
 /** What the stand-in agent keeps and has been asked. */
@@ -27,11 +27,6 @@ interface Agent {
   phonesError: string | null;
   readonly lines: string[];
 }
-
-const profile: Fact[] = [
-  { entity_kind: 'identity', property: 'full_name', value: 'Ada Lovelace' },
-  { entity_kind: 'role', property: 'job_title', value: 'Engineer' },
-];
 
 /** An agent that wiped its chats, started the gear's erasure, and could not erase one of its own stores. */
 function halfErased(agent: Agent): void {
@@ -109,6 +104,10 @@ function reply(agent: Agent, host: Host, line: string): string {
     }
     agent.collecting = false;
     agent.chats = [];
+    // The gear erases the whole profile: every node and every link.
+    host.nodes = [];
+    host.links = [];
+    host.version = (host.version ?? 0) + 1;
     host.erasing = true;
     if (agent.eraseError !== null) {
       host.erasing = agent.eraseLeavesGearErasing;
@@ -200,7 +199,7 @@ test('the sidebar of the chat page has no Delete all, and a chat can still be de
 
 test('Delete all chats in Settings removes the chats and keeps the facts', async ({ session }) => {
   const host = newHost(session);
-  host.facts = [...profile];
+  fillOnboarding(host);
   const agent = newAgent();
   await inYourData(session, agent, host, async (page) => {
     await openSettings(page, 'Your data');
@@ -228,7 +227,7 @@ test('Delete all chats in Settings removes the chats and keeps the facts', async
     host.announce();
     await openMemory(page).click();
     await expect(
-      page.locator('#memory-tree').getByText('Ada Lovelace', { exact: true }),
+      page.locator('#memory-cards').getByRole('heading', { name: 'Q1 roadmap', exact: true }),
     ).toBeVisible();
     expect(host.deletes).toEqual([]);
     expect(agent.collecting).toBe(true);
@@ -240,7 +239,7 @@ test('Delete everything: Cancel keeps all; Confirm erases, waits for the gear an
 }) => {
   test.setTimeout(90_000);
   const host = newHost(session);
-  host.facts = [...profile];
+  fillOnboarding(host);
   const agent = newAgent();
   await inYourData(session, agent, host, async (page) => {
     // A chat is open when everything is deleted; the wipe takes it away.
@@ -289,6 +288,12 @@ test('Delete everything: Cancel keeps all; Confirm erases, waits for the gear an
     await openChat(page).click();
     await expect(rows(page)).toHaveCount(0);
     await expect(page.locator('#chat-empty')).toBeVisible();
+
+    // The Memory page is empty: nothing of the profile is left to show.
+    host.announce();
+    await openMemory(page).click();
+    await expect(page.locator('#memory-empty')).toBeVisible();
+    await expect(page.locator('#memory-cards')).toHaveCount(0);
   });
 });
 

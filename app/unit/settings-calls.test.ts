@@ -60,10 +60,47 @@ describe('the settings handlers', () => {
       async (handlers, lines) => {
         expect(await handlers.get()).toEqual({
           ok: true,
+          harness: 'model',
           model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true },
           ...collectionOut,
         });
         expect(lines).toEqual(['settings-get']);
+      },
+    );
+  });
+
+  it('saveHarness sends the chosen harness, and refuses a name it does not know', async () => {
+    await withFakeAgent(
+      () => saved.replace('{"model"', '{"chat":{"harness":"claude-code"},"model"'),
+      async (handlers, lines) => {
+        const result = await handlers.saveHarness('claude-code');
+        expect(result.ok && result.harness).toBe('claude-code');
+        expect(lines).toEqual(['settings-set {"chat":{"harness":"claude-code"}}']);
+        expect((await handlers.saveHarness('codex')).ok).toBe(false);
+        expect(lines).toHaveLength(1);
+      },
+    );
+  });
+
+  it('checkClaudeCode asks settings-test and reads the one line, as a value', async () => {
+    await withFakeAgent(
+      () => '{"harness":"claude-code","result":"not signed in","text":"t","version":"2.1.0"}',
+      async (handlers, lines) => {
+        expect(await handlers.checkClaudeCode()).toEqual({
+          ok: true,
+          claudeCode: {
+            result: 'not signed in',
+            text: 't',
+            version: '2.1.0',
+          },
+        });
+        expect(lines).toEqual(['settings-test']);
+      },
+    );
+    await withFakeAgent(
+      () => '{"result":"works","text":"pong","installed":true,"signed_in":true}',
+      async (handlers) => {
+        expect((await handlers.checkClaudeCode()).ok).toBe(false);
       },
     );
   });
@@ -165,6 +202,7 @@ describe('the settings handlers', () => {
       async (handlers, lines) => {
         expect(await handlers.removeKey()).toEqual({
           ok: true,
+          harness: 'model',
           model: { baseUrl: 'u', model: 'm', apiKeySet: false },
           ...collectionOut,
         });
@@ -179,6 +217,7 @@ describe('the settings handlers', () => {
       async (handlers, lines) => {
         expect(await handlers.saveCollection({ claudeCode: false, enabled: true })).toEqual({
           ok: true,
+          harness: 'model',
           model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true },
           ...collectionOut,
         });

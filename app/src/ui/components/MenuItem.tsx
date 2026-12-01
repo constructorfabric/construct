@@ -24,9 +24,12 @@ interface MenuItemProps {
   readonly active?: boolean;
   /** What `aria-current` says of an active item: a page of the menu, or one row of a list. */
   readonly ariaCurrent?: 'page' | 'true';
-  readonly disabled?: boolean;
   /** A button at the end of the item, beside the item's own button. */
   readonly action?: MenuItemAction;
+  /** Switches the action off, while the item stays usable. */
+  readonly actionDisabled?: boolean;
+  /** A word with a sign beside the label, for what the item is doing now. */
+  readonly status?: string;
   /** Text for a tooltip that a hover or the keyboard focus opens, for a label that may be cut. */
   readonly hint?: string;
   readonly onSelect: () => void;
@@ -34,9 +37,7 @@ interface MenuItemProps {
 
 /**
  * One item of the sidebar: an icon and a label, on the grid every sidebar row shares. A label
- * longer than the item ends with an ellipsis; `hint` shows the whole of it. An item that is
- * switched off is marked `aria-disabled` and stays focusable, so its tooltip still opens, and a
- * click on it does nothing.
+ * longer than the item ends with an ellipsis; `hint` shows the whole of it.
  */
 export function MenuItem({
   id,
@@ -44,8 +45,9 @@ export function MenuItem({
   label,
   active = false,
   ariaCurrent = 'page',
-  disabled = false,
   action,
+  actionDisabled = false,
+  status,
   hint,
   onSelect,
 }: MenuItemProps): ReactNode {
@@ -58,13 +60,18 @@ export function MenuItem({
           type="button"
           className={styles.row}
           aria-current={active ? ariaCurrent : undefined}
-          aria-disabled={disabled ? true : undefined}
-          onClick={disabled ? undefined : onSelect}
+          onClick={onSelect}
         />
       }
     >
       {icon}
-      <span>{label}</span>
+      <span className={styles.rowLabel}>{label}</span>
+      {status === undefined ? null : (
+        <span className={styles.rowStatus} data-row-status>
+          <span className={styles.rowStatusSign} aria-hidden />
+          {status}
+        </span>
+      )}
     </SidebarMenuButton>
   );
   return (
@@ -81,7 +88,7 @@ export function MenuItem({
         <SidebarMenuAction
           className={styles.action}
           aria-label={action.label}
-          disabled={disabled}
+          disabled={actionDisabled}
           onClick={action.onSelect}
         >
           {action.icon}

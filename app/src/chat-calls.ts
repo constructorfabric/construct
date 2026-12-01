@@ -14,6 +14,7 @@ import type { AgentStream, StreamLimits, Where } from './agent-socket';
 import {
   chatSendLine,
   deleteAll,
+  isCallId,
   isConversationId,
   parseChatEvent,
   parseChatInput,
@@ -23,10 +24,16 @@ import {
   reasonAgentAbsent,
   reasonUnreadable,
 } from './chat-protocol';
-import type { ChatEvent, DeleteResult, GetResult, ListResult, SendResult } from './chat-protocol';
+import type {
+  AnswerEvent,
+  ChatEvent,
+  DeleteResult,
+  GetResult,
+  ListResult,
+  SendResult,
+} from './chat-protocol';
 
 const invalidInput = 'the window sent a chat request in a form the app does not accept';
-const busy = 'busy';
 /** After `chat-stop` the agent ends the answer at once; this is how long the app waits for it. */
 const stopGraceMs = 1500;
 
@@ -35,21 +42,27 @@ export interface ChatHandlers {
   readonly get: (value: unknown) => Promise<GetResult>;
   readonly remove: (value: unknown) => Promise<DeleteResult>;
   readonly send: (value: unknown) => SendResult;
-  readonly stop: () => Promise<void>;
-  /** Closes the socket of the running answer, when the window goes away. */
+  /** Stops the answers of the conversation that the call belongs to. */
+  readonly stop: (call: unknown) => Promise<void>;
+  /** Stops every answer. */
+  readonly stopAll: () => Promise<void>;
+  /** Closes the socket of every running answer, when the window goes away. */
   readonly close: () => void;
 }
 
 interface Running {
+  readonly call: string;
   stream: AgentStream;
+  /** Empty for a new chat, until the agent says `start`. */
   conversation: string;
   readonly guard: { timer: ReturnType<typeof setTimeout> | undefined };
 }
 
 /**
  * What the chat channels do. The window's input is checked here, since the window is not trusted.
- * One answer runs at a time, on one connection: its lines go to `emit` as they arrive, and the
- * window never sees the socket. Nothing here logs a message or an answer.
+ * Any number of answers run at once, each on a connection of its own: its lines go to `emit` as
+ * they arrive, each with the call it belongs to, and the window never sees a socket. Nothing here
+ * logs a message or an answer.
  */
 export function createChatHandlers(
   where: Where,
@@ -59,16 +72,53 @@ export function createChatHandlers(
     stopGraceMs,
   },
 ): ChatHandlers {
-  let running: Running | null = null;
+  const running = new Map<string, Running>();
 
-  const end = (current: Running, event: ChatEvent): void => {
-    if (running !== current) {
+  const tell = (current: Running, event: AnswerEvent): void => {
+    emit({ ...event, call: current.call, conversation: current.conversation });
+  };
+
+  const end = (current: Running, event: AnswerEvent): void => {
+    if (running.get(current.call) !== current) {
       return;
     }
     clearTimeout(current.guard.timer);
-    running = null;
+    running.delete(current.call);
     current.stream.close();
-    emit(event);
+    tell(current, event);
+  };
+
+  /**
+   * Asks the agent to stop the answers of `conversation`. The answer ends with the agent's `done`,
+   * which comes after the part is stored. When it does not come soon, the socket is closed, which
+   * the agent also takes as a stop.
+   */
+  const stopConversation = async (conversation: string, calls: readonly Running[]): Promise<void> => {
+    for (const current of calls) {
+      current.guard.timer ??= setTimeout(() => {
+        end(current, { event: 'done', stopped: true });
+      }, limits.stopGraceMs);
+    }
+    try {
+      await callAgent(where.env, where.platform, `chat-stop ${conversation}`, settingsLimits);
+    } catch {
+      // The guards above end the answers.
+    }
+  };
+
+  /** Stops `calls`: a new chat that the agent has not named yet is simply let go. */
+  const stopCalls = async (calls: readonly Running[]): Promise<void> => {
+    const named = new Map<string, Running[]>();
+    for (const current of calls) {
+      if (current.conversation === '') {
+        end(current, { event: 'done', stopped: true });
+      } else {
+        named.set(current.conversation, [...(named.get(current.conversation) ?? []), current]);
+      }
+    }
+    await Promise.all(
+      [...named].map(([conversation, group]) => stopConversation(conversation, group)),
+    );
   };
 
   return {
@@ -106,11 +156,9 @@ export function createChatHandlers(
     },
     send: (value) => {
       const input = parseChatInput(value);
-      if (input === null) {
+      // A call that runs still has its name: a second answer under it would take its events.
+      if (input === null || running.has(input.call)) {
         return { ok: false, error: invalidInput };
-      }
-      if (running !== null) {
-        return { ok: false, error: busy };
       }
       let path: string;
       try {
@@ -119,6 +167,7 @@ export function createChatHandlers(
         return { ok: false, error: failureText(error) };
       }
       const current: Running = {
+        call: input.call,
         stream: { close: () => undefined },
         conversation: input.conversation,
         guard: { timer: undefined },
@@ -130,7 +179,7 @@ export function createChatHandlers(
         chatSendLine(input),
         limits.stream,
         (line) => {
-          let event: ChatEvent | null;
+          let event: AnswerEvent | null;
           try {
             event = parseChatEvent(line);
           } catch {
@@ -142,9 +191,9 @@ export function createChatHandlers(
           }
           if (event.event === 'start') {
             current.conversation = event.conversation;
-            emit(event);
+            tell(current, event);
           } else if (event.event === 'delta' || event.event === 'tool') {
-            emit(event);
+            tell(current, event);
           } else {
             end(current, event);
           }
@@ -161,40 +210,28 @@ export function createChatHandlers(
         },
       );
       current.stream = stream;
-      running = current;
+      running.set(current.call, current);
       return { ok: true };
     },
-    stop: async () => {
-      const current = running;
-      if (current === null) {
+    stop: async (value) => {
+      const current = isCallId(value) ? running.get(value) : undefined;
+      if (current === undefined) {
         return;
       }
-      // The answer ends with the agent's `done`, which comes after the part is stored. When it does
-      // not come soon, the socket is closed, which the agent also takes as a stop.
-      current.guard.timer ??= setTimeout(() => {
-        end(current, { event: 'done', stopped: true });
-      }, limits.stopGraceMs);
-      if (current.conversation === '') {
-        end(current, { event: 'done', stopped: true });
-        return;
-      }
-      try {
-        await callAgent(
-          where.env,
-          where.platform,
-          `chat-stop ${current.conversation}`,
-          settingsLimits,
-        );
-      } catch {
-        // The guard above ends the answer.
-      }
+      // The agent stops by conversation, so the answers of the same conversation end together.
+      await stopCalls(
+        current.conversation === ''
+          ? [current]
+          : [...running.values()].filter((other) => other.conversation === current.conversation),
+      );
     },
+    stopAll: () => stopCalls([...running.values()]),
     close: () => {
-      if (running !== null) {
-        clearTimeout(running.guard.timer);
-        running.stream.close();
-        running = null;
+      for (const current of running.values()) {
+        clearTimeout(current.guard.timer);
+        current.stream.close();
       }
+      running.clear();
     },
   };
 }

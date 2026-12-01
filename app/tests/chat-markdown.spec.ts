@@ -1,5 +1,5 @@
 import { ask, assistant, configure, test } from './chat-helpers';
-import { expect, recordOpenedLinks } from './fixtures';
+import { expect, recordOpenedLinks, recordPanelLinks } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
 
 const link = 'https://example.com/docs';
@@ -73,12 +73,13 @@ test('an answer is shown as Markdown, and the HTML in it runs nothing', async ({
   await expect(reply.getByRole('link', { name: 'https://example.com/chart.png' })).toBeVisible();
 });
 
-test('a link opens in the system browser and the window stays where it is', async ({
+test('a link opens in the panel beside the chat and the window stays where it is', async ({
   app,
   page,
   provider,
 }) => {
-  const opened = await recordOpenedLinks(app);
+  const outside = await recordOpenedLinks(app);
+  const opened = await recordPanelLinks(app);
   provider.script = {
     chunks: [
       `[guide](${link}) [local](file:///etc/hosts) [script](javascript:window.scriptRan=true)`,
@@ -99,8 +100,11 @@ test('a link opens in the system browser and the window stays where it is', asyn
   });
   await assistant(page).getByRole('link', { name: 'guide' }).click();
   await expect.poll(opened).toEqual([link]);
+  await expect(page.locator('#link-panel')).toBeVisible();
+  expect(await outside()).toEqual([]);
   expect(await app.evaluate(() => Reflect.get(globalThis, 'attempts') as string[])).toEqual([]);
-  expect(app.windows()).toHaveLength(1);
+  // The panel's page is not a window: only the app's own window is open.
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
 
   // An address that is not a web address is plain text, with nothing to click.
   await expect(assistant(page).getByRole('link')).toHaveCount(1);
@@ -127,7 +131,7 @@ test('a linked image opens its link once, and shows the address as text inside i
   page,
   provider,
 }) => {
-  const opened = await recordOpenedLinks(app);
+  const opened = await recordPanelLinks(app);
   provider.script = {
     chunks: ['[![badge](https://example.com/badge.svg)](https://example.com/target)'],
     pauseMs: 0,
