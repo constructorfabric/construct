@@ -28,6 +28,18 @@ use crate::ipc::create_private_dir;
 /// Name of the folder inside the data directory.
 pub const DIR_NAME: &str = "workspace";
 
+/// Name of the folder inside the data directory where Construct's own model calls run
+/// `claude`. Its sessions are no Claude Code work of the person.
+pub const GATEWAY_DIR_NAME: &str = "model-gateway";
+
+/// The working folders of the `claude` sessions the agent starts itself, in the data directory
+/// `data`: the chat's and the model gateway's. The Claude Code reader skips them. The one place
+/// that names them: a new folder of that kind is added here.
+#[must_use]
+pub fn agent_session_folders(data: &Path) -> Vec<std::path::PathBuf> {
+    vec![data.join(DIR_NAME), data.join(GATEWAY_DIR_NAME)]
+}
+
 /// Mode of the folders the workspace makes: the user only.
 const DIR_MODE: u32 = 0o700;
 /// Mode of the files the workspace makes: the user only.

@@ -37,6 +37,74 @@ impl ClaudeCode {
     }
 }
 
+/// The name Claude Code gives the project folder of a session run in `folder`: every
+/// character that is not an ASCII letter or digit becomes `-`.
+#[must_use]
+pub fn project_dir_name(folder: &Path) -> String {
+    folder
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// [`ClaudeCode`] without the sessions that ran in given working folders: the sessions the
+/// agent itself starts (the chat, Construct's own model calls). They are counted elsewhere or
+/// nowhere, and `claude -p` leaves no `origin` in its lines, so the reader could not tell them
+/// from the person's own work. Skipped by project folder, so the first read of history skips
+/// them as well. A folder is matched by its path as given and by its resolved path (a link
+/// such as `/var` to `/private/var`).
+pub struct ClaudeCodeApart {
+    skipped: Vec<String>,
+}
+
+impl ClaudeCodeApart {
+    #[must_use]
+    pub fn new(folders: &[PathBuf]) -> Self {
+        let mut skipped = Vec::new();
+        for folder in folders {
+            skipped.push(project_dir_name(folder));
+            if let Ok(real) = folder.canonicalize() {
+                skipped.push(project_dir_name(&real));
+            }
+        }
+        skipped.sort();
+        skipped.dedup();
+        Self { skipped }
+    }
+}
+
+impl Tool for ClaudeCodeApart {
+    fn name(&self) -> &'static str {
+        ClaudeCode.name()
+    }
+
+    fn root(&self, home: &Path) -> PathBuf {
+        ClaudeCode.root(home)
+    }
+
+    fn find_files(&self, root: &Path) -> io::Result<Listing> {
+        let mut listing = ClaudeCode.find_files(root)?;
+        listing.files.retain(|file| {
+            let project = file
+                .strip_prefix(root)
+                .ok()
+                .and_then(|rel| rel.components().next())
+                .map(|c| c.as_os_str().to_string_lossy());
+            !project.is_some_and(|p| self.skipped.iter().any(|s| *s == p))
+        });
+        Ok(listing)
+    }
+
+    fn open_file(&self, path: &Path) -> FileState {
+        ClaudeCode.open_file(path)
+    }
+
+    fn parse_line(&self, state: &mut FileState, line: &str) -> Parsed {
+        ClaudeCode.parse_line(state, line)
+    }
+}
+
 pub(crate) fn has_harness_tag(text: &str) -> bool {
     let text = text.trim_start();
     HARNESS_TAGS.iter().any(|tag| text.starts_with(tag))
@@ -653,6 +721,38 @@ mod tests {
             ClaudeCode::root_in(home, Some("/cfg".into())),
             Path::new("/cfg/projects")
         );
+    }
+
+    #[test]
+    fn skips_the_projects_of_the_folders_the_agent_runs_in() {
+        let dir = std::env::temp_dir().join(format!("claude-code-apart-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let chat = Path::new("/data/Construct/workspace");
+        let gateway = Path::new("/data/Construct/model-gateway");
+        for project in [
+            "-data-Construct-workspace",
+            "-data-Construct-model-gateway",
+            "-w-app",
+        ] {
+            fs::create_dir_all(dir.join(project).join("s-1/subagents")).unwrap();
+            fs::write(dir.join(project).join("s-1.jsonl"), "").unwrap();
+            fs::write(dir.join(project).join("s-1/subagents/agent-a.jsonl"), "").unwrap();
+        }
+        assert_eq!(project_dir_name(Path::new("/a/b.c d")), "-a-b-c-d");
+        let tool = ClaudeCodeApart::new(&[chat.into(), gateway.into()]);
+        let mut files = tool.find_files(&dir).unwrap().files;
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                dir.join("-w-app/s-1/subagents/agent-a.jsonl"),
+                dir.join("-w-app/s-1.jsonl"),
+            ]
+        );
+        // Without the folders every project is read.
+        let all = ClaudeCodeApart::new(&[]).find_files(&dir).unwrap().files;
+        assert_eq!(all.len(), 6);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
