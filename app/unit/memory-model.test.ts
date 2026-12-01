@@ -10,6 +10,7 @@ import {
   pageOf,
   tabsOf,
   thingsOf,
+  withOwned,
 } from '../src/ui/memory-model';
 
 /** Noon on Wednesday 26 Nov 2026, local time. */
@@ -56,7 +57,7 @@ describe('the tabs and the things', () => {
     ),
   );
 
-  it('counts the kinds each space has, in the order of the prototype, and only the ones with things', () => {
+  it('counts the kinds each space has, in the order of the page, and only the ones with things', () => {
     expect(tabsOf(book, 'work')).toEqual([
       { kind: 'project', count: 1 },
       { kind: 'team', count: 1 },
@@ -273,5 +274,23 @@ describe('the page of a thing', () => {
     ]);
     expect(page.related.map((one) => one.name)).toEqual(['Construct Browser onboarding', 'Design']);
     expect(page.working).toEqual([]);
+  });
+});
+
+describe('what goes with a forgotten thing', () => {
+  const cats = categories(
+    project,
+    priya,
+    fact('c1', 'commitment', { text: 'A' }, 'p'),
+    fact('t1', 'ticket', { id: 'X-1' }, 'c1'),
+    fact('d1', 'decision', { text: 'B' }, 'priya'),
+  );
+
+  it('takes what it owns, however deep, and nothing else', () => {
+    expect([...withOwned(cats, 'p')].sort()).toEqual(['c1', 'p', 't1']);
+  });
+
+  it('takes only itself when it owns nothing', () => {
+    expect([...withOwned(cats, 'd1')]).toEqual(['d1']);
   });
 });

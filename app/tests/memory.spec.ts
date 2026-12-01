@@ -6,7 +6,6 @@ import {
   fillOnboarding,
   newHost,
   openMemory,
-  priya,
   project,
   token,
   withHostAndAgent,
@@ -48,7 +47,7 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
       'aria-pressed',
       'true',
     );
-    // Only the kinds the profile has, in the order of the prototype; person is "Colleagues" in Work.
+    // Only the kinds the profile has, in the order of the page; person is "Colleagues" in Work.
     await expect(tab(page, /^Projects/)).toContainText('2');
     await expect(tab(page, /^Teams/)).toContainText('1');
     await expect(tab(page, /^Colleagues/)).toContainText('1');
@@ -137,7 +136,7 @@ test('a tab lists its things, the search finds them by name, and Personal has it
   });
 });
 
-test('the project page has the sections of the prototype and shows Priya Shah and her promise', async ({
+test('the project page has the sections and shows Priya Shah and her promise', async ({
   session,
 }) => {
   const host = newHost(session);
@@ -259,14 +258,6 @@ test('Forget asks first, Cancel keeps the project, and Yes forgets it with what 
     expect(host.deletes).toEqual([project]);
     await expect(page.locator('#memory-cards')).not.toContainText('Construct Browser onboarding');
     await expect(tab(page, /^Projects/)).toContainText('1');
-    // The gear removed the project, what it owned and its links; Priya and the product stay.
-    expect(host.nodes.map((node) => node.id).sort()).toEqual([
-      'construct:t:person-mia',
-      priya,
-      'construct:t:product-browser',
-      'construct:t:project-roadmap',
-      'construct:t:team-design',
-    ]);
     await tab(page, /^Colleagues/).click();
     await expect(card(page, 'Priya Shah')).toBeVisible();
     await card(page, 'Priya Shah').getByRole('button', { name: 'Priya Shah', exact: true }).click();
@@ -289,10 +280,14 @@ test('Forget works from the keyboard alone', async ({ session }) => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     expect(host.deletes).toEqual([]);
+    // Escape gives the focus back to Forget, so the next Enter asks again.
+    await expect(page.locator('#memory-forget')).toBeFocused();
     await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Yes, forget' }).focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('#memory-delete-done')).toContainText('Q1 roadmap is forgotten');
+    // The forgotten thing's page is gone, so the focus goes to what was done.
+    await expect(page.locator('#memory-delete-done')).toBeFocused();
     expect(host.deletes).toEqual(['construct:t:project-roadmap']);
   });
 });
@@ -371,7 +366,33 @@ test('a profile read that began before a forget does not bring the thing back', 
     release();
     host.listGate = null;
     await expect.poll(() => host.listAnswered).toBeGreaterThan(answered);
+    // The held read was cut before the forget, so its body still lists the project. Give the window
+    // time to take that stale answer in (the next look is seconds away); without the guard of the
+    // page the project would be back here.
+    await page.waitForTimeout(700);
     await expect(page.locator('#memory-cards')).not.toContainText('Q1 roadmap');
+    await expect(card(page, 'Q1 roadmap')).toHaveCount(0);
+  });
+});
+
+test('only the cards that come into view read their node', async ({ session }) => {
+  const host = newHost(session);
+  host.nodes = Array.from({ length: 40 }, (_, index) => ({
+    id: `construct:t:person-${index}`,
+    kind: 'person',
+    value: { name: `Colleague ${String(index).padStart(2, '0')}`, description: 'Works here.' },
+  }));
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await expect(card(page, 'Colleague 00')).toBeVisible();
+    await expect.poll(() => host.nodeReads.length).toBeGreaterThan(0);
+    // 40 cards do not fit the window: the ones below it have not been read.
+    await page.waitForTimeout(500);
+    expect(host.nodeReads.length).toBeLessThan(40);
+    expect(host.nodeReads).not.toContain('construct:t:person-39');
+    await card(page, 'Colleague 39').scrollIntoViewIfNeeded();
+    await expect.poll(() => host.nodeReads).toContain('construct:t:person-39');
   });
 });
 

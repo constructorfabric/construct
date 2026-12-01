@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NodeResult, ProfileCategory } from '../memory-protocol';
 import { lostAgent as message } from './lost-agent';
+import { withOwned } from './memory-model';
 
 /** How often the open page asks for the profile's version. */
 const versionPollMs = 3000;
@@ -19,7 +20,13 @@ export type MemoryState =
 /** What the last forget came to; it stays until the next one. */
 export type DeleteNotice =
   | { readonly kind: 'deleted'; readonly name: string }
-  | { readonly kind: 'failed'; readonly name: string; readonly reason: string };
+  | {
+      readonly kind: 'failed';
+      /** The id of the node whose forget failed, so only its page tells of it. */
+      readonly id: string;
+      readonly name: string;
+      readonly reason: string;
+    };
 
 export interface Memory {
   readonly state: MemoryState;
@@ -38,23 +45,8 @@ export interface Memory {
   readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
 }
 
-/** The nodes that go with a forgotten one: what it owns, however deep. */
-function withOwned(categories: readonly ProfileCategory[], factId: string): ReadonlySet<string> {
-  const gone = new Set([factId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const category of categories) {
-      for (const fact of category.facts) {
-        if (fact.owner !== undefined && gone.has(fact.owner) && !gone.has(fact.fact_id)) {
-          gone.add(fact.fact_id);
-          grew = true;
-        }
-      }
-    }
-  }
-  return gone;
-}
+/** How many node reads the cards have under way at once. */
+const maxCardReads = 4;
 
 /**
  * The person's profile. While the page is open it asks for the profile's version now and then and
@@ -74,14 +66,36 @@ export function useMemory(): Memory {
   const busy = useRef(false);
   /** The node reads of this profile; a new profile makes them old. */
   const nodes = useRef(new Map<string, Promise<NodeResult>>());
+  /** The card reads that wait for a place, and how many are under way. */
+  const waiting = useRef<(() => void)[]>([]);
+  const reading = useRef(0);
   const readNode = useCallback((factId: string, fresh = false): Promise<NodeResult> => {
     const known = fresh ? undefined : nodes.current.get(factId);
     if (known !== undefined) {
       return known;
     }
-    const read = window.constructAgent
-      .getMemoryNode(factId)
-      .catch((error: unknown): NodeResult => ({ ok: false, error: message(error) }));
+    const call = (): Promise<NodeResult> =>
+      window.constructAgent
+        .getMemoryNode(factId)
+        .catch((error: unknown): NodeResult => ({ ok: false, error: message(error) }));
+    // A page that opens reads at once; the cards queue, so a burst of them is not a burst of reads.
+    const read = fresh
+      ? call()
+      : new Promise<NodeResult>((resolve) => {
+          const start = (): void => {
+            reading.current += 1;
+            void call().then((result) => {
+              reading.current -= 1;
+              waiting.current.shift()?.();
+              resolve(result);
+            });
+          };
+          if (reading.current < maxCardReads) {
+            start();
+          } else {
+            waiting.current.push(start);
+          }
+        });
     nodes.current.set(factId, read);
     // A failed read is not kept: asking again may work.
     void read.then((result) => {
@@ -106,7 +120,7 @@ export function useMemory(): Memory {
         reply = { ok: false as const, error: message(error) };
       }
       if (!reply.ok) {
-        setNotice({ kind: 'failed', name, reason: reply.error });
+        setNotice({ kind: 'failed', id: factId, name, reason: reply.error });
         return false;
       }
       deleted.current += 1;

@@ -129,13 +129,13 @@ function useSeen(): readonly [React.RefObject<HTMLDivElement | null>, boolean] {
 function ThingCard({
   card,
   now,
-  version,
+  profile,
   readNode,
   onOpen,
 }: {
   readonly card: CardData;
   readonly now: Date;
-  readonly version: unknown;
+  readonly profile: unknown;
   readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
   readonly onOpen: (id: string) => void;
 }): ReactNode {
@@ -156,7 +156,7 @@ function ThingCard({
     return () => {
       cancelled = true;
     };
-  }, [seen, thing.id, version, readNode]);
+  }, [seen, thing.id, profile, readNode]);
   const row = (label: string, value: ReactNode): ReactNode => (
     <div className={styles.cardRow}>
       <dt>{label}</dt>
@@ -248,7 +248,7 @@ const spaces: readonly Space[] = ['work', 'personal'];
 
 function List({
   book,
-  version,
+  profile,
   now,
   readNode,
   onOpen,
@@ -258,7 +258,7 @@ function List({
   /** What stands between the heading and the tabs: the collection line, a notice. */
   readonly banner: ReactNode;
   readonly book: Book;
-  readonly version: unknown;
+  readonly profile: unknown;
   readonly now: Date;
   readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
   readonly onOpen: (id: string) => void;
@@ -365,7 +365,7 @@ function List({
                   key={thing.id}
                   card={cardOf(thing, book, now)}
                   now={now}
-                  version={version}
+                  profile={profile}
                   readNode={readNode}
                   onOpen={onOpen}
                 />
@@ -480,7 +480,7 @@ export function MemoryPage({ onOpenSettings }: { readonly onOpenSettings: () => 
                 <List
                   banner={banner}
                   book={book}
-                  version={state}
+                  profile={state}
                   now={new Date()}
                   readNode={readNode}
                   list={list}
@@ -493,7 +493,7 @@ export function MemoryPage({ onOpenSettings }: { readonly onOpenSettings: () => 
               <MemoryThing
                 key={open}
                 id={open}
-                version={state}
+                profile={state}
                 backLabel={backLabel}
                 notice={notice}
                 deleting={deleting}

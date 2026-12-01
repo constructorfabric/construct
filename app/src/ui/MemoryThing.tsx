@@ -16,6 +16,7 @@ import {
   CardTitle,
   Heading,
   Text,
+  VisuallyHidden,
 } from '@gears-frontx/ui-kit';
 import { format } from 'date-fns';
 import { ArrowLeft, Check } from 'lucide-react';
@@ -25,7 +26,7 @@ import type { NodeResult } from '../memory-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
-import { agoText, dueMark, isThingKind, pageOf } from './memory-model';
+import { agoText, dayText, dueMark, isThingKind, pageOf } from './memory-model';
 import type { Commitment, Decision, DueMark, Metric, Question, ThingPage } from './memory-model';
 import { kindNoun } from './memory-text';
 import type { DeleteNotice } from './useMemory';
@@ -110,7 +111,7 @@ function CommitmentRow({
         }
       >
         {item.done && <Check aria-hidden className={styles.tick} />}
-        {item.done && <span className={styles.srOnly}>{t('MemoryPage.Done.Sr')}</span>}
+        {item.done && <VisuallyHidden>{t('MemoryPage.Done.Sr')}</VisuallyHidden>}
         {item.text}
       </span>
       {mark !== null && (
@@ -127,7 +128,7 @@ function DecisionRow({ item, now }: { readonly item: Decision; readonly now: Dat
     <>
       <span>{item.text}</span>
       <Text typography="meta" tone="muted" render={<span />}>
-        {format(item.date, item.date.getFullYear() === now.getFullYear() ? 'd MMM' : 'd MMM yyyy')}
+        {dayText(item.date, now)}
       </Text>
     </>
   );
@@ -143,10 +144,7 @@ function QuestionRow({ item, now }: { readonly item: Question; readonly now: Dat
       </span>
       <Text typography="meta" tone="muted" render={<span />}>
         {t('MemoryPage.Asked', {
-          date: format(
-            item.askedAt,
-            item.askedAt.getFullYear() === now.getFullYear() ? 'd MMM' : 'd MMM yyyy',
-          ),
+          date: dayText(item.askedAt, now),
         })}
       </Text>
       {answered && <span>{t('MemoryPage.Answered', { answer: item.answer })}</span>}
@@ -285,8 +283,8 @@ function ThingBody({
                 )}
                 <Text typography="meta" tone="muted" render={<span />}>
                   {item.summary === ''
-                    ? kindNoun(item.kind, 'work')
-                    : `${kindNoun(item.kind, 'work')} · ${item.summary}`}
+                    ? kindNoun(item.kind, item.space)
+                    : `${kindNoun(item.kind, item.space)} · ${item.summary}`}
                 </Text>
               </>
             )}
@@ -353,7 +351,7 @@ type Read =
 /** The page of one thing, from one node read; it is read again when the profile changes. */
 export function MemoryThing({
   id,
-  version,
+  profile,
   backLabel,
   notice,
   deleting,
@@ -364,8 +362,8 @@ export function MemoryThing({
   onOpenSettings,
 }: {
   readonly id: string;
-  /** Changes when the profile is read again, so that this page is read again too. */
-  readonly version: unknown;
+  /** The profile as it was read; a new read makes this page read its node again. */
+  readonly profile: unknown;
   readonly backLabel: string;
   readonly notice: DeleteNotice | null;
   readonly deleting: boolean;
@@ -393,7 +391,7 @@ export function MemoryThing({
     return () => {
       cancelled = true;
     };
-  }, [id, version, readNode]);
+  }, [id, profile, readNode]);
   const now = new Date();
   const page = read.kind === 'ready' ? read.page : null;
   return (
@@ -408,7 +406,7 @@ export function MemoryThing({
         <ArrowLeft aria-hidden />
         {backLabel}
       </Button>
-      {notice?.kind === 'failed' && (
+      {notice?.kind === 'failed' && notice.id === id && (
         <Alert id="memory-delete-failed" variant="destructive" role="alert">
           {t('MemoryPage.Forget.Failed', { name: notice.name, reason: notice.reason })}
         </Alert>
@@ -424,7 +422,7 @@ export function MemoryThing({
       <DelayedLoader
         waiting={read.kind === 'reading'}
         id="memory-thing-reading"
-        label={t('MemoryPage.Thing.Reading', { name: '' })}
+        label={t('MemoryPage.Reading')}
       >
         {page !== null && (
           <div id="memory-thing">

@@ -288,7 +288,6 @@ describe('the memory handlers', () => {
     ['not JSON', 'not json'],
     ['no items', JSON.stringify({ page_info: {}, version: 1 })],
     ['a version that is text', JSON.stringify({ items: [], page_info: {}, version: 'x' })],
-    ['a cursor that is a number', JSON.stringify({ items: [], page_info: { next_cursor: 3 } })],
   ])('call a version answer with %s a wrong shape', async (_name, body) => {
     await withHost(json(body), async (_dir, _port, _seen, handlers) => {
       expect(await handlers().version()).toEqual(notReady);
@@ -493,7 +492,7 @@ describe('the memory handlers', () => {
     await withHost(
       () => undefined,
       async (_dir, _port, _seen, handlers) => {
-        const result = await handlers({ ...memoryLimits, deadlineMs: 150 }).remove('fact-1');
+        const result = await handlers({ ...memoryLimits, deleteDeadlineMs: 150 }).remove('fact-1');
         expect(result).toEqual({ ok: false, error: 'Construct is not ready' });
       },
     );

@@ -28,14 +28,20 @@ import type {
 const personId = '11111111-6a88-4768-9dfc-6bcd5187d9ed';
 const connectionFile = 'connection.json';
 
-/** How the calls to the gear are bounded: the wait for one answer, and an answer's size. */
+/**
+ * How the calls to the gear are bounded: the wait for one answer, the wait for a forget, and an
+ * answer's size. A forget has more time than a read: the gear's delete has a write budget of 20 s
+ * and is not cancel-safe, so the app does not cut it short.
+ */
 export interface MemoryLimits {
   readonly deadlineMs: number;
+  readonly deleteDeadlineMs: number;
   readonly maxBodyBytes: number;
 }
 
 export const memoryLimits: MemoryLimits = {
   deadlineMs: 5000,
+  deleteDeadlineMs: 30_000,
   maxBodyBytes: 8 * 1024 * 1024,
 };
 
@@ -291,7 +297,7 @@ export function createMemoryHandlers(
           connection,
           'DELETE',
           subjectRoute(`facts/${encodeURIComponent(factId)}`),
-          limits,
+          { ...limits, deadlineMs: limits.deleteDeadlineMs },
           [204, 404],
           never,
         );

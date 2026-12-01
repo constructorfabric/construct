@@ -15,7 +15,7 @@ function sorted<T>(items: readonly T[], compare: (first: T, second: T) => number
 
 export type Space = 'work' | 'personal';
 
-/** The tabs of a space, in the order the prototype shows them, by the kind each one lists. */
+/** The tabs of a space, in the order the page shows them, by the kind each one lists. */
 export const tabKinds: Readonly<Record<Space, readonly string[]>> = {
   work: ['project', 'product', 'activity', 'team', 'competitor', 'person', 'customer', 'partner'],
   personal: ['person', 'project', 'activity'],
@@ -54,7 +54,6 @@ export interface Thing {
   readonly status: string;
   readonly summary: string;
   readonly storedAt: Date;
-  readonly fields: NodeFields;
 }
 
 export function thingOf(node: ProfileNodeFact): Thing {
@@ -68,7 +67,6 @@ export function thingOf(node: ProfileNodeFact): Thing {
     status: textOf(value, 'status') || textOf(value, 'profession'),
     summary: textOf(value, 'summary') || textOf(value, 'description'),
     storedAt: new Date(node.stored_at),
-    fields: value,
   };
 }
 
@@ -178,7 +176,8 @@ export interface DueMark {
   readonly text: string;
 }
 
-function dayText(day: Date, today: Date): string {
+/** A day as the page writes it: "23 Nov", with the year when it is not this year's. */
+export function dayText(day: Date, today: Date): string {
   return format(day, day.getFullYear() === today.getFullYear() ? 'd MMM' : 'd MMM yyyy');
 }
 
@@ -341,7 +340,7 @@ export function cardOf(thing: Thing, book: Book, now: Date): Card {
   };
 }
 
-/** How long ago a time was, in the words of the prototype: "2 h ago", "Yesterday", "Last week". */
+/** How long ago a time was, in short words: "2 h ago", "Yesterday", "Last week". */
 export function agoText(time: Date, now: Date): string {
   const minutes = Math.max(0, Math.floor((now.getTime() - time.getTime()) / 60_000));
   if (minutes < 1) {
@@ -401,6 +400,7 @@ export interface Working {
 export interface Related {
   readonly id: string;
   readonly kind: string;
+  readonly space: Space;
   readonly name: string;
   readonly summary: string;
 }
@@ -411,7 +411,7 @@ function scalarText(value: JsonValue | undefined): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 }
 
-/** The kinds the page's own sections draw, so that "Related" does not list them twice. */
+/** The link kind whose people the page lists under "Who is working on what", not under "Related". */
 const worksOn = 'works_on';
 
 function ownedOf<T>(
@@ -461,6 +461,7 @@ export function pageOf(node: ProfileNode, now: Date): ThingPage {
         related.set(other.fact_id, {
           id: other.fact_id,
           kind: other.entity_kind,
+          space: otherThing.space,
           name: otherThing.name,
           summary: otherThing.summary,
         });
@@ -510,4 +511,25 @@ export function pageOf(node: ProfileNode, now: Date): ThingPage {
     ),
     learnedFrom: node.learned_from,
   };
+}
+
+/** A node and the nodes that go with it when it is forgotten: what it owns, however deep. */
+export function withOwned(
+  categories: readonly ProfileCategory[],
+  factId: string,
+): ReadonlySet<string> {
+  const gone = new Set([factId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const category of categories) {
+      for (const fact of category.facts) {
+        if (fact.owner !== undefined && gone.has(fact.owner) && !gone.has(fact.fact_id)) {
+          gone.add(fact.fact_id);
+          grew = true;
+        }
+      }
+    }
+  }
+  return gone;
 }

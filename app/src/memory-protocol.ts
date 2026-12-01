@@ -294,23 +294,13 @@ export function parseProfileNode(body: unknown): ProfileNode | null {
     : { node, owned, neighbours, learned_from: learned };
 }
 
-const maxCursorChars = 4096;
-
 /**
- * The profile's version from a page of the facts list: the page's own facts are not read, only the
- * shape of the page and its `version`. `undefined` when the answer is not of the shape the gear
+ * The profile's version from a page of the facts list: the page's own facts and its cursor are not
+ * read, only the shape of the page and its `version`. `undefined` when the answer is not of the shape the gear
  * documents; `null` for a person without a profile.
  */
 export function parseVersionPage(body: unknown): number | null | undefined {
   if (!isRecord(body) || !Array.isArray(body.items) || !isRecord(body.page_info)) {
-    return undefined;
-  }
-  const { next_cursor: cursor } = body.page_info;
-  if (
-    cursor !== undefined &&
-    cursor !== null &&
-    (typeof cursor !== 'string' || cursor === '' || cursor.length > maxCursorChars)
-  ) {
     return undefined;
   }
   const { version } = body;
