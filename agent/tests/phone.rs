@@ -2020,6 +2020,53 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn without_a_version_the_profile_alone_moves_the_token_and_a_link_to_a_missing_node_is_left_out()
+     {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            d.version = None;
+            d.profile = ProfileRead {
+                nodes: vec![thing("p1", "project", "work", None)],
+                details: [("p1".to_owned(), detail(&[("uses", "out", "gone")], &[]))].into(),
+            };
+        });
+        let before = rig.tokens().await["facts"].clone();
+        assert!(before.is_string());
+        rig.fake.change(|d| {
+            d.profile.nodes.push(thing("t1", "tool", "personal", None));
+        });
+        let after = rig.tokens().await["facts"].clone();
+        assert_ne!(before, after);
+        // The link of p1 points at "gone", which is no thing on the page.
+        let mut phone = rig.phone().await;
+        let (items, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        assert_eq!(page["token"], after);
+        assert!(items.iter().all(|i| i["kind"] != "link"));
+    }
+
+    #[tokio::test]
+    async fn a_link_with_huge_fields_is_cut_to_fit_a_line_and_says_so() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut big = detail(&[("uses", "out", "t1")], &[]);
+            big["neighbours"][0]["neighbours"][0]["fields"] = json!({"note": "é".repeat(20_000)});
+            d.profile = ProfileRead {
+                nodes: vec![
+                    thing("p1", "project", "work", None),
+                    thing("t1", "tool", "personal", None),
+                ],
+                details: [("p1".to_owned(), big)].into(),
+            };
+        });
+        let mut phone = rig.phone().await;
+        // `pull` asserts that every answer line fits the channel.
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let link = items.iter().find(|i| i["kind"] == "link").unwrap();
+        assert_eq!(link["cut"], true);
+        assert_eq!(link["from"], "p1");
+    }
+
+    #[tokio::test]
     async fn a_thing_with_a_long_value_is_cut_to_fit_a_line_and_says_so() {
         let rig = rig().await;
         rig.fake.change(|d| {

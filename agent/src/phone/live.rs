@@ -1,7 +1,7 @@
 //! The agent's own source for the sync commands: the facts from the Construct host, the chats of
 //! the chat, the dashboard document and the activity store.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -16,8 +16,11 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE: usize = 100;
 /// The most pages of facts read in one go; a person with more is not copied whole.
 const MAX_PAGES: usize = 200;
-/// The most nodes of the profile read one by one; a person with more is not copied whole.
+/// The most nodes of the profile sent; the profile is cut there, in the order the gear lists it.
 const MAX_NODES: usize = 1000;
+/// How long the profile may take to read; the nodes not read by then are sent without their links
+/// and sources.
+const PROFILE_TIME: Duration = Duration::from_secs(30);
 
 /// What the agent has to give.
 pub struct Live {
@@ -55,34 +58,49 @@ impl Live {
             .map_err(|_| "facts unavailable")
     }
 
-    /// The nodes of the profile and the read of each; empty for a gear without the route.
-    fn profile(&self) -> Result<ProfileRead, Reason> {
+    /// The nodes of the profile and the read of each. The old facts never depend on it: a gear
+    /// without the route, a profile that cannot be read, or a node that cannot be read gives
+    /// fewer items (a node without its links and sources, or no profile at all), and the facts
+    /// go on. A node that is gone (404) is left out.
+    fn profile(&self) -> ProfileRead {
         let mut read = ProfileRead::default();
-        let Some(body) = self.get("profile")? else {
-            return Ok(read);
+        let Ok(Some(body)) = self.get("profile") else {
+            return read;
         };
         for category in body["categories"].as_array().into_iter().flatten() {
             read.nodes
                 .extend(category["facts"].as_array().cloned().unwrap_or_default());
         }
-        if read.nodes.len() > MAX_NODES {
-            return Err("facts unavailable");
-        }
+        read.nodes.truncate(MAX_NODES);
+        let started = Instant::now();
+        let mut gone = Vec::new();
         for node in &read.nodes {
             let Some(id) = node["fact_id"].as_str() else {
                 continue;
             };
-            let route = format!(
-                "profile/nodes/{}",
-                url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
-            );
-            // A node forgotten since the list was read is gone from this copy too.
-            if let Some(detail) = self.get(&route)? {
-                read.details.insert(id.to_owned(), detail);
+            if started.elapsed() > PROFILE_TIME {
+                break;
+            }
+            match self.get(&format!("profile/nodes/{}", encoded(id))) {
+                Ok(Some(detail)) => {
+                    read.details.insert(id.to_owned(), detail);
+                }
+                // Forgotten since the list was read: gone from this copy too.
+                Ok(None) => gone.push(id.to_owned()),
+                Err(_) => {}
             }
         }
-        Ok(read)
+        read.nodes.retain(|node| {
+            !node["fact_id"]
+                .as_str()
+                .is_some_and(|id| gone.iter().any(|g| g == id))
+        });
+        read
     }
+}
+
+fn encoded(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
 fn version_of(body: &Value) -> Option<u64> {
@@ -96,10 +114,7 @@ impl Data for Live {
         for page in 0..MAX_PAGES {
             let query = match &cursor {
                 None => format!("limit={PAGE}"),
-                Some(c) => format!(
-                    "limit={PAGE}&cursor={}",
-                    url::form_urlencoded::byte_serialize(c.as_bytes()).collect::<String>()
-                ),
+                Some(c) => format!("limit={PAGE}&cursor={}", encoded(c)),
             };
             let body = self.page(&query)?;
             if page == 0 {
@@ -117,7 +132,7 @@ impl Data for Live {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             if cursor.is_none() {
-                read.profile = self.profile()?;
+                read.profile = self.profile();
                 return Ok(read);
             }
         }

@@ -26,7 +26,8 @@
 //!   node (`id`, `entity_kind`, `property`, `value` (the node's fields, cut like a fact's), `time`
 //!   and, when the gear gives them, `space` (`work` or `personal`) and `owner` (the id of the node
 //!   an entry belongs to)); a `link` item for each link (`from`, `link` (its kind), `to` and its
-//!   `fields`), once, as the gear lists it from the node it starts at; and a `learned` item for each
+//!   `fields`), once, as the gear lists it from the node it starts at, and only when both ends are
+//!   `thing` items on the page; and a `learned` item for each
 //!   tool that taught the profile a node (`id` of the node, `tool`, `count`). A node that was
 //!   forgotten on the computer, with what it owned and its links, is no longer on the page, and
 //!   its change is a new `token`, so the phone copies the page again. The profile is part of the
@@ -422,6 +423,11 @@ fn fold_into_other(list: &mut Vec<Value>) {
 }
 
 fn profile_items(profile: &ProfileRead) -> Vec<Value> {
+    let ids: BTreeSet<&str> = profile
+        .nodes
+        .iter()
+        .filter_map(|n| n.get("fact_id").and_then(Value::as_str))
+        .collect();
     let mut things = Vec::new();
     let mut links = Vec::new();
     let mut learned = Vec::new();
@@ -444,7 +450,7 @@ fn profile_items(profile: &ProfileRead) -> Vec<Value> {
             "value": value,
             "time": time,
         });
-        if let Some(space) = text("space").or_else(|| value.get("space").and_then(Value::as_str)) {
+        if let Some(space) = value.get("space").and_then(Value::as_str) {
             item["space"] = json!(space);
         }
         if let Some(owner) = text("owner") {
@@ -459,9 +465,12 @@ fn profile_items(profile: &ProfileRead) -> Vec<Value> {
                 continue;
             };
             for neighbour in group["neighbours"].as_array().into_iter().flatten() {
+                // A link to a node that is not on the page (forgotten, or cut off) is left out.
                 let (Some("out"), Some(to)) = (
                     neighbour["direction"].as_str(),
-                    neighbour["node"]["fact_id"].as_str(),
+                    neighbour["node"]["fact_id"]
+                        .as_str()
+                        .filter(|to| ids.contains(to)),
                 ) else {
                     continue;
                 };
