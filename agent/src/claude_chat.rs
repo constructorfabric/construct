@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use chat_core::chat::{External, ExternalRun, ExternalTurn, Outcome, StepFn};
+use chat_core::chat::{External, ExternalRun, ExternalTurn, Outcome, Step, StepFn};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -120,7 +120,7 @@ impl ClaudeChat {
         if let Err(reason) = no_link_leads_out(&root) {
             return Outcome::Failed(reason.into());
         }
-        let mut resume = turn.resume;
+        let mut resume = turn.resume.is_some();
         for _ in 0..2 {
             match self
                 .attempt(&program, &search, &root, &turn, resume, &mut *step)
@@ -143,9 +143,14 @@ impl ClaudeChat {
         resume: bool,
         step: Steps<'_>,
     ) -> Attempt {
+        let session = if resume {
+            turn.resume.unwrap_or(turn.fresh)
+        } else {
+            turn.fresh
+        };
         let mut command = Command::new(program);
         command
-            .args(arguments(root, resume, turn.conversation))
+            .args(arguments(root, resume, session))
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -163,9 +168,12 @@ impl ClaudeChat {
             return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
         };
         let mut group = Group(child.id());
+        let _ = step(Step::Session(session));
         let stderr = child.stderr.take().map(drain_stderr);
         let mut reader = Reader::default();
-        let driven = self.drive(&mut child, turn, &mut reader, &mut *step).await;
+        let driven = self
+            .drive(&mut child, turn, resume, &mut reader, &mut *step)
+            .await;
         let stopped = matches!(driven, Driven::Ended(Outcome::Stopped));
         reader.close_open(
             &mut *step,
@@ -198,6 +206,7 @@ impl ClaudeChat {
         &self,
         child: &mut Child,
         turn: &ExternalTurn<'_>,
+        resume: bool,
         reader: &mut Reader,
         step: Steps<'_>,
     ) -> Driven {
@@ -206,7 +215,7 @@ impl ClaudeChat {
         };
         let message = json!({
             "type": "user",
-            "message": { "role": "user", "content": [{ "type": "text", "text": turn.message }] },
+            "message": { "role": "user", "content": content(turn, resume) },
         });
         // A message larger than the pipe, to a `claude` that does not read, would block here.
         let message = message.to_string();
@@ -315,8 +324,33 @@ enum Driven {
     Closed,
 }
 
+/// The content blocks of the message of a turn. The prompt before the person's text is the same
+/// from turn to turn, so the cache holds: a new session first gets the conversation so far, and
+/// the facts come after the person's text, in a turn of their own only when they changed. They are
+/// never in the system prompt and never in the stored turn, which the phone copy and the learning
+/// of facts read.
+fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
+    let mut blocks = Vec::new();
+    if !resume && !turn.earlier.is_empty() {
+        blocks.push(json!({ "type": "text", "text": format!(
+            "This conversation is continued from an earlier one. This is what was said so far, \
+             for your context; do not answer it again.\n<earlier>\n{}\n</earlier>",
+            turn.earlier
+        )}));
+    }
+    blocks.push(json!({ "type": "text", "text": turn.message }));
+    if !resume || turn.facts_changed {
+        blocks.push(json!({ "type": "text", "text": format!(
+            "(A note from the app, not from the user, to read before you answer. What is known \
+             about the user: {}\nThis replaces any earlier such note.)",
+            turn.facts
+        )}));
+    }
+    blocks
+}
+
 /// The arguments of `claude` for a turn in the folder `root`.
-fn arguments(root: &Path, resume: bool, conversation: &str) -> Vec<String> {
+fn arguments(root: &Path, resume: bool, session: &str) -> Vec<String> {
     // Rules name an absolute path as `//` and the path without its first slash.
     let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
     let list = |kinds: &[&str], scope: &str| {
@@ -353,7 +387,7 @@ fn arguments(root: &Path, resume: bool, conversation: &str) -> Vec<String> {
         "--setting-sources",
         "user",
         if resume { "--resume" } else { "--session-id" },
-        conversation,
+        session,
     ]
     .map(str::to_owned)
     .to_vec()
