@@ -38,9 +38,7 @@ use serde_json::{Value, json};
 
 use crate::erase::OwnStore;
 use crate::follow::rfc3339;
-use crate::records::{
-    FileSink, SCREEN_SOURCE, ends_cleanly, private_dirs, private_options, read_lines, sync_chain,
-};
+use crate::records::{FileSink, SCREEN_SOURCE, append_line, private_options, read_lines};
 use crate::settings::Settings;
 use crate::sync::lock;
 
@@ -388,36 +386,14 @@ impl Store {
             self.run = Some(done);
             return Ok(());
         }
-        let new_dir = !self.dir.exists();
-        private_dirs(&self.data_dir, &self.dir)?;
-        let mut file = private_options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)?;
-        // A torn last line (a crash in the middle of a write) is left as it is: it is skipped by
-        // the readers, and this line starts on a line of its own.
-        let mut bytes = Vec::new();
-        if !ends_cleanly(&mut file)? {
-            bytes.push(b'\n');
-        }
         let line = Line {
             time: time.clone(),
             until: time,
             samples: 1,
             reading: sample.reading.clone(),
         };
-        let start = file.seek(SeekFrom::End(0))?;
-        let offset = start + bytes.len() as u64;
         let encoded = encode(&line)?;
-        bytes.extend(&encoded);
-        file.write_all(&bytes)?;
-        file.sync_data()?;
-        // A first write made the folders: their entries are made durable, the data directory last.
-        if new_dir || start == 0 {
-            sync_chain(&path, &self.data_dir)?;
-        }
+        let offset = append_line(&self.data_dir, &self.dir, &path, &encoded)?;
         self.run = Some(Run {
             path,
             offset,

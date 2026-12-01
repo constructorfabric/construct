@@ -29,7 +29,7 @@
 //! text.
 
 use std::fmt;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -41,10 +41,7 @@ use tokio::sync::Semaphore;
 
 use crate::erase::OwnStore;
 use crate::follow::rfc3339;
-use crate::records::{
-    FileSink, SCREENSHOT_SOURCE, ends_cleanly, private_dirs, private_options, read_lines,
-    sync_chain,
-};
+use crate::records::{FileSink, SCREENSHOT_SOURCE, append_line, read_lines};
 use crate::screen::{
     self, Clock, Failure, Reasons, SIGNALS_REASONS, Signals, SystemClock, bounded_call, local_day,
 };
@@ -467,30 +464,11 @@ impl ShotTimes {
 
     fn write(&self, at: SystemTime) -> io::Result<()> {
         let time = rfc3339(at).ok_or_else(|| io::Error::other("time"))?;
-        let mut bytes = serde_json::to_vec(&Shot { time }).map_err(io::Error::other)?;
-        bytes.push(b'\n');
+        let mut line = serde_json::to_vec(&Shot { time }).map_err(io::Error::other)?;
+        line.push(b'\n');
         let path = self.day_path(&local_day(at));
         let _writing = lock(&self.0.writing);
-        let new_dir = !self.0.dir.exists();
-        private_dirs(&self.0.data_dir, &self.0.dir)?;
-        let mut file = private_options()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(&path)?;
-        let created = file.metadata()?.len() == 0;
-        // A torn last line (a crash in the middle of a write) is left as it is: it is skipped by
-        // the readers, and this line starts on a line of its own.
-        if !ends_cleanly(&mut file)? {
-            bytes.insert(0, b'\n');
-        }
-        file.write_all(&bytes)?;
-        file.sync_data()?;
-        // A first write made the folders: their entries are made durable, the data directory last.
-        if new_dir || created {
-            sync_chain(&path, &self.0.data_dir)?;
-        }
-        Ok(())
+        append_line(&self.0.data_dir, &self.0.dir, &path, &line).map(drop)
     }
 }
 

@@ -246,22 +246,29 @@ impl Reader for Spy {
     }
 }
 
-/// Random numbers the test gives, one after the other; none left reads as no number.
+/// Random numbers the test gives, one after the other; none left reads as no number. The time
+/// of each ask is kept, as the source itself saw it.
 struct Units {
     queue: Mutex<VecDeque<f64>>,
-    calls: AtomicUsize,
+    asked: Mutex<Vec<Instant>>,
 }
 
 impl Units {
     fn new(units: &[f64]) -> Arc<Self> {
         Arc::new(Self {
             queue: Mutex::new(units.iter().copied().collect()),
-            calls: AtomicUsize::new(0),
+            asked: Mutex::new(Vec::new()),
         })
     }
 
     fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
+        self.asked.lock().unwrap().len()
+    }
+
+    /// The time between each ask and the one before it.
+    fn gaps(&self) -> Vec<Duration> {
+        let asked = self.asked.lock().unwrap();
+        asked.windows(2).map(|two| two[1] - two[0]).collect()
     }
 
     /// Adds a number for the calls to come.
@@ -272,7 +279,7 @@ impl Units {
 
 impl Random for Units {
     fn unit(&self) -> Option<f64> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.asked.lock().unwrap().push(Instant::now());
         self.queue.lock().unwrap().pop_front()
     }
 }
@@ -738,6 +745,7 @@ fn a_missing_random_number_costs_one_mean_and_the_loop_goes_on() {
     let rig = rig();
     // No number at first: no moment can be set, so the loop waits one mean and asks again.
     let random = Units::new(&[]);
+    let mean = Duration::from_millis(30);
     let shots = Screenshots::with_parts(
         rig.settings.clone(),
         rig.signals.clone(),
@@ -746,7 +754,7 @@ fn a_missing_random_number_costs_one_mean_and_the_loop_goes_on() {
         rig.clock.clone(),
         random.clone(),
         Timing {
-            mean: Duration::from_millis(30),
+            mean,
             ..timing(SECOND, SECOND)
         },
     );
@@ -755,6 +763,14 @@ fn a_missing_random_number_costs_one_mean_and_the_loop_goes_on() {
         wait_for(|| random.calls() >= 3),
         "the loop did not ask again"
     );
+    // The source saw each ask: a wait of one mean lies between two, and a loop that spins on a
+    // missing number would have asked again at once.
+    for gap in &random.gaps()[..2] {
+        assert!(
+            *gap >= mean,
+            "the loop asked again after {gap:?}, not after one mean"
+        );
+    }
     assert_eq!(rig.camera.captures(), 0);
     // Numbers come back: the loop takes its screenshots again.
     for _ in 0..10 {

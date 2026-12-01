@@ -517,6 +517,39 @@ pub(crate) fn sync_chain(path: &Path, data_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Adds `line` (it ends with its own newline) to the file at `path` and makes it durable, for the
+/// stores that sync every line. The folders from `data_dir` down to `dir` are made as user-only,
+/// and made durable with the file when either of them is new. A torn last line (a crash in the
+/// middle of a write) is left as it is: the readers skip it, and `line` starts on a line of its
+/// own. Returns the offset at which `line` starts.
+pub(crate) fn append_line(
+    data_dir: &Path,
+    dir: &Path,
+    path: &Path,
+    line: &[u8],
+) -> io::Result<u64> {
+    let new_dir = !dir.exists();
+    private_dirs(data_dir, dir)?;
+    let mut file = private_options()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    let len = file.metadata()?.len();
+    let mut bytes = Vec::with_capacity(line.len() + 1);
+    if !ends_cleanly(&mut file)? {
+        bytes.push(b'\n');
+    }
+    let offset = len + bytes.len() as u64;
+    bytes.extend_from_slice(line);
+    file.write_all(&bytes)?;
+    file.sync_data()?;
+    if new_dir || len == 0 {
+        sync_chain(path, data_dir)?;
+    }
+    Ok(offset)
+}
+
 /// Whether a file is empty or ends with a newline.
 pub(crate) fn ends_cleanly(file: &mut File) -> io::Result<bool> {
     let len = file.metadata()?.len();
