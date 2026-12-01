@@ -522,6 +522,7 @@ pub(crate) fn sync_chain(path: &Path, data_dir: &Path) -> io::Result<()> {
 /// and made durable with the file when either of them is new. A torn last line (a crash in the
 /// middle of a write) is left as it is: the readers skip it, and `line` starts on a line of its
 /// own. Returns the offset at which `line` starts.
+#[cfg(unix)]
 pub(crate) fn append_line(
     data_dir: &Path,
     dir: &Path,
