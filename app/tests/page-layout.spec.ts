@@ -311,7 +311,8 @@ test('the Settings page keeps its blocks wide apart with a running agent', async
   await openPage(page, 'Settings');
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pair a phone' })).toBeVisible();
-  await expectBlocksApart(page, 6, wideGap, 'Settings');
+  // The chat's choice, the model form, the dashboard, collection, phones and your data.
+  await expectBlocksApart(page, 7, wideGap, 'Settings');
 });
 
 test('the Status page keeps its blocks apart without an agent', async ({ page, session }) => {
