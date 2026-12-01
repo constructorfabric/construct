@@ -487,3 +487,128 @@
   margin: var(--space-1) 0 0;
   color: var(--muted-foreground);
 }
+
+/* The Time tracker: time spent by project, activity or ticket, and the list of tasks. */
+.spent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.spentHead {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
+}
+
+.spentTotal {
+  font-size: var(--text-heading-size, 1.5rem);
+  font-weight: 600;
+  margin: 0;
+}
+
+.spentRows,
+.taskRows {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.spentRow {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(8rem, 1fr) minmax(6rem, 3fr) minmax(10rem, auto);
+  padding-block: var(--space-2);
+}
+
+.spentRow:first-child {
+  border-top: 0;
+}
+
+.spentName {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.spentSub,
+.taskMeta {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+}
+
+.spentBar {
+  min-width: 0;
+}
+
+.spentNumber,
+.taskTime {
+  text-align: end;
+  white-space: nowrap;
+}
+
+.ticketLink {
+  background: none;
+  border: 0;
+  color: var(--primary);
+  cursor: pointer;
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  padding: 0;
+  text-align: start;
+}
+
+.ticketLink:hover {
+  text-decoration: underline;
+}
+
+.taskList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.taskFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.taskFilter {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.taskRow {
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: var(--space-4);
+  justify-content: space-between;
+  padding-block: var(--space-2);
+}
+
+.taskHead {
+  border-top: 0;
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+  font-weight: 600;
+}
+
+.taskBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The title keeps the place it has on every page; the switch sits level with its top. */
+.trackerHead {
+  align-items: flex-start;
+}

@@ -279,6 +279,25 @@ fn digest(parts: &[&[u8]]) -> String {
     hex::encode(hash.finalize())
 }
 
+/// The widget kinds the phone's app draws. The Time tracker's blocks (`time_spent` and `task_list`)
+/// are left out of the document it is given: it drops a kind it does not know, and the agent need
+/// not count numbers for them. The phone has the Time tracker's tasks in items of their own.
+const PHONE_KINDS: [&str; 4] = ["total", "bars_per_day", "table", "day_summary"];
+
+fn for_the_phone(mut document: Value) -> Value {
+    if let Some(widgets) = document
+        .pointer_mut("/payload/widgets")
+        .and_then(Value::as_array_mut)
+    {
+        widgets.retain(|w| {
+            w.get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| PHONE_KINDS.contains(&kind))
+        });
+    }
+    document
+}
+
 fn token(part: &str, basis: &str) -> String {
     digest(&[
         b"sync",
@@ -841,7 +860,7 @@ impl Engine {
     fn plan(&self) -> Result<Dash, Reason> {
         let calendar = self.calendar.as_ref();
         let zone = calendar.name();
-        let document = self.data.document()?;
+        let document = self.data.document()?.map(for_the_phone);
         let payload = match &document {
             Some(document) => Some(
                 dashboard_numbers::payload_of(Some(document))

@@ -1,6 +1,6 @@
 //! The dashboard: a document, kept in the workspace, that is an instance of a registered type.
 //!
-//! `DashboardV1` is the base type and `ActivityDashboardV3` the type derived from it; a kind
+//! `DashboardV1` is the base type and `ActivityDashboardV4` the type derived from it; a kind
 //! for another audience is one more derived struct. `#[gts_type_schema]` submits each schema to
 //! the link-time inventory, which the host's types registry reads when it starts.
 //!
@@ -24,9 +24,14 @@ pub const BASE_TYPE: &str = gts_id!("cf.construct.core.dashboard.v1~");
 /// The registry that holds a type refuses a new definition of it that it cannot prove accepts
 /// every document the old one accepted, and a longer list of names in `group_by` is not provable
 /// (see the tests of the schema). So the groupings of the time on screen came with a new major
-/// version again: `activity`, `product` and `task` came with the third, and [`ACTIVITY_TYPE_V2`]
+/// version again: `activity`, `product` and `task` came with the third, the Time tracker's blocks
+/// (`time_spent` and `task_list`) with the fourth, and [`ACTIVITY_TYPE_V3`], [`ACTIVITY_TYPE_V2`]
 /// and [`ACTIVITY_TYPE_V1`] are the ones before it.
 pub const ACTIVITY_TYPE: &str =
+    gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v4~");
+/// The activity dashboard as the builds with the tasks wrote it, before the Time tracker's blocks.
+/// A document of this type is still read and shown.
+pub const ACTIVITY_TYPE_V3: &str =
     gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~");
 /// The activity dashboard as the builds with the time on screen wrote it. A document of this type
 /// is still read and shown.
@@ -121,6 +126,12 @@ pub enum WidgetKind {
     Table,
     /// The summary of the end of the day.
     DaySummary,
+    /// The Time tracker's "Time spent": the total of the period and its rows by project,
+    /// activity type or ticket, `group_by` naming the first the page shows. AI sessions only.
+    TimeSpent,
+    /// The Time tracker's list of tasks, each with its product, project, activity, ticket and time, with
+    /// filters; a ticket opens the sessions behind its task. AI sessions only.
+    TaskList,
 }
 
 /// What a table groups the time by.
@@ -200,7 +211,7 @@ pub struct Widget {
     #[schemars(length(min = 1, max = 64), regex(pattern = r"^[a-z0-9_-]+$"))]
     pub id: String,
     pub kind: WidgetKind,
-    /// What a table groups by; a table has it and no other widget does.
+    /// What a table groups by; a table has it, and the time spent may name the grouping it opens on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_by: Option<GroupBy>,
     /// The widget's own period; the dashboard's when left out.
@@ -222,11 +233,11 @@ pub struct Widget {
 #[gts_type_schema(
     dir_path = "schemas",
     base = DashboardV1,
-    type_id = gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~"),
+    type_id = gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v4~"),
     description = "The activity dashboard: a developer's time by project and ticket. It lists the widgets of the page, each with a kind, a place on a grid of 12 columns and optionally its own period, sessions, source and filter, and holds the projects the page hides and the names it shows for projects. The source of time is AI sessions or On screen, and a document with none reads as AI sessions.",
     properties = "period,sessions,source,widgets,hidden_projects,project_names"
 )]
-pub struct ActivityDashboardV3 {
+pub struct ActivityDashboardV4 {
     /// The period of every widget that has none of its own.
     pub period: Period,
     /// The sessions of every widget that has none of its own.
@@ -272,7 +283,7 @@ pub fn base_schema() -> Value {
 /// The schema of the activity dashboard type.
 #[must_use]
 pub fn activity_schema() -> Value {
-    ActivityDashboardV3::gts_schema_with_refs()
+    ActivityDashboardV4::gts_schema_with_refs()
 }
 
 /// The schema a document of the activity type must pass, in one piece: the base type's schema and
@@ -344,7 +355,7 @@ pub fn validate(schema: &Value, document: &Value) -> Result<(), Violation> {
 
 /// Whether `type_id` is a type of the activity dashboard before the current one.
 fn is_earlier_type(type_id: &Value) -> bool {
-    *type_id == ACTIVITY_TYPE_V1 || *type_id == ACTIVITY_TYPE_V2
+    *type_id == ACTIVITY_TYPE_V1 || *type_id == ACTIVITY_TYPE_V2 || *type_id == ACTIVITY_TYPE_V3
 }
 
 /// [`validate`] for the activity dashboard.
@@ -362,8 +373,10 @@ pub fn validate_activity(document: &Value) -> Result<(), Violation> {
 }
 
 /// The rules of the widgets that a schema cannot carry: a widget stays inside the grid, ids are
-/// unique, only a table names what it groups by, and a widget asks only what its source can
+/// unique, only a table and the time spent name what they group by, and a widget asks only what its source can
 /// answer.
+// One check after another on one widget: cutting it up would only pass the widget around.
+#[allow(clippy::too_many_lines)]
 fn check_rules(document: &Value) -> Result<(), Violation> {
     let Some(widgets) = document
         .pointer("/payload/widgets")
@@ -398,15 +411,31 @@ fn check_rules(document: &Value) -> Result<(), Violation> {
                 "the widget does not fit in the 12 columns of the grid",
             ));
         }
-        let is_table = widget.get("kind").and_then(Value::as_str) == Some("table");
+        let kind = widget.get("kind").and_then(Value::as_str);
+        let is_table = kind == Some("table");
+        let is_tracker = matches!(kind, Some("time_spent" | "task_list"));
         let grouped = widget
             .get("group_by")
             .is_some_and(|group_by| !group_by.is_null());
         if is_table && !grouped {
             return Err(violation("/group_by", "a table needs group_by"));
         }
-        if !is_table && grouped {
-            return Err(violation("/group_by", "only a table has group_by"));
+        if grouped && !is_table && kind != Some("time_spent") {
+            return Err(violation(
+                "/group_by",
+                "only a table and the time spent have group_by",
+            ));
+        }
+        if kind == Some("time_spent")
+            && widget
+                .get("group_by")
+                .and_then(Value::as_str)
+                .is_some_and(|by| !matches!(by, "project" | "ticket" | "activity"))
+        {
+            return Err(violation(
+                "/group_by",
+                "the time spent is grouped by project, activity or ticket",
+            ));
         }
         let source = widget
             .get("source")
@@ -426,6 +455,12 @@ fn check_rules(document: &Value) -> Result<(), Violation> {
             ));
         }
         if source == Source::OnScreen {
+            if is_tracker {
+                return Err(violation(
+                    "/kind",
+                    "the Time tracker's blocks are of AI sessions only",
+                ));
+            }
             if widget.get("kind").and_then(Value::as_str) == Some("day_summary") {
                 return Err(violation(
                     "/kind",
@@ -464,10 +499,32 @@ fn default_widget(id: &str, kind: &str, group_by: Option<&str>, at: [u32; 4]) ->
     widget
 }
 
-/// The document written at the first start: this week, the user's own sessions, a total, bars
-/// per day, a table by project, a table by ticket and the summary of the end of the day.
+/// The document written at the first start: the Time tracker. The page counts a week, or a day
+/// when the person turns to Day, and shows the time spent (by project, activity type or ticket)
+/// and the list of tasks.
 #[must_use]
 pub fn default_activity() -> Value {
+    json!({
+        "type": ACTIVITY_TYPE,
+        "title": "Time tracker",
+        "payload": {
+            "period": "this_week",
+            "sessions": "own",
+            "widgets": [
+                default_widget("time-spent", "time_spent", Some("project"), [0, 0, 12, 6]),
+                default_widget("tasks", "task_list", None, [0, 6, 12, 11]),
+            ],
+            "hidden_projects": [],
+            "project_names": {},
+        },
+    })
+}
+
+/// The document earlier builds wrote at the first start, in the current type: a total, bars per
+/// day, a table by project, a table by ticket and the summary of the end of the day. A file that
+/// is still this one is moved to the Time tracker ([`migrate_earlier_default`]).
+#[must_use]
+pub fn earlier_default_activity() -> Value {
     json!({
         "type": ACTIVITY_TYPE,
         "title": "Activity",
@@ -487,17 +544,35 @@ pub fn default_activity() -> Value {
     })
 }
 
-/// [`default_activity`] with the time on screen below it: a total, bars per day and a table by
-/// application, by site and by ticket. The document of a computer that collects the screen.
-#[must_use]
-pub fn default_activity_with_screen() -> Value {
-    let mut document = default_activity();
+/// `document` with the time on screen below its widgets, from `first_row`: a total, bars per day
+/// and a table by application, by site and by ticket.
+fn with_screen(mut document: Value, first_row: u32) -> Value {
     let screen = [
-        default_widget("screen-total", "total", None, [0, 14, 12, 2]),
-        default_widget("screen-per-day", "bars_per_day", None, [0, 16, 12, 4]),
-        default_widget("screen-by-app", "table", Some("app"), [0, 20, 4, 5]),
-        default_widget("screen-by-site", "table", Some("site"), [4, 20, 4, 5]),
-        default_widget("screen-by-ticket", "table", Some("ticket"), [8, 20, 4, 5]),
+        default_widget("screen-total", "total", None, [0, first_row, 12, 2]),
+        default_widget(
+            "screen-per-day",
+            "bars_per_day",
+            None,
+            [0, first_row + 2, 12, 4],
+        ),
+        default_widget(
+            "screen-by-app",
+            "table",
+            Some("app"),
+            [0, first_row + 6, 4, 5],
+        ),
+        default_widget(
+            "screen-by-site",
+            "table",
+            Some("site"),
+            [4, first_row + 6, 4, 5],
+        ),
+        default_widget(
+            "screen-by-ticket",
+            "table",
+            Some("ticket"),
+            [8, first_row + 6, 4, 5],
+        ),
     ];
     if let Some(widgets) = document
         .pointer_mut("/payload/widgets")
@@ -509,6 +584,19 @@ pub fn default_activity_with_screen() -> Value {
         }
     }
     document
+}
+
+/// [`default_activity`] with the time on screen below it. The document of a computer that
+/// collects the screen.
+#[must_use]
+pub fn default_activity_with_screen() -> Value {
+    with_screen(default_activity(), 17)
+}
+
+/// [`earlier_default_activity`] with the time on screen below it, as earlier builds wrote it.
+#[must_use]
+pub fn earlier_default_activity_with_screen() -> Value {
+    with_screen(earlier_default_activity(), 14)
 }
 
 fn write_document(workspace: &Workspace, document: &Value) -> Result<(), Error> {
@@ -548,6 +636,45 @@ pub fn ensure_default_for(workspace: &Workspace, screen: bool) -> Result<bool, E
     Ok(true)
 }
 
+/// Moves a dashboard that is still the default of earlier builds to the Time tracker: the page
+/// with the screen's widgets below it becomes the Time tracker with them, and the one without them
+/// the Time tracker, with the screen's widgets when `screen` is set. A document that differs in
+/// anything, or that is not a document, is the person's (or the chat's) and is not touched.
+/// Returns whether the file was written.
+///
+/// # Errors
+/// The workspace refuses to read or write the file.
+pub fn migrate_earlier_default(
+    workspace: &Workspace,
+    max_bytes: u64,
+    screen: bool,
+) -> Result<bool, Error> {
+    let text = match workspace.read_whole(ACTIVITY_FILE, max_bytes) {
+        Ok(text) => text,
+        Err(Error::NotFound) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let Ok(mut document) = serde_json::from_str::<Value>(&text) else {
+        return Ok(false);
+    };
+    if is_earlier_type(&document["type"]) {
+        document["type"] = json!(ACTIVITY_TYPE);
+    }
+    let moved = if document == earlier_default_activity() {
+        if screen {
+            default_activity_with_screen()
+        } else {
+            default_activity()
+        }
+    } else if document == earlier_default_activity_with_screen() {
+        default_activity_with_screen()
+    } else {
+        return Ok(false);
+    };
+    write_document(workspace, &moved)?;
+    Ok(true)
+}
+
 /// Puts the time on screen into the dashboard when the file is still the default as it was
 /// written without it. A document that differs in anything, or that is not a document, is the
 /// person's (or the chat's) and is not touched. Returns whether the file was written.
@@ -567,12 +694,19 @@ pub fn offer_screen(workspace: &Workspace, max_bytes: u64) -> Result<bool, Error
     if is_earlier_type(&document["type"]) {
         document["type"] = json!(ACTIVITY_TYPE);
     }
-    if document != default_activity() {
+    let screen = if document == default_activity() {
+        default_activity_with_screen()
+    } else if document == earlier_default_activity() {
+        // The page of earlier builds, untouched, is moved to the Time tracker when the agent
+        // starts ([`migrate_earlier_default`]). It is still seen here when that write failed or
+        // the file became that page later; with the screen turned on it gets the screen below.
+        default_activity_with_screen()
+    } else {
         return Ok(false);
-    }
+    };
     // A save that lands between the read above and the replacement below is written over: the
     // window is the time to parse a small document, and it cannot be closed without a lock on the
     // file, which the chat's file tools do not take, as for the edits of the dashboard.
-    write_document(workspace, &default_activity_with_screen())?;
+    write_document(workspace, &screen)?;
     Ok(true)
 }

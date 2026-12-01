@@ -10,7 +10,7 @@ use connectors::{Author, Record, Role, Turn as Prompt};
 use construct_agent::activity::Feed;
 use construct_agent::chat::tool::{ChatTool, ChatTools, setup_tools, standard_tools};
 use construct_agent::chat::{Chat, Link};
-use construct_agent::dashboard::{ACTIVITY_FILE, default_activity, ensure_default};
+use construct_agent::dashboard::{ACTIVITY_FILE, ensure_default};
 use construct_agent::dashboard_setup::SetupJob;
 use construct_agent::manage::Manager;
 use construct_agent::records::{FileSink, Sink};
@@ -133,9 +133,11 @@ pub fn findings() -> Value {
     })
 }
 
+include!("classic.rs");
+
 /// A dashboard document with these hidden projects and names.
 pub fn dashboard(hidden: &[&str], names: &Value) -> Value {
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(hidden);
     document["payload"]["project_names"] = names.clone();
     document

@@ -1,0 +1,231 @@
+import { addDays, differenceInCalendarDays, format, startOfDay } from 'date-fns';
+import type {
+  DashboardDocument,
+  GroupMinutes,
+  Period,
+  TaskRow,
+  Widget,
+} from '../dashboard-protocol';
+import { t } from '../translation';
+import { mondayOf } from './dashboard-period';
+
+/** Whether the page counts a day or a week: the Day / Week switch of the Time tracker. */
+export type TrackerView = 'day' | 'week';
+
+/** The ways the time spent is added up. */
+export type SpentBy = 'project' | 'activity' | 'ticket';
+
+export const spentByValues: readonly SpentBy[] = ['project', 'activity', 'ticket'];
+
+/** A task of the page: the agent's row with its time in whole minutes. */
+export interface Task extends TaskRow {
+  readonly key: string;
+  readonly minutes: number;
+}
+
+/** One row of the time spent. */
+export interface SpentRow {
+  readonly name: string;
+  readonly minutes: number;
+  /** How many tasks the row adds up. */
+  readonly tasks: number;
+  /** The project of the first task, which a ticket row names under it. */
+  readonly project: string;
+}
+
+/** The agent's group key of the time with no ticket, which a by-ticket row opens by. */
+export const noTicket = 'No ticket';
+
+export function isTrackerWidget(widget: Widget): boolean {
+  return widget.kind === 'time_spent' || widget.kind === 'task_list';
+}
+
+/** Whether the document has a block of the Time tracker, which the page then draws as one. */
+export function hasTracker(document: DashboardDocument | null): boolean {
+  return document?.widgets.some(isTrackerWidget) === true;
+}
+
+/** The period of a block of the Time tracker: its own, else the one the Day / Week switch names. */
+export function trackerPeriod(widget: Widget, view: TrackerView): Period {
+  return widget.period ?? (view === 'day' ? 'today' : 'this_week');
+}
+
+/**
+ * The time of each task in whole minutes, so that the rows add up to the total shown. The
+ * agent's minutes are fractions; each task gets its whole minutes and the minutes left over to
+ * make the total go to the tasks with the largest fractions.
+ */
+export function tasksOf(groups: readonly GroupMinutes[], total: number): Task[] {
+  const tasks = groups.flatMap((group) =>
+    group.task === undefined ? [] : [{ ...group.task, key: group.key, minutes: group.minutes }],
+  );
+  const floors = tasks.map((task) => Math.floor(task.minutes));
+  let left = Math.round(total) - floors.reduce((sum, minutes) => sum + minutes, 0);
+  const order = tasks
+    .map((task, index) => ({ index, fraction: task.minutes - Math.floor(task.minutes) }))
+    .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (const { index } of order) {
+    if (left <= 0) {
+      break;
+    }
+    floors[index] = (floors[index] ?? 0) + 1;
+    left -= 1;
+  }
+  return tasks
+    .map((task, index) => ({ ...task, minutes: floors[index] ?? 0 }))
+    .filter((task) => task.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name));
+}
+
+function nameOf(task: Task, by: SpentBy): string {
+  switch (by) {
+    case 'project':
+      return task.project;
+    case 'activity':
+      return task.activity;
+    case 'ticket':
+      return task.ticket === '' ? noTicket : task.ticket;
+  }
+}
+
+/** The tasks added up by project, activity or ticket, the longest first and no ticket last. */
+export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
+  const rows = new Map<string, { minutes: number; tasks: number; project: string }>();
+  for (const task of tasks) {
+    const name = nameOf(task, by);
+    const row = rows.get(name) ?? { minutes: 0, tasks: 0, project: task.project };
+    row.minutes += task.minutes;
+    row.tasks += 1;
+    rows.set(name, row);
+  }
+  return [...rows]
+    .map(([name, row]) => ({ name, ...row }))
+    .sort(
+      (a, b) =>
+        Number(a.name === noTicket) - Number(b.name === noTicket) ||
+        b.minutes - a.minutes ||
+        a.name.localeCompare(b.name),
+    );
+}
+
+/** A share of the whole, in whole percent; none of nothing. */
+export function percent(part: number, whole: number): number {
+  return whole === 0 ? 0 : Math.round((part / whole) * 100);
+}
+
+/** `9 h 30 min`, `4 h`, `45 min`: time as the Time tracker shows it. */
+export function trackerTime(minutes: number): string {
+  if (minutes < 60) {
+    return t('TimeTracker.Minutes', { minutes });
+  }
+  const rest = minutes % 60;
+  return rest === 0
+    ? t('TimeTracker.Hours', { hours: Math.floor(minutes / 60) })
+    : t('TimeTracker.HoursMinutes', { hours: Math.floor(minutes / 60), minutes: rest });
+}
+
+/** The tasks that pass the filters of the list; an empty filter lets all through. */
+export function filterTasks(tasks: readonly Task[], project: string, activity: string): Task[] {
+  return tasks.filter(
+    (task) =>
+      (project === '' || task.project === project) &&
+      (activity === '' || task.activity === activity),
+  );
+}
+
+/** The names a filter can pick, in alphabetical order. */
+export function distinct(tasks: readonly Task[], by: 'project' | 'activity'): string[] {
+  return [...new Set(tasks.map((task) => task[by]))].sort((a, b) => a.localeCompare(b));
+}
+
+/** The days the page names: one day, or a Monday to Sunday week, from the day it stands on. */
+export function trackerRange(day: Date, view: TrackerView): readonly [Date, Date] {
+  if (view === 'day') {
+    return [day, day];
+  }
+  const monday = mondayOf(day);
+  return [monday, addDays(monday, 6)];
+}
+
+const iso = (date: Date): string => format(date, 'yyyy-MM-dd');
+
+/** `2026-11-23` for a day, `2026-11-23 to 2026-11-29` for a week. */
+export function periodText(day: Date, view: TrackerView): string {
+  const [from, to] = trackerRange(day, view);
+  return view === 'day' ? iso(from) : `${iso(from)} to ${iso(to)}`;
+}
+
+/** The name of the file a period is exported to. */
+export function csvName(day: Date, view: TrackerView): string {
+  return `time-tracker-${view}-${iso(trackerRange(day, view)[0])}.csv`;
+}
+
+const hours = (minutes: number): string => (minutes / 60).toFixed(2);
+
+/**
+ * One cell of the file. A text that starts like a formula would run when the file is opened in a
+ * spreadsheet, and the texts are those of tracked work, so it gets a quote in front.
+ */
+function cell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/**
+ * The period as a CSV file for a manager: one row for each task, the total, and the totals by
+ * project and by activity type. The byte-order mark makes Excel read it as UTF-8.
+ */
+export function tasksCsv(tasks: readonly Task[], day: Date, view: TrackerView): string {
+  const period = periodText(day, view);
+  const total = tasks.reduce((sum, task) => sum + task.minutes, 0);
+  const rows: string[][] = [
+    ['Period', 'Project', 'Activity type', 'Task', 'Ticket', 'Hours'],
+    ...tasks.map((task) => [
+      period,
+      task.project,
+      task.activity,
+      task.name,
+      task.ticket,
+      hours(task.minutes),
+    ]),
+    [],
+    ['Total', '', '', '', '', hours(total)],
+  ];
+  for (const [title, by] of [
+    ['By project', 'project'],
+    ['By activity type', 'activity'],
+  ] as const) {
+    rows.push([], [title, '', '', '', '', 'Hours', 'Share']);
+    for (const row of spentRows(tasks, by)) {
+      rows.push([row.name, '', '', '', '', hours(row.minutes), `${percent(row.minutes, total)}%`]);
+    }
+  }
+  return `\u{FEFF}${rows.map((row) => row.map(cell).join(',')).join('\r\n')}`;
+}
+
+/** How a period is named in the toolbar: `This week · Nov 23 – Nov 29`, `Yesterday · Tue, Nov 17`. */
+export function trackerLabel(day: Date, view: TrackerView, today: Date): string {
+  if (view === 'day') {
+    const date = format(day, 'EEE, MMM d');
+    const apart = differenceInCalendarDays(day, today);
+    return apart === 0
+      ? t('TimeTracker.Today', { date })
+      : apart === -1
+        ? t('TimeTracker.Yesterday', { date })
+        : date;
+  }
+  const [from, to] = trackerRange(day, view);
+  const range = `${format(from, 'MMM d')} – ${format(to, 'MMM d')}`;
+  // Weeks run Monday to Sunday, as `mondayOf` has them.
+  const weeks = Math.round(differenceInCalendarDays(mondayOf(day), mondayOf(today)) / 7);
+  return weeks === 0
+    ? t('TimeTracker.ThisWeek', { range })
+    : weeks === -1
+      ? t('TimeTracker.LastWeek', { range })
+      : range;
+}
+
+/** Whether the period the page stands on is the one that has today in it, or is after it. */
+export function reachesToday(day: Date, view: TrackerView, today: Date): boolean {
+  return view === 'day' ? startOfDay(day) >= startOfDay(today) : mondayOf(day) >= mondayOf(today);
+}

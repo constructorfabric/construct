@@ -308,13 +308,13 @@ fn two_folders_tied_to_one_project_are_one_group_and_the_groupings_only_case_gro
 fn a_widget_that_groups_by_collection_is_answered_through_the_page_request() {
     let sessions = assigned_sessions(&parse(FINDINGS));
     let mut document = default_activity();
-    let table = document["payload"]["widgets"]
+    document["payload"]["widgets"]
         .as_array_mut()
         .unwrap()
-        .iter_mut()
-        .find(|w| w["id"] == "by-project")
-        .unwrap();
-    table["group_by"] = json!("collection");
+        .push(json!({
+            "id": "by-project", "kind": "table", "group_by": "collection",
+            "position": { "column": 0, "row": 13, "width": 6, "height": 5 }
+        }));
     let id = "by-project";
     let request = json!({
         "widget": id,

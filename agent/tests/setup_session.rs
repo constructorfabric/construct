@@ -13,9 +13,7 @@ use construct_agent::chat::{Chat, Usage};
 
 use construct_agent::chat::setup::{CONVERSATION, INSTRUCTION, Outcome};
 use construct_agent::chat::tool::{ChatTool, ChatTools, setup_tools, standard_tools};
-use construct_agent::dashboard::{
-    ACTIVITY_FILE, default_activity, ensure_default, validate_activity,
-};
+use construct_agent::dashboard::{ACTIVITY_FILE, ensure_default, validate_activity};
 use construct_agent::records::FileSink;
 use construct_agent::settings::Settings;
 use construct_agent::workspace::{DIR_NAME, Workspace};
@@ -199,9 +197,11 @@ fn findings() -> Value {
     })
 }
 
+include!("common/classic.rs");
+
 /// The page for that work: the default widgets, the lab hidden, the shop and blog named.
 fn dashboard() -> Value {
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["lab"]);
     document["payload"]["project_names"] = json!({ "shop": "PLAT", "blog": "BLOG" });
     document
@@ -280,7 +280,7 @@ fn the_session_reads_the_files_and_writes_the_findings_the_report_and_the_dashbo
     let last = results(&bodies[3]);
     assert_eq!(calls(&bodies[3]).last().unwrap(), "render_dashboard");
     let seen = last.last().unwrap();
-    assert!(seen.starts_with("Dashboard \"Activity\""), "{seen}");
+    assert!(seen.starts_with("Dashboard \"Classic\""), "{seen}");
     assert!(!seen.contains("error"), "{seen}");
 }
 
@@ -310,7 +310,7 @@ fn a_document_the_tool_reports_as_broken_is_repaired() {
     );
     let repaired = results(&bodies[4]);
     assert!(
-        repaired[3].starts_with("Dashboard \"Activity\""),
+        repaired[3].starts_with("Dashboard \"Classic\""),
         "{repaired:?}"
     );
     let document = serde_json::from_str::<Value>(&stand.read(ACTIVITY_FILE)).unwrap();

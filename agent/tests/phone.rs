@@ -22,6 +22,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+include!("common/classic.rs");
+
 const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const TTL: Duration = Duration::from_secs(60);
 
@@ -1519,7 +1521,7 @@ mod sync {
     }
 
     fn small_document() -> Value {
-        let mut document = construct_agent::dashboard::default_activity();
+        let mut document = classic_activity();
         document["payload"]["widgets"]
             .as_array_mut()
             .unwrap()
@@ -2297,6 +2299,56 @@ mod sync {
             phone.recv().await.unwrap(),
             json!({"error": "dashboard document too large"})
         );
+    }
+
+    #[tokio::test]
+    async fn the_time_trackers_blocks_are_not_given_to_a_phone_that_does_not_know_them() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            d.document["payload"]["widgets"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id": "tasks", "kind": "task_list",
+                    "position": { "column": 0, "row": 20, "width": 12, "height": 6 }
+                }));
+        });
+        let mut phone = rig.phone().await;
+        phone.send(&json!({"cmd": "sync-document"})).await;
+        let line = phone.recv().await.unwrap();
+        let kinds: Vec<&str> = line["document"]["payload"]["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["total", "table"]);
+        // Its numbers are not counted for the phone either.
+        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        assert!(numbers.iter().all(|n| n["widget"] != "tasks"));
+    }
+
+    #[tokio::test]
+    async fn a_phone_of_the_new_default_page_gets_no_widgets_and_still_gets_the_tracker() {
+        let rig = rig().await;
+        rig.fake
+            .change(|d| d.document = construct_agent::dashboard::default_activity());
+        let mut phone = rig.phone().await;
+        phone.send(&json!({"cmd": "sync-document"})).await;
+        let line = phone.recv().await.unwrap();
+        assert_eq!(line["document"]["payload"]["widgets"], json!([]));
+        let first = pull_tracker(&mut phone).await;
+        assert!(!first.is_empty());
+        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        // No block of the new page is counted as numbers for the phone.
+        assert!(
+            numbers
+                .iter()
+                .all(|n| n["widget"] != "tasks" && n["widget"] != "time-spent")
+        );
+        // The same answer, with the same stamps, when nothing changed.
+        let again = pull_tracker(&mut phone).await;
+        assert_eq!(first, again);
     }
 
     #[tokio::test]

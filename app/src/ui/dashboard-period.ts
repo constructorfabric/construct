@@ -91,12 +91,18 @@ export function periodDays(period: Period, anchor: Date): [DayBounds, ...DayBoun
   }
 }
 
-/** Whether a widget of the document counts a single day, so that the page has to step by a day. */
-export function countsDay(document: DashboardDocument | null): boolean {
+/**
+ * Whether a widget of the document counts a single day, so that the page has to step by a day.
+ * The blocks of the Time tracker count the day when the page's switch is on Day (`day`).
+ */
+export function countsDay(document: DashboardDocument | null, view?: 'day' | 'week'): boolean {
   return (
     document !== null &&
     document.widgets.some(
-      (widget) => widget.kind === 'day_summary' || (widget.period ?? document.period) === 'today',
+      (widget) =>
+        widget.kind === 'day_summary' ||
+        (widget.period ?? document.period) === 'today' ||
+        (view === 'day' && (widget.kind === 'time_spent' || widget.kind === 'task_list')),
     )
   );
 }
@@ -108,8 +114,12 @@ export function countsDay(document: DashboardDocument | null): boolean {
  * a month is not a week, so they cannot follow the week's own days, and the other widgets are the
  * ones the header names.
  */
-export function periodAnchor(document: DashboardDocument | null, day: Date): Date {
-  return countsDay(document) ? day : addDays(mondayOf(day), 6);
+export function periodAnchor(
+  document: DashboardDocument | null,
+  day: Date,
+  view?: 'day' | 'week',
+): Date {
+  return countsDay(document, view) ? day : addDays(mondayOf(day), 6);
 }
 
 /** The days a page shows, as it names them: `Nov 18, 2026`, or `Nov 16 – Nov 22, 2026`. */
