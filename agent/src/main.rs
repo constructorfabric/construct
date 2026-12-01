@@ -622,10 +622,8 @@ fn spawn_follower(
     activity: &construct_agent::activity::Feed,
     erase: Option<construct_agent::follow::Erase>,
 ) -> std::sync::mpsc::Sender<()> {
-    let own_folders = construct_agent::records::data_dir()
-        .map(|data| construct_agent::workspace::agent_session_folders(&data))
-        .unwrap_or_default();
-    let tools = connectors::Registry::builtin_apart(&own_folders);
+    let tools =
+        construct_agent::follow::tools(construct_agent::records::data_dir().ok().as_deref());
     let Some(settings) = settings else {
         // Without the user's switches nothing is collected: no reader starts.
         for name in construct_agent::follow::source_names(&tools) {

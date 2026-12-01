@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Author, ChatGpt, ClaudeCode, ClaudeCodeApart, Codex, Parsed};
+use crate::{Author, ChatGpt, ClaudeCodeApart, Codex, Parsed};
 
 /// What a reader remembers about one file between lines. It can be saved and restored,
 /// so reading continues after a restart in the middle of a file.
@@ -93,12 +93,11 @@ impl Registry {
 /// The tools of this crate. A new tool is one module and one line here.
 #[must_use]
 pub fn tools() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(ClaudeCode), Box::new(Codex), Box::new(ChatGpt)]
+    tools_apart(&[])
 }
 
-/// [`tools`], with Claude Code leaving out the sessions run in `folders`.
-#[must_use]
-pub fn tools_apart(folders: &[PathBuf]) -> Vec<Box<dyn Tool>> {
+/// The tools of [`tools`], with Claude Code leaving out the sessions run in `folders`.
+fn tools_apart(folders: &[PathBuf]) -> Vec<Box<dyn Tool>> {
     vec![
         Box::new(ClaudeCodeApart::new(folders)),
         Box::new(Codex),
