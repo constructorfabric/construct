@@ -1,8 +1,9 @@
 //! What a harness with a session of its own (Claude Code) has seen of a conversation.
 //!
 //! The chat keeps the account in the conversation's own records, never in the harness's files: when
-//! an answer of the harness ends, a hidden `claude_session` call and its result are stored after it,
-//! naming the session. The session has seen every record up to the last such pair. A conversation
+//! an answer of the harness ends by itself, and nothing else was stored in the conversation
+//! meanwhile, a hidden `claude_session` call and its result are stored after it, naming the
+//! session. The session has seen every record up to the last such pair. A conversation
 //! whose records after that pair hold anything but hidden calls (a turn a model answered, a message
 //! written elsewhere) has turns the session has not seen: the next turn starts a new session and
 //! gets the conversation from the records, as `earlier` writes it.

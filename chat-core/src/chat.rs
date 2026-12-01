@@ -140,7 +140,8 @@ pub struct ExternalTurn<'a> {
     /// The conversation before this message as a text, for a new session. Empty when there is none.
     pub earlier: &'a str,
     /// The person's facts for this turn: the text of the `recall_facts` result, or the one that
-    /// says memory is off.
+    /// says memory is off. As the facts are, not quoted: a harness that puts them in a block
+    /// quotes them with `handoff::quote`, as `earlier` already is.
     pub facts: &'a str,
     /// The facts differ from those the conversation held before this turn. A session that is
     /// continued gets them only then; a new one always does.
@@ -836,17 +837,19 @@ impl Chat {
     }
 
     /// Whether a message of the person was stored in the conversation after the turn stored at
-    /// `since`: nothing else of the answer is a user turn. A conversation that cannot be read
-    /// counts as written to.
+    /// `since`: nothing else of the answer is a user turn. A conversation that cannot be read, or
+    /// that no longer holds the turn (it was deleted), counts as written to.
     fn written_elsewhere(&self, conversation: &str, since: &str) -> bool {
         let Ok(records) = self.read(conversation) else {
             return true;
         };
-        let after = records
+        let Some(at) = records
             .iter()
             .position(|r| matches!(r, Record::Turn(t) if t.time == since))
-            .map_or(0, |at| at + 1);
-        records[after..]
+        else {
+            return true;
+        };
+        records[at + 1..]
             .iter()
             .any(|r| matches!(r, Record::Turn(t) if t.role == Role::User))
     }
