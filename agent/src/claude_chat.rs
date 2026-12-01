@@ -329,6 +329,12 @@ enum Driven {
     Closed,
 }
 
+/// What the blocks of the app begin and end with. Claude Code writes the message to its own session
+/// file, and the `claude` connector leaves out a user block that begins with this tag, so the
+/// blocks are not read back as the person's words.
+const HARNESS_OPEN: &str = "<system-reminder>";
+const HARNESS_CLOSE: &str = "</system-reminder>";
+
 /// The content blocks of the message of a turn. What goes before the person's text is the same from
 /// turn to turn, so the prompt cache holds. A session that has not seen the conversation (a new
 /// one, or one the chat did not expect to use) first gets it, as it is in the records, and the
@@ -341,17 +347,19 @@ fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
     let mut blocks = Vec::new();
     if !seen && !turn.earlier.is_empty() {
         blocks.push(json!({ "type": "text", "text": format!(
-            "This conversation is continued from an earlier one. This is what was said so far, \
-             for your context; do not answer it again.\n<earlier>\n{}\n</earlier>",
+            "{HARNESS_OPEN}\nThis conversation is continued from an earlier one. This is what was \
+             said so far, for your context; do not answer it again.\n<earlier>\n{}\n</earlier>\n\
+             {HARNESS_CLOSE}",
             turn.earlier
         )}));
     }
     blocks.push(json!({ "type": "text", "text": turn.message }));
     if !seen || turn.facts_changed {
         blocks.push(json!({ "type": "text", "text": format!(
-            "(A note from the app, not from the user, to read before you answer. What is known \
-             about the user: {}\nThis replaces any earlier such note.)",
-            turn.facts
+            "{HARNESS_OPEN}\nA note from the app, not from the user, to read before you answer. \
+             What is known about the user: {}\nThis replaces any earlier such note.\n\
+             {HARNESS_CLOSE}",
+            chat_core::handoff::quote(turn.facts)
         )}));
     }
     blocks

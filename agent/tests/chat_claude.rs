@@ -313,9 +313,9 @@ fn the_next_message_resumes_the_session_and_says_so_to_claude_code() {
 }
 
 #[test]
-fn a_message_after_a_stop_resumes_without_asking_for_a_rerun() {
+fn a_message_after_a_stop_is_told_the_conversation_from_the_records_and_asks_for_no_rerun() {
     let script = format!(
-        "sleep 300 &\necho $! > \"$d/child.txt\"\nif printf '%s' \"$*\" | grep -q -- '--resume'; then {} exit 0; fi\n{}read -r request\n{}",
+        "sleep 300 &\necho $! > \"$d/child.txt\"\nif grep -q 'go on' \"$d/message.txt\"; then {} exit 0; fi\n{}read -r request\n{}",
         echo(&[delta("second answer"), success()]).replace('\n', "; "),
         echo(&[delta("Half an")]),
         echo(&[
@@ -328,8 +328,11 @@ fn a_message_after_a_stop_resumes_without_asking_for_a_rerun() {
     let id = conversation_of(&events);
     let again = rig.send(&id, "go on");
     assert_eq!(again.last().unwrap(), &json!({"event":"done"}), "{again:?}");
-    let args = rig.args();
-    assert_eq!(after(&args, "--resume"), id);
+    // The stopped session may not have kept the message, so it is not taken as seen: whichever
+    // session runs is told the conversation.
+    let sent = blocks(&rig);
+    assert!(sent[0].contains("User: my secret plan"), "{sent:?}");
+    assert!(sent[0].contains("Assistant: Half an"), "{sent:?}");
     assert!(!rig.read("env.txt").contains("CLAUDE_CODE_RESUME"));
     let texts: Vec<_> = rig
         .records(&id)
@@ -466,8 +469,12 @@ fn stop_ends_the_answer_within_two_seconds_and_keeps_the_text() {
     // The text so far stays, and the call that was open is answered.
     assert!(records.iter().any(|r| r["text"] == "Half an"));
     assert!(records.iter().any(|r| r["text"] == "stopped by the user"));
-    // A stopped turn was seen by its session: the marker closes the records.
-    assert_eq!(records.last().unwrap()["text"], "seen");
+    // A stopped turn gets no marker: the session may not have kept the message, so the next turn
+    // starts from the records.
+    assert!(
+        records.iter().all(|r| r["name"] != "claude_session"),
+        "{records:?}"
+    );
     child_is_gone(&rig);
 }
 
@@ -772,6 +779,10 @@ fn the_facts_follow_the_user_turn_only_when_they_change_and_never_reach_the_syst
     let first = blocks(&rig);
     assert_eq!(first[0], "first");
     assert_eq!(first.len(), 2, "{first:?}");
+    // A block that is not the person's begins as the harness's own do, which the `claude`
+    // connector leaves out of what the person said, and ends with its closing tag.
+    assert!(first[1].starts_with("<system-reminder>\n"), "{first:?}");
+    assert!(first[1].ends_with("\n</system-reminder>"), "{first:?}");
     assert!(first[1].contains("No facts."), "{first:?}");
     // The same facts are not sent again.
     rig.send(&id, "second");
@@ -845,6 +856,7 @@ fn turns_a_model_answered_reach_the_next_session_and_a_seen_conversation_is_resu
     rig.send(&id, "second");
     let second = blocks(&rig);
     assert_eq!(second.len(), 3, "{second:?}");
+    assert!(second[0].starts_with("<system-reminder>\n"), "{second:?}");
     assert!(
         second[0].contains("User: first\nAssistant: ok"),
         "{second:?}"
@@ -1042,4 +1054,48 @@ fn no_model_answer_runs_beside_a_harness_answer_of_the_same_conversation() {
     assert!(bodies.lock().unwrap().is_empty(), "the model was asked");
     let records = rig.records(&id);
     assert!(records.iter().all(|r| r["text"] != "third"), "{records:?}");
+}
+
+#[test]
+fn a_message_stored_while_claude_answers_is_not_taken_as_seen() {
+    let script = by_launch(
+        &[(2, format!("sleep 2\n{}", echo(&[delta("slow"), success()])))],
+        &echo(&[delta("quick"), success()]),
+    );
+    let rig = Rig::new(&script);
+    let id = conversation_of(&rig.send("", "first"));
+    thread::scope(|scope| {
+        let slow = scope.spawn(|| rig.send(&id, "second"));
+        let started = Instant::now();
+        while rig.read("n").trim() != "2" {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "launch 2 never started"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Another reader of the conversation (the phone) stores a message of the person.
+        let line = json!({"kind":"turn","tool":"chat","session":id,"time":"2999-01-01T00:00:00Z",
+            "folder":"","branch":"","role":"user","author":"unknown","text":"from the phone"});
+        let path = rig.base.join(format!("data/records/chat/{id}.jsonl"));
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes()).unwrap();
+        slow.join().unwrap();
+    });
+    // The answer ended, but no marker says the session saw the phone message.
+    let records = rig.records(&id);
+    assert!(
+        records.iter().any(|r| r["text"] == "from the phone"),
+        "{records:?}"
+    );
+    let markers = records
+        .iter()
+        .filter(|r| r["name"] == "claude_session")
+        .count();
+    assert_eq!(markers, 1, "only the first turn's: {records:?}");
+    // So the next turn starts a new session that is told of it.
+    rig.send(&id, "third");
+    let third = blocks(&rig);
+    assert!(third[0].contains("User: from the phone"), "{third:?}");
+    assert!(!rig.args().iter().any(|a| a == "--resume"));
 }

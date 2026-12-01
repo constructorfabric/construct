@@ -647,6 +647,7 @@ impl Chat {
             out(&event_error("cannot save"));
             return;
         };
+        let user_time = turn.clone();
         self.claim(slot.id, turn);
         drop(intake);
         if !out(&json!({ "event": "start", "conversation": conversation }).to_string()) {
@@ -674,6 +675,7 @@ impl Chat {
                         facts_changed,
                         cancel: &cancel,
                     },
+                    &user_time,
                     &mut last,
                     out,
                 )
@@ -744,6 +746,7 @@ impl Chat {
         &self,
         external: &dyn External,
         turn: ExternalTurn<'_>,
+        since: &str,
         last: &mut Option<i64>,
         out: &mut dyn FnMut(&str) -> bool,
     ) -> End {
@@ -813,9 +816,13 @@ impl Chat {
         if !saved {
             return End::Failed(Failure::CannotSave);
         }
-        // The session has seen all of it, a stopped answer too; after a failure the next turn
-        // starts a session of its own, as it does not know what the failed one saw.
-        if let (Some(id), false) = (&session, matches!(outcome, Outcome::Failed(_)))
+        // The marker says the session has seen everything stored so far, so it is written only
+        // for an answer that ended by itself, and when nobody else stored a message meanwhile (a
+        // phone message lands before it). After a failure or a stop the harness may not have kept
+        // the message, and the facts that came with it: the next turn then starts a session of
+        // its own, from the records.
+        if let (Some(id), Outcome::Done, false) = (&session, &outcome, gone)
+            && !self.written_elsewhere(&conversation, since)
             && self.store_marker(&conversation, last, id).is_err()
         {
             return End::Failed(Failure::CannotSave);
@@ -826,6 +833,22 @@ impl Chat {
             Outcome::Stopped => End::Stopped,
             Outcome::Failed(reason) => End::Failed(Failure::Reason(reason)),
         }
+    }
+
+    /// Whether a message of the person was stored in the conversation after the turn stored at
+    /// `since`: nothing else of the answer is a user turn. A conversation that cannot be read
+    /// counts as written to.
+    fn written_elsewhere(&self, conversation: &str, since: &str) -> bool {
+        let Ok(records) = self.read(conversation) else {
+            return true;
+        };
+        let after = records
+            .iter()
+            .position(|r| matches!(r, Record::Turn(t) if t.time == since))
+            .map_or(0, |at| at + 1);
+        records[after..]
+            .iter()
+            .any(|r| matches!(r, Record::Turn(t) if t.role == Role::User))
     }
 
     /// Store the `recall_facts` call and its result after the user's turn when the text of the
