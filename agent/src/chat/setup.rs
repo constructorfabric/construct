@@ -50,6 +50,12 @@ show, and say what you are unsure of. \
 Write these files in the workspace folder. `findings.json` is a JSON object with `trackers` (a list of \
 objects with `name`, `kind` and `evidence`), `mappings` (a list of objects with `tracker`, `project`, \
 `repository`, `folders` and `important`) and `groupings` (a list of objects with `name` and `projects`). \
+`findings.json` has also `tasks`: for each session that is work, an object with `tool` and `session` (copy \
+them from the `tool:` and `session:` lines at the top of its file in `history`, never from the file name), `name` (a short name of \
+the task in your own words, never a quote of a message), `product` (the product it is for, only when the \
+files show it, else leave it out) and `activity`. `activity` is what the person did and never their role: \
+`Market research`, `Competitor analysis` or `Customer research` when the work is that, else one of \
+`Development`, `Planning`, `Meetings`, `Documentation`, `Communication` or `Hiring`. \
 `setup-report.md` is a short plain text: what you found, and what you were unsure of. \
 Then build the page. Its file is `dashboards/activity.json`, which already shows the shape the page \
 needs: set its widgets, `hidden_projects` and `project_names` to suit this user's work. \

@@ -5,9 +5,10 @@
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 
 use construct_agent::dashboard::{
-    ACTIVITY_FILE, ACTIVITY_TYPE, ACTIVITY_TYPE_V1, ActivityDashboardV2, BASE_TYPE, DashboardV1,
-    GRID_COLUMNS, activity_schema, base_schema, default_activity, default_activity_with_screen,
-    ensure_default, ensure_default_for, offer_screen, validate, validate_activity,
+    ACTIVITY_FILE, ACTIVITY_TYPE, ACTIVITY_TYPE_V1, ACTIVITY_TYPE_V2, ActivityDashboardV3,
+    BASE_TYPE, DashboardV1, GRID_COLUMNS, activity_schema, base_schema, default_activity,
+    default_activity_with_screen, ensure_default, ensure_default_for, offer_screen, validate,
+    validate_activity,
 };
 use construct_agent::workspace::Workspace;
 use gts::GtsSchema;
@@ -74,7 +75,7 @@ fn the_default_document_validates_and_reads_into_the_type() {
     // The type reads every member as present: a document with no source is read with a null one.
     let mut read = document.clone();
     read["payload"]["source"] = Value::Null;
-    let typed: DashboardV1<ActivityDashboardV2> = serde_json::from_value(read.clone()).unwrap();
+    let typed: DashboardV1<ActivityDashboardV3> = serde_json::from_value(read.clone()).unwrap();
     assert_eq!(typed.payload.widgets.len(), 5);
     assert_eq!(typed.payload.source, None);
     assert_eq!(serde_json::to_value(&typed).unwrap(), read);
@@ -517,7 +518,7 @@ fn compare_with(earlier: &str) -> gts::SchemaComparison {
 /// and write the new schema as the fixture of that version.
 #[test]
 fn the_schema_accepts_every_document_the_one_as_written_accepted() {
-    let earlier = include_str!("fixtures/dashboard-activity-v2.schema.json");
+    let earlier = include_str!("fixtures/dashboard-activity-v3.schema.json");
     assert_eq!(
         serde_json::from_str::<Value>(earlier).unwrap()["$id"],
         activity_schema()["$id"]
@@ -531,12 +532,21 @@ fn the_schema_accepts_every_document_the_one_as_written_accepted() {
     );
 }
 
-/// The fault this version avoids: the schema of the first builds with `app` and `site` added to
-/// `group_by` cannot be proved to accept the documents of the first, so the registry refuses it.
+/// The fault each new version avoids: a schema with names added to `group_by` cannot be proved to
+/// accept the documents of the earlier ones, so the registry refuses it.
 /// The comparison finds it, which shows the test above can fail.
 #[test]
-fn the_comparison_cannot_prove_the_new_groupings_over_the_first_schema() {
-    let comparison = compare_with(include_str!("fixtures/dashboard-activity-v1.schema.json"));
+fn the_comparison_cannot_prove_the_new_groupings_over_the_earlier_schemas() {
+    for earlier in [
+        include_str!("fixtures/dashboard-activity-v1.schema.json"),
+        include_str!("fixtures/dashboard-activity-v2.schema.json"),
+    ] {
+        cannot_be_proved(earlier);
+    }
+}
+
+fn cannot_be_proved(earlier: &str) {
+    let comparison = compare_with(earlier);
     assert_eq!(
         comparison.backward_compatibility(),
         gts::CompatibilityVerdict::Unknown
@@ -554,6 +564,22 @@ fn the_comparison_cannot_prove_the_new_groupings_over_the_first_schema() {
 }
 
 #[test]
+fn a_document_of_the_second_type_is_still_valid() {
+    let mut second = default_activity();
+    second["type"] = json!(ACTIVITY_TYPE_V2);
+    validate_activity(&second).unwrap();
+    // A document of the second type may use the groupings of the third: it is checked as the
+    // current type.
+    let widgets = second["payload"]["widgets"].as_array_mut().unwrap();
+    let table = widgets
+        .iter_mut()
+        .find(|w| w["kind"] == "table")
+        .expect("the default has a table");
+    table["group_by"] = json!("activity");
+    validate_activity(&second).unwrap();
+}
+
+#[test]
 fn a_document_of_the_first_type_is_still_valid() {
     // What the first builds wrote: no source, only the groupings of the sessions.
     let mut first = default_activity();
@@ -567,6 +593,6 @@ fn a_document_of_the_first_type_is_still_valid() {
     );
     // Any other type is refused.
     let mut other = default_activity();
-    other["type"] = json!(format!("{BASE_TYPE}cf.construct.dashboard.activity.v3~"));
+    other["type"] = json!(format!("{BASE_TYPE}cf.construct.dashboard.activity.v4~"));
     assert_eq!(validate_activity(&other).unwrap_err().place, "/type");
 }

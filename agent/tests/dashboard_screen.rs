@@ -35,6 +35,7 @@ fn block(start: &str, seconds: u64, app: &str, site: &str, project: &str, ticket
 
 fn folder(path: &str) -> SessionMinutes {
     SessionMinutes {
+        task: construct_agent::activity::tasks::Task::default(),
         tool: "claude".to_owned(),
         session: path.to_owned(),
         project: path.to_owned(),
@@ -423,7 +424,7 @@ fn what_the_source_cannot_answer_is_refused_in_plain_words() {
     let request = json!({ "group_by": "site", "days": days_json() });
     assert_eq!(
         refused(&request),
-        "AI sessions are grouped by project, ticket, tool, collection or day"
+        "AI sessions are grouped by project, ticket, tool, collection, activity, product, task or day"
     );
     let request = json!({ "widget": "total", "source": "on_screen", "days": days_json() });
     assert_eq!(

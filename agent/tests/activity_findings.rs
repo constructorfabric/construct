@@ -458,6 +458,45 @@ mod store {
 
     #[tokio::test]
     #[ignore = "starts PostgreSQL; run with --ignored"]
+    async fn the_tasks_of_the_findings_are_joined_to_the_sessions_and_go_with_them() {
+        let stand = Stand::new("act-findings-tasks").await;
+        let store = stand.store().await;
+        store.rebuild(&sink(&stand)).await.unwrap();
+        let named = |minutes: &[construct_agent::activity::rules::SessionMinutes]| {
+            minutes
+                .iter()
+                .map(|s| (s.session.clone(), s.task.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert!(
+            named(&store.session_minutes().await.unwrap())
+                .values()
+                .all(|task| task.activity.is_empty())
+        );
+
+        let labels = json!({ "tasks": [{ "tool": "claude", "session": "shop",
+            "name": "Size the market", "product": "Atlas", "activity": "market research" }] });
+        store
+            .set_findings(Findings::try_parse(&labels.to_string()).unwrap())
+            .await
+            .unwrap();
+        let found = named(&store.session_minutes().await.unwrap());
+        assert_eq!(found["shop"].activity, "Market research");
+        assert_eq!(found["shop"].product, "Atlas");
+        assert_eq!(found["blog"].activity, "");
+
+        store.set_findings(Findings::default()).await.unwrap();
+        assert!(
+            named(&store.session_minutes().await.unwrap())
+                .values()
+                .all(|task| task.activity.is_empty())
+        );
+        store.close().await;
+        stand.finish().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "starts PostgreSQL; run with --ignored"]
     async fn a_changed_mapping_assigns_again_only_the_sessions_it_touches() {
         let stand = Stand::new("act-findings-touch").await;
         let store = stand.store().await;
