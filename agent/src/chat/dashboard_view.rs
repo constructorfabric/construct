@@ -32,7 +32,7 @@ pub const NAME: &str = "render_dashboard";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool: give period and group_by \
 together, or neither; period is one of today, this_week, last_week, this_month, last_month, \
 last_7_days, last_30_days; source is one of ai_sessions, on_screen; sessions is one of own, \
-unattended, all, for ai_sessions only; group_by is one of project, ticket, tool, collection, day \
+unattended, all, for ai_sessions only; group_by is one of project, ticket, tool, collection, activity, product, task, day \
 for ai_sessions, and project, ticket, app, site, day for on_screen; filter has projects, tickets \
 and tools, each a list of names, and tools is for ai_sessions only";
 
@@ -183,6 +183,9 @@ const fn group_name(group: GroupBy) -> &'static str {
         GroupBy::Ticket => "ticket",
         GroupBy::Tool => "tool",
         GroupBy::Collection => "collection",
+        GroupBy::Activity => "activity",
+        GroupBy::Product => "product",
+        GroupBy::Task => "task",
         GroupBy::Day => "day",
         GroupBy::App => "app",
         GroupBy::Site => "site",

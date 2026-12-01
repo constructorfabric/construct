@@ -1,6 +1,6 @@
 //! The dashboard: a document, kept in the workspace, that is an instance of a registered type.
 //!
-//! `DashboardV1` is the base type and `ActivityDashboardV2` the type derived from it; a kind
+//! `DashboardV1` is the base type and `ActivityDashboardV3` the type derived from it; a kind
 //! for another audience is one more derived struct. `#[gts_type_schema]` submits each schema to
 //! the link-time inventory, which the host's types registry reads when it starts.
 //!
@@ -24,8 +24,13 @@ pub const BASE_TYPE: &str = gts_id!("cf.construct.core.dashboard.v1~");
 /// The registry that holds a type refuses a new definition of it that it cannot prove accepts
 /// every document the old one accepted, and a longer list of names in `group_by` is not provable
 /// (see the tests of the schema). So the groupings of the time on screen came with a new major
-/// version, and [`ACTIVITY_TYPE_V1`] is the one before it.
+/// version again: `activity`, `product` and `task` came with the third, and [`ACTIVITY_TYPE_V2`]
+/// and [`ACTIVITY_TYPE_V1`] are the ones before it.
 pub const ACTIVITY_TYPE: &str =
+    gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~");
+/// The activity dashboard as the builds with the time on screen wrote it. A document of this type
+/// is still read and shown.
+pub const ACTIVITY_TYPE_V2: &str =
     gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v2~");
 /// The activity dashboard as the first builds wrote it. A document of this type is still read and
 /// shown.
@@ -130,6 +135,13 @@ pub enum GroupBy {
     /// AI sessions only: the grouping the setup found for the user's work: clients, courses,
     /// topics.
     Collection,
+    /// AI sessions only: the activity of the Time tracker's task, one of the common list or a
+    /// type of the Time tracker.
+    Activity,
+    /// AI sessions only: the product of the task.
+    Product,
+    /// AI sessions only: the task, by its name, product and ticket.
+    Task,
     Day,
     /// On screen only: the application in front.
     App,
@@ -143,7 +155,9 @@ impl GroupBy {
     pub const fn fits(self, source: Source) -> bool {
         match self {
             Self::Project | Self::Ticket | Self::Day => true,
-            Self::Tool | Self::Collection => matches!(source, Source::AiSessions),
+            Self::Tool | Self::Collection | Self::Activity | Self::Product | Self::Task => {
+                matches!(source, Source::AiSessions)
+            }
             Self::App | Self::Site => matches!(source, Source::OnScreen),
         }
     }
@@ -208,11 +222,11 @@ pub struct Widget {
 #[gts_type_schema(
     dir_path = "schemas",
     base = DashboardV1,
-    type_id = gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v2~"),
+    type_id = gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~"),
     description = "The activity dashboard: a developer's time by project and ticket. It lists the widgets of the page, each with a kind, a place on a grid of 12 columns and optionally its own period, sessions, source and filter, and holds the projects the page hides and the names it shows for projects. The source of time is AI sessions or On screen, and a document with none reads as AI sessions.",
     properties = "period,sessions,source,widgets,hidden_projects,project_names"
 )]
-pub struct ActivityDashboardV2 {
+pub struct ActivityDashboardV3 {
     /// The period of every widget that has none of its own.
     pub period: Period,
     /// The sessions of every widget that has none of its own.
@@ -258,7 +272,7 @@ pub fn base_schema() -> Value {
 /// The schema of the activity dashboard type.
 #[must_use]
 pub fn activity_schema() -> Value {
-    ActivityDashboardV2::gts_schema_with_refs()
+    ActivityDashboardV3::gts_schema_with_refs()
 }
 
 /// The schema a document of the activity type must pass, in one piece: the base type's schema and
@@ -328,13 +342,18 @@ pub fn validate(schema: &Value, document: &Value) -> Result<(), Violation> {
     check_rules(document)
 }
 
+/// Whether `type_id` is a type of the activity dashboard before the current one.
+fn is_earlier_type(type_id: &Value) -> bool {
+    *type_id == ACTIVITY_TYPE_V1 || *type_id == ACTIVITY_TYPE_V2
+}
+
 /// [`validate`] for the activity dashboard.
 ///
 /// # Errors
 /// The document breaks the schema or one of the rules; the violation names the place.
 pub fn validate_activity(document: &Value) -> Result<(), Violation> {
-    // The schema of this type accepts all that the first one did, so it checks the older document.
-    if document["type"] == ACTIVITY_TYPE_V1 {
+    // An older document is checked as the current type: its groupings are among the current ones.
+    if is_earlier_type(&document["type"]) {
         let mut upgraded = document.clone();
         upgraded["type"] = json!(ACTIVITY_TYPE);
         return validate(&activity_schema(), &upgraded);
@@ -541,11 +560,11 @@ pub fn offer_screen(workspace: &Workspace, max_bytes: u64) -> Result<bool, Error
         Err(Error::NotFound) => return Ok(false),
         Err(e) => return Err(e),
     };
-    // The default as an earlier build wrote it has the first type; it is the same document.
+    // The default as an earlier build wrote it has an earlier type; it is the same document.
     let Ok(mut document) = serde_json::from_str::<Value>(&text) else {
         return Ok(false);
     };
-    if document["type"] == ACTIVITY_TYPE_V1 {
+    if is_earlier_type(&document["type"]) {
         document["type"] = json!(ACTIVITY_TYPE);
     }
     if document != default_activity() {

@@ -1505,6 +1505,7 @@ mod sync {
 
     fn session(name: &str, times: &[&str]) -> SessionMinutes {
         SessionMinutes {
+            task: construct_agent::activity::tasks::Task::default(),
             tool: "claude".into(),
             session: name.into(),
             project: format!("/w/{name}"),

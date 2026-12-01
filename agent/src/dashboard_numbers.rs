@@ -44,7 +44,7 @@ use crate::activity::rules::{
 };
 use crate::activity::screen_time::Block;
 use crate::dashboard::{
-    ActivityDashboardV2, DashboardV1, Filter, GroupBy, Sessions, Source, Widget, WidgetKind,
+    ActivityDashboardV3, DashboardV1, Filter, GroupBy, Sessions, Source, Widget, WidgetKind,
 };
 use crate::dashboard_document::Dashboard;
 use crate::dashboard_screen::{self, ScreenGrouping};
@@ -375,6 +375,9 @@ pub(crate) fn grouping_of(group_by: GroupBy) -> Option<Grouping> {
         GroupBy::Ticket => Some(Grouping::Ticket),
         GroupBy::Tool => Some(Grouping::Tool),
         GroupBy::Collection => Some(Grouping::Collection),
+        GroupBy::Activity => Some(Grouping::Activity),
+        GroupBy::Product => Some(Grouping::Product),
+        GroupBy::Task => Some(Grouping::Task),
         GroupBy::Day => Some(Grouping::Day),
         GroupBy::App | GroupBy::Site => None,
     }
@@ -388,7 +391,11 @@ pub(crate) fn screen_grouping_of(group_by: GroupBy) -> Option<ScreenGrouping> {
         GroupBy::App => Some(ScreenGrouping::App),
         GroupBy::Site => Some(ScreenGrouping::Site),
         GroupBy::Day => Some(ScreenGrouping::Day),
-        GroupBy::Tool | GroupBy::Collection => None,
+        GroupBy::Tool
+        | GroupBy::Collection
+        | GroupBy::Activity
+        | GroupBy::Product
+        | GroupBy::Task => None,
     }
 }
 
@@ -406,7 +413,7 @@ pub(crate) fn check_counting(
                 "the time on screen is grouped by project, ticket, app, site or day".to_owned()
             }
             (_, _) => {
-                "AI sessions are grouped by project, ticket, tool, collection or day".to_owned()
+                "AI sessions are grouped by project, ticket, tool, collection, activity, product, task or day".to_owned()
             }
         });
     }
@@ -466,7 +473,7 @@ fn read_days(raw: Vec<RawDay>) -> Result<Vec<Day>, String> {
 
 /// The payload of the dashboard document, read once and typed. The document passed its type, so
 /// a payload that does not read is a fault of the agent, and the request is refused.
-pub(crate) type Payload = ActivityDashboardV2;
+pub(crate) type Payload = ActivityDashboardV3;
 
 pub(crate) fn payload_of(document: Option<&Value>) -> Result<Payload, String> {
     let mut document = document
@@ -684,6 +691,7 @@ mod tests {
 
     fn session(project: &str, minutes: &[i64]) -> SessionMinutes {
         SessionMinutes {
+            task: crate::activity::tasks::Task::default(),
             tool: "claude".to_owned(),
             session: project.to_owned(),
             project: project.to_owned(),
