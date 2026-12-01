@@ -153,6 +153,13 @@ describe('the period the page shows', () => {
     expect(countsDay(page('this_week', [{ kind: 'total' }]))).toBe(false);
     expect(countsDay(page('this_week', [{ kind: 'total', period: 'today' }]))).toBe(true);
     expect(countsDay(page('today', [{ kind: 'total' }]))).toBe(true);
+    // The Time tracker's blocks count a day only when its switch is on Day.
+    expect(countsDay(page('this_week', [{ kind: 'time_spent' }, { kind: 'task_list' }]))).toBe(
+      false,
+    );
+    expect(countsDay(page('this_week', [{ kind: 'time_spent' }]), 'week')).toBe(false);
+    expect(countsDay(page('this_week', [{ kind: 'time_spent' }]), 'day')).toBe(true);
+    expect(countsDay(page('this_week', [{ kind: 'total' }]), 'day')).toBe(false);
     expect(countsDay(page('this_week', [{ kind: 'total' }, { kind: 'day_summary' }]))).toBe(true);
     expect(countsDay(page('last_30_days', [{ kind: 'bars_per_day' }]))).toBe(false);
     expect(countsDay(null)).toBe(false);

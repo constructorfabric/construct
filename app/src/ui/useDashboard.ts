@@ -11,6 +11,8 @@ import type {
 import { sourceOf } from './dashboard-source';
 import { dayBounds, dayLabel, periodAnchor, periodDays } from './dashboard-period';
 import { lostAgent } from './lost-agent';
+import { isTrackerWidget, trackerPeriod } from './time-tracker';
+import type { TrackerView } from './time-tracker';
 
 /** How long the page waits before it asks again while the agent reads the history. */
 const retryMs = 2000;
@@ -73,6 +75,8 @@ export type DashboardState =
        * the stored switch says, else `on` or `off`. `on` when the agent did not say.
        */
       readonly screen: ScreenState;
+      /** When the numbers on show were counted. */
+      readonly updatedAt: Date | null;
     };
 
 type File = {
@@ -84,6 +88,7 @@ async function widgetNumbers(
   document: DashboardDocument,
   widget: Widget,
   anchor: Date,
+  view: TrackerView,
 ): Promise<WidgetNumbers> {
   if (widget.kind === 'day_summary') {
     const summary = await window.constructAgent.getDashboardSummary({
@@ -92,7 +97,11 @@ async function widgetNumbers(
     });
     return summary.ok ? { ok: true, summary } : summary;
   }
-  const days = periodDays(widget.period ?? document.period, anchor);
+  // The blocks of the Time tracker count the day or the week the page's switch names.
+  const period = isTrackerWidget(widget)
+    ? trackerPeriod(widget, view)
+    : (widget.period ?? document.period);
+  const days = periodDays(period, anchor);
   const all = await window.constructAgent.getDashboardNumbers({ days, widget: widget.id });
   if (!all.ok) {
     return all;
@@ -144,7 +153,7 @@ export interface DashboardControls {
  * the page asks again every few seconds and reads the numbers again when the document, or the day,
  * changes, and every `refreshMs` besides.
  */
-export function useDashboard(day: Date): DashboardControls {
+export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardControls {
   const [file, setFile] = useState<File | { readonly error: string } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   // What the page last took from the agent.
@@ -226,11 +235,11 @@ export function useDashboard(day: Date): DashboardControls {
   }, []);
 
   const document = file !== null && 'document' in file ? file.document : null;
-  const anchor = periodAnchor(document, day);
+  const anchor = periodAnchor(document, day, view);
   // The problem of the file is not a reason to count again: the document is the same.
-  const key = `${dayLabel(anchor)}|${JSON.stringify(document)}`;
+  const key = `${view}|${dayLabel(anchor)}|${JSON.stringify(document)}`;
   // The same document and day but for the hidden projects and the names: only the numbers change.
-  const shape = `${dayLabel(anchor)}|${JSON.stringify(
+  const shape = `${view}|${dayLabel(anchor)}|${JSON.stringify(
     document === null ? null : { ...document, hiddenProjects: [], projectNames: {} },
   )}`;
   const [loaded, setLoaded] = useState<{
@@ -239,6 +248,7 @@ export function useDashboard(day: Date): DashboardControls {
     collecting: boolean;
     screen: ScreenState;
     failure: string | null;
+    updatedAt: Date;
   } | null>(null);
   useEffect(() => {
     if (document === null) {
@@ -254,7 +264,8 @@ export function useDashboard(day: Date): DashboardControls {
       Promise.all([
         Promise.all(
           document.widgets.map(
-            async (widget) => [widget.id, await widgetNumbers(document, widget, anchor)] as const,
+            async (widget) =>
+              [widget.id, await widgetNumbers(document, widget, anchor, view)] as const,
           ),
         ),
         window.constructAgent.getSettings(),
@@ -278,6 +289,8 @@ export function useDashboard(day: Date): DashboardControls {
           good = whole;
           const text = JSON.stringify([entries, settings]);
           if (text === shown) {
+            // The same numbers, counted again: only the time of the count is new.
+            setLoaded((now) => (now?.shape === shape ? { ...now, updatedAt: new Date() } : now));
             return;
           }
           shown = text;
@@ -288,6 +301,7 @@ export function useDashboard(day: Date): DashboardControls {
             collecting: settings.ok && settings.collection.enabled,
             screen: screenStateOf(settings),
             failure: settings.ok ? null : settings.error,
+            updatedAt: new Date(),
           });
         },
         (error: unknown) => {
@@ -302,6 +316,7 @@ export function useDashboard(day: Date): DashboardControls {
               collecting: true,
               screen: 'on',
               failure: lostAgent(error),
+              updatedAt: new Date(),
             });
           }
         },
@@ -330,6 +345,7 @@ export function useDashboard(day: Date): DashboardControls {
         numbers: new Map(),
         collecting: true,
         screen: 'on',
+        updatedAt: null,
       };
     }
     // Numbers of the same page, counted before a project was hidden or renamed, stay on show
@@ -347,6 +363,7 @@ export function useDashboard(day: Date): DashboardControls {
       numbers: loaded.numbers,
       collecting: loaded.collecting,
       screen: loaded.screen,
+      updatedAt: loaded.updatedAt,
     };
   })();
   return { state, document, change, failure, dismissFailure };

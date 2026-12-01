@@ -106,7 +106,7 @@ pub(super) fn keep_changes(
     now.get("payload")?;
     let base: Value = baseline
         .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or_else(crate::dashboard::default_activity);
+        .unwrap_or_else(|| first_baseline(&now));
     let mut kept = after.clone();
     let payload = kept.get_mut("payload")?.as_object_mut()?;
     keep_marks(payload, &now, &base)?;
@@ -114,6 +114,19 @@ pub(super) fn keep_changes(
         keep_widgets(payload, &now, &base)?;
     }
     (kept != *after).then_some(kept)
+}
+
+/// The dashboard before a first run: the default, or the earlier default when the file is still
+/// that one (the agent moves it at start, but a failed write leaves it), so a person who kept the
+/// page of earlier builds did not add its widgets.
+fn first_baseline(now: &Value) -> Value {
+    let mut same_type = now.clone();
+    same_type["type"] = json!(crate::dashboard::ACTIVITY_TYPE);
+    if same_type == crate::dashboard::earlier_default_activity() {
+        same_type
+    } else {
+        crate::dashboard::default_activity()
+    }
 }
 
 #[cfg(test)]
@@ -202,6 +215,15 @@ mod tests {
             keep_changes(&now.to_string(), Some(&baseline.to_string()), &after, false),
             None
         );
+    }
+
+    #[test]
+    fn before_a_first_run_the_page_of_earlier_builds_is_the_baseline_when_it_is_the_file() {
+        let now = crate::dashboard::earlier_default_activity();
+        // The session writes a page of its own; the old default widgets were not the person's, so
+        // none of them is put back.
+        let after = with_widgets(&[widget("new", 0)]);
+        assert_eq!(keep_changes(&now.to_string(), None, &after, true), None);
     }
 
     #[test]

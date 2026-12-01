@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { firstCells, now, settingsReply } from './dashboard-shared';
+import { firstCells, now, settingsReply, writeEarlierDashboard } from './dashboard-shared';
 import {
   expect,
   expectNoPolicyViolations,
@@ -19,6 +19,7 @@ const worked = { billing: 20, search: 40, docs: 10 } as const;
 
 /** Writes a Claude Code session file for each project, as the tool does while it works. */
 function seedSessions(session: Session): void {
+  writeEarlierDashboard(session);
   let hour = 9;
   for (const [project, minutes] of Object.entries(worked)) {
     const file = path.join(session.claudeHome, 'projects', `-w-${project}`, `${project}.jsonl`);

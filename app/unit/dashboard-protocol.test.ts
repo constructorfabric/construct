@@ -106,6 +106,29 @@ describe('parseDashboardReply', () => {
     });
   });
 
+  it('keeps the task of a row of the Time tracker, and refuses a task that is not whole', () => {
+    const task = {
+      name: 'Fix the cart',
+      product: 'Atlas',
+      project: 'shop',
+      activity: 'Development',
+      ticket: '',
+    };
+    const reply = (given: unknown): string =>
+      JSON.stringify({
+        total_minutes: 10,
+        session_count: 1,
+        hidden_project_count: 0,
+        groups: [{ key: 'k', minutes: 10, share: 1, session_count: 1, task: given }],
+        days: [],
+      });
+    expect(parseDashboardReply(reply(task))).toMatchObject({
+      ok: true,
+      groups: [{ key: 'k', task }],
+    });
+    expect(() => parseDashboardReply(reply({ name: 'x' }))).toThrow('a task that is not');
+  });
+
   it('keeps how many hidden projects have time in the days', () => {
     const reply = JSON.stringify({
       total_minutes: 0,
@@ -190,6 +213,31 @@ describe('parseDocumentReply', () => {
     };
     const reply = parseDocumentReply(JSON.stringify({ document: grouped }));
     expect(reply).toMatchObject({ ok: true, document: { widgets: [{ groupBy: 'collection' }] } });
+  });
+
+  it("reads the Time tracker's blocks, and still reads the older kinds", () => {
+    const position = { column: 0, row: 0, width: 12, height: 6 };
+    const tracker = {
+      ...document,
+      payload: {
+        ...document.payload,
+        widgets: [
+          { id: 'spent', kind: 'time_spent', group_by: 'ticket', position },
+          { id: 'tasks', kind: 'task_list', position },
+          document.payload.widgets[0],
+        ],
+      },
+    };
+    expect(parseDocumentReply(JSON.stringify({ document: tracker }))).toMatchObject({
+      ok: true,
+      document: {
+        widgets: [
+          { id: 'spent', kind: 'time_spent', groupBy: 'ticket' },
+          { id: 'tasks', kind: 'task_list' },
+          { id: 'by-project', kind: 'table' },
+        ],
+      },
+    });
   });
 
   it('keeps what the page draws of the document', () => {

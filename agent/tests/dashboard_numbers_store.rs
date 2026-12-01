@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use common::pg_stand::PgStand;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::Feed;
-use construct_agent::dashboard::{ACTIVITY_FILE, default_activity};
+use construct_agent::dashboard::ACTIVITY_FILE;
 use construct_agent::dashboard_details::Details;
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_numbers::Numbers;
@@ -22,6 +22,8 @@ use construct_agent::ipc::{Server, request};
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::workspace::Workspace;
 use serde_json::{Value, json};
+
+include!("common/classic.rs");
 
 fn prompt(session: &str, time: &str, folder: &str, author: Author) -> Record {
     Record::Turn(Turn {
@@ -130,7 +132,7 @@ async fn the_socket_answers_the_numbers_of_a_widget_from_the_store() {
     write_screen(&data);
 
     let workspace = Arc::new(Workspace::open(&stand.root.join("workspace")).unwrap());
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["blog"]);
     workspace
         .write(ACTIVITY_FILE, &document.to_string())

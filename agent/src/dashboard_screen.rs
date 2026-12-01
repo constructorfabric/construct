@@ -282,6 +282,7 @@ pub fn numbers(
             .into_iter()
             .map(|(key, seconds, sessions)| Row {
                 key,
+                task: None,
                 minutes: minutes(seconds),
                 share: share(seconds),
                 sessions,

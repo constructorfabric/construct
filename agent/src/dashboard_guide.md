@@ -16,7 +16,7 @@ keeps the last good version and `render_dashboard` lists the errors with their p
 
 ```json
 {
-  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~",
+  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v4~",
   "title": "Activity",
   "payload": {
     "period": "this_week",
@@ -37,10 +37,11 @@ defaults of every widget; a widget may have its own.
 ## What it can show
 
 - `kind`: `total` (one number), `bars_per_day` (a bar for each day), `table` (time by group, needs
-  `group_by`) and `day_summary` (the summary of the end of the day).
+  `group_by`) and `day_summary` (the summary of the end of the day). The Time tracker is two more: `time_spent` (rows by project, activity or ticket;
+  `group_by` is the one it opens on) and `task_list`; both of `ai_sessions`, counted a day or a week as the page's Day / Week says.
 - `source`: `ai_sessions` (the time of AI sessions; what no `source` reads as) or `on_screen` (the
   time each application and site was in front on this computer).
-- `group_by`, for a table only. `ai_sessions`: `project`, `ticket`, `tool`, `collection`, `activity`, `product`, `task` or `day`.
+- `group_by`, for a table, and for `time_spent`. `ai_sessions`: `project`, `ticket`, `tool`, `collection`, `activity`, `product`, `task` or `day`.
   `on_screen`: `project`, `ticket`, `app`, `site` or `day`. Time with none is `No site`,
   `No project` or `No ticket`.
 - `period`: `today`, `this_week`, `last_week`, `this_month`, `last_month`, `last_7_days`, `last_30_days`.
@@ -64,7 +65,7 @@ remove one, delete its object. For example, this puts a wider `by-tool` above a 
 
 ```json
 {
-  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~",
+  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v4~",
   "title": "Activity",
   "payload": {
     "period": "this_week",
