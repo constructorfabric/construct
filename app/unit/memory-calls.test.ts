@@ -213,11 +213,22 @@ describe('the memory handlers', () => {
     });
   });
 
+  it.each(['project', 'product', 'mood'])('list a fact of the category %s', async (kind) => {
+    await withHost(
+      json(page([{ ...fact('a'), entity_kind: kind }], null)),
+      async (_dir, _port, _seen, handlers) => {
+        const result = await handlers().facts();
+        expect(result.ok && result.facts.map((f) => f.entity_kind)).toEqual([kind]);
+      },
+    );
+  });
+
   it.each([
     ['not JSON', 'not json'],
     ['not an object', '[]'],
     ['no items', JSON.stringify({ page_info: {}, version: 1 })],
     ['an empty category', page([{ ...fact('a'), entity_kind: '' }], null)],
+    ['a category of blanks', page([{ ...fact('a'), entity_kind: ' ' }], null)],
     ['a value that is a number', page([fact('a', 'skills', 42)], null)],
     ['a time that is not a time', page([{ ...fact('a'), stored_at: 'soon' }], null)],
     ['a version that is text', JSON.stringify({ items: [], page_info: {}, version: 'x' })],

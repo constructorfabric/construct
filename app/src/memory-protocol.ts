@@ -174,7 +174,7 @@ function parseFact(value: unknown): MemoryFact | null {
   if (
     typeof fact_id !== 'string' ||
     typeof entity_kind !== 'string' ||
-    entity_kind === '' ||
+    entity_kind.trim() === '' ||
     typeof property !== 'string' ||
     property === '' ||
     typeof stored_at !== 'string' ||

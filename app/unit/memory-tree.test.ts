@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import english from '../src/en.json';
+import { entityKinds } from '../src/memory-protocol';
 import type { MemoryFact } from '../src/memory-protocol';
-import { buildTree, fieldName, firstText } from '../src/ui/memory-tree';
+import { buildTree, fieldName, firstText, kindName } from '../src/ui/memory-tree';
 
 const fact = (
   id: string,
@@ -17,6 +19,19 @@ describe('fieldName', () => {
 
   it('takes the text of en.json where the key reads wrong', () => {
     expect(fieldName('orcid_id')).toBe('ORCID iD');
+  });
+});
+
+describe('kindName', () => {
+  it('has a heading for every kind of the default schema', () => {
+    for (const kind of entityKinds) {
+      expect(kindName(kind)).not.toBe('');
+      expect(Object.hasOwn(english, `MemoryPage.Kind.${kind}`)).toBe(true);
+    }
+  });
+
+  it('writes an unknown kind plainly', () => {
+    expect(kindName('person x')).toBe('Person x');
   });
 });
 
