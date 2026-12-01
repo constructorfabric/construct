@@ -467,7 +467,7 @@ def activity_document(hidden):
         item = {"id": name, "kind": kind, "position": {"column": column, "row": row, "width": width, "height": height}}
         return {**item, "group_by": group_by} if group_by else item
 
-    return {"type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v2~", "title": "Activity",
+    return {"type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~", "title": "Activity",
             "payload": {"period": "this_week", "sessions": "own", "hidden_projects": list(hidden), "project_names": {},
                         "widgets": [widget("total", "total", (0, 0, 12, 2)),
                                     widget("per-day", "bars_per_day", (0, 2, 12, 4)),

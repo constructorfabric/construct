@@ -1465,9 +1465,10 @@ mod sync {
     use construct_agent::activity::screen_time::Block;
     use construct_agent::dashboard::Source;
     use construct_agent::dashboard_numbers::{Data as Activity, respond};
+    use construct_agent::phone::MIN_PROTOCOL;
     use construct_agent::phone::sync::{
-        ChatRead, Data, Engine, FactsRead, ITEM_MAX, Reason, Zone, chat_items, chat_read,
-        known_kind,
+        ChatRead, Data, Engine, FactsRead, ITEM_MAX, OTHER_TASKS, Reason, Zone, chat_items,
+        chat_read, known_kind,
     };
 
     use super::*;
@@ -1505,6 +1506,7 @@ mod sync {
 
     fn session(name: &str, times: &[&str]) -> SessionMinutes {
         SessionMinutes {
+            task: construct_agent::activity::tasks::Task::default(),
             tool: "claude".into(),
             session: name.into(),
             project: format!("/w/{name}"),
@@ -1670,6 +1672,23 @@ mod sync {
         }
     }
 
+    async fn pull_numbers(phone: &mut Phone) -> (Vec<Value>, Value) {
+        let (items, first) = pull(phone, json!({"cmd": "sync-dashboard"})).await;
+        let numbers = items
+            .into_iter()
+            .filter(|i| i["kind"] == "numbers")
+            .collect();
+        (numbers, first)
+    }
+
+    async fn pull_tracker(phone: &mut Phone) -> Vec<Value> {
+        let (items, _) = pull(phone, json!({"cmd": "sync-dashboard"})).await;
+        items
+            .into_iter()
+            .filter(|i| i["kind"] == "tracker")
+            .collect()
+    }
+
     #[tokio::test]
     async fn a_paired_phone_gets_the_facts_the_chats_and_the_numbers_and_a_stranger_gets_nothing() {
         let rig = rig().await;
@@ -1698,7 +1717,7 @@ mod sync {
         let document = phone.recv().await.unwrap();
         assert_eq!(document["zone"], "Europe/Berlin");
         assert_eq!(document["document"], small_document());
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         // Two days and one week hold activity; two widgets each.
         assert_eq!(numbers.len(), 6);
         assert!(numbers.iter().all(|n| n["kind"] == "numbers"));
@@ -1958,7 +1977,7 @@ mod sync {
             ];
         });
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         assert!(!numbers.is_empty());
         let mut days = 0;
         let mut weeks = 0;
@@ -2005,35 +2024,214 @@ mod sync {
     async fn a_day_is_counted_once_and_again_only_when_its_activity_changes() {
         let rig = rig().await;
         let mut phone = rig.phone().await;
-        let (first, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (first, _) = pull_numbers(&mut phone).await;
         let counted = rig.engine.counted();
-        assert_eq!(counted, first.len());
+        // The numbers of two widgets, and the Time tracker of two days and a week.
+        assert_eq!(counted, first.len() + 3);
 
         // The same copy again, and a check: nothing is counted.
-        let (again, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (again, _) = pull_numbers(&mut phone).await;
         rig.tokens().await;
         assert_eq!(again, first);
         assert_eq!(rig.engine.counted(), counted);
 
         // One more minute on 2026-11-04: that day and its week are counted again, in both
-        // widgets, and the day of 2026-11-02 is not.
+        // widgets and in the Time tracker, and the day of 2026-11-02 is not.
         rig.fake.change(|d| {
             d.sessions[0]
                 .minutes
                 .push(minute_number("2026-11-04T09:02:00Z").unwrap());
         });
-        let (after, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
-        assert_eq!(rig.engine.counted(), counted + 4);
+        let (after, _) = pull_numbers(&mut phone).await;
+        assert_eq!(rig.engine.counted(), counted + 4 + 2);
         assert_eq!(after.len(), first.len());
         let changed: Vec<_> = after.iter().zip(&first).filter(|(a, b)| a != b).collect();
         assert_eq!(changed.len(), 4);
     }
 
     #[tokio::test]
+    async fn the_time_trackers_tasks_come_for_each_day_and_week_and_add_up_to_the_total() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let named = |name: &str, product: &str, activity: &str, times: &[&str]| {
+                let mut s = session(name, times);
+                s.task = construct_agent::activity::tasks::Task {
+                    name: format!("Task {name}"),
+                    product: product.into(),
+                    activity: activity.into(),
+                };
+                s
+            };
+            d.sessions = vec![
+                named(
+                    "a",
+                    "Atlas",
+                    "Planning",
+                    &["2026-11-02T09:00:00Z", "2026-11-02T09:01:00Z"],
+                ),
+                named(
+                    "b",
+                    "Atlas",
+                    "Market research",
+                    &["2026-11-02T10:00:00Z", "2026-11-04T10:00:00Z"],
+                ),
+                // An unattended session is not work time.
+                {
+                    let mut s = session("c", &["2026-11-02T11:00:00Z"]);
+                    s.unattended = true;
+                    s
+                },
+            ];
+        });
+        let mut phone = rig.phone().await;
+        let tracker = pull_tracker(&mut phone).await;
+        // Two days and the week of Monday 2026-11-02 hold activity.
+        assert_eq!(tracker.len(), 3);
+        let find = |period: &str, start: &str| {
+            tracker
+                .iter()
+                .find(|t| t["period"] == period && t["start"] == start)
+                .unwrap_or_else(|| panic!("{period} {start}"))
+        };
+        let day = find("day", "2026-11-02");
+        let tasks = day["answer"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 2);
+        let task = tasks.iter().find(|t| t["name"] == "Task a").unwrap();
+        assert_eq!(task["product"], "Atlas");
+        assert_eq!(task["activity"], "Planning");
+        assert_eq!(task["ticket"], "No ticket");
+        assert_eq!(task["project"], "a");
+        let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
+        assert!((sum - day["answer"]["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
+        let week = find("week", "2026-11-02");
+        assert_eq!(week["answer"]["days"].as_array().unwrap().len(), 7);
+        let sum: f64 = week["answer"]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["minutes"].as_f64().unwrap())
+            .sum();
+        assert!((sum - week["answer"]["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
+        assert_eq!(week["answer"]["tasks"].as_array().unwrap().len(), 2);
+        // A day with no activity has no item.
+        assert!(tracker.iter().all(|t| t["start"] != "2026-11-03"));
+        // The week's numbers are those of the dashboard's total for the same week.
+        let (numbers, _) = pull_numbers(&mut phone).await;
+        let total = numbers
+            .iter()
+            .find(|n| n["widget"] == "total" && n["period"] == "week")
+            .unwrap();
+        assert_eq!(
+            total["answer"]["total_minutes"],
+            week["answer"]["total_minutes"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_phone_of_protocol_1_still_gets_its_numbers_and_skips_the_tracker() {
+        // The protocol is pinned: a phone of the first one is still answered, a newer one is not.
+        assert_eq!((MIN_PROTOCOL, PROTOCOL), (1, 2));
+        let rig = rig().await;
+        let mut phone = Phone::connect(rig.addr, Some(rig.fingerprint))
+            .await
+            .unwrap();
+        phone.send(&json!({"v": 1, "token": rig.token})).await;
+        let hello = phone.recv().await.unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        // What its reader keeps are the numbers of the widgets; the tracker's items it does not know.
+        let known: Vec<&Value> = items
+            .iter()
+            .filter(|item| known_kind(item).is_some())
+            .collect();
+        assert_eq!(known.len(), 6);
+        assert!(known.iter().all(|item| item["kind"] == "numbers"));
+        assert!(items.iter().any(|item| item["kind"] == "tracker"));
+        phone.send(&json!({"cmd": "sync-check"})).await;
+        let check = phone.recv().await.unwrap();
+        assert!(check["tokens"]["dashboard"].is_string());
+    }
+
+    #[tokio::test]
+    async fn a_tracker_item_too_big_for_a_line_folds_its_last_tasks_and_still_adds_up() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            // 200 tasks of one day, each with a long name: more than one item holds.
+            d.sessions = (0..200)
+                .map(|i| {
+                    let mut s = session(&format!("s{i}"), &[]);
+                    s.minutes = vec![minute_number("2026-11-02T08:00:00Z").unwrap() + i];
+                    s.task = construct_agent::activity::tasks::Task {
+                        name: format!("{i:03} {}", "n".repeat(70)),
+                        product: "p".repeat(70),
+                        activity: "Planning".into(),
+                    };
+                    s
+                })
+                .collect();
+        });
+        let mut phone = rig.phone().await;
+        let tracker = pull_tracker(&mut phone).await;
+        let day = tracker
+            .iter()
+            .find(|t| t["period"] == "day" && t["start"] == "2026-11-02")
+            .unwrap();
+        assert_eq!(day["cut"], true);
+        assert!(day.to_string().len() <= ITEM_MAX + 11);
+        let tasks = day["answer"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.last().unwrap()["name"], OTHER_TASKS);
+        let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
+        let total = day["answer"]["total_minutes"].as_f64().unwrap();
+        assert!((sum - total).abs() < 1e-6, "{sum} {total}");
+        assert!((total - 200.0).abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    async fn a_ticket_or_project_with_the_separator_does_not_split_its_task() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut s = session("a", &["2026-11-02T09:00:00Z"]);
+            s.ticket = "T\u{1f}1".into();
+            s.project = "/w/p\u{1f}q".into();
+            d.sessions = vec![s];
+        });
+        let mut phone = rig.phone().await;
+        let tracker = pull_tracker(&mut phone).await;
+        let day = tracker
+            .iter()
+            .find(|t| t["period"] == "day" && t["start"] == "2026-11-02")
+            .unwrap();
+        let tasks = day["answer"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["ticket"], "T 1");
+        assert!(tasks[0]["project"].as_str().unwrap().contains("p q"));
+    }
+
+    #[tokio::test]
+    async fn a_new_label_changes_the_token_and_shows_in_the_tasks() {
+        let rig = rig().await;
+        let mut phone = rig.phone().await;
+        pull_tracker(&mut phone).await;
+        let before = rig.tokens().await["dashboard"].clone();
+        rig.fake.change(|d| {
+            d.sessions[0].task.name = "Renamed".into();
+        });
+        assert_ne!(rig.tokens().await["dashboard"], before);
+        let tracker = pull_tracker(&mut phone).await;
+        assert!(tracker.iter().any(|t| {
+            t["answer"]["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|task| task["name"] == "Renamed")
+        }));
+    }
+
+    #[tokio::test]
     async fn the_newest_days_come_first() {
         let rig = rig().await;
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         let days: Vec<&str> = numbers
             .iter()
             .filter(|n| n["period"] == "day")
@@ -2089,7 +2287,7 @@ mod sync {
             line.to_string().len() > 8 * 1024 && line.to_string().len() < phone_pairing::MAX_LINE
         );
         assert_eq!(line["document"], rig.fake.inner.lock().unwrap().document);
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         assert!(!numbers.is_empty());
         // A document too big for a line is refused in fixed words.
         rig.fake
@@ -2172,7 +2370,7 @@ mod sync {
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["next"], 1);
         // The pages together are the whole copy, as with the time to count them.
-        let (all, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (all, _) = pull_numbers(&mut phone).await;
         assert_eq!(all.len(), 6);
     }
 
@@ -2180,16 +2378,16 @@ mod sync {
     /// after a change, by what changed.
     async fn recounted(rig: &Rig, change: impl FnOnce(&mut Inner)) -> usize {
         let mut phone = rig.phone().await;
-        pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        pull_numbers(&mut phone).await;
         let before = rig.engine.counted();
         rig.fake.change(change);
-        pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        pull_numbers(&mut phone).await;
         rig.engine.counted() - before
     }
 
     #[tokio::test]
     async fn the_stamp_of_a_day_follows_what_counts_in_it() {
-        // Two widgets, so a day and a week recounted are four answers.
+        // Two widgets and the Time tracker, so a day and a week recounted are six answers.
         // A minute next to midnight (Berlin: 23:58 on the 4th) reaches into the 5th.
         let rig = rig().await;
         rig.fake.change(|d| {
@@ -2203,8 +2401,9 @@ mod sync {
                 .push(minute_number("2026-11-04T22:58:00Z").unwrap());
         })
         .await;
-        // The 4th (own), its week, and the 5th (it is within reach of the new minute), two widgets.
-        assert_eq!(neighbour, 6);
+        // The 4th (own), its week, and the 5th (it is within reach of the new minute), in two widgets
+        // and the Time tracker.
+        assert_eq!(neighbour, 9);
         // A minute at noon of the 4th reaches no other day: only that day and its week.
         let rig = self::rig().await;
         rig.fake.change(|d| {
@@ -2218,7 +2417,7 @@ mod sync {
                 .push(minute_number("2026-11-04T11:00:00Z").unwrap());
         })
         .await;
-        assert_eq!(far, 4);
+        assert_eq!(far, 6);
 
         // A session of a new project renames none of the days it is not in, yet the names are
         // chosen over all the sessions, so every answer is counted again.
@@ -2227,7 +2426,7 @@ mod sync {
             d.sessions.push(session("b", &["2026-11-03T09:00:00Z"]));
         })
         .await;
-        assert_eq!(all, 8);
+        assert_eq!(all, 12);
 
         // The document changed: every answer is counted again.
         let rig = self::rig().await;
@@ -2235,7 +2434,7 @@ mod sync {
             d.document["payload"]["hidden_projects"] = json!(["/w/a"]);
         })
         .await;
-        assert_eq!(document, 6);
+        assert_eq!(document, 9);
     }
 
     fn block(start: &str, seconds: u64, app: &str) -> Block {
@@ -2272,7 +2471,7 @@ mod sync {
         // The new day, and its week, which holds both days now.
         assert_eq!(new_day, 2);
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         assert_eq!(numbers.len(), 3);
         assert!(numbers.iter().all(|n| n["answer"]["source"] == "on_screen"));
     }
@@ -2281,17 +2480,17 @@ mod sync {
     async fn an_answer_of_numbers_that_is_too_big_for_a_line_loses_groups_and_says_so() {
         let rig = rig().await;
         rig.fake.change(|d| {
-            // 600 projects with long names in one day: a table by project of about 70 KiB.
-            d.sessions = (0..600)
+            // 300 projects with long names in one day: a table by project of about 50 KiB.
+            d.sessions = (0..300)
                 .map(|i| {
                     let mut s = session(&format!("s{i}"), &["2026-11-02T09:00:00Z"]);
-                    s.project = format!("/work/{}/{i}", "p".repeat(60));
+                    s.project = format!("/work/{}/{i}", "p".repeat(100));
                     s
                 })
                 .collect();
         });
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         let table = numbers
             .iter()
             .find(|n| n["widget"] == "by-project" && n["period"] == "day")
@@ -2419,14 +2618,14 @@ mod sync {
         rig.fake.change(|d| d.sessions = sessions);
         let mut phone = rig.phone().await;
         let began = std::time::Instant::now();
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         println!(
             "first copy: {} answers in {:?}; the second: {:?}",
             numbers.len(),
             began.elapsed(),
             {
                 let again = std::time::Instant::now();
-                pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+                pull_numbers(&mut phone).await;
                 again.elapsed()
             }
         );
