@@ -375,12 +375,17 @@ async fn a_json_answer_must_fit_what_was_asked() {
     let mut object = plain();
     object["response_format"] = json!({ "type": "json_object" });
     let rig = Rig::new(&result("5"), Duration::from_secs(1));
-    assert!(
-        rig.gateway
-            .proxy_request(SecurityContext::anonymous(), request(&object))
-            .await
-            .is_err()
-    );
+    let err = rig
+        .gateway
+        .proxy_request(SecurityContext::anonymous(), request(&object))
+        .await
+        .unwrap_err();
+    // `claude` ran and answered every time; it is the answer that was refused.
+    assert!(matches!(
+        oagw_sdk::ServiceGatewayError::from(err),
+        oagw_sdk::ServiceGatewayError::Unavailable { .. }
+    ));
+    assert_eq!(rig.runs(), 3);
     // A schema that is no schema is a 400.
     let mut broken = plain();
     broken["response_format"] = json!({
@@ -388,6 +393,31 @@ async fn a_json_answer_must_fit_what_was_asked() {
         "json_schema": { "name": "x", "schema": { "type": 12 } },
     });
     assert_eq!(rig.call(broken).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(rig.runs(), 3, "claude was not started for the schema");
+}
+
+#[tokio::test]
+async fn no_more_than_two_claude_calls_run_at_once() {
+    // Each run marks its start and its end; the most marks open at once is what ran together.
+    let rig = Rig::new(
+        &format!(
+            "echo + >> \"$d/events.txt\"\nsleep 0.5\necho - >> \"$d/events.txt\"\n{}",
+            result("x")
+        ),
+        Duration::from_secs(10),
+    );
+    let (a, b, c) = (rig.call(plain()), rig.call(plain()), rig.call(plain()));
+    let (a, b, c) = tokio::join!(a, b, c);
+    for response in [a, b, c] {
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    assert_eq!(rig.runs(), 3);
+    let (mut open, mut most) = (0i32, 0i32);
+    for mark in rig.read("events.txt").lines() {
+        open += if mark == "+" { 1 } else { -1 };
+        most = most.max(open);
+    }
+    assert_eq!(most, 2);
 }
 
 #[tokio::test]
@@ -397,8 +427,29 @@ async fn with_my_model_chosen_the_call_goes_to_the_api_and_claude_is_not_started
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
-            let mut buf = [0u8; 8192];
-            let _ = stream.read(&mut buf).await;
+            // The whole request is read (the head, then the body its length names) before the
+            // reply: closing on a request not read would reset the connection.
+            let mut seen = Vec::new();
+            loop {
+                let mut chunk = [0u8; 4096];
+                let n = stream.read(&mut chunk).await.unwrap_or(0);
+                seen.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&seen).to_lowercase();
+                let Some(end) = text.find("\r\n\r\n") else {
+                    if n == 0 {
+                        break;
+                    }
+                    continue;
+                };
+                let length = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: "))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if seen.len() >= end + 4 + length || n == 0 {
+                    break;
+                }
+            }
             let body = r#"{"choices":[{"message":{"role":"assistant","content":"from the api"}}]}"#;
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

@@ -239,6 +239,15 @@ pub fn signed_out(said: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_usage_limit_is_told_with_or_without_a_reset_time() {
+        // The older wording names no reset; the newer one does.
+        assert!(usage_limit("claude ai usage limit reached|1900000000"));
+        assert!(usage_limit("you've hit your limit · resets 3pm"));
+        assert!(!usage_limit("rate limited by the proxy"));
+        assert!(!usage_limit("5 hour usage report"));
+    }
+
     fn run(lines: &[&str]) -> (Vec<String>, Vec<Outcome>) {
         let mut reader = Reader::default();
         let mut seen = Vec::new();
