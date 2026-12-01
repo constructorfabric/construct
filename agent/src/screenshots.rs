@@ -11,9 +11,10 @@
 //!   ([`Schedule`]).
 //! * A moment takes a screenshot only when the switch is on and the person is present: the screen
 //!   is on and not locked, and the last input is not older than the idle limit the screen samples
-//!   use (see [`Signals::present`]). At any other moment nothing is taken: the moment passes, it
-//!   is not moved to a later time, so that the rate per second of the person's presence stays one
-//!   over the mean.
+//!   use (see [`Signals::present`]). The idle rule alone decides: a person in a call, with no input
+//!   for longer than the limit, is away here, though the time on screen counts a call as present.
+//!   At any other moment nothing is taken: the moment passes, it is not moved to a later time, so
+//!   that the rate per second of the person's presence stays one over the mean.
 //! * The screenshot comes from a [`Camera`]: the program of each platform gives one, and the tests
 //!   give a fake. A call to it is bounded in time, the way the calls to the signals are (see
 //!   [`crate::screen`]).
@@ -44,7 +45,9 @@ use crate::records::{
     FileSink, SCREENSHOT_SOURCE, ends_cleanly, private_dirs, private_options, read_lines,
     sync_chain,
 };
-use crate::screen::{self, Clock, Failure, Signals, SystemClock, bounded_call, local_day};
+use crate::screen::{
+    self, Clock, Failure, Reasons, SIGNALS_REASONS, Signals, SystemClock, bounded_call, local_day,
+};
 use crate::settings::Settings;
 use crate::sync::lock;
 
@@ -59,11 +62,19 @@ pub const MIN_GAP: Duration = Duration::from_secs(1);
 /// out, no new call of that kind is made.
 pub const MAX_STUCK: usize = screen::MAX_STUCK;
 
+/// The reasons of a call to the camera.
+const CAMERA_REASONS: Reasons = Reasons {
+    stuck: "the camera is still stuck",
+    late: "the camera did not answer in time",
+    stopped: "the camera stopped unexpectedly",
+};
+
 /// What the screen showed at one moment: pixels in memory.
 ///
-/// The pixels are 8 bits each of blue, green, red and alpha, in that order, `bytes_per_row` bytes
-/// to a row of the image, `height` rows. The value is never written to a file by this crate;
-/// whoever holds it lets it go when done.
+/// A pixel is 4 bytes of 8 bits each, in the order the system gives (blue, green, red, alpha on a
+/// Mac, which the camera does not check), `bytes_per_row` bytes to a row of the image, `height`
+/// rows. The value is never written to a file by this crate; whoever holds it lets it go when
+/// done.
 pub struct Screenshot {
     pub width: usize,
     pub height: usize,
@@ -326,6 +337,7 @@ impl Screenshots {
             &inner.signals,
             &inner.signals_out,
             inner.timing.signals_limit,
+            &SIGNALS_REASONS,
             Signals::present,
         ) {
             Err(reason) | Ok(Err(Failure::Failed(reason))) => return Moment::Failed(reason),
@@ -337,6 +349,7 @@ impl Screenshots {
             &inner.camera,
             &inner.captures_out,
             inner.timing.capture_limit,
+            &CAMERA_REASONS,
             Camera::capture,
         ) {
             Err(reason) | Ok(Err(Failure::Failed(reason))) => return Moment::Failed(reason),

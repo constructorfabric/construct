@@ -114,6 +114,8 @@ struct FakeSignals {
     supported: bool,
     state: Mutex<Result<Reading, Failure>>,
     reads: AtomicUsize,
+    /// While set, a read does not return.
+    hung: AtomicBool,
 }
 
 impl FakeSignals {
@@ -122,6 +124,7 @@ impl FakeSignals {
             supported,
             state: Mutex::new(Ok(Reading::default())),
             reads: AtomicUsize::new(0),
+            hung: AtomicBool::new(false),
         })
     }
 
@@ -154,6 +157,9 @@ impl Signals for FakeSignals {
 
     fn read(&self) -> Result<Reading, Failure> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        while self.hung.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(5));
+        }
         self.state.lock().unwrap().clone()
     }
 }
@@ -256,6 +262,11 @@ impl Units {
 
     fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
+    }
+
+    /// Adds a number for the calls to come.
+    fn give(&self, unit: f64) {
+        self.queue.lock().unwrap().push_back(unit);
     }
 }
 
@@ -666,11 +677,17 @@ fn a_camera_that_hangs_is_given_up_on_and_no_more_than_the_cap_pile_up() {
     rig.camera.hung.store(true, Ordering::SeqCst);
     // Three calls are given up on, one after the other: each is left on a thread of its own.
     for _ in 0..3 {
-        assert!(matches!(rig.shots.moment(), Moment::Failed(_)));
+        assert_eq!(
+            rig.shots.moment(),
+            Moment::Failed("the camera did not answer in time")
+        );
     }
     assert!(wait_for(|| rig.camera.captures() == 3));
     // The fourth is not even started: three are out.
-    assert!(matches!(rig.shots.moment(), Moment::Failed(_)));
+    assert_eq!(
+        rig.shots.moment(),
+        Moment::Failed("the camera is still stuck")
+    );
     thread::sleep(Duration::from_millis(50));
     assert_eq!(rig.camera.captures(), 3);
     // Released, the calls end and give their places back.
@@ -680,6 +697,71 @@ fn a_camera_that_hangs_is_given_up_on_and_no_more_than_the_cap_pile_up() {
         "the places were not given back"
     );
     assert_eq!(rig.spy.count(), 1);
+}
+
+#[test]
+fn signals_that_hang_are_given_up_on_and_no_more_than_the_cap_pile_up() {
+    let rig = rig_in(
+        Dirs::new(),
+        timing(Duration::from_millis(50), SECOND),
+        false,
+    );
+    rig.signals.hung.store(true, Ordering::SeqCst);
+    // Three calls are given up on, one after the other: each is left on a thread of its own.
+    for _ in 0..3 {
+        assert_eq!(
+            rig.shots.moment(),
+            Moment::Failed("the signals did not answer in time")
+        );
+    }
+    assert!(wait_for(|| rig.signals.reads() == 3));
+    // The fourth is not even started: three are out.
+    assert_eq!(
+        rig.shots.moment(),
+        Moment::Failed("the signals are still stuck")
+    );
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(rig.signals.reads(), 3);
+    // Nothing was taken while the person could not be told to be there.
+    assert_eq!(rig.camera.captures(), 0);
+    // Released, the calls end and give their places back.
+    rig.signals.hung.store(false, Ordering::SeqCst);
+    assert!(
+        wait_for(|| rig.shots.moment() == Moment::Taken),
+        "the places were not given back"
+    );
+    assert_eq!(rig.spy.count(), 1);
+}
+
+#[test]
+fn a_missing_random_number_costs_one_mean_and_the_loop_goes_on() {
+    let rig = rig();
+    // No number at first: no moment can be set, so the loop waits one mean and asks again.
+    let random = Units::new(&[]);
+    let shots = Screenshots::with_parts(
+        rig.settings.clone(),
+        rig.signals.clone(),
+        rig.camera.clone(),
+        rig.spy.clone(),
+        rig.clock.clone(),
+        random.clone(),
+        Timing {
+            mean: Duration::from_millis(30),
+            ..timing(SECOND, SECOND)
+        },
+    );
+    let alive = shots.spawn();
+    assert!(
+        wait_for(|| random.calls() >= 3),
+        "the loop did not ask again"
+    );
+    assert_eq!(rig.camera.captures(), 0);
+    // Numbers come back: the loop takes its screenshots again.
+    for _ in 0..10 {
+        random.give(0.5);
+    }
+    assert!(wait_for(|| rig.spy.count() >= 1), "the loop did not go on");
+    drop(alive);
 }
 
 #[test]

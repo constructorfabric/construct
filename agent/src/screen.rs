@@ -220,6 +220,24 @@ pub fn platform_signals() -> Arc<dyn Signals> {
     }
 }
 
+/// What a bounded call says when it has no answer, one fixed text for each case, naming what was
+/// called so that a log does not blame the wrong part.
+pub(crate) struct Reasons {
+    /// Too many earlier calls are still out.
+    pub stuck: &'static str,
+    /// The call did not answer in time.
+    pub late: &'static str,
+    /// The call panicked.
+    pub stopped: &'static str,
+}
+
+/// The reasons of a call to the signals.
+pub(crate) const SIGNALS_REASONS: Reasons = Reasons {
+    stuck: "the signals are still stuck",
+    late: "the signals did not answer in time",
+    stopped: "the signals stopped unexpectedly",
+};
+
 /// Runs `f` on `target` on a thread of its own and waits for it at most `limit`. The error is a
 /// fixed reason: it did not answer in time (the thread is left to finish), it panicked, or too
 /// many earlier calls are still out (a permit of `permits` is held until a call ends, also by a
@@ -228,11 +246,12 @@ pub(crate) fn bounded_call<S: ?Sized + Send + Sync + 'static, T: Send + 'static>
     target: &Arc<S>,
     permits: &Arc<Semaphore>,
     limit: Duration,
+    reasons: &Reasons,
     f: impl FnOnce(&S) -> T + Send + 'static,
 ) -> Result<T, &'static str> {
     let permit = Arc::clone(permits)
         .try_acquire_owned()
-        .map_err(|_| "the signals are still stuck")?;
+        .map_err(|_| reasons.stuck)?;
     let (tx, rx) = mpsc::channel();
     let target = Arc::clone(target);
     thread::spawn(move || {
@@ -243,8 +262,8 @@ pub(crate) fn bounded_call<S: ?Sized + Send + Sync + 'static, T: Send + 'static>
         let _ = tx.send(answer);
     });
     rx.recv_timeout(limit).map_err(|e| match e {
-        RecvTimeoutError::Timeout => "the signals did not answer in time",
-        RecvTimeoutError::Disconnected => "the signals stopped unexpectedly",
+        RecvTimeoutError::Timeout => reasons.late,
+        RecvTimeoutError::Disconnected => reasons.stopped,
     })
 }
 
@@ -572,9 +591,13 @@ impl Screen {
         f: impl FnOnce(&dyn Signals) -> T + Send + 'static,
     ) -> Result<T, &'static str> {
         // The closure narrows the `'static` object of the call to the shorter one of `f`.
-        bounded_call(&self.0.signals, permits, self.0.limit, move |signals| {
-            f(signals)
-        })
+        bounded_call(
+            &self.0.signals,
+            permits,
+            self.0.limit,
+            &SIGNALS_REASONS,
+            move |signals| f(signals),
+        )
     }
 
     /// Whether the grants are looked at in this step: always while collecting, and once in a
@@ -771,6 +794,7 @@ mod tests {
                 &target,
                 &permits,
                 Duration::from_secs(5),
+                &SIGNALS_REASONS,
                 move |_: &Nothing| round,
             );
             assert_eq!(answer, Ok(round), "round {round}");

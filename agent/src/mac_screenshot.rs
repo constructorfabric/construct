@@ -15,6 +15,9 @@
 //!   answer that looks right, so a missing grant is reported as [`Failure::NeedsPermission`]
 //!   and no picture is taken. The system's own prompt cannot be raised without unsafe code, and
 //!   a run cannot click it: the person gives the grant in System Settings.
+//! * The grant is looked at just before the call, not during it: a grant taken away in between
+//!   gives a picture of the desktop alone, which the reader of this version never looks at (it
+//!   keeps the time, and the person was there).
 //! * What the picture shows is never logged or put in an error: the failures are fixed codes.
 
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
