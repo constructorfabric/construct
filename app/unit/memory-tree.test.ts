@@ -34,6 +34,19 @@ describe('buildTree', () => {
     expect(skills?.facts.map((f) => f.id)).toEqual(['2', '4']);
   });
 
+  it('lists the kinds of the default schema and puts an unknown kind last', () => {
+    const tree = buildTree([
+      fact('1', 'mood', 'current_mood', 'calm'),
+      fact('2', 'product', 'name', 'Construct'),
+      fact('3', 'project', 'title', 'Memory page'),
+    ]);
+    expect(tree.map((kind) => [kind.kind, kind.name])).toEqual([
+      ['project', 'Projects'],
+      ['product', 'Products'],
+      ['mood', 'Mood'],
+    ]);
+  });
+
   it('turns an object value into named fields and keeps nested objects as fields', () => {
     const [kind] = buildTree([
       fact('1', 'skill', 'skills', { name: 'Rust', level_detail: { years: '5' } }),

@@ -9,9 +9,33 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
-/** The categories of a person's profile, as the gear names them. */
-export const entityKinds = ['identity', 'role', 'skill', 'preference'] as const;
-export type EntityKind = (typeof entityKinds)[number];
+/**
+ * The categories of the gear's default profile schema, in the order the page lists them. A gear
+ * may hold a kind this list lacks; the page lists such a fact after these.
+ */
+export const entityKinds = [
+  'me',
+  'person',
+  'project',
+  'product',
+  'activity',
+  'team',
+  'customer',
+  'partner',
+  'competitor',
+  'commitment',
+  'decision',
+  'question',
+  'metric',
+  'ticket',
+  'source',
+  'identity',
+  'role',
+  'skill',
+  'preference',
+] as const;
+/** A category by the gear's name: one of `entityKinds`, or another the gear's schema defines. */
+export type EntityKind = string;
 
 /**
  * One fact of the person, with the gear's own names. Only what the Memory page shows is kept: who
@@ -142,10 +166,6 @@ function limitDepth(value: unknown, depth: number): JsonValue {
   );
 }
 
-function isEntityKind(value: unknown): value is EntityKind {
-  return entityKinds.some((kind) => kind === value);
-}
-
 function parseFact(value: unknown): MemoryFact | null {
   if (!isRecord(value)) {
     return null;
@@ -153,7 +173,8 @@ function parseFact(value: unknown): MemoryFact | null {
   const { fact_id, entity_kind, property, value: factValue, stored_at } = value;
   if (
     typeof fact_id !== 'string' ||
-    !isEntityKind(entity_kind) ||
+    typeof entity_kind !== 'string' ||
+    entity_kind === '' ||
     typeof property !== 'string' ||
     property === '' ||
     typeof stored_at !== 'string' ||

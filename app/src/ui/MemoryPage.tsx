@@ -267,7 +267,7 @@ function Kind({
   return (
     <section aria-labelledby={`memory-kind-${group.kind}`}>
       <Heading id={`memory-kind-${group.kind}`} typography="heading-1" render={<h2 />}>
-        {t(`MemoryPage.Kind.${group.kind}`)}
+        {group.name}
       </Heading>
       <ItemGroup className={styles.factList}>
         {group.properties.map((property) => (

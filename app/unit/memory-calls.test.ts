@@ -217,7 +217,7 @@ describe('the memory handlers', () => {
     ['not JSON', 'not json'],
     ['not an object', '[]'],
     ['no items', JSON.stringify({ page_info: {}, version: 1 })],
-    ['an unknown category', page([{ ...fact('a'), entity_kind: 'mood' }], null)],
+    ['an empty category', page([{ ...fact('a'), entity_kind: '' }], null)],
     ['a value that is a number', page([fact('a', 'skills', 42)], null)],
     ['a time that is not a time', page([{ ...fact('a'), stored_at: 'soon' }], null)],
     ['a version that is text', JSON.stringify({ items: [], page_info: {}, version: 'x' })],
