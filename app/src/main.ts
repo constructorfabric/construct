@@ -69,7 +69,8 @@ import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
-  MEMORY_FACTS_CHANNEL,
+  MEMORY_NODE_CHANNEL,
+  MEMORY_PROFILE_CHANNEL,
   MEMORY_VERSION_CHANNEL,
 } from './memory-protocol';
 import { offerMoveToApplications } from './move-to-applications';
@@ -309,7 +310,8 @@ function startApp(): void {
       dashboard.project(change),
     );
     const memory = createMemoryHandlers({ env: process.env, platform: process.platform });
-    ipcMain.handle(MEMORY_FACTS_CHANNEL, () => memory.facts());
+    ipcMain.handle(MEMORY_PROFILE_CHANNEL, () => memory.profile());
+    ipcMain.handle(MEMORY_NODE_CHANNEL, (_event, factId: unknown) => memory.node(factId));
     ipcMain.handle(MEMORY_VERSION_CHANNEL, () => memory.version());
     ipcMain.handle(MEMORY_DELETE_CHANNEL, (_event, factId: unknown) => memory.remove(factId));
     ipcMain.handle(MEMORY_ERASE_CHANNEL, () => memory.erase());
