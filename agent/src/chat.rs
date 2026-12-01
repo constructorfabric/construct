@@ -228,6 +228,17 @@ impl Chat {
         self
     }
 
+    /// [`Chat::send`] on a runtime that is already driven, with the stop token the caller owns. The
+    /// future may be dropped at any point: nothing a turn started outlives it.
+    pub async fn send_on_runtime(
+        &self,
+        argument: &str,
+        cancel: tokio_util::sync::CancellationToken,
+        out: &mut dyn FnMut(&str) -> bool,
+    ) {
+        self.core.send_on_runtime(argument, cancel, out).await;
+    }
+
     /// Run `chat-send` with `argument` (a JSON object). Every line to the client goes through
     /// `out`, which returns `false` when the client is gone.
     pub fn send(&self, argument: &str, out: &mut dyn FnMut(&str) -> bool) {

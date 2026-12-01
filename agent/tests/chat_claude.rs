@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 struct Rig {
     base: PathBuf,
     chat: Chat,
-    _rt: tokio::runtime::Runtime,
+    rt: tokio::runtime::Runtime,
 }
 
 /// How a rig differs from the usual.
@@ -38,6 +38,8 @@ struct Options {
     idle: Option<Duration>,
     /// No `claude` at all; the search finds nothing.
     nothing: bool,
+    /// The name of the workspace folder, in place of `workspace`.
+    folder: Option<&'static str>,
 }
 
 impl Rig {
@@ -76,7 +78,10 @@ impl Rig {
         fs::create_dir_all(&data).unwrap();
         let workspace = Arc::new(Workspace::open(&data).unwrap());
         let tools = chat_list(standard_tools(&workspace, None), false).unwrap();
-        let mut harness = ClaudeChat::new(settings.clone(), data.join("workspace"));
+        let mut harness = ClaudeChat::new(
+            settings.clone(),
+            data.join(options.folder.unwrap_or("workspace")),
+        );
         harness = if options.nothing {
             harness.with_search(Search {
                 path: Some(base.join("bin").into()),
@@ -102,11 +107,7 @@ impl Rig {
         if options.nothing {
             fs::remove_file(base.join("bin/claude")).unwrap();
         }
-        Self {
-            base,
-            chat,
-            _rt: rt,
-        }
+        Self { base, chat, rt }
     }
 
     fn read(&self, name: &str) -> String {
@@ -287,16 +288,74 @@ fn the_next_message_resumes_the_session_and_says_so_to_claude_code() {
     let args = rig.args();
     assert_eq!(after(&args, "--resume"), id);
     assert!(!args.iter().any(|a| a == "--session-id"));
-    let env = rig.read("env.txt");
-    assert!(
-        env.lines()
-            .any(|l| l == "CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1")
-    );
-    assert!(
-        env.lines()
-            .any(|l| l == "CLAUDE_CODE_RESUME_REASON=user_resume")
-    );
+    // Claude Code reads the variable as a request to run the interrupted turn again: not set.
+    assert!(!rig.read("env.txt").contains("CLAUDE_CODE_RESUME"));
     assert_eq!(rig.records(&id).len(), 4);
+}
+
+#[test]
+fn a_message_after_a_stop_resumes_without_asking_for_a_rerun() {
+    let script = format!(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\nif printf '%s' \"$*\" | grep -q -- '--resume'; then {} exit 0; fi\n{}read -r request\n{}",
+        echo(&[delta("second answer"), success()]).replace('\n', "; "),
+        echo(&[delta("Half an")]),
+        echo(&[
+            json!({"type":"result","subtype":"error_during_execution","is_error":true,
+            "result":"interrupted"})
+            .to_string()
+        ])
+    );
+    let (rig, events, _) = stopped(&script, &Options::default(), MESSAGE);
+    let id = conversation_of(&events);
+    let again = rig.send(&id, "go on");
+    assert_eq!(again.last().unwrap(), &json!({"event":"done"}), "{again:?}");
+    let args = rig.args();
+    assert_eq!(after(&args, "--resume"), id);
+    assert!(!rig.read("env.txt").contains("CLAUDE_CODE_RESUME"));
+    let texts: Vec<_> = rig
+        .records(&id)
+        .iter()
+        .filter(|r| r["kind"] == "turn")
+        .map(|r| r["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts, [MESSAGE, "Half an", "go on", "second answer"]);
+}
+
+#[test]
+fn a_turn_that_is_dropped_leaves_nothing_running() {
+    // What drops the future of a turn: a runtime that shuts down, a task that is aborted.
+    let rig = Rig::new(&format!(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\n{}sleep 300",
+        echo(&[delta("hm")])
+    ));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let request = json!({"message": MESSAGE}).to_string();
+    let ended = rig.rt.block_on(async {
+        tokio::time::timeout(
+            Duration::from_millis(1500),
+            rig.chat.send_on_runtime(&request, cancel, &mut |_| true),
+        )
+        .await
+    });
+    assert!(ended.is_err(), "the turn was to be still running");
+    child_is_gone(&rig);
+}
+
+#[test]
+fn a_workspace_path_the_rules_cannot_hold_refuses_the_turn() {
+    let rig = Rig::with(
+        &echo(&[success()]),
+        &Options {
+            folder: Some("a,b c"),
+            ..Options::default()
+        },
+    );
+    let events = rig.send("", MESSAGE);
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"error","reason":"the workspace folder's path has a character that Claude Code's rules cannot hold"})
+    );
+    assert_eq!(rig.read("args.txt"), "", "claude was started");
 }
 
 /// A turn that is stopped after `script` ran: the events, the conversation and the time Stop took.
@@ -319,8 +378,19 @@ fn stopped(script: &str, options: &Options, message: &str) -> (Rig, Vec<Value>, 
         assert!(Instant::now() < deadline, "no start came");
         thread::sleep(Duration::from_millis(10));
     }
-    // Some time to start, and to write what there is to write.
-    thread::sleep(Duration::from_millis(500));
+    // Until the fake has started what it was to start, and written what it was to write.
+    let wait = Instant::now() + Duration::from_secs(10);
+    let child = rig.base.join("bin/child.txt");
+    while script.contains("child.txt")
+        && fs::read_to_string(&child)
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+    {
+        assert!(Instant::now() < wait, "the fake started no child");
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(300));
     let id = conversation_of(&lines.lock().unwrap());
     let at = Instant::now();
     assert!(rig.chat.stop(&id));

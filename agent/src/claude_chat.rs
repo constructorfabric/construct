@@ -107,6 +107,16 @@ impl ClaudeChat {
         let Ok(root) = root else {
             return Outcome::Failed("the workspace folder cannot be opened".into());
         };
+        // The rules name the folder in one comma and space separated list, with glob characters.
+        if root
+            .to_string_lossy()
+            .contains(|c: char| c.is_whitespace() || ",*?[]{}()!\\\"'`".contains(c))
+        {
+            return Outcome::Failed(
+                "the workspace folder's path has a character that Claude Code's rules cannot hold"
+                    .into(),
+            );
+        }
         if let Err(reason) = no_link_leads_out(&root) {
             return Outcome::Failed(reason.into());
         }
@@ -145,12 +155,10 @@ impl ClaudeChat {
         // Only what the agent started with, less the keys and a parent Claude Code's variables.
         command.env_clear();
         command.envs(crate::claude_code::scrubbed_env(search));
-        if resume {
-            // As T3 Code does on a resume (ClaudeAdapterV2.ts, where it sets them): the CLI is
-            // told the person resumes, so it does not run a failed request again by itself.
-            command.env("CLAUDE_CODE_RESUME_INTERRUPTED_TURN", "1");
-            command.env("CLAUDE_CODE_RESUME_REASON", "user_resume");
-        }
+        // `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set, and is removed with the other
+        // `CLAUDE_CODE_*` variables: Claude Code reads it as a request to run the interrupted
+        // turn again (T3 Code sets it because it wants that). Here the person's next message is
+        // the turn, so a stopped request is not repeated.
         let Ok(mut child) = command.spawn() else {
             return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
         };
