@@ -10,12 +10,8 @@ import {
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
-import type {
-  ClaudeCodeCheck,
-  ModelTestResult,
-  SettingsResult,
-  TestProgress,
-} from './agent-settings';
+import type { ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import type { ClaudeCodeCheck } from './claude-code-protocol';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
   DASHBOARD_NUMBERS_CHANNEL,

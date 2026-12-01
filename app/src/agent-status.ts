@@ -1,5 +1,6 @@
 import { isCount, isRecord } from './agent-json';
-import type { ModelSettingsApi } from './agent-settings';
+import { isHarness } from './agent-settings';
+import type { Harness, ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
@@ -19,7 +20,7 @@ export type StartAtLogin = 'registered' | 'not_registered' | 'unknown' | 'not_su
 
 /** The `chat` field of the status: the harness the chat uses and its label. */
 export interface ChatHarness {
-  readonly harness: 'model' | 'claude-code';
+  readonly harness: Harness;
   readonly label: string;
 }
 
@@ -168,7 +169,7 @@ export function parseChat(value: unknown): ChatHarness | undefined {
   if (!isRecord(value) || typeof value.label !== 'string' || value.label.trim() === '') {
     return undefined;
   }
-  if (value.harness !== 'model' && value.harness !== 'claude-code') {
+  if (!isHarness(value.harness)) {
     return undefined;
   }
   return { harness: value.harness, label: value.label.trim() };

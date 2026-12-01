@@ -1,4 +1,5 @@
 import { isRecord, parseLine, replyError } from './agent-json';
+import type { ClaudeCodeCheck } from './claude-code-protocol';
 /** What the window sees of the model settings. The API key is never part of it. */
 export interface ModelSettings {
   readonly baseUrl: string;
@@ -8,27 +9,12 @@ export interface ModelSettings {
 }
 
 /** What the chat runs on: the Claude Code on this computer, or the person's own model. */
-export type Harness = 'model' | 'claude-code';
+export const harnesses = ['model', 'claude-code'] as const;
+export type Harness = (typeof harnesses)[number];
 
-/** How a Claude Code check ended; the agent's `result` of a Test with Claude Code chosen. */
-export type ClaudeCodeResultName = 'works' | 'not installed' | 'not signed in' | 'does not start';
-
-/** What a Test with Claude Code chosen found: no tokens are spent for it. */
-export interface ClaudeCodeResult {
-  readonly result: ClaudeCodeResultName;
-  /** The agent's own line next to the result, such as `Signed in with Max`. */
-  readonly text: string;
-  readonly installed: boolean;
-  readonly signedIn: boolean;
-  readonly version?: string;
-  /** How the person is signed in: a plan such as `Max`, an API key, or another provider. */
-  readonly signedInWith?: string;
+export function isHarness(value: unknown): value is Harness {
+  return harnesses.some((harness) => harness === value);
 }
-
-/** The outcome of a Claude Code check: the result, or a text of why the call itself failed. */
-export type ClaudeCodeCheck =
-  | { readonly ok: true; readonly claudeCode: ClaudeCodeResult }
-  | { readonly ok: false; readonly error: string };
 
 /** The fields of the form. `apiKey` is left out when the user did not type one. */
 export interface ModelInput {
@@ -161,7 +147,7 @@ export function parseModelInput(value: unknown): ModelInput | null {
 
 /** The input of a harness call, which comes from the window and so is checked. */
 export function parseHarness(value: unknown): Harness | null {
-  return value === 'model' || value === 'claude-code' ? value : null;
+  return isHarness(value) ? value : null;
 }
 
 /** `settings-set {"chat":{"harness":...}}` */
@@ -215,8 +201,6 @@ export function settingsSetLine(input: ModelInput): string {
 }
 
 export const settingsGetLine = 'settings-get';
-/** With Claude Code chosen, the agent answers this with one line and no tokens. */
-export const claudeCodeCheckLine = 'settings-test';
 export const removeKeyLine = `settings-set ${JSON.stringify({ model: { remove_key: true } })}`;
 
 /**
@@ -276,7 +260,7 @@ export function parseSettingsReply(line: string): SettingsResult {
   const { chat } = reply;
   return {
     ok: true,
-    harness: isRecord(chat) && chat.harness === 'claude-code' ? 'claude-code' : 'model',
+    harness: isRecord(chat) && isHarness(chat.harness) ? chat.harness : 'model',
     model: { baseUrl: model.base_url, model: model.model, apiKeySet: model.api_key_set },
     collection: {
       enabled: collection.enabled,
@@ -366,45 +350,4 @@ export function parseTestLine(line: string): TestLine {
     return { kind: 'progress', progress: { event: 'check', check: parseCheck(reply.check) } };
   }
   return { kind: 'last', result: { ...parseOutcome(reply), checks: parseChecks(reply.checks) } };
-}
-
-const claudeCodeResults: readonly ClaudeCodeResultName[] = [
-  'works',
-  'not installed',
-  'not signed in',
-  'does not start',
-];
-
-/**
- * The answer of `settings-test` with Claude Code chosen. A line without the `claude-code` harness
- * is another Test's, which means the choice was not in force: it is an error, not a result.
- */
-export function parseClaudeCodeReply(line: string): ClaudeCodeCheck {
-  const reply = parseLine(line);
-  const error = replyError(reply);
-  if (error !== null) {
-    return { ok: false, error };
-  }
-  const { result } = reply;
-  const known = claudeCodeResults.find((name) => name === result);
-  if (
-    reply.harness !== 'claude-code' ||
-    known === undefined ||
-    typeof reply.text !== 'string' ||
-    typeof reply.installed !== 'boolean' ||
-    typeof reply.signed_in !== 'boolean'
-  ) {
-    throw new Error('the agent reply is not a Claude Code check');
-  }
-  return {
-    ok: true,
-    claudeCode: {
-      result: known,
-      text: reply.text,
-      installed: reply.installed,
-      signedIn: reply.signed_in,
-      ...(typeof reply.version === 'string' ? { version: reply.version } : {}),
-      ...(typeof reply.signed_in_with === 'string' ? { signedInWith: reply.signed_in_with } : {}),
-    },
-  };
 }

@@ -1,8 +1,6 @@
 import {
-  claudeCodeCheckLine,
   collectionSetLine,
   harnessSetLine,
-  parseClaudeCodeReply,
   parseHarness,
   parseCollectionInput,
   parseModelInput,
@@ -13,13 +11,9 @@ import {
   settingsSetLine,
   settingsTestLine,
 } from './agent-settings';
-import type {
-  ClaudeCodeCheck,
-  ModelInput,
-  ModelTestResult,
-  SettingsResult,
-  TestProgress,
-} from './agent-settings';
+import { claudeCodeCheckLine, parseClaudeCodeReply } from './claude-code-protocol';
+import type { ClaudeCodeCheck } from './claude-code-protocol';
+import type { ModelInput, ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
 import {
   agentSocketPath,
   callAgent,
@@ -30,7 +24,7 @@ import {
 import type { CallLimits, StreamLimits, Where } from './agent-socket';
 
 /** The agent gives `claude` 8 s for its version and 8 s for its sign-in; the app waits a little longer. */
-const claudeCodeLimits: CallLimits = { deadlineMs: 20_000, maxReplyChars: 4096 };
+const claudeCodeLimits: CallLimits = { ...settingsLimits, deadlineMs: 20_000 };
 const keyForAnotherAddress =
   'the saved key belongs to the saved address: type the key again to use another address';
 const testAlreadyRunning = 'a Test is already running';

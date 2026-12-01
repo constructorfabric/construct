@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   collectionSetLine,
   harnessSetLine,
-  parseClaudeCodeReply,
   parseCollectionInput,
   parseHarness,
   parseModelInput,
@@ -443,43 +442,5 @@ describe('the chat harness', () => {
     expect(parseHarness('codex')).toBeNull();
     expect(parseHarness(undefined)).toBeNull();
     expect(harnessSetLine('claude-code')).toBe('settings-set {"chat":{"harness":"claude-code"}}');
-  });
-
-  it('reads each answer of a Claude Code check', () => {
-    const line = (body: string) => `{"harness":"claude-code","text":"t",${body}}`;
-    expect(
-      parseClaudeCodeReply(
-        line(
-          '"result":"works","installed":true,"signed_in":true,"version":"2.1.0","signed_in_with":"Max"',
-        ),
-      ),
-    ).toEqual({
-      ok: true,
-      claudeCode: {
-        result: 'works',
-        text: 't',
-        installed: true,
-        signedIn: true,
-        version: '2.1.0',
-        signedInWith: 'Max',
-      },
-    });
-    expect(
-      parseClaudeCodeReply(line('"result":"not installed","installed":false,"signed_in":false')),
-    ).toEqual({
-      ok: true,
-      claudeCode: { result: 'not installed', text: 't', installed: false, signedIn: false },
-    });
-    expect(parseClaudeCodeReply('{"error":"busy"}')).toEqual({ ok: false, error: 'busy' });
-  });
-
-  it('refuses a line that is not a Claude Code check', () => {
-    // A model Test answer: the choice was not in force.
-    expect(() => parseClaudeCodeReply('{"result":"works","text":"pong"}')).toThrow();
-    expect(() =>
-      parseClaudeCodeReply(
-        '{"harness":"claude-code","result":"odd","text":"t","installed":true,"signed_in":true}',
-      ),
-    ).toThrow();
   });
 });

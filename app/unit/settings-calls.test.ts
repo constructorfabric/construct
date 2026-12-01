@@ -101,7 +101,7 @@ describe('the settings handlers', () => {
       },
     );
     await withFakeAgent(
-      () => '{"result":"works","text":"pong"}',
+      () => '{"result":"works","text":"pong","installed":true,"signed_in":true}',
       async (handlers) => {
         expect((await handlers.checkClaudeCode()).ok).toBe(false);
       },

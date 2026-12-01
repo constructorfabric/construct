@@ -1,12 +1,14 @@
-import { Alert, Button, Label, RadioGroup, RadioGroupItem, Text } from '@gears-frontx/ui-kit';
+import { Button, Label, RadioGroup, RadioGroupItem, Text } from '@gears-frontx/ui-kit';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { parseHarness } from '../agent-settings';
-import type { ClaudeCodeCheck, Harness, ModelSettings } from '../agent-settings';
+import type { Harness, ModelSettings } from '../agent-settings';
+import type { ClaudeCodeCheck, ClaudeCodeResultName } from '../claude-code-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
-import { ModelSettingsForm } from './ModelSettingsForm';
+import { ModelSettingsForm, OutcomeMessage } from './ModelSettingsForm';
+import type { Outcome } from './ModelSettingsForm';
 
 /** What the Claude Code block knows: a check under way, or how the last one ended. */
 type Check =
@@ -56,9 +58,7 @@ export function ChatHarnessSection({
         description={t('ChatHarnessSection.Description')}
         after={
           error === null ? null : (
-            <Alert id="harness-error" className={styles.outcome} variant="destructive" role="alert">
-              {t('OutcomeMessage.Refused', { reason: error })}
-            </Alert>
+            <OutcomeMessage id="harness-error" outcome={{ kind: 'error', text: error }} />
           )
         }
       >
@@ -79,11 +79,11 @@ export function ChatHarnessSection({
           </Label>
         </RadioGroup>
       </Section>
-      {harness === 'claude-code' ? (
-        <ClaudeCodeBlock />
-      ) : (
+      {harness === 'claude-code' && <ClaudeCodeBlock />}
+      {/* Kept mounted while hidden, so what was typed and a Save or Test under way survive a switch. */}
+      <div hidden={harness !== 'model'}>
         <ModelSettingsForm settings={settings} onSettings={onSettings} />
-      )}
+      </div>
     </>
   );
 }
@@ -149,17 +149,8 @@ function ClaudeCodeStatus({ check }: { readonly check: Check }): ReactNode {
   if (!check.check.ok) {
     return null;
   }
-  const { installed, version, signedIn, signedInWith } = check.check.claudeCode;
-  const lines = [
-    installed
-      ? version === undefined
-        ? t('ClaudeCodeBlock.Installed')
-        : t('ClaudeCodeBlock.InstalledVersion', { version })
-      : t('ClaudeCodeBlock.NotInstalledLine'),
-    signedIn
-      ? t('ClaudeCodeBlock.SignedInWith', { with: signedInWith ?? '' })
-      : t('ClaudeCodeBlock.NotSignedInLine'),
-  ];
+  const { result, version, signedInWith } = check.check.claudeCode;
+  const lines = statusLines(result, version, signedInWith);
   return (
     <div id="claude-code-status">
       {lines.map((line) => (
@@ -171,34 +162,53 @@ function ClaudeCodeStatus({ check }: { readonly check: Check }): ReactNode {
   );
 }
 
-function ClaudeCodeOutcome({ check }: { readonly check: ClaudeCodeCheck }): ReactNode {
-  const { text, ok } = describe(check);
-  return (
-    <Alert
-      id="claude-code-outcome"
-      className={styles.outcome}
-      variant={ok ? 'default' : 'destructive'}
-      role={ok ? 'status' : 'alert'}
-    >
-      {text}
-    </Alert>
-  );
+/**
+ * What is known, by how the check ended: a Claude Code that does not start was never asked for
+ * its sign-in, so no sign-in line is shown for it.
+ */
+function statusLines(
+  result: ClaudeCodeResultName,
+  version: string | undefined,
+  signedInWith: string | undefined,
+): readonly string[] {
+  const installed =
+    version === undefined
+      ? t('ClaudeCodeBlock.Installed')
+      : t('ClaudeCodeBlock.InstalledVersion', { version });
+  switch (result) {
+    case 'works':
+      return [installed, t('ClaudeCodeBlock.SignedInWith', { with: signedInWith ?? '' })];
+    case 'not signed in':
+      return [installed, t('ClaudeCodeBlock.NotSignedInLine')];
+    case 'not installed':
+      return [t('ClaudeCodeBlock.NotInstalledLine')];
+    case 'does not start':
+      return [installed];
+  }
 }
 
-function describe(check: ClaudeCodeCheck): { readonly text: string; readonly ok: boolean } {
+function ClaudeCodeOutcome({ check }: { readonly check: ClaudeCodeCheck }): ReactNode {
+  return <OutcomeMessage id="claude-code-outcome" outcome={describe(check)} />;
+}
+
+function describe(check: ClaudeCodeCheck): Outcome {
   if (!check.ok) {
-    return { text: t('OutcomeMessage.Refused', { reason: check.error }), ok: false };
+    return { kind: 'error', text: check.error };
   }
   const { result, signedInWith, text } = check.claudeCode;
   switch (result) {
     case 'works':
-      return { text: t('ClaudeCodeBlock.Works', { with: signedInWith ?? '' }), ok: true };
+      return {
+        kind: 'text',
+        text: t('ClaudeCodeBlock.Works', { with: signedInWith ?? '' }),
+        ok: true,
+      };
     case 'not installed':
-      return { text: t('ClaudeCodeBlock.NotInstalled'), ok: false };
+      return { kind: 'text', text: t('ClaudeCodeBlock.NotInstalled'), ok: false };
     case 'not signed in':
-      return { text: t('ClaudeCodeBlock.NotSignedIn'), ok: false };
+      return { kind: 'text', text: t('ClaudeCodeBlock.NotSignedIn'), ok: false };
     case 'does not start':
       // The agent's own line, a fixed text that names the reason.
-      return { text, ok: false };
+      return { kind: 'text', text, ok: false };
   }
 }

@@ -1,19 +1,33 @@
 import type { Page } from '@playwright/test';
 import { settingsReply } from './dashboard-shared';
-import { expect, openSettings, test, withStandIn } from './fixtures';
+import {
+  checkInApp,
+  expect,
+  gate,
+  openSettings,
+  restartAgent,
+  runningReply,
+  test,
+  withStandIn,
+} from './fixtures';
 import type { Session } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
 
-type ClaudeCode = 'works' | 'not installed' | 'not signed in' | 'does not start' | 'slow';
+type ClaudeCode = 'works' | 'not installed' | 'not signed in' | 'does not start';
+type Harness = 'model' | 'claude-code';
 
 interface Agent {
-  harness: 'model' | 'claude-code';
+  harness: Harness;
   claudeCode: ClaudeCode;
+  /** While set, the answer of a Claude Code check waits for it. */
+  hold: ReturnType<typeof gate> | null;
+  /** When set, the next `settings-set` or `settings-test` is refused with this text. */
+  refuse: string | null;
   readonly lines: string[];
 }
 
-function newAgent(claudeCode: ClaudeCode = 'works', harness: Agent['harness'] = 'model'): Agent {
-  return { harness, claudeCode, lines: [] };
+function newAgent(claudeCode: ClaudeCode = 'works', harness: Harness = 'model'): Agent {
+  return { harness, claudeCode, hold: null, refuse: null, lines: [] };
 }
 
 function settings(agent: Agent): string {
@@ -27,7 +41,6 @@ function claudeCodeAnswer(kind: ClaudeCode): string {
   const base = { harness: 'claude-code' };
   switch (kind) {
     case 'works':
-    case 'slow':
       return JSON.stringify({
         ...base,
         result: 'works',
@@ -61,34 +74,37 @@ function claudeCodeAnswer(kind: ClaudeCode): string {
         text: 'Claude Code does not start: it did not answer in time',
         installed: true,
         signed_in: false,
+        version: '2.1.0',
       });
   }
 }
 
-function reply(agent: Agent, line: string): string | Promise<string> {
+async function reply(agent: Agent, line: string): Promise<string> {
   agent.lines.push(line);
   if (line === 'settings-get') {
     return settings(agent);
   }
   if (line.startsWith('settings-set ')) {
+    if (agent.refuse !== null) {
+      return JSON.stringify({ error: agent.refuse });
+    }
     const change = JSON.parse(line.slice('settings-set '.length)) as {
-      chat?: { harness?: Agent['harness'] };
+      chat?: { harness?: Harness };
     };
     agent.harness = change.chat?.harness ?? agent.harness;
     return settings(agent);
   }
   if (line === 'settings-test') {
-    return agent.claudeCode === 'slow'
-      ? new Promise((resolve) => setTimeout(() => resolve(claudeCodeAnswer('works')), 1500))
-      : claudeCodeAnswer(agent.claudeCode);
+    if (agent.refuse !== null) {
+      return JSON.stringify({ error: agent.refuse });
+    }
+    await agent.hold?.promise;
+    return claudeCodeAnswer(agent.claudeCode);
   }
   if (line === 'dashboard-setup-status') {
     return JSON.stringify({ state: 'idle', sessions: 0, text_bytes: 0, sent: 0, received: 0 });
   }
-  return JSON.stringify({
-    status: 'running',
-    version: '0.1.0',
-    pid: 42,
+  return runningReply({
     model: agent.harness === 'claude-code' ? 'Claude Code' : 'not set',
     chat:
       agent.harness === 'claude-code'
@@ -117,6 +133,7 @@ const claudeCodeRadio = (page: Page) =>
 const modelRadio = (page: Page) => page.getByRole('radio', { name: 'My model' });
 const outcome = (page: Page) => page.locator('#claude-code-outcome');
 const status = (page: Page) => page.locator('#claude-code-status');
+const testButton = (page: Page) => page.locator('#claude-code-test');
 
 test('My model is chosen by default and shows its form, and no Claude Code block', async ({
   session,
@@ -124,12 +141,12 @@ test('My model is chosen by default and shows its form, and no Claude Code block
   await withAgent(session, newAgent(), async (page) => {
     await expect(modelRadio(page)).toBeChecked();
     await expect(page.getByLabel('Address')).toBeVisible();
-    await expect(page.locator('#claude-code-test')).toHaveCount(0);
+    await expect(testButton(page)).toHaveCount(0);
     await screenshotBothThemes(page, 'harness-model');
   });
 });
 
-test('choosing Claude Code saves it, shows what it finds, and hides the model form', async ({
+test('choosing Claude Code saves it and shows what it finds, and My model brings its form back', async ({
   session,
 }) => {
   const agent = newAgent();
@@ -139,42 +156,115 @@ test('choosing Claude Code saves it, shows what it finds, and hides the model fo
     await expect(status(page)).toContainText('Installed, version 2.1.0');
     await expect(status(page)).toContainText('Signed in with Max');
     await expect(outcome(page)).toContainText('Works. Signed in with Max.');
-    await expect(page.getByLabel('Address')).toHaveCount(0);
+    await expect(page.getByLabel('Address')).toBeHidden();
     expect(agent.harness).toBe('claude-code');
     expect(agent.lines).toContain('settings-set {"chat":{"harness":"claude-code"}}');
     await screenshotBothThemes(page, 'harness-claude-code');
 
     await modelRadio(page).click();
+    await expect(modelRadio(page)).toBeChecked();
     await expect(page.getByLabel('Address')).toBeVisible();
-    await expect(page.locator('#claude-code-test')).toHaveCount(0);
+    await expect(testButton(page)).toHaveCount(0);
     expect(agent.harness).toBe('model');
+    await screenshotBothThemes(page, 'harness-model-saved');
   });
 });
 
-test('Test shows a spinner while it runs and then the result', async ({ session }) => {
-  await withAgent(session, newAgent('slow', 'claude-code'), async (page) => {
-    await expect(outcome(page)).toContainText('Works', { timeout: 10_000 });
-    await page.locator('#claude-code-test').click();
-    await expect(page.locator('#claude-code-test')).toHaveAttribute('aria-busy', 'true');
+test('what was typed in the My model form survives a switch to Claude Code and back', async ({
+  session,
+}) => {
+  await withAgent(session, newAgent(), async (page) => {
+    await page.getByLabel('Address').fill('https://typed.example/v1');
+    await page.getByLabel('API key', { exact: true }).fill('typed-but-unsaved');
+    await claudeCodeRadio(page).click();
+    await expect(outcome(page)).toContainText('Works');
+    await modelRadio(page).click();
+    await expect(page.getByLabel('Address')).toHaveValue('https://typed.example/v1');
+    await expect(page.getByLabel('API key', { exact: true })).toHaveValue('typed-but-unsaved');
+  });
+});
+
+test('the check and the Test show a spinner while they wait, and then the result', async ({
+  session,
+}) => {
+  const agent = newAgent('works', 'claude-code');
+  const opening = gate();
+  agent.hold = opening;
+  await withAgent(session, agent, async (page) => {
+    // The block checks Claude Code as it opens, and the answer is held back.
+    await expect(testButton(page)).toHaveAttribute('aria-busy', 'true');
     await expect(status(page)).toContainText('Checking Claude Code');
-    await expect(outcome(page)).toContainText('Works. Signed in with Max.', { timeout: 10_000 });
-    await expect(page.locator('#claude-code-test')).not.toHaveAttribute('aria-busy', 'true');
+    await expect(outcome(page)).toHaveCount(0);
+    opening.release();
+    await expect(outcome(page)).toContainText('Works. Signed in with Max.');
+    await expect(testButton(page)).not.toHaveAttribute('aria-busy', 'true');
+
+    const testing = gate();
+    agent.hold = testing;
+    await testButton(page).click();
+    await expect(testButton(page)).toHaveAttribute('aria-busy', 'true');
+    await expect(status(page)).toContainText('Checking Claude Code');
+    testing.release();
+    await expect(outcome(page)).toContainText('Works. Signed in with Max.');
+    await expect(testButton(page)).not.toHaveAttribute('aria-busy', 'true');
   });
 });
 
-for (const [kind, text] of [
-  ['not installed', 'Claude Code is not installed on this computer.'],
-  ['not signed in', 'Sign in by running `claude` in a terminal.'],
-  ['does not start', 'Claude Code does not start: it did not answer in time'],
+for (const [kind, text, lines, absent] of [
+  [
+    'not installed',
+    'Claude Code is not installed on this computer.',
+    ['Not installed'],
+    ['Signed in', 'Not signed in'],
+  ],
+  [
+    'not signed in',
+    'Sign in by running `claude` in a terminal.',
+    ['Installed, version 2.1.0', 'Not signed in'],
+    ['Signed in with'],
+  ],
+  [
+    'does not start',
+    'Claude Code does not start: it did not answer in time',
+    ['Installed, version 2.1.0'],
+    ['Signed in', 'Not signed in'],
+  ],
 ] as const) {
   test(`Test says ${kind}`, async ({ session }) => {
     await withAgent(session, newAgent(kind, 'claude-code'), async (page) => {
       await expect(outcome(page)).toContainText(text);
       await expect(outcome(page)).toHaveAttribute('role', 'alert');
+      for (const line of lines) {
+        await expect(status(page)).toContainText(line);
+      }
+      for (const line of absent) {
+        await expect(status(page)).not.toContainText(line);
+      }
       await screenshotBothThemes(page, `harness-${kind.replaceAll(' ', '-')}`);
     });
   });
 }
+
+test('a refused choice is shown, and the choice stays where it was', async ({ session }) => {
+  const agent = newAgent();
+  agent.refuse = 'settings are locked';
+  await withAgent(session, agent, async (page) => {
+    await claudeCodeRadio(page).click();
+    await expect(page.locator('#harness-error')).toContainText('settings are locked');
+    await expect(modelRadio(page)).toBeChecked();
+    await expect(page.getByLabel('Address')).toBeVisible();
+  });
+});
+
+test('a refused check is shown as the reason, with no status lines', async ({ session }) => {
+  const agent = newAgent('works', 'claude-code');
+  agent.refuse = 'the agent is busy';
+  await withAgent(session, agent, async (page) => {
+    await expect(outcome(page)).toContainText('the agent is busy');
+    await expect(outcome(page)).toHaveAttribute('role', 'alert');
+    await expect(status(page)).toHaveCount(0);
+  });
+});
 
 test('Status shows the harness the chat uses', async ({ session }) => {
   await withAgent(session, newAgent(), async (page) => {
@@ -185,5 +275,28 @@ test('Status shows the harness the chat uses', async ({ session }) => {
       timeout: 10_000,
     });
     await expect(page.locator('#agent-model')).toHaveCount(0);
+  });
+});
+
+test('the real agent keeps the choice of Claude Code across a restart', async ({ session }) => {
+  await checkInApp(session, async (page) => {
+    await openSettings(page, 'Chat');
+    await expect(modelRadio(page)).toBeChecked();
+    await claudeCodeRadio(page).click();
+    await expect(claudeCodeRadio(page)).toBeChecked();
+    // Whatever this computer has of Claude Code, the block answers; the result is the agent's.
+    await expect(outcome(page)).toBeVisible({ timeout: 20_000 });
+  });
+  await restartAgent(session);
+
+  await checkInApp(session, async (page) => {
+    await openSettings(page, 'Chat');
+    await expect(claudeCodeRadio(page)).toBeChecked();
+    await expect(testButton(page)).toBeVisible();
+    await expect(page.getByLabel('Address')).toBeHidden();
+    await page.getByRole('button', { name: 'Status', exact: true }).click();
+    await expect(page.locator('#agent-chat')).toContainText('chat: Claude Code', {
+      timeout: 20_000,
+    });
   });
 });
