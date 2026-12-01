@@ -32,6 +32,9 @@
 //!   forgotten on the computer, with what it owned and its links, is no longer on the page, and
 //!   its change is a new `token`, so the phone copies the page again. The profile is part of the
 //!   `facts` token.
+//!   A profile of more than 1000 nodes is cut there. A profile that cannot be read in full now
+//!   (an error, or too slow) fails the command, like the facts, and the phone asks again; a copy
+//!   with a gap would keep it under the same token.
 //! * `sync-chats`: one `chat` item per chat started on this computer (`id`, `title`, `started`,
 //!   `count` of its items); `sync-chat` with an `id` gives that chat's `message` items (`role`,
 //!   `time`, `text`) and `tool` items (`time`, `line`). The hidden `recall_facts` calls are not
@@ -422,24 +425,30 @@ fn fold_into_other(list: &mut Vec<Value>) {
     }));
 }
 
+/// The parts of a node that make a `thing` item, or `None` for a node the gear gave without one.
+fn thing_parts(raw: &Value) -> Option<(&str, &str, &str, &Value, &str)> {
+    let text = |key: &str| raw.get(key).and_then(Value::as_str);
+    Some((
+        text("fact_id")?,
+        text("entity_kind")?,
+        text("property")?,
+        raw.get("value")?,
+        text("stored_at")?,
+    ))
+}
+
 fn profile_items(profile: &ProfileRead) -> Vec<Value> {
     let ids: BTreeSet<&str> = profile
         .nodes
         .iter()
-        .filter_map(|n| n.get("fact_id").and_then(Value::as_str))
+        .filter_map(|n| thing_parts(n).map(|(id, ..)| id))
         .collect();
     let mut things = Vec::new();
     let mut links = Vec::new();
     let mut learned = Vec::new();
     for raw in &profile.nodes {
         let text = |key: &str| raw.get(key).and_then(Value::as_str);
-        let (Some(id), Some(kind), Some(property), Some(value), Some(time)) = (
-            text("fact_id"),
-            text("entity_kind"),
-            text("property"),
-            raw.get("value"),
-            text("stored_at"),
-        ) else {
+        let Some((id, kind, property, value, time)) = thing_parts(raw) else {
             continue;
         };
         let mut item = json!({

@@ -2044,6 +2044,82 @@ mod sync {
         assert!(items.iter().all(|i| i["kind"] != "link"));
     }
 
+    /// A stub gear: the route `profile` gives `count` nodes; `node` answers a node route.
+    fn stub(
+        count: usize,
+        node: impl Fn(&str) -> Result<Option<Value>, &'static str>,
+    ) -> impl Fn(&str) -> Result<Option<Value>, &'static str> {
+        move |route| match route.strip_prefix("profile/nodes/") {
+            Some(id) => node(id),
+            None => Ok(Some(json!({"categories": [{
+                "entity_kind": "project",
+                "facts": (0..count)
+                    .map(|i| thing(&format!("n{i}"), "project", "work", None))
+                    .collect::<Vec<_>>(),
+            }]}))),
+        }
+    }
+
+    #[test]
+    fn the_profile_is_cut_at_the_cap_and_a_gone_node_is_left_out() {
+        use construct_agent::phone::live::{MAX_NODES, read_profile};
+        let long = Duration::from_secs(60);
+        let read = read_profile(&stub(MAX_NODES + 1, |_| Ok(Some(json!({})))), long).unwrap();
+        assert_eq!(read.nodes.len(), MAX_NODES);
+        assert_eq!(read.details.len(), MAX_NODES);
+
+        let read = read_profile(&stub(3, |id| Ok((id != "n1").then(|| json!({})))), long).unwrap();
+        let ids: Vec<&str> = read
+            .nodes
+            .iter()
+            .map(|n| n["fact_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["n0", "n2"]);
+
+        // A gear without the route gives no profile, and the facts go on.
+        let none = read_profile(&|_| Ok(None), long).unwrap();
+        assert!(none.nodes.is_empty());
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_read_in_full_is_an_error_and_never_a_copy_with_a_gap() {
+        use construct_agent::phone::live::read_profile;
+        let long = Duration::from_secs(60);
+        // The route fails, or one node fails: the phone asks again.
+        assert!(read_profile(&|_| Err("facts unavailable"), long).is_err());
+        let one_node_fails = stub(3, |id| {
+            if id == "n1" {
+                Err("facts unavailable")
+            } else {
+                Ok(Some(json!({})))
+            }
+        });
+        assert!(read_profile(&one_node_fails, long).is_err());
+        // Too slow is an error too.
+        let slow = stub(2, |_| {
+            std::thread::sleep(Duration::from_millis(20));
+            Ok(Some(json!({})))
+        });
+        assert!(read_profile(&slow, Duration::from_millis(5)).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_link_to_a_node_that_makes_no_thing_is_left_out() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut broken = thing("b1", "tool", "work", None);
+            broken.as_object_mut().unwrap().remove("stored_at");
+            d.profile = ProfileRead {
+                nodes: vec![thing("p1", "project", "work", None), broken],
+                details: [("p1".to_owned(), detail(&[("uses", "out", "b1")], &[]))].into(),
+            };
+        });
+        let mut phone = rig.phone().await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        assert!(items.iter().all(|i| i["kind"] != "link"));
+        assert_eq!(items.iter().filter(|i| i["kind"] == "thing").count(), 1);
+    }
+
     #[tokio::test]
     async fn a_link_with_huge_fields_is_cut_to_fit_a_line_and_says_so() {
         let rig = rig().await;
