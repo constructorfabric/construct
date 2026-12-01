@@ -21,6 +21,9 @@ import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Position
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
 import cf.construct.mobile.core.model.Whose
 import cf.construct.mobile.core.model.Widget
 import cf.construct.mobile.core.model.WidgetKind
@@ -187,6 +190,21 @@ class FakeConstruct(
                 GroupMinutes(key, minutes, GROUP_PERCENT[index] / PERCENT.toDouble(), sessions = index + 1)
             }
         return Outcome.Ok(DashboardNumbers(total, sessionCount = days.size * 2, days = days, groups = groups))
+    }
+
+    /** Two tasks for any day or week, until everything is erased; then nothing was sent. */
+    override suspend fun getTimeTracker(
+        span: TrackerSpan,
+        start: String,
+    ): Outcome<TimeTrackerPeriod> {
+        if (erased) return Outcome.Failed("the computer has not sent this period")
+        val tasks =
+            listOf(
+                TrackerTask("Plan the release", "Atlas", "Planning", "ATL-1", "atlas", MINUTES_PER_DAY, 1),
+                TrackerTask("Size the market", "Atlas", "Market research", "No ticket", "atlas", MINUTES_PER_DAY, 2),
+            )
+        val days = listOf(DayMinutes(start, tasks.sumOf { it.minutes }))
+        return Outcome.Ok(TimeTrackerPeriod(span, start, days.sumOf { it.minutes }, 3, days, tasks))
     }
 
     override suspend fun getDashboardDocument(): Outcome<DocumentState> =
