@@ -7,6 +7,7 @@ import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationSummary
 import cf.construct.mobile.core.model.DashboardDocument
 import cf.construct.mobile.core.model.DashboardInput
+import cf.construct.mobile.core.model.DayMinutes
 import cf.construct.mobile.core.model.DocumentProblem
 import cf.construct.mobile.core.model.DocumentState
 import cf.construct.mobile.core.model.EntityKind
@@ -14,6 +15,9 @@ import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Period
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
 import cf.construct.mobile.core.model.Whose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -101,6 +105,27 @@ class DatabaseConstructTest {
             assertEquals(Outcome.Ok(emptyList<ConversationSummary>()), construct.listConversations())
             assertEquals(Outcome.Ok(MemoryFacts(emptyList(), null)), construct.memoryFacts.first())
             assertEquals(Outcome.Ok(DocumentState(null, null)), construct.getDashboardDocument())
+        }
+
+    @Test
+    fun theTimeTrackerOfADayAndOfAWeekIsReadThroughTheConstructAndAnUnsentOneFails() =
+        runTest {
+            val task = TrackerTask("Plan", "Atlas", "Planning", "No ticket", "atlas", 90, 1)
+            val days = listOf(DayMinutes("2026-12-01", 90))
+            val day = TimeTrackerPeriod(TrackerSpan.DAY, "2026-12-01", 90, 1, days, listOf(task))
+            val week = day.copy(span = TrackerSpan.WEEK, start = "2026-11-30")
+            store.saveTracker(day)
+            store.saveTracker(week)
+
+            assertEquals(Outcome.Ok(day), construct.getTimeTracker(TrackerSpan.DAY, "2026-12-01"))
+            assertEquals(Outcome.Ok(week), construct.getTimeTracker(TrackerSpan.WEEK, "2026-11-30"))
+            val unsent = Outcome.Failed("the computer has not sent this period")
+            assertEquals(unsent, construct.getTimeTracker(TrackerSpan.DAY, "2026-12-02"))
+            assertEquals(unsent, construct.getTimeTracker(TrackerSpan.WEEK, "2026-12-01"))
+
+            construct.eraseEverything()
+
+            assertEquals(unsent, construct.getTimeTracker(TrackerSpan.DAY, "2026-12-01"))
         }
 
     @Test

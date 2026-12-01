@@ -508,6 +508,63 @@ pub(crate) fn spec_of(widget: &Widget, payload: &Payload) -> Spec {
     spec
 }
 
+/// One task of the Time tracker over some days: what it is and its time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackerLine {
+    pub name: String,
+    pub product: String,
+    pub activity: String,
+    pub ticket: String,
+    pub project: String,
+    pub minutes: f64,
+    pub sessions: usize,
+}
+
+/// The Time tracker over `days`: the tasks of the person's own sessions, each with its time, and the
+/// total and the minutes of each day. The hidden projects and the names are the page's, so the numbers
+/// are those of the computer; the lines add up to the total.
+///
+/// # Errors
+/// Fails when a day is empty or two days overlap.
+pub fn tracker(
+    sessions: &[SessionMinutes],
+    days: &[Day],
+    hidden_projects: &[String],
+    project_names: &BTreeMap<String, String>,
+) -> Result<(Answer, Vec<TrackerLine>), DaysError> {
+    let spec = Spec {
+        kind: Some(Kind::Person),
+        grouping: Some(Grouping::Line),
+        hidden_projects: hidden_projects.to_vec(),
+        project_names: project_names.clone(),
+        ..Spec::default()
+    };
+    let answer = numbers(sessions, days, &spec)?;
+    let lines = answer
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let mut parts = group.key.split(rules::LINE_SEPARATOR).map(str::to_owned);
+            Some(TrackerLine {
+                name: parts.next()?,
+                product: parts.next()?,
+                activity: parts.next()?,
+                ticket: parts.next()?,
+                project: parts.next()?,
+                minutes: group.minutes,
+                sessions: group.sessions,
+            })
+        })
+        .collect();
+    Ok((answer, lines))
+}
+
+/// The days of a request's `days` member, read: each a label and its start and end in UTC.
+pub(crate) fn days_of(days: &Value) -> Result<Vec<Day>, String> {
+    let raw: Vec<RawDay> = serde_json::from_value(days.clone()).map_err(|_| "days unreadable")?;
+    read_days(raw)
+}
+
 /// The counting the page applies to a period asked for without a widget: the hidden projects and
 /// the names are the page's, whatever is counted.
 pub(crate) fn spec_without_widget(

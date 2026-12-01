@@ -11,6 +11,9 @@ import cf.construct.mobile.core.model.GroupMinutes
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Position
 import cf.construct.mobile.core.model.Source
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
 import cf.construct.mobile.core.model.Whose
 import cf.construct.mobile.core.model.Widget
 import cf.construct.mobile.core.model.WidgetKind
@@ -96,4 +99,33 @@ private fun groupMinutes(group: JsonObject) =
         minutes = group.minutes("minutes").required(),
         share = group.decimal("share").required(),
         sessions = group.number("session_count").required(),
+    )
+
+/**
+ * The Time tracker over one day or one week, or null for an item in a shape the phone does not know (a kind or a
+ * period it has no name for, an answer the computer could not count).
+ */
+internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
+    readOrNull {
+        item.text("kind").takeIf { it == "tracker" }.required()
+        val answer = (item["answer"] as? JsonObject).required()
+        TimeTrackerPeriod(
+            span = enumOf<TrackerSpan>(item.text("period")).required(),
+            start = item.text("start").required(),
+            totalMinutes = answer.minutes("total_minutes").required(),
+            sessionCount = answer.number("session_count").required(),
+            days = answer.items("days").map(::dayMinutes),
+            tasks = answer.items("tasks").map(::trackerTask),
+        )
+    }
+
+private fun trackerTask(task: JsonObject) =
+    TrackerTask(
+        name = task.text("name").required(),
+        product = task.text("product").required(),
+        activity = task.text("activity").required(),
+        ticket = task.text("ticket").required(),
+        project = task.text("project").required(),
+        minutes = task.minutes("minutes").required(),
+        sessions = task.number("session_count").required(),
     )

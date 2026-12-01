@@ -12,6 +12,8 @@ import cf.construct.mobile.core.model.DocumentState
 import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +87,12 @@ class DatabaseConstruct(
     override suspend fun getDashboardNumbers(input: DashboardInput): Outcome<DashboardNumbers> =
         onDisk { store.numbers(input)?.let { Outcome.Ok(it) } ?: Outcome.Failed(NO_NUMBERS) }
 
+    override suspend fun getTimeTracker(
+        span: TrackerSpan,
+        start: String,
+    ): Outcome<TimeTrackerPeriod> =
+        onDisk { store.timeTracker(span, start)?.let { Outcome.Ok(it) } ?: Outcome.Failed(NOT_SENT) }
+
     override suspend fun getDashboardDocument(): Outcome<DocumentState> = onDisk { Outcome.Ok(store.document()) }
 
     /** A copy that cannot be read or written (a damaged row, a full disk) is a failed call, not a crash. */
@@ -104,6 +112,7 @@ class DatabaseConstruct(
         const val UNREADABLE = "the copy could not be read"
         const val NOT_AVAILABLE_YET = "not available yet"
         const val FACTS_READ_ONLY = "the facts belong to the computer and cannot be deleted on the phone"
+        const val NOT_SENT = "the computer has not sent this period"
         const val NO_NUMBERS = "no numbers for these days"
     }
 }

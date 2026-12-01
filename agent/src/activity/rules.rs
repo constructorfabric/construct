@@ -77,8 +77,21 @@ pub enum Grouping {
     /// The task of a session: its name, its product and its ticket, so two tasks of one name in
     /// different products or tickets are two rows.
     Task,
+    /// One line of the Time tracker: the task by its name, product, activity, ticket and project,
+    /// joined by [`LINE_SEPARATOR`]. The lines of a period add up to its total.
+    Line,
     /// The days the caller gave, oldest first.
     Day,
+}
+
+/// What joins the parts of the key of a [`Grouping::Line`]. A task's name and product are cleaned
+/// of control characters; the ticket and the project are kept from it ([`line_part`]).
+pub const LINE_SEPARATOR: char = '\u{1f}';
+
+/// A part of a [`Grouping::Line`] key with the separator replaced, so a ticket or a project that
+/// holds one cannot split its line in two.
+fn line_part(part: &str) -> String {
+    part.replace(LINE_SEPARATOR, " ")
 }
 
 /// One session, as the store keeps it.
@@ -371,6 +384,21 @@ pub fn calculate_spans(
                 Grouping::Activity => sessions[index].task.activity_key().to_owned(),
                 Grouping::Product => sessions[index].task.product_key().to_owned(),
                 Grouping::Task => sessions[index].task.key(&sessions[index].ticket),
+                Grouping::Line => {
+                    let task = &sessions[index].task;
+                    let ticket = match sessions[index].ticket.as_str() {
+                        "" => assign::NO_TICKET,
+                        ticket => ticket,
+                    };
+                    [
+                        task.name_key(),
+                        task.product_key(),
+                        task.activity_key(),
+                        &line_part(ticket),
+                        &line_part(&project()),
+                    ]
+                    .join(&LINE_SEPARATOR.to_string())
+                }
                 Grouping::Day => day.label.clone(),
             };
             by_key.entry(key).or_default().push(index);

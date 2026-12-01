@@ -270,3 +270,49 @@ fun numbersItem(
         },
     )
 }
+
+/** One task of the Time tracker as the computer sends it: the minutes are decimals. */
+fun trackerTask(
+    name: String,
+    minutes: Double,
+    activity: String = "Development",
+) = buildJsonObject {
+    put("name", name)
+    put("product", "Atlas")
+    put("activity", activity)
+    put("ticket", "No ticket")
+    put("project", "atlas")
+    put("minutes", minutes)
+    put("session_count", 1)
+}
+
+/** The Time tracker over a day or a week (`period` is `day` or `week`), with the days given as label and minutes. */
+fun trackerItem(
+    period: String,
+    start: String,
+    days: List<Pair<String, Double>>,
+    tasks: List<JsonObject>,
+) = buildJsonObject {
+    put("kind", "tracker")
+    put("period", period)
+    put("start", start)
+    put(
+        "answer",
+        buildJsonObject {
+            put("total_minutes", days.sumOf { it.second })
+            put("session_count", tasks.size)
+            put(
+                "days",
+                JsonArray(
+                    days.map { (label, minutes) ->
+                        buildJsonObject {
+                            put("label", label)
+                            put("minutes", minutes)
+                        }
+                    },
+                ),
+            )
+            put("tasks", JsonArray(tasks))
+        },
+    )
+}

@@ -17,6 +17,8 @@ import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
@@ -181,7 +183,7 @@ class CopyStore(
      */
     internal fun conversationChanges(): Flow<Unit> = queries.listConversations().asFlow().map { }
 
-    /** Signals when it is collected, and again after each write to the dashboard's document or its numbers. */
+    /** Signals when collected, and after each write to the dashboard's document, numbers or Time tracker. */
     internal fun dashboardChanges(): Flow<Unit> = queries.dashboardMarks().asFlow().map { }
 
     fun memoryVersion(): Long? = queries.memoryVersion().executeAsOneOrNull()?.memory_version
@@ -330,6 +332,8 @@ class CopyStore(
         update.document?.let { saveDocument(DocumentState(it, null)) } ?: queries.deleteDocument()
         queries.deleteAllNumbers()
         update.numbers.forEach { (input, numbers) -> saveNumbers(input, numbers) }
+        queries.deleteAllTracker()
+        update.tracker.forEach(::saveTracker)
         queries.saveDashboardToken(update.token, update.zone)
     }
 
@@ -355,6 +359,7 @@ class CopyStore(
         queries.deleteAllFacts()
         queries.deleteDocument()
         queries.deleteAllNumbers()
+        queries.deleteAllTracker()
         queries.deleteSync()
     }
 
@@ -384,6 +389,23 @@ class CopyStore(
         input: DashboardInput,
         numbers: DashboardNumbers,
     ) = queries.saveNumbers(inputKey(input), json.encodeToString(DashboardNumbers.serializer(), numbers))
+
+    /** The Time tracker the computer sent for this day, or for the week of this Monday; null if it sent none. */
+    fun timeTracker(
+        span: TrackerSpan,
+        start: String,
+    ): TimeTrackerPeriod? =
+        queries
+            .trackerFor(span.name, start)
+            .executeAsOneOrNull()
+            ?.let { json.decodeFromString(TimeTrackerPeriod.serializer(), it) }
+
+    internal fun saveTracker(period: TimeTrackerPeriod) =
+        queries.saveTracker(
+            period.span.name,
+            period.start,
+            json.encodeToString(TimeTrackerPeriod.serializer(), period),
+        )
 
     /** When the copy was last brought up to date (RFC 3339), or null if it never was. */
     internal fun lastSync(): String? = queries.lastSync().executeAsOneOrNull()?.synced_at

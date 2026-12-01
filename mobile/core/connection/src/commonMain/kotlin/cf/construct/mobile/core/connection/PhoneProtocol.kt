@@ -13,7 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-const val PHONE_PROTOCOL = 1
+const val PHONE_PROTOCOL = 2
 
 enum class PairResult(
     val message: String?,
