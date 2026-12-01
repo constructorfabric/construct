@@ -1,0 +1,721 @@
+//! The chat on the `claude-code` harness against a fake `claude` that replays stream-json: the
+//! event lines and the stored records are those of a model answer.
+//!
+//! The stream-json lines of the fakes are written by hand from the documented shapes of Claude
+//! Code's output (`stream_event` deltas, `assistant` and `user` messages, `rate_limit_event`,
+//! `result`), not captured from a real run: the check with a signed-in Claude Code is a person's.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used)]
+
+use std::fmt::Write as _;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use construct_agent::chat::tool::{chat_list, standard_tools};
+use construct_agent::chat::{Chat, Deadlines};
+use construct_agent::claude_chat::ClaudeChat;
+use construct_agent::claude_code::Search;
+use construct_agent::settings::{Settings, Update};
+use construct_agent::workspace::Workspace;
+use serde_json::{Value, json};
+
+struct Rig {
+    base: PathBuf,
+    chat: Chat,
+    rt: tokio::runtime::Runtime,
+}
+
+/// How a rig differs from the usual.
+#[derive(Default)]
+struct Options {
+    /// The script is the whole program: it does not read the message first.
+    raw: bool,
+    idle: Option<Duration>,
+    /// No `claude` at all; the search finds nothing.
+    nothing: bool,
+    /// The name of the workspace folder, in place of `workspace`.
+    folder: Option<&'static str>,
+}
+
+impl Rig {
+    /// A chat on Claude Code whose `claude` is the shell `script` (after the line that reads the
+    /// message).
+    fn new(script: &str) -> Self {
+        Self::with(script, &Options::default())
+    }
+
+    fn with(script: &str, options: &Options) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let base = std::env::temp_dir().join(format!(
+            "cb-claude-chat-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("bin")).unwrap();
+        let program = base.join("bin/claude");
+        let read = if options.raw {
+            ""
+        } else {
+            "read -r message\nprintf '%s\\n' \"$message\" > \"$d/message.txt\"\n"
+        };
+        let body = format!(
+            "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\npwd > \"$d/cwd.txt\"\nenv > \"$d/env.txt\"\n{read}{script}\n"
+        );
+        fs::write(&program, body).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = Settings::open(&base.join("config")).unwrap();
+        settings
+            .apply(Update::parse(r#"{"chat":{"harness":"claude-code"}}"#).unwrap())
+            .unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let data = base.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let workspace = Arc::new(Workspace::open(&data).unwrap());
+        let tools = chat_list(standard_tools(&workspace, None), false).unwrap();
+        let mut harness = ClaudeChat::new(
+            settings.clone(),
+            data.join(options.folder.unwrap_or("workspace")),
+        );
+        harness = if options.nothing {
+            harness.with_search(Search {
+                path: Some(base.join("bin").into()),
+                home: None,
+                system: false,
+                env: Vec::new(),
+            })
+        } else {
+            harness.with_program(program)
+        };
+        if let Some(idle) = options.idle {
+            harness = harness.with_idle(idle);
+        }
+        let chat = Chat::new(
+            settings.clone(),
+            &data,
+            rt.handle().clone(),
+            Deadlines::default(),
+        )
+        .unwrap()
+        .with_tools(tools)
+        .with_claude_chat(harness);
+        if options.nothing {
+            fs::remove_file(base.join("bin/claude")).unwrap();
+        }
+        Self { base, chat, rt }
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.base.join("bin").join(name)).unwrap_or_default()
+    }
+
+    fn send(&self, conversation: &str, message: &str) -> Vec<Value> {
+        let lines = Mutex::new(Vec::new());
+        self.chat.send(
+            &json!({ "conversation": conversation, "message": message }).to_string(),
+            &mut |l| {
+                lines.lock().unwrap().push(serde_json::from_str(l).unwrap());
+                true
+            },
+        );
+        lines.into_inner().unwrap()
+    }
+
+    fn records(&self, conversation: &str) -> Vec<Value> {
+        self.chat
+            .get(conversation)
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn args(&self) -> Vec<String> {
+        self.read("args.txt").lines().map(str::to_owned).collect()
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+/// The value after `flag` in `args`.
+fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
+    let at = args.iter().position(|a| a == flag).unwrap();
+    &args[at + 1]
+}
+
+fn conversation_of(events: &[Value]) -> String {
+    events.iter().find(|e| e["event"] == "start").unwrap()["conversation"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn delta(text: &str) -> String {
+    json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,
+        "delta":{"type":"text_delta","text":text}}})
+    .to_string()
+}
+
+fn echo(lines: &[String]) -> String {
+    let mut script = String::new();
+    for l in lines {
+        let _ = writeln!(script, "printf '%s\\n' '{}'", l.replace('\'', "'\\''"));
+    }
+    script
+}
+
+fn success() -> String {
+    json!({"type":"result","subtype":"success","is_error":false,"result":"ok"}).to_string()
+}
+
+fn call(id: &str, name: &str, input: &Value) -> String {
+    json!({"type":"assistant","message":{"content":[
+        {"type":"tool_use","id":id,"name":name,"input":input}]}})
+    .to_string()
+}
+
+const MESSAGE: &str = "my secret plan is the blue door";
+
+#[test]
+fn a_streamed_answer_is_told_and_stored_like_a_model_answer() {
+    let tool_result = json!({"type":"user","message":{"content":[
+        {"type":"tool_result","tool_use_id":"toolu_1","content":"1\thello"}]}});
+    let script = echo(&[
+        json!({"type":"system","subtype":"init"}).to_string(),
+        json!({"type":"stream_event","event":{"type":"message_start"}}).to_string(),
+        delta("Let me "),
+        delta("look."),
+        call("toolu_1", "Read", &json!({"file_path":"notes.txt"})),
+        tool_result.to_string(),
+        json!({"type":"stream_event","event":{"type":"message_start"}}).to_string(),
+        delta("It says hello."),
+        json!({"type":"assistant","message":{"content":[{"type":"text","text":"It says hello."}]}})
+            .to_string(),
+        success(),
+    ]);
+    let rig = Rig::new(&script);
+    let events = rig.send("", MESSAGE);
+    assert_eq!(
+        events[1..],
+        [
+            json!({"event":"delta","text":"Let me "}),
+            json!({"event":"delta","text":"look."}),
+            json!({"event":"tool","line":"Read notes.txt"}),
+            json!({"event":"delta","text":"It says hello."}),
+            json!({"event":"done"}),
+        ],
+        "{events:?}"
+    );
+    let id = conversation_of(&events);
+    let records = rig.records(&id);
+    let kinds: Vec<_> = records
+        .iter()
+        .map(|r| {
+            (
+                r["kind"].as_str().unwrap(),
+                r["text"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    // The line the chat shows after a reload is the one it showed live, made by its own tool.
+    assert_eq!(
+        kinds,
+        [
+            ("turn", MESSAGE),
+            ("turn", "Let me look."),
+            ("toolcall", ""),
+            ("turn", "Read notes.txt"),
+            ("toolresult", "1\thello"),
+            ("turn", "It says hello."),
+        ]
+    );
+    // The arguments are Claude Code's, as the chat's own tools take them.
+    assert_eq!(records[2]["arguments"], r#"{"file_path":"notes.txt"}"#);
+    assert!(rig.chat.list().contains(MESSAGE));
+    let args = rig.args();
+    assert_eq!(after(&args, "--session-id"), id);
+    assert!(!args.iter().any(|a| a == "--bare" || a == "--resume"));
+    assert!(rig.read("cwd.txt").trim_end().ends_with("workspace"));
+    let message: Value = serde_json::from_str(&rig.read("message.txt")).unwrap();
+    assert_eq!(message["message"]["content"][0]["text"], MESSAGE);
+}
+
+#[test]
+fn the_tools_are_confined_by_rules() {
+    let rig = Rig::new(&echo(&[success()]));
+    let _ = rig.send("", MESSAGE);
+    let args = rig.args();
+    for flag in ["-p", "--include-partial-messages", "--strict-mcp-config"] {
+        assert!(args.iter().any(|a| a == flag), "{flag}");
+    }
+    assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+    // Only the person's own settings: a file in the workspace cannot widen the rules.
+    assert_eq!(after(&args, "--setting-sources"), "user");
+    let root = fs::canonicalize(rig.base.join("data/workspace")).unwrap();
+    let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
+    let allowed = after(&args, "--allowedTools");
+    assert_eq!(
+        allowed,
+        format!("Read({scope}),Edit({scope}),Write({scope})")
+    );
+    let denied = after(&args, "--disallowedTools");
+    for tool in ["Bash", "WebFetch", "WebSearch", "Task"] {
+        assert!(denied.split(',').any(|d| d == tool), "{tool} in {denied}");
+    }
+    // Its own settings folder in the workspace is closed to it.
+    let own = format!(
+        "//{}/.claude/**",
+        root.to_string_lossy().trim_start_matches('/')
+    );
+    assert!(denied.contains(&format!("Edit({own})")), "{denied}");
+}
+
+#[test]
+fn the_next_message_resumes_the_session_and_says_so_to_claude_code() {
+    let rig = Rig::new(&echo(&[delta("one"), success()]));
+    let id = conversation_of(&rig.send("", "first"));
+    assert!(!rig.read("env.txt").contains("CLAUDE_CODE_RESUME"));
+    let events = rig.send(&id, "second");
+    assert_eq!(events.last().unwrap(), &json!({"event":"done"}));
+    let args = rig.args();
+    assert_eq!(after(&args, "--resume"), id);
+    assert!(!args.iter().any(|a| a == "--session-id"));
+    // Claude Code reads the variable as a request to run the interrupted turn again: not set.
+    assert!(!rig.read("env.txt").contains("CLAUDE_CODE_RESUME"));
+    assert_eq!(rig.records(&id).len(), 4);
+}
+
+#[test]
+fn a_message_after_a_stop_resumes_without_asking_for_a_rerun() {
+    let script = format!(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\nif printf '%s' \"$*\" | grep -q -- '--resume'; then {} exit 0; fi\n{}read -r request\n{}",
+        echo(&[delta("second answer"), success()]).replace('\n', "; "),
+        echo(&[delta("Half an")]),
+        echo(&[
+            json!({"type":"result","subtype":"error_during_execution","is_error":true,
+            "result":"interrupted"})
+            .to_string()
+        ])
+    );
+    let (rig, events, _) = stopped(&script, &Options::default(), MESSAGE);
+    let id = conversation_of(&events);
+    let again = rig.send(&id, "go on");
+    assert_eq!(again.last().unwrap(), &json!({"event":"done"}), "{again:?}");
+    let args = rig.args();
+    assert_eq!(after(&args, "--resume"), id);
+    assert!(!rig.read("env.txt").contains("CLAUDE_CODE_RESUME"));
+    let texts: Vec<_> = rig
+        .records(&id)
+        .iter()
+        .filter(|r| r["kind"] == "turn")
+        .map(|r| r["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts, [MESSAGE, "Half an", "go on", "second answer"]);
+}
+
+#[test]
+fn a_turn_that_is_dropped_leaves_nothing_running() {
+    // What drops the future of a turn: a runtime that shuts down, a task that is aborted.
+    let rig = Rig::new(&format!(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\n{}sleep 300",
+        echo(&[delta("hm")])
+    ));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let request = json!({"message": MESSAGE}).to_string();
+    let ended = rig.rt.block_on(async {
+        tokio::time::timeout(
+            Duration::from_millis(1500),
+            rig.chat.send_on_runtime(&request, cancel, &mut |_| true),
+        )
+        .await
+    });
+    assert!(ended.is_err(), "the turn was to be still running");
+    child_is_gone(&rig);
+}
+
+#[test]
+fn a_workspace_path_the_rules_cannot_hold_refuses_the_turn() {
+    let rig = Rig::with(
+        &echo(&[success()]),
+        &Options {
+            folder: Some("a,b c"),
+            ..Options::default()
+        },
+    );
+    let events = rig.send("", MESSAGE);
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"error","reason":"the workspace folder's path has a character that Claude Code's rules cannot hold"})
+    );
+    assert_eq!(rig.read("args.txt"), "", "claude was started");
+}
+
+/// A turn that is stopped after `script` ran: the events, the conversation and the time Stop took.
+fn stopped(script: &str, options: &Options, message: &str) -> (Rig, Vec<Value>, Duration) {
+    let rig = Arc::new(Rig::with(script, options));
+    let lines = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let worker = {
+        let (rig, lines) = (Arc::clone(&rig), Arc::clone(&lines));
+        let message = message.to_owned();
+        thread::spawn(move || {
+            rig.chat
+                .send(&json!({"message": message}).to_string(), &mut |l| {
+                    lines.lock().unwrap().push(serde_json::from_str(l).unwrap());
+                    true
+                });
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !lines.lock().unwrap().iter().any(|l| l["event"] == "start") {
+        assert!(Instant::now() < deadline, "no start came");
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Until the fake has started what it was to start, and written what it was to write.
+    let wait = Instant::now() + Duration::from_secs(10);
+    let child = rig.base.join("bin/child.txt");
+    while script.contains("child.txt")
+        && fs::read_to_string(&child)
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+    {
+        assert!(Instant::now() < wait, "the fake started no child");
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(300));
+    let id = conversation_of(&lines.lock().unwrap());
+    let at = Instant::now();
+    assert!(rig.chat.stop(&id));
+    worker.join().unwrap();
+    let took = at.elapsed();
+    let events = lines.lock().unwrap().clone();
+    let rig = Arc::try_unwrap(rig).ok().unwrap();
+    (rig, events, took)
+}
+
+/// Whether the process runs. One that was killed and that nobody has reaped yet (a container
+/// without an init) is a zombie, and gone.
+fn alive(pid: &str) -> bool {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&out.stdout);
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
+}
+
+fn child_is_gone(rig: &Rig) {
+    let child = rig.read("child.txt").trim().to_owned();
+    assert!(!child.is_empty(), "the fake started no child");
+    assert!(!alive(&child), "child {child} still runs");
+}
+
+const STOPPED: &str = r#"{"event":"done","stopped":true}"#;
+
+#[test]
+fn stop_ends_the_answer_within_two_seconds_and_keeps_the_text() {
+    // After the first words it waits for the interrupt request, as Claude Code does, with a call
+    // open.
+    let script = format!(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\n{}read -r request\nprintf '%s\\n' \"$request\" > \"$d/request.txt\"\n{}\n",
+        echo(&[
+            delta("Half an"),
+            call("toolu_2", "Read", &json!({"file_path":"a"})),
+        ]),
+        echo(&[
+            json!({"type":"result","subtype":"error_during_execution","is_error":true,
+            "result":"interrupted"})
+            .to_string()
+        ])
+    );
+    let (rig, events, took) = stopped(&script, &Options::default(), MESSAGE);
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(events.last().unwrap().to_string(), STOPPED);
+    let request: Value = serde_json::from_str(&rig.read("request.txt")).unwrap();
+    assert_eq!(request["type"], "control_request");
+    assert_eq!(request["request"]["subtype"], "interrupt");
+    let id = conversation_of(&events);
+    let records = rig.records(&id);
+    // The text so far stays, and the call that was open is answered.
+    assert!(records.iter().any(|r| r["text"] == "Half an"));
+    assert_eq!(records.last().unwrap()["text"], "stopped by the user");
+    child_is_gone(&rig);
+}
+
+#[test]
+fn stop_ends_a_claude_that_ignores_the_interrupt_and_keeps_talking() {
+    let script = format!(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\nwhile :; do {} sleep 0.1; done",
+        echo(&[delta("tick")]).replace('\n', "; ")
+    );
+    let (rig, events, took) = stopped(&script, &Options::default(), MESSAGE);
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(events.last().unwrap().to_string(), STOPPED);
+    child_is_gone(&rig);
+}
+
+#[test]
+fn stop_ends_a_turn_whose_message_the_claude_never_reads() {
+    // The message is bigger than the pipe, and the program does not read it.
+    let script = "sleep 300 &\necho $! > \"$d/child.txt\"\nexec sleep 300";
+    let long = "x".repeat(300_000);
+    let options = Options {
+        raw: true,
+        ..Options::default()
+    };
+    let (rig, events, took) = stopped(script, &options, &long);
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(events.last().unwrap().to_string(), STOPPED);
+    child_is_gone(&rig);
+}
+
+#[test]
+fn a_silent_claude_is_given_up() {
+    let script = format!(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\n{}sleep 300",
+        echo(&[delta("hm")])
+    );
+    let options = Options {
+        idle: Some(Duration::from_millis(1500)),
+        ..Options::default()
+    };
+    let rig = Rig::with(&script, &options);
+    let began = Instant::now();
+    let events = rig.send("", MESSAGE);
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"error","reason":"timeout"})
+    );
+    assert!(began.elapsed() < Duration::from_secs(5));
+    child_is_gone(&rig);
+}
+
+#[test]
+fn a_usage_limit_says_so_with_the_reset_time() {
+    let script = echo(&[
+        json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected",
+            "resetsAt":1_800_000_000}})
+        .to_string(),
+        json!({"type":"result","subtype":"success","is_error":true,
+            "result":"You've hit your limit"})
+        .to_string(),
+    ]);
+    let rig = Rig::new(&script);
+    let events = rig.send("", MESSAGE);
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"error","reason":"usage limit reached, resets 2027-01-15 08:00 UTC"})
+    );
+    // The user's turn stays, with no answer; the same text is a retry.
+    let id = conversation_of(&events);
+    assert_eq!(rig.records(&id).len(), 1);
+    let again = rig.send(&id, MESSAGE);
+    assert_eq!(again.last().unwrap()["event"], "error");
+    assert_eq!(rig.records(&id).len(), 1);
+}
+
+#[test]
+fn a_crash_gives_a_plain_reason_and_leaves_nothing_running() {
+    // The program says the person's text on stderr and exits.
+    let rig = Rig::new(
+        "sleep 300 &\necho $! > \"$d/child.txt\"\nprintf '%s\\n' \"$message\" >&2\nexit 3",
+    );
+    let events = rig.send("", MESSAGE);
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"error","reason":"Claude Code stopped unexpectedly"})
+    );
+    assert!(!events.iter().any(|e| e.to_string().contains("blue door")));
+    child_is_gone(&rig);
+}
+
+#[test]
+fn not_signed_in_and_not_installed_are_told_in_plain_words() {
+    let rig = Rig::new(&echo(&[
+        json!({"type":"result","subtype":"success","is_error":true,
+        "result":"Not logged in · Please run /login"})
+        .to_string(),
+    ]));
+    assert_eq!(
+        rig.send("", MESSAGE).last().unwrap(),
+        &json!({"event":"error","reason":"Sign in by running `claude` in a terminal"})
+    );
+    let missing = Rig::with(
+        "",
+        &Options {
+            nothing: true,
+            ..Options::default()
+        },
+    );
+    assert_eq!(
+        missing.send("", MESSAGE).last().unwrap(),
+        &json!({"event":"error","reason":"Claude Code is not installed"})
+    );
+}
+
+#[test]
+fn a_refused_tool_is_stored_as_an_error_result() {
+    let refused = json!({"type":"user","message":{"content":[
+        {"type":"tool_result","tool_use_id":"toolu_9","is_error":true,
+         "content":"Permission to use Bash has been denied."}]}});
+    let rig = Rig::new(&echo(&[
+        call("toolu_9", "Bash", &json!({"command":"ls"})),
+        refused.to_string(),
+        delta("I cannot run a shell."),
+        success(),
+    ]));
+    let events = rig.send("", MESSAGE);
+    assert_eq!(events.last().unwrap(), &json!({"event":"done"}));
+    let records = rig.records(&conversation_of(&events));
+    assert!(records.iter().any(|r| r["kind"] == "toolresult"
+        && r["text"].as_str().unwrap().starts_with("Error: Permission")));
+}
+
+/// The session is not where the chat thought: a resume of one that is not there, or a new one
+/// whose id is taken. The other way is tried, and the person sees an answer.
+#[test]
+fn a_session_in_the_wrong_place_is_tried_the_other_way() {
+    // The first message starts the session; the fake says the id is already in use the first
+    // time, as Claude Code does, and answers on `--resume`.
+    let in_use = format!(
+        "if printf '%s' \"$*\" | grep -q -- '--session-id'; then echo 'Error: Session ID is already in use.' >&2; exit 1; fi\n{}",
+        echo(&[delta("hello"), success()])
+    );
+    let rig = Rig::new(&in_use);
+    let events = rig.send("", MESSAGE);
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"done"}),
+        "{events:?}"
+    );
+    assert!(rig.args().iter().any(|a| a == "--resume"));
+    // And a resume of a session Claude Code has not got starts it.
+    let gone = format!(
+        "if printf '%s' \"$*\" | grep -q -- '--resume'; then echo 'No conversation found with session ID: x' >&2; exit 1; fi\n{}",
+        echo(&[delta("hello"), success()])
+    );
+    let rig = Rig::new(&gone);
+    let id = conversation_of(&rig.send("", "first"));
+    let events = rig.send(&id, "second");
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"done"}),
+        "{events:?}"
+    );
+    assert!(rig.args().iter().any(|a| a == "--session-id"));
+}
+
+#[test]
+fn a_link_out_of_the_workspace_refuses_the_turn() {
+    let rig = Rig::new(&echo(&[delta("hello"), success()]));
+    let workspace = rig.base.join("data/workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(workspace.join("notes")).unwrap();
+    // A link that stays inside is fine.
+    std::os::unix::fs::symlink(workspace.join("notes"), workspace.join("inside")).unwrap();
+    assert_eq!(
+        rig.send("", "one").last().unwrap(),
+        &json!({"event":"done"})
+    );
+    // One that leads out, in a folder below, is not, and `claude` is not started.
+    std::os::unix::fs::symlink(&rig.base, workspace.join("notes/out")).unwrap();
+    let before = rig.read("args.txt");
+    fs::remove_file(rig.base.join("bin/args.txt")).unwrap();
+    let events = rig.send("", "two");
+    assert_eq!(
+        events.last().unwrap(),
+        &json!({"event":"error","reason":"the workspace folder holds a link that leads outside it"})
+    );
+    assert!(!before.is_empty());
+    assert_eq!(rig.read("args.txt"), "", "claude was started");
+}
+
+#[test]
+fn two_messages_at_once_do_not_share_one_session() {
+    let script = format!("{}sleep 300", echo(&[delta("hm")]));
+    let rig = Arc::new(Rig::new(&script));
+    let first = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let worker = {
+        let (rig, first) = (Arc::clone(&rig), Arc::clone(&first));
+        thread::spawn(move || {
+            rig.chat
+                .send(&json!({"message": "one"}).to_string(), &mut |l| {
+                    first.lock().unwrap().push(serde_json::from_str(l).unwrap());
+                    true
+                });
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !first.lock().unwrap().iter().any(|l| l["event"] == "delta") {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let id = conversation_of(&first.lock().unwrap());
+    let second = rig.send(&id, "two");
+    assert_eq!(second, [json!({"event":"error","reason":"busy"})]);
+    assert!(rig.chat.stop(&id));
+    worker.join().unwrap();
+}
+
+/// The variables a parent Claude Code session passes on are not passed to the turn, in a process
+/// that has them. The test runs itself again with them set.
+#[test]
+fn the_variables_of_a_parent_claude_code_are_not_passed_on() {
+    let out = std::env::temp_dir().join(format!("cb-claude-env-{}", std::process::id()));
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "scrub_inner", "--nocapture", "--test-threads=1"])
+        .env("CB_SCRUB_OUT", &out)
+        .env("ANTHROPIC_API_KEY", "sk-ant-test")
+        .env("ANTHROPIC_AUTH_TOKEN", "token")
+        .env("CLAUDECODE", "1")
+        .env("CLAUDE_CODE_SESSION_ID", "s")
+        .env("CLAUDE_CODE_ENTRYPOINT", "cli")
+        .env("ELECTRON_RUN_AS_NODE", "1")
+        .env("CLAUDE_CONFIG_DIR", "/the/people/own")
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let env = fs::read_to_string(&out).unwrap();
+    let _ = fs::remove_file(&out);
+    for gone in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "ELECTRON_RUN_AS_NODE",
+    ] {
+        assert!(
+            !env.lines().any(|l| l.starts_with(&format!("{gone}="))),
+            "{gone} was passed on"
+        );
+    }
+    // Where the person's own sign-in is kept stays.
+    assert!(
+        env.lines()
+            .any(|l| l == "CLAUDE_CONFIG_DIR=/the/people/own")
+    );
+}
+
+/// The inside of the test above, run in a process of its own with the variables set.
+#[test]
+fn scrub_inner() {
+    let Some(out) = std::env::var_os("CB_SCRUB_OUT") else {
+        return;
+    };
+    let rig = Rig::new(&echo(&[success()]));
+    assert_eq!(
+        rig.send("", MESSAGE).last().unwrap(),
+        &json!({"event":"done"})
+    );
+    fs::write(out, rig.read("env.txt")).unwrap();
+}

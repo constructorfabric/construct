@@ -472,6 +472,7 @@ fn with_chat(
                     chat.with_link(link.clone())
                         .with_recorder(activity.recorder())
                 })
+                .map(|chat| chat.with_claude_code(dir.join(construct_agent::workspace::DIR_NAME)))
                 .map(|chat| with_file_tools(chat, &dir, render_tool))
                 .map(|chat| match manage {
                     Some(manage) => chat.with_observer(manage.observer()),

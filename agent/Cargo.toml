@@ -70,6 +70,8 @@ gts = "0.16"
 schemars = "1"
 jsonschema = { version = "0.60", default-features = false }
 # The workspace folder: access confined to one open directory, atomic file replacement, globs.
+# Kill the process group of a Claude Code turn (safe bindings; the version cap-std builds).
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 cap-std = "=4.0.3"
 cap-tempfile = "=4.0.3"
 globset = "=0.4.21"
