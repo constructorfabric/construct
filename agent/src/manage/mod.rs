@@ -3,8 +3,8 @@
 //! with the turns before it as context. The route plans with the model inside the request, so
 //! prompts go one at a time from a queue on a thread of their own, and the readers never wait.
 //!
-//! A prompt typed after the agent's first start is *live* and goes out by itself. An older one is
-//! history and goes out only when the user runs `backfill`, because every prompt costs a model
+//! A prompt typed after the agent's first start, and after the person agreed to collection, is
+//! *live* and goes out by itself. An older one is history and goes out only when the user runs `backfill`, because every prompt costs a model
 //! call. A live prompt goes before the rest of a backfill. It waits for the call in progress, and
 //! after a failed or refused prompt for the pause that follows (`Timing`).
 //!
@@ -48,7 +48,7 @@ use crate::settings::{Settings, Update};
 use crate::sync::lock;
 use call::{Answer, Reply, call};
 use input::input;
-use journal::{Journal, days_ago, first_start};
+use journal::{Journal, days_ago, first_start, start_now};
 
 pub const CONTEXT_TURNS: usize = 10;
 /// Days of history `backfill` looks at when none is given.
@@ -189,7 +189,9 @@ impl Default for BackfillRequest {
 
 struct Inner {
     data_dir: PathBuf,
-    first_start: String,
+    /// What is older is history: the first start, moved to the moment the person answered the
+    /// first-start question when that came later (see [`Manager::apply_settings`]).
+    first_start: Mutex<String>,
     tools: Vec<&'static str>,
     settings: Settings,
     link: Link,
@@ -259,7 +261,7 @@ impl Manager {
         Ok(Self {
             inner: Arc::new(Inner {
                 data_dir: data_dir.to_owned(),
-                first_start: first_start(data_dir)?,
+                first_start: Mutex::new(first_start(data_dir)?),
                 tools,
                 settings,
                 link,
@@ -407,29 +409,25 @@ impl Manager {
         }
     }
 
-    /// Change the settings. Switching all collection from off to on first turns personalization
-    /// on in the host, because an erasure leaves it off, and only then lets the readers collect.
-    /// It is refused while an erasure runs, and when the host cannot be asked: collection then
-    /// stays off. The error is a fixed plain reason.
+    /// Change the settings. Switching collection from off to on (see [`Settings::collection_on`]),
+    /// the person's answer to the first-start question included, first turns personalization on
+    /// in the host, because an erasure leaves it off, and only then lets the readers collect. It is
+    /// refused while an erasure runs, and when the host cannot be asked: collection then stays off.
+    /// The error is a fixed plain reason.
+    ///
+    /// The answer to the first-start question also moves the first start to now: what the person
+    /// typed before they agreed is history, sent only by a `backfill`, not live.
     ///
     /// # Errors
     /// The reason the change was refused.
     pub fn apply_settings(&self, update: Update) -> Result<(), String> {
-        if !update.turns_collection_on() {
-            return self
-                .inner
-                .settings
-                .apply(update)
-                .map_err(|e| e.as_str().into());
+        if !self.inner.settings.turns_collection_on(&update) {
+            return self.apply(update);
         }
         let _held = lock(&self.inner.person);
         // Read under the lock: an erasure that ran meanwhile has switched collection off.
-        if self.collection_on() {
-            return self
-                .inner
-                .settings
-                .apply(update)
-                .map_err(|e| e.as_str().into());
+        if !self.inner.settings.turns_collection_on(&update) {
+            return self.apply(update);
         }
         let Some(connection) = self.inner.link.get() else {
             return Err("collection stays off: the Construct host is not ready yet".into());
@@ -443,6 +441,17 @@ impl Manager {
             person::turn_personalization_on(&connection)
                 .map_err(|reason| format!("collection stays off: {reason}"))?;
         }
+        self.apply(update)
+    }
+
+    /// Saves `update`; the person's first answer moves the first start to now before it is saved,
+    /// so no prompt typed before the answer is ever live.
+    fn apply(&self, update: Update) -> Result<(), String> {
+        if update.answers() && !self.inner.settings.answered() {
+            let now = start_now(&self.inner.data_dir)
+                .map_err(|_| "the answer was not saved: the agent's state could not be written")?;
+            *lock(&self.inner.first_start) = now;
+        }
         self.inner
             .settings
             .apply(update)
@@ -450,7 +459,7 @@ impl Manager {
     }
 
     fn collection_on(&self) -> bool {
-        self.inner.settings.collection().enabled
+        self.inner.settings.collection_on()
     }
 
     fn set_collection(&self, on: bool) -> Result<(), crate::settings::Error> {
@@ -520,9 +529,9 @@ impl Inner {
         self.enqueue(prompt);
     }
 
-    /// Whether the prompt was typed after the agent's first start.
+    /// Whether the prompt was typed after the agent's first start (see `first_start`).
     fn is_live(&self, prompt: &Prompt) -> bool {
-        compare_times(&prompt.time, &self.first_start).is_ge()
+        compare_times(&prompt.time, &lock(&self.first_start)).is_ge()
     }
 
     /// Queues a live prompt.
@@ -594,13 +603,14 @@ impl Inner {
         let all = self
             .prompts()
             .map_err(|e| format!("cannot read the records: {e}"))?;
+        let first_start = lock(&self.first_start).clone();
         let candidates: Vec<Prompt> = {
             let journal = lock(&self.journal);
             all.into_iter()
                 .filter(|p| {
                     self.settings.collects(&p.tool)
                         && compare_times(&p.time, &since).is_ge()
-                        && compare_times(&p.time, &self.first_start).is_lt()
+                        && compare_times(&p.time, &first_start).is_lt()
                         && !journal.is_done(p.key())
                 })
                 .collect()
@@ -675,7 +685,7 @@ impl Inner {
             backfill["error"] = error.clone().into();
         }
         let mut facts = json!({
-            "since": self.first_start,
+            "since": *lock(&self.first_start),
             "sent": sent,
             "added": counts.added,
             "unsure": counts.unsure,

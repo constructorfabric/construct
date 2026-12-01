@@ -109,10 +109,7 @@ fn neither_the_log_nor_the_records_hold_the_key_and_the_log_no_message() {
     )
     .unwrap();
     let settings = Settings::open(&config).unwrap();
-    // A person who has answered the first-start question: collection follows the switches.
-    settings
-        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
-        .unwrap();
+    common::stand::answer(&settings);
     let update = json!({ "model": { "base_url": provider(), "model": "m", "api_key": KEY } });
     settings
         .apply(Update::parse(&update.to_string()).unwrap())

@@ -50,7 +50,7 @@ Open Status in the app to see why the Construct agent is unavailable on Windows.
   loopback address and needs a token that only your user can read.
 - **Builds your profile from what you type.** Every new prompt in Claude Code, Codex or the Claude app goes to the
   Construct gear with the ten turns before it as context, and the gear turns it into facts about you.
-  Prompts from before the first start go out only when you ask for them (see
+  Prompts from before you agreed to collection go out only when you ask for them (see
   [Your profile from past prompts](#your-profile-from-past-prompts)).
 - **Keeps working after you close the window.** The installed app registers the agent to start at login, as a
   systemd user service on Linux and a LaunchAgent on macOS.
@@ -70,7 +70,7 @@ The window follows the light or dark theme of your system.
 
 ## Your profile from past prompts
 
-The agent sends every prompt you type after its first start to the Construct gear by itself. The history it
+The agent sends every prompt you type after you agree to collection to the Construct gear by itself. The history it
 found in the logs of the last 30 days is not sent by itself, because every prompt costs one model call.
 `backfill` sends it when you ask, oldest first, headless sessions included:
 

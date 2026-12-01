@@ -642,21 +642,12 @@ fn spawn_follower(
             Vec::new()
         }
     };
-    let switch: construct_agent::follow::Switch = {
-        let settings = settings.clone();
-        std::sync::Arc::new(move |tool| settings.collects(tool))
-    };
-    let hold: construct_agent::follow::Hold = {
-        let settings = settings.clone();
-        std::sync::Arc::new(move || !settings.answered())
-    };
     construct_agent::follow::spawn_observed(
         tools,
         snapshots,
         paths,
         stats,
-        Some(switch),
-        Some(hold),
+        Some(construct_agent::follow::Gate::of(settings)),
         manage.map(construct_agent::manage::Manager::observer),
         Some(activity.recorder()),
         erase,

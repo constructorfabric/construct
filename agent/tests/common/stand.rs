@@ -31,6 +31,14 @@ pub fn deadlines() -> Deadlines {
     }
 }
 
+/// Records that the person has answered the first-start question and kept the switches: from
+/// then on collection follows them. For the tests of a part that collects.
+pub fn answer(settings: &Settings) {
+    settings
+        .apply(Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
+}
+
 /// Changes the collection settings; `update` is the JSON object of the `collection` part.
 pub fn set_collection(settings: &Settings, update: &str) {
     let update = format!(r#"{{"collection":{update}}}"#);

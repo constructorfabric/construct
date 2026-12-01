@@ -220,7 +220,6 @@ async fn a_record_appended_to_a_log_shows_in_the_store_within_ten_seconds() {
         &Stats::default(),
         None,
         None,
-        None,
         Some(feed.recorder()),
         None,
     );
@@ -532,10 +531,7 @@ async fn the_erasure_leaves_no_activity_row_and_the_store_is_built_again_from_th
     // The list of the stores, as `main` builds it: the files go first, then the rows made from
     // them. Removing the activity time from the list makes this test fail.
     let settings = Settings::open(&stand.root.join("config")).unwrap();
-    // A person who has answered the first-start question: collection follows the switches.
-    settings
-        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
-        .unwrap();
+    common::stand::answer(&settings);
     let manage = Manager::open(&stand.root.join("manage"), settings, Link::default()).unwrap();
     let stores = own_stores(
         &erase,

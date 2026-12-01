@@ -76,10 +76,7 @@ async fn start(name: &str, records: bool) -> Stand {
         .unwrap();
     let dashboard = Dashboard::open(Arc::clone(&workspace));
     let settings = Settings::open(&pg.root.join("config")).unwrap();
-    // A person who has answered the first-start question: collection follows the switches.
-    settings
-        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
-        .unwrap();
+    common::stand::answer(&settings);
     let feed = Feed::new();
     let server = Server::bind(&pg.root.join("agent.sock"))
         .unwrap()

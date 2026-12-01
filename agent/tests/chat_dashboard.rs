@@ -75,10 +75,7 @@ impl Stand {
         let (data, socket) = (base.join("data"), base.join("run").join("agent.sock"));
         let (addr, bodies) = provider(turns);
         let settings = Settings::open(&base.join("config")).unwrap();
-        // A person who has answered the first-start question: collection follows the switches.
-        settings
-            .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
-            .unwrap();
+        common::stand::answer(&settings);
         use_provider(&settings, addr);
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()

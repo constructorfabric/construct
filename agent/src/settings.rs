@@ -30,9 +30,10 @@ pub const VERSION: u32 = 1;
 /// The tools whose sessions are read, by the name their sessions carry in the store.
 pub const TOOLS: [&str; 4] = ["claude-code", "codex", "chatgpt", connectors::CLAUDE_APP];
 
-/// Every source's switch, by its field name in the settings, in the order the first-start
-/// question lists them. A source added later gets a switch and joins this list.
-pub const SOURCES: [&str; 5] = ["claude_code", "codex", "chatgpt", "claude_app", "screen"];
+/// The switch of every source, by its field name in [`Collection`] (every field but `enabled`),
+/// in the order the first-start question lists them. A test keeps it equal to those fields, so a
+/// switch added to [`Collection`] has to be added here, and the question asks about it.
+pub const SWITCHES: [&str; 5] = ["claude_code", "codex", "chatgpt", "claude_app", "screen"];
 
 /// What the readers collect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +151,8 @@ impl Default for Data {
 impl Data {
     /// What the agent starts with when the file could not be read: nothing is collected until
     /// the user switches collection on again, because the unreadable file may have held an off switch.
+    /// It counts as answered, collection off: what is written until the switch goes on again is
+    /// dropped, as it is whenever collection is off, not kept for later as before an answer.
     fn unreadable() -> Self {
         Self {
             collection: Collection {
@@ -157,6 +160,7 @@ impl Data {
                 ..Collection::default()
             },
             recovered: true,
+            answered: true,
             ..Self::default()
         }
     }
@@ -250,12 +254,15 @@ struct CollectionUpdate {
 }
 
 impl Update {
-    /// Whether the request switches all collection on.
+    /// Whether the request answers the first-start question: it says so, or it switches all
+    /// collection on.
     #[must_use]
-    pub fn turns_collection_on(&self) -> bool {
-        self.collection
-            .as_ref()
-            .is_some_and(|c| c.enabled == Some(true))
+    pub fn answers(&self) -> bool {
+        self.answered == Some(true)
+            || self
+                .collection
+                .as_ref()
+                .is_some_and(|c| c.enabled == Some(true))
     }
 
     /// Read a request body.
@@ -302,12 +309,12 @@ pub fn config_dir() -> io::Result<PathBuf> {
 
 /// Apply `update` to `data`; `data` is untouched on an error.
 fn merged(data: &Data, update: Update) -> Result<Data, Error> {
-    let mut next = data.clone();
-    match update.answered {
-        Some(false) => return Err(Error::InvalidRequest),
-        Some(true) => next.answered = true,
-        None => {}
+    if update.answered == Some(false) {
+        return Err(Error::InvalidRequest);
     }
+    let mut next = data.clone();
+    // Switching all collection on is an answer too: the person asked for it.
+    next.answered |= update.answers();
     if let Some(m) = update.model {
         if let Some(url) = m.base_url {
             check_base_url(&url)?;
@@ -331,10 +338,6 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
         // Setting the switch, either way, is the user's answer to the notice.
         if c.enabled.is_some() {
             next.recovered = false;
-        }
-        // Switching all collection on is an answer too: the person asked for it.
-        if c.enabled == Some(true) {
-            next.answered = true;
         }
         let target = &mut next.collection;
         target.enabled = c.enabled.unwrap_or(target.enabled);
@@ -426,18 +429,36 @@ impl Settings {
         self.lock().answered
     }
 
+    /// Whether collection is on: the person has answered the first-start question and all
+    /// collection is switched on. Every part of the agent that asks whether it may collect asks this.
+    #[must_use]
+    pub fn collection_on(&self) -> bool {
+        let data = self.lock();
+        data.answered && data.collection.enabled
+    }
+
+    /// Whether `update` would switch collection on (see [`Settings::collection_on`]) from off.
+    #[must_use]
+    pub fn turns_collection_on(&self, update: &Update) -> bool {
+        let data = self.lock();
+        let enabled = update
+            .collection
+            .as_ref()
+            .and_then(|c| c.enabled)
+            .unwrap_or(data.collection.enabled);
+        !(data.answered && data.collection.enabled)
+            && (data.answered || update.answers())
+            && enabled
+    }
+
     /// Whether the sessions of the source called `tool` (a connector's name, or the chat's) may be stored:
     /// the person has answered the first-start question, collection is on, and so is the tool's own
     /// switch. A tool the settings do not know is off. The chat has no switch of its own: it follows
     /// collection alone.
     #[must_use]
     pub fn collects(&self, tool: &str) -> bool {
-        let (answered, c) = {
-            let data = self.lock();
-            (data.answered, data.collection)
-        };
-        answered
-            && c.enabled
+        let c = self.collection();
+        self.collection_on()
             && match tool {
                 "claude-code" => c.claude_code,
                 "codex" => c.codex,
@@ -505,7 +526,7 @@ impl Settings {
             "answered": data.answered,
             // The switches the first-start question asks about, in order: every source this
             // computer can collect.
-            "sources": SOURCES
+            "sources": SWITCHES
                 .into_iter()
                 .filter(|source| *source != "screen" || screen)
                 .collect::<Vec<_>>(),
@@ -912,6 +933,9 @@ mod tests {
         // The broken file may have held an off switch: nothing is collected until the user
         // switches collection on again.
         assert!(!s.collection().enabled);
+        // It counts as answered, so the follower drops what is written while collection is off,
+        // as it does whenever collection is off, rather than keeping it for after the switch-on.
+        assert!(s.answered() && Settings::open(&dir).unwrap().answered());
         let notice = |s: &Settings| {
             let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
             v["notice"].clone()
@@ -1043,7 +1067,44 @@ mod tests {
             serde_json::json!(["claude_code", "codex", "chatgpt", "claude_app"])
         );
         s.set_screen_supported(true);
-        assert_eq!(sources(&s), serde_json::json!(SOURCES));
+        assert_eq!(sources(&s), serde_json::json!(SWITCHES));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_question_asks_about_every_switch_of_the_settings() {
+        let fields = serde_json::to_value(Collection::default()).unwrap();
+        let mut fields: Vec<&str> = fields
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|field| *field != "enabled")
+            .collect();
+        fields.sort_unstable();
+        let mut switches = SWITCHES.to_vec();
+        switches.sort_unstable();
+        assert_eq!(switches, fields);
+    }
+
+    #[test]
+    fn an_update_turns_collection_on_only_when_it_ends_answered_and_on_from_off() {
+        let dir = scratch("turns-on");
+        let s = Settings::open(&dir).unwrap();
+        // A fresh install: the switches say on, and collection is not on until the answer.
+        assert!(!s.collection_on());
+        assert!(s.turns_collection_on(&update(r#"{"answered":true}"#)));
+        assert!(s.turns_collection_on(&update(r#"{"collection":{"enabled":true}}"#)));
+        assert!(!s.turns_collection_on(&update(
+            r#"{"answered":true,"collection":{"enabled":false}}"#
+        )));
+        assert!(!s.turns_collection_on(&update(r#"{"collection":{"codex":false}}"#)));
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
+        assert!(s.collection_on());
+        assert!(!s.turns_collection_on(&update(r#"{"collection":{"enabled":true}}"#)));
+        s.apply(update(r#"{"collection":{"enabled":false}}"#))
+            .unwrap();
+        assert!(s.turns_collection_on(&update(r#"{"collection":{"enabled":true}}"#)));
         let _ = fs::remove_dir_all(dir);
     }
 

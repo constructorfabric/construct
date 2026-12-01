@@ -1122,18 +1122,21 @@ impl Switched {
         append(&self.codex, &format!("{}\n", codex_user(text)));
     }
 
-    /// A follower as an agent start makes it, with the settings as its switch and its hold.
+    /// A follower as an agent start makes it, following the settings.
     fn follower(&self, stats: &Stats) -> Follower<FileSink> {
         let registry = Registry::new(vec![
             Box::new(Under(ClaudeCode, ".claude/projects")),
             Box::new(Under(Codex, ".codex/sessions")),
         ]);
-        let switch = self.settings.clone();
-        let hold = self.settings.clone();
         self.s
             .follower_of(registry, stats)
-            .with_switch(Arc::new(move |tool| switch.collects(tool)))
-            .with_hold(Arc::new(move || !hold.answered()))
+            .with_gate(follow::Gate::of(&self.settings))
+    }
+
+    /// The settings as the next agent start reads them: from the file, nothing else carries over.
+    fn restart(&mut self) {
+        self.settings =
+            construct_agent::settings::Settings::open(&self.s.root.join("config")).unwrap();
     }
 
     fn set(&self, json: &str) {
@@ -1257,13 +1260,22 @@ fn before_the_person_answers_nothing_is_read_and_after_it_the_chosen_tools_are_r
 
 #[test]
 fn a_person_who_closes_the_question_has_nothing_read_after_a_restart_either() {
-    let t = Switched::unanswered("closed");
+    let mut t = Switched::unanswered("closed");
     t.say_claude("c1");
     t.set(r#"{"answered":true,"collection":{"enabled":false}}"#);
     t.follower(&Stats::default()).pass().unwrap();
+    // The agent starts again with the settings as the file holds them: the answer was kept, so
+    // what is written now is passed over as collection being off, not held for later.
+    t.restart();
     t.say_claude("c2");
     t.follower(&Stats::default()).pass().unwrap();
     assert!(t.stored("claude-code", "sess-1").is_empty());
+    // The person switches collection on later: only what comes from then on is stored. Had the
+    // answer been lost in the restart, the follower would have held c2 back until now.
+    t.set(r#"{"collection":{"enabled":true}}"#);
+    t.say_claude("c3");
+    t.follower(&Stats::default()).pass().unwrap();
+    assert_eq!(t.stored("claude-code", "sess-1"), ["c3"]);
 }
 
 #[test]
