@@ -1,0 +1,251 @@
+package cf.construct.mobile.feature.timetracker
+
+import cf.construct.mobile.core.construct.Construct
+import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.database.DatabaseConstruct
+import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.core.model.DayMinutes
+import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TimeTrackerHolderTest {
+    /** The copy as the holder sees it: the periods the computer sent, each under its span and first day. */
+    private class Copy(
+        base: Construct,
+    ) : Construct by base {
+        val held = mutableMapOf<Pair<TrackerSpan, String>, TimeTrackerPeriod>()
+        val asked = mutableListOf<Pair<TrackerSpan, String>>()
+        var failure: String? = null
+        private val changes = MutableSharedFlow<Unit>(replay = 1).also { it.tryEmit(Unit) }
+
+        override val dashboardChanges: Flow<Unit> = changes
+
+        fun changed() = changes.tryEmit(Unit)
+
+        override suspend fun getTimeTracker(
+            span: TrackerSpan,
+            start: String,
+        ): Outcome<TimeTrackerPeriod> {
+            asked += span to start
+            return failure?.let { Outcome.Failed(it) }
+                ?: held[span to start]?.let { Outcome.Ok(it) }
+                ?: Outcome.Failed(DatabaseConstruct.NOT_SENT)
+        }
+    }
+
+    private fun TestScope.copy() = Copy(FakeConstruct(backgroundScope))
+
+    private fun TestScope.holder(
+        copy: Construct,
+        record: () -> SyncRecord = { SyncRecord(dashboardToken = "t", zone = "Europe/Berlin", syncedAt = SYNCED_AT) },
+    ) = TimeTrackerHolder(copy, record, backgroundScope, { WEDNESDAY_NOON }, UnconfinedTestDispatcher(testScheduler))
+
+    private fun task(
+        name: String,
+        project: String,
+        activity: String,
+        ticket: String,
+        minutes: Int,
+    ) = TrackerTask(name, "Atlas", activity, ticket, project, minutes, 1)
+
+    private val tasks =
+        listOf(
+            task("Plan the release", "atlas", "Planning", "ATL-1", 60),
+            task("Size the market", "atlas", "Market research", "No ticket", 30),
+            task("Fix the login", "bravo", "Planning", "BRV-7", 30),
+        )
+
+    private fun period(
+        span: TrackerSpan,
+        start: String,
+    ) = TimeTrackerPeriod(span, start, 120, 4, listOf(DayMinutes(start, 120)), tasks)
+
+    @Test
+    fun showsTodayWithTheTimeSpentByProjectAndTheTasks() =
+        runTest {
+            val copy = copy()
+            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18")
+            val holder = holder(copy)
+            runCurrent()
+
+            val state = holder.state.value
+            assertFalse(state.loading)
+            assertTrue(state.hasCopy)
+            assertTrue(state.sent)
+            assertEquals(TrackerDay(2026, 11, 18), state.day)
+            assertEquals(SYNCED_AT, state.updatedAt)
+            assertEquals(120, state.totalMinutes)
+            assertEquals(listOf("atlas" to 90, "bravo" to 30), state.spent.map { it.name to it.minutes })
+            assertEquals(listOf(75, 25), state.spent.map { it.percent })
+            assertEquals(listOf(2, 1), state.spent.map { it.tasks })
+            assertEquals(listOf(60, 30, 30), state.tasks.map { it.minutes })
+            assertFalse(state.notSent)
+            assertFalse(state.isEmpty)
+        }
+
+    @Test
+    fun addsTheTasksUpByActivityTypeAndByTicketWithNoTicketLast() =
+        runTest {
+            val copy = copy()
+            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18")
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.ACTIVITY)
+            runCurrent()
+            assertEquals(
+                listOf("Planning" to 90, "Market research" to 30),
+                holder.state.value.spent
+                    .map { it.name to it.minutes },
+            )
+
+            holder.showBy(SpentBy.TICKET)
+            runCurrent()
+            assertEquals(
+                listOf("ATL-1", "BRV-7", "No ticket"),
+                holder.state.value.spent
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun asksForTheWeekByItsMondayAndMovesByDaysAndWeeksUpToToday() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+            holder.showSpan(TrackerSpan.WEEK)
+            runCurrent()
+            assertEquals(TrackerSpan.WEEK to "2026-11-16", copy.asked.last())
+            assertEquals(TrackerDay(2026, 11, 16), holder.state.value.first)
+            assertEquals(TrackerDay(2026, 11, 22), holder.state.value.last)
+            assertFalse(holder.state.value.canGoNext)
+
+            holder.previous()
+            runCurrent()
+            assertEquals(TrackerSpan.WEEK to "2026-11-09", copy.asked.last())
+            assertTrue(holder.state.value.canGoNext)
+            assertFalse(holder.state.value.onToday)
+
+            holder.next()
+            holder.next()
+            runCurrent()
+            assertEquals(TrackerSpan.WEEK to "2026-11-16", copy.asked.last())
+
+            holder.showSpan(TrackerSpan.DAY)
+            holder.previous()
+            runCurrent()
+            assertEquals(TrackerSpan.DAY to "2026-11-17", copy.asked.last())
+            holder.showToday()
+            runCurrent()
+            assertTrue(holder.state.value.onToday)
+        }
+
+    @Test
+    fun aPeriodTheComputerDidNotSendIsNotSentAndNotZero() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+
+            val state = holder.state.value
+            assertTrue(state.notSent)
+            assertFalse(state.sent)
+            assertEquals(null, state.failure)
+            assertEquals(0, state.tasks.size)
+            assertTrue(state.hasCopy)
+        }
+
+    @Test
+    fun aCopyWithNothingFromAComputerIsEmpty() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy, record = { SyncRecord() })
+            runCurrent()
+
+            assertTrue(holder.state.value.isEmpty)
+            assertFalse(holder.state.value.notSent)
+            assertTrue(copy.asked.isEmpty())
+        }
+
+    @Test
+    fun aSyncThatChangesTheCopyShowsByItself() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+            assertTrue(holder.state.value.notSent)
+
+            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18")
+            copy.changed()
+            runCurrent()
+
+            assertTrue(holder.state.value.sent)
+        }
+
+    @Test
+    fun aFailedReadShowsItsReasonAndKeepsWhatWasOnScreen() =
+        runTest {
+            val copy = copy()
+            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18")
+            val holder = holder(copy)
+            runCurrent()
+
+            copy.failure = "the copy is damaged"
+            copy.changed()
+            runCurrent()
+
+            assertEquals("the copy is damaged", holder.state.value.failure)
+            assertEquals(120, holder.state.value.totalMinutes)
+        }
+
+    @Test
+    fun anUnreadableRecordIsAFailureNotAnEmptyPage() =
+        runTest {
+            val holder = holder(copy(), record = { error("a damaged file") })
+            runCurrent()
+
+            assertEquals("the copy could not be read", holder.state.value.failure)
+            assertFalse(holder.state.value.isEmpty)
+        }
+
+    @Test
+    fun pickingADateAfterTodayStaysOnToday() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.pick(TrackerDay(2026, 12, 30))
+            runCurrent()
+            assertEquals(TrackerDay(2026, 11, 18), holder.state.value.day)
+            holder.pick(TrackerDay(2026, 2, 31))
+            runCurrent()
+            assertEquals(TrackerDay(2026, 11, 18), holder.state.value.day)
+            holder.pick(TrackerDay(2026, 11, 3))
+            runCurrent()
+            assertEquals(TimeTrackerSpanDay, copy.asked.last().first)
+            assertEquals("2026-11-03", copy.asked.last().second)
+        }
+
+    private companion object {
+        val TimeTrackerSpanDay = TrackerSpan.DAY
+        const val SYNCED_AT = "2026-11-18T10:30:00Z"
+        val WEDNESDAY_NOON = Instant.parse("2026-11-18T11:00:00Z")
+    }
+}

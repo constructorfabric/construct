@@ -129,6 +129,7 @@ dependencies {
     implementation(project(":feature:memory"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:status"))
+    implementation(project(":feature:timetracker"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.compose.activity)

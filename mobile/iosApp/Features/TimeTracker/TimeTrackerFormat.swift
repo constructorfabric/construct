@@ -1,0 +1,89 @@
+import ConstructShared
+import Foundation
+
+/// The words and the dates of the Time tracker page. The phone counts nothing: it words what the copy holds.
+enum TimeTrackerText {
+    /// Whole minutes the way the computer's page shows time: `45 min`, `4 h`, `1 h 5 min`.
+    static func minutes(_ value: Int32) -> String {
+        if value < 60 { return "\(value) min" }
+        return value % 60 == 0 ? "\(value / 60) h" : "\(value / 60) h \(value % 60) min"
+    }
+
+    static func tasks(_ count: Int32) -> String {
+        count == 1 ? "1 task" : "\(count) tasks"
+    }
+
+    static func ticket(_ task: TrackerTask) -> String {
+        task.ticket.isEmpty ? "No ticket" : task.ticket
+    }
+
+    static let title = "Time tracker"
+    static let spent = "Time spent"
+    static let tasksTitle = "Tasks"
+    static let noTasks = "No tasks in this period."
+    static let emptyTitle = "Nothing from your computer yet"
+    static let emptyText = "Pair this phone with your computer on the Settings page, and its Time tracker shows here."
+
+    static func notSent(_ span: TrackerSpan) -> String {
+        span == .week
+            ? "Your computer has not sent the Time tracker for this week."
+            : "Your computer has not sent the Time tracker for this day."
+    }
+
+    /// "Updated Nov 26, 2026 at 10:30", or the words for a copy that has no time.
+    static func updated(_ saved: String?) -> String {
+        guard let date = SyncText.date(saved) else { return "Not updated from your computer yet." }
+        return "Updated \(date.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    static func name(_ grouping: SpentBy) -> String {
+        switch grouping {
+        case .project: "Projects"
+        case .activity: "Activity types"
+        case .ticket: "Tickets"
+        }
+    }
+}
+
+/// The days of the computer's calendar, in the computer's time zone, as dates of the phone's own types.
+struct TrackerCalendar {
+    let calendar: Calendar
+    private let locale: Locale
+
+    /// A zone the phone does not know is the phone's own, as in the holder.
+    init(zone: String?, locale: Locale = .current) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+        calendar.firstWeekday = 2
+        self.calendar = calendar
+        self.locale = locale
+    }
+
+    /// The middle of the day, so no change of the clock moves it to another date.
+    func date(_ day: TrackerDay) -> Date {
+        let parts = DateComponents(year: Int(day.year), month: Int(day.month), day: Int(day.day), hour: 12)
+        return calendar.date(from: parts) ?? Date()
+    }
+
+    func day(of date: Date) -> TrackerDay {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return TrackerDay(year: Int32(parts.year ?? 1970), month: Int32(parts.month ?? 1), day: Int32(parts.day ?? 1))
+    }
+
+    private func style(_ format: Date.FormatStyle) -> Date.FormatStyle {
+        var styled = format
+        styled.calendar = calendar
+        styled.locale = locale
+        styled.timeZone = calendar.timeZone
+        return styled
+    }
+
+    /// `Wed, Dec 2` for one day, `Nov 30 – Dec 6` for a week.
+    func range(_ first: TrackerDay, _ last: TrackerDay) -> String {
+        guard first != last else {
+            return date(first).formatted(style(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+        }
+        let short = style(.dateTime.month(.abbreviated).day())
+        return "\(date(first).formatted(short)) – \(date(last).formatted(short))"
+    }
+}
