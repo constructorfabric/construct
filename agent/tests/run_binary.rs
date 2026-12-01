@@ -79,18 +79,28 @@ fn the_agent_leaves_out_the_claude_sessions_it_runs_itself() {
             .collect()
     };
     let data = dir.join("data/construct");
-    let line = concat!(
-        r#"{"type":"user","timestamp":"2026-11-11T10:15:30.123Z","cwd":"/w","#,
-        r#""sessionId":"s-1","message":{"role":"user","content":"hello"}}"#,
-        "\n"
-    );
-    for project in [
-        "p".to_string(),
-        name(data.join("workspace")),
-        name(data.join("model-gateway")),
-    ] {
-        std::fs::create_dir_all(projects.join(&project)).unwrap();
-        std::fs::write(projects.join(&project).join("s-1.jsonl"), line).unwrap();
+    // Each project holds a session of its own, with its own file name, session id and text: the
+    // follower stores one turn for a session and a time and a text it has stored already, so
+    // sessions that look alike would be counted once, with or without the skip.
+    let sessions = [
+        ("p".to_string(), "s-ordinary", "ordinary"),
+        (name(data.join("workspace")), "s-chat", "from the chat"),
+        (
+            name(data.join("model-gateway")),
+            "s-gateway",
+            "from the gateway",
+        ),
+    ];
+    for (project, session, text) in &sessions {
+        let line = format!(
+            r#"{{"type":"user","timestamp":"2026-11-11T10:15:30.123Z","cwd":"/w","sessionId":"{session}","message":{{"role":"user","content":"{text}"}}}}"#
+        ) + "\n";
+        std::fs::create_dir_all(projects.join(project)).unwrap();
+        std::fs::write(
+            projects.join(project).join(format!("{session}.jsonl")),
+            line,
+        )
+        .unwrap();
     }
 
     let agent = Agent(
