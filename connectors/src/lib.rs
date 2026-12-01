@@ -24,7 +24,7 @@ mod v8;
 pub use chatgpt::ChatGpt;
 pub use claude_app::{claude_app_cache, copy_claude_app_cache, read_claude_app_cache};
 pub use claude_app_records::{CLAUDE_APP, ClaudeApp, claude_app_conversation, claude_app_folders};
-pub use claude_code::{ClaudeCode, ClaudeCodeApart};
+pub use claude_code::ClaudeCode;
 pub use codex::Codex;
 pub use indexeddb::{Error as CacheError, StoredValue, ValueError};
 pub use lines::{Line, MAX_LINE_BYTES, for_each_line};

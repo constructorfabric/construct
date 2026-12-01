@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Author, ChatGpt, ClaudeCodeApart, Codex, Parsed};
+use crate::claude_code::ClaudeCodeApart;
+use crate::{Author, ChatGpt, Codex, Parsed};
 
 /// What a reader remembers about one file between lines. It can be saved and restored,
 /// so reading continues after a restart in the middle of a file.

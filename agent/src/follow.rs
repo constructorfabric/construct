@@ -322,6 +322,7 @@ pub fn source_names(tools: &Registry) -> Vec<&'static str> {
 
 /// The tools the agent follows, for the data directory `data_dir`: Claude Code leaves out the
 /// sessions the agent starts itself (see [`crate::workspace::agent_session_folders`]).
+#[cfg(unix)]
 #[must_use]
 pub fn tools(data_dir: Option<&Path>) -> Registry {
     let own = data_dir.map(crate::workspace::agent_session_folders);

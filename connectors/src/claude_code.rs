@@ -78,7 +78,7 @@ fn resolved(folder: &Path) -> Option<PathBuf> {
 
 impl ClaudeCodeApart {
     #[must_use]
-    pub fn new(folders: &[PathBuf]) -> Self {
+    pub(crate) fn new(folders: &[PathBuf]) -> Self {
         Self {
             folders: folders.to_vec(),
         }
