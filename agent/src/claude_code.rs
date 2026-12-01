@@ -205,7 +205,21 @@ struct Done {
 /// Whether the variable `name` is not passed on: a key, or what a parent Claude Code session set.
 fn is_scrubbed(name: &OsStr) -> bool {
     let upper = name.to_string_lossy().to_ascii_uppercase();
-    upper.starts_with("ANTHROPIC_") || upper == "CLAUDECODE" || upper.starts_with("CLAUDE_CODE_")
+    upper.starts_with("ANTHROPIC_")
+        || upper == "CLAUDECODE"
+        || upper.starts_with("CLAUDE_CODE_")
+        // Would make an Electron app that `claude` starts run as Node.
+        || upper == "ELECTRON_RUN_AS_NODE"
+}
+
+/// The environment `claude` starts with: that of `search` less what [`is_scrubbed`] names. For the
+/// chat turn, which starts `claude` itself.
+pub(crate) fn scrubbed_env(search: &Search) -> impl Iterator<Item = (&OsString, &OsString)> {
+    search
+        .env
+        .iter()
+        .filter(|(name, _)| !is_scrubbed(name))
+        .map(|(name, value)| (name, value))
 }
 
 /// Runs `program` with `args` and the environment of `search` less what [`is_scrubbed`] names;
@@ -213,13 +227,7 @@ fn is_scrubbed(name: &OsStr) -> bool {
 fn run(search: &Search, program: &Path, args: &[&str], limit: Duration) -> Option<Done> {
     let mut command = Command::new(program);
     command.args(args).env_clear();
-    command.envs(
-        search
-            .env
-            .iter()
-            .filter(|(name, _)| !is_scrubbed(name))
-            .map(|(name, value)| (name, value)),
-    );
+    command.envs(scrubbed_env(search));
     let ran = crate::browser_tabs::run_command(command, limit)?;
     Some(Done {
         success: ran.status.success(),

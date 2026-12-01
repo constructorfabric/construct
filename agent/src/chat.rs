@@ -213,6 +213,32 @@ impl Chat {
         self
     }
 
+    /// Answer the turns with Claude Code while the person has chosen it (the `chat.harness`
+    /// setting), in the workspace folder `workspace`. Call it before the chat is cloned.
+    #[must_use]
+    pub fn with_claude_code(self, workspace: std::path::PathBuf) -> Self {
+        let harness = crate::claude_chat::ClaudeChat::new(self.settings.clone(), workspace);
+        self.with_claude_chat(harness)
+    }
+
+    /// As [`Chat::with_claude_code`], with a configured harness (the tests start a fake `claude`).
+    #[must_use]
+    pub fn with_claude_chat(mut self, harness: crate::claude_chat::ClaudeChat) -> Self {
+        self.core = self.core.with_external(Arc::new(harness));
+        self
+    }
+
+    /// [`Chat::send`] on a runtime that is already driven, with the stop token the caller owns. The
+    /// future may be dropped at any point: nothing a turn started outlives it.
+    pub async fn send_on_runtime(
+        &self,
+        argument: &str,
+        cancel: tokio_util::sync::CancellationToken,
+        out: &mut dyn FnMut(&str) -> bool,
+    ) {
+        self.core.send_on_runtime(argument, cancel, out).await;
+    }
+
     /// Run `chat-send` with `argument` (a JSON object). Every line to the client goes through
     /// `out`, which returns `false` when the client is gone.
     pub fn send(&self, argument: &str, out: &mut dyn FnMut(&str) -> bool) {
