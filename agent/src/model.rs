@@ -28,6 +28,8 @@ use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
 
+#[cfg(unix)]
+use crate::settings::Harness;
 use crate::settings::Settings;
 pub use chat_core::model::ANSWER_LIMIT;
 pub(crate) use chat_core::model::Target;
@@ -156,6 +158,10 @@ pub struct ModelGateway {
     settings: Settings,
     client: reqwest::Client,
     state: ModelState,
+    /// How Claude Code is started when the harness is Claude Code.
+    #[cfg(unix)]
+    claude: Option<crate::claude_model::ClaudeModel>,
+    attempt_timeout: Duration,
 }
 
 impl fmt::Debug for ModelGateway {
@@ -189,7 +195,19 @@ impl ModelGateway {
             settings,
             client,
             state,
+            #[cfg(unix)]
+            claude: None,
+            attempt_timeout: timeout,
         })
+    }
+
+    /// Answer the calls with Claude Code, through `claude`, while the harness is Claude Code.
+    /// Without it such a call is refused.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn with_claude(mut self, claude: crate::claude_model::ClaudeModel) -> Self {
+        self.claude = Some(claude);
+        self
     }
 
     /// One attempt: the answer's status and body, or why there is none.
@@ -324,6 +342,20 @@ impl ServiceGatewayClientV1 for ModelGateway {
             .await
             .map_err(|_| CanonicalError::internal("the request body could not be read").create())?;
         // The settings are read for every call: a change in Settings is used by the next one.
+        #[cfg(unix)]
+        if self.settings.harness() == Harness::ClaudeCode {
+            let Some(claude) = &self.claude else {
+                eprintln!("model: Claude Code is the harness but the host has no folder for it");
+                return Err(CanonicalError::service_unavailable().create());
+            };
+            return match claude
+                .complete(&body, ATTEMPTS, self.attempt_timeout, RETRY_PAUSE)
+                .await
+            {
+                Some((status, answer)) => Ok(answer_response(status, answer)),
+                None => Err(CanonicalError::service_unavailable().create()),
+            };
+        }
         let Some(target) = Target::from_settings(&self.settings.model()) else {
             eprintln!("model: not configured, set the address, the model and the key in Settings");
             return Err(CanonicalError::service_unavailable().create());
