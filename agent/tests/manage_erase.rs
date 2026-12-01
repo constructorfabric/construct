@@ -242,15 +242,28 @@ fn an_unreachable_host_leaves_the_switch_off_with_the_reason() {
 }
 
 #[test]
-fn the_answer_to_the_first_start_question_turns_personalization_on_before_anything_is_collected() {
+fn the_first_answer_on_a_new_install_is_saved_at_once_without_the_host() {
     let stand = Stand::unanswered();
     // The switches say on before the answer, and still nothing is collected.
     assert!(stand.settings.collection().enabled && !stand.collecting());
-    let confirm = r#"{"answered":true,"collection":{"enabled":true,"codex":false}}"#;
+    // The host is not up yet, as on a first start while PostgreSQL initialises: the answer is
+    // saved all the same, because no erasure can have run since the switch was last switched on.
+    stand
+        .switch(r#"{"answered":true,"collection":{"enabled":true,"codex":false}}"#)
+        .unwrap();
+    assert!(stand.settings.answered() && stand.collecting());
+    assert!(!stand.settings.collection().codex);
+}
 
-    // No host yet: the answer is refused as a switch-on is, and the question stays open.
+#[test]
+fn an_answer_after_a_delete_everything_waits_for_the_host_like_any_switch_on() {
+    let stand = Stand::unanswered();
+    // "Delete everything" before the answer leaves the switch off.
+    set_collection(&stand.settings, r#"{"enabled":false}"#);
+    let allow = r#"{"answered":true,"collection":{"enabled":true}}"#;
+
     assert_eq!(
-        stand.switch(confirm).unwrap_err(),
+        stand.switch(allow).unwrap_err(),
         "collection stays off: the Construct host is not ready yet"
     );
     assert!(!stand.settings.answered() && !stand.collecting());
@@ -259,9 +272,8 @@ fn the_answer_to_the_first_start_question_turns_personalization_on_before_anythi
     stand.link.set(host.connection());
     host.answer(200, SETTINGS_OFF);
     host.answer(200, SETTINGS_ON);
-    stand.switch(confirm).unwrap();
+    stand.switch(allow).unwrap();
     assert!(stand.settings.answered() && stand.collecting());
-    assert!(!stand.settings.collection().codex);
     assert_eq!(
         calls(&host),
         [
@@ -281,7 +293,7 @@ fn closing_the_first_start_question_needs_no_host() {
 }
 
 #[test]
-fn a_prompt_typed_before_the_person_answered_is_history_and_one_typed_after_it_is_live() {
+fn a_prompt_typed_before_the_person_answered_is_history_however_the_answer_was_saved() {
     let stand = Stand::unanswered();
     let host = FakeHost::start();
     stand.link.set(host.connection());
@@ -290,14 +302,12 @@ fn a_prompt_typed_before_the_person_answered_is_history_and_one_typed_after_it_i
     let before = prompt_now("typed before the answer");
     thread::sleep(Duration::from_millis(20));
     let since = stand.manage.status()["since"].clone();
-    host.answer(200, SETTINGS_ON);
-    stand
-        .switch(r#"{"answered":true,"collection":{"enabled":true}}"#)
-        .unwrap();
+    // Saved straight into the settings, as the socket does when the manager could not open.
+    common::stand::answer(&stand.settings);
     assert_ne!(
         stand.manage.status()["since"],
         since,
-        "the first start did not move"
+        "history still ends at the first start"
     );
 
     // Once the person agrees, the follower reads what was written while the question was open:
@@ -307,11 +317,11 @@ fn a_prompt_typed_before_the_person_answered_is_history_and_one_typed_after_it_i
     let after = prompt_now("typed after the answer");
     store(&stand, &after);
     (stand.manage.observer())(&after);
-    wait_for("the live prompt", || host.count() >= 2);
+    wait_for("the live prompt", || host.count() >= 1);
     thread::sleep(Duration::from_millis(200));
     assert_eq!(host.messages(), ["typed after the answer"]);
 
-    // The moved start holds after a restart too.
+    // A restart queues the live prompts that were stored and not sent: not the earlier one.
     let restarted = Manager::open_with(
         &stand.root.join("data"),
         stand.settings.clone(),
@@ -319,6 +329,9 @@ fn a_prompt_typed_before_the_person_answered_is_history_and_one_typed_after_it_i
         timing(),
     )
     .unwrap();
+    restarted.spawn();
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(host.messages(), ["typed after the answer"]);
     assert_eq!(restarted.status()["since"], stand.manage.status()["since"]);
 }
 

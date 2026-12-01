@@ -133,16 +133,8 @@ pub(super) fn first_start(dir: &Path) -> io::Result<String> {
     {
         return Ok(time.to_owned());
     }
-    start_now(dir)
-}
-
-/// Notes now as the first start in `dir`, in place of the one noted before.
-pub(super) fn start_now(dir: &Path) -> io::Result<String> {
     let now = days_ago(0)?;
-    write_private(
-        &dir.join(STATE_FILE),
-        json!({ "first_start": now }).to_string().as_bytes(),
-    )?;
+    write_private(&path, json!({ "first_start": now }).to_string().as_bytes())?;
     Ok(now)
 }
 

@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub use chat_core::model::Model;
 use chat_core::model::{check_base_url, check_key};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::ipc::absolute_env_path;
 
@@ -134,6 +136,11 @@ struct Data {
     /// then nothing is collected, whatever the switches say; a file without it has not been
     /// answered.
     answered: bool,
+    /// When the person answered the first-start question (UTC RFC 3339), noted wherever the answer
+    /// is saved. A prompt typed before it is history, never live (see `manage`). None in a file
+    /// answered before the time was kept, and in one recovered from an unreadable file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answered_at: Option<String>,
 }
 
 impl Default for Data {
@@ -144,6 +151,7 @@ impl Default for Data {
             collection: Collection::default(),
             recovered: false,
             answered: false,
+            answered_at: None,
         }
     }
 }
@@ -254,6 +262,14 @@ struct CollectionUpdate {
 }
 
 impl Update {
+    /// Whether the request switches all collection on.
+    #[must_use]
+    pub fn turns_collection_on(&self) -> bool {
+        self.collection
+            .as_ref()
+            .is_some_and(|c| c.enabled == Some(true))
+    }
+
     /// Whether the request answers the first-start question: it says so, or it switches all
     /// collection on.
     #[must_use]
@@ -315,6 +331,9 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
     let mut next = data.clone();
     // Switching all collection on is an answer too: the person asked for it.
     next.answered |= update.answers();
+    if next.answered && !data.answered {
+        next.answered_at = OffsetDateTime::now_utc().format(&Rfc3339).ok();
+    }
     if let Some(m) = update.model {
         if let Some(url) = m.base_url {
             check_base_url(&url)?;
@@ -429,26 +448,19 @@ impl Settings {
         self.lock().answered
     }
 
+    /// When the person answered the first-start question, as UTC RFC 3339; none before the answer
+    /// and where the time was not kept.
+    #[must_use]
+    pub fn answered_at(&self) -> Option<String> {
+        self.lock().answered_at.clone()
+    }
+
     /// Whether collection is on: the person has answered the first-start question and all
     /// collection is switched on. Every part of the agent that asks whether it may collect asks this.
     #[must_use]
     pub fn collection_on(&self) -> bool {
         let data = self.lock();
         data.answered && data.collection.enabled
-    }
-
-    /// Whether `update` would switch collection on (see [`Settings::collection_on`]) from off.
-    #[must_use]
-    pub fn turns_collection_on(&self, update: &Update) -> bool {
-        let data = self.lock();
-        let enabled = update
-            .collection
-            .as_ref()
-            .and_then(|c| c.enabled)
-            .unwrap_or(data.collection.enabled);
-        !(data.answered && data.collection.enabled)
-            && (data.answered || update.answers())
-            && enabled
     }
 
     /// Whether the sessions of the source called `tool` (a connector's name, or the chat's) may be stored:
@@ -1088,24 +1100,29 @@ mod tests {
     }
 
     #[test]
-    fn an_update_turns_collection_on_only_when_it_ends_answered_and_on_from_off() {
-        let dir = scratch("turns-on");
+    fn the_moment_of_the_answer_is_kept_once() {
+        let dir = scratch("answered-at");
         let s = Settings::open(&dir).unwrap();
-        // A fresh install: the switches say on, and collection is not on until the answer.
-        assert!(!s.collection_on());
-        assert!(s.turns_collection_on(&update(r#"{"answered":true}"#)));
-        assert!(s.turns_collection_on(&update(r#"{"collection":{"enabled":true}}"#)));
-        assert!(!s.turns_collection_on(&update(
-            r#"{"answered":true,"collection":{"enabled":false}}"#
-        )));
-        assert!(!s.turns_collection_on(&update(r#"{"collection":{"codex":false}}"#)));
-        s.apply(update(r#"{"answered":true}"#)).unwrap();
-        assert!(s.collection_on());
-        assert!(!s.turns_collection_on(&update(r#"{"collection":{"enabled":true}}"#)));
-        s.apply(update(r#"{"collection":{"enabled":false}}"#))
+        assert_eq!(s.answered_at(), None);
+        s.apply(update(
+            r#"{"answered":true,"collection":{"enabled":false}}"#,
+        ))
+        .unwrap();
+        let at = s.answered_at().unwrap();
+        assert!(OffsetDateTime::parse(&at, &Rfc3339).is_ok());
+        // A later answer, or switching collection on, does not move it; a restart keeps it.
+        s.apply(update(r#"{"answered":true,"collection":{"enabled":true}}"#))
             .unwrap();
-        assert!(s.turns_collection_on(&update(r#"{"collection":{"enabled":true}}"#)));
+        assert_eq!(s.answered_at(), Some(at.clone()));
+        assert_eq!(Settings::open(&dir).unwrap().answered_at(), Some(at));
+        // Switching collection on is an answer too, and notes its time.
+        let dir2 = scratch("answered-at-on");
+        let s = Settings::open(&dir2).unwrap();
+        s.apply(update(r#"{"collection":{"enabled":true}}"#))
+            .unwrap();
+        assert!(s.answered_at().is_some());
         let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(dir2);
     }
 
     #[test]
