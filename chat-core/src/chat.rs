@@ -838,7 +838,9 @@ impl Chat {
 
     /// Whether a message of the person was stored in the conversation after the turn stored at
     /// `since`: nothing else of the answer is a user turn. A conversation that cannot be read, or
-    /// that no longer holds the turn (it was deleted), counts as written to.
+    /// that no longer holds the turn counts as written to. `chat-delete` is refused while an
+    /// answer runs, so the turn can only be gone by something outside the chat (an erase of the
+    /// person's own data, or a change to the files); then no marker is the safe answer.
     fn written_elsewhere(&self, conversation: &str, since: &str) -> bool {
         let Ok(records) = self.read(conversation) else {
             return true;
