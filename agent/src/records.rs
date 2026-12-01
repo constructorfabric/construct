@@ -26,6 +26,8 @@ const MAX_PLAIN_NAME: usize = 64;
 const HASH_PREFIX: &str = "h-";
 /// The folder of the screen samples, which are not session records.
 pub(crate) const SCREEN_SOURCE: &str = "screen";
+/// The folder of the times of the screenshots, which are not session records either.
+pub(crate) const SCREENSHOT_SOURCE: &str = "screenshots";
 
 /// `$XDG_DATA_HOME/construct` (default `~/.local/share/construct`), the same root as the
 /// agent's database.
@@ -302,8 +304,12 @@ impl FileSink {
         let mut files = Vec::new();
         for source in sources {
             let source = source?.path();
-            // The screen samples are not session records.
-            if source.is_dir() && source.file_name().is_none_or(|n| n != SCREEN_SOURCE) {
+            // The screen samples and the times of the screenshots are not session records.
+            if source.is_dir()
+                && source
+                    .file_name()
+                    .is_none_or(|n| n != SCREEN_SOURCE && n != SCREENSHOT_SOURCE)
+            {
                 files.extend(jsonl_files(&source)?);
             }
         }

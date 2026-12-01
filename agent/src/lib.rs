@@ -37,6 +37,8 @@ pub mod follow;
 pub mod host;
 pub mod ipc;
 #[cfg(target_os = "macos")]
+pub mod mac_screenshot;
+#[cfg(target_os = "macos")]
 pub mod mac_signals;
 #[cfg(unix)]
 pub mod manage;
@@ -51,6 +53,8 @@ pub mod phone;
 pub mod records;
 #[cfg(unix)]
 pub mod screen;
+#[cfg(unix)]
+pub mod screenshots;
 #[cfg(unix)]
 pub mod session_files;
 #[cfg(unix)]

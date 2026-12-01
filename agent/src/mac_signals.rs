@@ -2,8 +2,9 @@
 //! title of its front window, whether the screen is locked or off, and whether the front window
 //! is a call window.
 //!
-//! This is the only macOS code of the agent, kept in a file of its own the way the login service
-//! is, and built on macOS only. It uses safe bindings only (the workspace forbids unsafe code).
+//! This is the macOS code of the agent's screen signals (the screenshots of [`crate::mac_screenshot`]
+//! are its own file), kept in a file of its own the way the login service is, and built on macOS
+//! only. It uses safe bindings only (the workspace forbids unsafe code).
 //!
 //! * The idle time, the front application, the lock state and the display state need no
 //!   permission.
@@ -55,7 +56,7 @@ use objc2_foundation::{NSDate, NSRunLoop, NSString};
 
 use crate::activity::screen_time::CALL_APPS;
 use crate::browser_tabs::{self, Browser, Osascript, Reach, ScriptRunner, TabRead};
-use crate::screen::{App, Failure, Grant, GrantState, Reading, Signals, Tab};
+use crate::screen::{App, Failure, Grant, GrantState, Reading, Signals, Tab, at_computer};
 use crate::sync::lock;
 
 /// The name of the grant in the status row.
@@ -443,6 +444,14 @@ impl Signals for MacSignals {
             app: front.map(|(app, _)| app),
             tab,
         })
+    }
+
+    // The lock, the display and the idle time only: no window, no browser, so no grant is asked.
+    fn present(&self) -> Result<bool, Failure> {
+        let front = front_app();
+        let locked = screen_locked_or_off(front.as_ref().map(|(app, _)| app.bundle_id.as_str()));
+        let idle = idle_seconds().ok_or(Failure::Failed("idle"))?;
+        Ok(at_computer(locked, idle))
     }
 }
 
