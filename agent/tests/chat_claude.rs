@@ -496,6 +496,12 @@ fn stop_ends_a_turn_whose_message_the_claude_never_reads() {
     assert!(took < Duration::from_secs(2), "{took:?}");
     assert_eq!(events.last().unwrap().to_string(), STOPPED);
     child_is_gone(&rig);
+    // The session never had the message, so no marker says it saw the turn.
+    let records = rig.records(&conversation_of(&events));
+    assert!(
+        records.iter().all(|r| r["name"] != "claude_session"),
+        "{records:?}"
+    );
 }
 
 #[test]
@@ -998,4 +1004,42 @@ fn a_retried_message_is_told_the_facts_that_changed_and_a_failed_turn_starts_a_n
     let args = rig.args();
     assert!(!args.iter().any(|a| a == "--resume"));
     assert_ne!(after(&args, "--session-id"), id);
+}
+
+#[test]
+fn no_model_answer_runs_beside_a_harness_answer_of_the_same_conversation() {
+    // The second launch takes a while, and a model send comes while it runs.
+    let script = by_launch(
+        &[(2, format!("sleep 2\n{}", echo(&[delta("slow"), success()])))],
+        &echo(&[delta("quick"), success()]),
+    );
+    let rig = Rig::new(&script);
+    let bodies = model(&rig);
+    let id = conversation_of(&rig.send("", "first"));
+    let busy = thread::scope(|scope| {
+        let slow = scope.spawn(|| rig.send(&id, "second"));
+        let started = Instant::now();
+        while rig.read("n").trim() != "2" {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "launch 2 never started"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        harness(&rig, "model");
+        let busy = rig.send(&id, "third");
+        assert_eq!(
+            slow.join().unwrap().last().unwrap(),
+            &json!({"event":"done"})
+        );
+        busy
+    });
+    assert_eq!(
+        busy.last().unwrap(),
+        &json!({"event":"error","reason":"busy"}),
+        "{busy:?}"
+    );
+    assert!(bodies.lock().unwrap().is_empty(), "the model was asked");
+    let records = rig.records(&id);
+    assert!(records.iter().all(|r| r["text"] != "third"), "{records:?}");
 }

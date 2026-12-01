@@ -143,6 +143,9 @@ impl ClaudeChat {
         resume: bool,
         step: Steps<'_>,
     ) -> Attempt {
+        // A resume with no session the records know (`resume` after the fallback of a new session
+        // whose id is taken) is of the id the chat made for a new one: with no marker it may be
+        // held by a session from before the chat kept markers.
         let session = if resume {
             turn.resume.unwrap_or(turn.fresh)
         } else {

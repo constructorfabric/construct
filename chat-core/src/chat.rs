@@ -278,6 +278,8 @@ struct Running {
     cancel: CancellationToken,
     /// The time of the user turn this call answers, once it is stored.
     turn: Option<String>,
+    /// A harness outside the chat answers it.
+    external: bool,
 }
 
 struct Inner {
@@ -551,15 +553,14 @@ impl Chat {
             out(&event_error("no model"));
             return;
         }
-        let slot = self.acquire_with_stop(&conversation, &cancel);
-        // A harness outside the chat has one session for a conversation: one turn at a time.
-        if external.is_some()
-            && lock(&inner.running)
-                .iter()
-                .filter(|r| r.conversation == conversation)
-                .count()
-                > 1
-        {
+        let slot = self.acquire_with_stop(&conversation, &cancel, external.is_some());
+        // A harness outside the chat has one session for a conversation: one turn at a time, and
+        // no model answer beside it. A model turn stored while the harness answers would come
+        // after what the session has seen, but before the marker that says it saw everything.
+        // Both sides register before they look, so two that meet are both told `busy`.
+        if lock(&inner.running).iter().any(|r| {
+            r.conversation == conversation && r.id != slot.id && (r.external || external.is_some())
+        }) {
             drop(slot);
             out(&event_error("busy"));
             return;
@@ -911,17 +912,23 @@ impl Chat {
     #[must_use]
     pub fn acquire(&self, conversation: &str) -> (Slot, CancellationToken) {
         let cancel = CancellationToken::new();
-        let slot = self.acquire_with_stop(conversation, &cancel);
+        let slot = self.acquire_with_stop(conversation, &cancel, false);
         (slot, cancel)
     }
 
-    fn acquire_with_stop(&self, conversation: &str, cancel: &CancellationToken) -> Slot {
+    fn acquire_with_stop(
+        &self,
+        conversation: &str,
+        cancel: &CancellationToken,
+        external: bool,
+    ) -> Slot {
         let id = self.inner.next_call.fetch_add(1, Ordering::SeqCst);
         lock(&self.inner.running).push(Running {
             id,
             conversation: conversation.to_string(),
             cancel: cancel.clone(),
             turn: None,
+            external,
         });
         Slot {
             inner: Arc::clone(&self.inner),
