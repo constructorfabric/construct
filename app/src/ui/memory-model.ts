@@ -109,8 +109,13 @@ export function parseDay(text: string): Date | null {
   if (match === null) {
     return null;
   }
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isNaN(date.getTime()) ? null : date;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(year, month - 1, day);
+  // A day that does not exist (31 Nov, month 13) would roll over into another one: it is no day.
+  date.setFullYear(year);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    ? date
+    : null;
 }
 
 function commitmentKind(value: string): CommitmentKind {

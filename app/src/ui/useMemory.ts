@@ -193,12 +193,19 @@ export function useMemory(): Memory {
           await load();
           return;
         }
-        const reply = await window.constructAgent.getMemoryVersion();
+        let reply;
+        try {
+          reply = await window.constructAgent.getMemoryVersion();
+        } catch {
+          reply = null;
+        }
         if (cancelled) {
           return;
         }
-        if (!reply.ok) {
-          fail(reply.error);
+        if (reply === null || !reply.ok) {
+          // A version that cannot be read is not a profile that cannot: the page stays as it is and
+          // the next look reads the profile again, which says so if it cannot be read either.
+          loaded = false;
         } else if (reply.version !== version) {
           await load();
         }

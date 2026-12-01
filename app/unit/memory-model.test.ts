@@ -7,6 +7,7 @@ import {
   countDue,
   commitmentOf,
   dueMark,
+  parseDay,
   pageOf,
   tabsOf,
   thingsOf,
@@ -201,8 +202,9 @@ describe('the page of a thing', () => {
         'p',
       ),
       fact('c3', 'commitment', { text: 'Thank Lena', kind: 'follow-up', done: true }, 'p'),
-      fact('q1', 'question', { text: 'Open?' }, 'p'),
+      // The answered one comes first in the gear's list, so the sort has work to do.
       fact('q2', 'question', { text: 'Closed?', answer: 'Yes' }, 'p'),
+      fact('q1', 'question', { text: 'Open?' }, 'p'),
       fact('m', 'metric', { label: 'Time to first answer', value: '7 min' }, 'p'),
     ],
     neighbours: [
@@ -292,5 +294,25 @@ describe('what goes with a forgotten thing', () => {
 
   it('takes only itself when it owns nothing', () => {
     expect([...withOwned(cats, 'd1')]).toEqual(['d1']);
+  });
+});
+
+describe('days', () => {
+  it('reads a day that exists', () => {
+    expect(parseDay('2026-11-30')).toEqual(new Date(2026, 10, 30));
+    expect(parseDay('2028-02-29')).toEqual(new Date(2028, 1, 29));
+  });
+
+  it.each([
+    '2026-11-31',
+    '2026-02-29',
+    '2026-02-31',
+    '2026-13-01',
+    '2026-00-10',
+    '2026-11-00',
+    'soon',
+    '',
+  ])('reads %s as no day, not as another day', (text) => {
+    expect(parseDay(text)).toBeNull();
   });
 });
