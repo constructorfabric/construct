@@ -72,7 +72,17 @@ export type DashboardResult =
 export type WidgetKind = 'total' | 'bars_per_day' | 'table' | 'day_summary';
 
 /** What a table groups the time by. */
-export type GroupBy = 'project' | 'ticket' | 'tool' | 'collection' | 'day' | 'app' | 'site';
+export type GroupBy =
+  | 'project'
+  | 'ticket'
+  | 'tool'
+  | 'collection'
+  | 'activity'
+  | 'product'
+  | 'task'
+  | 'day'
+  | 'app'
+  | 'site';
 
 /** The period a widget covers. */
 export type Period =
@@ -552,6 +562,9 @@ const groupings: readonly GroupBy[] = [
   'ticket',
   'tool',
   'collection',
+  'activity',
+  'product',
+  'task',
   'day',
   'app',
   'site',

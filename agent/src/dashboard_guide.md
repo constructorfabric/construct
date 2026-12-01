@@ -16,7 +16,7 @@ keeps the last good version and `render_dashboard` lists the errors with their p
 
 ```json
 {
-  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v2~",
+  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~",
   "title": "Activity",
   "payload": {
     "period": "this_week",
@@ -40,7 +40,7 @@ defaults of every widget; a widget may have its own.
   `group_by`) and `day_summary` (the summary of the end of the day).
 - `source`: `ai_sessions` (the time of AI sessions; what no `source` reads as) or `on_screen` (the
   time each application and site was in front on this computer).
-- `group_by`, for a table only. `ai_sessions`: `project`, `ticket`, `tool`, `collection` or `day`.
+- `group_by`, for a table only. `ai_sessions`: `project`, `ticket`, `tool`, `collection`, `activity`, `product`, `task` or `day`.
   `on_screen`: `project`, `ticket`, `app`, `site` or `day`. Time with none is `No site`,
   `No project` or `No ticket`.
 - `period`: `today`, `this_week`, `last_week`, `this_month`, `last_month`, `last_7_days`, `last_30_days`.
@@ -64,7 +64,7 @@ remove one, delete its object. For example, this puts a wider `by-tool` above a 
 
 ```json
 {
-  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v2~",
+  "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v3~",
   "title": "Activity",
   "payload": {
     "period": "this_week",

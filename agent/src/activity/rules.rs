@@ -70,6 +70,13 @@ pub enum Grouping {
     /// The ticket of a session; a session without one is grouped by its project, as
     /// `No ticket (project)`. This is the grouping of the summary of a day.
     TicketOrProject,
+    /// The activity of a session: one of the common list or a type of the Time tracker.
+    Activity,
+    /// The product of a session, as the setup findings name it.
+    Product,
+    /// The task of a session: its name, its product and its ticket, so two tasks of one name in
+    /// different products or tickets are two rows.
+    Task,
     /// The days the caller gave, oldest first.
     Day,
 }
@@ -88,6 +95,8 @@ pub struct SessionMinutes {
     pub area: String,
     /// The grouping the setup findings give the session, empty when they give none.
     pub collection: String,
+    /// The name, product and activity the setup gave the session.
+    pub task: super::tasks::Task,
     /// True when every prompt of the session came from a script. A session with a prompt by a
     /// person, or by an author that is not known, counts as the user's own.
     pub unattended: bool,
@@ -359,6 +368,9 @@ pub fn calculate_spans(
                     findings::NO_GROUP.to_owned()
                 }
                 Grouping::Collection => sessions[index].collection.clone(),
+                Grouping::Activity => sessions[index].task.activity_key().to_owned(),
+                Grouping::Product => sessions[index].task.product_key().to_owned(),
+                Grouping::Task => sessions[index].task.key(&sessions[index].ticket),
                 Grouping::Day => day.label.clone(),
             };
             by_key.entry(key).or_default().push(index);
