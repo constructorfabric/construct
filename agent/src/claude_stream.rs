@@ -242,6 +242,7 @@ mod tests {
                     Step::Text(t) => format!("text {t}"),
                     Step::Call { id, name, .. } => format!("call {id} {name}"),
                     Step::Result { id, text } => format!("result {id} {text}"),
+                    Step::Session(id) => format!("session {id}"),
                 });
                 true
             };
