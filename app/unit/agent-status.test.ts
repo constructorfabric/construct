@@ -56,6 +56,23 @@ describe('parseStatusReply', () => {
     });
   });
 
+  it('reads the chat harness, and skips one it does not know', () => {
+    const reply = (chat: unknown) =>
+      parseStatusReply(JSON.stringify({ status: 'running', version: '1', pid: 1, chat }));
+    const chat = (status: ReturnType<typeof reply>) =>
+      status.state === 'running' ? status.chat : undefined;
+    expect(chat(reply({ harness: 'claude-code', label: 'Claude Code (Max)' }))).toEqual({
+      harness: 'claude-code',
+      label: 'Claude Code (Max)',
+    });
+    expect(chat(reply({ harness: 'model', label: 'my model (not set)' }))?.label).toBe(
+      'my model (not set)',
+    );
+    for (const odd of [null, 7, { harness: 'codex', label: 'x' }, { harness: 'model' }]) {
+      expect(chat(reply(odd))).toBeUndefined();
+    }
+  });
+
   it('reads the plain state strings of an older agent', () => {
     expect(
       parseStatusReply(

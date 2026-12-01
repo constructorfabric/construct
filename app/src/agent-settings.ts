@@ -7,6 +7,29 @@ export interface ModelSettings {
   readonly apiKeySet: boolean;
 }
 
+/** What the chat runs on: the Claude Code on this computer, or the person's own model. */
+export type Harness = 'model' | 'claude-code';
+
+/** How a Claude Code check ended; the agent's `result` of a Test with Claude Code chosen. */
+export type ClaudeCodeResultName = 'works' | 'not installed' | 'not signed in' | 'does not start';
+
+/** What a Test with Claude Code chosen found: no tokens are spent for it. */
+export interface ClaudeCodeResult {
+  readonly result: ClaudeCodeResultName;
+  /** The agent's own line next to the result, such as `Signed in with Max`. */
+  readonly text: string;
+  readonly installed: boolean;
+  readonly signedIn: boolean;
+  readonly version?: string;
+  /** How the person is signed in: a plan such as `Max`, an API key, or another provider. */
+  readonly signedInWith?: string;
+}
+
+/** The outcome of a Claude Code check: the result, or a text of why the call itself failed. */
+export type ClaudeCodeCheck =
+  | { readonly ok: true; readonly claudeCode: ClaudeCodeResult }
+  | { readonly ok: false; readonly error: string };
+
 /** The fields of the form. `apiKey` is left out when the user did not type one. */
 export interface ModelInput {
   readonly baseUrl: string;
@@ -34,6 +57,8 @@ export type SettingsResult =
   | {
       readonly ok: true;
       readonly model: ModelSettings;
+      /** What the chat runs on; `model` from an agent that does not tell. */
+      readonly harness: Harness;
       readonly collection: CollectionSettings;
       /** Whether this computer can collect the time in apps and websites. */
       readonly supportsScreen: boolean;
@@ -92,6 +117,10 @@ export interface ModelSettingsApi {
   /** Calls `listener` with the progress of each Test; returns the way to stop listening. */
   readonly onTestProgress: (listener: (progress: TestProgress) => void) => () => void;
   readonly removeKey: () => Promise<SettingsResult>;
+  /** Chooses what the chat runs on; it applies from the next answer. */
+  readonly saveHarness: (harness: Harness) => Promise<SettingsResult>;
+  /** Asks the agent about Claude Code, with it chosen. It spends no tokens. */
+  readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly saveCollection: (input: CollectionInput) => Promise<SettingsResult>;
 }
 
@@ -101,6 +130,8 @@ export const SETTINGS_TEST_CHANNEL = 'settings:test-model';
 export const SETTINGS_TEST_PROGRESS_CHANNEL = 'settings:test-progress';
 export const SETTINGS_REMOVE_KEY_CHANNEL = 'settings:remove-key';
 export const SETTINGS_COLLECTION_CHANNEL = 'settings:save-collection';
+export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
+export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';
@@ -126,6 +157,16 @@ export function parseModelInput(value: unknown): ModelInput | null {
     return { baseUrl, model };
   }
   return typeof apiKey === 'string' ? { baseUrl, model, apiKey } : null;
+}
+
+/** The input of a harness call, which comes from the window and so is checked. */
+export function parseHarness(value: unknown): Harness | null {
+  return value === 'model' || value === 'claude-code' ? value : null;
+}
+
+/** `settings-set {"chat":{"harness":...}}` */
+export function harnessSetLine(harness: Harness): string {
+  return `settings-set ${JSON.stringify({ chat: { harness } })}`;
 }
 
 /** The input of a collection call: the switches it names, each a boolean, at least one. */
@@ -174,6 +215,8 @@ export function settingsSetLine(input: ModelInput): string {
 }
 
 export const settingsGetLine = 'settings-get';
+/** With Claude Code chosen, the agent answers this with one line and no tokens. */
+export const claudeCodeCheckLine = 'settings-test';
 export const removeKeyLine = `settings-set ${JSON.stringify({ model: { remove_key: true } })}`;
 
 /**
@@ -230,8 +273,10 @@ export function parseSettingsReply(line: string): SettingsResult {
   ) {
     throw new Error('the agent reply has no screen settings');
   }
+  const { chat } = reply;
   return {
     ok: true,
+    harness: isRecord(chat) && chat.harness === 'claude-code' ? 'claude-code' : 'model',
     model: { baseUrl: model.base_url, model: model.model, apiKeySet: model.api_key_set },
     collection: {
       enabled: collection.enabled,
@@ -321,4 +366,45 @@ export function parseTestLine(line: string): TestLine {
     return { kind: 'progress', progress: { event: 'check', check: parseCheck(reply.check) } };
   }
   return { kind: 'last', result: { ...parseOutcome(reply), checks: parseChecks(reply.checks) } };
+}
+
+const claudeCodeResults: readonly ClaudeCodeResultName[] = [
+  'works',
+  'not installed',
+  'not signed in',
+  'does not start',
+];
+
+/**
+ * The answer of `settings-test` with Claude Code chosen. A line without the `claude-code` harness
+ * is another Test's, which means the choice was not in force: it is an error, not a result.
+ */
+export function parseClaudeCodeReply(line: string): ClaudeCodeCheck {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  const { result } = reply;
+  const known = claudeCodeResults.find((name) => name === result);
+  if (
+    reply.harness !== 'claude-code' ||
+    known === undefined ||
+    typeof reply.text !== 'string' ||
+    typeof reply.installed !== 'boolean' ||
+    typeof reply.signed_in !== 'boolean'
+  ) {
+    throw new Error('the agent reply is not a Claude Code check');
+  }
+  return {
+    ok: true,
+    claudeCode: {
+      result: known,
+      text: reply.text,
+      installed: reply.installed,
+      signedIn: reply.signed_in,
+      ...(typeof reply.version === 'string' ? { version: reply.version } : {}),
+      ...(typeof reply.signed_in_with === 'string' ? { signedInWith: reply.signed_in_with } : {}),
+    },
+  };
 }

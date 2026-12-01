@@ -1,14 +1,21 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import {
+  SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
+  SETTINGS_HARNESS_CHANNEL,
   SETTINGS_REMOVE_KEY_CHANNEL,
   SETTINGS_SAVE_CHANNEL,
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
-import type { ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import type {
+  ClaudeCodeCheck,
+  ModelTestResult,
+  SettingsResult,
+  TestProgress,
+} from './agent-settings';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
   DASHBOARD_NUMBERS_CHANNEL,
@@ -184,6 +191,10 @@ const api: ConstructAgentApi = {
       ipcRenderer.removeListener(CHAT_EVENT_CHANNEL, handler);
     };
   },
+  saveHarness: (harness) =>
+    ipcRenderer.invoke(SETTINGS_HARNESS_CHANNEL, harness) as Promise<SettingsResult>,
+  checkClaudeCode: () =>
+    ipcRenderer.invoke(SETTINGS_CLAUDE_CODE_CHANNEL) as Promise<ClaudeCodeCheck>,
   saveCollection: (input) =>
     ipcRenderer.invoke(SETTINGS_COLLECTION_CHANNEL, input) as Promise<SettingsResult>,
 };
