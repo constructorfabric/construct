@@ -137,8 +137,9 @@ struct Data {
     /// answered.
     answered: bool,
     /// When the person answered the first-start question (UTC RFC 3339), noted wherever the answer
-    /// is saved. A prompt typed before it is history, never live (see `manage`). None in a file
-    /// answered before the time was kept, and in one recovered from an unreadable file.
+    /// is saved. A prompt typed before it is history, never live (see `manage`). A file recovered
+    /// from an unreadable one holds the moment of the recovery. None in a file answered before
+    /// the time was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     answered_at: Option<String>,
 }
@@ -160,7 +161,9 @@ impl Data {
     /// What the agent starts with when the file could not be read: nothing is collected until
     /// the user switches collection on again, because the unreadable file may have held an off switch.
     /// It counts as answered, collection off: what is written until the switch goes on again is
-    /// dropped, as it is whenever collection is off, not kept for later as before an answer.
+    /// dropped, as it is whenever collection is off, not kept for later as before an answer. The
+    /// moment of the answer was in the lost file, so the recovery stands for it: no prompt typed
+    /// before it is ever live.
     fn unreadable() -> Self {
         Self {
             collection: Collection {
@@ -169,6 +172,7 @@ impl Data {
             },
             recovered: true,
             answered: true,
+            answered_at: OffsetDateTime::now_utc().format(&Rfc3339).ok(),
             ..Self::default()
         }
     }
@@ -948,6 +952,14 @@ mod tests {
         // It counts as answered, so the follower drops what is written while collection is off,
         // as it does whenever collection is off, rather than keeping it for after the switch-on.
         assert!(s.answered() && Settings::open(&dir).unwrap().answered());
+        // The recovery stands for the moment of the answer, which was in the lost file, and the
+        // switch-on that answers the notice does not move it.
+        let recovered_at = s.answered_at().unwrap();
+        assert!(OffsetDateTime::parse(&recovered_at, &Rfc3339).is_ok());
+        assert_eq!(
+            Settings::open(&dir).unwrap().answered_at(),
+            Some(recovered_at.clone())
+        );
         let notice = |s: &Settings| {
             let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
             v["notice"].clone()
@@ -966,6 +978,7 @@ mod tests {
         s.apply(update(r#"{"collection":{"enabled":true}}"#))
             .unwrap();
         assert!(s.collection().enabled);
+        assert_eq!(s.answered_at(), Some(recovered_at));
         assert!(notice(&s).is_null());
         assert!(notice(&Settings::open(&dir).unwrap()).is_null());
 
