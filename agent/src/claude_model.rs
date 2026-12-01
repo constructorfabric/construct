@@ -4,28 +4,63 @@
 //! `claude -p` runs per attempt, in one turn and with no tools, in a folder of its own that the
 //! Claude Code reader skips (see `workspace::agent_session_folders`), and no session is kept. The
 //! text goes in on stdin, never in the arguments. What `claude -p` cannot do (tools, streaming,
-//! more than one answer, images) is refused with a plain `400`, not answered wrongly. A JSON
-//! answer (`response_format`) is asked for in the instruction and checked. The person's text and
-//! `claude`'s output are never logged; the sign-in is Claude Code's own.
+//! more than one answer, images, log probabilities, a stop sequence, any field this module does
+//! not know) is refused with a plain `400`, not answered wrongly; only the fields in [`IGNORED`]
+//! are accepted and not applied, since they tune the answer and do not change its shape. A JSON
+//! answer (`response_format`) is asked for in the instruction and checked: `json_object` must
+//! give a JSON object, `json_schema` a JSON value that the schema accepts. The person's text and
+//! `claude`'s output are never logged; the sign-in is Claude Code's own. The person's Claude Code
+//! settings, hooks, memory files and skills are not loaded (the sign-in is not among them).
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 use crate::claude_chat::{Group, claude_command, drain_stderr, end_process, stderr_text};
 use crate::claude_code::{SIGN_IN_HINT, Search};
-use crate::claude_stream::signed_out;
+use crate::claude_stream::{signed_out, usage_limit};
 
 /// Most bytes of `claude`'s output read for one attempt.
 const OUTPUT_LIMIT: u64 = chat_core::model::ANSWER_LIMIT as u64;
-/// What `claude` may not use: it is given no tools, and these are named as well.
-const DENIED_TOOLS: &str = "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,Agent,NotebookEdit,SlashCommand,Skill,TodoWrite,Read,Edit,Write,Glob,Grep";
+/// Most calls that run `claude` at once: they share one subscription and one `~/.claude`.
+const CONCURRENT_CALLS: usize = 2;
+/// The request fields that are accepted and not applied: they tune the answer (its length, its
+/// randomness, its depth) and do not change its shape. Any other field is refused.
+const IGNORED: &[&str] = &[
+    "model",
+    "messages",
+    "response_format",
+    "temperature",
+    "top_p",
+    "max_tokens",
+    "max_completion_tokens",
+    "seed",
+    "user",
+    "reasoning_effort",
+    "frequency_penalty",
+    "presence_penalty",
+    "store",
+    "metadata",
+    "service_tier",
+    "prompt_cache_key",
+    "safety_identifier",
+    "stream_options",
+    "parallel_tool_calls",
+    // Refused when they ask for something, checked by name.
+    "tools",
+    "functions",
+    "tool_choice",
+    "stream",
+    "n",
+];
 
 /// The answer to one call: the HTTP status and body an OpenAI-compatible API would give, or
 /// nothing to say after every attempt failed (`503`, as for an API that cannot be reached).
@@ -37,6 +72,7 @@ pub struct ClaudeModel {
     folder: PathBuf,
     program: Option<PathBuf>,
     search: Option<Search>,
+    slots: Arc<Semaphore>,
 }
 
 /// What one attempt came to.
@@ -57,6 +93,7 @@ impl ClaudeModel {
             folder,
             program: None,
             search: None,
+            slots: Arc::new(Semaphore::new(CONCURRENT_CALLS)),
         }
     }
 
@@ -94,6 +131,10 @@ impl ClaudeModel {
             }
         };
         let prompt = request.prompt();
+        // Waiting for a place counts against the caller's own limit for the whole call.
+        let Ok(_slot) = self.slots.acquire().await else {
+            return None;
+        };
         for attempt in 1..=attempts {
             let once = match timeout(limit, self.once(&prompt)).await {
                 Ok(once) => once,
@@ -145,8 +186,12 @@ impl ClaudeModel {
         if std::fs::create_dir_all(&self.folder).is_err() {
             return Once::Failed("the folder cannot be opened");
         }
-        let Ok(mut child) = claude_command(&program, &search, &self.folder, arguments()).spawn()
-        else {
+        let mut command = claude_command(&program, &search, &self.folder, arguments());
+        // The person's memory files and auto-memory would change the answers.
+        command
+            .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
+            .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+        let Ok(mut child) = command.spawn() else {
             return Once::Failed("Claude Code does not start");
         };
         let mut group = Group(child.id());
@@ -182,13 +227,14 @@ fn arguments() -> Vec<String> {
         "json",
         "--tools",
         "",
-        "--disallowedTools",
-        DENIED_TOOLS,
         "--permission-mode",
         "dontAsk",
         "--strict-mcp-config",
+        // Only the settings of the folder (it holds none), not the person's: their hooks would
+        // receive the text and could run commands.
         "--setting-sources",
-        "user",
+        "project",
+        "--disable-slash-commands",
         "--no-session-persistence",
     ]
     .map(str::to_owned)
@@ -207,10 +253,7 @@ fn classify(out: &[u8], said: &str, exited_well: bool) -> Once {
     let errored = result
         .as_ref()
         .is_some_and(|v| v["is_error"].as_bool() == Some(true) || v["subtype"] != "success");
-    if (errored || result.is_none())
-        && heard.contains("limit")
-        && (heard.contains("reset") || heard.contains("usage"))
-    {
+    if (errored || result.is_none()) && usage_limit(&heard) {
         return Once::UsageLimit;
     }
     if (errored || result.is_none()) && signed_out(&heard) {
@@ -248,6 +291,8 @@ struct Request {
     /// Whether the answer must be JSON, and the schema it must match, when one is given.
     json: bool,
     schema: Option<Value>,
+    /// The schema, compiled, when a `json_schema` is asked for.
+    validator: Option<jsonschema::Validator>,
 }
 
 impl Request {
@@ -260,13 +305,24 @@ impl Request {
                 "Claude Code answers plain text and JSON requests only: {what} is not supported"
             )
         };
+        let unknown = v
+            .as_object()
+            .and_then(|o| o.keys().find(|k| !IGNORED.contains(&k.as_str())));
+        if let Some(key) = unknown {
+            return Err(unsupported(&format!("the field `{key}`")));
+        }
+        if ["logprobs", "top_logprobs", "stop", "logit_bias"]
+            .iter()
+            .any(|k| !v[*k].is_null())
+        {
+            return Err(unsupported("logprobs, stop or logit_bias"));
+        }
         for key in ["tools", "functions"] {
             if v[key].as_array().is_some_and(|a| !a.is_empty()) {
                 return Err(unsupported("calling tools"));
             }
         }
-        if !matches!(v["tool_choice"].as_str(), None | Some("none")) && !v["tool_choice"].is_null()
-        {
+        if !v["tool_choice"].is_null() && v["tool_choice"].as_str() != Some("none") {
             return Err(unsupported("tool_choice"));
         }
         if v["stream"].as_bool() == Some(true) {
@@ -304,11 +360,20 @@ impl Request {
         if turns.is_empty() {
             return Err("the request has no user message".into());
         }
+        let validator = match schema.as_ref().filter(|s| !s.is_null()) {
+            Some(schema) => Some(
+                jsonschema::options()
+                    .build(schema)
+                    .map_err(|_| "the json_schema of response_format is not a valid schema")?,
+            ),
+            None => None,
+        };
         Ok(Self {
             system,
             turns,
             json,
             schema,
+            validator,
         })
     }
 
@@ -337,8 +402,9 @@ impl Request {
         out
     }
 
-    /// The answer as it is given back: a JSON one is cut out of a code fence and checked;
-    /// `None` when it is not JSON.
+    /// The answer as it is given back: a JSON one is cut out of a code fence and checked (an
+    /// object for `json_object`, what the schema accepts for `json_schema`); `None` when it is
+    /// not.
     fn shape(&self, text: &str) -> Option<String> {
         if !self.json {
             return Some(text.to_owned());
@@ -348,9 +414,12 @@ impl Request {
             .strip_prefix("```")
             .and_then(|t| t.strip_suffix("```"))
             .map_or(trimmed, |t| t.strip_prefix("json").unwrap_or(t).trim());
-        serde_json::from_str::<Value>(inner)
-            .ok()
-            .map(|_| inner.to_owned())
+        let value = serde_json::from_str::<Value>(inner).ok()?;
+        let fits = match &self.validator {
+            Some(validator) => validator.is_valid(&value),
+            None => value.is_object(),
+        };
+        fits.then(|| inner.to_owned())
     }
 }
 

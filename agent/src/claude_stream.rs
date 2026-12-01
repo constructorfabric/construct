@@ -183,7 +183,7 @@ impl Reader {
         if v["is_error"].as_bool() != Some(true) && v["subtype"] == "success" {
             return Outcome::Done;
         }
-        if self.limit_hit || (self.said.contains("limit") && self.said.contains("reset")) {
+        if self.limit_hit || usage_limit(&self.said) {
             return Outcome::Failed(self.limit_reason());
         }
         if signed_out(&self.said) {
@@ -213,6 +213,13 @@ impl Reader {
         }
         "usage limit reached".into()
     }
+}
+
+/// Whether `said` (lower case) tells that the usage limit is reached ("Claude AI usage limit
+/// reached|<time>", "you've hit your limit, resets at ...").
+#[must_use]
+pub fn usage_limit(said: &str) -> bool {
+    said.contains("limit") && (said.contains("reset") || said.contains("usage"))
 }
 
 /// Whether `said` (lower case) tells that Claude Code is not signed in.

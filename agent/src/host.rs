@@ -206,7 +206,10 @@ impl Host {
                 Ok(data) => gateway.with_claude(crate::claude_model::ClaudeModel::new(
                     data.join(crate::workspace::GATEWAY_DIR_NAME),
                 )),
-                Err(_) => gateway,
+                Err(e) => {
+                    eprintln!("model: Claude Code cannot answer model calls: {e}");
+                    gateway
+                }
             };
             let gateway: Arc<dyn ServiceGatewayClientV1> = Arc::new(gateway);
             options = options.with_clients(vec![ClientRegistration::new(gateway)]);

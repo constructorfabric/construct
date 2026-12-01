@@ -3,8 +3,9 @@
 //! Construct looks up `dyn ServiceGatewayClientV1` in its client hub for every model call and
 //! posts the planner's chat-completions request to `/{upstream_alias}`. OAGW 0.7.0 needs a
 //! credential store and a tenant resolver at start, which the host does not have, so the host
-//! registers [`ModelGateway`] instead. It forwards the request to the user's OpenAI-compatible
-//! API (`{base_url}/chat/completions`) with the user's key.
+//! registers [`ModelGateway`] instead. With the harness set to My model it forwards the request
+//! to the user's OpenAI-compatible API (`{base_url}/chat/completions`) with the user's key; with
+//! Claude Code it answers with `claude -p` (see `claude_model`) and no key is used.
 //!
 //! The address, the model name and the key come from the settings store on every call, so a
 //! change made in Settings takes effect on the next call, without a restart. The model name
