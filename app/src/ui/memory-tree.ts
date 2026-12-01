@@ -29,6 +29,8 @@ export interface TreeProperty {
 /** The properties of one category of the profile. */
 export interface TreeKind {
   readonly kind: EntityKind;
+  /** The plain name of the category. */
+  readonly name: string;
   readonly properties: readonly TreeProperty[];
 }
 
@@ -43,6 +45,12 @@ export function fieldName(key: string): string {
   }
   const spaced = key.replaceAll(/[_-]+/g, ' ').trim();
   return spaced === '' ? key : spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** The heading of a category: the text `en.json` gives it, else the kind written plainly. */
+export function kindName(kind: string): string {
+  const key = `MemoryPage.Kind.${kind}`;
+  return Object.hasOwn(english, key) ? english[key as keyof typeof english] : fieldName(kind);
 }
 
 function treeValue(value: JsonValue): TreeValue {
@@ -62,11 +70,16 @@ function treeValue(value: JsonValue): TreeValue {
 }
 
 /**
- * The facts as a tree: the categories in the profile's own order, then each property in the order
+ * The facts as a tree: the categories in the profile's own order, then those the page does not
+ * know in the order their first fact comes, then each property in the order
  * its first fact comes, then its facts as the gear lists them (the newest first).
  */
 export function buildTree(facts: readonly MemoryFact[]): TreeKind[] {
-  return entityKinds.flatMap((kind) => {
+  const known: readonly string[] = entityKinds;
+  const extra = [...new Set(facts.map((fact) => fact.entity_kind))].filter(
+    (kind) => !known.includes(kind),
+  );
+  return [...known, ...extra].flatMap((kind) => {
     const properties = new Map<string, TreeFact[]>();
     for (const fact of facts) {
       if (fact.entity_kind !== kind) {
@@ -86,6 +99,7 @@ export function buildTree(facts: readonly MemoryFact[]): TreeKind[] {
     return [
       {
         kind,
+        name: kindName(kind),
         properties: [...properties].map(([key, list]) => ({
           key,
           name: fieldName(key),

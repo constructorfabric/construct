@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectionSetLine,
+  harnessSetLine,
   parseCollectionInput,
+  parseHarness,
   parseModelInput,
   parseSettingsReply,
   parseTestLine,
@@ -80,6 +82,7 @@ describe('parseSettingsReply', () => {
       '"supports":{"screen":false},"notice":"unreadable"}';
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
+      harness: 'model',
       model: { baseUrl: 'u', model: 'm', apiKeySet: true },
       collection: {
         enabled: false,
@@ -135,6 +138,7 @@ describe('parseSettingsReply', () => {
       `"supports":{"screen":false}${notice}}`;
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
+      harness: 'model',
       model: { baseUrl: 'u', model: 'm', apiKeySet: true },
       collection: {
         enabled: true,
@@ -254,6 +258,7 @@ describe('collectionSetLine', () => {
 describe('withCollectionReply', () => {
   const current = {
     ok: true,
+    harness: 'model',
     model: { baseUrl: 'new', model: 'new', apiKeySet: false },
     collection: {
       enabled: true,
@@ -282,6 +287,7 @@ describe('withCollectionReply', () => {
     expect(withCollectionReply(current, reply)).toEqual({
       ok: true,
       supportsScreen: true,
+      harness: 'model',
       model: { baseUrl: 'new', model: 'new', apiKeySet: false },
       ...reply,
     });
@@ -409,5 +415,32 @@ describe('parseTestLine', () => {
     ['a check that is not an object', '{"check":"answers"}'],
   ])('rejects %s', (_name, line) => {
     expect(() => parseTestLine(line)).toThrow();
+  });
+});
+
+describe('the chat harness', () => {
+  const base =
+    '"model":{"base_url":"u","model":"m","api_key_set":true},' +
+    '"collection":{' +
+    allOn +
+    ',"screen":false},"supports":{"screen":false},"notice":null';
+
+  it('reads the harness of a settings reply, and takes the model from an agent that sends none', () => {
+    const harnessOf = (line: string) => {
+      const result = parseSettingsReply(line);
+      return result.ok ? result.harness : null;
+    };
+    expect(harnessOf(`{${base},"chat":{"harness":"claude-code"}}`)).toBe('claude-code');
+    expect(harnessOf(`{${base},"chat":{"harness":"model"}}`)).toBe('model');
+    expect(harnessOf(`{${base},"chat":{"harness":"future"}}`)).toBe('model');
+    expect(harnessOf(`{${base}}`)).toBe('model');
+  });
+
+  it('checks the harness of the window and writes the line for the agent', () => {
+    expect(parseHarness('claude-code')).toBe('claude-code');
+    expect(parseHarness('model')).toBe('model');
+    expect(parseHarness('codex')).toBeNull();
+    expect(parseHarness(undefined)).toBeNull();
+    expect(harnessSetLine('claude-code')).toBe('settings-set {"chat":{"harness":"claude-code"}}');
   });
 });

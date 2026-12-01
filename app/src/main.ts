@@ -9,8 +9,10 @@ import {
   registrationDecision,
 } from './agent-service';
 import {
+  SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
+  SETTINGS_HARNESS_CHANNEL,
   SETTINGS_REMOVE_KEY_CHANNEL,
   SETTINGS_SAVE_CHANNEL,
   SETTINGS_TEST_CHANNEL,
@@ -328,6 +330,10 @@ function startApp(): void {
       clipboard.writeText(text);
     });
     ipcMain.handle(COPY_TEXT_CHANNEL, (_event, text: unknown) => copyText(text));
+    ipcMain.handle(SETTINGS_HARNESS_CHANNEL, (_event, harness: unknown) =>
+      settings.saveHarness(harness),
+    );
+    ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
     ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
       settings.saveCollection(input),
     );

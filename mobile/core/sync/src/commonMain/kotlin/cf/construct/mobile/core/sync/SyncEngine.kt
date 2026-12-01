@@ -233,8 +233,15 @@ class SyncEngine(
                 progress(StepProgress(SyncStep.DASHBOARD, copied = it))
             }
         val numbers = read.items.mapNotNull(::dashboardNumbers)
+        val tracker = read.items.mapNotNull(::timeTrackerPeriod)
         progress(StepProgress(SyncStep.DASHBOARD, numbers.size, numbers.size, done = true))
-        return DashboardUpdate(read.token, document.zone, document.document?.let(::dashboardDocument), numbers)
+        return DashboardUpdate(
+            read.token,
+            document.zone,
+            document.document?.let(::dashboardDocument),
+            numbers,
+            tracker,
+        )
     }
 
     /** One transaction of the copy. A copy that moved on, or cannot be written, is a sync that is cut. */

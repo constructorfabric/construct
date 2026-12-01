@@ -583,6 +583,7 @@ mod tests {
 
     fn shop_session(id: &str, minutes: std::ops::RangeInclusive<i64>) -> SessionMinutes {
         SessionMinutes {
+            task: crate::activity::tasks::Task::default(),
             tool: "claude".to_owned(),
             session: id.to_owned(),
             project: "/work/shop".to_owned(),

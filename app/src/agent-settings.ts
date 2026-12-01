@@ -1,10 +1,19 @@
 import { isRecord, parseLine, replyError } from './agent-json';
+import type { ClaudeCodeCheck } from './claude-code-protocol';
 /** What the window sees of the model settings. The API key is never part of it. */
 export interface ModelSettings {
   readonly baseUrl: string;
   readonly model: string;
   /** Whether the agent holds a key. The key itself never comes back. */
   readonly apiKeySet: boolean;
+}
+
+/** What the chat runs on: the Claude Code on this computer, or the person's own model. */
+const harnesses = ['model', 'claude-code'] as const;
+export type Harness = (typeof harnesses)[number];
+
+export function isHarness(value: unknown): value is Harness {
+  return harnesses.some((harness) => harness === value);
 }
 
 /** The fields of the form. `apiKey` is left out when the user did not type one. */
@@ -34,6 +43,8 @@ export type SettingsResult =
   | {
       readonly ok: true;
       readonly model: ModelSettings;
+      /** What the chat runs on; `model` from an agent that does not tell. */
+      readonly harness: Harness;
       readonly collection: CollectionSettings;
       /** Whether this computer can collect the time in apps and websites. */
       readonly supportsScreen: boolean;
@@ -92,6 +103,10 @@ export interface ModelSettingsApi {
   /** Calls `listener` with the progress of each Test; returns the way to stop listening. */
   readonly onTestProgress: (listener: (progress: TestProgress) => void) => () => void;
   readonly removeKey: () => Promise<SettingsResult>;
+  /** Chooses what the chat runs on; it applies from the next answer. */
+  readonly saveHarness: (harness: Harness) => Promise<SettingsResult>;
+  /** Asks the agent about Claude Code, with it chosen. It spends no tokens. */
+  readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly saveCollection: (input: CollectionInput) => Promise<SettingsResult>;
 }
 
@@ -101,6 +116,8 @@ export const SETTINGS_TEST_CHANNEL = 'settings:test-model';
 export const SETTINGS_TEST_PROGRESS_CHANNEL = 'settings:test-progress';
 export const SETTINGS_REMOVE_KEY_CHANNEL = 'settings:remove-key';
 export const SETTINGS_COLLECTION_CHANNEL = 'settings:save-collection';
+export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
+export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';
@@ -126,6 +143,16 @@ export function parseModelInput(value: unknown): ModelInput | null {
     return { baseUrl, model };
   }
   return typeof apiKey === 'string' ? { baseUrl, model, apiKey } : null;
+}
+
+/** The input of a harness call, which comes from the window and so is checked. */
+export function parseHarness(value: unknown): Harness | null {
+  return isHarness(value) ? value : null;
+}
+
+/** `settings-set {"chat":{"harness":...}}` */
+export function harnessSetLine(harness: Harness): string {
+  return `settings-set ${JSON.stringify({ chat: { harness } })}`;
 }
 
 /** The input of a collection call: the switches it names, each a boolean, at least one. */
@@ -230,8 +257,10 @@ export function parseSettingsReply(line: string): SettingsResult {
   ) {
     throw new Error('the agent reply has no screen settings');
   }
+  const { chat } = reply;
   return {
     ok: true,
+    harness: isRecord(chat) && isHarness(chat.harness) ? chat.harness : 'model',
     model: { baseUrl: model.base_url, model: model.model, apiKeySet: model.api_key_set },
     collection: {
       enabled: collection.enabled,

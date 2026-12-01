@@ -35,6 +35,11 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhoneConnectionTest {
     @Test
+    fun thePhoneSpeaksProtocolTwo() {
+        assertEquals(2, PHONE_PROTOCOL)
+    }
+
+    @Test
     fun typedPairingUsesTheAuthenticatedTransportAndPinsTheComputerAcrossAClientRestart() =
         runTest {
             val fixture = Fixture(this)
@@ -118,17 +123,17 @@ class PhoneConnectionTest {
 
             fixture.agent.update = false
             fixture.agent.agentUpdate = true
-            val newer = fixture.connection(version = 2)
+            val newer = fixture.connection(version = 3)
             assertEquals(computerUpdate, newer.pairByQr(qr, "Phone").message)
             assertEquals(computerUpdate, newer.pairByCode(ADDRESS, CODE, "Phone").message)
             assertTrue(fixture.store.read() == null)
 
             fixture.agent.agentUpdate = false
             assertEquals(PairResult.Paired, fixture.connection().pairByCode(ADDRESS, CODE, "Phone"))
-            fixture.agent.authReply = """{"v":1,"error":"update needed","min_version":1}"""
+            fixture.agent.authReply = """{"v":2,"error":"update needed","min_version":1}"""
             assertEquals(ComputerLink.PhoneUpdate, fixture.watch(version = 0).last().link)
-            fixture.agent.authReply = """{"v":1,"error":"agent update needed"}"""
-            assertEquals(ComputerLink.ComputerUpdate, fixture.watch(version = 2).last().link)
+            fixture.agent.authReply = """{"v":2,"error":"agent update needed"}"""
+            assertEquals(ComputerLink.ComputerUpdate, fixture.watch(version = 3).last().link)
         }
 
     @Test
@@ -140,7 +145,7 @@ class PhoneConnectionTest {
             assertEquals(PairResult.Paired, fixture.connection().pairByQr(qr, longName))
             val hello = Json.parseToJsonElement(fixture.agent.calls.single()).jsonObject
             assertEquals(setOf("v", "pair"), hello.keys)
-            assertEquals(1, hello.getValue("v").jsonPrimitive.int)
+            assertEquals(PHONE_PROTOCOL, hello.getValue("v").jsonPrimitive.int)
             val pair = hello.getValue("pair").jsonObject
             assertEquals(setOf("proof", "name"), pair.keys)
             assertEquals(PHONE_PROOF, pair.getValue("proof").jsonPrimitive.content)
@@ -148,7 +153,7 @@ class PhoneConnectionTest {
 
             val typed = Fixture(this)
             assertEquals(PairResult.Paired, typed.connection().pairByCode(ADDRESS, CODE, longName))
-            assertEquals(Triple(CODE, 1, "N".repeat(64)), typed.agent.codeRequest)
+            assertEquals(Triple(CODE, PHONE_PROTOCOL, "N".repeat(64)), typed.agent.codeRequest)
 
             typed.watch()
             val lines = typed.agent.calls.map { Json.parseToJsonElement(it).jsonObject }
@@ -566,15 +571,15 @@ class PhoneConnectionTest {
             fixture.agent.action = PhoneReplyKind.Closed
             assertEquals(ComputerReach.Missed(ComputerLink.Unreachable), phone.reach { ran++ })
             fixture.agent.action = PhoneReplyKind.Line
-            fixture.agent.authReply = """{"v":1,"error":"update needed","min_version":1}"""
+            fixture.agent.authReply = """{"v":2,"error":"update needed","min_version":1}"""
             assertEquals(
                 ComputerReach.Missed(ComputerLink.PhoneUpdate),
                 fixture.connection(version = 0).reach { ran++ },
             )
-            fixture.agent.authReply = """{"v":1,"error":"agent update needed"}"""
+            fixture.agent.authReply = """{"v":2,"error":"agent update needed"}"""
             assertEquals(
                 ComputerReach.Missed(ComputerLink.ComputerUpdate),
-                fixture.connection(version = 2).reach { ran++ },
+                fixture.connection(version = 3).reach { ran++ },
             )
             fixture.agent.authReply = null
             fixture.agent.fingerprint = OTHER_PIN
@@ -721,7 +726,7 @@ class PhoneConnectionTest {
                         authReply != null && line.contains("\"token\"") -> PhoneReply(PhoneReplyKind.Line, authReply)
                         action != PhoneReplyKind.Line -> PhoneReply(action)
                         revoked && line.contains("\"ping\"") -> PhoneReply(PhoneReplyKind.Line, """{"revoked":true}""")
-                        else -> PhoneReply(PhoneReplyKind.Line, """{"v":1,"ok":true}""")
+                        else -> PhoneReply(PhoneReplyKind.Line, """{"v":2,"ok":true}""")
                     }
                 }
 
@@ -748,11 +753,11 @@ class PhoneConnectionTest {
         private fun pair(): PhoneReply {
             val line =
                 if (agentUpdate) {
-                    """{"v":1,"error":"agent update needed","agent_proof":"$agentProof"}"""
+                    """{"v":2,"error":"agent update needed","agent_proof":"$agentProof"}"""
                 } else if (update) {
-                    """{"v":1,"error":"update needed","min_version":1,"agent_proof":"$agentProof"}"""
+                    """{"v":2,"error":"update needed","min_version":1,"agent_proof":"$agentProof"}"""
                 } else {
-                    """{"v":1,"paired":true,"token":"$token","agent_proof":"$agentProof"}"""
+                    """{"v":2,"paired":true,"token":"$token","agent_proof":"$agentProof"}"""
                 }
             return PhoneReply(PhoneReplyKind.Line, line)
         }

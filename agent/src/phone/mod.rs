@@ -32,7 +32,9 @@
 //! being guessed; it also means a peer on the network can stop a pairing.
 //!
 //! **Versions.** Both sides state a protocol number (`v`). The agent answers phones from
-//! [`MIN_PROTOCOL`] to [`PROTOCOL`].
+//! [`MIN_PROTOCOL`] to [`PROTOCOL`]. Protocol 2 is the one whose sync carries the Time tracker's
+//! tasks (the `tracker` items of `sync-dashboard`); a phone of protocol 1 skips those items and
+//! keeps working as before.
 //!
 //! Errors carry fixed texts; the secret, the codes, the tokens and the keys are in no log.
 
@@ -65,7 +67,7 @@ use tls::Identity;
 pub use tls::fingerprint_of;
 
 /// The protocol number this agent speaks.
-pub const PROTOCOL: u64 = 1;
+pub const PROTOCOL: u64 = 2;
 /// The oldest protocol number this agent still answers.
 pub const MIN_PROTOCOL: u64 = 1;
 pub use phone_pairing::MAX_LINE;
