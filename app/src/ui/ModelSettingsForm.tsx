@@ -16,8 +16,10 @@ const savedKeyDots = '••••••••';
 
 type Busy = 'saving' | 'testing' | 'removing' | null;
 
-type Outcome =
+export type Outcome =
   | { readonly kind: 'saved' }
+  /** A text of the caller's own, such as the answer of a Claude Code check. */
+  | { readonly kind: 'text'; readonly text: string; readonly ok: boolean }
   | { readonly kind: 'key-removed' }
   | { readonly kind: 'test'; readonly result: ModelTestResult }
   | { readonly kind: 'error'; readonly text: string };
@@ -235,6 +237,8 @@ function describe(outcome: Outcome): Description {
       return { text: t('OutcomeMessage.Saved'), ok: true };
     case 'key-removed':
       return { text: t('OutcomeMessage.KeyRemoved'), ok: true };
+    case 'text':
+      return { text: outcome.text, ok: outcome.ok };
     case 'error':
       return { text: t('OutcomeMessage.Refused', { reason: outcome.text }), ok: false };
     case 'test':
