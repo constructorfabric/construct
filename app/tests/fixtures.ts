@@ -13,6 +13,7 @@ import {
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isRecord } from '../src/agent-json';
 import { agentSocketPath } from '../src/agent-socket';
 import { _electron as electron, expect, test as base } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
@@ -47,6 +48,8 @@ export interface Session {
   readonly configHome: string;
   readonly codexHome: string;
   readonly claudeHome: string;
+  /** The agent's settings file, which says the first-start question is answered. */
+  readonly settingsFile: string;
   /** The agent's workspace folder, where the chat's file tools work. */
   readonly workspaceDir: string;
   /** Where the agent keeps its records, `records/<tool>/<session>.jsonl`. */
@@ -109,22 +112,44 @@ export async function openApp(session: Session, options: LaunchOptions = {}): Pr
   return { app, ...(await prepareWindow(app)) };
 }
 
+/** The window is ready once its Settings button is there. */
+async function settingsButton(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Settings', exact: true }).waitFor();
+}
+
 /**
- * Opens the app, runs `check` on its window and closes the app, whatever the check does. Any
- * `securitypolicyviolation` of the page fails the check.
+ * Opens the app, waits for `ready` (by default the Settings button), runs `check` on its window
+ * and closes the app, whatever the check does. Any `securitypolicyviolation` of the page fails the
+ * check.
  */
 export async function checkInApp(
   session: Session,
   check: (page: Page) => Promise<void>,
+  { ready = settingsButton }: { readonly ready?: (page: Page) => Promise<void> } = {},
 ): Promise<void> {
   const { app, page } = await openApp(session);
   try {
-    await page.getByRole('button', { name: 'Settings', exact: true }).waitFor();
+    await ready(page);
     await check(page);
     await expectNoPolicyViolations(page);
   } finally {
     await app.close();
   }
+}
+
+/** The agent's own `status` reply, or undefined when it is not an object. */
+export function agentStatus(session: Session): Record<string, unknown> | undefined {
+  const status: unknown = JSON.parse(
+    execFileSync(agentBinary, ['status'], { env: session.env, encoding: 'utf8' }),
+  );
+  return isRecord(status) ? status : undefined;
+}
+
+/** Whether the agent's own `status` shows `source` switched off; undefined when it lists no such source. */
+export function offInAgent(session: Session, source: string): boolean | undefined {
+  const connectors = agentStatus(session)?.connectors;
+  const entry = isRecord(connectors) ? connectors[source] : undefined;
+  return isRecord(entry) ? entry.off === true : undefined;
 }
 
 /** Stops the agent and starts it again, as a restart of the machine does. */
@@ -283,12 +308,9 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
       process.platform === 'darwin'
         ? path.join(homeDir, 'Library', 'Application Support', 'construct')
         : path.join(configHome, 'construct');
+    const settingsFile = path.join(settingsDir, 'settings.json');
     mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
-    writeFileSync(
-      path.join(settingsDir, 'settings.json'),
-      JSON.stringify({ version: 1, answered: true }),
-      { mode: 0o600 },
-    );
+    writeFileSync(settingsFile, JSON.stringify({ version: 1, answered: true }), { mode: 0o600 });
     const env = stringEnv({
       XDG_RUNTIME_DIR: runtimeDir,
       TMPDIR: runtimeDir,
@@ -334,6 +356,7 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
         configHome,
         codexHome,
         claudeHome,
+        settingsFile,
         workspaceDir: path.join(dataHome, 'construct', 'workspace'),
         recordsDir: path.join(dataHome, 'construct', 'records'),
         appArgs: [appDir, ...launchArgs, `--user-data-dir=${userDataDir}`],

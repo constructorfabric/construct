@@ -10,6 +10,7 @@ import {
 } from './agent-service';
 import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
+  SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -338,6 +339,9 @@ function startApp(): void {
     ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
     ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
       settings.saveCollection(input),
+    );
+    ipcMain.handle(SETTINGS_ANSWER_CHANNEL, (_event, answer: unknown) =>
+      settings.answerCollection(answer),
     );
     // The web page of the Glasshouse page is made when the page is first opened, and stays.
     const glasshouse = new Glasshouse(() => mainWindow, process.env);

@@ -1,7 +1,9 @@
 import {
+  answerSetLine,
   collectionSetLine,
   harnessSetLine,
   parseHarness,
+  parseCollectionAnswer,
   parseCollectionInput,
   parseModelInput,
   parseSettingsReply,
@@ -124,10 +126,11 @@ export interface SettingsHandlers {
   readonly saveCollection: (value: unknown) => Promise<SettingsResult>;
   readonly saveHarness: (value: unknown) => Promise<SettingsResult>;
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
+  readonly answerCollection: (value: unknown) => Promise<SettingsResult>;
 }
 
 /**
- * What the five settings channels do. The window's input is checked here, since the window is
+ * What the six settings channels do. The window's input is checked here, since the window is
  * not trusted, and nothing in these handlers logs it: a handler that throws would put its
  * message in the console, so each one answers failures as values.
  */
@@ -190,6 +193,13 @@ export function createSettingsHandlers(
         return { ok: false, error: invalidInput };
       }
       return settingsCall(where, collectionSetLine(input));
+    },
+    answerCollection: async (value) => {
+      const answer = parseCollectionAnswer(value);
+      if (answer === null) {
+        return { ok: false, error: invalidInput };
+      }
+      return settingsCall(where, answerSetLine(answer));
     },
   };
 }

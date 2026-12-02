@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { agentSources } from './dashboard-shared';
 import { expect, openSettings, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
@@ -81,6 +82,8 @@ function settingsReply(agent: Agent): string {
     },
     supports: { screen: false },
     notice: null,
+    answered: true,
+    sources: agentSources(false),
   });
 }
 

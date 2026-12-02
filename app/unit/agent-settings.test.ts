@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  answerSetLine,
   collectionSetLine,
   harnessSetLine,
+  parseCollectionAnswer,
   parseCollectionInput,
   parseHarness,
   parseModelInput,
@@ -12,6 +14,7 @@ import {
   settingsSetLine,
   settingsTestLine,
 } from '../src/agent-settings';
+import type { CollectionAnswer } from '../src/agent-settings';
 
 describe('the command lines', () => {
   it('sends the key only when one was typed', () => {
@@ -74,12 +77,15 @@ describe('parseModelInput', () => {
 /** The switches of a `collection` reply that are on in most cases; a case adds `screen` or changes one. */
 const allOn = '"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true';
 
+/** The first-start fields of a reply from a person who has answered, on a computer without screen. */
+const question = '"answered":true,"sources":["claude_code","codex","chatgpt","claude_app"]';
+
 describe('parseSettingsReply', () => {
   it('reads the model section', () => {
     const line =
       '{"model":{"base_url":"u","model":"m","api_key_set":true},' +
       '"collection":{"enabled":false,"claude_code":true,"codex":false,"chatgpt":false,"claude_app":true,"screen":false},' +
-      '"supports":{"screen":false},"notice":"unreadable"}';
+      `"supports":{"screen":false},"notice":"unreadable",${question}}`;
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
       harness: 'model',
@@ -94,6 +100,8 @@ describe('parseSettingsReply', () => {
       },
       supportsScreen: false,
       notice: 'unreadable',
+      answered: true,
+      sources: ['claude_code', 'codex', 'chatgpt', 'claude_app'],
     });
   });
 
@@ -103,7 +111,7 @@ describe('parseSettingsReply', () => {
       '"collection":{' +
       allOn +
       ',"screen":true},' +
-      '"supports":{"screen":true},"notice":null}';
+      `"supports":{"screen":true},"notice":null,${question}}`;
     expect(parseSettingsReply(line)).toMatchObject({
       ok: true,
       collection: { screen: true },
@@ -135,7 +143,7 @@ describe('parseSettingsReply', () => {
     const line =
       '{"model":{"base_url":"u","model":"m","api_key_set":true},' +
       `"collection":{${allOn},"screen":false},` +
-      `"supports":{"screen":false}${notice}}`;
+      `"supports":{"screen":false}${notice},${question}}`;
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
       harness: 'model',
@@ -150,7 +158,35 @@ describe('parseSettingsReply', () => {
       },
       supportsScreen: false,
       notice: null,
+      answered: true,
+      sources: ['claude_code', 'codex', 'chatgpt', 'claude_app'],
     });
+  });
+
+  it('reads whether the first-start question is answered and the sources it asks about', () => {
+    const line =
+      '{"model":{"base_url":"u","model":"m","api_key_set":false},' +
+      '"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":false},' +
+      '"supports":{"screen":true},"notice":null,"answered":false,' +
+      '"sources":["claude_code","codex","chatgpt","claude_app","screen","new_tool"]}';
+    expect(parseSettingsReply(line)).toMatchObject({
+      ok: true,
+      answered: false,
+      sources: ['claude_code', 'codex', 'chatgpt', 'claude_app', 'screen', 'new_tool'],
+    });
+  });
+
+  it.each([
+    ['no answered', '"sources":[]'],
+    ['an answered that is not a boolean', '"answered":"yes","sources":[]'],
+    ['no sources', '"answered":false'],
+    ['sources that are not a list', '"answered":false,"sources":"claude_code"'],
+    ['a source that is not a text', '"answered":false,"sources":["claude_code",1]'],
+  ])('rejects a reply with %s', (_name, fields) => {
+    const line =
+      '{"model":{"base_url":"u","model":"m","api_key_set":true},' +
+      `"collection":{${allOn},"screen":false},"supports":{"screen":false},"notice":null,${fields}}`;
+    expect(() => parseSettingsReply(line)).toThrow(/first-start question/);
   });
 
   it('turns an agent error into a result', () => {
@@ -270,6 +306,8 @@ describe('withCollectionReply', () => {
     },
     supportsScreen: true,
     notice: 'old notice',
+    answered: true,
+    sources: ['claude_code'],
   } as const;
   const reply = {
     collection: {
@@ -289,6 +327,8 @@ describe('withCollectionReply', () => {
       supportsScreen: true,
       harness: 'model',
       model: { baseUrl: 'new', model: 'new', apiKeySet: false },
+      answered: true,
+      sources: ['claude_code'],
       ...reply,
     });
   });
@@ -423,7 +463,8 @@ describe('the chat harness', () => {
     '"model":{"base_url":"u","model":"m","api_key_set":true},' +
     '"collection":{' +
     allOn +
-    ',"screen":false},"supports":{"screen":false},"notice":null';
+    ',"screen":false},"supports":{"screen":false},"notice":null,' +
+    question;
 
   it('reads the harness of a settings reply, and takes the model from an agent that sends none', () => {
     const harnessOf = (line: string) => {
@@ -442,5 +483,56 @@ describe('the chat harness', () => {
     expect(parseHarness('codex')).toBeNull();
     expect(parseHarness(undefined)).toBeNull();
     expect(harnessSetLine('claude-code')).toBe('settings-set {"chat":{"harness":"claude-code"}}');
+  });
+});
+
+/** Sources named `sa`, `saa`, ...: `count` names as the agent writes them, each on. */
+function manySources(count: number): Record<string, boolean> {
+  return Object.fromEntries([...Array(count).keys()].map((i) => [`s${'a'.repeat(i + 1)}`, true]));
+}
+
+describe('the answer to the first-start question', () => {
+  it.each<[string, CollectionAnswer, Record<string, boolean>]>([
+    [
+      'Allow with sources kept on turns collection on with them',
+      { allow: true, chosen: { claude_code: true, codex: false, screen: true } },
+      { enabled: true, claude_code: true, codex: false, screen: true },
+    ],
+    [
+      'Allow with every source off keeps collection off and saves the sources off',
+      { allow: true, chosen: { claude_code: false, codex: false } },
+      { enabled: false, claude_code: false, codex: false },
+    ],
+    [
+      'a decline saves only that collection is off',
+      { allow: false, chosen: { claude_code: true } },
+      { enabled: false },
+    ],
+  ])('%s', (_name, answer, collection) => {
+    expect(JSON.parse(answerSetLine(answer).replace(/^settings-set /, ''))).toEqual({
+      answered: true,
+      collection,
+    });
+  });
+
+  it.each([
+    ['one source', { allow: true, chosen: { claude_code: true } }],
+    ['a decline with no sources', { allow: false, chosen: {} }],
+    ['16 sources, the most it takes', { allow: true, chosen: manySources(16) }],
+  ])('takes %s', (_name, answer) => {
+    expect(parseCollectionAnswer(answer)).toEqual(answer);
+  });
+
+  it.each([
+    ['nothing', null],
+    ['an allow that is not a boolean', { allow: 'yes', chosen: {} }],
+    ['no sources', { allow: true }],
+    ['a source that is not a boolean', { allow: true, chosen: { claude_code: 'on' } }],
+    ['a source not named as the agent names it', { allow: true, chosen: { 'Claude Code': true } }],
+    ['the master switch as a source', { allow: true, chosen: { enabled: true } }],
+    ['a name with characters the agent never uses', { allow: true, chosen: { __proto__x: true } }],
+    ['17 sources', { allow: true, chosen: manySources(17) }],
+  ])('rejects %s', (_name, bad) => {
+    expect(parseCollectionAnswer(bad)).toBeNull();
   });
 });

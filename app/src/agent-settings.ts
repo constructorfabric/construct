@@ -38,6 +38,16 @@ export interface CollectionSettings {
 /** The switches a call changes; a switch left out keeps its value. */
 export type CollectionInput = Partial<CollectionSettings>;
 
+/**
+ * The person's answer to the first-start question: `allow` with the sources they chose, by the
+ * agent's name of each (`claude_code`, `screen`, ...), or not (`allow: false`), which leaves every
+ * source off.
+ */
+export interface CollectionAnswer {
+  readonly allow: boolean;
+  readonly chosen: Readonly<Record<string, boolean>>;
+}
+
 /** The outcome of a settings call: the settings now in force, or a text to show. */
 export type SettingsResult =
   | {
@@ -50,6 +60,10 @@ export type SettingsResult =
       readonly supportsScreen: boolean;
       /** Why collection is off without the user's say, when the agent says so. */
       readonly notice: string | null;
+      /** Whether the person has answered the first-start question; until then nothing is collected. */
+      readonly answered: boolean;
+      /** The sources the first-start question asks about, by the agent's names, in order. */
+      readonly sources: readonly string[];
     }
   | { readonly ok: false; readonly error: string };
 
@@ -108,6 +122,8 @@ export interface ModelSettingsApi {
   /** Asks the agent about Claude Code, with it chosen. It spends no tokens. */
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly saveCollection: (input: CollectionInput) => Promise<SettingsResult>;
+  /** Saves the answer to the first-start question and the chosen switches, in one step. */
+  readonly answerCollection: (answer: CollectionAnswer) => Promise<SettingsResult>;
 }
 
 export const SETTINGS_GET_CHANNEL = 'settings:get';
@@ -118,6 +134,7 @@ export const SETTINGS_REMOVE_KEY_CHANNEL = 'settings:remove-key';
 export const SETTINGS_COLLECTION_CHANNEL = 'settings:save-collection';
 export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
 export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
+export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';
@@ -176,6 +193,38 @@ export function parseCollectionInput(value: unknown): CollectionInput | null {
     ...(typeof claudeApp === 'boolean' && { claudeApp }),
     ...(typeof screen === 'boolean' && { screen }),
   };
+}
+
+/** A source's name as the agent gives it: lower-case words joined by `_`. */
+const sourceName = /^[a-z]+(?:_[a-z]+)*$/;
+
+/** The input of an answer call: `allow` and up to 16 named sources, each a boolean. */
+export function parseCollectionAnswer(value: unknown): CollectionAnswer | null {
+  if (!isRecord(value) || typeof value.allow !== 'boolean' || !isRecord(value.chosen)) {
+    return null;
+  }
+  const entries = Object.entries(value.chosen);
+  if (
+    entries.length > 16 ||
+    entries.some(
+      ([name, on]) => !sourceName.test(name) || name === 'enabled' || typeof on !== 'boolean',
+    )
+  ) {
+    return null;
+  }
+  return { allow: value.allow, chosen: Object.fromEntries(entries) as Record<string, boolean> };
+}
+
+/**
+ * `settings-set {"answered":true,"collection":{...}}`: the answer and the switches in one step.
+ * Collection is on when the person allowed it and chose at least one source. An Allow saves the
+ * chosen switches even with collection off, so a source said no to stays off when Settings turns
+ * collection on later; a decline saves only that collection is off.
+ */
+export function answerSetLine(answer: CollectionAnswer): string {
+  const enabled = answer.allow && Object.values(answer.chosen).some(Boolean);
+  const collection = answer.allow ? { enabled, ...answer.chosen } : { enabled };
+  return `settings-set ${JSON.stringify({ answered: true, collection })}`;
 }
 
 /** `settings-set {"collection":{...}}`: the agent's names, and only the switches given. */
@@ -258,6 +307,14 @@ export function parseSettingsReply(line: string): SettingsResult {
     throw new Error('the agent reply has no screen settings');
   }
   const { chat } = reply;
+  const { answered, sources } = reply;
+  if (
+    typeof answered !== 'boolean' ||
+    !Array.isArray(sources) ||
+    !sources.every((name) => typeof name === 'string')
+  ) {
+    throw new Error('the agent reply has no first-start question');
+  }
   return {
     ok: true,
     harness: isRecord(chat) && isHarness(chat.harness) ? chat.harness : 'model',
@@ -272,6 +329,8 @@ export function parseSettingsReply(line: string): SettingsResult {
     },
     supportsScreen: supports.screen,
     notice: typeof notice === 'string' ? notice : null,
+    answered,
+    sources: sources as string[],
   };
 }
 

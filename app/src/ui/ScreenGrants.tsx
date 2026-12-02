@@ -1,4 +1,4 @@
-import { Badge, Button, StatusDot, Text } from '@gears-frontx/ui-kit';
+import { Badge, Button, Text } from '@gears-frontx/ui-kit';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
@@ -11,13 +11,6 @@ const badgeVariants = {
   denied: 'danger',
   not_asked: 'danger',
   browser_not_running: 'secondary',
-} as const;
-
-const dotTones = {
-  granted: 'success',
-  denied: 'danger',
-  not_asked: 'danger',
-  browser_not_running: 'neutral',
 } as const satisfies Record<GrantState, string>;
 
 function GrantRow({
@@ -36,17 +29,14 @@ function GrantRow({
           {t(`ScreenGrants.Reads.${grant.name}`)}
         </Text>
       </div>
-      {/* The word says the state; the dot and the badge colour only back it up. */}
-      <span className={styles.state}>
-        <StatusDot tone={dotTones[grant.state]} />
-        <Badge
-          id={`screen-grant-${grant.name}-state`}
-          variant={badgeVariants[grant.state]}
-          data-state={grant.state}
-        >
-          {t(`ScreenGrants.State.${grant.state}`)}
-        </Badge>
-      </span>
+      {/* The word says the state; the badge colour only backs it up. */}
+      <Badge
+        id={`screen-grant-${grant.name}-state`}
+        variant={badgeVariants[grant.state]}
+        data-state={grant.state}
+      >
+        {t(`ScreenGrants.State.${grant.state}`)}
+      </Badge>
       <Button
         id={`screen-grant-${grant.name}-open`}
         variant="outline"
@@ -80,7 +70,7 @@ export function ScreenGrants({ status }: { readonly status: AgentStatus | null }
   const grants = status?.state === 'running' ? status.grants : undefined;
 
   return (
-    <div className={styles.tools}>
+    <div className={styles.grantList}>
       {grants === undefined || grants.length === 0 ? (
         status === null ? null : (
           <Text id="screen-grants-unknown" tone="muted" className={styles.detail}>
