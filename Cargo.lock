@@ -2137,6 +2137,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "connectors",
+ "core-foundation",
  "figment",
  "futures-util",
  "getrandom 0.3.4",

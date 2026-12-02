@@ -28,6 +28,9 @@ const HASH_PREFIX: &str = "h-";
 pub(crate) const SCREEN_SOURCE: &str = "screen";
 /// The folder of the times of the screenshots, which are not session records either.
 pub(crate) const SCREENSHOT_SOURCE: &str = "screenshots";
+/// The folder of the looks at the screen (the time and the chat each showed), which are not
+/// session records either.
+pub(crate) const LOOK_SOURCE: &str = "looks";
 
 /// `$XDG_DATA_HOME/construct` (default `~/.local/share/construct`), the same root as the
 /// agent's database.
@@ -304,11 +307,12 @@ impl FileSink {
         let mut files = Vec::new();
         for source in sources {
             let source = source?.path();
-            // The screen samples and the times of the screenshots are not session records.
+            // The screen samples, the times of the screenshots and the looks are not session
+            // records.
             if source.is_dir()
-                && source
-                    .file_name()
-                    .is_none_or(|n| n != SCREEN_SOURCE && n != SCREENSHOT_SOURCE)
+                && source.file_name().is_none_or(|n| {
+                    n != SCREEN_SOURCE && n != SCREENSHOT_SOURCE && n != LOOK_SOURCE
+                })
             {
                 files.extend(jsonl_files(&source)?);
             }
@@ -322,6 +326,16 @@ impl FileSink {
     /// Fails when the directory cannot be read.
     pub fn screen_files(&self) -> io::Result<Vec<PathBuf>> {
         let mut files = jsonl_files(&self.dir.join("records").join(SCREEN_SOURCE))?;
+        files.sort();
+        Ok(files)
+    }
+
+    /// The files of the looks at the screen, oldest day first; none when there are none.
+    ///
+    /// # Errors
+    /// Fails when the directory cannot be read.
+    pub fn look_files(&self) -> io::Result<Vec<PathBuf>> {
+        let mut files = jsonl_files(&self.dir.join("records").join(LOOK_SOURCE))?;
         files.sort();
         Ok(files)
     }

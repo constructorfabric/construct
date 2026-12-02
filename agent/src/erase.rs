@@ -67,7 +67,7 @@ pub fn own_stores(
     activity: &crate::activity::Feed,
     setup: Option<&crate::dashboard_setup::SetupJob>,
     screen: Option<&crate::screen::Screen>,
-    shot_times: Option<&crate::screenshots::ShotTimes>,
+    looks: Option<&crate::looks::LookTimes>,
     runtime: &tokio::runtime::Handle,
 ) -> OwnStores {
     let mut stores: Vec<Arc<dyn OwnStore>> =
@@ -81,8 +81,12 @@ pub fn own_stores(
     if let Some(screen) = screen {
         stores.push(Arc::new(screen.clone()));
     }
-    if let Some(shot_times) = shot_times {
-        stores.push(Arc::new(shot_times.clone()));
+    if let Some(looks) = looks {
+        stores.push(Arc::new(looks.clone()));
+    }
+    // The words of the chats the looks name a chat by come from the record files, and go with them.
+    if let Some(chats) = activity.chats() {
+        stores.push(chats);
     }
     // What the PM told the chat (the uploads and the urgent requests), before the activity time.
     // `main` sets it on the feed before any tool that writes it exists, so a feed without it has
