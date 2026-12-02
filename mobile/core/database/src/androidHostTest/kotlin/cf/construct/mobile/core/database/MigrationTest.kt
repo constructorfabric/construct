@@ -12,6 +12,7 @@ import java.io.File
 import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -126,6 +127,18 @@ class MigrationTest {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${versionFourFile().path}", Properties(), ConstructDatabase.Schema)
         val store = CopyStore(driver)
 
+        // The old table is gone, so no old fact can sit beside the profile.
+        val tables = mutableListOf<String>()
+        driver.executeQuery(
+            null,
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+            { cursor ->
+                while (cursor.next().value) tables += cursor.getString(0).orEmpty()
+                app.cash.sqldelight.db.QueryResult.Unit
+            },
+            0,
+        )
+        assertFalse("fact" in tables, tables.toString())
         // None of the old facts is there, and the profile has no things, links or sources yet.
         assertEquals(MemoryFacts(emptyList(), null), store.facts())
         // The copy forgot the token of the facts, so the next sync copies the profile whole; the rest stays.

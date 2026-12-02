@@ -207,9 +207,7 @@ class CopyStore(
         }
 
     private fun writeProfile(profile: MemoryFacts) {
-        queries.deleteAllThings()
-        queries.deleteAllLinks()
-        queries.deleteAllLearned()
+        deleteProfile()
         profile.facts.forEach {
             queries.saveThing(
                 it.factId,

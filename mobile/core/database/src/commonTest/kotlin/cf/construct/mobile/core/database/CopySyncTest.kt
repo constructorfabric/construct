@@ -28,7 +28,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -355,5 +357,37 @@ class CopySyncTest {
                 """{"fact_id":"f2","property":"commitment","value":"Engineer","owner":"f1",""" +
                 """"stored_at":"2026-11-02T10:00:00Z"}]}"""
         assertEquals("[$project,$commitment]", sent.toString())
+    }
+
+    @Test
+    fun aSyncThatChangesOnlyALinkOrASourceReachesTheCopy() {
+        store.adoptComputer("A")
+        store.applySync(update(facts = FactsUpdate("tf1", profile)))
+
+        val moved = MemoryLink("f2", "part_of", "f1", JsonObject(emptyMap()))
+        store.applySync(
+            update(facts = FactsUpdate("tf2", MemoryFacts(listOf(fact, other), null, listOf(moved), listOf(learned)))),
+        )
+        assertEquals(listOf(moved), store.facts().links)
+        assertEquals(2L, store.memoryVersion())
+
+        val other = MemoryLearned("f2", "browser", 1)
+        store.applySync(
+            update(
+                facts = FactsUpdate("tf3", MemoryFacts(listOf(fact, this.other), null, listOf(moved), listOf(other))),
+            ),
+        )
+        assertEquals(listOf(other), store.facts().learned)
+        assertEquals(3L, store.memoryVersion())
+    }
+
+    @Test
+    fun theTextOfAThingIsItsNameThenItsTitleThenTheStringThenTheJson() {
+        fun shown(value: kotlinx.serialization.json.JsonElement) = fact.copy(value = value).displayText()
+        assertEquals("Priya", shown(buildJsonObject { put("name", "Priya") }))
+        assertEquals("Lead", shown(buildJsonObject { put("title", "Lead") }))
+        assertEquals("plain", shown(JsonPrimitive("plain")))
+        assertEquals("""{"status":"active"}""", shown(buildJsonObject { put("status", "active") }))
+        assertEquals("3", shown(JsonPrimitive(3)))
     }
 }

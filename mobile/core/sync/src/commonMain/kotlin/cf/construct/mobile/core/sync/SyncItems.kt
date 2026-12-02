@@ -8,6 +8,7 @@ import cf.construct.mobile.core.model.MemoryLink
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /** What the copy shows for an item of a chat that this app cannot show: one line, and the chat goes on. */
 const val UNKNOWN_ITEM_LINE = "Something here cannot be shown in this version of the app."
@@ -27,7 +28,7 @@ internal fun thing(item: JsonObject): MemoryFact? =
             storedAt = item.text("time").required(),
             space = item.text("space"),
             owner = item.text("owner"),
-            cut = item["cut"]?.let { it as? JsonPrimitive }?.content == "true",
+            cut = (item["cut"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
         )
     }
 
