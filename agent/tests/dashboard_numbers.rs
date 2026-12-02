@@ -714,6 +714,36 @@ mod on_the_socket {
     }
 }
 
+/// A task of the setup's labels: a name, an activity and whether it is unclear.
+fn labelled(name: &str, activity: &str, unclear: bool) -> construct_agent::activity::tasks::Task {
+    construct_agent::activity::tasks::Task {
+        name: name.to_owned(),
+        activity: activity.to_owned(),
+        unclear,
+        ..Default::default()
+    }
+}
+
+/// The minutes of each row of a widget, by the name of its task or else its key, in the order of
+/// the names, rounded to three decimals.
+fn minutes_by(document: &Value, sessions: &[SessionMinutes], id: &str) -> Vec<(String, f64)> {
+    let answer = ask(document, &widget_request(id), sessions);
+    let mut rows: Vec<(String, f64)> = answer["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            let name = g["task"]["name"].as_str().or(g["key"].as_str()).unwrap();
+            (
+                name.to_owned(),
+                (g["minutes"].as_f64().unwrap() * 1000.0).round() / 1000.0,
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
 #[test]
 fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
     use construct_agent::activity::tasks::Task;
@@ -721,6 +751,7 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
         name: name.to_owned(),
         product: String::new(),
         activity: activity.to_owned(),
+        unclear: false,
     };
     let mut sessions = vec![
         session(
@@ -738,8 +769,8 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
             &run(at("2026-11-10T10:00"), 10),
         ),
     ];
-    sessions[0].task = task("Fix the cart", "Development");
-    sessions[1].task = task("Write the post", "Documentation");
+    sessions[0].tasks = vec![task("Fix the cart", "Development")];
+    sessions[1].tasks = vec![task("Write the post", "Documentation")];
     let mut document = classic_activity();
     document["payload"]["widgets"] = json!([
         { "id": "spent", "kind": "time_spent", "group_by": "ticket",
@@ -756,7 +787,7 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
             json!({
                 "name": "Fix the cart", "product": "", "project": "shop",
                 "activity": "Development",
-                "ticket": "SHOP-7",
+                "ticket": "SHOP-7", "unclear": false,
             })
         );
         // A task with no ticket has an empty one, and a session with no label a name of its own.
@@ -771,4 +802,188 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
         &sessions,
     );
     assert!(table["groups"][0].get("task").is_none());
+}
+
+#[test]
+fn a_session_of_two_activities_is_two_tasks_that_share_its_time() {
+    let mut sessions = vec![session(
+        "claude",
+        "a",
+        "/w/learn",
+        "",
+        &run(at("2026-11-09T10:00"), 40),
+    )];
+    sessions[0].tasks = vec![
+        labelled("Rivals in Turkey", "Competitive landscape review", false),
+        labelled("Parents who buy it", "Persona definition", true),
+    ];
+    let mut document = classic_activity();
+    document["payload"]["widgets"] = json!([
+        { "id": "tasks", "kind": "task_list",
+          "position": { "column": 0, "row": 0, "width": 12, "height": 5 } },
+        { "id": "by-activity", "kind": "table", "group_by": "activity",
+          "position": { "column": 0, "row": 5, "width": 6, "height": 5 } },
+    ]);
+    let answer = ask(&document, &widget_request("tasks"), &sessions);
+    let rows = answer["groups"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{answer}");
+    for row in rows {
+        assert!(
+            (row["minutes"].as_f64().unwrap() - 20.0).abs() < 1e-9,
+            "{answer}"
+        );
+    }
+    let mut names: Vec<(&str, bool)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["task"]["name"].as_str().unwrap(),
+                r["task"]["unclear"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [("Parents who buy it", true), ("Rivals in Turkey", false)]
+    );
+    // The session is counted once and its time once.
+    assert_eq!(answer["session_count"], 1, "{answer}");
+    assert!((answer["total_minutes"].as_f64().unwrap() - 40.0).abs() < 1e-9);
+    // The common list goes with the tasks, for the activities with no work.
+    assert_eq!(answer["activities"].as_array().unwrap().len(), 27);
+    assert_eq!(answer["activities"][0]["name"], "Market analysis");
+    assert_eq!(answer["activities"][0]["frequency"], "Once");
+    // Grouped by activity, each of the two gets half of the time.
+    let table = ask(&document, &widget_request("by-activity"), &sessions);
+    let by_activity: Vec<(&str, f64)> = table["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (g["key"].as_str().unwrap(), g["minutes"].as_f64().unwrap()))
+        .collect();
+    assert_eq!(
+        by_activity,
+        [
+            ("Competitive landscape review", 20.0),
+            ("Persona definition", 20.0)
+        ]
+    );
+    // A period with no tasks sends no list: the page shows its own "nothing to show" then.
+    assert_eq!(
+        ask(&document, &widget_request("tasks"), &[])["activities"],
+        json!([])
+    );
+    // A table has no list.
+    assert_eq!(
+        ask(&document, &widget_request("by-activity"), &sessions)["activities"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_minute_is_shared_between_sessions_first_and_then_between_the_tasks_of_a_session() {
+    // Two sessions in the same twelve minutes: A holds two tasks, B one.
+    let mut sessions = vec![
+        session(
+            "claude",
+            "a",
+            "/w/learn",
+            "",
+            &run(at("2026-11-09T10:00"), 10),
+        ),
+        session(
+            "claude",
+            "b",
+            "/w/shop",
+            "",
+            &run(at("2026-11-09T10:00"), 10),
+        ),
+    ];
+    sessions[0].tasks = vec![
+        labelled("Rivals", "Market analysis", false),
+        labelled("Parents", "Segmentation", false),
+    ];
+    sessions[1].tasks = vec![labelled("Fix the cart", "Development", false)];
+    let mut document = classic_activity();
+    document["payload"]["widgets"] = json!([
+        { "id": "tasks", "kind": "task_list",
+          "position": { "column": 0, "row": 0, "width": 12, "height": 5 } },
+        { "id": "by-activity", "kind": "table", "group_by": "activity",
+          "position": { "column": 0, "row": 5, "width": 6, "height": 5 } },
+        { "id": "by-project", "kind": "table", "group_by": "project",
+          "position": { "column": 6, "row": 5, "width": 6, "height": 5 } },
+    ]);
+    // Each session has half of the minute; A's half goes to its two tasks.
+    assert_eq!(
+        minutes_by(&document, &sessions, "tasks"),
+        [
+            ("Fix the cart".to_owned(), 5.0),
+            ("Parents".to_owned(), 2.5),
+            ("Rivals".to_owned(), 2.5)
+        ]
+    );
+    // A grouping that tells the tasks apart agrees with one that does not.
+    assert_eq!(
+        minutes_by(&document, &sessions, "by-activity"),
+        [
+            ("Development".to_owned(), 5.0),
+            ("Market analysis".to_owned(), 2.5),
+            ("Segmentation".to_owned(), 2.5)
+        ]
+    );
+    assert_eq!(
+        minutes_by(&document, &sessions, "by-project"),
+        [("learn".to_owned(), 5.0), ("shop".to_owned(), 5.0)]
+    );
+}
+
+#[test]
+fn no_group_gets_more_than_one_session_has() {
+    // Two sessions in the same twelve minutes: S1 has one task of activity A, S2 has A and B. The
+    // rows of tasks give A's two tasks a half and a quarter and B a quarter; by activity, A holds
+    // both sessions but is capped at the one share a session has, so A gets two thirds.
+    let mut sessions = vec![
+        session(
+            "claude",
+            "s1",
+            "/w/learn",
+            "",
+            &run(at("2026-11-09T10:00"), 12),
+        ),
+        session(
+            "claude",
+            "s2",
+            "/w/shop",
+            "",
+            &run(at("2026-11-09T10:00"), 12),
+        ),
+    ];
+    sessions[0].tasks = vec![labelled("Rivals", "Market analysis", false)];
+    sessions[1].tasks = vec![
+        labelled("Prices", "Market analysis", false),
+        labelled("Segments", "Segmentation", false),
+    ];
+    let mut document = classic_activity();
+    document["payload"]["widgets"] = json!([
+        { "id": "tasks", "kind": "task_list",
+          "position": { "column": 0, "row": 0, "width": 12, "height": 5 } },
+        { "id": "by-activity", "kind": "table", "group_by": "activity",
+          "position": { "column": 0, "row": 5, "width": 6, "height": 5 } },
+    ]);
+    assert_eq!(
+        minutes_by(&document, &sessions, "tasks"),
+        [
+            ("Prices".to_owned(), 3.0),
+            ("Rivals".to_owned(), 6.0),
+            ("Segments".to_owned(), 3.0)
+        ]
+    );
+    assert_eq!(
+        minutes_by(&document, &sessions, "by-activity"),
+        [
+            ("Market analysis".to_owned(), 8.0),
+            ("Segmentation".to_owned(), 4.0)
+        ]
+    );
 }

@@ -102,6 +102,7 @@ describe('parseDashboardReply', () => {
       sessionCount: 3,
       days: [{ label: '2026-11-16', minutes: 95.5 }],
       groups: [{ key: 'a project', minutes: 95.5, share: 1, sessions: 3 }],
+      activities: [],
       hiddenProjects: 0,
     });
   });
@@ -127,6 +128,44 @@ describe('parseDashboardReply', () => {
       groups: [{ key: 'k', task }],
     });
     expect(() => parseDashboardReply(reply({ name: 'x' }))).toThrow('a task that is not');
+  });
+
+  it('keeps the common list of activities and the unclear mark of a task', () => {
+    const reply = JSON.stringify({
+      total_minutes: 10,
+      session_count: 1,
+      hidden_project_count: 0,
+      groups: [
+        {
+          key: 'k',
+          minutes: 10,
+          share: 1,
+          session_count: 1,
+          task: {
+            name: 'Look at the rivals',
+            product: '',
+            project: 'Learn',
+            activity: 'Market analysis',
+            ticket: '',
+            unclear: true,
+          },
+        },
+      ],
+      days: [],
+      activities: [
+        { name: 'Market analysis', group: 'Identify the opportunity', frequency: 'Once' },
+      ],
+    });
+    expect(parseDashboardReply(reply)).toMatchObject({
+      ok: true,
+      groups: [{ task: { unclear: true } }],
+      activities: [
+        { name: 'Market analysis', group: 'Identify the opportunity', frequency: 'Once' },
+      ],
+    });
+    expect(() => parseDashboardReply(reply.replace('"frequency":"Once"', '"frequency":1'))).toThrow(
+      'an activity that is not',
+    );
   });
 
   it('keeps how many hidden projects have time in the days', () => {

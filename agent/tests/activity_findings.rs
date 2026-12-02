@@ -465,7 +465,12 @@ mod store {
         let named = |minutes: &[construct_agent::activity::rules::SessionMinutes]| {
             minutes
                 .iter()
-                .map(|s| (s.session.clone(), s.task.clone()))
+                .map(|s| {
+                    (
+                        s.session.clone(),
+                        s.tasks.first().cloned().unwrap_or_default(),
+                    )
+                })
                 .collect::<BTreeMap<_, _>>()
         };
         assert!(
@@ -475,13 +480,13 @@ mod store {
         );
 
         let labels = json!({ "tasks": [{ "tool": "claude", "session": "shop",
-            "name": "Size the market", "product": "Atlas", "activity": "market research" }] });
+            "name": "Size the market", "product": "Atlas", "activity": "market analysis" }] });
         store
             .set_findings(Findings::try_parse(&labels.to_string()).unwrap())
             .await
             .unwrap();
         let found = named(&store.session_minutes().await.unwrap());
-        assert_eq!(found["shop"].activity, "Market research");
+        assert_eq!(found["shop"].activity, "Market analysis");
         assert_eq!(found["shop"].product, "Atlas");
         assert_eq!(found["blog"].activity, "");
 

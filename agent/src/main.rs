@@ -428,6 +428,9 @@ fn open_dashboard(
             if let Err(e) = dashboard_guide::write(&workspace) {
                 eprintln!("the dashboard guide files are not written: {e}");
             }
+            if let Err(e) = construct_agent::activity::common::write(&workspace) {
+                eprintln!("the list of activities is not written: {e}");
+            }
             let switch = settings.map(
                 |settings| -> construct_agent::dashboard_document::ScreenSwitch {
                     std::sync::Arc::new(move || settings.collects(construct_agent::screen::SOURCE))

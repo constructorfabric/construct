@@ -113,7 +113,7 @@ mod unix {
                     sessions
                         .iter()
                         .map(|s| SessionMinutes {
-                            task: construct_agent::activity::tasks::Task::default(),
+                            tasks: Vec::new(),
                             tool: text(s, "tool"),
                             session: text(s, "session"),
                             project: text(s, "project"),

@@ -4,6 +4,8 @@ import type { Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import type { StandInWidget } from './dashboard-shared';
 import { screenshotBothThemes } from './screenshots';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 interface Task {
   readonly name: string;
@@ -12,6 +14,8 @@ interface Task {
   readonly activity: string;
   readonly ticket: string;
   readonly minutes: number;
+  readonly sessions?: number;
+  readonly unclear?: boolean;
 }
 
 /** A sample week: 22 hours in nine tasks. */
@@ -115,6 +119,8 @@ interface Request {
 }
 
 interface Agent {
+  /** The tasks of the week instead of the sample ones, as the setup matched them to the list. */
+  matched?: readonly Task[];
   collecting: boolean;
   empty: boolean;
   document: ReturnType<typeof gridPlaces>;
@@ -150,11 +156,32 @@ function taskKey(task: Task): string {
     task.activity,
     task.ticket || 'No ticket',
     task.project,
+    task.unclear ? '1' : '',
   ].join('\u001f');
 }
 
+/** The common list the app ships, as the agent sends it with the tasks. */
+const commonList = (
+  JSON.parse(
+    readFileSync(path.resolve(__dirname, '../../agent/src/activity/common.json'), 'utf8'),
+  ) as {
+    groups: {
+      name: string;
+      frequency: string;
+      activities: string[];
+    }[];
+  }
+).groups.flatMap((group) =>
+  group.activities.map((name) => ({
+    name,
+    group: group.name,
+    frequency: group.frequency,
+  })),
+);
+
 function numbersReply(agent: Agent, request: Request): string {
-  const tasks = agent.empty ? [] : request.days.length === 1 ? dayTasks : weekTasks;
+  const tasks =
+    agent.matched ?? (agent.empty ? [] : request.days.length === 1 ? dayTasks : weekTasks);
   const total = tasks.reduce((sum, task) => sum + task.minutes, 0);
   return JSON.stringify({
     total_minutes: total,
@@ -164,15 +191,17 @@ function numbersReply(agent: Agent, request: Request): string {
       key: taskKey(task),
       minutes: task.minutes,
       share: task.minutes / total,
-      session_count: 1,
+      session_count: task.sessions ?? 1,
       task: {
         name: task.name,
         product: task.product ?? '',
         project: task.project,
         activity: task.activity,
         ticket: task.ticket,
+        unclear: task.unclear === true,
       },
     })),
+    activities: tasks.length === 0 ? [] : commonList,
     days: request.days.map((day, index) => ({
       label: day.label,
       minutes: index === 0 ? total : 0,
@@ -466,5 +495,82 @@ test('a document the person changed keeps drawing its old widgets', async ({ ses
     await expect(page.locator('#tracker-export')).toHaveCount(0);
     await expect(page.locator('#widget-by-project h2')).toHaveText('Time by project');
     await expect(page.locator('#value-total')).toBeVisible();
+  });
+});
+
+/** A week where the setup matched the work to the common list: a long session became two tasks. */
+const matchedTasks: readonly Task[] = [
+  {
+    name: 'Competitors of the Learn app in Turkey',
+    project: 'Learn',
+    activity: 'Competitive landscape review',
+    ticket: '',
+    minutes: 150,
+    sessions: 2,
+  },
+  {
+    name: 'Parents who buy the Learn app',
+    project: 'Learn',
+    activity: 'Persona definition',
+    ticket: '',
+    minutes: 90,
+  },
+  {
+    name: 'Size the reading market in Poland',
+    project: 'Learn',
+    activity: 'Market analysis',
+    ticket: '',
+    minutes: 120,
+    unclear: true,
+  },
+  {
+    name: 'Fix iOS login bug',
+    project: 'Mobile app',
+    activity: 'Development',
+    ticket: 'MOB-214',
+    minutes: 370,
+  },
+];
+
+test('the Time tracker shows the common activities with time, occurrences and target', async ({
+  session,
+}) => {
+  const agent = newAgent({ matched: matchedTasks });
+  await withAgent(session, agent, async (page) => {
+    const list = page.locator('section[aria-label="Activities"]');
+    await expect(list).toBeVisible();
+    // Every activity of the list is there, for every user, whatever the work was.
+    await expect(list.locator('li')).toHaveCount(27);
+    const review = list.locator('li', { hasText: 'Competitive landscape review' });
+    await expect(review).toContainText('2 occurrences');
+    await expect(review).toContainText('Competitors of the Learn app in Turkey');
+    await expect(review).toContainText('2 h 30 min');
+    await expect(review).not.toContainText('Needs review');
+    await expect(list.locator('li', { hasText: 'Persona definition' })).toContainText(
+      '1 occurrence',
+    );
+    // An unclear occurrence is marked for review.
+    await expect(list.locator('li', { hasText: 'Market analysis' })).toContainText('Needs review');
+    // The target of each group.
+    await expect(list.getByText('Target: Once').first()).toBeVisible();
+    // An activity with no work.
+    const none = list.locator('li', { hasText: 'Trend identification' });
+    await expect(none).toContainText('Not recorded');
+    await expect(none).not.toContainText('Needs review');
+    // The work that is none of them keeps its type in the list of tasks.
+    await expect(page.locator('#tasks-tasks')).toContainText('Mobile app · Development');
+    await list.scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'time-tracker-activities');
+  });
+});
+
+test('with only unmatched work every activity says "Not recorded"', async ({ session }) => {
+  const agent = newAgent();
+  await withAgent(session, agent, async (page) => {
+    const list = page.locator('section[aria-label="Activities"]');
+    await expect(list.locator('li')).toHaveCount(27);
+    await expect(list.getByText('Not recorded')).toHaveCount(27);
+    await list.scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'time-tracker-activities-none');
   });
 });

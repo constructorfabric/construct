@@ -30,6 +30,26 @@ use crate::workspace::Workspace;
 /// have, so the chat never meets it.
 pub const CONVERSATION: &str = "setup";
 
+/// What the setup says of the labels of the sessions: the one place the instruction and the
+/// evaluation of the labels (`tests/activity_eval.rs`) read it from.
+macro_rules! labelling {
+    () => {
+        "`findings.json` has also `tasks`: for each session that is work, an object with `tool` and `session` (copy \
+them from the `tool:` and `session:` lines at the top of its file in `history`, never from the file name), `name` (a short name of \
+the task in your own words, three to eight words, never a quote or a copied sentence of a message), `product` (the product it is for, only when the \
+files show it, else leave it out) and `activity`. `activity` is what the person did and never their role. \
+The file `activities.json` in the workspace folder is the common list of activities, with a description and a \
+target frequency for each group: when the work is one of its activities, write that activity's name exactly. \
+A session that holds several of them gets one object of `tasks` for each activity, with its own `name`, \
+for example one task for the competitors of a market and another for its customers. When you are not sure which activity the work is, or the session shows no clear work, \
+still write its object and add `\"unclear\": true` to it: a task marked unclear is better than a guess. When the work is none of the activities, \
+`activity` is one of `Development`, `Planning`, `Meetings`, `Documentation`, `Communication` or `Hiring`. "
+    };
+}
+
+/// The instruction for the labels of the sessions, as the evaluation gives it to the model.
+pub const LABELLING: &str = labelling!();
+
 /// The one system instruction. It never changes, because the provider's prompt cache needs the
 /// same start for every request. It says what to find out and write and what never to do, and not
 /// how to read: that is the model's choice.
@@ -50,13 +70,9 @@ show, and say what you are unsure of. \
 Write these files in the workspace folder. `findings.json` is a JSON object with `trackers` (a list of \
 objects with `name`, `kind` and `evidence`), `mappings` (a list of objects with `tracker`, `project`, \
 `repository`, `folders` and `important`) and `groupings` (a list of objects with `name` and `projects`). \
-`findings.json` has also `tasks`: for each session that is work, an object with `tool` and `session` (copy \
-them from the `tool:` and `session:` lines at the top of its file in `history`, never from the file name), `name` (a short name of \
-the task in your own words, never a quote of a message), `product` (the product it is for, only when the \
-files show it, else leave it out) and `activity`. `activity` is what the person did and never their role: \
-`Market research`, `Competitor analysis` or `Customer research` when the work is that, else one of \
-`Development`, `Planning`, `Meetings`, `Documentation`, `Communication` or `Hiring`. \
-`setup-report.md` is a short plain text: what you found, and what you were unsure of. \
+",
+    labelling!(),
+    "`setup-report.md` is a short plain text: what you found, and what you were unsure of. \
 Then build the page. Its file is `dashboards/activity.json`, which already shows the shape the page \
 needs: set its widgets, `hidden_projects` and `project_names` to suit this user's work. \
 After you write it, look at it with `render_dashboard` and fix whatever it reports or shows wrong. \

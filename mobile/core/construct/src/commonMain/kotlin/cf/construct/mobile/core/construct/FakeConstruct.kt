@@ -201,7 +201,7 @@ class FakeConstruct(
         val tasks =
             listOf(
                 TrackerTask("Plan the release", "Atlas", "Planning", "ATL-1", "atlas", MINUTES_PER_DAY, 1),
-                TrackerTask("Size the market", "Atlas", "Market research", "No ticket", "atlas", MINUTES_PER_DAY, 2),
+                TrackerTask("Size the market", "Atlas", "Market analysis", "No ticket", "atlas", MINUTES_PER_DAY, 2),
             )
         val days = listOf(DayMinutes(start, tasks.sumOf { it.minutes }))
         return Outcome.Ok(TimeTrackerPeriod(span, start, days.sumOf { it.minutes }, 3, days, tasks))

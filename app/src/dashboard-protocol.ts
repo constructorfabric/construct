@@ -50,6 +50,16 @@ export interface TaskRow {
   readonly project: string;
   readonly activity: string;
   readonly ticket: string;
+  /** True when the model could not tell which activity the work is: it is marked for review. */
+  readonly unclear: boolean;
+}
+
+/** An activity of the common list the app ships, with its group and the group's frequency. */
+export interface CommonActivity {
+  readonly name: string;
+  readonly group: string;
+  /** How often the work is expected, as the list writes it. */
+  readonly frequency: string;
 }
 
 /** One group of a table: its key, its time, its share of the total (0 to 1) and its sessions. */
@@ -70,6 +80,8 @@ export type DashboardResult =
       readonly sessionCount: number;
       readonly days: readonly DayMinutes[];
       readonly groups: readonly GroupMinutes[];
+      /** The common list of activities; empty when the answer holds no rows of tasks. */
+      readonly activities: readonly CommonActivity[];
       /** How many hidden projects have time in the days: what the totals leave out. */
       readonly hiddenProjects: number;
     }
@@ -550,6 +562,23 @@ function parseTask(value: unknown): TaskRow {
     project: value.project,
     activity: value.activity,
     ticket: value.ticket,
+    unclear: value.unclear === true,
+  };
+}
+
+function parseActivity(value: unknown): CommonActivity {
+  if (
+    !isRecord(value) ||
+    typeof value.name !== 'string' ||
+    typeof value.group !== 'string' ||
+    typeof value.frequency !== 'string'
+  ) {
+    throw new Error('the agent reply has an activity that is not a name, group and frequency');
+  }
+  return {
+    name: value.name,
+    group: value.group,
+    frequency: value.frequency,
   };
 }
 
@@ -579,6 +608,9 @@ export function parseDashboardReply(line: string): DashboardResult {
     sessionCount: reply.session_count,
     days: days.map(parseDayMinutes),
     groups: groups.map(parseGroup),
+    // An agent started before this app was updated sends no list, and a value that is not a list is
+    // taken as none: the page then has no activities to show.
+    activities: Array.isArray(reply.activities) ? reply.activities.map(parseActivity) : [],
     hiddenProjects: reply.hidden_project_count,
   };
 }

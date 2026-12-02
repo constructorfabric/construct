@@ -533,10 +533,18 @@ struct Buckets {
 
 fn session_meta(s: &SessionMinutes) -> [u8; 32] {
     let unattended = [u8::from(s.unattended)];
-    let hash = digest(&[
-        s.task.name.as_bytes(),
-        s.task.product.as_bytes(),
-        s.task.activity.as_bytes(),
+    // Every task of the session counts: a change of one changes the stamp.
+    let unclear: Vec<[u8; 1]> = s.tasks.iter().map(|t| [u8::from(t.unclear)]).collect();
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for (task, flag) in s.tasks.iter().zip(&unclear) {
+        parts.extend([
+            task.name.as_bytes(),
+            task.product.as_bytes(),
+            task.activity.as_bytes(),
+            flag.as_slice(),
+        ]);
+    }
+    parts.extend([
         s.tool.as_bytes(),
         s.session.as_bytes(),
         s.project.as_bytes(),
@@ -545,6 +553,7 @@ fn session_meta(s: &SessionMinutes) -> [u8; 32] {
         s.collection.as_bytes(),
         &unattended,
     ]);
+    let hash = digest(&parts);
     let mut out = [0; 32];
     out.copy_from_slice(&hex::decode(hash).unwrap_or_default());
     out

@@ -1,5 +1,7 @@
 //! The tasks of the Time tracker: what a session was, as the setup session names it.
 //!
+//! A session of several activities has one task for each of them, up to [`MAX_TASKS`].
+//!
 //! A task has a name the setup session gives from the session, a product, and an activity. The
 //! activity is one of the common list the app ships when the work is one of them (for example
 //! market research), and otherwise one of the [`TYPES`]. It follows what the person did and never
@@ -30,14 +32,6 @@ pub const TYPES: [&str; 6] = [
     "Hiring",
 ];
 
-/// The common list shipped with the app: the activities of one list for every user. A label names
-/// one of them in any case and is kept as written here.
-pub const COMMON: [&str; 3] = [
-    "Market research",
-    "Competitor analysis",
-    "Customer research",
-];
-
 /// What a report calls the time of a session with no activity given.
 pub const NO_ACTIVITY: &str = "Not classified";
 /// What a report calls the time of a session with no product given.
@@ -46,6 +40,8 @@ pub const NO_PRODUCT: &str = "No product";
 pub const UNNAMED: &str = "Unnamed task";
 /// The longest name or product kept, in characters.
 pub const MAX_NAME: usize = 80;
+/// The most tasks kept for one session.
+pub const MAX_TASKS: usize = 8;
 
 /// What the model says of a session, once checked. Empty text means it said nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,10 +49,12 @@ pub struct Task {
     pub name: String,
     pub product: String,
     pub activity: String,
+    /// True when the model could not tell which activity the work is: the page marks it for review.
+    pub unclear: bool,
 }
 
-/// The tasks of the sessions, by tool and session.
-pub type Tasks = BTreeMap<(String, String), Task>;
+/// The tasks of the sessions, by tool and session: one for each activity of a session.
+pub type Tasks = BTreeMap<(String, String), Vec<Task>>;
 
 /// What is taken out of a label: the control characters and the format characters (the bidirectional
 /// marks and isolates, the invisible operators, the soft hyphen, the tag characters), by Unicode
@@ -82,11 +80,10 @@ fn short(text: &str) -> String {
 #[must_use]
 pub fn activity_of(text: &str) -> String {
     let wanted = text.trim();
-    COMMON
-        .iter()
-        .chain(TYPES.iter())
+    super::common::names()
+        .chain(TYPES.iter().copied())
         .find(|a| a.eq_ignore_ascii_case(wanted))
-        .map(|a| (*a).to_owned())
+        .map(str::to_owned)
         .unwrap_or_default()
 }
 
@@ -108,25 +105,33 @@ pub fn parse(root: &Value) -> Tasks {
             .map(|s| s.trim().to_owned())
             .unwrap_or_default()
     };
-    root.get("tasks")
+    let mut tasks = Tasks::new();
+    for entry in root
+        .get("tasks")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|entry| {
-            let (tool, session) = (key(entry, "tool"), key(entry, "session"));
-            if tool.is_empty() || session.is_empty() {
-                return None;
-            }
-            Some((
-                (tool, session),
-                Task {
-                    name: text(entry, "name"),
-                    product: text(entry, "product"),
-                    activity: activity_of(&text(entry, "activity")),
-                },
-            ))
-        })
-        .collect()
+    {
+        let (tool, session) = (key(entry, "tool"), key(entry, "session"));
+        if tool.is_empty() || session.is_empty() {
+            continue;
+        }
+        let label = text(entry, "activity");
+        let activity = activity_of(&label);
+        let task = Task {
+            name: text(entry, "name"),
+            product: text(entry, "product"),
+            // A label that is none of the list and the types is a label the model was unsure of.
+            unclear: entry.get("unclear").and_then(Value::as_bool) == Some(true)
+                || (activity.is_empty() && !label.is_empty()),
+            activity,
+        };
+        let list = tasks.entry((tool, session)).or_default();
+        if list.len() < MAX_TASKS && !list.contains(&task) {
+            list.push(task);
+        }
+    }
+    tasks
 }
 
 impl Task {
@@ -177,12 +182,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_setup_instruction_names_every_activity_and_the_tasks() {
+    fn the_setup_instruction_names_the_list_the_types_and_the_tasks() {
         let instruction = crate::chat::setup::INSTRUCTION;
         assert!(instruction.contains("`tasks`"));
-        for activity in COMMON.iter().chain(TYPES.iter()) {
+        assert!(instruction.contains(crate::activity::common::FILE));
+        for activity in TYPES {
             assert!(instruction.contains(activity), "{activity}");
         }
+    }
+
+    #[test]
+    fn a_session_keeps_each_distinct_task_up_to_the_cap() {
+        let entry = |name: &str| json!({ "tool": "t", "session": "s", "name": name, "activity": "Development" });
+        let same = parse(&json!({ "tasks": [entry("a"), entry("a"), entry("b")] }));
+        let key = ("t".to_owned(), "s".to_owned());
+        assert_eq!(same[&key].len(), 2);
+        let many: Vec<Value> = (0..20).map(|i| entry(&format!("task {i}"))).collect();
+        let capped = parse(&json!({ "tasks": many }));
+        assert_eq!(capped[&key].len(), MAX_TASKS);
+        assert_eq!(capped[&key][0].name, "task 0");
     }
 
     #[test]
@@ -203,15 +221,24 @@ mod tests {
         );
         let tasks = parse(&json!({ "tasks": [
             { "tool": "claude", "session": "a", "name": "Size the\nmarket", "product": "Atlas",
-              "activity": "market RESEARCH" },
+              "activity": "market ANALYSIS" },
+            { "tool": "claude", "session": "a", "name": "Look at rivals",
+              "activity": "Competitive landscape review", "unclear": true },
             { "tool": "claude", "session": "b", "name": long, "activity": "Plumbing" },
             { "session": "c", "name": "no tool" },
         ]}));
         assert_eq!(tasks.len(), 2);
-        let a = &tasks[&("claude".to_owned(), "a".to_owned())];
+        let both = &tasks[&("claude".to_owned(), "a".to_owned())];
+        assert_eq!(both.len(), 2);
+        let a = &both[0];
         assert_eq!(a.name, "Size the market");
-        assert_eq!(a.activity, "Market research");
-        let b = &tasks[&("claude".to_owned(), "b".to_owned())];
+        assert_eq!(a.activity, "Market analysis");
+        assert!(!a.unclear);
+        assert_eq!(both[1].activity, "Competitive landscape review");
+        assert!(both[1].unclear);
+        let b = &tasks[&("claude".to_owned(), "b".to_owned())][0];
+        // A label that is none of the list and the types is not trusted: it waits for a review.
+        assert!(b.unclear);
         assert_eq!(b.name.chars().count(), MAX_NAME);
         assert_eq!(b.activity_key(), NO_ACTIVITY);
         assert_eq!(b.product_key(), NO_PRODUCT);

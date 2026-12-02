@@ -36,6 +36,7 @@ use findings::Findings;
 mod feed;
 pub use feed::{ActivityStore, FINDINGS_POLL, Feed, Readiness};
 pub mod assign;
+pub mod common;
 pub mod findings;
 pub mod rules;
 pub mod screen_time;
@@ -594,7 +595,7 @@ impl Store {
                 ticket: row.try_get("ticket").map_err(fail)?,
                 area: row.try_get("area").map_err(fail)?,
                 collection: row.try_get("collection").map_err(fail)?,
-                task: tasks
+                tasks: tasks
                     .get(&(tool.clone(), session.clone()))
                     .cloned()
                     .unwrap_or_default(),

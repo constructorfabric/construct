@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GroupMinutes } from '../src/dashboard-protocol';
 import {
+  activityGroups,
   csvName,
   distinct,
   filterTasks,
@@ -28,7 +29,7 @@ function row(
     minutes,
     share: 0,
     sessions: 1,
-    task: { name, product: '', project, activity, ticket },
+    task: { name, product: '', project, activity, ticket, unclear: false },
   };
 }
 
@@ -171,6 +172,73 @@ describe('the CSV of a week', () => {
   it('names the file by the view and the first day', () => {
     expect(csvName(week, 'week')).toBe('time-tracker-week-2026-11-23.csv');
     expect(csvName(week, 'day')).toBe('time-tracker-day-2026-11-25.csv');
+  });
+
+  it('matches the tasks to the common list, with "not recorded" for an activity with no work', () => {
+    const list = [
+      {
+        name: 'Market analysis',
+        group: 'Identify the opportunity',
+        frequency: 'Once',
+      },
+      {
+        name: 'Trend identification',
+        group: 'Identify the opportunity',
+        frequency: 'Once',
+      },
+      {
+        name: 'Segmentation',
+        group: 'Define target customers',
+        frequency: 'Annual',
+      },
+    ];
+    const unclear = row('Look at the rivals', 'Learn', 'Market analysis', '', 30);
+    const tasks = tasksOf(
+      [
+        row('Size the market', 'Learn', 'Market analysis', '', 90),
+        { ...unclear, task: { ...unclear.task!, unclear: true } },
+        row('Fix the login', 'App', 'Development', '', 60),
+      ],
+      180,
+    );
+    const groups = activityGroups(tasks, list);
+    expect(groups.map((g) => [g.name, g.frequency])).toEqual([
+      ['Identify the opportunity', 'Once'],
+      ['Define target customers', 'Annual'],
+    ]);
+    expect(groups[0]?.rows[0]).toEqual({
+      name: 'Market analysis',
+      minutes: 120,
+      occurrences: 2,
+      review: true,
+      work: ['Size the market', 'Look at the rivals'],
+    });
+    expect(groups[0]?.rows[1]).toMatchObject({
+      minutes: 0,
+      occurrences: 0,
+      review: false,
+      work: [],
+    });
+    expect(groups[1]?.rows[0]?.occurrences).toBe(0);
+  });
+
+  it('lists the work of an activity once and the longest first', () => {
+    const list = [
+      { name: 'Persona definition', group: 'Define target customers', frequency: 'Once' },
+    ];
+    const tasks = tasksOf(
+      [
+        row('Parents who buy it', 'Learn', 'Persona definition', '', 20),
+        row('Teachers who use it', 'Learn', 'Persona definition', '', 60),
+        row('Parents who buy it', 'Atlas', 'Persona definition', '', 10),
+      ],
+      90,
+    );
+    expect(activityGroups(tasks, list)[0]?.rows[0]).toMatchObject({
+      minutes: 90,
+      occurrences: 3,
+      work: ['Teachers who use it', 'Parents who buy it'],
+    });
   });
 });
 

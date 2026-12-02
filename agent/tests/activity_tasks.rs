@@ -29,7 +29,7 @@ fn labelled(sessions: Vec<SessionMinutes>, findings: &str) -> Vec<SessionMinutes
     sessions
         .into_iter()
         .map(|mut s| {
-            s.task = tasks
+            s.tasks = tasks
                 .get(&(s.tool.clone(), s.session.clone()))
                 .cloned()
                 .unwrap_or_default();
@@ -56,8 +56,8 @@ fn by(data: &Data, group: Grouping, kind: Kind) -> (f64, Vec<(String, f64)>) {
 }
 
 const LABELS: &str = r#"{"tasks":[
-  {"tool":"claude","session":"dev","name":"Size the market for Atlas","product":"Atlas","activity":"Market research"},
-  {"tool":"claude","session":"pm","name":"Size the market for Atlas","product":"Atlas","activity":"market research"},
+  {"tool":"claude","session":"dev","name":"Size the market for Atlas","product":"Atlas","activity":"Market analysis"},
+  {"tool":"claude","session":"pm","name":"Size the market for Atlas","product":"Atlas","activity":"market analysis"},
   {"tool":"claude","session":"code","name":"Fix the export","product":"Atlas","activity":"Development"}
 ]}"#;
 
@@ -119,7 +119,7 @@ fn market_research_has_its_activity_and_product_for_a_developer_and_a_pm() {
     let (_, activities) = by(&data(), Grouping::Activity, Kind::Person);
     let research = activities
         .iter()
-        .find(|(k, _)| k == "Market research")
+        .find(|(k, _)| k == "Market analysis")
         .unwrap();
     assert!((research.1 - 55.0).abs() < 1e-9, "{activities:?}");
     let (_, products) = by(&data(), Grouping::Product, Kind::Person);
