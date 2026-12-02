@@ -540,6 +540,7 @@ async fn the_erasure_leaves_no_activity_row_and_the_store_is_built_again_from_th
         &feed,
         None,
         None,
+        None,
         &tokio::runtime::Handle::current(),
     );
     let left = tokio::task::spawn_blocking(move || stores.erase())

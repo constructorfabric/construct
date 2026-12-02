@@ -209,6 +209,23 @@ fn run() -> std::io::Result<()> {
         None => server,
     };
     let screen_alive = screen.as_ref().map(construct_agent::screen::Screen::spawn);
+    // The screenshots at random moments: taken only while the person has the screen switch on and
+    // is at the computer; the reader of this version keeps the time of each and lets the image go.
+    let shot_times = construct_agent::records::data_dir()
+        .ok()
+        .map(|dir| construct_agent::screenshots::ShotTimes::new(&dir));
+    let screenshots_alive = settings
+        .as_ref()
+        .zip(shot_times.as_ref())
+        .map(|(settings, times)| {
+            construct_agent::screenshots::Screenshots::new(
+                settings.clone(),
+                construct_agent::screen::platform_signals(),
+                construct_agent::screenshots::platform_camera(),
+                std::sync::Arc::new(times.clone()),
+            )
+            .spawn()
+        });
     // What `memory-erase` clears besides the host's copy; the follower is given the handle below.
     let follow_erase = construct_agent::records::data_dir().ok().map(|dir| {
         let names = construct_agent::follow::source_names(&connectors::Registry::builtin());
@@ -222,6 +239,7 @@ fn run() -> std::io::Result<()> {
             &activity,
             setup.as_ref(),
             screen.as_ref(),
+            shot_times.as_ref(),
             rt.handle(),
         ));
     }
@@ -349,6 +367,7 @@ fn run() -> std::io::Result<()> {
     // Only now may the follower stop: it is the last thing running besides the exit.
     drop(follow_alive);
     drop(screen_alive);
+    drop(screenshots_alive);
     result
 }
 

@@ -26,6 +26,8 @@ const MAX_PLAIN_NAME: usize = 64;
 const HASH_PREFIX: &str = "h-";
 /// The folder of the screen samples, which are not session records.
 pub(crate) const SCREEN_SOURCE: &str = "screen";
+/// The folder of the times of the screenshots, which are not session records either.
+pub(crate) const SCREENSHOT_SOURCE: &str = "screenshots";
 
 /// `$XDG_DATA_HOME/construct` (default `~/.local/share/construct`), the same root as the
 /// agent's database.
@@ -302,8 +304,12 @@ impl FileSink {
         let mut files = Vec::new();
         for source in sources {
             let source = source?.path();
-            // The screen samples are not session records.
-            if source.is_dir() && source.file_name().is_none_or(|n| n != SCREEN_SOURCE) {
+            // The screen samples and the times of the screenshots are not session records.
+            if source.is_dir()
+                && source
+                    .file_name()
+                    .is_none_or(|n| n != SCREEN_SOURCE && n != SCREENSHOT_SOURCE)
+            {
                 files.extend(jsonl_files(&source)?);
             }
         }
@@ -509,6 +515,40 @@ pub(crate) fn sync_chain(path: &Path, data_dir: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Adds `line` (it ends with its own newline) to the file at `path` and makes it durable, for the
+/// stores that sync every line. The folders from `data_dir` down to `dir` are made as user-only,
+/// and made durable with the file when either of them is new. A torn last line (a crash in the
+/// middle of a write) is left as it is: the readers skip it, and `line` starts on a line of its
+/// own. Returns the offset at which `line` starts.
+#[cfg(unix)]
+pub(crate) fn append_line(
+    data_dir: &Path,
+    dir: &Path,
+    path: &Path,
+    line: &[u8],
+) -> io::Result<u64> {
+    let new_dir = !dir.exists();
+    private_dirs(data_dir, dir)?;
+    let mut file = private_options()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    let len = file.metadata()?.len();
+    let mut bytes = Vec::with_capacity(line.len() + 1);
+    if !ends_cleanly(&mut file)? {
+        bytes.push(b'\n');
+    }
+    let offset = len + bytes.len() as u64;
+    bytes.extend_from_slice(line);
+    file.write_all(&bytes)?;
+    file.sync_data()?;
+    if new_dir || len == 0 {
+        sync_chain(path, data_dir)?;
+    }
+    Ok(offset)
 }
 
 /// Whether a file is empty or ends with a newline.

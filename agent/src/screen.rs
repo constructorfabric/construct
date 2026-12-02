@@ -38,9 +38,7 @@ use serde_json::{Value, json};
 
 use crate::erase::OwnStore;
 use crate::follow::rfc3339;
-use crate::records::{
-    FileSink, SCREEN_SOURCE, ends_cleanly, private_dirs, private_options, read_lines, sync_chain,
-};
+use crate::records::{FileSink, SCREEN_SOURCE, append_line, private_options, read_lines};
 use crate::settings::Settings;
 use crate::sync::lock;
 
@@ -169,6 +167,25 @@ pub trait Signals: Send + Sync {
     /// # Errors
     /// [`Failure::NeedsPermission`] when a grant is missing, else [`Failure::Failed`].
     fn read(&self) -> Result<Reading, Failure>;
+
+    /// Whether the person is at the computer now (see [`at_computer`]). The default is made from
+    /// [`Signals::read`]; a platform that can tell without reading the window overrides it, so
+    /// that this question touches no window and no browser. May block: the caller bounds it.
+    ///
+    /// # Errors
+    /// The same as [`Signals::read`].
+    fn present(&self) -> Result<bool, Failure> {
+        self.read()
+            .map(|reading| at_computer(reading.locked, reading.idle_seconds))
+    }
+}
+
+/// Whether the person is at the computer: the screen is on and not locked, and the last input is
+/// not older than the idle limit of the time on screen
+/// ([`AWAY_AFTER`](crate::activity::screen_time::AWAY_AFTER)).
+#[must_use]
+pub fn at_computer(locked: bool, idle_seconds: u64) -> bool {
+    !locked && idle_seconds <= crate::activity::screen_time::AWAY_AFTER
 }
 
 /// The signals of a computer that has none yet: unsupported, so the samples are never taken.
@@ -199,6 +216,53 @@ pub fn platform_signals() -> Arc<dyn Signals> {
     {
         Arc::new(NoSignals)
     }
+}
+
+/// What a bounded call says when it has no answer, one fixed text for each case, naming what was
+/// called so that a log does not blame the wrong part.
+pub(crate) struct Reasons {
+    /// Too many earlier calls are still out.
+    pub stuck: &'static str,
+    /// The call did not answer in time.
+    pub late: &'static str,
+    /// The call panicked.
+    pub stopped: &'static str,
+}
+
+/// The reasons of a call to the signals.
+pub(crate) const SIGNALS_REASONS: Reasons = Reasons {
+    stuck: "the signals are still stuck",
+    late: "the signals did not answer in time",
+    stopped: "the signals stopped unexpectedly",
+};
+
+/// Runs `f` on `target` on a thread of its own and waits for it at most `limit`. The error is a
+/// fixed reason: it did not answer in time (the thread is left to finish), it panicked, or too
+/// many earlier calls are still out (a permit of `permits` is held until a call ends, also by a
+/// panic).
+pub(crate) fn bounded_call<S: ?Sized + Send + Sync + 'static, T: Send + 'static>(
+    target: &Arc<S>,
+    permits: &Arc<Semaphore>,
+    limit: Duration,
+    reasons: &Reasons,
+    f: impl FnOnce(&S) -> T + Send + 'static,
+) -> Result<T, &'static str> {
+    let permit = Arc::clone(permits)
+        .try_acquire_owned()
+        .map_err(|_| reasons.stuck)?;
+    let (tx, rx) = mpsc::channel();
+    let target = Arc::clone(target);
+    thread::spawn(move || {
+        let answer = f(target.as_ref());
+        // The permit goes back before the answer goes out, so a caller that has the answer never
+        // finds its own earlier call still counted. A panic in `f` drops the permit too.
+        drop(permit);
+        let _ = tx.send(answer);
+    });
+    rx.recv_timeout(limit).map_err(|e| match e {
+        RecvTimeoutError::Timeout => reasons.late,
+        RecvTimeoutError::Disconnected => reasons.stopped,
+    })
 }
 
 /// The clock of the sampler, so the tests can move it.
@@ -322,36 +386,14 @@ impl Store {
             self.run = Some(done);
             return Ok(());
         }
-        let new_dir = !self.dir.exists();
-        private_dirs(&self.data_dir, &self.dir)?;
-        let mut file = private_options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)?;
-        // A torn last line (a crash in the middle of a write) is left as it is: it is skipped by
-        // the readers, and this line starts on a line of its own.
-        let mut bytes = Vec::new();
-        if !ends_cleanly(&mut file)? {
-            bytes.push(b'\n');
-        }
         let line = Line {
             time: time.clone(),
             until: time,
             samples: 1,
             reading: sample.reading.clone(),
         };
-        let start = file.seek(SeekFrom::End(0))?;
-        let offset = start + bytes.len() as u64;
         let encoded = encode(&line)?;
-        bytes.extend(&encoded);
-        file.write_all(&bytes)?;
-        file.sync_data()?;
-        // A first write made the folders: their entries are made durable, the data directory last.
-        if new_dir || start == 0 {
-            sync_chain(&path, &self.data_dir)?;
-        }
+        let offset = append_line(&self.data_dir, &self.dir, &path, &encoded)?;
         self.run = Some(Run {
             path,
             offset,
@@ -414,7 +456,7 @@ fn encode(line: &Line) -> io::Result<Vec<u8>> {
 }
 
 /// The local calendar day of a time, as `YYYY-MM-DD`.
-fn local_day(at: SystemTime) -> String {
+pub(crate) fn local_day(at: SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(at)
         .format("%Y-%m-%d")
         .to_string()
@@ -526,19 +568,14 @@ impl Screen {
         permits: &Arc<Semaphore>,
         f: impl FnOnce(&dyn Signals) -> T + Send + 'static,
     ) -> Result<T, &'static str> {
-        let permit = Arc::clone(permits)
-            .try_acquire_owned()
-            .map_err(|_| "the signals are still stuck")?;
-        let (tx, rx) = mpsc::channel();
-        let signals = Arc::clone(&self.0.signals);
-        thread::spawn(move || {
-            let _permit = permit;
-            let _ = tx.send(f(signals.as_ref()));
-        });
-        rx.recv_timeout(self.0.limit).map_err(|e| match e {
-            RecvTimeoutError::Timeout => "the signals did not answer in time",
-            RecvTimeoutError::Disconnected => "the signals stopped unexpectedly",
-        })
+        // The closure narrows the `'static` object of the call to the shorter one of `f`.
+        bounded_call(
+            &self.0.signals,
+            permits,
+            self.0.limit,
+            &SIGNALS_REASONS,
+            move |signals| f(signals),
+        )
     }
 
     /// Whether the grants are looked at in this step: always while collecting, and once in a
@@ -715,5 +752,30 @@ impl OwnStore for Screen {
         shown.samples_today = 0;
         shown.last_sample = None;
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nothing;
+
+    /// A call that has answered has already given its permit back, so the next call never finds
+    /// it held, however busy the machine is.
+    #[test]
+    fn an_answered_call_has_given_its_permit_back() {
+        let target = Arc::new(Nothing);
+        let permits = Arc::new(Semaphore::new(1));
+        for round in 0..2000 {
+            let answer = bounded_call(
+                &target,
+                &permits,
+                Duration::from_secs(5),
+                &SIGNALS_REASONS,
+                move |_: &Nothing| round,
+            );
+            assert_eq!(answer, Ok(round), "round {round}");
+        }
     }
 }

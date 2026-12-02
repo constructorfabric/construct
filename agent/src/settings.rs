@@ -15,6 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 pub use chat_core::model::Model;
 use chat_core::model::{check_base_url, check_key};
@@ -157,6 +158,37 @@ struct Chat {
     harness: Harness,
 }
 
+/// The mean time between two screenshots, in seconds, when the file has none.
+pub const DEFAULT_SCREENSHOT_MEAN_SECONDS: u64 = 60;
+/// The shortest and the longest mean time between two screenshots, in seconds, that is used:
+/// a value of the file outside them is held to the nearer one.
+pub const SCREENSHOT_MEAN_SECONDS: std::ops::RangeInclusive<u64> = 10..=3600;
+
+/// The screenshots' settings. They are not in the answer and not changed over the socket: the
+/// file is the config.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Screenshots {
+    /// The mean time between two screenshots, in seconds.
+    #[serde(deserialize_with = "lenient_mean")]
+    mean_seconds: u64,
+}
+
+impl Default for Screenshots {
+    fn default() -> Self {
+        Self {
+            mean_seconds: DEFAULT_SCREENSHOT_MEAN_SECONDS,
+        }
+    }
+}
+
+/// The mean as the file holds it: a value that is no whole number of seconds reads as the default,
+/// so the file stays readable.
+fn lenient_mean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_u64().unwrap_or(DEFAULT_SCREENSHOT_MEAN_SECONDS))
+}
+
 /// The content of the file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -165,6 +197,7 @@ struct Data {
     model: Model,
     chat: Chat,
     collection: Collection,
+    screenshots: Screenshots,
     /// Set when the file was unreadable and the agent started with collection off; cleared when
     /// the user sets `collection.enabled`. The app shows an information badge while it is set.
     #[serde(skip_serializing_if = "is_false")]
@@ -188,6 +221,7 @@ impl Default for Data {
             model: Model::default(),
             chat: Chat::default(),
             collection: Collection::default(),
+            screenshots: Screenshots::default(),
             recovered: false,
             answered: false,
             answered_at: None,
@@ -500,6 +534,16 @@ impl Settings {
         self.lock().collection
     }
 
+    /// The mean time between two screenshots, held to [`SCREENSHOT_MEAN_SECONDS`].
+    #[must_use]
+    pub fn screenshot_mean(&self) -> Duration {
+        let seconds = self.lock().screenshots.mean_seconds;
+        Duration::from_secs(seconds.clamp(
+            *SCREENSHOT_MEAN_SECONDS.start(),
+            *SCREENSHOT_MEAN_SECONDS.end(),
+        ))
+    }
+
     /// Whether the person has answered the first-start question. Until then nothing is collected.
     #[must_use]
     pub fn answered(&self) -> bool {
@@ -631,6 +675,79 @@ mod tests {
         assert_eq!(s.collection(), Collection::default());
         assert!(s.collection().enabled && s.collection().claude_code && s.collection().codex);
         assert!(!dir.join(FILE_NAME).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn mean_with(name: &str, file: &str) -> Duration {
+        let dir = scratch(name);
+        fs::write(dir.join(FILE_NAME), file).unwrap();
+        let mean = Settings::open(&dir).unwrap().screenshot_mean();
+        // Whatever the file held, it was read, not set aside as unreadable.
+        assert!(!dir.join("settings.json.corrupt").exists(), "{file}");
+        let _ = fs::remove_dir_all(dir);
+        mean
+    }
+
+    #[test]
+    fn the_screenshot_mean_is_a_minute_when_the_file_has_none() {
+        let dir = scratch("mean-default");
+        assert_eq!(
+            Settings::open(&dir).unwrap().screenshot_mean(),
+            Duration::from_secs(DEFAULT_SCREENSHOT_MEAN_SECONDS)
+        );
+        assert_eq!(DEFAULT_SCREENSHOT_MEAN_SECONDS, 60);
+        for (name, file) in [
+            ("mean-none", r#"{"collection":{"codex":false}}"#),
+            ("mean-empty", r#"{"screenshots":{}}"#),
+        ] {
+            assert_eq!(mean_with(name, file), Duration::from_secs(60), "{file}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_screenshot_mean_is_what_the_file_says_held_to_the_limits() {
+        let mean = |name: &str, seconds: &str| {
+            mean_with(
+                name,
+                &format!(r#"{{"screenshots":{{"mean_seconds":{seconds}}}}}"#),
+            )
+        };
+        assert_eq!(mean("mean-30", "30"), Duration::from_secs(30));
+        assert_eq!(mean("mean-low", "10"), Duration::from_secs(10));
+        assert_eq!(mean("mean-high", "3600"), Duration::from_secs(3600));
+        // Outside the limits it is held to the nearer one.
+        assert_eq!(mean("mean-0", "0"), Duration::from_secs(10));
+        assert_eq!(mean("mean-9", "9"), Duration::from_secs(10));
+        assert_eq!(mean("mean-3601", "3601"), Duration::from_secs(3600));
+        assert_eq!(
+            mean("mean-huge", "18446744073709551615"),
+            Duration::from_secs(3600)
+        );
+        // No whole number of seconds reads as the default, and the file stays readable.
+        for odd in ["-5", "1.5", "\"soon\"", "null", "true", "[30]", "{}"] {
+            assert_eq!(mean("mean-odd", odd), Duration::from_secs(60), "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_the_switches_keeps_the_screenshot_mean() {
+        let dir = scratch("mean-kept");
+        fs::write(
+            dir.join(FILE_NAME),
+            r#"{"screenshots":{"mean_seconds":30}}"#,
+        )
+        .unwrap();
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"collection":{"screen":true}}"#))
+            .unwrap();
+        assert_eq!(s.screenshot_mean(), Duration::from_secs(30));
+        assert_eq!(
+            Settings::open(&dir).unwrap().screenshot_mean(),
+            Duration::from_secs(30)
+        );
+        // The mean is the file's: the answer to `get` does not carry it.
+        assert!(!s.get_response().contains("mean_seconds"));
         let _ = fs::remove_dir_all(dir);
     }
 
