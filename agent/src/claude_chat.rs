@@ -305,8 +305,9 @@ impl External for ClaudeChat {
 }
 
 /// A `claude` process in the folder `root`, as every start of it is made: a process group of its
-/// own, killed when dropped, the three pipes, and only what the agent started with less the
-/// keys and a parent Claude Code's variables. The chat turn and the model gateway start it here.
+/// own, killed when dropped, the three pipes, only what the agent started with less the keys and
+/// a parent Claude Code's variables, and with Claude Code's own memory and memory files off. The
+/// chat turn and the model gateway start it here.
 pub(crate) fn claude_command(
     program: &Path,
     search: &Search,
@@ -328,6 +329,11 @@ pub(crate) fn claude_command(
     // so a stopped request is not repeated.
     command.env_clear();
     command.envs(crate::claude_code::scrubbed_env(search));
+    // Claude Code's own memory would keep what the person says in its files, outside the
+    // folder, and their memory files would change the answers.
+    command
+        .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+        .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
     command
 }
 

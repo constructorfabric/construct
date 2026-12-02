@@ -1,8 +1,10 @@
 //! The records of the Claude app's conversations: what a person and the assistant wrote, as
 //! turns, and a mark for each step that ran tools. A chat is a tree of messages, of which the
-//! branch that ends at the message shown last is read. A Cowork session is a stream of events, of
-//! which the user and assistant messages are read. Every record carries an id that tells it from
-//! every other record of its session, for a reader that reads the same conversation many times.
+//! branch that ends at the message shown last is read. A conversation of the app's main window
+//! (`hub`) holds the branch it shows as a list of messages shaped as a chat's. A Cowork session is
+//! a stream of events, of which the user and assistant messages are read. Every record carries an
+//! id that tells it from every other record of its session, for a reader that reads the same
+//! conversation many times.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -216,7 +218,8 @@ fn session_suffix(id: &str) -> Option<&str> {
 }
 
 /// One conversation of the cache with its records, or why they cannot be read: a value that
-/// cannot be read, or one without the shape of a chat or a Cowork session. `folders` gives the
+/// cannot be read, or one without the shape of a chat, a conversation of the main window or a
+/// Cowork session. `folders` gives the
 /// folder of a Cowork session (see [`claude_app_folders`]).
 #[must_use]
 pub fn claude_app_conversation(
@@ -230,6 +233,7 @@ pub fn claude_app_conversation(
         .map_err(ToString::to_string)
         .and_then(|value| match value["product"].as_str() {
             Some("chat") => chat_records(session, &value["tree"]),
+            Some("hub") => hub_records(session, &value["tree"]),
             Some("cowork") => {
                 let folder = session_suffix(session)
                     .and_then(|id| folders.get(id))
@@ -345,26 +349,58 @@ fn chat_records(session: &str, tree: &Value) -> Result<Vec<Identified>, String> 
     branch.reverse();
     let mut records = Vec::new();
     for (uuid, message) in branch {
-        // A chat has no messages but the ones a person types and the answers.
-        let (role, author) = match message["sender"].as_str() {
-            Some("human") => (Role::User, Author::Person),
-            Some("assistant") => (Role::Assistant, Author::Unknown),
-            other => return Err(format!("a chat message from the unknown sender {other:?}")),
-        };
-        let time = message["created_at"]
-            .as_str()
-            .ok_or("a chat message without its time")?;
-        let said = Message {
-            id: uuid,
-            role,
-            author,
-            time: time.to_owned(),
-            session,
-            folder: "",
-        };
-        records.extend(record(said, &message["content"]));
+        records.extend(chat_message(session, uuid, message)?);
     }
     Ok(records)
+}
+
+/// The records of a conversation of the app's main window (`hub`): its messages are the branch
+/// it shows, in order, each one shaped as a chat's message.
+fn hub_records(session: &str, tree: &Value) -> Result<Vec<Identified>, String> {
+    if tree["kind"] != "hub_transcript" {
+        return Err(format!(
+            "a conversation of the main window of the unknown kind {:?}",
+            tree["kind"].as_str()
+        ));
+    }
+    // The main window's view of a Cowork session, which is read from its own events, with its
+    // folder: read here too, every message of it would be stored twice.
+    if tree["proxiedCoworkSessionId"].is_string() {
+        return Ok(Vec::new());
+    }
+    let messages = tree["messages"]
+        .as_array()
+        .ok_or("a conversation of the main window without its messages")?;
+    let mut records = Vec::new();
+    for message in messages {
+        let uuid = message["uuid"]
+            .as_str()
+            .ok_or("a chat message without its id")?;
+        records.extend(chat_message(session, uuid, message)?);
+    }
+    Ok(records)
+}
+
+/// The record of one message of a chat, or of the main window: a chat has no messages but the
+/// ones a person types and the answers.
+fn chat_message(session: &str, uuid: &str, message: &Value) -> Result<Option<Identified>, String> {
+    let (role, author) = match message["sender"].as_str() {
+        Some("human") => (Role::User, Author::Person),
+        Some("assistant") => (Role::Assistant, Author::Unknown),
+        other => return Err(format!("a chat message from the unknown sender {other:?}")),
+    };
+    let time = message["created_at"]
+        .as_str()
+        .ok_or("a chat message without its time")?;
+    let said = Message {
+        id: uuid,
+        role,
+        author,
+        time: time.to_owned(),
+        session,
+        folder: "",
+    };
+    Ok(record(said, &message["content"]))
 }
 
 /// The records of a Cowork session. As for a chat, a lack of the known shape is an error. Events
@@ -508,6 +544,71 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_of_the_main_window_gives_its_texts_in_order_and_a_mark_for_tools() {
+        let hub = json!({
+            "product": "hub",
+            "tree": {
+                "kind": "hub_transcript",
+                "messages": [
+                    { "uuid": "h1", "sender": "human", "created_at": "2026-12-02T15:04:00.000Z",
+                      "content": [{ "type": "text", "text": "I like pizza" }] },
+                    { "uuid": "h2", "sender": "assistant", "created_at": "2026-12-02T15:04:03.000Z",
+                      "content": [
+                          { "type": "thinking", "thinking": "plan" },
+                          { "type": "text", "text": "Good taste." },
+                          { "type": "tool_use", "name": "web_search", "input": {} }
+                      ] }
+                ]
+            }
+        });
+        let records = records_of(&stored("hub-1", hub), &BTreeMap::new()).unwrap();
+        assert_eq!(
+            records.iter().map(turn).collect::<Vec<_>>(),
+            [
+                (
+                    "h1",
+                    "hub-1",
+                    Role::User,
+                    Author::Person,
+                    "2026-12-02T15:04:00.000Z",
+                    "I like pizza"
+                ),
+                (
+                    "h2",
+                    "hub-1",
+                    Role::Assistant,
+                    Author::Unknown,
+                    "2026-12-02T15:04:03.000Z",
+                    "Good taste."
+                ),
+            ]
+        );
+        let Record::Turn(answer) = &records[1].record else {
+            unreachable!()
+        };
+        assert_eq!(answer.tools, ["web_search"]);
+    }
+
+    #[test]
+    fn the_main_windows_view_of_a_cowork_session_gives_nothing_as_the_session_gives_it() {
+        let view = json!({
+            "product": "hub",
+            "tree": {
+                "kind": "hub_transcript",
+                "proxiedCoworkSessionId": "cse_01Ab",
+                "messages": [
+                    { "uuid": "v1", "sender": "human", "created_at": "2026-11-24T13:54:00.945Z",
+                      "content": [{ "type": "text", "text": "Make the file" }] }
+                ]
+            }
+        });
+        assert_eq!(
+            records_of(&stored("view-1", view), &BTreeMap::new()),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
     fn a_cowork_session_gives_its_message_texts_in_its_folder_and_marks_for_tool_steps() {
         // `typed` stands for a message the app sent, which carries its platform.
         let event = |seq: u64, kind: &str, kind_of_payload: &str, typed: bool, content: Value| {
@@ -586,6 +687,23 @@ mod tests {
         assert!(records_of(&unknown, &BTreeMap::new()).is_err());
         let no_events = stored("cowork:cse_1", json!({ "product": "cowork", "tree": {} }));
         assert!(records_of(&no_events, &BTreeMap::new()).is_err());
+        let other_kind = stored(
+            "h",
+            json!({ "product": "hub", "tree": { "kind": "hub_draft", "messages": [] } }),
+        );
+        assert!(records_of(&other_kind, &BTreeMap::new()).is_err());
+        let no_messages = stored(
+            "h",
+            json!({ "product": "hub", "tree": { "kind": "hub_transcript" } }),
+        );
+        assert!(records_of(&no_messages, &BTreeMap::new()).is_err());
+        let no_id = stored(
+            "h",
+            json!({ "product": "hub", "tree": { "kind": "hub_transcript", "messages": [
+                { "sender": "human", "created_at": "2026-12-02T15:04:00.000Z", "content": [] }
+            ] } }),
+        );
+        assert!(records_of(&no_id, &BTreeMap::new()).is_err());
         let unreadable = StoredValue {
             key: "k".into(),
             value: Err(crate::ValueError::Format("bad".into())),
