@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub use chat_core::model::Model;
 use chat_core::model::{check_base_url, check_key};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::ipc::absolute_env_path;
 
@@ -29,6 +31,11 @@ pub const VERSION: u32 = 1;
 
 /// The tools whose sessions are read, by the name their sessions carry in the store.
 pub const TOOLS: [&str; 4] = ["claude-code", "codex", "chatgpt", connectors::CLAUDE_APP];
+
+/// The switch of every source, by its field name in [`Collection`] (every field but `enabled`),
+/// in the order the first-start question lists them. A test keeps it equal to those fields, so a
+/// switch added to [`Collection`] has to be added here, and the question asks about it.
+pub const SWITCHES: [&str; 5] = ["claude_code", "codex", "chatgpt", "claude_app", "screen"];
 
 /// What the readers collect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +169,16 @@ struct Data {
     /// the user sets `collection.enabled`. The app shows an information badge while it is set.
     #[serde(skip_serializing_if = "is_false")]
     recovered: bool,
+    /// Set once the person has answered the first-start question, whatever the answer. Until
+    /// then nothing is collected, whatever the switches say; a file without it has not been
+    /// answered.
+    answered: bool,
+    /// When the person answered the first-start question (UTC RFC 3339), noted wherever the answer
+    /// is saved. A prompt typed before it is history, never live (see `manage`). A file recovered
+    /// from an unreadable one holds the moment of the recovery. None in a file answered before
+    /// the time was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answered_at: Option<String>,
 }
 
 impl Default for Data {
@@ -172,6 +189,8 @@ impl Default for Data {
             chat: Chat::default(),
             collection: Collection::default(),
             recovered: false,
+            answered: false,
+            answered_at: None,
         }
     }
 }
@@ -179,6 +198,10 @@ impl Default for Data {
 impl Data {
     /// What the agent starts with when the file could not be read: nothing is collected until
     /// the user switches collection on again, because the unreadable file may have held an off switch.
+    /// It counts as answered, collection off: what is written until the switch goes on again is
+    /// dropped, as it is whenever collection is off, not kept for later as before an answer. The
+    /// moment of the answer was in the lost file, so the recovery stands for it: no prompt typed
+    /// before it is ever live.
     fn unreadable() -> Self {
         Self {
             collection: Collection {
@@ -186,6 +209,8 @@ impl Data {
                 ..Collection::default()
             },
             recovered: true,
+            answered: true,
+            answered_at: OffsetDateTime::now_utc().format(&Rfc3339).ok(),
             ..Self::default()
         }
     }
@@ -243,6 +268,9 @@ pub struct Update {
     model: Option<ModelUpdate>,
     chat: Option<ChatUpdate>,
     collection: Option<CollectionUpdate>,
+    /// `true` records the person's answer to the first-start question, in the same step as the
+    /// switches it came with. An answer cannot be taken back, so `false` is refused.
+    answered: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -291,6 +319,17 @@ impl Update {
             .is_some_and(|c| c.enabled == Some(true))
     }
 
+    /// Whether the request answers the first-start question: it says so, or it switches all
+    /// collection on.
+    #[must_use]
+    pub fn answers(&self) -> bool {
+        self.answered == Some(true)
+            || self
+                .collection
+                .as_ref()
+                .is_some_and(|c| c.enabled == Some(true))
+    }
+
     /// Read a request body.
     ///
     /// # Errors
@@ -335,7 +374,15 @@ pub fn config_dir() -> io::Result<PathBuf> {
 
 /// Apply `update` to `data`; `data` is untouched on an error.
 fn merged(data: &Data, update: Update) -> Result<Data, Error> {
+    if update.answered == Some(false) {
+        return Err(Error::InvalidRequest);
+    }
     let mut next = data.clone();
+    // Switching all collection on is an answer too: the person asked for it.
+    next.answered |= update.answers();
+    if next.answered && !data.answered {
+        next.answered_at = OffsetDateTime::now_utc().format(&Rfc3339).ok();
+    }
     if let Some(m) = update.model {
         if let Some(url) = m.base_url {
             check_base_url(&url)?;
@@ -453,13 +500,35 @@ impl Settings {
         self.lock().collection
     }
 
+    /// Whether the person has answered the first-start question. Until then nothing is collected.
+    #[must_use]
+    pub fn answered(&self) -> bool {
+        self.lock().answered
+    }
+
+    /// When the person answered the first-start question, as UTC RFC 3339; none before the answer
+    /// and where the time was not kept.
+    #[must_use]
+    pub fn answered_at(&self) -> Option<String> {
+        self.lock().answered_at.clone()
+    }
+
+    /// Whether collection is on: the person has answered the first-start question and all
+    /// collection is switched on. Every part of the agent that asks whether it may collect asks this.
+    #[must_use]
+    pub fn collection_on(&self) -> bool {
+        let data = self.lock();
+        data.answered && data.collection.enabled
+    }
+
     /// Whether the sessions of the source called `tool` (a connector's name, or the chat's) may be stored:
-    /// collection is on, and so is the tool's own switch. A tool the settings do not know is off.
-    /// The chat has no switch of its own: it follows collection alone.
+    /// the person has answered the first-start question, collection is on, and so is the tool's own
+    /// switch. A tool the settings do not know is off. The chat has no switch of its own: it follows
+    /// collection alone.
     #[must_use]
     pub fn collects(&self, tool: &str) -> bool {
         let c = self.collection();
-        c.enabled
+        self.collection_on()
             && match tool {
                 "claude-code" => c.claude_code,
                 "codex" => c.codex,
@@ -513,6 +582,7 @@ impl Settings {
     #[must_use]
     pub fn get_response(&self) -> String {
         let data = self.lock();
+        let screen = self.screen_supported.load(Ordering::SeqCst);
         serde_json::json!({
             "model": {
                 "base_url": data.model.base_url,
@@ -522,7 +592,15 @@ impl Settings {
             "chat": { "harness": data.chat.harness.as_str() },
             "collection": data.collection,
             // What this computer can collect.
-            "supports": { "screen": self.screen_supported.load(Ordering::SeqCst) },
+            "supports": { "screen": screen },
+            // Whether the person has answered the first-start question.
+            "answered": data.answered,
+            // The switches the first-start question asks about, in order: every source this
+            // computer can collect.
+            "sources": SWITCHES
+                .into_iter()
+                .filter(|source| *source != "screen" || screen)
+                .collect::<Vec<_>>(),
             // For the information badge: why collection is off.
             "notice": data.recovered.then_some("settings file was unreadable; collection is off"),
         })
@@ -632,6 +710,7 @@ mod tests {
     fn a_tool_is_collected_only_while_collection_and_its_switch_are_on() {
         let dir = scratch("collects");
         let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
         assert!(TOOLS.iter().all(|tool| s.collects(tool)));
         assert!(s.tools_off().is_empty());
         assert!(!s.collects("unknown-tool"));
@@ -742,6 +821,7 @@ mod tests {
     fn the_screen_is_collected_only_while_all_collection_and_its_switch_are_on() {
         let dir = scratch("screen-switch");
         let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
         assert!(!s.collects("screen"));
         s.apply(update(r#"{"collection":{"screen":true}}"#))
             .unwrap();
@@ -970,6 +1050,17 @@ mod tests {
         // The broken file may have held an off switch: nothing is collected until the user
         // switches collection on again.
         assert!(!s.collection().enabled);
+        // It counts as answered, so the follower drops what is written while collection is off,
+        // as it does whenever collection is off, rather than keeping it for after the switch-on.
+        assert!(s.answered() && Settings::open(&dir).unwrap().answered());
+        // The recovery stands for the moment of the answer, which was in the lost file, and the
+        // switch-on that answers the notice does not move it.
+        let recovered_at = s.answered_at().unwrap();
+        assert!(OffsetDateTime::parse(&recovered_at, &Rfc3339).is_ok());
+        assert_eq!(
+            Settings::open(&dir).unwrap().answered_at(),
+            Some(recovered_at.clone())
+        );
         let notice = |s: &Settings| {
             let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
             v["notice"].clone()
@@ -988,6 +1079,7 @@ mod tests {
         s.apply(update(r#"{"collection":{"enabled":true}}"#))
             .unwrap();
         assert!(s.collection().enabled);
+        assert_eq!(s.answered_at(), Some(recovered_at));
         assert!(notice(&s).is_null());
         assert!(notice(&Settings::open(&dir).unwrap()).is_null());
 
@@ -1004,6 +1096,147 @@ mod tests {
         );
         assert!(!Settings::open(&dir).unwrap().collection().enabled);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn nothing_is_collected_until_the_person_answers() {
+        let dir = scratch("unanswered");
+        let s = Settings::open(&dir).unwrap();
+        assert!(!s.answered());
+        // The switches say on, and still nothing is collected, the chat and the screen included.
+        s.apply(update(r#"{"collection":{"screen":true}}"#))
+            .unwrap();
+        assert!(s.collection().claude_code && s.collection().screen);
+        for source in TOOLS.iter().chain(&["chat", "screen"]) {
+            assert!(!s.collects(source), "{source}");
+        }
+        assert_eq!(s.tools_off(), TOOLS);
+        let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+        assert_eq!(v["answered"], false);
+        // A file from before the question has no answer either.
+        fs::write(
+            dir.join(FILE_NAME),
+            r#"{"version":1,"collection":{"enabled":true}}"#,
+        )
+        .unwrap();
+        assert!(!Settings::open(&dir).unwrap().answered());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_answer_and_the_chosen_switches_are_saved_in_one_step_and_kept() {
+        let dir = scratch("answer");
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(
+            r#"{"answered":true,"collection":{"enabled":true,"claude_code":true,"codex":false,
+                "chatgpt":true,"claude_app":true,"screen":false}}"#,
+        ))
+        .unwrap();
+        assert!(s.collects("claude-code") && !s.collects("codex") && s.collects("chat"));
+        let again = Settings::open(&dir).unwrap();
+        assert!(again.answered());
+        assert!(again.collects("claude-code") && !again.collects("codex"));
+        let v: serde_json::Value = serde_json::from_str(&again.get_response()).unwrap();
+        assert_eq!(v["answered"], true);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn closing_the_question_answers_it_with_everything_off() {
+        let dir = scratch("closed");
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(
+            r#"{"answered":true,"collection":{"enabled":false}}"#,
+        ))
+        .unwrap();
+        let again = Settings::open(&dir).unwrap();
+        assert!(again.answered());
+        assert!(
+            TOOLS
+                .iter()
+                .chain(&["chat", "screen"])
+                .all(|t| !again.collects(t))
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn switching_collection_on_answers_the_question_and_an_answer_cannot_be_taken_back() {
+        let dir = scratch("on-answers");
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"collection":{"codex":false}}"#))
+            .unwrap();
+        assert!(!s.answered(), "a single switch is not an answer");
+        s.apply(update(r#"{"collection":{"enabled":true}}"#))
+            .unwrap();
+        assert!(s.answered());
+        assert_eq!(
+            s.apply(update(r#"{"answered":false}"#)),
+            Err(Error::InvalidRequest)
+        );
+        // Switching collection off, as "Delete everything" does, keeps the answer.
+        s.apply(update(r#"{"collection":{"enabled":false}}"#))
+            .unwrap();
+        assert!(Settings::open(&dir).unwrap().answered());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_question_lists_every_source_this_computer_can_collect() {
+        let dir = scratch("sources");
+        let s = Settings::open(&dir).unwrap();
+        let sources = |s: &Settings| -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(&s.get_response()).unwrap()["sources"].clone()
+        };
+        assert_eq!(
+            sources(&s),
+            serde_json::json!(["claude_code", "codex", "chatgpt", "claude_app"])
+        );
+        s.set_screen_supported(true);
+        assert_eq!(sources(&s), serde_json::json!(SWITCHES));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_question_asks_about_every_switch_of_the_settings() {
+        let fields = serde_json::to_value(Collection::default()).unwrap();
+        let mut fields: Vec<&str> = fields
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|field| *field != "enabled")
+            .collect();
+        fields.sort_unstable();
+        let mut switches = SWITCHES.to_vec();
+        switches.sort_unstable();
+        assert_eq!(switches, fields);
+    }
+
+    #[test]
+    fn the_moment_of_the_answer_is_kept_once() {
+        let dir = scratch("answered-at");
+        let s = Settings::open(&dir).unwrap();
+        assert_eq!(s.answered_at(), None);
+        s.apply(update(
+            r#"{"answered":true,"collection":{"enabled":false}}"#,
+        ))
+        .unwrap();
+        let at = s.answered_at().unwrap();
+        assert!(OffsetDateTime::parse(&at, &Rfc3339).is_ok());
+        // A later answer, or switching collection on, does not move it; a restart keeps it.
+        s.apply(update(r#"{"answered":true,"collection":{"enabled":true}}"#))
+            .unwrap();
+        assert_eq!(s.answered_at(), Some(at.clone()));
+        assert_eq!(Settings::open(&dir).unwrap().answered_at(), Some(at));
+        // Switching collection on is an answer too, and notes its time.
+        let dir2 = scratch("answered-at-on");
+        let s = Settings::open(&dir2).unwrap();
+        s.apply(update(r#"{"collection":{"enabled":true}}"#))
+            .unwrap();
+        assert!(s.answered_at().is_some());
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(dir2);
     }
 
     #[test]

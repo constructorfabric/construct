@@ -39,7 +39,15 @@ struct Stand {
 }
 
 impl Stand {
+    /// A person who has answered the first-start question and kept the switches.
     fn new() -> Self {
+        let stand = Self::unanswered();
+        common::stand::answer(&stand.settings);
+        stand
+    }
+
+    /// A fresh install: the first-start question is open.
+    fn unanswered() -> Self {
         let root = std::env::temp_dir().join(format!(
             "cb-erase-it-{}-{}",
             std::process::id(),
@@ -74,7 +82,7 @@ impl Stand {
     }
 
     fn collecting(&self) -> bool {
-        self.settings.collection().enabled
+        self.settings.collection_on()
     }
 }
 
@@ -234,6 +242,100 @@ fn an_unreachable_host_leaves_the_switch_off_with_the_reason() {
 }
 
 #[test]
+fn the_first_answer_on_a_new_install_is_saved_at_once_without_the_host() {
+    let stand = Stand::unanswered();
+    // The switches say on before the answer, and still nothing is collected.
+    assert!(stand.settings.collection().enabled && !stand.collecting());
+    // The host is not up yet, as on a first start while PostgreSQL initialises: the answer is
+    // saved all the same, because no erasure can have run since the switch was last switched on.
+    stand
+        .switch(r#"{"answered":true,"collection":{"enabled":true,"codex":false}}"#)
+        .unwrap();
+    assert!(stand.settings.answered() && stand.collecting());
+    assert!(!stand.settings.collection().codex);
+}
+
+#[test]
+fn an_answer_after_a_delete_everything_waits_for_the_host_like_any_switch_on() {
+    let stand = Stand::unanswered();
+    // "Delete everything" before the answer leaves the switch off.
+    set_collection(&stand.settings, r#"{"enabled":false}"#);
+    let allow = r#"{"answered":true,"collection":{"enabled":true}}"#;
+
+    assert_eq!(
+        stand.switch(allow).unwrap_err(),
+        "collection stays off: the Construct host is not ready yet"
+    );
+    assert!(!stand.settings.answered() && !stand.collecting());
+
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    host.answer(200, SETTINGS_OFF);
+    host.answer(200, SETTINGS_ON);
+    stand.switch(allow).unwrap();
+    assert!(stand.settings.answered() && stand.collecting());
+    assert_eq!(
+        calls(&host),
+        [
+            ("GET".to_string(), route("settings")),
+            ("PUT".to_string(), route("settings")),
+        ]
+    );
+}
+
+#[test]
+fn closing_the_first_start_question_needs_no_host() {
+    let stand = Stand::unanswered();
+    stand
+        .switch(r#"{"answered":true,"collection":{"enabled":false}}"#)
+        .unwrap();
+    assert!(stand.settings.answered() && !stand.collecting());
+}
+
+#[test]
+fn a_prompt_typed_before_the_person_answered_is_history_however_the_answer_was_saved() {
+    let stand = Stand::unanswered();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    stand.manage.spawn();
+    // Typed after the agent started, while the question was open.
+    let before = prompt_now("typed before the answer");
+    thread::sleep(Duration::from_millis(20));
+    let since = stand.manage.status()["since"].clone();
+    // Saved straight into the settings, as the socket does when the manager could not open.
+    common::stand::answer(&stand.settings);
+    assert_ne!(
+        stand.manage.status()["since"],
+        since,
+        "history still ends at the first start"
+    );
+
+    // Once the person agrees, the follower reads what was written while the question was open:
+    // that prompt is history and stays unsent, and a prompt typed after the answer goes out.
+    store(&stand, &before);
+    (stand.manage.observer())(&before);
+    let after = prompt_now("typed after the answer");
+    store(&stand, &after);
+    (stand.manage.observer())(&after);
+    wait_for("the live prompt", || host.count() >= 1);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(host.messages(), ["typed after the answer"]);
+
+    // A restart queues the live prompts that were stored and not sent: not the earlier one.
+    let restarted = Manager::open_with(
+        &stand.root.join("data"),
+        stand.settings.clone(),
+        stand.link.clone(),
+        timing(),
+    )
+    .unwrap();
+    restarted.spawn();
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(host.messages(), ["typed after the answer"]);
+    assert_eq!(restarted.status()["since"], stand.manage.status()["since"]);
+}
+
+#[test]
 fn a_host_that_refuses_the_switch_leaves_it_off() {
     let stand = Stand::new();
     let host = FakeHost::start();
@@ -274,6 +376,30 @@ fn a_second_erase_request_while_one_runs_changes_nothing() {
         .count();
     assert_eq!(posts, 1, "the erasure was asked for twice");
     assert_eq!(host.count(), 3);
+}
+
+/// A Claude Code prompt typed now.
+fn prompt_now(text: &str) -> Turn {
+    Turn {
+        tool: "claude-code".into(),
+        session: "s1".into(),
+        time: time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap(),
+        folder: String::new(),
+        branch: String::new(),
+        role: Role::User,
+        author: Author::Unknown,
+        text: text.into(),
+        tools: Vec::new(),
+    }
+}
+
+/// Stores `turn` as the readers do.
+fn store(stand: &Stand, turn: &Turn) {
+    let mut sink = FileSink::new(&stand.root.join("data"));
+    sink.append(&Record::Turn(turn.clone())).unwrap();
+    sink.save_progress(&Progress::default()).unwrap();
 }
 
 /// A prompt typed after the manager opened, as the readers store it.

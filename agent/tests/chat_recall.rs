@@ -178,6 +178,7 @@ impl Env {
         let _ = std::fs::remove_dir_all(&base);
         let socket = base.join("run").join("construct").join("agent.sock");
         let settings = Settings::open(&base.join("config")).unwrap();
+        common::stand::answer(&settings);
         let update = json!({ "model": { "base_url": provider.url, "model": "m", "api_key": "k" } });
         settings
             .apply(Update::parse(&update.to_string()).unwrap())

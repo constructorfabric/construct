@@ -702,7 +702,7 @@ fn a_chat_message_while_the_agent_runs_is_not_stored_as_activity() {
         cfg!(target_os = "macos"),
     )
     .unwrap();
-    let update = serde_json::json!({ "model": {
+    let update = serde_json::json!({ "answered": true, "model": {
         "base_url": provider(), "model": "m", "api_key": "k"
     } });
     Settings::open(&config)

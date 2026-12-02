@@ -187,6 +187,7 @@ impl Env {
         let socket = base.join("run").join("construct").join("agent.sock");
         let data = base.join("data");
         let settings = Settings::open(&base.join("config")).unwrap();
+        common::stand::answer(&settings);
         let update = json!({ "model": { "base_url": base_url, "model": "m", "api_key": KEY } });
         settings
             .apply(Update::parse(&update.to_string()).unwrap())

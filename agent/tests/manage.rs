@@ -39,6 +39,7 @@ impl Stand {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let settings = Settings::open(&dir.join("config")).unwrap();
+        common::stand::answer(&settings);
         let update =
             json!({ "model": { "base_url": "http://127.0.0.1:9", "model": "m", "api_key": "k" } });
         settings

@@ -65,7 +65,7 @@ struct HostFacts {
 
 impl Facts for HostFacts {
     fn enabled(&self) -> bool {
-        self.settings.collection().enabled
+        self.settings.collection_on()
     }
 
     fn profile<'a>(&'a self, client: &'a reqwest::Client) -> ProfileRead<'a> {
