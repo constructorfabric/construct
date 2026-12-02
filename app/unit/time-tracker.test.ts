@@ -5,6 +5,7 @@ import {
   csvName,
   distinct,
   filterTasks,
+  groupsWithTime,
   percent,
   reachesToday,
   spentRows,
@@ -220,6 +221,21 @@ describe('the CSV of a week', () => {
       work: [],
     });
     expect(groups[1]?.rows[0]?.occurrences).toBe(0);
+  });
+
+  it('keeps only the activities with time and leaves out a group with none', () => {
+    const list = [
+      { name: 'Market analysis', group: 'Identify the opportunity', frequency: 'Once' },
+      { name: 'Trend identification', group: 'Identify the opportunity', frequency: 'Once' },
+      { name: 'Persona definition', group: 'Define target customers', frequency: 'Annual' },
+      { name: 'Segmentation', group: 'Define target customers', frequency: 'Annual' },
+    ];
+    const tasks = tasksOf([row('Size the market', 'Learn', 'Market analysis', '', 60)], 60);
+    const groups = groupsWithTime(activityGroups(tasks, list));
+    expect(groups.map((g) => [g.name, g.rows.map((r) => r.name)])).toEqual([
+      ['Identify the opportunity', ['Market analysis']],
+    ]);
+    expect(groupsWithTime(activityGroups([], list))).toEqual([]);
   });
 
   it('lists the work of an activity once and the longest first', () => {
