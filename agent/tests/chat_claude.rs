@@ -75,6 +75,7 @@ impl Rig {
         fs::write(&program, body).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let settings = Settings::open(&base.join("config")).unwrap();
+        common::stand::answer(&settings);
         settings
             .apply(Update::parse(r#"{"chat":{"harness":"claude-code"}}"#).unwrap())
             .unwrap();
