@@ -42,8 +42,11 @@ impl Dirs {
         Self { root }
     }
 
+    /// The settings of a person who has answered the first-start question.
     fn settings(&self) -> Settings {
-        Settings::open(&self.root.join("config")).unwrap()
+        let settings = Settings::open(&self.root.join("config")).unwrap();
+        set(&settings, r#"{"answered":true}"#);
+        settings
     }
 
     fn data(&self) -> PathBuf {
@@ -607,6 +610,32 @@ fn the_switch_is_off_until_the_person_turns_it_on() {
     );
     assert_eq!(shots.moment(), Moment::Off);
     assert_eq!(camera.captures(), 0);
+}
+
+#[test]
+fn nothing_is_taken_before_the_person_answers_the_first_start_question() {
+    let dirs = Dirs::new();
+    // A fresh install: the switch is on, and the person has not answered yet.
+    let settings = Settings::open(&dirs.root.join("config")).unwrap();
+    screen_on(&settings);
+    let signals = FakeSignals::new(true);
+    let camera = FakeCamera::new();
+    let shots = Screenshots::with_parts(
+        settings.clone(),
+        signals.clone(),
+        camera.clone(),
+        Arc::new(Spy::default()),
+        FakeClock::at_noon(),
+        Arc::new(SystemRandom),
+        timing(SECOND, SECOND),
+    );
+    assert_eq!(shots.moment(), Moment::Off);
+    assert_eq!(camera.captures(), 0);
+    assert_eq!(signals.reads(), 0);
+
+    // Once the person agrees, the switch they kept on takes effect.
+    set(&settings, r#"{"answered":true}"#);
+    assert_eq!(shots.moment(), Moment::Taken);
 }
 
 #[test]
