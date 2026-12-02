@@ -136,6 +136,8 @@ struct Shared {
     findings_poll: AtomicU64,
     /// Set when the findings file has just changed: the next look is not held back.
     look_now: AtomicBool,
+    /// The urgent requests, once the agent has opened them.
+    urgent: Mutex<Option<super::urgent::Urgent>>,
 }
 
 /// The queue between the follower and the activity store, and what `status` shows of it.
@@ -169,7 +171,28 @@ impl Feed {
             opened: Mutex::new(None),
             findings_poll: AtomicU64::new(FINDINGS_POLL.as_secs() * 1000),
             look_now: AtomicBool::new(false),
+            urgent: Mutex::new(None),
         }))
+    }
+
+    /// Remembers the urgent requests, which the numbers take time for.
+    pub fn set_urgent(&self, urgent: super::urgent::Urgent) {
+        *lock(&self.0.urgent) = Some(urgent);
+    }
+
+    /// What the PM told the agent, once it is set.
+    #[must_use]
+    pub fn urgent(&self) -> Option<super::urgent::Urgent> {
+        lock(&self.0.urgent).clone()
+    }
+
+    /// The urgent requests now; none until [`Feed::set_urgent`].
+    #[must_use]
+    pub fn urgent_requests(&self) -> Vec<super::urgent::Request> {
+        lock(&self.0.urgent)
+            .as_ref()
+            .map(super::urgent::Urgent::list)
+            .unwrap_or_default()
     }
 
     /// Remembers the workspace that holds `findings.json`; [`Feed::run`] reads the file from it.

@@ -106,6 +106,13 @@ fn run() -> std::io::Result<()> {
     construct_health.wait(database::reason::WAITING_FOR_DATABASE);
     let connectors = Stats::default();
     let activity = construct_agent::activity::Feed::new();
+    // What the PM tells the agent in the chat: the urgent requests, with the uploads' erasure.
+    let pm_store = construct_agent::records::data_dir()
+        .ok()
+        .map(|dir| construct_agent::activity::urgent::Urgent::open(&dir));
+    if let Some(pm_store) = &pm_store {
+        activity.set_urgent(pm_store.clone());
+    }
     let model_state = construct_agent::model::ModelState::default();
     let settings = open_settings();
     let dashboard = open_dashboard(settings.clone());
@@ -476,7 +483,17 @@ fn with_chat(
                         .with_recorder(activity.recorder())
                 })
                 .map(|chat| chat.with_claude_code(dir.join(construct_agent::workspace::DIR_NAME)))
-                .map(|chat| with_file_tools(chat, &dir, render_tool))
+                .map(|chat| {
+                    let pm = activity.urgent().map_or_else(Vec::new, |urgent| {
+                        construct_agent::chat::pm::tools(
+                            &dir,
+                            activity,
+                            &urgent,
+                            construct_agent::chat::pm::sessions_of(activity, handle),
+                        )
+                    });
+                    with_file_tools(chat, &dir, render_tool, pm)
+                })
                 .map(|chat| match manage {
                     Some(manage) => chat.with_observer(manage.observer()),
                     None => chat,
@@ -544,6 +561,7 @@ fn with_file_tools(
     chat: construct_agent::chat::Chat,
     dir: &std::path::Path,
     render_tool: Option<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
+    pm_tools: Vec<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
 ) -> construct_agent::chat::Chat {
     use construct_agent::chat::tool::{chat_list, setup_list};
     let workspace = match construct_agent::workspace::Workspace::open(dir) {
@@ -553,7 +571,8 @@ fn with_file_tools(
             return chat;
         }
     };
-    // The names, texts and order of the tools are in the tool file, read here once.
+    // The names, texts and order of the tools are in the tool file, read here once; the PM's tools
+    // (`chat::pm`) carry their own and follow them.
     let render = render_tool.is_some();
     let setup = setup_list(
         construct_agent::chat::tool::setup_tools(&workspace, render_tool.clone()),
@@ -566,7 +585,9 @@ fn with_file_tools(
     match chat_list(
         construct_agent::chat::tool::standard_tools(&workspace, render_tool),
         render,
-    ) {
+    )
+    .and_then(|tools| tools.extended(pm_tools).map_err(|e| e.to_string()))
+    {
         Ok(tools) => chat.with_tools(tools),
         Err(e) => tool_file_refused(&e),
     }

@@ -41,6 +41,8 @@ pub mod findings;
 pub mod rules;
 pub mod screen_time;
 pub mod tasks;
+pub mod upload;
+pub mod urgent;
 
 /// The database the store lives in; the agent creates it when it is missing.
 pub const DBNAME: &str = "activity";
@@ -598,7 +600,7 @@ impl Store {
                 tasks: tasks
                     .get(&(tool.clone(), session.clone()))
                     .cloned()
-                    .unwrap_or_default(),
+                    .unwrap_or_else(|| upload_task(&tool, &session)),
                 unattended: rules::is_unattended(
                     row.try_get("person_prompts").map_err(fail)?,
                     row.try_get("unattended_prompts").map_err(fail)?,
@@ -723,6 +725,23 @@ fn is_utc_time(time: &str) -> bool {
     time.ends_with('Z')
         && time.as_bytes().get(10) == Some(&b'T')
         && time::OffsetDateTime::parse(time, &time::format_description::well_known::Rfc3339).is_ok()
+}
+
+/// The task of an uploaded session, which has no setup label: its kind names the task and the
+/// activity. Other sessions have none until the setup gives it.
+fn upload_task(tool: &str, session: &str) -> Vec<tasks::Task> {
+    if tool != upload::SOURCE {
+        return Vec::new();
+    }
+    let Some(kind) = session.split('-').next().and_then(upload::Kind::parse) else {
+        return Vec::new();
+    };
+    vec![tasks::Task {
+        name: kind.task_name().to_owned(),
+        product: String::new(),
+        activity: kind.activity().to_owned(),
+        unclear: false,
+    }]
 }
 
 /// Whether the store counts the record at all: tool calls and results carry no activity, and
@@ -1003,8 +1022,22 @@ async fn touch(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_activity, is_utc_time};
+    use super::{is_activity, is_utc_time, upload_task};
     use connectors::{Author, Mark, Record, Role, Turn};
+
+    #[test]
+    fn an_uploaded_session_is_a_task_of_its_kind_and_no_other_session_is() {
+        let task = upload_task("upload", "transcript-00ff");
+        assert_eq!(task.len(), 1);
+        assert_eq!(task[0].activity, "Meetings");
+        assert_eq!(
+            upload_task("upload", "email-1")[0].activity,
+            "Communication"
+        );
+        assert_eq!(upload_task("upload", "chat-1")[0].name, "Uploaded chats");
+        assert!(upload_task("upload", "other-1").is_empty());
+        assert!(upload_task("claude", "transcript-1").is_empty());
+    }
 
     #[test]
     fn only_real_utc_times_written_with_z_count() {

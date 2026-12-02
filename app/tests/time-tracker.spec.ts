@@ -574,3 +574,27 @@ test('with only unmatched work every activity says "Not recorded"', async ({ ses
     await screenshotBothThemes(page, 'time-tracker-activities-none');
   });
 });
+
+// The agent moves an urgent request into an activity of its own (its tests cover that); this
+// covers the drawing only: a task of an activity outside the common list shows in the rows by
+// activity type and in the task list.
+test('a task of an activity outside the common list shows by activity type and in the tasks', async ({
+  session,
+}) => {
+  const urgent: Task = {
+    name: 'Fix the checkout for the launch partner',
+    project: 'Website',
+    activity: 'Urgent request',
+    ticket: 'WEB-130',
+    minutes: 95,
+  };
+  const agent = newAgent({ matched: [urgent, ...weekTasks.slice(0, 4)] });
+  await withAgent(session, agent, async (page) => {
+    await page.locator('#spent-by-activity').click();
+    const rows = page.locator('#spent-time-spent li');
+    await expect(rows.filter({ hasText: 'Urgent request' })).toContainText('1 h 35 min · 9%');
+    const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
+    await expect(tasks.filter({ hasText: 'Website · Urgent request · WEB-130' })).toHaveCount(1);
+    await screenshotBothThemes(page, 'time-tracker-urgent-request');
+  });
+});

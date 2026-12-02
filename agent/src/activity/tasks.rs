@@ -64,7 +64,7 @@ static HIDDEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}--[\u{200C}\u{200D}]]").expect("a fixed pattern"));
 
 /// The text on one line, with the hidden characters out, cut to [`MAX_NAME`].
-fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     // Whitespace becomes a space first, so a line break is not taken out with the controls; the
     // hidden characters go next, and the words are joined last, so no stray space is left.
     let spaced: String = text

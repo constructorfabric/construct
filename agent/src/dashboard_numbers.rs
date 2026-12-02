@@ -782,7 +782,10 @@ pub(crate) fn read_data(
         .block_on(async {
             Ok(Data {
                 // The read of the store is shared by the asks that come together; each takes its copy.
-                sessions: store.session_minutes().await?.to_vec(),
+                sessions: crate::activity::urgent::split(
+                    store.session_minutes().await?.to_vec(),
+                    &feed.urgent_requests(),
+                ),
                 blocks: match source {
                     Source::AiSessions => Arc::default(),
                     Source::OnScreen => store.screen_blocks().await?,
