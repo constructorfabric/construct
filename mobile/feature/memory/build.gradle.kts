@@ -32,6 +32,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":core:construct"))
+            implementation(libs.datetime)
+            implementation(libs.serialization.json)
             implementation(libs.compose.runtime)
         }
         androidMain.dependencies {

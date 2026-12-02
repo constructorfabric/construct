@@ -141,7 +141,13 @@ class MainActivity : ComponentActivity() {
                     ) { page, openComputer ->
                         when (page) {
                             Page.Memory -> {
-                                MemoryScreen(state, onRefresh = memory.holder::refresh)
+                                MemoryScreen(
+                                    state,
+                                    onRefresh = memory.holder::refresh,
+                                    onSpace = memory.holder::chooseSpace,
+                                    onKind = memory.holder::chooseKind,
+                                    onSearch = memory.holder::search,
+                                )
                             }
 
                             Page.Dashboard -> {

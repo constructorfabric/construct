@@ -1,0 +1,70 @@
+package cf.construct.mobile.feature.memory
+
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** The label of a tab, as the computer's Memory page words it: a person is a colleague at work. */
+internal fun tabLabel(
+    kind: String,
+    space: MemorySpace,
+): String =
+    when (kind) {
+        "project" -> "Projects"
+        "product" -> "Products"
+        "activity" -> "Activities"
+        "team" -> "Teams"
+        "competitor" -> "Competitors"
+        "person" -> if (space == MemorySpace.WORK) "Colleagues" else "People"
+        "customer" -> "Customers"
+        "partner" -> "Partners"
+        else -> kind
+    }
+
+internal fun spaceLabel(space: MemorySpace): String = if (space == MemorySpace.WORK) "Work" else "Personal"
+
+/** The plural of a kind, in lower case, for "Search projects…". */
+internal fun searchHint(
+    kind: String,
+    space: MemorySpace,
+): String = "Search ${tabLabel(kind, space).lowercase(Locale.ENGLISH)}…"
+
+/** "2 h ago", "Yesterday", "Last week". */
+internal fun agoText(ago: Ago): String =
+    when (ago.unit) {
+        AgoUnit.NOW -> "Just now"
+        AgoUnit.MINUTES -> "${ago.count} min ago"
+        AgoUnit.HOURS -> "${ago.count} h ago"
+        AgoUnit.YESTERDAY -> "Yesterday"
+        AgoUnit.DAYS -> "${ago.count} days ago"
+        AgoUnit.LAST_WEEK -> "Last week"
+        AgoUnit.WEEKS -> "${ago.count} weeks ago"
+        AgoUnit.DATE -> ago.date?.let(::dayText).orEmpty()
+    }
+
+/** A `YYYY-MM-DD` day as "23 Nov". */
+internal fun dayText(day: String): String =
+    runCatching {
+        LocalDate
+            .parse(
+                day,
+            ).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
+    }.getOrDefault(day)
+
+private fun shortDay(day: String): String =
+    runCatching { LocalDate.parse(day).format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)) }.getOrDefault(day)
+
+/** The next open item with its due mark: "Send the script · Overdue, was due 23 Nov". */
+internal fun nextText(next: MemoryNext): String {
+    val due = next.due ?: return next.text
+    val days = next.dueInDays ?: 0
+    val mark =
+        when {
+            next.tone == DueTone.OVERDUE -> "Overdue, was due ${shortDay(due)}"
+            days == 0 -> "Due today"
+            days == 1 -> "Due tomorrow"
+            next.tone == DueTone.SOON -> "Due in $days days, ${shortDay(due)}"
+            else -> "Due ${shortDay(due)}"
+        }
+    return "${next.text} · $mark"
+}
