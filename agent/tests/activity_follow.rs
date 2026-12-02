@@ -531,6 +531,7 @@ async fn the_erasure_leaves_no_activity_row_and_the_store_is_built_again_from_th
     // The list of the stores, as `main` builds it: the files go first, then the rows made from
     // them. Removing the activity time from the list makes this test fail.
     let settings = Settings::open(&stand.root.join("config")).unwrap();
+    common::stand::answer(&settings);
     let manage = Manager::open(&stand.root.join("manage"), settings, Link::default()).unwrap();
     let stores = own_stores(
         &erase,

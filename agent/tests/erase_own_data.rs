@@ -139,6 +139,7 @@ impl Stand {
         let (home, data) = (root.join("home"), root.join("data"));
         fs::create_dir_all(&home).unwrap();
         let settings = Settings::open(&root.join("config")).unwrap();
+        common::stand::answer(&settings);
         let model = json!({ "model": { "base_url": provider_url, "model": "m", "api_key": "k" } });
         settings
             .apply(Update::parse(&model.to_string()).unwrap())

@@ -93,6 +93,7 @@ impl Stand {
         let data = base.join("data");
         let (addr, bodies) = provider(turns(&base));
         let settings = Settings::open(&base.join("config")).unwrap();
+        common::stand::answer(&settings);
         if setup.model {
             use_provider(&settings, addr);
         }

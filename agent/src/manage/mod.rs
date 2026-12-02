@@ -3,9 +3,9 @@
 //! with the turns before it as context. The route plans with the model inside the request, so
 //! prompts go one at a time from a queue on a thread of their own, and the readers never wait.
 //!
-//! A prompt typed after the agent's first start is *live* and goes out by itself. An older one is
-//! history and goes out only when the user runs `backfill`, because every prompt costs a model
-//! call. A live prompt goes before the rest of a backfill. It waits for the call in progress, and
+//! A prompt typed after the agent's first start, and after the person agreed to collection, is
+//! *live* and goes out by itself. An older one is history and goes out only when the user runs
+//! `backfill`, because every prompt costs a model call. A live prompt goes before the rest of a backfill. It waits for the call in progress, and
 //! after a failed or refused prompt for the pause that follows (`Timing`).
 //!
 //! The journal (see [`journal`]) keeps what was sent, so a restart, a crash or a second
@@ -189,6 +189,7 @@ impl Default for BackfillRequest {
 
 struct Inner {
     data_dir: PathBuf,
+    /// The agent's first start; see `since` for where history ends.
     first_start: String,
     tools: Vec<&'static str>,
     settings: Settings,
@@ -412,24 +413,23 @@ impl Manager {
     /// It is refused while an erasure runs, and when the host cannot be asked: collection then
     /// stays off. The error is a fixed plain reason.
     ///
+    /// The guard is on the switch as saved, not on whether collection is on: an erasure always
+    /// switches it off first (see `erase`), so a switch that is on has seen no erasure since the
+    /// last guarded switch-on. The answer to the first-start question on a new install, whose
+    /// switch is on, is therefore saved at once, host or not; after a "Delete everything" it waits
+    /// for the host like any switch-on.
+    ///
     /// # Errors
     /// The reason the change was refused.
     pub fn apply_settings(&self, update: Update) -> Result<(), String> {
         if !update.turns_collection_on() {
-            return self
-                .inner
-                .settings
-                .apply(update)
-                .map_err(|e| e.as_str().into());
+            return self.apply(update);
         }
+        // Every update that switches collection on is decided and saved under the lock, which an
+        // erasure holds while it switches collection off: none writes it back on behind one.
         let _held = lock(&self.inner.person);
-        // Read under the lock: an erasure that ran meanwhile has switched collection off.
-        if self.collection_on() {
-            return self
-                .inner
-                .settings
-                .apply(update)
-                .map_err(|e| e.as_str().into());
+        if self.inner.settings.collection().enabled {
+            return self.apply(update);
         }
         let Some(connection) = self.inner.link.get() else {
             return Err("collection stays off: the Construct host is not ready yet".into());
@@ -443,6 +443,10 @@ impl Manager {
             person::turn_personalization_on(&connection)
                 .map_err(|reason| format!("collection stays off: {reason}"))?;
         }
+        self.apply(update)
+    }
+
+    fn apply(&self, update: Update) -> Result<(), String> {
         self.inner
             .settings
             .apply(update)
@@ -450,7 +454,7 @@ impl Manager {
     }
 
     fn collection_on(&self) -> bool {
-        self.inner.settings.collection().enabled
+        self.inner.settings.collection_on()
     }
 
     fn set_collection(&self, on: bool) -> Result<(), crate::settings::Error> {
@@ -520,9 +524,19 @@ impl Inner {
         self.enqueue(prompt);
     }
 
-    /// Whether the prompt was typed after the agent's first start.
+    /// Where history ends: the agent's first start, or the moment the person answered the
+    /// first-start question when that came later. The settings note that moment wherever the
+    /// answer is saved, so a prompt typed before the person agreed is never live.
+    fn since(&self) -> String {
+        match self.settings.answered_at() {
+            Some(answered) if compare_times(&answered, &self.first_start).is_gt() => answered,
+            _ => self.first_start.clone(),
+        }
+    }
+
+    /// Whether the prompt was typed after history ended (see `since`).
     fn is_live(&self, prompt: &Prompt) -> bool {
-        compare_times(&prompt.time, &self.first_start).is_ge()
+        compare_times(&prompt.time, &self.since()).is_ge()
     }
 
     /// Queues a live prompt.
@@ -594,13 +608,14 @@ impl Inner {
         let all = self
             .prompts()
             .map_err(|e| format!("cannot read the records: {e}"))?;
+        let first_start = self.since();
         let candidates: Vec<Prompt> = {
             let journal = lock(&self.journal);
             all.into_iter()
                 .filter(|p| {
                     self.settings.collects(&p.tool)
                         && compare_times(&p.time, &since).is_ge()
-                        && compare_times(&p.time, &self.first_start).is_lt()
+                        && compare_times(&p.time, &first_start).is_lt()
                         && !journal.is_done(p.key())
                 })
                 .collect()
@@ -675,7 +690,7 @@ impl Inner {
             backfill["error"] = error.clone().into();
         }
         let mut facts = json!({
-            "since": self.first_start,
+            "since": self.since(),
             "sent": sent,
             "added": counts.added,
             "unsure": counts.unsure,

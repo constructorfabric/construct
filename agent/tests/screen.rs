@@ -39,8 +39,13 @@ impl Dirs {
         Self { root }
     }
 
+    /// The settings of a person who has answered the first-start question.
     fn settings(&self) -> Settings {
-        Settings::open(&self.root.join("config")).unwrap()
+        let settings = Settings::open(&self.root.join("config")).unwrap();
+        settings
+            .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
+        settings
     }
 
     fn data(&self) -> PathBuf {
@@ -277,6 +282,34 @@ fn with_the_setting_off_nothing_is_stored_and_the_row_says_off() {
     assert_eq!(row["state"], "off");
     assert_eq!(row["reason"], "switched off");
     assert_eq!(row["samples_today"], 0);
+}
+
+#[test]
+fn nothing_is_sampled_before_the_person_answers_the_first_start_question() {
+    let dirs = Dirs::new();
+    // A fresh install: the switch is on, and the person has not answered yet.
+    let settings = Settings::open(&dirs.root.join("config")).unwrap();
+    set(&settings, r#"{"collection":{"screen":true}}"#);
+    let signals = FakeSignals::new(Ok(reading(1)));
+    let screen = Screen::with_timing(
+        settings.clone(),
+        &dirs.data(),
+        signals.clone(),
+        FakeClock::at_noon(),
+        Duration::from_secs(5),
+        CALL_LIMIT,
+    );
+    screen.tick();
+    assert!(!dirs.screen_dir().exists());
+    assert_eq!(signals.reads.load(Ordering::SeqCst), 0);
+    let row = screen.status();
+    assert_eq!(row["state"], "off");
+    assert_eq!(row["reason"], "collection is not agreed to yet");
+
+    // Once the person agrees, the switch they kept on takes effect.
+    set(&settings, r#"{"answered":true}"#);
+    screen.tick();
+    assert!(dirs.screen_dir().exists());
 }
 
 #[test]

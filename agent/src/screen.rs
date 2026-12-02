@@ -549,6 +549,8 @@ impl Screen {
         let c = inner.settings.collection();
         if !inner.signals.supported() {
             Some("not supported on this computer")
+        } else if !inner.settings.answered() {
+            Some("collection is not agreed to yet")
         } else if !c.enabled {
             Some("all collection is off")
         } else if !inner.settings.collects(SOURCE) {

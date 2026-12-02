@@ -17,6 +17,22 @@ impl Drop for Agent {
     }
 }
 
+/// Saves that the person has answered the first-start question, in the settings of an agent run
+/// with `HOME` and `XDG_CONFIG_HOME` under `dir`: before that the agent reads nothing.
+#[allow(clippy::unwrap_used)] // a failed setup is a failed test
+fn answer(dir: &std::path::Path) {
+    let config = construct_agent::settings::config_dir_from(
+        Some(dir.join("config")),
+        Some(dir.join("home")),
+        cfg!(target_os = "macos"),
+    )
+    .unwrap();
+    construct_agent::settings::Settings::open(&config)
+        .unwrap()
+        .apply(construct_agent::settings::Update::parse(r#"{"answered":true}"#).unwrap())
+        .unwrap();
+}
+
 #[test]
 fn the_agent_follows_the_claude_logs_of_its_home() {
     let dir = std::env::temp_dir().join(format!("agent-run-{}", std::process::id()));
@@ -32,11 +48,13 @@ fn the_agent_follows_the_claude_logs_of_its_home() {
         ),
     )
     .unwrap();
+    answer(&dir);
 
     let agent = Agent(
         Command::new(env!("CARGO_BIN_EXE_construct-agent"))
             .arg("run")
             .env("HOME", dir.join("home"))
+            .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_RUNTIME_DIR", dir.join("run"))
             .env("XDG_DATA_HOME", dir.join("data"))
             .env("TMPDIR", dir.join("run"))
@@ -103,10 +121,13 @@ fn the_agent_leaves_out_the_claude_sessions_it_runs_itself() {
         .unwrap();
     }
 
+    answer(&dir);
+
     let agent = Agent(
         Command::new(env!("CARGO_BIN_EXE_construct-agent"))
             .arg("run")
             .env("HOME", dir.join("home"))
+            .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_RUNTIME_DIR", dir.join("run"))
             .env("XDG_DATA_HOME", dir.join("data"))
             .env("TMPDIR", dir.join("run"))
