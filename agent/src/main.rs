@@ -332,7 +332,7 @@ fn run() -> std::io::Result<()> {
         // The activity store is a copy of the records, made in a task of its own: the host does
         // not wait for it and a stop signal cancels it. Without it the agent still runs.
         let activity_task = if let Some(db) = database.as_ref() {
-            start_activity(db, &activity).await
+            start_activity(db, &activity, settings.as_ref().map(|s| (s, &model_state))).await
         } else {
             activity.off("the database is not running");
             None
@@ -800,6 +800,10 @@ async fn start_construct(
 async fn start_activity(
     db: &construct_agent::database::Database,
     feed: &construct_agent::activity::Feed,
+    model: Option<(
+        &construct_agent::settings::Settings,
+        &construct_agent::model::ModelState,
+    )>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     use construct_agent::activity::{DBNAME, Store};
     use construct_agent::records::{self, FileSink};
@@ -811,6 +815,7 @@ async fn start_activity(
     }
     let socket_dir = db.paths().socket_dir.clone();
     let feed = feed.clone();
+    let model = model.map(|(settings, state)| (settings.clone(), state.clone()));
     Some(tokio::spawn(async move {
         let opened = async {
             let store = Store::open(&socket_dir).await.map_err(|e| e.to_string())?;
@@ -823,7 +828,32 @@ async fn start_activity(
                     .map_err(construct_agent::workspace::Error::from)
                     .and_then(|dir| construct_agent::workspace::Workspace::open(&dir))
                 {
-                    feed.watch_findings(std::sync::Arc::new(workspace));
+                    let workspace = std::sync::Arc::new(workspace);
+                    feed.watch_findings(workspace.clone());
+                    // The agent labels the sessions itself; it ends with the feed.
+                    let labeller = model.as_ref().and_then(|(settings, state)| {
+                        let gateway = construct_agent::activity::label::gateway(settings, state)?;
+                        let data = records::data_dir().ok()?;
+                        Some(
+                            construct_agent::activity::label::Labeller::new(
+                                workspace,
+                                FileSink::new(&data),
+                                settings.clone(),
+                                std::sync::Arc::new(gateway),
+                            )
+                            .with_feed(feed.clone()),
+                        )
+                    });
+                    tokio::select! {
+                        () = feed.run(&store, &files) => {}
+                        () = async {
+                            match labeller {
+                                Some(labeller) => labeller.run().await,
+                                None => std::future::pending().await,
+                            }
+                        } => {}
+                    }
+                    return;
                 }
                 feed.run(&store, &files).await;
             }

@@ -36,7 +36,7 @@ const MAX_QUEUED_LOOKS: usize = 10_000;
 /// The most turn text the queue holds.
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 /// The file of the setup findings in the workspace.
-const FINDINGS_FILE: &str = "findings.json";
+pub(crate) const FINDINGS_FILE: &str = "findings.json";
 /// How often the file of the findings is looked at while no record comes.
 pub const FINDINGS_POLL: Duration = Duration::from_secs(5);
 
@@ -261,16 +261,27 @@ impl Feed {
         watch.checked = Some(Instant::now());
         self.0.findings_reads.fetch_add(1, Ordering::Relaxed);
         let read = tokio::task::spawn_blocking(move || {
-            workspace.read_whole(FINDINGS_FILE, crate::dashboard_document::MAX_BYTES)
+            let findings =
+                workspace.read_whole(FINDINGS_FILE, crate::dashboard_document::MAX_BYTES);
+            // The labels the agent made itself; a missing or unreadable file holds none.
+            let labels = workspace
+                .read_whole(
+                    super::label::LABELS_FILE,
+                    crate::dashboard_document::MAX_BYTES,
+                )
+                .unwrap_or_default();
+            (findings, labels)
         })
         .await;
-        let text = match read {
-            Ok(Ok(text)) => text,
-            Ok(Err(crate::workspace::Error::NotFound)) => String::new(),
-            Ok(Err(e)) => return Self::unusable(watch, &format!("{e}")),
+        let (text, labels) = match read {
+            Ok((Ok(text), labels)) => (text, labels),
+            Ok((Err(crate::workspace::Error::NotFound), labels)) => (String::new(), labels),
+            Ok((Err(e), _)) => return Self::unusable(watch, &format!("{e}")),
             Err(_) => return,
         };
-        if watch.seen.as_deref() == Some(text.as_str()) {
+        // What was applied is both files: a change in either is read.
+        let seen = format!("{text}\0{labels}");
+        if watch.seen.as_deref() == Some(seen.as_str()) {
             return;
         }
         let findings = if text.is_empty() {
@@ -278,8 +289,12 @@ impl Feed {
         } else if let Some(found) = Findings::try_parse(&text) {
             found
         } else {
-            watch.seen = Some(text);
+            watch.seen = Some(seen);
             return Self::unusable(watch, "it is not a JSON object");
+        };
+        let findings = match serde_json::from_str::<serde_json::Value>(&labels) {
+            Ok(root) => findings.with_labels(super::tasks::parse(&root)),
+            Err(_) => findings,
         };
         match store.set_findings(findings).await {
             Ok(changed) => {
@@ -287,7 +302,7 @@ impl Feed {
                     "setup findings read, {} sessions assigned again",
                     changed.len()
                 ));
-                watch.seen = Some(text);
+                watch.seen = Some(seen);
             }
             // The next look tries again.
             Err(e) => Self::log(&format!("setup findings not applied: {e}")),

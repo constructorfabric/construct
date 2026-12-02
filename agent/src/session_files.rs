@@ -20,7 +20,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use connectors::{Author, Record, Role, compare_times, minute_of};
+use connectors::{Author, Record, Role, Turn, compare_times, minute_of};
 use regex::Regex;
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -309,6 +309,61 @@ fn render(tool: &str, session: &str, records: &[Record], cleaner: &mut Cleaner) 
     }
     // The workspace refuses a NUL byte, and one in a turn must not fail the whole run.
     Some(out.replace('\0', ""))
+}
+
+/// The most turns of a session an excerpt keeps, spread over the session.
+const EXCERPT_TURNS: usize = 10;
+/// The most characters of one turn an excerpt keeps.
+const EXCERPT_TURN: usize = 500;
+
+/// A short account of a session for the labels: its header and up to [`EXCERPT_TURNS`] of its
+/// turns, spread over the whole session, each with what looks like a secret hidden first and then
+/// cut to [`EXCERPT_TURN`] characters, and the whole cut to `max`. A turn that ran unattended is
+/// left out. `None` when the session has nothing to say.
+pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize) -> Option<String> {
+    let first = records
+        .iter()
+        .map(Record::time)
+        .min_by(|a, b| compare_times(a, b))?;
+    let last = records
+        .iter()
+        .map(Record::time)
+        .max_by(|a, b| compare_times(a, b))?;
+    let mut typed: Vec<&Turn> = records
+        .iter()
+        .filter_map(|r| match r {
+            Record::Turn(t) if t.author != Author::Unattended => Some(t),
+            _ => None,
+        })
+        .collect();
+    typed.sort_by(|a, b| compare_times(&a.time, &b.time));
+    let mut out = format!(
+        "tool: {tool}\nsession: {}\nfolder: {}\nbranch: {}\nfirst: {first}\nlast: {last}\n",
+        one_line(session),
+        one_line(&mask_secrets(
+            records.iter().find_map(folder_of).unwrap_or("")
+        )),
+        one_line(&mask_secrets(
+            records.iter().find_map(branch_of).unwrap_or("")
+        )),
+    );
+    // The first and the last turn and the ones between at even steps.
+    let kept = typed.len().min(EXCERPT_TURNS);
+    let picks: BTreeSet<usize> = (0..kept)
+        .map(|i| i * (typed.len() - 1) / (kept - 1).max(1))
+        .collect();
+    for turn in picks.into_iter().filter_map(|i| typed.get(i)) {
+        // The secrets first: a token the cut would split is not matched afterwards.
+        let masked = mask_secrets(&turn.text.replace('\0', ""));
+        let text: String = one_line(&masked).chars().take(EXCERPT_TURN).collect();
+        let role = if turn.role == Role::User {
+            "user"
+        } else {
+            "assistant"
+        };
+        let _ = write!(out, "\n[{}] {role}: {text}\n", turn.time);
+    }
+    Some(out.chars().take(max).collect())
 }
 
 fn one_line(text: &str) -> String {

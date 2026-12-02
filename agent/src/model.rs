@@ -219,6 +219,22 @@ impl ModelGateway {
         self
     }
 
+    /// Answer the calls with Claude Code too, in a folder of the data directory that its reader
+    /// skips. Without a data directory such a call is refused.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn with_data_claude(self) -> Self {
+        match crate::records::data_dir() {
+            Ok(data) => self.with_claude(crate::claude_model::ClaudeModel::new(
+                data.join(crate::workspace::GATEWAY_DIR_NAME),
+            )),
+            Err(e) => {
+                eprintln!("model: Claude Code cannot answer model calls: {e}");
+                self
+            }
+        }
+    }
+
     /// One attempt: the answer's status and body, or why there is none.
     async fn attempt(
         &self,

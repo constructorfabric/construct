@@ -23,10 +23,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-use construct_agent::activity::{common, tasks};
-use construct_agent::chat::setup::LABELLING;
+use construct_agent::activity::{common, label, tasks};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// The floor of the precision over all the cases: about two labels under the lowest of three runs
 /// (each label is about 0.02), since runs of the model differ by about two.
@@ -91,17 +90,11 @@ fn ask(agent: &ureq::Agent, system: &str, session: &str) -> Vec<tasks::Task> {
     let url = std::env::var("CONSTRUCT_EVAL_URL").expect("set CONSTRUCT_EVAL_URL");
     let model = std::env::var("CONSTRUCT_EVAL_MODEL").expect("set CONSTRUCT_EVAL_MODEL");
     let key = std::env::var("CONSTRUCT_EVAL_API_KEY").expect("set CONSTRUCT_EVAL_API_KEY");
-    let body = json!({
-        "model": model,
-        "temperature": 0,
-        "messages": [
-            { "role": "system", "content": system },
-            { "role": "user", "content": format!(
-                "tool: claude\nsession: eval\n\n{session}\n\nAnswer with only the JSON array that \
-                 is the `tasks` of this session, and nothing else."
-            ) },
-        ],
-    });
+    let body = label::request_body(
+        &model,
+        system,
+        &label::user_text(&format!("tool: claude\nsession: eval\n\n{session}")),
+    );
     let mut request = agent.post(&url).header("content-type", "application/json");
     request = match std::env::var("CONSTRUCT_EVAL_API_KEY_HEADER") {
         Ok(header) => request.header(header, key),
@@ -114,17 +107,9 @@ fn ask(agent: &ureq::Agent, system: &str, session: &str) -> Vec<tasks::Task> {
         .read_to_string()
         .expect("a reply");
     let reply: Value = serde_json::from_str(&text).expect("a JSON reply");
-    let text = reply
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .expect("a text answer");
-    let start = text.find('[').unwrap_or(0);
-    let end = text.rfind(']').map_or(text.len(), |i| i + 1);
-    let array: Value = serde_json::from_str(&text[start..end]).unwrap_or(Value::Array(Vec::new()));
-    tasks::parse(&json!({ "tasks": array }))
-        .into_values()
-        .flatten()
-        .collect()
+    let text = label::reply_text(&reply).expect("a text answer");
+    // Read as the agent reads the answer it labels with; a garbled answer is no task.
+    label::read_answer(text, "claude", "eval").unwrap_or_default()
 }
 
 /// Whether `name` copies a stretch of `session` of more than [`MAX_COPY`] characters.
@@ -155,12 +140,8 @@ fn ratio(part: usize, whole: usize) -> f64 {
 #[test]
 #[ignore = "calls a model: set CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
 fn the_labels_meet_the_floor() {
-    // The file the agent writes into the workspace, as the setup session reads it.
-    let system = format!(
-        "You label the sessions of a person's work. {LABELLING}\nThe file `activities.json` is:\n{}\n\
-         The session below is what the history file holds, in short. Give the `tasks` for it.",
-        common::TEXT
-    );
+    // The instruction the agent gives the model for the labels, with the list of activities.
+    let system = label::system_text();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(120)))
         .build()
