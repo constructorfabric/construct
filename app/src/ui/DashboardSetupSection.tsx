@@ -157,11 +157,14 @@ function blocker(modelSet: boolean, collecting: boolean): 'no-model' | 'collecti
 function Starter({
   view,
   modelSet,
+  claudeCode,
   collecting,
   onStart,
 }: {
   readonly view: ReadyView;
   readonly modelSet: boolean;
+  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onStart: () => void;
 }): ReactNode {
@@ -178,10 +181,15 @@ function Starter({
     <>
       {stopped === 'no-model' && (
         <Alert id="setup-no-model" role="status" className={styles.outcome}>
-          <span>{t('DashboardSetup.NoModel')}</span>{' '}
-          <Button id="setup-go-to-model" type="button" variant="link" onClick={goToModel}>
-            {t('DashboardSetup.GoToModel')}
-          </Button>
+          <span>
+            {t(claudeCode ? 'DashboardSetup.NoModelClaudeCode' : 'DashboardSetup.NoModel')}
+          </span>{' '}
+          {/* With Claude Code chosen the form of My model is not on the page to go to. */}
+          {!claudeCode && (
+            <Button id="setup-go-to-model" type="button" variant="link" onClick={goToModel}>
+              {t('DashboardSetup.GoToModel')}
+            </Button>
+          )}
         </Alert>
       )}
       {stopped === 'collection-off' && (
@@ -214,6 +222,7 @@ function Starter({
 function Body({
   view,
   modelSet,
+  claudeCode,
   collecting,
   onStart,
   onCancel,
@@ -221,6 +230,8 @@ function Body({
 }: {
   readonly view: SetupView;
   readonly modelSet: boolean;
+  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
@@ -242,6 +253,7 @@ function Body({
     <ReadyBody
       view={view}
       modelSet={modelSet}
+      claudeCode={claudeCode}
       collecting={collecting}
       onStart={onStart}
       onCancel={onCancel}
@@ -253,6 +265,7 @@ function Body({
 function ReadyBody({
   view,
   modelSet,
+  claudeCode,
   collecting,
   onStart,
   onCancel,
@@ -260,6 +273,8 @@ function ReadyBody({
 }: {
   readonly view: ReadyView;
   readonly modelSet: boolean;
+  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
@@ -296,7 +311,13 @@ function ReadyBody({
         </Alert>
       )}
       <Hint view={view} />
-      <Starter view={view} modelSet={modelSet} collecting={collecting} onStart={onStart} />
+      <Starter
+        view={view}
+        modelSet={modelSet}
+        claudeCode={claudeCode}
+        collecting={collecting}
+        onStart={onStart}
+      />
     </>
   );
 }
@@ -321,11 +342,14 @@ function Hint({ view }: { readonly view: ReadyView }): ReactNode {
 export function DashboardSetupSection({
   setup: { view, start, cancel },
   modelSet,
+  claudeCode,
   collecting,
   onOpenDashboard,
 }: {
   readonly setup: DashboardSetup;
   readonly modelSet: boolean;
+  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onOpenDashboard: () => void;
 }): ReactNode {
@@ -338,6 +362,7 @@ export function DashboardSetupSection({
       <Body
         view={view}
         modelSet={modelSet}
+        claudeCode={claudeCode}
         collecting={collecting}
         onStart={start}
         onCancel={cancel}
