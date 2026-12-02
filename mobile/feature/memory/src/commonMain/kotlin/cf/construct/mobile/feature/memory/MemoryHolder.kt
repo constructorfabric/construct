@@ -125,7 +125,7 @@ class MemoryHolder(
                 kind = kind,
                 search = searchText,
                 rows = rows,
-                nothingLearned = !loading && book.things.isEmpty(),
+                nothingLearned = !loading && failure == null && book.things.isEmpty(),
             )
     }
 }

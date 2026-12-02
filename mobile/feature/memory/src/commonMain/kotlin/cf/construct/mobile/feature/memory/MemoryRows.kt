@@ -41,6 +41,7 @@ internal fun MemoryFact.spaceOfThing(): MemorySpace =
 
 private fun MemoryFact.text(key: String): String {
     val field = (value as? JsonObject)?.get(key) as? JsonPrimitive
+    // A JSON null has the content "null": it is no text.
     return field?.takeIf { it.isString }?.content ?: field?.content?.takeIf { it != "null" }.orEmpty()
 }
 

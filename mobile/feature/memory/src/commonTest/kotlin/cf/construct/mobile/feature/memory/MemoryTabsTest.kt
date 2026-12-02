@@ -364,6 +364,64 @@ class MemoryTabsTest {
         }
 
     @Test
+    fun aFailedFirstReadSaysWhyAndNotThatNothingIsLearned() =
+        runTest {
+            val pushed = Pushed(this, emptyList())
+            pushed.facts.value = Outcome.Failed("offline")
+            val holder = MemoryHolder(pushed, backgroundScope, { now }, TimeZone.UTC)
+            runCurrent()
+
+            val state = holder.state.value
+            assertFalse(state.loading)
+            assertEquals("offline", state.failure)
+            assertFalse(state.nothingLearned)
+        }
+
+    @Test
+    fun theWorkTabsFollowTheOrderOfTheComputersPage() =
+        runTest {
+            val kinds = listOf("partner", "customer", "person", "competitor", "team", "activity", "product", "project")
+            val (holder, _) = holder(kinds.mapIndexed { i, kind -> thing("k$i", kind, "Name $i") })
+
+            assertEquals(
+                listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner"),
+                holder.state.value.tabs
+                    .map { it.kind },
+            )
+        }
+
+    @Test
+    fun theDueDayAndTheAgoFollowTheTimeZone() =
+        runTest {
+            // 23:30 UTC on 10 Jan is already 11 Jan in Tokyo, so a task due on 11 Jan is due today there.
+            val late = Instant.parse("2026-01-10T23:30:00Z")
+            val facts =
+                listOf(
+                    thing("p1", "project", "A", storedAt = "2026-01-10T23:00:00Z"),
+                    commitment("x", "p1", "Send", due = "2026-01-11"),
+                )
+            val pushed = Pushed(this, facts)
+            val tokyo = MemoryHolder(pushed, backgroundScope, { late }, TimeZone.of("Asia/Tokyo"))
+            val utc = MemoryHolder(pushed, backgroundScope, { late }, TimeZone.UTC)
+            runCurrent()
+
+            assertEquals(
+                0,
+                tokyo.state.value.rows
+                    .single()
+                    .next
+                    ?.dueInDays,
+            )
+            assertEquals(
+                1,
+                utc.state.value.rows
+                    .single()
+                    .next
+                    ?.dueInDays,
+            )
+        }
+
+    @Test
     fun agoFollowsTheSteps() {
         fun at(time: String) = ago(Instant.parse(time), now, TimeZone.UTC)
         assertEquals(Ago(AgoUnit.NOW), at("2026-01-10T07:59:40Z"))

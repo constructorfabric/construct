@@ -65,6 +65,6 @@ data class MemoryState(
     val search: String = "",
     /** The things of the open tab whose name holds [search], in the order of their names. */
     val rows: List<MemoryRow> = emptyList(),
-    /** Whether the copy holds no thing at all, once it has been read: nothing is learned yet. */
+    /** Whether the copy was read without a failure and holds no thing at all: nothing is learned yet. */
     val nothingLearned: Boolean = false,
 )

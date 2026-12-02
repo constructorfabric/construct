@@ -56,6 +56,11 @@ fun MemoryScreen(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
 
+            // A first read that failed has nothing to show but its reason, above.
+            state.failure != null && state.facts.isEmpty() -> {
+                Unit
+            }
+
             state.nothingLearned -> {
                 Message("Nothing is learned yet. What Construct learns about your work and life shows here.")
             }
