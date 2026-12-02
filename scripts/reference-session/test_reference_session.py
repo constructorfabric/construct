@@ -4,6 +4,9 @@
     python3 -m unittest discover -s scripts/reference-session
 """
 
+import contextlib
+import io
+import json
 import os
 import subprocess
 import sys
@@ -11,6 +14,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -257,10 +261,153 @@ class HumanAbortTest(unittest.TestCase):
         self.assertEqual(events[-1]["reason"], "abort-front")
 
 
+class ReadingsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = rs.make_plan(7, 130)
+        cls.session, cls.events, cls.mac = run_dry(cls.plan)
+        cls.readings = [e for e in cls.events if e["ev"] == "reading"]
+
+    def test_there_is_a_reading_about_every_mean_gap(self):
+        expected = 130 * 60 / rs.READING_MEAN_S
+        self.assertGreater(len(self.readings), expected * 0.6)
+        self.assertLess(len(self.readings), expected * 1.4)
+
+    def test_the_gaps_are_random_within_their_bounds(self):
+        gaps = [b["t"] - a["t"] for a, b in zip(self.readings, self.readings[1:])]
+        self.assertGreaterEqual(min(gaps), rs.READING_MIN_GAP_S)
+        self.assertLessEqual(max(gaps), rs.READING_MAX_GAP_S + 5)
+        self.assertGreater(len({round(g) for g in gaps}), 20)
+
+    def test_each_reading_keeps_a_screenshot_and_a_text_in_the_runs_folder(self):
+        folder = self.session.dir / "readings"
+        for r in self.readings:
+            png = folder / f"{r['n']:04d}.png"
+            data = json.loads((folder / f"{r['n']:04d}.json").read_text())
+            self.assertTrue(png.exists())
+            self.assertEqual(data["shot"], png.name)
+            self.assertTrue(data["title"].startswith("window of "))
+            self.assertTrue(data["text"].startswith("text of "))
+            self.assertEqual(r["shot_bytes"], png.stat().st_size)
+            self.assertEqual(r["text_chars"], len(data["text"]))
+
+    def test_the_record_holds_only_sizes_and_times_of_the_readings(self):
+        text = self.session.record.path.read_text()
+        self.assertNotIn("window of ", text)
+        self.assertNotIn("text of ", text)
+        self.assertNotIn(".png", text)
+        for r in self.readings:
+            self.assertEqual(
+                set(r), {"t", "ev", "n", "app", "shot_bytes", "text_chars", "nodes", "shot_ms", "text_ms"}
+            )
+
+    def test_a_reading_is_of_the_window_the_segment_shows(self):
+        starts = [e for e in self.events if e["ev"] == "seg_start"]
+        by_target = {e["i"]: self.plan[e["i"]].target for e in starts}
+        for r in self.readings:
+            seg = max((e for e in starts if e["t"] <= r["t"]), key=lambda e: e["t"])
+            target = by_target[seg["i"]]
+            app = rs.CHATS[target].app if target in rs.CHATS else rs.APPS[target]
+            self.assertEqual(r["app"], {"Terminal": rs.TERMINAL_BUNDLE, "Claude": rs.CLAUDE_APP_BUNDLE,
+                                        "Chrome": rs.CHROME_BUNDLE}[app])
+
+    def test_the_readings_do_not_change_the_plan_or_the_prompts(self):
+        clock = rs.FakeClock()
+        off = rs.Session(rs.FakeMac(clock), clock, self.plan, "test", 1, "full", Path(tempfile.mkdtemp()),
+                         dry_run=True, readings=False)
+        off.run()
+        events = rs.read_record(off.record.path)
+        self.assertFalse(any(e["ev"] == "reading" for e in events))
+        prompts = lambda evs: [(e["chat"], e["n"]) for e in evs if e["ev"] == "prompt"]  # noqa: E731
+        self.assertEqual(prompts(events), prompts(self.events))
+        self.assertFalse((off.dir / "readings").exists())
+
+    def test_the_report_counts_the_readings_and_shows_none_of_them(self):
+        report = rs.render_report(self.events)
+        self.assertIn("## Readings", report)
+        self.assertIn(f"At {len(self.readings)} random moments", report)
+        self.assertNotIn("window of ", report)
+
+    def test_a_reader_that_fails_is_counted_and_named_a_few_times_only(self):
+        class NoText(rs.FakeMac):
+            def window_text(self, pid, tree):
+                raise RuntimeError("no front window to read")
+
+        session, events, _ = run_dry(rs.make_plan(7, 130), NoText)
+        got = [e for e in events if e["ev"] == "reading"]
+        self.assertGreater(len(got), 100)
+        self.assertTrue(all(r["text_chars"] == 0 and r["shot_bytes"] > 0 for r in got))
+        named = [e for e in events if e["ev"] == "problem" and e["step"] == "reading"]
+        self.assertEqual(len(named), 3)
+        self.assertEqual(events[-1]["reason"], "done")
+
+
+class QuietAndRetryTest(unittest.TestCase):
+    START = 1_800_000_000.0
+
+    def test_it_waits_until_the_mac_has_had_no_input_for_the_asked_time(self):
+        clock = rs.FakeClock()
+        mac = rs.FakeMac(clock)
+        mac.human_at = clock.now()
+        self.assertTrue(rs.wait_quiet(mac, clock, 1800, 7200))
+        self.assertGreaterEqual(clock.now() - self.START, 1800)
+        self.assertLess(clock.now() - self.START, 1800 + 31)
+
+    def test_it_gives_up_when_the_mac_never_gets_quiet(self):
+        class Busy(rs.FakeMac):
+            def idle_s(self):
+                return 5.0
+
+        clock = rs.FakeClock()
+        self.assertFalse(rs.wait_quiet(Busy(clock), clock, 1800, 3600))
+
+    def test_a_person_ends_the_attempt_and_the_next_one_starts_clean(self):
+        class Person(rs.FakeMac):
+            """Uses the computer at five looks, from the 300th second on, and then leaves."""
+
+            looks = 0
+
+            def front(self):
+                if self.clock.now() > QuietAndRetryTest.START + 300 and self.looks < 5:
+                    self.looks += 1
+                    self.human_at = self.clock.now()
+                return super().front()
+
+        home = Path(tempfile.mkdtemp())
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(rs, "FakeMac", Person), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = rs.main(["run", "--dry-run", "--home", str(home), "--quiet-s", "60", "--attempts", "2"])
+        self.assertEqual(code, 0)
+        self.assertIn("attempt 1 dropped", err.getvalue())
+        folders = list((home / "runs").iterdir())
+        self.assertEqual(len(folders), 1)
+        events = rs.read_record(folders[0] / "record.jsonl")
+        self.assertEqual(sum(1 for e in events if e["ev"] == "session"), 1)
+        self.assertFalse(any(e["ev"] == "foreign_input" for e in events))
+        self.assertEqual(events[-1]["reason"], "done")
+
+    def test_the_last_attempt_is_kept_even_when_a_person_ended_it(self):
+        class Person(rs.FakeMac):
+            def front(self):
+                if self.clock.now() > QuietAndRetryTest.START + 300:
+                    self.human_at = self.clock.now()
+                return super().front()
+
+        home = Path(tempfile.mkdtemp())
+        with mock.patch.object(rs, "FakeMac", Person), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = rs.main(["run", "--dry-run", "--home", str(home)])
+        self.assertEqual(code, 1)
+        folders = list((home / "runs").iterdir())
+        self.assertEqual(len(folders), 1)
+        self.assertEqual(rs.read_record(folders[0] / "record.jsonl")[-1]["reason"], "abort-person")
+
+
 class FakeMacGrantTest(unittest.TestCase):
     def test_a_missing_grant_is_named_and_stops_the_run(self):
         class NoGrant(rs.FakeMac):
-            def check_grants(self):
+            def check_grants(self, readings=True):
                 raise rs.NeedsGrant("Accessibility is not granted to the program that starts it")
 
         _, events, _ = run_dry(rs.make_plan(7, 130), NoGrant)

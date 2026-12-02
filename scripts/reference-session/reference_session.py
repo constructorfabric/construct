@@ -74,6 +74,15 @@ FOCUS_LOST_TICKS = 4
 FOCUS_RETRIES = 3
 # Input that the script did not make, seen twice within this many seconds, is a person.
 FOREIGN_WINDOW_S = 30.0
+# The readings: at random moments the script keeps a screenshot, the text of the front window
+# and the front app with its window title. The gaps are exponential around this mean, never
+# shorter than the minimum and never longer than the maximum.
+READING_MEAN_S = 40.0
+READING_MIN_GAP_S = 10.0
+READING_MAX_GAP_S = 160.0
+# What the text reader may spend on one window: nodes of the accessibility tree, and seconds.
+AX_MAX_NODES = 2500
+AX_MAX_SECONDS = 4.0
 
 HOME_ENV = "REFSESSION_HOME"
 CLAUDE_APP_BUNDLE = "com.anthropic.claudefordesktop"
@@ -413,6 +422,41 @@ def table(header: list[str], rows: list[list[str]], right: frozenset[int] = froz
     return "\n".join(out)
 
 
+def readings_section(readings: list[dict]) -> list[str]:
+    """What the readings were: how many, how far apart, and of which application. Their content
+    is in the run's folder; the record holds only sizes and times."""
+    if not readings:
+        return []
+    gaps = [b["t"] - a["t"] for a, b in zip(readings, readings[1:])]
+    shots = sum(1 for r in readings if r["shot_bytes"] > 0)
+    texts = sum(1 for r in readings if r["text_chars"] > 0)
+    per_app: dict[str, list[dict]] = defaultdict(list)
+    for r in readings:
+        per_app[r["app"]].append(r)
+    rows = [
+        [app, str(len(rs)), str(sum(1 for r in rs if r["shot_bytes"] > 0)),
+         str(sum(1 for r in rs if r["text_chars"] > 0))]
+        for app, rs in sorted(per_app.items())
+    ]  # fmt: skip
+    out = [
+        "## Readings",
+        "",
+        f"At {len(readings)} random moments the script kept a screenshot, the text of the front "
+        "window read through Accessibility, and the front application with its window title. "
+        "They are in the run's folder and nowhere else: this record holds only their sizes and "
+        f"times. The mean gap between two readings was {_mmss(sum(gaps) / len(gaps)) if gaps else '0:00'}"
+        f" (minutes:seconds); {shots} screenshots and {texts} window texts were kept.",
+        "",
+        table(
+            ["application in front", "readings", "screenshots", "window texts"],
+            rows,
+            right=frozenset({1, 2, 3}),
+        ),
+        "",
+    ]
+    return out
+
+
 def render_report(events: list[dict]) -> str:
     """The reference report: the person's time per chat and per application for one run."""
     start = next((e for e in events if e["ev"] == "session"), None)
@@ -500,6 +544,7 @@ def render_report(events: list[dict]) -> str:
             target, person = key.split(":")
             rows.append([scene, target, person, _mmss(sec)])
     out += [table(["scene", "front", "person", "time"], rows, right=frozenset({3})), ""]
+    out += readings_section([e for e in events if e["ev"] == "reading"])
     if problems:
         out += ["## Problems met", ""]
         out += [f"- `{p['step']}`: {p['what']}" for p in problems]
@@ -610,6 +655,37 @@ class Mac:
         cf.CFDictionaryGetValue.restype = ctypes.c_void_p
         cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         ax.AXIsProcessTrusted.restype = ctypes.c_bool
+        cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+        cf.CFGetTypeID.restype = ctypes.c_ulong
+        cf.CFGetTypeID.argtypes = [ctypes.c_void_p]
+        cf.CFStringGetTypeID.restype = ctypes.c_ulong
+        cf.CFArrayGetTypeID.restype = ctypes.c_ulong
+        cf.CFStringGetLength.restype = ctypes.c_long
+        cf.CFStringGetLength.argtypes = [ctypes.c_void_p]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32,
+        ]  # fmt: skip
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        cf.CFRetain.restype = ctypes.c_void_p
+        cf.CFRetain.argtypes = [ctypes.c_void_p]
+        ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
+        ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int32]
+        ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+        ax.AXUIElementCopyAttributeValue.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+        ]  # fmt: skip
+        ax.AXUIElementSetAttributeValue.restype = ctypes.c_int32
+        ax.AXUIElementSetAttributeValue.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ]  # fmt: skip
+        ax.AXUIElementSetMessagingTimeout.restype = ctypes.c_int32
+        ax.AXUIElementSetMessagingTimeout.argtypes = [ctypes.c_void_p, ctypes.c_float]
+        self.cf_true = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue")
+        self.ax_on: set[int] = set()  # the processes whose accessibility tree was asked for
         self.chrome_pid = 0
         self.chrome_dir: Path | None = None
 
@@ -648,11 +724,16 @@ class Mac:
             int(pid.group(1)) if pid else 0,
         )
 
-    def check_grants(self) -> None:
+    def check_grants(self, readings: bool = True) -> None:
         if not self.ax.AXIsProcessTrusted():
             raise NeedsGrant(
                 "Accessibility is not granted to the program that starts this script "
                 "(System Settings, Privacy and Security, Accessibility)"
+            )
+        if readings and not self.cg.CGPreflightScreenCaptureAccess():
+            raise NeedsGrant(
+                "Screen Recording is not granted to the program that starts this script "
+                "(System Settings, Privacy and Security, Screen & System Audio Recording)"
             )
         try:
             self.osa('tell application "System Events" to get name of first process', [])
@@ -665,6 +746,105 @@ class Mac:
     def screen(self) -> tuple[int, int]:
         b = self.cg.CGDisplayBounds(self.cg.CGMainDisplayID())
         return int(b.size.w), int(b.size.h)
+
+    # -- the readings
+
+    def screenshot(self, path: Path) -> int:
+        """A PNG of the main display, silent. Returns its size in bytes."""
+        _run(["screencapture", "-x", "-m", "-t", "png", str(path)], timeout=30)
+        return path.stat().st_size
+
+    def _cfstr(self, text: str) -> int:
+        return self.cf.CFStringCreateWithCString(None, text.encode(), 0x08000100)
+
+    def _py_str(self, ref: int | None) -> str | None:
+        """The text of a CFString, None for anything else."""
+        if not ref or self.cf.CFGetTypeID(ref) != self.cf.CFStringGetTypeID():
+            return None
+        size = self.cf.CFStringGetLength(ref) * 4 + 1
+        buf = ctypes.create_string_buffer(size)
+        if not self.cf.CFStringGetCString(ref, buf, size, 0x08000100):
+            return None
+        return buf.value.decode("utf-8", "replace")
+
+    def _attr(self, element: int, name: str) -> int | None:
+        """An attribute of an accessibility element; the caller releases it."""
+        key = self._cfstr(name)
+        try:
+            out = ctypes.c_void_p()
+            err = self.ax.AXUIElementCopyAttributeValue(element, key, ctypes.byref(out))
+            return out.value if err == 0 else None
+        finally:
+            self.cf.CFRelease(key)
+
+    def _attr_str(self, element: int, name: str) -> str | None:
+        ref = self._attr(element, name)
+        if ref is None:
+            return None
+        try:
+            return self._py_str(ref)
+        finally:
+            self.cf.CFRelease(ref)
+
+    def _children(self, element: int) -> list[int]:
+        """The children of an element, each retained for the caller."""
+        ref = self._attr(element, "AXChildren")
+        if ref is None:
+            return []
+        try:
+            if self.cf.CFGetTypeID(ref) != self.cf.CFArrayGetTypeID():
+                return []
+            return [
+                self.cf.CFRetain(self.cf.CFArrayGetValueAtIndex(ref, i))
+                for i in range(self.cf.CFArrayGetCount(ref))
+            ]
+        finally:
+            self.cf.CFRelease(ref)
+
+    def window_text(self, pid: int, tree: bool) -> tuple[str, str, int]:
+        """What the accessibility interface says of the front window of a process: its title, the
+        text it holds (every value, title and description, once, in the order of the tree), and
+        how many elements were visited. `tree` asks an Electron app or Chrome to build its tree,
+        which they do only for a client that asks."""
+        app = self.ax.AXUIElementCreateApplication(pid)
+        if not app:
+            raise RuntimeError(f"no accessibility element for process {pid}")
+        queue: list[int] = []
+        try:
+            self.ax.AXUIElementSetMessagingTimeout(app, 2.0)
+            if tree and pid not in self.ax_on:
+                for name in ("AXManualAccessibility", "AXEnhancedUserInterface"):
+                    key = self._cfstr(name)
+                    self.ax.AXUIElementSetAttributeValue(app, key, self.cf_true)
+                    self.cf.CFRelease(key)
+                self.ax_on.add(pid)
+                time.sleep(1.0)  # the tree is built after the request
+            window = self._attr(app, "AXFocusedWindow") or self._attr(app, "AXMainWindow")
+            if window is None:
+                raise RuntimeError(f"process {pid} has no front window to read")
+            title = self._attr_str(window, "AXTitle") or ""
+            queue.append(window)
+            seen: set[str] = set()
+            parts: list[str] = []
+            nodes = 0
+            deadline = time.monotonic() + AX_MAX_SECONDS
+            while queue and nodes < AX_MAX_NODES and time.monotonic() < deadline:
+                element = queue.pop(0)
+                nodes += 1
+                try:
+                    for name in ("AXValue", "AXTitle", "AXDescription"):
+                        text = self._attr_str(element, name)
+                        if text and text.strip() and text not in seen:
+                            seen.add(text)
+                            parts.append(text)
+                    queue.extend(self._children(element))
+                finally:
+                    self.cf.CFRelease(element)
+            return title, "\n".join(parts), nodes
+        finally:
+            for element in queue:
+                self.cf.CFRelease(element)
+            self.cf.CFRelease(app)
 
     # -- input, as a person gives it
 
@@ -809,11 +989,20 @@ class FakeMac:
     def front(self) -> Front | None:
         return self.in_front
 
-    def check_grants(self) -> None:
+    def check_grants(self, readings: bool = True) -> None:
         pass
 
     def screen(self) -> tuple[int, int]:
         return 1440, 932
+
+    def screenshot(self, path: Path) -> int:
+        self.calls.append(("screenshot", path.name))
+        path.write_bytes(b"\x89PNG fake")
+        return path.stat().st_size
+
+    def window_text(self, pid: int, tree: bool) -> tuple[str, str, int]:
+        self.calls.append(("window-text", pid))
+        return f"window of {self.in_front.name}", f"text of {self.in_front.name}", 3
 
     def nudge(self) -> None:
         self.calls.append(("nudge",))
@@ -1045,10 +1234,17 @@ class Session:
         profile: str,
         home: Path,
         dry_run: bool = False,
+        readings: bool = True,
     ) -> None:
         self.mac, self.clock, self.plan = mac, clock, plan
         self.run_id, self.seed, self.profile = run_id, seed, profile
         self.dry = dry_run
+        self.readings_on = readings
+        # Its own generator: the readings never change what the plan is for a seed.
+        self.reading_rng = random.Random(seed ^ 0x5EED)
+        self.reading_n = 0
+        self.reading_problems: dict[str, int] = defaultdict(int)
+        self.next_reading: float | None = None
         self.dir = home / "runs" / run_id
         self.work = home / "work"
         self.record = Record(self.dir / "record.jsonl", clock)
@@ -1082,7 +1278,7 @@ class Session:
     # -- setup
 
     def preflight(self) -> None:
-        self.mac.check_grants()
+        self.mac.check_grants(self.readings_on)
         if self.mac.locked_or_off():
             raise Abort("locked", "the screen is locked or the display is off")
         if not self.dry:
@@ -1172,6 +1368,61 @@ class Session:
                     continue
                 return front
         return None
+
+    # -- the readings: kept in the run's folder, never in the record
+
+    def reading_due(self) -> bool:
+        if not self.readings_on:
+            return False
+        if self.next_reading is None:
+            self.schedule_reading()
+            return False
+        return self.clock.now() >= self.next_reading
+
+    def schedule_reading(self) -> None:
+        gap = self.reading_rng.expovariate(1.0 / READING_MEAN_S)
+        self.next_reading = self.clock.now() + min(READING_MAX_GAP_S, max(READING_MIN_GAP_S, gap))
+
+    def reading_failed(self, kind: str, n: int, error: Exception) -> None:
+        """A failed reading is counted in the record; the first few are also named."""
+        self.reading_problems[kind] += 1
+        if self.reading_problems[kind] <= 3:
+            self.problem("reading", f"{n}: the {kind} failed: {error}")
+
+    def take_reading(self, front: Front) -> None:
+        """A screenshot, the text of the front window and the front app with its window title, kept
+        in `readings/` of the run's folder. The record gets only the sizes and the times."""
+        self.schedule_reading()
+        self.reading_n += 1
+        n = self.reading_n
+        folder = self.dir / "readings"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        shot = folder / f"{n:04d}.png"
+        fields: dict = {"n": n, "app": front.bundle, "shot_bytes": 0, "text_chars": 0, "nodes": 0}
+        data: dict = {
+            "n": n, "app": front.name, "bundle": front.bundle, "pid": front.pid,
+            "t_shot": None, "t_text": None, "title": "", "text": "", "shot": shot.name,
+        }  # fmt: skip
+        data["t_shot"] = self.clock.now()
+        began = time.perf_counter()
+        try:
+            fields["shot_bytes"] = self.mac.screenshot(shot)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            self.reading_failed("screenshot", n, e)
+        fields["shot_ms"] = round((time.perf_counter() - began) * 1000)
+        data["t_text"] = self.clock.now()
+        began = time.perf_counter()
+        try:
+            title, text, nodes = self.mac.window_text(front.pid, front.bundle != TERMINAL_BUNDLE)
+            data["title"], data["text"] = title, text
+            fields["text_chars"], fields["nodes"] = len(text), nodes
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            self.reading_failed("window text", n, e)
+        fields["text_ms"] = round((time.perf_counter() - began) * 1000)
+        path = folder / f"{n:04d}.json"
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        path.chmod(0o600)
+        self.record.write("reading", **fields)
 
     def terminal_window_is(self, cid: str) -> bool:
         try:
@@ -1274,12 +1525,11 @@ class Session:
         while self.clock.now() < end:
             self.clock.sleep(min(TICK_S, max(0.0, end - self.clock.now())))
             if self.foreign_input():
-                if seg.person == "present":
-                    # One blip is no one at the keyboard; a person who uses the computer makes
-                    # input again and again.
-                    if len(self.foreign_seen) >= 2:
-                        raise Abort("person", "input that the script did not make, again and again")
-                elif seg.person == "away":
+                # One blip is no one at the keyboard; a person who uses the computer makes input
+                # again and again, and then the attempt is over.
+                if len(self.foreign_seen) >= 2:
+                    raise Abort("person", "input that the script did not make, again and again")
+                if seg.person != "present":
                     # The idle time started over: the stretch is cut, and goes on from here.
                     self.record.write("seg_end", i=seg.i, nudges=nudges, cut="foreign",
                                       idle_s=round(self.mac.idle_s(), 1))  # fmt: skip
@@ -1295,6 +1545,8 @@ class Session:
             current = self.mac.front()
             if current and current.bundle == front.bundle and current.pid == front.pid:
                 lost = 0
+                if self.reading_due():
+                    self.take_reading(current)
                 continue
             lost += 1
             if lost >= FOCUS_LOST_TICKS:
@@ -1372,7 +1624,8 @@ class Session:
             self.record.write(
                 "session", run=self.run_id, seed=self.seed, profile=self.profile,
                 planned_s=sum(s.seconds for s in self.plan), idle_limit_s=IDLE_LIMIT_S,
-                nudge_every_s=NUDGE_EVERY_S, host=host_facts(),
+                nudge_every_s=NUDGE_EVERY_S, readings=self.readings_on,
+                reading_mean_s=READING_MEAN_S, host=host_facts(),
             )  # fmt: skip
             self.open_chats()
             self.t_start = self.clock.now()
@@ -1445,6 +1698,23 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "run":
             s.add_argument("--dry-run", action="store_true")
             s.add_argument("--home", type=Path, default=None, help=f"default: ${HOME_ENV}")
+            s.add_argument(
+                "--no-readings", action="store_true",
+                help="keep no screenshots and window texts",
+            )  # fmt: skip
+            s.add_argument(
+                "--quiet-s", type=int, default=0,
+                help="start only when the Mac has had no input for this many seconds",
+            )  # fmt: skip
+            s.add_argument(
+                "--attempts", type=int, default=1,
+                help="when a person's input ends an attempt, drop everything it kept and wait "
+                "for the next quiet time; this many attempts at most",
+            )  # fmt: skip
+            s.add_argument(
+                "--wait-hours", type=float, default=12.0,
+                help="give up waiting for a quiet Mac after this long",
+            )  # fmt: skip
     r = sub.add_parser("report")
     r.add_argument("record", type=Path)
     r.add_argument("-o", "--output", type=Path)
@@ -1481,14 +1751,44 @@ def main(argv: list[str] | None = None) -> int:
     else:
         clock = Clock()
         mac = Mac()
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    run_id = f"{args.profile}-s{args.seed}-{stamp}"
-    session = Session(mac, clock, plan, run_id, args.seed, args.profile, home, args.dry_run)
-    reason = session.run()
-    report = session.dir / "report.md"
-    report.write_text(render_report(read_record(session.record.path)), encoding="utf-8")
-    print(f"{reason}: {session.record.path}\n{report}")
-    return 0 if reason == "done" else 1
+    for attempt in range(1, max(1, args.attempts) + 1):
+        if args.quiet_s and not wait_quiet(mac, clock, args.quiet_s, args.wait_hours * 3600):
+            print("refsess: the Mac did not stay quiet in time, nothing was started", file=sys.stderr)
+            return 2
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        run_id = f"{args.profile}-s{args.seed}-{stamp}"
+        session = Session(
+            mac, clock, plan, run_id, args.seed, args.profile, home, args.dry_run,
+            readings=not args.no_readings,
+        )  # fmt: skip
+        reason = session.run()
+        if reason == "abort-person" and attempt < args.attempts:
+            # A person came to the Mac: nothing of this attempt is kept, and the next one starts
+            # at the next quiet time.
+            shutil.rmtree(session.dir, ignore_errors=True)
+            print(
+                f"refsess: attempt {attempt} dropped: a person used the Mac; its folder is deleted",
+                file=sys.stderr,
+            )
+            continue
+        report = session.dir / "report.md"
+        report.write_text(render_report(read_record(session.record.path)), encoding="utf-8")
+        print(f"{reason}: {session.record.path}\n{report}")
+        return 0 if reason == "done" else 1
+    return 1
+
+
+def wait_quiet(mac, clock: Clock, quiet_s: float, give_up_s: float) -> bool:
+    """Waits until the Mac has had no input for `quiet_s` seconds. False when `give_up_s`
+    passed first."""
+    began = clock.now()
+    while mac.idle_s() < quiet_s:
+        if clock.now() - began > give_up_s:
+            return False
+        # The idle time is measured from the last input, so it can only fall from here when
+        # someone uses the Mac; the wait ends no sooner than `quiet_s` after that input.
+        clock.sleep(min(30.0, max(1.0, quiet_s - mac.idle_s())))
+    return True
 
 
 if __name__ == "__main__":
