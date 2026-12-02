@@ -2,9 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NodeResult, ProfileCategory } from '../memory-protocol';
 import { lostAgent as message } from './lost-agent';
 import { withOwned } from './memory-model';
+import { readTracked } from './memory-tracker';
+import type { Tracked } from './memory-tracker';
 
 /** How often the open page asks for the profile's version. */
 const versionPollMs = 3000;
+
+/**
+ * How often the open page asks what the Time tracker counted. Each answer counts the history of
+ * the week in the agent, so it is as seldom as the Time tracker's own recount; after a failed read
+ * the next look asks again.
+ */
+const trackerPollMs = 15_000;
 
 /** What the page knows of the person's profile. */
 export type MemoryState =
@@ -15,6 +24,11 @@ export type MemoryState =
       readonly categories: readonly ProfileCategory[];
       /** Whether the agent collects the user's work; `null` when the settings could not say. */
       readonly collecting: boolean | null;
+      /**
+       * What the Time tracker counted in the current week; `null` while it has no block of tasks
+       * or has not answered yet, and the profile then stands as it is.
+       */
+      readonly tracked: Tracked | null;
     };
 
 /** What the last forget came to; it stays until the next one. */
@@ -150,6 +164,29 @@ export function useMemory(): Memory {
   useEffect(() => {
     let cancelled = false;
     let version: number | null = null;
+    /** What the Time tracker last counted; a read that fails leaves it as it was. */
+    let tracked: Tracked | null = null;
+    let trackerFailure = '';
+    /** When the Time tracker was last read well; 0 until then, so a failed read is asked again. */
+    let trackerReadAt = 0;
+    /** Asks the Time tracker again; answers whether what it counted is not what was known. */
+    const readTracker = async (): Promise<boolean> => {
+      const read = await readTracked(new Date());
+      if (read.kind === 'failed') {
+        // The next look asks again; the reason is told once, not at every look.
+        if (read.reason !== trackerFailure) {
+          trackerFailure = read.reason;
+          console.warn(`Memory could not read what the Time tracker counted: ${read.reason}`);
+        }
+        return false;
+      }
+      trackerFailure = '';
+      trackerReadAt = Date.now();
+      const next = read.kind === 'tracked' ? read.tracked : null;
+      const changed = JSON.stringify(next) !== JSON.stringify(tracked);
+      tracked = next;
+      return changed;
+    };
     let loaded = false;
     let looking = false;
     const fail = (reason: string): void => {
@@ -165,6 +202,7 @@ export function useMemory(): Memory {
       const [profile, settings] = await Promise.all([
         window.constructAgent.getMemoryProfile(),
         window.constructAgent.getSettings(),
+        readTracker(),
       ]);
       // A read before a forget may still hold the node: the next look reads it again.
       if (cancelled || startedAt !== deleted.current) {
@@ -184,6 +222,7 @@ export function useMemory(): Memory {
         kind: 'ready',
         categories: profile.categories,
         collecting: settings.ok ? settings.collection.enabled : null,
+        tracked,
       });
     };
     const look = async (): Promise<void> => {
@@ -212,6 +251,16 @@ export function useMemory(): Memory {
           loaded = false;
         } else if (reply.version !== version) {
           await load();
+        } else if (
+          Date.now() - trackerReadAt >= trackerPollMs &&
+          (await readTracker()) &&
+          !cancelled
+        ) {
+          // The week moved on, or a project got its first minutes: the profile is as it was.
+          const counted = tracked;
+          setState((current) =>
+            current.kind === 'ready' ? { ...current, tracked: counted } : current,
+          );
         }
       } catch (error) {
         fail(message(error));

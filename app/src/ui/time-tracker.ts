@@ -48,6 +48,14 @@ export function hasTracker(document: DashboardDocument | null): boolean {
   return document?.widgets.some(isTrackerWidget) === true;
 }
 
+/** The block of the document that lists the tasks: the one the exports and Memory count from. */
+export function trackerBlock(document: DashboardDocument): Widget | undefined {
+  return (
+    document.widgets.find((one) => one.kind === 'task_list') ??
+    document.widgets.find((one) => one.kind === 'time_spent')
+  );
+}
+
 /** The period of a block of the Time tracker: its own, else the one the Day / Week switch names. */
 export function trackerPeriod(widget: Widget, view: TrackerView): Period {
   return widget.period ?? (view === 'day' ? 'today' : 'this_week');

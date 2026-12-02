@@ -26,6 +26,7 @@ import {
   spentByValues,
   spentRows,
   tasksOf,
+  trackerBlock,
   trackerPeriod,
   trackerTime,
 } from './time-tracker';
@@ -58,9 +59,7 @@ export function exportBlock(
   view: TrackerView,
   day: Date,
 ): TrackerExport | null {
-  const widget =
-    document.widgets.find((one) => one.kind === 'task_list') ??
-    document.widgets.find((one) => one.kind === 'time_spent');
+  const widget = trackerBlock(document);
   const counted = widget === undefined ? undefined : numbers.get(widget.id);
   const from = counted === undefined ? null : tasksFrom(counted);
   return widget === undefined || from === null
