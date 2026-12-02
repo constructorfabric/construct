@@ -1,10 +1,5 @@
 import {
   Alert,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   Heading,
   Progress,
   Table,
@@ -39,6 +34,9 @@ import { takeRowsBack } from './focus-after-show';
 import { ProjectMenu } from './ProjectMenu';
 import type { ProjectActions } from './ProjectMenu';
 import { useSize } from './useSize';
+import { TaskListCard, TimeSpentCard } from './TimeTracker';
+import { WidgetCard } from './WidgetCard';
+import type { TrackerView } from './time-tracker';
 
 /** The colours of the two series, from the kit's chart tokens. */
 const seriesColour = {
@@ -53,36 +51,6 @@ type Series = keyof typeof seriesColour;
 function shortDay(label: string): string {
   return (
     dateOfLabel(label)?.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) ?? label
-  );
-}
-
-function WidgetCard({
-  title,
-  period,
-  reader,
-  children,
-}: {
-  readonly title: string;
-  readonly period: string;
-  /** The body is text to read: it is a stop of its own for the keyboard, which scrolls it. */
-  readonly reader?: boolean;
-  readonly children: ReactNode;
-}): ReactNode {
-  return (
-    <Card className={styles.widgetCard}>
-      <CardHeader>
-        <CardTitle render={<h2 />}>{title}</CardTitle>
-        <CardDescription>{period}</CardDescription>
-      </CardHeader>
-      <CardContent
-        className={
-          reader === true ? `${styles.widgetBody} ${styles.widgetReader}` : styles.widgetBody
-        }
-        {...(reader === true ? { tabIndex: 0, role: 'region', 'aria-label': title } : {})}
-      >
-        {children}
-      </CardContent>
-    </Card>
   );
 }
 
@@ -364,6 +332,7 @@ export function DashboardWidget({
   widget,
   numbers,
   day,
+  view,
   onChange,
 }: {
   readonly document: DashboardDocument;
@@ -371,9 +340,21 @@ export function DashboardWidget({
   readonly numbers: WidgetNumbers | undefined;
   /** The day the page stands on: the period of a widget is counted from it. */
   readonly day: Date;
+  /** The Day / Week switch of the Time tracker, which its blocks count by. */
+  readonly view: TrackerView;
   readonly onChange: (changes: readonly ProjectChange[]) => void;
 }): ReactNode {
   const [drill, setDrill] = useState<SessionsSource | null>(null);
+  if (widget.kind === 'time_spent') {
+    return (
+      <TimeSpentCard document={document} widget={widget} numbers={numbers} day={day} view={view} />
+    );
+  }
+  if (widget.kind === 'task_list') {
+    return (
+      <TaskListCard document={document} widget={widget} numbers={numbers} day={day} view={view} />
+    );
+  }
   const period = t(`DashboardPage.Period.${widget.period ?? document.period}`);
   const sessions = widget.sessions ?? document.sessions;
   const source = sourceOf(document, widget);

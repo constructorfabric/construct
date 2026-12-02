@@ -39,12 +39,13 @@ use tokio::runtime::Handle;
 use crate::activity::Feed;
 use crate::activity::assign::{self, NO_TICKET};
 use crate::activity::rules::{
-    self, Day, DaysError, Group, Grouping, Kind, PARTS_PER_MINUTE, REACH, SessionMinutes,
-    calculate_named, check_days, minute_number,
+    self, Day, DaysError, Group, Grouping, Kind, LINE_SEPARATOR, PARTS_PER_MINUTE, REACH,
+    SessionMinutes, calculate_named, check_days, minute_number,
 };
 use crate::activity::screen_time::Block;
+use crate::activity::tasks::NO_PRODUCT;
 use crate::dashboard::{
-    ActivityDashboardV2, DashboardV1, Filter, GroupBy, Sessions, Source, Widget, WidgetKind,
+    ActivityDashboardV4, DashboardV1, Filter, GroupBy, Sessions, Source, Widget, WidgetKind,
 };
 use crate::dashboard_document::Dashboard;
 use crate::dashboard_screen::{self, ScreenGrouping};
@@ -94,9 +95,65 @@ pub struct Spec {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub key: String,
+    /// What a row of tasks is made of, when the answer lists tasks.
+    pub task: Option<TaskRow>,
     pub minutes: f64,
     pub share: f64,
     pub sessions: usize,
+}
+
+/// A task of the Time tracker: what the rows of a list of tasks show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRow {
+    pub name: String,
+    /// Empty for a task with no product.
+    pub product: String,
+    pub project: String,
+    pub activity: String,
+    /// Empty for a task with no ticket.
+    pub ticket: String,
+    /// True when the model could not tell which activity the work is.
+    pub unclear: bool,
+}
+
+/// The six parts of a key of [`Grouping::Line`]: name, product, activity, ticket, project and
+/// whether the activity is unclear (`1`, else empty).
+fn line_parts(key: &str) -> Option<[&str; 6]> {
+    let mut parts = key.split(LINE_SEPARATOR);
+    let line = [
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+    ];
+    parts.next().is_none().then_some(line)
+}
+
+impl TaskRow {
+    /// The task a key of [`Grouping::Line`] stands for.
+    fn of(key: &str) -> Option<Self> {
+        let [name, product, activity, ticket, project, unclear] = line_parts(key)?;
+        Some(Self {
+            name: name.to_owned(),
+            // A task with no product has an empty one, as with the ticket.
+            product: if product == NO_PRODUCT {
+                String::new()
+            } else {
+                product.to_owned()
+            },
+            project: project.to_owned(),
+            activity: activity.to_owned(),
+            // The key names a task with no ticket; the row leaves it empty.
+            ticket: if ticket == NO_TICKET {
+                String::new()
+            } else {
+                ticket.to_owned()
+            },
+            unclear: unclear == "1",
+        })
+    }
 }
 
 /// The answer.
@@ -116,9 +173,10 @@ fn minutes(parts: u64) -> f64 {
     parts as f64 / PARTS_PER_MINUTE as f64
 }
 
-fn row(group: Group) -> Row {
+fn row(group: Group, tasks: bool) -> Row {
     Row {
         minutes: minutes(group.parts),
+        task: if tasks { TaskRow::of(&group.key) } else { None },
         key: group.key,
         share: group.share,
         sessions: group.sessions,
@@ -133,16 +191,36 @@ impl Answer {
             "total_minutes": self.total_minutes,
             "session_count": self.sessions,
             "hidden_project_count": self.hidden_projects,
-            "groups": self.groups.iter().map(|g| json!({
-                "key": g.key,
-                "minutes": g.minutes,
-                "share": g.share,
-                "session_count": g.sessions,
-            })).collect::<Vec<_>>(),
+            "groups": self.groups.iter().map(|g| {
+                let mut group = json!({
+                    "key": g.key,
+                    "minutes": g.minutes,
+                    "share": g.share,
+                    "session_count": g.sessions,
+                });
+                if let Some(task) = &g.task {
+                    group["task"] = json!({
+                        "name": task.name,
+                        "product": task.product,
+                        "project": task.project,
+                        "activity": task.activity,
+                        "ticket": task.ticket,
+                        "unclear": task.unclear,
+                    });
+                }
+                group
+            }).collect::<Vec<_>>(),
             "days": self.days.iter().map(|(label, minutes)| json!({
                 "label": label,
                 "minutes": minutes,
             })).collect::<Vec<_>>(),
+            // The common list, for the page to show an activity that has no work: with the rows
+            // of tasks only.
+            "activities": if self.groups.iter().any(|g| g.task.is_some()) {
+                crate::activity::common::to_json()
+            } else {
+                Value::Array(Vec::new())
+            },
         })
     }
 }
@@ -309,7 +387,10 @@ pub fn numbers(
         Some(grouping) => report(grouping)?.groups,
     };
     Ok(Answer {
-        groups: groups.into_iter().map(row).collect(),
+        groups: groups
+            .into_iter()
+            .map(|group| row(group, spec.grouping == Some(Grouping::Line)))
+            .collect(),
         total_minutes: minutes(per_day.total_parts),
         sessions: per_day.sessions,
         days: per_day
@@ -375,6 +456,9 @@ pub(crate) fn grouping_of(group_by: GroupBy) -> Option<Grouping> {
         GroupBy::Ticket => Some(Grouping::Ticket),
         GroupBy::Tool => Some(Grouping::Tool),
         GroupBy::Collection => Some(Grouping::Collection),
+        GroupBy::Activity => Some(Grouping::Activity),
+        GroupBy::Product => Some(Grouping::Product),
+        GroupBy::Task => Some(Grouping::Task),
         GroupBy::Day => Some(Grouping::Day),
         GroupBy::App | GroupBy::Site => None,
     }
@@ -388,7 +472,11 @@ pub(crate) fn screen_grouping_of(group_by: GroupBy) -> Option<ScreenGrouping> {
         GroupBy::App => Some(ScreenGrouping::App),
         GroupBy::Site => Some(ScreenGrouping::Site),
         GroupBy::Day => Some(ScreenGrouping::Day),
-        GroupBy::Tool | GroupBy::Collection => None,
+        GroupBy::Tool
+        | GroupBy::Collection
+        | GroupBy::Activity
+        | GroupBy::Product
+        | GroupBy::Task => None,
     }
 }
 
@@ -406,7 +494,7 @@ pub(crate) fn check_counting(
                 "the time on screen is grouped by project, ticket, app, site or day".to_owned()
             }
             (_, _) => {
-                "AI sessions are grouped by project, ticket, tool, collection or day".to_owned()
+                "AI sessions are grouped by project, ticket, tool, collection, activity, product, task or day".to_owned()
             }
         });
     }
@@ -466,7 +554,7 @@ fn read_days(raw: Vec<RawDay>) -> Result<Vec<Day>, String> {
 
 /// The payload of the dashboard document, read once and typed. The document passed its type, so
 /// a payload that does not read is a fault of the agent, and the request is refused.
-pub(crate) type Payload = ActivityDashboardV2;
+pub(crate) type Payload = ActivityDashboardV4;
 
 pub(crate) fn payload_of(document: Option<&Value>) -> Result<Payload, String> {
     let mut document = document
@@ -487,7 +575,10 @@ pub(crate) fn spec_of(widget: &Widget, payload: &Payload) -> Spec {
     let by = match widget.kind {
         WidgetKind::Table => widget.group_by,
         WidgetKind::DaySummary => Some(GroupBy::Project),
-        WidgetKind::Total | WidgetKind::BarsPerDay => None,
+        WidgetKind::Total
+        | WidgetKind::BarsPerDay
+        | WidgetKind::TimeSpent
+        | WidgetKind::TaskList => None,
     };
     let mut spec = Spec {
         source: widget.source.or(payload.source).unwrap_or_default(),
@@ -498,7 +589,71 @@ pub(crate) fn spec_of(widget: &Widget, payload: &Payload) -> Spec {
         ..Spec::default()
     };
     group(&mut spec, by);
+    // The Time tracker's blocks are counted by task, and the page adds the tasks up by project,
+    // activity or ticket, so that the rows of each way add up to the one total.
+    if matches!(widget.kind, WidgetKind::TaskList | WidgetKind::TimeSpent)
+        && spec.source == Source::AiSessions
+    {
+        spec.grouping = Some(Grouping::Line);
+    }
     spec
+}
+
+/// One task of the Time tracker over some days: what it is and its time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackerLine {
+    pub name: String,
+    pub product: String,
+    pub activity: String,
+    pub ticket: String,
+    pub project: String,
+    pub minutes: f64,
+    pub sessions: usize,
+}
+
+/// The Time tracker over `days`: the tasks of the person's own sessions, each with its time, and the
+/// total and the minutes of each day. The hidden projects and the names are the page's, so the numbers
+/// are those of the computer; the lines add up to the total.
+///
+/// # Errors
+/// Fails when a day is empty or two days overlap.
+pub fn tracker(
+    sessions: &[SessionMinutes],
+    days: &[Day],
+    hidden_projects: &[String],
+    project_names: &BTreeMap<String, String>,
+) -> Result<(Answer, Vec<TrackerLine>), DaysError> {
+    let spec = Spec {
+        kind: Some(Kind::Person),
+        grouping: Some(Grouping::Line),
+        hidden_projects: hidden_projects.to_vec(),
+        project_names: project_names.clone(),
+        ..Spec::default()
+    };
+    let answer = numbers(sessions, days, &spec)?;
+    let lines = answer
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let [name, product, activity, ticket, project, _] = line_parts(&group.key)?;
+            Some(TrackerLine {
+                name: name.to_owned(),
+                product: product.to_owned(),
+                activity: activity.to_owned(),
+                ticket: ticket.to_owned(),
+                project: project.to_owned(),
+                minutes: group.minutes,
+                sessions: group.sessions,
+            })
+        })
+        .collect();
+    Ok((answer, lines))
+}
+
+/// The days of a request's `days` member, read: each a label and its start and end in UTC.
+pub(crate) fn days_of(days: &Value) -> Result<Vec<Day>, String> {
+    let raw: Vec<RawDay> = serde_json::from_value(days.clone()).map_err(|_| "days unreadable")?;
+    read_days(raw)
 }
 
 /// The counting the page applies to a period asked for without a widget: the hidden projects and
@@ -627,7 +782,10 @@ pub(crate) fn read_data(
         .block_on(async {
             Ok(Data {
                 // The read of the store is shared by the asks that come together; each takes its copy.
-                sessions: store.session_minutes().await?.to_vec(),
+                sessions: crate::activity::urgent::split(
+                    store.session_minutes().await?.to_vec(),
+                    &feed.urgent_requests(),
+                ),
                 blocks: match source {
                     Source::AiSessions => Arc::default(),
                     Source::OnScreen => store.screen_blocks().await?,
@@ -684,6 +842,7 @@ mod tests {
 
     fn session(project: &str, minutes: &[i64]) -> SessionMinutes {
         SessionMinutes {
+            tasks: Vec::new(),
             tool: "claude".to_owned(),
             session: project.to_owned(),
             project: project.to_owned(),
@@ -701,6 +860,25 @@ mod tests {
             start,
             end,
         }
+    }
+
+    #[test]
+    fn a_row_is_read_from_a_whole_key_and_from_no_other() {
+        let sep = LINE_SEPARATOR;
+        let whole =
+            format!("Rivals{sep}No product{sep}Market analysis{sep}No ticket{sep}Learn{sep}1");
+        let row = TaskRow::of(&whole).unwrap();
+        assert_eq!(
+            (
+                row.name.as_str(),
+                row.product.as_str(),
+                row.ticket.as_str(),
+                row.unclear
+            ),
+            ("Rivals", "", "", true)
+        );
+        assert!(TaskRow::of(&format!("a{sep}b{sep}c")).is_none());
+        assert!(TaskRow::of(&format!("{whole}{sep}extra")).is_none());
     }
 
     #[test]

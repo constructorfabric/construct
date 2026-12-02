@@ -30,6 +30,7 @@ mod bash;
 pub mod dashboard_view;
 pub mod files;
 pub mod machine;
+pub mod pm;
 pub mod setup;
 pub mod subagent;
 pub mod tool;

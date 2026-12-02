@@ -41,6 +41,7 @@ pub struct Collection {
 pub struct Findings {
     mappings: Vec<Mapping>,
     collections: Vec<Collection>,
+    tasks: super::tasks::Tasks,
 }
 
 /// What the findings say about one session.
@@ -140,7 +141,14 @@ impl Findings {
         Some(Self {
             mappings,
             collections,
+            tasks: super::tasks::parse(&root),
         })
+    }
+
+    /// The tasks the setup named, by tool and session.
+    #[must_use]
+    pub fn tasks(&self) -> &super::tasks::Tasks {
+        &self.tasks
     }
 
     /// The mapping a folder (as [`assign::project_of`] gives it) is tied to. A named folder beats

@@ -159,11 +159,14 @@ impl Stand {
             .unwrap()
             .with_link(link);
         let erase = Erase::new(&data, &sources());
+        // The feed holds what the PM told the chat, which the list of stores erases too.
+        let feed = Feed::new();
+        feed.set_urgent(construct_agent::activity::urgent::Urgent::open(&data));
         manage.set_own_stores(own_stores(
             &erase,
             Some(&chat),
             &manage,
-            &Feed::new(),
+            &feed,
             None,
             None,
             None,
@@ -389,6 +392,45 @@ fn the_erase_command_leaves_no_record_no_position_no_journal_and_no_conversation
         }
     );
     assert_eq!(route_calls(&stand.host), ["GET settings", "POST erasure"]);
+}
+
+#[test]
+fn the_erase_command_removes_the_uploads_and_the_urgent_requests_a_pm_told_the_chat() {
+    use construct_agent::activity::urgent::{Request, Urgent};
+    use construct_agent::records::Sink;
+    let (addr, _) = provider(vec![Scripted::Text("the answer")]);
+    let stand = Stand::new(&format!("http://{addr}/v1"));
+    let mut sink = FileSink::new(&stand.data);
+    sink.append(&connectors::Record::Turn(connectors::Turn {
+        tool: "upload".to_owned(),
+        session: "transcript-1".to_owned(),
+        time: "2026-11-12T10:00:00Z".to_owned(),
+        folder: "uploads/transcript".to_owned(),
+        branch: String::new(),
+        role: connectors::Role::User,
+        author: connectors::Author::Person,
+        text: "10:00 a minute of a meeting".to_owned(),
+        tools: Vec::new(),
+    }))
+    .unwrap();
+    let urgent = Urgent::open(&stand.data);
+    urgent
+        .put(Request {
+            id: "r1".to_owned(),
+            title: "Fix the cart".to_owned(),
+            received: "2026-11-12T10:00:00Z".to_owned(),
+            ticket: "SHOP-7".to_owned(),
+            project: String::new(),
+        })
+        .unwrap();
+    assert_eq!(stand.records().len(), 1);
+    assert!(stand.data.join("urgent.json").exists());
+
+    let answer = stand.erase_command();
+
+    assert_eq!(answer["erasure"], "started", "{answer}");
+    assert!(stand.records().is_empty());
+    assert!(!stand.data.join("urgent.json").exists());
 }
 
 #[test]

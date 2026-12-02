@@ -35,10 +35,13 @@ export function clockText(time: string): string {
  */
 export function SessionsDialog({
   source,
+  label,
   screen,
   onClose,
 }: {
   readonly source: SessionsSource;
+  /** What the title names, when the group's own key is not fit to read. */
+  readonly label?: string;
   readonly screen: boolean;
   readonly onClose: () => void;
 }): ReactNode {
@@ -59,7 +62,7 @@ export function SessionsDialog({
         <DialogHeader>
           <DialogTitle>
             {t(screen ? 'DashboardPage.Drill.Blocks.Title' : 'DashboardPage.Drill.Title', {
-              group: source.group,
+              group: label ?? source.group,
             })}
           </DialogTitle>
           <DialogDescription id="drill-count">

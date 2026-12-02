@@ -6,6 +6,7 @@ import { claudePrompt, expect } from './fixtures';
 import type { Session } from './fixtures';
 import { ask, assistant, configure, test, toolLines } from './chat-helpers';
 import type { Provider } from './provider';
+import { writeEarlierDashboard } from './dashboard-shared';
 import { screenshotBothThemes } from './screenshots';
 
 // The page follows the file within 5 seconds of a change, the time the requirement gives. The
@@ -93,6 +94,7 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
   // The first start of the agent unpacks its database, which is longer than the default timeout.
   test.setTimeout(240_000);
   claudePrompt(session, 'look at the week');
+  writeEarlierDashboard(session);
   // The agent reads the session file every few seconds, and the page asks for the numbers when it
   // opens: a page opened before the agent has read the prompt says there is nothing to show.
   await expect(async () => {

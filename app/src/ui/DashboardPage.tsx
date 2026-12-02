@@ -31,6 +31,10 @@ import { countsDay, mondayOf, pageLabel, periodAnchor } from './dashboard-period
 import { missingGrants } from '../screen-grants';
 import { sourceWidgets, sourcesUsed, gridWidgets } from './dashboard-source';
 import { useDashboard } from './useDashboard';
+import { exportTasks } from './TimeTracker';
+import { TrackerToolbar } from './TrackerToolbar';
+import { hasTracker } from './time-tracker';
+import type { TrackerView } from './time-tracker';
 import type { DashboardState, WidgetNumbers } from './useDashboard';
 
 /** Dragging and resizing have no control yet; the address of the page can turn them on. */
@@ -156,6 +160,7 @@ function Widgets({
   source,
   numbers,
   day,
+  view,
   onChange,
 }: {
   readonly document: DashboardDocument;
@@ -163,6 +168,7 @@ function Widgets({
   readonly source: Source;
   readonly numbers: ReadonlyMap<string, WidgetNumbers>;
   readonly day: Date;
+  readonly view: TrackerView;
   readonly onChange: (changes: readonly ProjectChange[]) => void;
 }): ReactNode {
   const arrangeable = useArrangeable();
@@ -179,6 +185,7 @@ function Widgets({
           widget={widget}
           numbers={numbers.get(widget.id)}
           day={day}
+          view={view}
           onChange={onChange}
         />
       )}
@@ -194,6 +201,7 @@ function Widgets({
 function Body({
   state,
   day,
+  view,
   chosen,
   onChoose,
   status,
@@ -203,6 +211,7 @@ function Body({
 }: {
   readonly state: DashboardState;
   readonly day: Date;
+  readonly view: TrackerView;
   readonly chosen: Source;
   readonly onChoose: (source: Source) => void;
   readonly status: AgentStatus | null;
@@ -234,6 +243,7 @@ function Body({
         <ReadyBody
           state={state}
           day={day}
+          view={view}
           chosen={chosen}
           onChoose={onChoose}
           status={status}
@@ -249,6 +259,7 @@ function Body({
 function ReadyBody({
   state,
   day,
+  view,
   chosen,
   onChoose,
   status,
@@ -258,6 +269,7 @@ function ReadyBody({
 }: {
   readonly state: Extract<DashboardState, { readonly kind: 'ready' }>;
   readonly day: Date;
+  readonly view: TrackerView;
   readonly chosen: Source;
   readonly onChoose: (source: Source) => void;
   readonly status: AgentStatus | null;
@@ -421,6 +433,7 @@ function ReadyBody({
         source={source}
         numbers={numbers}
         day={day}
+        view={view}
         onChange={onChange}
       />
     </>
@@ -439,79 +452,102 @@ export function DashboardPage({
   const [day, setDay] = useState(() => startOfDay(new Date()));
   // The source of the time the page shows, when its document has widgets of both.
   const [chosen, setChosen] = useState<Source>('ai_sessions');
-  const { state, document, change, failure, dismissFailure } = useDashboard(day);
+  // The Time tracker's Day / Week switch; its blocks count the day or the week it names.
+  const [view, setView] = useState<TrackerView>('week');
+  const { state, document, change, failure, dismissFailure } = useDashboard(day, view);
+  const tracker = hasTracker(document);
   // The arrows step by the shortest period a widget counts: a day when one counts a day, else a
   // week, and then the week arrows are the only ones.
-  const byDay = countsDay(document);
+  const byDay = countsDay(document, view);
   const move = (days: number): void => {
     setDay((current) => addDays(current, days));
   };
 
+  const toolbar =
+    tracker && document !== null ? (
+      <TrackerToolbar
+        view={view}
+        day={day}
+        tasks={state.kind === 'ready' ? exportTasks(document, state.numbers) : null}
+        updatedAt={state.kind === 'ready' ? state.updatedAt : null}
+        onView={(next) => {
+          // A period of the other kind starts from today.
+          setView(next);
+          setDay(startOfDay(new Date()));
+        }}
+        onDay={setDay}
+      />
+    ) : (
+      <>
+        <Heading typography="display" render={<h1 />}>
+          {t('DashboardPage.Title')}
+        </Heading>
+        <div className={styles.toolbar}>
+          <div
+            className={styles.toolbarGroup}
+            role="group"
+            aria-label={t('DashboardPage.Navigation')}
+          >
+            <Button
+              id="dashboard-previous-week"
+              variant="outline"
+              size="sm"
+              aria-label={t('DashboardPage.Previous.Week')}
+              icon={<ChevronsLeft />}
+              onClick={() => move(-7)}
+            />
+            {byDay && (
+              <Button
+                id="dashboard-previous-day"
+                variant="outline"
+                size="sm"
+                aria-label={t('DashboardPage.Previous.Day')}
+                icon={<ChevronLeft />}
+                onClick={() => move(-1)}
+              />
+            )}
+            <DatePicker
+              id="dashboard-date"
+              selected={day}
+              onSelect={(picked) => {
+                if (picked !== undefined) {
+                  // The date of a page that counts weeks only stands for its week.
+                  setDay(byDay ? startOfDay(picked) : mondayOf(startOfDay(picked)));
+                }
+              }}
+              placeholder={t('DashboardPage.PickDate')}
+            />
+            {byDay && (
+              <Button
+                id="dashboard-next-day"
+                variant="outline"
+                size="sm"
+                aria-label={t('DashboardPage.Next.Day')}
+                icon={<ChevronRight />}
+                onClick={() => move(1)}
+              />
+            )}
+            <Button
+              id="dashboard-next-week"
+              variant="outline"
+              size="sm"
+              aria-label={t('DashboardPage.Next.Week')}
+              icon={<ChevronsRight />}
+              onClick={() => move(7)}
+            />
+          </div>
+          {document !== null && (
+            <p id="dashboard-period" className={styles.toolbarPeriod}>
+              {pageLabel(document, day)}
+            </p>
+          )}
+        </div>
+      </>
+    );
+
   return (
     <>
-      <Heading typography="display" render={<h1 />}>
-        {t('DashboardPage.Title')}
-      </Heading>
-      <div className={styles.toolbar}>
-        <div
-          className={styles.toolbarGroup}
-          role="group"
-          aria-label={t('DashboardPage.Navigation')}
-        >
-          <Button
-            id="dashboard-previous-week"
-            variant="outline"
-            size="sm"
-            aria-label={t('DashboardPage.Previous.Week')}
-            icon={<ChevronsLeft />}
-            onClick={() => move(-7)}
-          />
-          {byDay && (
-            <Button
-              id="dashboard-previous-day"
-              variant="outline"
-              size="sm"
-              aria-label={t('DashboardPage.Previous.Day')}
-              icon={<ChevronLeft />}
-              onClick={() => move(-1)}
-            />
-          )}
-          <DatePicker
-            id="dashboard-date"
-            selected={day}
-            onSelect={(picked) => {
-              if (picked !== undefined) {
-                // The date of a page that counts weeks only stands for its week.
-                setDay(byDay ? startOfDay(picked) : mondayOf(startOfDay(picked)));
-              }
-            }}
-            placeholder={t('DashboardPage.PickDate')}
-          />
-          {byDay && (
-            <Button
-              id="dashboard-next-day"
-              variant="outline"
-              size="sm"
-              aria-label={t('DashboardPage.Next.Day')}
-              icon={<ChevronRight />}
-              onClick={() => move(1)}
-            />
-          )}
-          <Button
-            id="dashboard-next-week"
-            variant="outline"
-            size="sm"
-            aria-label={t('DashboardPage.Next.Week')}
-            icon={<ChevronsRight />}
-            onClick={() => move(7)}
-          />
-        </div>
-        {document !== null && (
-          <p id="dashboard-period" className={styles.toolbarPeriod}>
-            {pageLabel(document, day)}
-          </p>
-        )}
-      </div>
+      {toolbar}
       {failure !== null && (
         <Alert id="dashboard-change-failed" variant="destructive">
           <span className={styles.alertContent}>
@@ -529,7 +565,8 @@ export function DashboardPage({
       )}
       <Body
         state={state}
-        day={periodAnchor(document, day)}
+        day={periodAnchor(document, day, view)}
+        view={view}
         chosen={chosen}
         onChoose={setChosen}
         status={status}

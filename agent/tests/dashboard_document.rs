@@ -122,11 +122,11 @@ fn a_change_that_breaks_the_type_keeps_the_last_good_document_and_names_the_plac
 fn a_rule_the_schema_cannot_state_is_refused_with_its_place() {
     let stand = Stand::start("rule", None);
     let mut broken = default_activity();
-    broken["payload"]["widgets"][3]["id"] = json!("total");
+    broken["payload"]["widgets"][1]["id"] = json!("time-spent");
     stand.write(&broken);
     let answer = stand.wait(|a| a.get("error").is_some());
     assert_eq!(answer["document"], default_activity());
-    assert_eq!(answer["error"]["place"], "/payload/widgets/3/id");
+    assert_eq!(answer["error"]["place"], "/payload/widgets/1/id");
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn two_quick_changes_end_on_the_last_one_and_the_first_is_never_used() {
     // The second change lands before the first was confirmed: "One" is never the document.
     write("Two");
     dashboard.poll();
-    assert_eq!(title(&dashboard), "Activity");
+    assert_eq!(title(&dashboard), "Time tracker");
     dashboard.poll();
     assert_eq!(title(&dashboard), "Two");
     dashboard.poll();
@@ -236,7 +236,7 @@ fn a_file_seen_half_written_is_not_judged_until_it_stops_changing() {
     dashboard.poll();
     // Seen once: no error yet, and the last good document stays.
     assert!(dashboard.to_json().get("error").is_none());
-    assert_eq!(title(&dashboard), "Activity");
+    assert_eq!(title(&dashboard), "Time tracker");
     std::fs::write(&file, &text).unwrap();
     dashboard.poll();
     assert!(dashboard.to_json().get("error").is_none());
@@ -357,7 +357,7 @@ fn collecting_the_screen_puts_it_into_the_default_document_once() {
     let on = Arc::new(AtomicBool::new(false));
     let (dashboard, workspace) = with_switch("turn-on", Some(&default_activity()), &on);
     dashboard.settle();
-    assert_eq!(widget_ids(&dashboard).len(), 5);
+    assert_eq!(widget_ids(&dashboard).len(), 2);
     on.store(true, Ordering::SeqCst);
     dashboard.settle();
     assert_eq!(
@@ -393,4 +393,41 @@ fn a_changed_document_is_not_touched_when_the_screen_is_collected() {
         .unwrap()
         .join("\n");
     assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), mine);
+}
+
+#[test]
+fn opening_moves_an_untouched_earlier_default_to_the_time_tracker_and_leaves_an_edited_one() {
+    use construct_agent::dashboard::earlier_default_activity;
+    let off = Arc::new(AtomicBool::new(false));
+    let (dashboard, _) = with_switch("migrate", Some(&earlier_default_activity()), &off);
+    assert_eq!(dashboard.to_json()["document"], default_activity());
+
+    let mut mine = earlier_default_activity();
+    mine["title"] = json!("Mine");
+    let (dashboard, _) = with_switch("migrate-mine", Some(&mine), &off);
+    assert_eq!(dashboard.to_json()["document"], mine);
+}
+
+#[test]
+fn opening_with_the_screen_collected_moves_the_earlier_default_to_the_time_tracker_with_it() {
+    use construct_agent::dashboard::{
+        earlier_default_activity, earlier_default_activity_with_screen,
+    };
+    let on = Arc::new(AtomicBool::new(true));
+    let (dashboard, _) = with_switch("migrate-screen", Some(&earlier_default_activity()), &on);
+    assert_eq!(
+        dashboard.to_json()["document"],
+        construct_agent::dashboard::default_activity_with_screen()
+    );
+    // The page that already has the screen's widgets is moved by the migration alone: the offer
+    // of the screen does not know it.
+    let (dashboard, _) = with_switch(
+        "migrate-screen-widgets",
+        Some(&earlier_default_activity_with_screen()),
+        &on,
+    );
+    assert_eq!(
+        dashboard.to_json()["document"],
+        construct_agent::dashboard::default_activity_with_screen()
+    );
 }

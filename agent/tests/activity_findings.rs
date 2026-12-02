@@ -308,13 +308,13 @@ fn two_folders_tied_to_one_project_are_one_group_and_the_groupings_only_case_gro
 fn a_widget_that_groups_by_collection_is_answered_through_the_page_request() {
     let sessions = assigned_sessions(&parse(FINDINGS));
     let mut document = default_activity();
-    let table = document["payload"]["widgets"]
+    document["payload"]["widgets"]
         .as_array_mut()
         .unwrap()
-        .iter_mut()
-        .find(|w| w["id"] == "by-project")
-        .unwrap();
-    table["group_by"] = json!("collection");
+        .push(json!({
+            "id": "by-project", "kind": "table", "group_by": "collection",
+            "position": { "column": 0, "row": 13, "width": 6, "height": 5 }
+        }));
     let id = "by-project";
     let request = json!({
         "widget": id,
@@ -452,6 +452,50 @@ mod store {
         assert_eq!(undone.len(), 3);
         assert_eq!(store.sessions().await.unwrap(), plain_sessions);
         assert_eq!(reports(&store).await, plain);
+        store.close().await;
+        stand.finish().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "starts PostgreSQL; run with --ignored"]
+    async fn the_tasks_of_the_findings_are_joined_to_the_sessions_and_go_with_them() {
+        let stand = Stand::new("act-findings-tasks").await;
+        let store = stand.store().await;
+        store.rebuild(&sink(&stand)).await.unwrap();
+        let named = |minutes: &[construct_agent::activity::rules::SessionMinutes]| {
+            minutes
+                .iter()
+                .map(|s| {
+                    (
+                        s.session.clone(),
+                        s.tasks.first().cloned().unwrap_or_default(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert!(
+            named(&store.session_minutes().await.unwrap())
+                .values()
+                .all(|task| task.activity.is_empty())
+        );
+
+        let labels = json!({ "tasks": [{ "tool": "claude", "session": "shop",
+            "name": "Size the market", "product": "Atlas", "activity": "market analysis" }] });
+        store
+            .set_findings(Findings::try_parse(&labels.to_string()).unwrap())
+            .await
+            .unwrap();
+        let found = named(&store.session_minutes().await.unwrap());
+        assert_eq!(found["shop"].activity, "Market analysis");
+        assert_eq!(found["shop"].product, "Atlas");
+        assert_eq!(found["blog"].activity, "");
+
+        store.set_findings(Findings::default()).await.unwrap();
+        assert!(
+            named(&store.session_minutes().await.unwrap())
+                .values()
+                .all(|task| task.activity.is_empty())
+        );
         store.close().await;
         stand.finish().await;
     }

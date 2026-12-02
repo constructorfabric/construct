@@ -9,8 +9,10 @@ import {
   registrationDecision,
 } from './agent-service';
 import {
+  SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
+  SETTINGS_HARNESS_CHANNEL,
   SETTINGS_REMOVE_KEY_CHANNEL,
   SETTINGS_SAVE_CHANNEL,
   SETTINGS_TEST_CHANNEL,
@@ -67,7 +69,8 @@ import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
-  MEMORY_FACTS_CHANNEL,
+  MEMORY_NODE_CHANNEL,
+  MEMORY_PROFILE_CHANNEL,
   MEMORY_VERSION_CHANNEL,
 } from './memory-protocol';
 import { offerMoveToApplications } from './move-to-applications';
@@ -307,7 +310,8 @@ function startApp(): void {
       dashboard.project(change),
     );
     const memory = createMemoryHandlers({ env: process.env, platform: process.platform });
-    ipcMain.handle(MEMORY_FACTS_CHANNEL, () => memory.facts());
+    ipcMain.handle(MEMORY_PROFILE_CHANNEL, () => memory.profile());
+    ipcMain.handle(MEMORY_NODE_CHANNEL, (_event, factId: unknown) => memory.node(factId));
     ipcMain.handle(MEMORY_VERSION_CHANNEL, () => memory.version());
     ipcMain.handle(MEMORY_DELETE_CHANNEL, (_event, factId: unknown) => memory.remove(factId));
     ipcMain.handle(MEMORY_ERASE_CHANNEL, () => memory.erase());
@@ -328,6 +332,10 @@ function startApp(): void {
       clipboard.writeText(text);
     });
     ipcMain.handle(COPY_TEXT_CHANNEL, (_event, text: unknown) => copyText(text));
+    ipcMain.handle(SETTINGS_HARNESS_CHANNEL, (_event, harness: unknown) =>
+      settings.saveHarness(harness),
+    );
+    ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
     ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
       settings.saveCollection(input),
     );

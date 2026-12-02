@@ -70,8 +70,86 @@ pub enum Grouping {
     /// The ticket of a session; a session without one is grouped by its project, as
     /// `No ticket (project)`. This is the grouping of the summary of a day.
     TicketOrProject,
+    /// The activity of a session: one of the common list or a type of the Time tracker.
+    Activity,
+    /// The product of a session, as the setup findings name it.
+    Product,
+    /// The task of a session: its name, its product and its ticket, so two tasks of one name in
+    /// different products or tickets are two rows.
+    Task,
+    /// One line of the Time tracker: the task by its name, product, activity, ticket and project,
+    /// joined by [`LINE_SEPARATOR`]. The lines of a period add up to its total.
+    Line,
     /// The days the caller gave, oldest first.
     Day,
+}
+
+/// What joins the parts of the key of a [`Grouping::Line`]. A task's name and product are cleaned
+/// of control characters; the ticket and the project are kept from it ([`line_part`]).
+pub const LINE_SEPARATOR: char = '\u{1f}';
+
+/// A part of a [`Grouping::Line`] key with the separator replaced, so a ticket or a project that
+/// holds one cannot split its line in two.
+fn line_part(part: &str) -> String {
+    part.replace(LINE_SEPARATOR, " ")
+}
+
+/// What one session weighs in a minute when it has a single key; a session of several keys
+/// shares it. A multiple of every count of keys up to [`super::tasks::MAX_TASKS`].
+const WEIGHT: u64 = 840;
+
+/// The keys a session counts under in a grouping: one, except for the groupings that tell the
+/// tasks of a session apart, which have one for each task.
+fn group_keys(
+    session: &SessionMinutes,
+    grouping: Grouping,
+    names: &BTreeMap<String, String>,
+    day: &str,
+) -> Vec<String> {
+    let project = || names[&session.project].clone();
+    let default = super::tasks::Task::default();
+    let tasks: Vec<&super::tasks::Task> = if session.tasks.is_empty() {
+        vec![&default]
+    } else {
+        session.tasks.iter().collect()
+    };
+    match grouping {
+        Grouping::Project => vec![project()],
+        Grouping::TicketOrProject if session.ticket.is_empty() => {
+            vec![format!("{} ({})", assign::NO_TICKET, project())]
+        }
+        Grouping::Ticket if session.ticket.is_empty() => vec![assign::NO_TICKET.to_owned()],
+        Grouping::Ticket | Grouping::TicketOrProject => vec![session.ticket.clone()],
+        Grouping::Tool => vec![session.tool.clone()],
+        Grouping::Collection if session.collection.is_empty() => {
+            vec![findings::NO_GROUP.to_owned()]
+        }
+        Grouping::Collection => vec![session.collection.clone()],
+        Grouping::Activity => tasks.iter().map(|t| t.activity_key().to_owned()).collect(),
+        Grouping::Product => tasks.iter().map(|t| t.product_key().to_owned()).collect(),
+        Grouping::Task => tasks.iter().map(|t| t.key(&session.ticket)).collect(),
+        Grouping::Line => {
+            let ticket = match session.ticket.as_str() {
+                "" => assign::NO_TICKET,
+                ticket => ticket,
+            };
+            tasks
+                .iter()
+                .map(|task| {
+                    [
+                        task.name_key(),
+                        task.product_key(),
+                        task.activity_key(),
+                        &line_part(ticket),
+                        &line_part(&project()),
+                        if task.unclear { "1" } else { "" },
+                    ]
+                    .join(&LINE_SEPARATOR.to_string())
+                })
+                .collect()
+        }
+        Grouping::Day => vec![day.to_owned()],
+    }
 }
 
 /// One session, as the store keeps it.
@@ -88,6 +166,8 @@ pub struct SessionMinutes {
     pub area: String,
     /// The grouping the setup findings give the session, empty when they give none.
     pub collection: String,
+    /// The tasks the setup gave the session, one for each activity; none when it gave none.
+    pub tasks: Vec<super::tasks::Task>,
     /// True when every prompt of the session came from a script. A session with a prompt by a
     /// person, or by an author that is not known, counts as the user's own.
     pub unattended: bool,
@@ -181,7 +261,8 @@ pub fn is_unattended(person_prompts: i64, unattended_prompts: i64, unknown_promp
 }
 
 /// The blocks of one session, as `(first, last)` minutes, both counted.
-fn blocks(minutes: &[i64]) -> Vec<(i64, i64)> {
+#[must_use]
+pub fn blocks(minutes: &[i64]) -> Vec<(i64, i64)> {
     let mut sorted = minutes.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
@@ -343,32 +424,44 @@ pub fn calculate_spans(
         };
         // The sessions that count in this minute, by the group each belongs to.
         let mut by_key: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        // How much of the minute each key of a session takes: a session of one key weighs the
+        // whole of `WEIGHT`, a session of several (one for each task) shares it between its
+        // distinct keys, so the groupings that tell the tasks apart split a session's share and
+        // the others do not give it more than another session has.
+        let mut weights: BTreeMap<String, u64> = BTreeMap::new();
         for index in winners {
-            let project = || names[&sessions[index].project].clone();
-            let key = match grouping {
-                Grouping::Project => project(),
-                Grouping::TicketOrProject if sessions[index].ticket.is_empty() => {
-                    format!("{} ({})", assign::NO_TICKET, project())
-                }
-                Grouping::Ticket if sessions[index].ticket.is_empty() => {
-                    assign::NO_TICKET.to_owned()
-                }
-                Grouping::Ticket | Grouping::TicketOrProject => sessions[index].ticket.clone(),
-                Grouping::Tool => sessions[index].tool.clone(),
-                Grouping::Collection if sessions[index].collection.is_empty() => {
-                    findings::NO_GROUP.to_owned()
-                }
-                Grouping::Collection => sessions[index].collection.clone(),
-                Grouping::Day => day.label.clone(),
-            };
-            by_key.entry(key).or_default().push(index);
+            let keys: BTreeSet<String> = group_keys(&sessions[index], grouping, names, &day.label)
+                .into_iter()
+                .collect();
+            let each = WEIGHT / keys.len().max(1) as u64;
+            for key in keys {
+                by_key.entry(key.clone()).or_default().push(index);
+                *weights.entry(key).or_default() += each;
+            }
         }
-        // The minute is shared equally between the groups, so a group with more sessions in
-        // it does not get more.
-        let share_count = by_key.len() as u64;
-        for (rank, (key, members)) in by_key.into_iter().enumerate() {
-            let parts = PARTS_PER_MINUTE / share_count
-                + u64::from((rank as u64) < PARTS_PER_MINUTE % share_count);
+        // The minute is shared between the groups by their weights, which are equal when every
+        // session has one key, so a group with more sessions in it does not get more.
+        for weight in weights.values_mut() {
+            *weight = (*weight).min(WEIGHT);
+        }
+        let total_weight: u64 = weights.values().sum();
+        let mut left = PARTS_PER_MINUTE;
+        let mut shares: Vec<(String, u64)> = weights
+            .iter()
+            .map(|(key, weight)| {
+                let parts = PARTS_PER_MINUTE * weight / total_weight;
+                left -= parts;
+                (key.clone(), parts)
+            })
+            .collect();
+        for (_, parts) in shares
+            .iter_mut()
+            .take(usize::try_from(left).unwrap_or_default())
+        {
+            *parts += 1;
+        }
+        for (key, parts) in shares {
+            let members = by_key.remove(&key).unwrap_or_default();
             let entry = groups.entry(key).or_insert((0, 0, BTreeMap::new()));
             entry.1 += parts;
             total_parts += parts;

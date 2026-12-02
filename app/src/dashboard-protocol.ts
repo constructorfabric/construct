@@ -42,12 +42,34 @@ export interface DayMinutes {
   readonly minutes: number;
 }
 
+/** What a row of the Time tracker's tasks is made of. A task with no ticket has an empty one. */
+export interface TaskRow {
+  readonly name: string;
+  /** The product of the task; empty when it has none. */
+  readonly product: string;
+  readonly project: string;
+  readonly activity: string;
+  readonly ticket: string;
+  /** True when the model could not tell which activity the work is: it is marked for review. */
+  readonly unclear: boolean;
+}
+
+/** An activity of the common list the app ships, with its group and the group's frequency. */
+export interface CommonActivity {
+  readonly name: string;
+  readonly group: string;
+  /** How often the work is expected, as the list writes it. */
+  readonly frequency: string;
+}
+
 /** One group of a table: its key, its time, its share of the total (0 to 1) and its sessions. */
 export interface GroupMinutes {
   readonly key: string;
   readonly minutes: number;
   readonly share: number;
   readonly sessions: number;
+  /** The task a row of the Time tracker's blocks stands for; the other groups have none. */
+  readonly task?: TaskRow;
 }
 
 /** The numbers of a period. The answer holds no text of a message. */
@@ -58,6 +80,8 @@ export type DashboardResult =
       readonly sessionCount: number;
       readonly days: readonly DayMinutes[];
       readonly groups: readonly GroupMinutes[];
+      /** The common list of activities; empty when the answer holds no rows of tasks. */
+      readonly activities: readonly CommonActivity[];
       /** How many hidden projects have time in the days: what the totals leave out. */
       readonly hiddenProjects: number;
     }
@@ -69,10 +93,21 @@ export type DashboardResult =
     };
 
 /** What a widget draws. */
-export type WidgetKind = 'total' | 'bars_per_day' | 'table' | 'day_summary';
+export type WidgetKind =
+  'total' | 'bars_per_day' | 'table' | 'day_summary' | 'time_spent' | 'task_list';
 
 /** What a table groups the time by. */
-export type GroupBy = 'project' | 'ticket' | 'tool' | 'collection' | 'day' | 'app' | 'site';
+export type GroupBy =
+  | 'project'
+  | 'ticket'
+  | 'tool'
+  | 'collection'
+  | 'activity'
+  | 'product'
+  | 'task'
+  | 'day'
+  | 'app'
+  | 'site';
 
 /** The period a widget covers. */
 export type Period =
@@ -499,11 +534,51 @@ function parseGroup(value: unknown): GroupMinutes {
   ) {
     throw new Error('the agent reply has a group that is not a key with minutes');
   }
-  return {
+  const group = {
     key: value.key,
     minutes: value.minutes,
     share: value.share,
     sessions: value.session_count,
+  };
+  return value.task == null ? group : { ...group, task: parseTask(value.task) };
+}
+
+function parseTask(value: unknown): TaskRow {
+  if (
+    !isRecord(value) ||
+    typeof value.name !== 'string' ||
+    typeof value.product !== 'string' ||
+    typeof value.project !== 'string' ||
+    typeof value.activity !== 'string' ||
+    typeof value.ticket !== 'string'
+  ) {
+    throw new Error(
+      'the agent reply has a task that is not a name, product, project, activity and ticket',
+    );
+  }
+  return {
+    name: value.name,
+    product: value.product,
+    project: value.project,
+    activity: value.activity,
+    ticket: value.ticket,
+    unclear: value.unclear === true,
+  };
+}
+
+function parseActivity(value: unknown): CommonActivity {
+  if (
+    !isRecord(value) ||
+    typeof value.name !== 'string' ||
+    typeof value.group !== 'string' ||
+    typeof value.frequency !== 'string'
+  ) {
+    throw new Error('the agent reply has an activity that is not a name, group and frequency');
+  }
+  return {
+    name: value.name,
+    group: value.group,
+    frequency: value.frequency,
   };
 }
 
@@ -533,6 +608,9 @@ export function parseDashboardReply(line: string): DashboardResult {
     sessionCount: reply.session_count,
     days: days.map(parseDayMinutes),
     groups: groups.map(parseGroup),
+    // An agent started before this app was updated sends no list, and a value that is not a list is
+    // taken as none: the page then has no activities to show.
+    activities: Array.isArray(reply.activities) ? reply.activities.map(parseActivity) : [],
     hiddenProjects: reply.hidden_project_count,
   };
 }
@@ -546,12 +624,22 @@ const periods: readonly Period[] = [
   'last_7_days',
   'last_30_days',
 ];
-const kinds: readonly WidgetKind[] = ['total', 'bars_per_day', 'table', 'day_summary'];
+const kinds: readonly WidgetKind[] = [
+  'total',
+  'bars_per_day',
+  'table',
+  'day_summary',
+  'time_spent',
+  'task_list',
+];
 const groupings: readonly GroupBy[] = [
   'project',
   'ticket',
   'tool',
   'collection',
+  'activity',
+  'product',
+  'task',
   'day',
   'app',
   'site',

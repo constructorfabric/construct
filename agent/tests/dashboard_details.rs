@@ -8,10 +8,11 @@
 
 use construct_agent::activity::Readiness;
 use construct_agent::activity::rules::{SessionMinutes, minute_number};
-use construct_agent::dashboard::default_activity;
 use construct_agent::dashboard_details::{respond_sessions, respond_summary, state_json};
 use construct_agent::dashboard_numbers::respond;
 use serde_json::{Value, json};
+
+include!("common/classic.rs");
 
 fn at(time: &str) -> i64 {
     minute_number(time).unwrap()
@@ -19,6 +20,7 @@ fn at(time: &str) -> i64 {
 
 fn session(tool: &str, name: &str, project: &str, ticket: &str, minutes: &[i64]) -> SessionMinutes {
     SessionMinutes {
+        tasks: Vec::new(),
         tool: tool.to_owned(),
         session: name.to_owned(),
         project: project.to_owned(),
@@ -88,7 +90,7 @@ fn fixture() -> Vec<SessionMinutes> {
 }
 
 fn ask_sessions(request: &Value, sessions: &[SessionMinutes]) -> Value {
-    let document = default_activity();
+    let document = classic_activity();
     let line = respond_sessions(&request.to_string(), Some(&document), |_| {
         Ok(sessions.to_vec())
     });
@@ -96,7 +98,7 @@ fn ask_sessions(request: &Value, sessions: &[SessionMinutes]) -> Value {
 }
 
 fn ask_summary(request: &Value, sessions: &[SessionMinutes]) -> Value {
-    let document = default_activity();
+    let document = classic_activity();
     let line = respond_summary(&request.to_string(), Some(&document), |_| {
         Ok(sessions.to_vec())
     });
@@ -104,7 +106,7 @@ fn ask_summary(request: &Value, sessions: &[SessionMinutes]) -> Value {
 }
 
 fn numbers(request: &Value, sessions: &[SessionMinutes]) -> Value {
-    let document = default_activity();
+    let document = classic_activity();
     let line = respond(&request.to_string(), Some(&document), |_| {
         Ok(sessions.to_vec())
     });
@@ -252,7 +254,7 @@ fn a_request_that_cannot_be_answered_is_refused_in_plain_words() {
 
 #[test]
 fn a_hidden_project_has_no_sessions_to_open() {
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["payload"]["hidden_projects"] = json!(["blog"]);
     let line = respond_sessions(
         &json!({ "group_by": "project", "group": "blog", "days": days() }).to_string(),
@@ -316,7 +318,7 @@ fn the_summary_lists_each_ticket_once_with_its_time_and_a_line_for_no_ticket() {
 
 #[test]
 fn the_summary_of_a_widget_counts_its_sessions() {
-    let document = default_activity();
+    let document = classic_activity();
     let summary: Value = serde_json::from_str(&respond_summary(
         &json!({
             "widget": "end-of-day",

@@ -5,14 +5,17 @@
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 
 use construct_agent::dashboard::{
-    ACTIVITY_FILE, ACTIVITY_TYPE, ACTIVITY_TYPE_V1, ActivityDashboardV2, BASE_TYPE, DashboardV1,
-    GRID_COLUMNS, activity_schema, base_schema, default_activity, default_activity_with_screen,
-    ensure_default, ensure_default_for, offer_screen, validate, validate_activity,
+    ACTIVITY_FILE, ACTIVITY_TYPE, ACTIVITY_TYPE_V1, ACTIVITY_TYPE_V2, ACTIVITY_TYPE_V3,
+    ActivityDashboardV4, BASE_TYPE, DashboardV1, GRID_COLUMNS, activity_schema, base_schema,
+    default_activity, default_activity_with_screen, ensure_default, ensure_default_for,
+    offer_screen, validate, validate_activity,
 };
 use construct_agent::workspace::Workspace;
 use gts::GtsSchema;
 use serde_json::{Value, json};
 use toolkit_gts::{gts_id, gts_type_schema};
+
+include!("common/classic.rs");
 
 /// A second kind of dashboard, added next to the activity one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +40,7 @@ fn refused(document: &Value) -> (String, String) {
 
 /// The default document with `change` applied.
 fn changed(change: impl FnOnce(&mut Value)) -> Value {
-    let mut document = default_activity();
+    let mut document = classic_activity();
     change(&mut document);
     document
 }
@@ -74,8 +77,8 @@ fn the_default_document_validates_and_reads_into_the_type() {
     // The type reads every member as present: a document with no source is read with a null one.
     let mut read = document.clone();
     read["payload"]["source"] = Value::Null;
-    let typed: DashboardV1<ActivityDashboardV2> = serde_json::from_value(read.clone()).unwrap();
-    assert_eq!(typed.payload.widgets.len(), 5);
+    let typed: DashboardV1<ActivityDashboardV4> = serde_json::from_value(read.clone()).unwrap();
+    assert_eq!(typed.payload.widgets.len(), 2);
     assert_eq!(typed.payload.source, None);
     assert_eq!(serde_json::to_value(&typed).unwrap(), read);
 }
@@ -93,13 +96,7 @@ fn the_default_document_is_this_week_of_own_sessions_laid_out_on_the_grid() {
         .collect();
     assert_eq!(
         kinds,
-        [
-            ("total", None),
-            ("bars_per_day", None),
-            ("table", Some("project")),
-            ("table", Some("ticket")),
-            ("day_summary", None),
-        ]
+        [("time_spent", Some("project")), ("task_list", None),]
     );
     for widget in document["payload"]["widgets"].as_array().unwrap() {
         let at = &widget["position"];
@@ -229,11 +226,11 @@ fn a_derived_type_can_be_added_next_to_the_activity_one() {
 
     // Each kind keeps its own payload: neither schema takes the other's document.
     assert_eq!(
-        validate(&schema, &default_activity()).unwrap_err().place,
+        validate(&schema, &classic_activity()).unwrap_err().place,
         "/type"
     );
     let named =
-        json!({ "type": STUDENT_TYPE, "title": "x", "payload": default_activity()["payload"] });
+        json!({ "type": STUDENT_TYPE, "title": "x", "payload": classic_activity()["payload"] });
     assert_eq!(validate(&schema, &named).unwrap_err().place, "/payload");
     let wrong = json!({ "type": ACTIVITY_TYPE, "title": "x", "payload": { "courses": [] } });
     assert_eq!(validate_activity(&wrong).unwrap_err().place, "/payload");
@@ -302,7 +299,7 @@ fn the_default_with_the_screen_adds_a_total_bars_and_tables_by_app_site_and_tick
     );
     // The sessions stay as they were, above the time on screen, and no widget overlaps another.
     assert_eq!(
-        &widgets[..5],
+        &widgets[..2],
         default_activity()["payload"]["widgets"].as_array().unwrap()
     );
     let cells: Vec<(u64, u64, u64, u64)> = widgets
@@ -341,6 +338,76 @@ fn the_default_document_holds_the_screen_only_while_it_is_collected() {
 }
 
 #[test]
+fn a_page_that_is_still_the_default_of_earlier_builds_moves_to_the_time_tracker() {
+    use construct_agent::dashboard::{
+        earlier_default_activity, earlier_default_activity_with_screen, migrate_earlier_default,
+    };
+    let (dir, workspace) = temp_workspace("migrate");
+    // No file: nothing to move.
+    assert!(!migrate_earlier_default(&workspace, 1 << 20, false).unwrap());
+    let write = |document: &Value| {
+        workspace
+            .write(ACTIVITY_FILE, &document.to_string())
+            .unwrap();
+    };
+    // The page without the screen becomes the Time tracker, with the screen's widgets when it is on.
+    let mut earlier = earlier_default_activity();
+    earlier["type"] = json!(ACTIVITY_TYPE_V2);
+    write(&earlier);
+    assert!(migrate_earlier_default(&workspace, 1 << 20, false).unwrap());
+    assert_eq!(read_file(&workspace), default_activity());
+    write(&earlier_default_activity());
+    assert!(migrate_earlier_default(&workspace, 1 << 20, true).unwrap());
+    assert_eq!(read_file(&workspace), default_activity_with_screen());
+    // Every earlier type and both forms of the page are moved, the screen's widgets staying.
+    for type_id in [
+        ACTIVITY_TYPE_V1,
+        ACTIVITY_TYPE_V2,
+        ACTIVITY_TYPE_V3,
+        ACTIVITY_TYPE,
+    ] {
+        for with_screen in [false, true] {
+            let mut page = if with_screen {
+                earlier_default_activity_with_screen()
+            } else {
+                earlier_default_activity()
+            };
+            page["type"] = json!(type_id);
+            write(&page);
+            assert!(migrate_earlier_default(&workspace, 1 << 20, with_screen).unwrap());
+            assert_eq!(
+                read_file(&workspace),
+                if with_screen {
+                    default_activity_with_screen()
+                } else {
+                    default_activity()
+                },
+                "{type_id}, screen {with_screen}"
+            );
+        }
+    }
+    // The page with the screen's widgets, as the builds that had collected it wrote it.
+    write(&earlier_default_activity_with_screen());
+    assert!(migrate_earlier_default(&workspace, 1 << 20, false).unwrap());
+    assert_eq!(read_file(&workspace), default_activity_with_screen());
+    // It is moved once: the Time tracker is not an earlier default.
+    assert!(!migrate_earlier_default(&workspace, 1 << 20, true).unwrap());
+    // A page the person or the chat changed, however little, is theirs.
+    let mut mine = earlier_default_activity();
+    mine["payload"]["widgets"][0]["position"]["height"] = json!(3);
+    write(&mine);
+    assert!(!migrate_earlier_default(&workspace, 1 << 20, true).unwrap());
+    assert_eq!(read_file(&workspace), mine);
+    workspace.write(ACTIVITY_FILE, "not json").unwrap();
+    assert!(!migrate_earlier_default(&workspace, 1 << 20, true).unwrap());
+    assert_eq!(
+        workspace.read_whole(ACTIVITY_FILE, 1 << 20).unwrap(),
+        "not json"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn the_screen_is_offered_to_the_default_document_and_to_no_other() {
     let (dir, workspace) = temp_workspace("offer");
     // No file: nothing to offer to.
@@ -356,6 +423,14 @@ fn the_screen_is_offered_to_the_default_document_and_to_no_other() {
     let mut first = default_activity();
     first["type"] = json!(ACTIVITY_TYPE_V1);
     workspace.write(ACTIVITY_FILE, &first.to_string()).unwrap();
+    assert!(offer_screen(&workspace, 1 << 20).unwrap());
+    assert_eq!(read_file(&workspace), default_activity_with_screen());
+    // The page of earlier builds, untouched, becomes the Time tracker with the screen below it.
+    let mut earlier = construct_agent::dashboard::earlier_default_activity();
+    earlier["type"] = json!(ACTIVITY_TYPE_V3);
+    workspace
+        .write(ACTIVITY_FILE, &earlier.to_string())
+        .unwrap();
     assert!(offer_screen(&workspace, 1 << 20).unwrap());
     assert_eq!(read_file(&workspace), default_activity_with_screen());
     // An earlier default that the person changed is theirs, whatever its type.
@@ -375,7 +450,9 @@ fn the_screen_is_offered_to_the_default_document_and_to_no_other() {
         |d| d["payload"]["widgets"][0]["position"]["height"] = json!(3),
     ];
     for edit in edits {
-        let mine = changed(edit).to_string();
+        let mut edited = default_activity();
+        edit(&mut edited);
+        let mine = edited.to_string();
         workspace.write(ACTIVITY_FILE, &mine).unwrap();
         assert!(!offer_screen(&workspace, 1 << 20).unwrap());
         assert_eq!(
@@ -394,7 +471,7 @@ fn the_screen_is_offered_to_the_default_document_and_to_no_other() {
 
 #[test]
 fn a_document_with_no_source_is_valid_and_one_with_a_source_names_a_kind() {
-    let plain = default_activity();
+    let plain = classic_activity();
     assert!(plain["payload"].get("source").is_none());
     validate_activity(&plain).unwrap();
     for source in ["ai_sessions", "on_screen"] {
@@ -517,7 +594,7 @@ fn compare_with(earlier: &str) -> gts::SchemaComparison {
 /// and write the new schema as the fixture of that version.
 #[test]
 fn the_schema_accepts_every_document_the_one_as_written_accepted() {
-    let earlier = include_str!("fixtures/dashboard-activity-v2.schema.json");
+    let earlier = include_str!("fixtures/dashboard-activity-v4.schema.json");
     assert_eq!(
         serde_json::from_str::<Value>(earlier).unwrap()["$id"],
         activity_schema()["$id"]
@@ -531,12 +608,29 @@ fn the_schema_accepts_every_document_the_one_as_written_accepted() {
     );
 }
 
-/// The fault this version avoids: the schema of the first builds with `app` and `site` added to
-/// `group_by` cannot be proved to accept the documents of the first, so the registry refuses it.
+/// The fault each new version avoids: a schema with names added to `group_by` cannot be proved to
+/// accept the documents of the earlier ones, so the registry refuses it.
 /// The comparison finds it, which shows the test above can fail.
 #[test]
-fn the_comparison_cannot_prove_the_new_groupings_over_the_first_schema() {
-    let comparison = compare_with(include_str!("fixtures/dashboard-activity-v1.schema.json"));
+fn the_comparison_cannot_prove_the_new_groupings_over_the_earlier_schemas() {
+    for earlier in [
+        include_str!("fixtures/dashboard-activity-v1.schema.json"),
+        include_str!("fixtures/dashboard-activity-v2.schema.json"),
+    ] {
+        cannot_be_proved(
+            earlier,
+            &["$.payload.widgets[].group_by", "$.payload.widgets[].kind"],
+        );
+    }
+    // The fourth type added two kinds of widget, which cannot be proved either.
+    cannot_be_proved(
+        include_str!("fixtures/dashboard-activity-v3.schema.json"),
+        &["$.payload.widgets[].kind"],
+    );
+}
+
+fn cannot_be_proved(earlier: &str, places_wanted: &[&str]) {
+    let comparison = compare_with(earlier);
     assert_eq!(
         comparison.backward_compatibility(),
         gts::CompatibilityVerdict::Unknown
@@ -546,7 +640,7 @@ fn the_comparison_cannot_prove_the_new_groupings_over_the_first_schema() {
         .iter()
         .map(|d| d.path.as_str())
         .collect();
-    assert_eq!(places, ["$.payload.widgets[].group_by"]);
+    assert_eq!(places, places_wanted);
     assert_eq!(
         comparison.backward_diagnostics[0].finding,
         gts::CompatibilityFinding::NotProvable
@@ -554,9 +648,79 @@ fn the_comparison_cannot_prove_the_new_groupings_over_the_first_schema() {
 }
 
 #[test]
+fn a_document_of_the_third_type_is_still_valid() {
+    let mut third = classic_activity();
+    third["type"] = json!(ACTIVITY_TYPE_V3);
+    validate_activity(&third).unwrap();
+    // What the third builds wrote: a table, bars and a summary, which the current type still has.
+    let widgets = third["payload"]["widgets"].as_array_mut().unwrap();
+    widgets.push(json!({
+        "id": "old-table", "kind": "table", "group_by": "task",
+        "position": { "column": 0, "row": 20, "width": 6, "height": 4 }
+    }));
+    validate_activity(&third).unwrap();
+}
+
+#[test]
+fn the_time_trackers_blocks_are_checked() {
+    let with = |kind: &str, group_by: Option<&str>| {
+        let mut document = classic_activity();
+        let mut widget = json!({
+            "id": "extra", "kind": kind,
+            "position": { "column": 0, "row": 30, "width": 6, "height": 4 }
+        });
+        if let Some(by) = group_by {
+            widget["group_by"] = json!(by);
+        }
+        document["payload"]["widgets"]
+            .as_array_mut()
+            .unwrap()
+            .push(widget);
+        document
+    };
+    validate_activity(&with("time_spent", Some("ticket"))).unwrap();
+    validate_activity(&with("time_spent", Some("activity"))).unwrap();
+    validate_activity(&with("task_list", None)).unwrap();
+    assert_eq!(
+        validate_activity(&with("time_spent", Some("tool")))
+            .unwrap_err()
+            .message,
+        "the time spent is grouped by project, activity or ticket"
+    );
+    assert_eq!(
+        validate_activity(&with("task_list", Some("project")))
+            .unwrap_err()
+            .message,
+        "only a table and the time spent have group_by"
+    );
+    let mut screen = with("task_list", None);
+    screen["payload"]["widgets"][5]["source"] = json!("on_screen");
+    assert_eq!(
+        validate_activity(&screen).unwrap_err().message,
+        "the Time tracker's blocks are of AI sessions only"
+    );
+}
+
+#[test]
+fn a_document_of_the_second_type_is_still_valid() {
+    let mut second = classic_activity();
+    second["type"] = json!(ACTIVITY_TYPE_V2);
+    validate_activity(&second).unwrap();
+    // A document of the second type may use the groupings of the third: it is checked as the
+    // current type.
+    let widgets = second["payload"]["widgets"].as_array_mut().unwrap();
+    let table = widgets
+        .iter_mut()
+        .find(|w| w["kind"] == "table")
+        .expect("the default has a table");
+    table["group_by"] = json!("activity");
+    validate_activity(&second).unwrap();
+}
+
+#[test]
 fn a_document_of_the_first_type_is_still_valid() {
     // What the first builds wrote: no source, only the groupings of the sessions.
-    let mut first = default_activity();
+    let mut first = classic_activity();
     first["type"] = json!(ACTIVITY_TYPE_V1);
     validate_activity(&first).unwrap();
     // It is still held to the schema: the place of a fault is named as for any document.
@@ -566,7 +730,7 @@ fn a_document_of_the_first_type_is_still_valid() {
         "/payload/period"
     );
     // Any other type is refused.
-    let mut other = default_activity();
-    other["type"] = json!(format!("{BASE_TYPE}cf.construct.dashboard.activity.v3~"));
+    let mut other = classic_activity();
+    other["type"] = json!(format!("{BASE_TYPE}cf.construct.dashboard.activity.v5~"));
     assert_eq!(validate_activity(&other).unwrap_err().place, "/type");
 }

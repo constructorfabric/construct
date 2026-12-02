@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import type { ElectronApplication } from '@playwright/test';
-import { firstCells, now } from './dashboard-shared';
+import { firstCells, now, writeEarlierDashboard } from './dashboard-shared';
 import { expect, expectNoPolicyViolations, openApp, test as base, windowText } from './fixtures';
 import type { Session } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
@@ -12,6 +12,7 @@ const sessionsOf = { billing: 25, search: 2 } as const;
 
 /** Writes a Claude Code session file for each session: two prompts a minute apart, every 10 minutes. */
 function seedSessions(session: Session): void {
+  writeEarlierDashboard(session);
   let hour = 8;
   for (const [project, count] of Object.entries(sessionsOf)) {
     for (let index = 0; index < count; index += 1) {

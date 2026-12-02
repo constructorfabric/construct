@@ -1,14 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import {
+  SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_GET_CHANNEL,
+  SETTINGS_HARNESS_CHANNEL,
   SETTINGS_REMOVE_KEY_CHANNEL,
   SETTINGS_SAVE_CHANNEL,
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
 import type { ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import type { ClaudeCodeCheck } from './claude-code-protocol';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
   DASHBOARD_NUMBERS_CHANNEL,
@@ -51,14 +54,16 @@ import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
-  MEMORY_FACTS_CHANNEL,
+  MEMORY_NODE_CHANNEL,
+  MEMORY_PROFILE_CHANNEL,
   MEMORY_VERSION_CHANNEL,
 } from './memory-protocol';
 import type {
   EraseResult,
   ErasingResult,
   FactDeleteResult,
-  FactsResult,
+  NodeResult,
+  ProfileResult,
   VersionResult,
 } from './memory-protocol';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL } from './agent-status';
@@ -129,7 +134,9 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(DASHBOARD_SESSIONS_CHANNEL, input) as Promise<SessionsResult>,
   getDashboardSummary: (input) =>
     ipcRenderer.invoke(DASHBOARD_SUMMARY_CHANNEL, input) as Promise<SummaryResult>,
-  getMemoryFacts: () => ipcRenderer.invoke(MEMORY_FACTS_CHANNEL) as Promise<FactsResult>,
+  getMemoryProfile: () => ipcRenderer.invoke(MEMORY_PROFILE_CHANNEL) as Promise<ProfileResult>,
+  getMemoryNode: (factId: string) =>
+    ipcRenderer.invoke(MEMORY_NODE_CHANNEL, factId) as Promise<NodeResult>,
   getMemoryVersion: () => ipcRenderer.invoke(MEMORY_VERSION_CHANNEL) as Promise<VersionResult>,
   deleteMemoryFact: (factId: string) =>
     ipcRenderer.invoke(MEMORY_DELETE_CHANNEL, factId) as Promise<FactDeleteResult>,
@@ -184,6 +191,10 @@ const api: ConstructAgentApi = {
       ipcRenderer.removeListener(CHAT_EVENT_CHANNEL, handler);
     };
   },
+  saveHarness: (harness) =>
+    ipcRenderer.invoke(SETTINGS_HARNESS_CHANNEL, harness) as Promise<SettingsResult>,
+  checkClaudeCode: () =>
+    ipcRenderer.invoke(SETTINGS_CLAUDE_CODE_CHANNEL) as Promise<ClaudeCodeCheck>,
   saveCollection: (input) =>
     ipcRenderer.invoke(SETTINGS_COLLECTION_CHANNEL, input) as Promise<SettingsResult>,
 };

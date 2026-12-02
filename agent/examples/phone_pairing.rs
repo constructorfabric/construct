@@ -74,6 +74,16 @@ mod unix {
                     .as_array()
                     .cloned()
                     .unwrap_or_default(),
+                profile: construct_agent::phone::sync::ProfileRead {
+                    nodes: file["facts"]["profile"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default(),
+                    details: file["facts"]["details"]
+                        .as_object()
+                        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                        .unwrap_or_default(),
+                },
             })
         }
 
@@ -113,6 +123,7 @@ mod unix {
                     sessions
                         .iter()
                         .map(|s| SessionMinutes {
+                            tasks: Vec::new(),
                             tool: text(s, "tool"),
                             session: text(s, "session"),
                             project: text(s, "project"),

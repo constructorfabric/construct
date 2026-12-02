@@ -22,6 +22,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+include!("common/classic.rs");
+
 const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const TTL: Duration = Duration::from_secs(60);
 
@@ -1465,9 +1467,10 @@ mod sync {
     use construct_agent::activity::screen_time::Block;
     use construct_agent::dashboard::Source;
     use construct_agent::dashboard_numbers::{Data as Activity, respond};
+    use construct_agent::phone::MIN_PROTOCOL;
     use construct_agent::phone::sync::{
-        ChatRead, Data, Engine, FactsRead, ITEM_MAX, Reason, Zone, chat_items, chat_read,
-        known_kind,
+        ChatRead, Data, Engine, FactsRead, ITEM_MAX, OTHER_TASKS, ProfileRead, Reason, Zone,
+        chat_items, chat_read, known_kind,
     };
 
     use super::*;
@@ -1478,6 +1481,7 @@ mod sync {
     struct Inner {
         version: Option<u64>,
         facts: Vec<Value>,
+        profile: ProfileRead,
         chats: Vec<ChatRead>,
         sessions: Vec<SessionMinutes>,
         blocks: Vec<Block>,
@@ -1505,6 +1509,7 @@ mod sync {
 
     fn session(name: &str, times: &[&str]) -> SessionMinutes {
         SessionMinutes {
+            tasks: Vec::new(),
             tool: "claude".into(),
             session: name.into(),
             project: format!("/w/{name}"),
@@ -1517,7 +1522,7 @@ mod sync {
     }
 
     fn small_document() -> Value {
-        let mut document = construct_agent::dashboard::default_activity();
+        let mut document = classic_activity();
         document["payload"]["widgets"]
             .as_array_mut()
             .unwrap()
@@ -1531,6 +1536,7 @@ mod sync {
                 inner: Mutex::new(Inner {
                     version: Some(1),
                     facts: vec![fact("f1", FACT_TEXT)],
+                    profile: ProfileRead::default(),
                     chats: vec![ChatRead {
                         id: "c1".into(),
                         title: "First".into(),
@@ -1574,6 +1580,7 @@ mod sync {
             Ok(FactsRead {
                 version: inner.version,
                 facts: inner.facts.clone(),
+                profile: inner.profile.clone(),
             })
         }
 
@@ -1670,6 +1677,23 @@ mod sync {
         }
     }
 
+    async fn pull_numbers(phone: &mut Phone) -> (Vec<Value>, Value) {
+        let (items, first) = pull(phone, json!({"cmd": "sync-dashboard"})).await;
+        let numbers = items
+            .into_iter()
+            .filter(|i| i["kind"] == "numbers")
+            .collect();
+        (numbers, first)
+    }
+
+    async fn pull_tracker(phone: &mut Phone) -> Vec<Value> {
+        let (items, _) = pull(phone, json!({"cmd": "sync-dashboard"})).await;
+        items
+            .into_iter()
+            .filter(|i| i["kind"] == "tracker")
+            .collect()
+    }
+
     #[tokio::test]
     async fn a_paired_phone_gets_the_facts_the_chats_and_the_numbers_and_a_stranger_gets_nothing() {
         let rig = rig().await;
@@ -1698,7 +1722,7 @@ mod sync {
         let document = phone.recv().await.unwrap();
         assert_eq!(document["zone"], "Europe/Berlin");
         assert_eq!(document["document"], small_document());
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         // Two days and one week hold activity; two widgets each.
         assert_eq!(numbers.len(), 6);
         assert!(numbers.iter().all(|n| n["kind"] == "numbers"));
@@ -1902,6 +1926,239 @@ mod sync {
         assert_eq!(kept[1]["text"], "after");
     }
 
+    fn thing(id: &str, kind: &str, space: &str, owner: Option<&str>) -> Value {
+        let mut node = json!({
+            "fact_id": id, "entity_kind": kind, "property": kind,
+            "value": {"name": format!("name of {id}"), "space": space},
+            "stored_at": "2026-11-02T10:00:00Z",
+        });
+        if let Some(owner) = owner {
+            node["owner"] = json!(owner);
+        }
+        node
+    }
+
+    fn detail(links: &[(&str, &str, &str)], tools: &[(&str, u64)]) -> Value {
+        json!({
+            "neighbours": links.iter().map(|(link, direction, other)| json!({
+                "link": link,
+                "neighbours": [{
+                    "direction": direction, "fields": {"since": "2026"},
+                    "node": thing(other, "project", "work", None),
+                }],
+            })).collect::<Vec<_>>(),
+            "learned_from": tools.iter()
+                .map(|(tool, count)| json!({"tool": tool, "count": count}))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    #[tokio::test]
+    async fn the_linked_profile_comes_with_the_facts_and_a_forgotten_thing_is_gone_with_a_new_token()
+     {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            d.version = Some(5);
+            d.profile = ProfileRead {
+                nodes: vec![
+                    thing("p1", "project", "work", None),
+                    thing("t1", "tool", "personal", None),
+                    thing("c1", "commitment", "work", Some("p1")),
+                ],
+                details: [
+                    (
+                        "p1".to_owned(),
+                        detail(&[("uses", "out", "t1")], &[("claude", 3)]),
+                    ),
+                    ("t1".to_owned(), detail(&[("uses", "in", "p1")], &[])),
+                    ("c1".to_owned(), detail(&[], &[])),
+                ]
+                .into(),
+            };
+        });
+        let mut phone = rig.phone().await;
+        let (items, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let before = page["token"].clone();
+        let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            ["fact", "thing", "thing", "thing", "link", "learned"]
+        );
+        assert_eq!(items[1]["space"], "work");
+        assert_eq!(items[2]["space"], "personal");
+        assert_eq!(items[3]["owner"], "p1");
+        assert_eq!(
+            items[4],
+            json!({"kind": "link", "from": "p1", "link": "uses", "to": "t1",
+                   "fields": {"since": "2026"}})
+        );
+        assert_eq!(
+            items[5],
+            json!({"kind": "learned", "id": "p1", "tool": "claude", "count": 3})
+        );
+        // The check's token is the page's, and an old phone keeps only the kinds it knows.
+        assert_eq!(rig.tokens().await["facts"], before);
+        assert_eq!(items.iter().filter(|i| known_kind(i).is_some()).count(), 1);
+
+        // t1 is forgotten on the computer: its node, and the link to it, are gone.
+        rig.fake.change(|d| {
+            d.version = Some(6);
+            d.profile.nodes.retain(|n| n["fact_id"] != "t1");
+            d.profile.details.remove("t1");
+            d.profile
+                .details
+                .insert("p1".to_owned(), detail(&[], &[("claude", 3)]));
+        });
+        let (items, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["fact", "thing", "thing", "learned"]);
+        assert_ne!(page["token"], before);
+        assert_eq!(rig.tokens().await["facts"], page["token"]);
+        // A phone that sends the old token is told to start again.
+        phone
+            .send(&json!({"cmd": "sync-facts", "token": before}))
+            .await;
+        assert_eq!(phone.recv().await.unwrap()["changed"], true);
+    }
+
+    #[tokio::test]
+    async fn without_a_version_the_profile_alone_moves_the_token_and_a_link_to_a_missing_node_is_left_out()
+     {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            d.version = None;
+            d.profile = ProfileRead {
+                nodes: vec![thing("p1", "project", "work", None)],
+                details: [("p1".to_owned(), detail(&[("uses", "out", "gone")], &[]))].into(),
+            };
+        });
+        let before = rig.tokens().await["facts"].clone();
+        assert!(before.is_string());
+        rig.fake.change(|d| {
+            d.profile.nodes.push(thing("t1", "tool", "personal", None));
+        });
+        let after = rig.tokens().await["facts"].clone();
+        assert_ne!(before, after);
+        // The link of p1 points at "gone", which is no thing on the page.
+        let mut phone = rig.phone().await;
+        let (items, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        assert_eq!(page["token"], after);
+        assert!(items.iter().all(|i| i["kind"] != "link"));
+    }
+
+    /// A stub gear: the route `profile` gives `count` nodes; `node` answers a node route.
+    fn stub(
+        count: usize,
+        node: impl Fn(&str) -> Result<Option<Value>, &'static str>,
+    ) -> impl Fn(&str) -> Result<Option<Value>, &'static str> {
+        move |route| match route.strip_prefix("profile/nodes/") {
+            Some(id) => node(id),
+            None => Ok(Some(json!({"categories": [{
+                "entity_kind": "project",
+                "facts": (0..count)
+                    .map(|i| thing(&format!("n{i}"), "project", "work", None))
+                    .collect::<Vec<_>>(),
+            }]}))),
+        }
+    }
+
+    #[test]
+    fn the_profile_is_cut_at_the_cap_and_a_gone_node_is_left_out() {
+        use construct_agent::phone::live::{MAX_NODES, read_profile};
+        let long = Duration::from_secs(60);
+        let read = read_profile(&stub(MAX_NODES + 1, |_| Ok(Some(json!({})))), long).unwrap();
+        assert_eq!(read.nodes.len(), MAX_NODES);
+        assert_eq!(read.details.len(), MAX_NODES);
+
+        let read = read_profile(&stub(3, |id| Ok((id != "n1").then(|| json!({})))), long).unwrap();
+        let ids: Vec<&str> = read
+            .nodes
+            .iter()
+            .map(|n| n["fact_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["n0", "n2"]);
+
+        // A gear without the route gives no profile, and the facts go on.
+        let none = read_profile(&|_| Ok(None), long).unwrap();
+        assert!(none.nodes.is_empty());
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_read_in_full_is_an_error_and_never_a_copy_with_a_gap() {
+        use construct_agent::phone::live::read_profile;
+        let long = Duration::from_secs(60);
+        // The route fails, or one node fails: the phone asks again.
+        assert!(read_profile(&|_| Err("facts unavailable"), long).is_err());
+        let one_node_fails = stub(3, |id| {
+            if id == "n1" {
+                Err("facts unavailable")
+            } else {
+                Ok(Some(json!({})))
+            }
+        });
+        assert!(read_profile(&one_node_fails, long).is_err());
+        // Too slow is an error too.
+        let slow = stub(2, |_| {
+            std::thread::sleep(Duration::from_millis(20));
+            Ok(Some(json!({})))
+        });
+        assert!(read_profile(&slow, Duration::from_millis(5)).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_link_to_a_node_that_makes_no_thing_is_left_out() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut broken = thing("b1", "tool", "work", None);
+            broken.as_object_mut().unwrap().remove("stored_at");
+            d.profile = ProfileRead {
+                nodes: vec![thing("p1", "project", "work", None), broken],
+                details: [("p1".to_owned(), detail(&[("uses", "out", "b1")], &[]))].into(),
+            };
+        });
+        let mut phone = rig.phone().await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        assert!(items.iter().all(|i| i["kind"] != "link"));
+        assert_eq!(items.iter().filter(|i| i["kind"] == "thing").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_link_with_huge_fields_is_cut_to_fit_a_line_and_says_so() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut big = detail(&[("uses", "out", "t1")], &[]);
+            big["neighbours"][0]["neighbours"][0]["fields"] = json!({"note": "é".repeat(20_000)});
+            d.profile = ProfileRead {
+                nodes: vec![
+                    thing("p1", "project", "work", None),
+                    thing("t1", "tool", "personal", None),
+                ],
+                details: [("p1".to_owned(), big)].into(),
+            };
+        });
+        let mut phone = rig.phone().await;
+        // `pull` asserts that every answer line fits the channel.
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let link = items.iter().find(|i| i["kind"] == "link").unwrap();
+        assert_eq!(link["cut"], true);
+        assert_eq!(link["from"], "p1");
+    }
+
+    #[tokio::test]
+    async fn a_thing_with_a_long_value_is_cut_to_fit_a_line_and_says_so() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut node = thing("p1", "project", "work", None);
+            node["value"] = json!({"name": "n", "summary": "é".repeat(20_000)});
+            d.profile.nodes = vec![node];
+        });
+        let mut phone = rig.phone().await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
+        let thing = items.iter().find(|i| i["kind"] == "thing").unwrap();
+        assert_eq!(thing["cut"], true);
+        assert!(thing.to_string().len() <= phone_pairing::MAX_LINE);
+    }
+
     #[tokio::test]
     async fn a_long_list_comes_in_pages_that_fit_a_line_and_a_long_text_is_cut_and_says_so() {
         let rig = rig().await;
@@ -1958,7 +2215,7 @@ mod sync {
             ];
         });
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         assert!(!numbers.is_empty());
         let mut days = 0;
         let mut weeks = 0;
@@ -2005,35 +2262,219 @@ mod sync {
     async fn a_day_is_counted_once_and_again_only_when_its_activity_changes() {
         let rig = rig().await;
         let mut phone = rig.phone().await;
-        let (first, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (first, _) = pull_numbers(&mut phone).await;
         let counted = rig.engine.counted();
-        assert_eq!(counted, first.len());
+        // The numbers of two widgets, and the Time tracker of two days and a week.
+        assert_eq!(counted, first.len() + 3);
 
         // The same copy again, and a check: nothing is counted.
-        let (again, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (again, _) = pull_numbers(&mut phone).await;
         rig.tokens().await;
         assert_eq!(again, first);
         assert_eq!(rig.engine.counted(), counted);
 
         // One more minute on 2026-11-04: that day and its week are counted again, in both
-        // widgets, and the day of 2026-11-02 is not.
+        // widgets and in the Time tracker, and the day of 2026-11-02 is not.
         rig.fake.change(|d| {
             d.sessions[0]
                 .minutes
                 .push(minute_number("2026-11-04T09:02:00Z").unwrap());
         });
-        let (after, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
-        assert_eq!(rig.engine.counted(), counted + 4);
+        let (after, _) = pull_numbers(&mut phone).await;
+        assert_eq!(rig.engine.counted(), counted + 4 + 2);
         assert_eq!(after.len(), first.len());
         let changed: Vec<_> = after.iter().zip(&first).filter(|(a, b)| a != b).collect();
         assert_eq!(changed.len(), 4);
     }
 
     #[tokio::test]
+    async fn the_time_trackers_tasks_come_for_each_day_and_week_and_add_up_to_the_total() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let named = |name: &str, product: &str, activity: &str, times: &[&str]| {
+                let mut s = session(name, times);
+                s.tasks = vec![construct_agent::activity::tasks::Task {
+                    name: format!("Task {name}"),
+                    product: product.into(),
+                    activity: activity.into(),
+                    unclear: false,
+                }];
+                s
+            };
+            d.sessions = vec![
+                named(
+                    "a",
+                    "Atlas",
+                    "Planning",
+                    &["2026-11-02T09:00:00Z", "2026-11-02T09:01:00Z"],
+                ),
+                named(
+                    "b",
+                    "Atlas",
+                    "Market analysis",
+                    &["2026-11-02T10:00:00Z", "2026-11-04T10:00:00Z"],
+                ),
+                // An unattended session is not work time.
+                {
+                    let mut s = session("c", &["2026-11-02T11:00:00Z"]);
+                    s.unattended = true;
+                    s
+                },
+            ];
+        });
+        let mut phone = rig.phone().await;
+        let tracker = pull_tracker(&mut phone).await;
+        // Two days and the week of Monday 2026-11-02 hold activity.
+        assert_eq!(tracker.len(), 3);
+        let find = |period: &str, start: &str| {
+            tracker
+                .iter()
+                .find(|t| t["period"] == period && t["start"] == start)
+                .unwrap_or_else(|| panic!("{period} {start}"))
+        };
+        let day = find("day", "2026-11-02");
+        let tasks = day["answer"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 2);
+        let task = tasks.iter().find(|t| t["name"] == "Task a").unwrap();
+        assert_eq!(task["product"], "Atlas");
+        assert_eq!(task["activity"], "Planning");
+        assert_eq!(task["ticket"], "No ticket");
+        assert_eq!(task["project"], "a");
+        let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
+        assert!((sum - day["answer"]["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
+        let week = find("week", "2026-11-02");
+        assert_eq!(week["answer"]["days"].as_array().unwrap().len(), 7);
+        let sum: f64 = week["answer"]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["minutes"].as_f64().unwrap())
+            .sum();
+        assert!((sum - week["answer"]["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
+        assert_eq!(week["answer"]["tasks"].as_array().unwrap().len(), 2);
+        // A day with no activity has no item.
+        assert!(tracker.iter().all(|t| t["start"] != "2026-11-03"));
+        // The week's numbers are those of the dashboard's total for the same week.
+        let (numbers, _) = pull_numbers(&mut phone).await;
+        let total = numbers
+            .iter()
+            .find(|n| n["widget"] == "total" && n["period"] == "week")
+            .unwrap();
+        assert_eq!(
+            total["answer"]["total_minutes"],
+            week["answer"]["total_minutes"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_phone_of_protocol_1_still_gets_its_numbers_and_skips_the_tracker() {
+        // The protocol is pinned: a phone of the first one is still answered, a newer one is not.
+        assert_eq!((MIN_PROTOCOL, PROTOCOL), (1, 2));
+        let rig = rig().await;
+        let mut phone = Phone::connect(rig.addr, Some(rig.fingerprint))
+            .await
+            .unwrap();
+        phone.send(&json!({"v": 1, "token": rig.token})).await;
+        let hello = phone.recv().await.unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        // What its reader keeps are the numbers of the widgets; the tracker's items it does not know.
+        let known: Vec<&Value> = items
+            .iter()
+            .filter(|item| known_kind(item).is_some())
+            .collect();
+        assert_eq!(known.len(), 6);
+        assert!(known.iter().all(|item| item["kind"] == "numbers"));
+        assert!(items.iter().any(|item| item["kind"] == "tracker"));
+        phone.send(&json!({"cmd": "sync-check"})).await;
+        let check = phone.recv().await.unwrap();
+        assert!(check["tokens"]["dashboard"].is_string());
+    }
+
+    #[tokio::test]
+    async fn a_tracker_item_too_big_for_a_line_folds_its_last_tasks_and_still_adds_up() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            // 200 tasks of one day, each with a long name: more than one item holds.
+            d.sessions = (0..200)
+                .map(|i| {
+                    let mut s = session(&format!("s{i}"), &[]);
+                    s.minutes = vec![minute_number("2026-11-02T08:00:00Z").unwrap() + i];
+                    s.tasks = vec![construct_agent::activity::tasks::Task {
+                        name: format!("{i:03} {}", "n".repeat(70)),
+                        product: "p".repeat(70),
+                        activity: "Planning".into(),
+                        unclear: false,
+                    }];
+                    s
+                })
+                .collect();
+        });
+        let mut phone = rig.phone().await;
+        let tracker = pull_tracker(&mut phone).await;
+        let day = tracker
+            .iter()
+            .find(|t| t["period"] == "day" && t["start"] == "2026-11-02")
+            .unwrap();
+        assert_eq!(day["cut"], true);
+        assert!(day.to_string().len() <= ITEM_MAX + 11);
+        let tasks = day["answer"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.last().unwrap()["name"], OTHER_TASKS);
+        let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
+        let total = day["answer"]["total_minutes"].as_f64().unwrap();
+        assert!((sum - total).abs() < 1e-6, "{sum} {total}");
+        assert!((total - 200.0).abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    async fn a_ticket_or_project_with_the_separator_does_not_split_its_task() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let mut s = session("a", &["2026-11-02T09:00:00Z"]);
+            s.ticket = "T\u{1f}1".into();
+            s.project = "/w/p\u{1f}q".into();
+            d.sessions = vec![s];
+        });
+        let mut phone = rig.phone().await;
+        let tracker = pull_tracker(&mut phone).await;
+        let day = tracker
+            .iter()
+            .find(|t| t["period"] == "day" && t["start"] == "2026-11-02")
+            .unwrap();
+        let tasks = day["answer"]["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["ticket"], "T 1");
+        assert!(tasks[0]["project"].as_str().unwrap().contains("p q"));
+    }
+
+    #[tokio::test]
+    async fn a_new_label_changes_the_token_and_shows_in_the_tasks() {
+        let rig = rig().await;
+        let mut phone = rig.phone().await;
+        pull_tracker(&mut phone).await;
+        let before = rig.tokens().await["dashboard"].clone();
+        rig.fake.change(|d| {
+            d.sessions[0].tasks = vec![construct_agent::activity::tasks::Task {
+                name: "Renamed".into(),
+                ..Default::default()
+            }];
+        });
+        assert_ne!(rig.tokens().await["dashboard"], before);
+        let tracker = pull_tracker(&mut phone).await;
+        assert!(tracker.iter().any(|t| {
+            t["answer"]["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|task| task["name"] == "Renamed")
+        }));
+    }
+
+    #[tokio::test]
     async fn the_newest_days_come_first() {
         let rig = rig().await;
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         let days: Vec<&str> = numbers
             .iter()
             .filter(|n| n["period"] == "day")
@@ -2089,7 +2530,7 @@ mod sync {
             line.to_string().len() > 8 * 1024 && line.to_string().len() < phone_pairing::MAX_LINE
         );
         assert_eq!(line["document"], rig.fake.inner.lock().unwrap().document);
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         assert!(!numbers.is_empty());
         // A document too big for a line is refused in fixed words.
         rig.fake
@@ -2099,6 +2540,56 @@ mod sync {
             phone.recv().await.unwrap(),
             json!({"error": "dashboard document too large"})
         );
+    }
+
+    #[tokio::test]
+    async fn the_time_trackers_blocks_are_not_given_to_a_phone_that_does_not_know_them() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            d.document["payload"]["widgets"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id": "tasks", "kind": "task_list",
+                    "position": { "column": 0, "row": 20, "width": 12, "height": 6 }
+                }));
+        });
+        let mut phone = rig.phone().await;
+        phone.send(&json!({"cmd": "sync-document"})).await;
+        let line = phone.recv().await.unwrap();
+        let kinds: Vec<&str> = line["document"]["payload"]["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["total", "table"]);
+        // Its numbers are not counted for the phone either.
+        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        assert!(numbers.iter().all(|n| n["widget"] != "tasks"));
+    }
+
+    #[tokio::test]
+    async fn a_phone_of_the_new_default_page_gets_no_widgets_and_still_gets_the_tracker() {
+        let rig = rig().await;
+        rig.fake
+            .change(|d| d.document = construct_agent::dashboard::default_activity());
+        let mut phone = rig.phone().await;
+        phone.send(&json!({"cmd": "sync-document"})).await;
+        let line = phone.recv().await.unwrap();
+        assert_eq!(line["document"]["payload"]["widgets"], json!([]));
+        let first = pull_tracker(&mut phone).await;
+        assert!(!first.is_empty());
+        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        // No block of the new page is counted as numbers for the phone.
+        assert!(
+            numbers
+                .iter()
+                .all(|n| n["widget"] != "tasks" && n["widget"] != "time-spent")
+        );
+        // The same answer, with the same stamps, when nothing changed.
+        let again = pull_tracker(&mut phone).await;
+        assert_eq!(first, again);
     }
 
     #[tokio::test]
@@ -2172,7 +2663,7 @@ mod sync {
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["next"], 1);
         // The pages together are the whole copy, as with the time to count them.
-        let (all, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (all, _) = pull_numbers(&mut phone).await;
         assert_eq!(all.len(), 6);
     }
 
@@ -2180,16 +2671,16 @@ mod sync {
     /// after a change, by what changed.
     async fn recounted(rig: &Rig, change: impl FnOnce(&mut Inner)) -> usize {
         let mut phone = rig.phone().await;
-        pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        pull_numbers(&mut phone).await;
         let before = rig.engine.counted();
         rig.fake.change(change);
-        pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        pull_numbers(&mut phone).await;
         rig.engine.counted() - before
     }
 
     #[tokio::test]
     async fn the_stamp_of_a_day_follows_what_counts_in_it() {
-        // Two widgets, so a day and a week recounted are four answers.
+        // Two widgets and the Time tracker, so a day and a week recounted are six answers.
         // A minute next to midnight (Berlin: 23:58 on the 4th) reaches into the 5th.
         let rig = rig().await;
         rig.fake.change(|d| {
@@ -2203,8 +2694,9 @@ mod sync {
                 .push(minute_number("2026-11-04T22:58:00Z").unwrap());
         })
         .await;
-        // The 4th (own), its week, and the 5th (it is within reach of the new minute), two widgets.
-        assert_eq!(neighbour, 6);
+        // The 4th (own), its week, and the 5th (it is within reach of the new minute), in two widgets
+        // and the Time tracker.
+        assert_eq!(neighbour, 9);
         // A minute at noon of the 4th reaches no other day: only that day and its week.
         let rig = self::rig().await;
         rig.fake.change(|d| {
@@ -2218,7 +2710,7 @@ mod sync {
                 .push(minute_number("2026-11-04T11:00:00Z").unwrap());
         })
         .await;
-        assert_eq!(far, 4);
+        assert_eq!(far, 6);
 
         // A session of a new project renames none of the days it is not in, yet the names are
         // chosen over all the sessions, so every answer is counted again.
@@ -2227,7 +2719,7 @@ mod sync {
             d.sessions.push(session("b", &["2026-11-03T09:00:00Z"]));
         })
         .await;
-        assert_eq!(all, 8);
+        assert_eq!(all, 12);
 
         // The document changed: every answer is counted again.
         let rig = self::rig().await;
@@ -2235,7 +2727,7 @@ mod sync {
             d.document["payload"]["hidden_projects"] = json!(["/w/a"]);
         })
         .await;
-        assert_eq!(document, 6);
+        assert_eq!(document, 9);
     }
 
     fn block(start: &str, seconds: u64, app: &str) -> Block {
@@ -2272,7 +2764,7 @@ mod sync {
         // The new day, and its week, which holds both days now.
         assert_eq!(new_day, 2);
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         assert_eq!(numbers.len(), 3);
         assert!(numbers.iter().all(|n| n["answer"]["source"] == "on_screen"));
     }
@@ -2281,17 +2773,17 @@ mod sync {
     async fn an_answer_of_numbers_that_is_too_big_for_a_line_loses_groups_and_says_so() {
         let rig = rig().await;
         rig.fake.change(|d| {
-            // 600 projects with long names in one day: a table by project of about 70 KiB.
-            d.sessions = (0..600)
+            // 300 projects with long names in one day: a table by project of about 50 KiB.
+            d.sessions = (0..300)
                 .map(|i| {
                     let mut s = session(&format!("s{i}"), &["2026-11-02T09:00:00Z"]);
-                    s.project = format!("/work/{}/{i}", "p".repeat(60));
+                    s.project = format!("/work/{}/{i}", "p".repeat(100));
                     s
                 })
                 .collect();
         });
         let mut phone = rig.phone().await;
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         let table = numbers
             .iter()
             .find(|n| n["widget"] == "by-project" && n["period"] == "day")
@@ -2419,14 +2911,14 @@ mod sync {
         rig.fake.change(|d| d.sessions = sessions);
         let mut phone = rig.phone().await;
         let began = std::time::Instant::now();
-        let (numbers, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let (numbers, _) = pull_numbers(&mut phone).await;
         println!(
             "first copy: {} answers in {:?}; the second: {:?}",
             numbers.len(),
             began.elapsed(),
             {
                 let again = std::time::Instant::now();
-                pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+                pull_numbers(&mut phone).await;
                 again.elapsed()
             }
         );

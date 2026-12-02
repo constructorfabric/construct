@@ -5,6 +5,7 @@ import cf.construct.mobile.core.model.DashboardDocument
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.MemoryFact
+import cf.construct.mobile.core.model.TimeTrackerPeriod
 
 /**
  * What the copy remembers about where it came from and how far it has been brought up to date. A copy that
@@ -60,13 +61,15 @@ class ChatsUpdate(
 
 /**
  * The dashboard of the computer: its document (none when it has none), the zone its days are in, and every
- * numbers answer it gave under the input it was counted for. What the copy held of the numbers is replaced.
+ * numbers answer it gave under the input it was counted for, and the Time tracker's days and weeks. What the copy
+ * held of the numbers and of the Time tracker is replaced.
  */
 class DashboardUpdate(
     val token: String,
     val zone: String,
     val document: DashboardDocument?,
     val numbers: List<Pair<DashboardInput, DashboardNumbers>>,
+    val tracker: List<TimeTrackerPeriod> = emptyList(),
 )
 
 /**

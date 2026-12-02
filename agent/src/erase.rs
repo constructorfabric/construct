@@ -2,10 +2,10 @@
 //! through. The host's copy is erased by the host (see `manage`); this is the agent's own.
 //!
 //! Every store clears itself ([`OwnStore`]). **A store that a later change adds, because it
-//! keeps something about the person, joins the list in [`own_stores`], with one line (its handle
-//! is one more argument there, given by `main`).** Its
-//! `erase` must leave nothing of it on the disk or in memory, and must touch no file of the
-//! tools whose sessions are read (the Claude Code and Codex folders): only the agent's own files.
+//! keeps something about the person, joins the list in [`own_stores`], with one line.** Its handle
+//! is one more argument there, given by `main`, or one the activity feed already holds (see the
+//! line in [`own_stores`]). A store's `erase` must leave nothing of it on the disk or in memory, and must touch no file of the tools whose
+//! sessions are read (the Claude Code and Codex folders): only the agent's own files.
 //!
 //! The model and the settings are not on the list: they are not about the person's work.
 
@@ -83,6 +83,12 @@ pub fn own_stores(
     }
     if let Some(shot_times) = shot_times {
         stores.push(Arc::new(shot_times.clone()));
+    }
+    // What the PM told the chat (the uploads and the urgent requests), before the activity time.
+    // `main` sets it on the feed before any tool that writes it exists, so a feed without it has
+    // nothing of theirs to erase.
+    if let Some(told) = activity.urgent() {
+        stores.push(Arc::new(told));
     }
     stores.push(Arc::new(crate::activity::ActivityStore::new(
         activity, runtime,

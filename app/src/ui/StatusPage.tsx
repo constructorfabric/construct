@@ -228,11 +228,18 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
                   ? t('StatusPage.Version', { version: status.version, pid: status.pid })
                   : status.reason}
               </Text>
-              {status.state === 'running' && status.model !== undefined && (
-                <Text id="agent-model" className={styles.detail}>
-                  {t('StatusPage.Model', { model: status.model })}
+              {status.state === 'running' && status.chat !== undefined && (
+                <Text id="agent-chat" className={styles.detail}>
+                  {t('StatusPage.Chat', { chat: status.chat.label })}
                 </Text>
               )}
+              {status.state === 'running' &&
+                status.model !== undefined &&
+                status.chat?.harness !== 'claude-code' && (
+                  <Text id="agent-model" className={styles.detail}>
+                    {t('StatusPage.Model', { model: status.model })}
+                  </Text>
+                )}
             </>
           )}
         </CardContent>

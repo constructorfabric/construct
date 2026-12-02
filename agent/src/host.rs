@@ -199,8 +199,19 @@ impl Host {
         );
         // The planner finds its model client in the client hub on every call.
         if let Some((settings, state)) = model {
-            let gateway: Arc<dyn ServiceGatewayClientV1> =
-                Arc::new(ModelGateway::new(settings.clone(), state.clone())?);
+            let gateway = ModelGateway::new(settings.clone(), state.clone())?;
+            // Claude Code's calls run in a folder of the data directory that its reader skips.
+            #[cfg(unix)]
+            let gateway = match crate::records::data_dir() {
+                Ok(data) => gateway.with_claude(crate::claude_model::ClaudeModel::new(
+                    data.join(crate::workspace::GATEWAY_DIR_NAME),
+                )),
+                Err(e) => {
+                    eprintln!("model: Claude Code cannot answer model calls: {e}");
+                    gateway
+                }
+            };
+            let gateway: Arc<dyn ServiceGatewayClientV1> = Arc::new(gateway);
             options = options.with_clients(vec![ClientRegistration::new(gateway)]);
         }
         let mut task = tokio::spawn(toolkit::runtime::run(options));

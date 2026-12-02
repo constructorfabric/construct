@@ -11,12 +11,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use construct_agent::dashboard::{ACTIVITY_FILE, default_activity, ensure_default};
+use construct_agent::dashboard::{ACTIVITY_FILE, ensure_default};
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_projects::{Edit, view};
 use construct_agent::ipc::{Server, request};
 use construct_agent::workspace::Workspace;
 use serde_json::{Value, json};
+
+include!("common/classic.rs");
 
 struct Stand {
     workspace: Arc<Workspace>,
@@ -177,7 +179,7 @@ fn two_commands_in_a_row_both_stay() {
 
 #[test]
 fn a_change_made_to_the_file_by_hand_stays_through_an_edit() {
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["title"] = json!("My week");
     document["payload"]["period"] = json!("last_month");
     document["payload"]["widgets"].as_array_mut().unwrap().pop();
@@ -216,7 +218,7 @@ fn commands_at_the_same_time_all_stay() {
 fn an_edit_starts_from_the_file_as_it_is_and_not_from_the_last_one_read() {
     let stand = Stand::start("fresh", None);
     // Written after the agent read the file, and not read again by the time the command comes.
-    let mut document = default_activity();
+    let mut document = classic_activity();
     document["title"] = json!("Changed by the chat");
     stand
         .workspace
@@ -232,7 +234,7 @@ fn an_edit_starts_from_the_file_as_it_is_and_not_from_the_last_one_read() {
 
 #[test]
 fn an_edit_that_changes_nothing_leaves_the_file_as_it_is() {
-    let text = format!("{}\n", serde_json::to_string(&default_activity()).unwrap());
+    let text = format!("{}\n", serde_json::to_string(&classic_activity()).unwrap());
     let stand = Stand::start("nothing", Some(&text));
     stand.command("dashboard-show", &json!({ "project": "/work/api" }));
     stand.command("dashboard-hide", &json!({ "project": "/work/api" }));

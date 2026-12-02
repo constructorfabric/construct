@@ -1,5 +1,7 @@
 import {
   collectionSetLine,
+  harnessSetLine,
+  parseHarness,
   parseCollectionInput,
   parseModelInput,
   parseSettingsReply,
@@ -9,6 +11,8 @@ import {
   settingsSetLine,
   settingsTestLine,
 } from './agent-settings';
+import { claudeCodeCheckLine, parseClaudeCodeReply } from './claude-code-protocol';
+import type { ClaudeCodeCheck } from './claude-code-protocol';
 import type { ModelInput, ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
 import {
   agentSocketPath,
@@ -17,8 +21,10 @@ import {
   settingsLimits,
   streamAgent,
 } from './agent-socket';
-import type { StreamLimits, Where } from './agent-socket';
+import type { CallLimits, StreamLimits, Where } from './agent-socket';
 
+/** The agent gives `claude` 8 s for its version and 8 s for its sign-in; the app waits a little longer. */
+const claudeCodeLimits: CallLimits = { ...settingsLimits, deadlineMs: 20_000 };
 const keyForAnotherAddress =
   'the saved key belongs to the saved address: type the key again to use another address';
 const testAlreadyRunning = 'a Test is already running';
@@ -116,6 +122,8 @@ export interface SettingsHandlers {
   readonly test: (value: unknown) => Promise<ModelTestResult>;
   readonly removeKey: () => Promise<SettingsResult>;
   readonly saveCollection: (value: unknown) => Promise<SettingsResult>;
+  readonly saveHarness: (value: unknown) => Promise<SettingsResult>;
+  readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
 }
 
 /**
@@ -160,6 +168,22 @@ export function createSettingsHandlers(
       }
     },
     removeKey: () => settingsCall(where, removeKeyLine),
+    saveHarness: async (value) => {
+      const harness = parseHarness(value);
+      if (harness === null) {
+        return { ok: false, error: invalidInput };
+      }
+      return settingsCall(where, harnessSetLine(harness));
+    },
+    checkClaudeCode: async () => {
+      try {
+        return parseClaudeCodeReply(
+          await callAgent(where.env, where.platform, claudeCodeCheckLine, claudeCodeLimits),
+        );
+      } catch (error) {
+        return { ok: false, error: failureText(error) };
+      }
+    },
     saveCollection: async (value) => {
       const input = parseCollectionInput(value);
       if (input === null) {

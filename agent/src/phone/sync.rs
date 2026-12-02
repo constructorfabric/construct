@@ -6,7 +6,8 @@
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
 //! changes only for what an old phone cannot read. The kinds of format 1 are `fact`, `chat`,
-//! `message`, `tool` and `numbers`.
+//! `message`, `tool` and `numbers`; `tracker`, `thing`, `link` and `learned` are skipped by a
+//! reader that does not know them (a phone of protocol 1).
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
@@ -21,6 +22,19 @@
 //!   `time` and, when the gear gives one, `tool`. `value` is a string or an object, as the gear
 //!   has it; a value that had to be cut is a string (its JSON text) and the item has `"cut": true`,
 //!   so a reader takes either type.
+//!   The same page then has the linked profile, after the `fact` items: a `thing` item for each
+//!   node (`id`, `entity_kind`, `property`, `value` (the node's fields, cut like a fact's), `time`
+//!   and, when the gear gives them, `space` (`work` or `personal`) and `owner` (the id of the node
+//!   an entry belongs to)); a `link` item for each link (`from`, `link` (its kind), `to` and its
+//!   `fields`), once, as the gear lists it from the node it starts at, and only when both ends are
+//!   `thing` items on the page; and a `learned` item for each
+//!   tool that taught the profile a node (`id` of the node, `tool`, `count`). A node that was
+//!   forgotten on the computer, with what it owned and its links, is no longer on the page, and
+//!   its change is a new `token`, so the phone copies the page again. The profile is part of the
+//!   `facts` token.
+//!   A profile of more than 1000 nodes is cut there. A profile that cannot be read in full now
+//!   (an error, or too slow) fails the command, like the facts, and the phone asks again; a copy
+//!   with a gap would keep it under the same token.
 //! * `sync-chats`: one `chat` item per chat started on this computer (`id`, `title`, `started`,
 //!   `count` of its items); `sync-chat` with an `id` gives that chat's `message` items (`role`,
 //!   `time`, `text`) and `tool` items (`time`, `line`). The hidden `recall_facts` calls are not
@@ -29,7 +43,18 @@
 //!   zone), on one line of their own.
 //! * `sync-dashboard`: each `numbers` item is the answer of `dashboard-numbers` to its `input` (a
 //!   widget and days with a label and a start and an end in UTC), for one day or one week
-//!   (Monday to Sunday) that has activity.
+//!   (Monday to Sunday) that has activity. The same page has the Time tracker's `tracker` items,
+//!   one for each such day and week, for every phone: `period` (`day` or `week`), `start` (the
+//!   date, in the computer's zone, of the day or of the week's Monday) and an `answer` with
+//!   `total_minutes`, `session_count`, `days` (a label and the minutes of each day) and `tasks`,
+//!   each with `name`, `product`, `activity`, `ticket`, `project`, `minutes` and `session_count`.
+//!   The tasks of a period add up to its total. A day or a week with no item was not counted: it
+//!   had no activity. The tracker counts the person's own sessions with the hidden projects and
+//!   names of the page, and no widget's filter. A `name` and a `product` are labels the setup
+//!   session wrote; the agent strips the control characters and cuts them, and that they name the
+//!   work and quote no message is what the setup instruction asks, not something the agent can
+//!   check. An item over [`ITEM_MAX`] folds its last tasks into one called [`OTHER_TASKS`] and
+//!   carries `"cut": true`; its tasks still add up.
 //!
 //! Every command but the check and the document takes `after`, the `next` of the page before,
 //! and answers a page of about [`BUDGET`] bytes (and at least one item). `next` is a position in
@@ -87,6 +112,18 @@ pub struct FactsRead {
     /// The facts, each as the gear lists it: `fact_id`, `entity_kind`, `property`, `value`,
     /// `stored_at` and, when it has one, `tool`.
     pub facts: Vec<Value>,
+    /// The linked profile, when the gear has one; empty otherwise.
+    pub profile: ProfileRead,
+}
+
+/// The linked profile as the gear gives it: its nodes, and for each one the read of the node.
+#[derive(Clone, Debug, Default)]
+pub struct ProfileRead {
+    /// The nodes of every kind, each as the profile lists it: `fact_id`, `entity_kind`,
+    /// `property`, `value`, `stored_at` and, for an entry, `owner`.
+    pub nodes: Vec<Value>,
+    /// The answer of the node route for each id: its neighbours by link kind and `learned_from`.
+    pub details: BTreeMap<String, Value>,
 }
 
 /// One chat, already in the items of the format.
@@ -250,7 +287,7 @@ pub fn chat_read(
 }
 
 /// What an old reader does with an item, as a reference for the phone's reader and the tests: its
-/// kind when it is one of format 1, `None` otherwise.
+/// kind when it is one a phone of protocol 1 knows, `None` otherwise.
 #[must_use]
 #[doc(hidden)]
 pub fn known_kind(item: &Value) -> Option<&str> {
@@ -268,6 +305,25 @@ fn digest(parts: &[&[u8]]) -> String {
     hex::encode(hash.finalize())
 }
 
+/// The widget kinds the phone's app draws. The Time tracker's blocks (`time_spent` and `task_list`)
+/// are left out of the document it is given: it drops a kind it does not know, and the agent need
+/// not count numbers for them. The phone has the Time tracker's tasks in items of their own.
+const PHONE_KINDS: [&str; 4] = ["total", "bars_per_day", "table", "day_summary"];
+
+fn for_the_phone(mut document: Value) -> Value {
+    if let Some(widgets) = document
+        .pointer_mut("/payload/widgets")
+        .and_then(Value::as_array_mut)
+    {
+        widgets.retain(|w| {
+            w.get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| PHONE_KINDS.contains(&kind))
+        });
+    }
+    document
+}
+
 fn token(part: &str, basis: &str) -> String {
     digest(&[
         b"sync",
@@ -283,7 +339,7 @@ pub const ITEM_MAX: usize = 14 * 1024;
 
 /// The keys whose text may be cut. A fact's `value` is one of them: a value that is an object is
 /// cut as its JSON text and then is a string.
-const CUTTABLE: [&str; 4] = ["text", "line", "title", "value"];
+const CUTTABLE: [&str; 5] = ["text", "line", "title", "value", "fields"];
 
 fn cut_chars(text: &str, keep: usize) -> String {
     text.chars().take(keep).collect()
@@ -301,7 +357,7 @@ fn limited(mut item: Value) -> Value {
     for key in CUTTABLE {
         let text = match object.get(key) {
             Some(Value::String(text)) => text.clone(),
-            Some(other) if key == "value" => other.to_string(),
+            Some(other) if key == "value" || key == "fields" => other.to_string(),
             _ => continue,
         };
         let is_text = matches!(object.get(key), Some(Value::String(_)));
@@ -325,12 +381,22 @@ fn limited(mut item: Value) -> Value {
                 let half = cut_chars(text, text.chars().count() / 2);
                 object.insert(key.to_owned(), Value::String(half));
             }
-        } else if let Some(Value::Array(groups)) = object
-            .get_mut("answer")
-            .and_then(|a| a.get_mut("groups"))
-            .filter(|g| g.as_array().is_some_and(|g| !g.is_empty()))
-        {
-            groups.pop();
+        } else if let Some(member) = ["groups", "tasks"].into_iter().find(|member| {
+            object
+                .get("answer")
+                .and_then(|a| a.get(*member))
+                .and_then(Value::as_array)
+                .is_some_and(|list| list.len() > usize::from(*member == "tasks"))
+        }) {
+            if let Some(Value::Array(list)) =
+                object.get_mut("answer").and_then(|a| a.get_mut(member))
+            {
+                if member == "tasks" {
+                    fold_into_other(list);
+                } else {
+                    list.pop();
+                }
+            }
         } else {
             let kind = object.get("kind").cloned().unwrap_or(Value::Null);
             object.clear();
@@ -342,6 +408,118 @@ fn limited(mut item: Value) -> Value {
         object.insert("cut".to_owned(), Value::Bool(true));
     }
     item
+}
+
+/// What the tasks that did not fit an item are called together; their time stays in the item, so
+/// its tasks still add up to its total.
+pub const OTHER_TASKS: &str = "Other tasks";
+
+/// Drops the last task of a list of tasks into the row [`OTHER_TASKS`] at its end, which it makes
+/// when there is none yet.
+fn fold_into_other(list: &mut Vec<Value>) {
+    let share = |task: &Value| {
+        (
+            task["minutes"].as_f64().unwrap_or(0.0),
+            task["session_count"].as_u64().unwrap_or(0),
+        )
+    };
+    let is_other = |task: &Value| task["name"] == OTHER_TASKS && task["product"] == "";
+    let Some(tail) = list.pop() else { return };
+    let (mut minutes, mut sessions) = share(&tail);
+    if is_other(&tail)
+        && let Some(before) = list.pop()
+    {
+        let (more, count) = share(&before);
+        minutes += more;
+        sessions += count;
+    }
+    list.push(json!({
+        "name": OTHER_TASKS,
+        "product": "",
+        "activity": "",
+        "ticket": "",
+        "project": "",
+        "minutes": minutes,
+        "session_count": sessions,
+    }));
+}
+
+/// The parts of a node that make a `thing` item, or `None` for a node the gear gave without one.
+fn thing_parts(raw: &Value) -> Option<(&str, &str, &str, &Value, &str)> {
+    let text = |key: &str| raw.get(key).and_then(Value::as_str);
+    Some((
+        text("fact_id")?,
+        text("entity_kind")?,
+        text("property")?,
+        raw.get("value")?,
+        text("stored_at")?,
+    ))
+}
+
+fn profile_items(profile: &ProfileRead) -> Vec<Value> {
+    let ids: BTreeSet<&str> = profile
+        .nodes
+        .iter()
+        .filter_map(|n| thing_parts(n).map(|(id, ..)| id))
+        .collect();
+    let mut things = Vec::new();
+    let mut links = Vec::new();
+    let mut learned = Vec::new();
+    for raw in &profile.nodes {
+        let text = |key: &str| raw.get(key).and_then(Value::as_str);
+        let Some((id, kind, property, value, time)) = thing_parts(raw) else {
+            continue;
+        };
+        let mut item = json!({
+            "kind": "thing",
+            "id": id,
+            "entity_kind": kind,
+            "property": property,
+            "value": value,
+            "time": time,
+        });
+        if let Some(space) = value.get("space").and_then(Value::as_str) {
+            item["space"] = json!(space);
+        }
+        if let Some(owner) = text("owner") {
+            item["owner"] = json!(owner);
+        }
+        things.push(item);
+        let Some(detail) = profile.details.get(id) else {
+            continue;
+        };
+        for group in detail["neighbours"].as_array().into_iter().flatten() {
+            let Some(link) = group["link"].as_str() else {
+                continue;
+            };
+            for neighbour in group["neighbours"].as_array().into_iter().flatten() {
+                // A link to a node that is not on the page (forgotten, or cut off) is left out.
+                let (Some("out"), Some(to)) = (
+                    neighbour["direction"].as_str(),
+                    neighbour["node"]["fact_id"]
+                        .as_str()
+                        .filter(|to| ids.contains(to)),
+                ) else {
+                    continue;
+                };
+                links.push(json!({
+                    "kind": "link",
+                    "from": id,
+                    "link": link,
+                    "to": to,
+                    "fields": neighbour.get("fields").cloned().unwrap_or_else(|| json!({})),
+                }));
+            }
+        }
+        for source in detail["learned_from"].as_array().into_iter().flatten() {
+            if let (Some(tool), Some(count)) = (source["tool"].as_str(), source["count"].as_u64()) {
+                learned.push(json!({"kind": "learned", "id": id, "tool": tool, "count": count}));
+            }
+        }
+    }
+    things.extend(links);
+    things.extend(learned);
+    things
 }
 
 fn fact_item(raw: &Value) -> Option<Value> {
@@ -430,7 +608,10 @@ fn changed(token: &str) -> Value {
 
 /// One entry of the dashboard: a widget over a day or a week.
 struct Entry {
+    /// The id of the widget; empty for an entry of the Time tracker.
     widget: String,
+    /// Whether the entry is the Time tracker's tasks over the days, and not a widget's numbers.
+    tracker: bool,
     week: bool,
     start: NaiveDate,
     days: Vec<Value>,
@@ -439,6 +620,9 @@ struct Entry {
 
 struct Dash {
     document: Option<Value>,
+    /// The projects the page hides and the names it shows, which the Time tracker counts with.
+    hidden: Vec<String>,
+    names: BTreeMap<String, String>,
     zone: String,
     entries: Vec<Entry>,
     data: Vec<(Source, Activity)>,
@@ -453,7 +637,18 @@ struct Buckets {
 
 fn session_meta(s: &SessionMinutes) -> [u8; 32] {
     let unattended = [u8::from(s.unattended)];
-    let hash = digest(&[
+    // Every task of the session counts: a change of one changes the stamp.
+    let unclear: Vec<[u8; 1]> = s.tasks.iter().map(|t| [u8::from(t.unclear)]).collect();
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for (task, flag) in s.tasks.iter().zip(&unclear) {
+        parts.extend([
+            task.name.as_bytes(),
+            task.product.as_bytes(),
+            task.activity.as_bytes(),
+            flag.as_slice(),
+        ]);
+    }
+    parts.extend([
         s.tool.as_bytes(),
         s.session.as_bytes(),
         s.project.as_bytes(),
@@ -462,6 +657,7 @@ fn session_meta(s: &SessionMinutes) -> [u8; 32] {
         s.collection.as_bytes(),
         &unattended,
     ]);
+    let hash = digest(&parts);
     let mut out = [0; 32];
     out.copy_from_slice(&hex::decode(hash).unwrap_or_default());
     out
@@ -714,6 +910,7 @@ impl Engine {
                     .facts
                     .iter()
                     .filter_map(fact_item)
+                    .chain(profile_items(&read.profile))
                     .map(|i| i.to_string())
                     .collect::<Vec<_>>()
                     .iter()
@@ -728,7 +925,12 @@ impl Engine {
             return failure("facts unavailable");
         };
         let token = token("facts", &Self::facts_basis(&read));
-        let items: Vec<Value> = read.facts.iter().filter_map(fact_item).collect();
+        let items: Vec<Value> = read
+            .facts
+            .iter()
+            .filter_map(fact_item)
+            .chain(profile_items(&read.profile))
+            .collect();
         page(&token, &items, ask.after)
     }
 
@@ -777,87 +979,73 @@ impl Engine {
     fn plan(&self) -> Result<Dash, Reason> {
         let calendar = self.calendar.as_ref();
         let zone = calendar.name();
-        let Some(document) = self.data.document()? else {
-            return Ok(Dash {
-                token: token("dashboard", "none"),
-                document: None,
-                zone,
-                entries: Vec::new(),
-                data: Vec::new(),
-            });
+        let document = self.data.document()?.map(for_the_phone);
+        let payload = match &document {
+            Some(document) => Some(
+                dashboard_numbers::payload_of(Some(document))
+                    .map_err(|_| "dashboard settings unreadable")?,
+            ),
+            None => None,
         };
-        let payload = dashboard_numbers::payload_of(Some(&document))
-            .map_err(|_| "dashboard settings unreadable")?;
-        let salt = digest(&[document.to_string().as_bytes(), zone.as_bytes()]);
-        let widgets: Vec<(String, Source)> = payload
-            .widgets
-            .iter()
-            .map(|w| (w.id.clone(), dashboard_numbers::spec_of(w, &payload).source))
-            .collect();
+        let (hidden, names) = payload.as_ref().map_or_else(Default::default, |p| {
+            (p.hidden_projects.clone(), p.project_names.clone())
+        });
+        let salt = digest(&[
+            document
+                .as_ref()
+                .map_or(String::new(), Value::to_string)
+                .as_bytes(),
+            zone.as_bytes(),
+        ]);
+        let widgets: Vec<(String, Source)> = payload.as_ref().map_or_else(Vec::new, |p| {
+            p.widgets
+                .iter()
+                .map(|w| (w.id.clone(), dashboard_numbers::spec_of(w, p).source))
+                .collect()
+        });
         let mut data: Vec<(Source, Activity)> = Vec::new();
         let mut spread: Vec<(Source, Buckets)> = Vec::new();
-        for (_, source) in &widgets {
-            if data.iter().all(|(s, _)| s != source) {
-                let read = self.data.activity(*source)?;
-                spread.push((*source, buckets(&read, *source, calendar)));
-                data.push((*source, read));
+        // The Time tracker counts the AI sessions, whatever the widgets count.
+        for source in widgets
+            .iter()
+            .map(|(_, source)| *source)
+            .chain([Source::AiSessions])
+        {
+            if data.iter().all(|(s, _)| *s != source) {
+                let read = self.data.activity(source)?;
+                spread.push((source, buckets(&read, source, calendar)));
+                data.push((source, read));
             }
         }
         let mut entries = Vec::new();
         for (widget, source) in &widgets {
-            let Some((_, found)) = spread.iter().find(|(s, _)| s == source) else {
-                continue;
-            };
-            let mut mondays = BTreeSet::new();
-            for (date, stamp) in &found.stamps {
-                mondays.insert(monday_of(*date));
-                let Some(input) = day_input(calendar, *date) else {
-                    continue;
-                };
-                entries.push(Entry {
-                    widget: widget.clone(),
-                    week: false,
-                    start: *date,
-                    days: vec![input],
-                    stamp: digest(&[
-                        salt.as_bytes(),
-                        widget.as_bytes(),
-                        found.names.as_bytes(),
-                        stamp.as_bytes(),
-                    ]),
-                });
+            if let Some((_, found)) = spread.iter().find(|(s, _)| s == source) {
+                entries.extend(self.period_entries(widget, false, found, &salt));
             }
-            for monday in mondays {
-                let dates: Vec<NaiveDate> =
-                    (0..7).map(|d| monday + chrono::Duration::days(d)).collect();
-                let days: Option<Vec<Value>> =
-                    dates.iter().map(|d| day_input(calendar, *d)).collect();
-                let Some(days) = days else { continue };
-                let mut parts = vec![salt.as_bytes(), widget.as_bytes(), found.names.as_bytes()];
-                for date in &dates {
-                    parts.push(found.stamps.get(date).map_or("", String::as_str).as_bytes());
-                }
-                entries.push(Entry {
-                    widget: widget.clone(),
-                    week: true,
-                    start: monday,
-                    days,
-                    stamp: digest(&parts),
-                });
-            }
+        }
+        if let Some((_, found)) = spread.iter().find(|(s, _)| *s == Source::AiSessions) {
+            let tracker_salt = digest(&[
+                json!(hidden).to_string().as_bytes(),
+                json!(names).to_string().as_bytes(),
+                zone.as_bytes(),
+                b"tracker",
+            ]);
+            entries.extend(self.period_entries("", true, found, &tracker_salt));
         }
         // The newest first; a week stands before its own first day.
         entries.sort_by(|a, b| (b.start, b.week, &a.widget).cmp(&(a.start, a.week, &b.widget)));
         let stamps: Vec<String> = entries
             .iter()
-            .map(|e| format!("{}|{}|{}", e.widget, e.week, e.stamp))
+            .map(|e| format!("{}|{}|{}|{}", e.widget, e.tracker, e.week, e.stamp))
             .collect();
         let token = token(
             "dashboard",
             &digest(&stamps.iter().map(String::as_bytes).collect::<Vec<_>>()),
         );
         Ok(Dash {
-            document: Some(document),
+            document,
+            hidden,
+            names,
             zone,
             entries,
             data,
@@ -865,10 +1053,93 @@ impl Engine {
         })
     }
 
+    /// The entries of a widget, or of the Time tracker, for each day and week with activity.
+    fn period_entries(
+        &self,
+        widget: &str,
+        tracker: bool,
+        found: &Buckets,
+        salt: &str,
+    ) -> Vec<Entry> {
+        let calendar = self.calendar.as_ref();
+        let mut entries = Vec::new();
+        let mut mondays = BTreeSet::new();
+        for (date, stamp) in &found.stamps {
+            mondays.insert(monday_of(*date));
+            let Some(input) = day_input(calendar, *date) else {
+                continue;
+            };
+            entries.push(Entry {
+                widget: widget.to_owned(),
+                tracker,
+                week: false,
+                start: *date,
+                days: vec![input],
+                stamp: digest(&[
+                    salt.as_bytes(),
+                    widget.as_bytes(),
+                    found.names.as_bytes(),
+                    stamp.as_bytes(),
+                ]),
+            });
+        }
+        for monday in mondays {
+            let dates: Vec<NaiveDate> =
+                (0..7).map(|d| monday + chrono::Duration::days(d)).collect();
+            let days: Option<Vec<Value>> = dates.iter().map(|d| day_input(calendar, *d)).collect();
+            let Some(days) = days else { continue };
+            let mut parts = vec![salt.as_bytes(), widget.as_bytes(), found.names.as_bytes()];
+            for date in &dates {
+                parts.push(found.stamps.get(date).map_or("", String::as_str).as_bytes());
+            }
+            entries.push(Entry {
+                widget: widget.to_owned(),
+                tracker,
+                week: true,
+                start: monday,
+                days,
+                stamp: digest(&parts),
+            });
+        }
+        entries
+    }
+
+    fn tracker_answer(dash: &Dash, entry: &Entry) -> Value {
+        let Some((_, data)) = dash.data.iter().find(|(s, _)| *s == Source::AiSessions) else {
+            return failure("tracker unavailable");
+        };
+        let counted = dashboard_numbers::days_of(&Value::Array(entry.days.clone()))
+            .ok()
+            .and_then(|days| {
+                dashboard_numbers::tracker(&data.sessions, &days, &dash.hidden, &dash.names).ok()
+            });
+        let Some((answer, lines)) = counted else {
+            return failure("tracker unavailable");
+        };
+        json!({
+            "total_minutes": answer.total_minutes,
+            "session_count": answer.sessions,
+            "days": answer.days.iter().map(|(label, minutes)| json!({
+                "label": label,
+                "minutes": minutes,
+            })).collect::<Vec<_>>(),
+            "tasks": lines.iter().map(|line| json!({
+                "name": line.name,
+                "product": line.product,
+                "activity": line.activity,
+                "ticket": line.ticket,
+                "project": line.project,
+                "minutes": line.minutes,
+                "session_count": line.sessions,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
     fn numbers_item(&self, dash: &Dash, entry: &Entry) -> Value {
         let input = json!({ "widget": entry.widget, "days": entry.days });
         let key = format!(
-            "{}|{}|{}",
+            "{}{}|{}|{}",
+            if entry.tracker { "tracker|" } else { "" },
             entry.widget,
             if entry.week { "week" } else { "day" },
             entry.start
@@ -883,6 +1154,11 @@ impl Engine {
         let answer = cached.unwrap_or_else(|| {
             self.counted
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if entry.tracker {
+                let answer = Self::tracker_answer(dash, entry);
+                self.keep(key, entry, &answer);
+                return answer;
+            }
             let line =
                 dashboard_numbers::respond(&input.to_string(), dash.document.as_ref(), |source| {
                     dash.data
@@ -893,13 +1169,17 @@ impl Engine {
                 });
             let answer: Value =
                 serde_json::from_str(&line).unwrap_or_else(|_| failure("numbers unavailable"));
-            let mut cache = crate::sync::lock(&self.cache);
-            if cache.len() >= CACHE_LIMIT {
-                cache.clear();
-            }
-            cache.insert(key, (entry.stamp.clone(), answer.clone()));
+            self.keep(key, entry, &answer);
             answer
         });
+        if entry.tracker {
+            return json!({
+                "kind": "tracker",
+                "period": if entry.week { "week" } else { "day" },
+                "start": entry.start.format("%Y-%m-%d").to_string(),
+                "answer": answer,
+            });
+        }
         json!({
             "kind": "numbers",
             "period": if entry.week { "week" } else { "day" },
@@ -907,6 +1187,14 @@ impl Engine {
             "input": input,
             "answer": answer,
         })
+    }
+
+    fn keep(&self, key: String, entry: &Entry, answer: &Value) {
+        let mut cache = crate::sync::lock(&self.cache);
+        if cache.len() >= CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, (entry.stamp.clone(), answer.clone()));
     }
 
     /// The dashboard document and the zone, on a page of their own: the document is not counted
