@@ -20,6 +20,7 @@ const LONG: Duration = Duration::from_secs(10);
 struct Captured {
     request_line: String,
     authorization: Option<String>,
+    access_key: Option<String>,
     body: Value,
 }
 
@@ -89,6 +90,7 @@ fn read_request(stream: &mut TcpStream) -> Captured {
     let mut request_line = String::new();
     reader.read_line(&mut request_line).unwrap();
     let mut authorization = None;
+    let mut access_key = None;
     let mut length = 0;
     loop {
         let mut line = String::new();
@@ -104,12 +106,16 @@ fn read_request(stream: &mut TcpStream) -> Captured {
         if lower.starts_with("authorization:") {
             authorization = line.split_once(':').map(|(_, v)| v.trim().to_string());
         }
+        if lower.starts_with("x-model-accesskey:") {
+            access_key = line.split_once(':').map(|(_, v)| v.trim().to_string());
+        }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     Captured {
         request_line: request_line.trim().to_string(),
         authorization,
+        access_key,
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     }
 }
@@ -135,6 +141,7 @@ fn stored(base_url: &str) -> Model {
         base_url: base_url.to_string(),
         model: "my-model".to_string(),
         api_key: Some(KEY.to_string()),
+        key_header: String::new(),
     }
 }
 
@@ -159,6 +166,65 @@ fn call(fake: &Fake) -> Value {
     let line = run("", &stored(&fake.url()), LONG);
     assert!(!line.contains(KEY), "the key is in the answer: {line}");
     serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn the_test_sends_the_key_in_the_header_the_model_names() {
+    let fake = Fake::start(vec![completion("pong")]);
+    let model = Model {
+        key_header: "x-model-accesskey".to_string(),
+        ..stored(&fake.url())
+    };
+    let line = run("", &model, LONG);
+    assert!(line.contains("works"), "{line}");
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen[0].access_key.as_deref(), Some(KEY));
+    assert_eq!(seen[0].authorization, None);
+}
+
+#[test]
+fn a_header_typed_in_the_request_wins_and_empty_means_bearer() {
+    let fake = Fake::start(vec![completion("pong")]);
+    let model = Model {
+        key_header: "x-other".to_string(),
+        ..stored(&fake.url())
+    };
+    let line = run(r#"{"key_header":"X-Model-AccessKey"}"#, &model, LONG);
+    assert!(line.contains("works"), "{line}");
+    let line = run(r#"{"key_header":""}"#, &model, LONG);
+    assert!(line.contains("works"), "{line}");
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen[0].access_key.as_deref(), Some(KEY));
+    assert_eq!(seen[0].authorization, None);
+    assert_eq!(
+        seen[1].authorization.as_deref(),
+        Some(&*format!("Bearer {KEY}"))
+    );
+    assert_eq!(seen[1].access_key, None);
+}
+
+#[test]
+fn a_missing_header_is_the_saved_one_for_another_address_too() {
+    let fake = Fake::start(vec![completion("pong")]);
+    let model = Model {
+        base_url: "https://saved.example/v1".to_string(),
+        key_header: "x-model-accesskey".to_string(),
+        ..stored(&fake.url())
+    };
+    let argument = json!({ "base_url": fake.url(), "api_key": KEY }).to_string();
+    let line = run(&argument, &model, LONG);
+    assert!(line.contains("works"), "{line}");
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen[0].access_key.as_deref(), Some(KEY));
+    assert_eq!(seen[0].authorization, None);
+}
+
+#[test]
+fn a_bad_header_name_is_refused_without_a_call() {
+    let fake = Fake::start(vec![completion("pong")]);
+    let line = run(r#"{"key_header":"bad name"}"#, &stored(&fake.url()), LONG);
+    assert_eq!(line, r#"{"error":"invalid key_header"}"#);
+    assert!(fake.seen.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -366,6 +432,7 @@ fn arguments_win_over_the_store_and_the_default_model_fills_the_gap() {
         base_url: "https://elsewhere.invalid/v1".to_string(),
         model: String::new(),
         api_key: Some("stored-key".to_string()),
+        key_header: String::new(),
     };
     let argument = json!({ "base_url": fake.url(), "api_key": KEY }).to_string();
     let line = run(&argument, &stored, LONG);

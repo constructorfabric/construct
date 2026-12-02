@@ -5,7 +5,7 @@
 //! The checks run in order, each with its own deadline, and a check after a failed one is
 //! `skipped`. `answers` sends one "ping" and `uses tools` offers one tiny tool and sends its
 //! result back; every request goes to `<address>/chat/completions` with the key as a bearer
-//! token. The answer is one JSON line: `{"result":"works","text":"...","checks":[...]}`, where
+//! token, or in the header the settings name. The answer is one JSON line: `{"result":"works","text":"...","checks":[...]}`, where
 //! `result` is `works` only when every check works, and otherwise the result of the first
 //! check that failed. A result is `works`, `key refused` (401, 403), `model not found` (404),
 //! `unreachable` (no connection), `timeout`, `error` with the `status`, or one of the
@@ -27,12 +27,13 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 use reqwest::Url;
-use reqwest::header::{self, HeaderValue};
+use reqwest::header::{self, HeaderName};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::model::{
-    Error, Model, check_base_url, check_key, refuses_tools_with_reasoning, without_reasoning,
+    Error, Model, check_base_url, check_key, key_header_name, key_header_value,
+    refuses_tools_with_reasoning, without_reasoning,
 };
 
 /// The JSON line for a refused request; `message` is a fixed text.
@@ -66,6 +67,8 @@ struct Request {
     base_url: Option<String>,
     model: Option<String>,
     api_key: Option<String>,
+    /// The header the key goes in; empty means `Authorization: Bearer`, missing the stored one.
+    key_header: Option<String>,
     /// Answer with a line for each check, as it ends, before the last line.
     progress: bool,
 }
@@ -115,6 +118,8 @@ struct Probe<'a> {
     url: &'a Url,
     model: &'a str,
     key: Option<&'a str>,
+    /// The header the key goes in.
+    key_header: &'a HeaderName,
 }
 
 /// One named check. A check gets its own `deadline`.
@@ -229,6 +234,14 @@ pub fn run_checks(
         out(&error_response(e.as_str()));
         return;
     }
+    // The header name is not a secret: a missing one is the saved one, whatever the address.
+    let key_header = request
+        .key_header
+        .unwrap_or_else(|| stored.key_header.clone());
+    let Ok(key_header) = key_header_name(&key_header) else {
+        out(&error_response(Error::InvalidKeyHeader.as_str()));
+        return;
+    };
     // The key has to be a header value too: ASCII only.
     if let Some(key) = key.as_deref()
         && (check_key(key).is_err() || !key.is_ascii())
@@ -244,6 +257,7 @@ pub fn run_checks(
         url: &url,
         model: &model,
         key: key.as_deref(),
+        key_header: &key_header,
     };
 
     if progress {
@@ -591,14 +605,15 @@ fn send(probe: &Probe, body: &str, deadline: Duration) -> Result<Answered, Outco
     // reader for a long while. The one limit on the whole request is the wait here; the thread that
     // does the request is left to end by itself, within the client's limits and the cap of the
     // answer.
-    let (url, key, body) = (
+    let (url, key, key_header, body) = (
         probe.url.clone(),
         probe.key.map(str::to_owned),
+        probe.key_header.clone(),
         body.to_owned(),
     );
     let (done, answer) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = done.send(exchange(&url, key.as_deref(), &body, deadline));
+        let _ = done.send(exchange(&url, key.as_deref(), &key_header, &body, deadline));
     });
     match answer.recv_timeout(deadline) {
         Ok(answered) => answered,
@@ -610,6 +625,7 @@ fn send(probe: &Probe, body: &str, deadline: Duration) -> Result<Answered, Outco
 fn exchange(
     url: &Url,
     key: Option<&str>,
+    key_header: &HeaderName,
     body: &str,
     deadline: Duration,
 ) -> Result<Answered, Outcome> {
@@ -627,10 +643,8 @@ fn exchange(
         .header(header::CONTENT_TYPE, "application/json")
         .body(body.to_string());
     if let Some(key) = key {
-        let mut authorization =
-            HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| Outcome::Unreachable)?;
-        authorization.set_sensitive(true);
-        request = request.header(header::AUTHORIZATION, authorization);
+        let value = key_header_value(key_header, key).ok_or(Outcome::Unreachable)?;
+        request = request.header(key_header.clone(), value);
     }
     let response = request.send().map_err(|e| failure(&e))?;
     let status = response.status().as_u16();

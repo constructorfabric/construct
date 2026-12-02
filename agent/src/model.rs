@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use http::{HeaderValue, Method, Request, Response, StatusCode};
+use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use oagw_sdk::{
     Body, CreateRouteRequest, CreateUpstreamRequest, ListQuery, Route, ServiceGatewayClientV1,
     UpdateRouteRequest, UpdateUpstreamRequest, Upstream,
@@ -104,7 +104,7 @@ pub struct ModelState {
 struct StateInner {
     /// The address and the key (a sensitive header value, which `Debug` hides) the API refused
     /// last; `None` after a call that was accepted.
-    rejected: Option<(String, HeaderValue)>,
+    rejected: Option<(String, HeaderName, HeaderValue)>,
 }
 
 impl ModelState {
@@ -131,14 +131,18 @@ impl ModelState {
     }
 
     /// The state for `status`, from the saved model and the last refusal. A refusal counts
-    /// only while the saved key and address are the ones that were refused.
+    /// only while the saved key, its header and the address are the ones that were refused.
     #[must_use]
     pub fn health(&self, model: &Model) -> ModelHealth {
         let Some(target) = Target::from_settings(model) else {
             return ModelHealth::NotConfigured;
         };
         match &self.lock().rejected {
-            Some((url, key)) if *url == target.base_url() && *key == target.authorization => {
+            Some((url, header, key))
+                if *url == target.base_url()
+                    && *header == target.key_header
+                    && *key == target.authorization =>
+            {
                 ModelHealth::KeyRejected
             }
             _ => ModelHealth::Configured,
@@ -146,7 +150,11 @@ impl ModelState {
     }
 
     fn reject(&self, target: &Target) {
-        self.lock().rejected = Some((target.base_url().to_owned(), target.authorization.clone()));
+        self.lock().rejected = Some((
+            target.base_url().to_owned(),
+            target.key_header.clone(),
+            target.authorization.clone(),
+        ));
     }
 
     fn accept(&self) {
@@ -449,6 +457,7 @@ mod tests {
             base_url: "https://x.example/v1".into(),
             model: "m".into(),
             api_key: Some("sk-top-secret".into()),
+            key_header: String::new(),
         };
         let target = Target::from_settings(&model).unwrap();
         let state = ModelState::default();

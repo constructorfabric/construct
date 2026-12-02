@@ -91,6 +91,8 @@
   "ModelSettingsForm.Address": "Address",
   "ModelSettingsForm.Model": "Model name",
   "ModelSettingsForm.ApiKey": "API key",
+  "ModelSettingsForm.KeyHeader": "Key header",
+  "ModelSettingsForm.KeyHeaderHint": "The header the key goes in, such as x-model-accesskey. Leave this empty to send it as Authorization: Bearer.",
   "ModelSettingsForm.KeySavedHint": "A key is saved. Leave this empty to keep it.",
   "ModelSettingsForm.Required": "This field is required",
   "ModelSettingsForm.Save": "Save",

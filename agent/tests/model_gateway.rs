@@ -21,6 +21,8 @@ const KEY: &str = "sk-test-secret-key-0123456789";
 struct Seen {
     request_line: String,
     authorization: Option<String>,
+    /// The value of the header `x-model-accesskey`, when the request has it.
+    access_key: Option<String>,
     body: Value,
 }
 
@@ -64,6 +66,11 @@ async fn fake_server(answer: Answer) -> (String, Arc<Mutex<Vec<Seen>>>) {
                 authorization: head.lines().find_map(|l| {
                     l.to_lowercase()
                         .starts_with("authorization:")
+                        .then(|| l.split_once(':').unwrap().1.trim().to_string())
+                }),
+                access_key: head.lines().find_map(|l| {
+                    l.to_lowercase()
+                        .starts_with("x-model-accesskey:")
                         .then(|| l.split_once(':').unwrap().1.trim().to_string())
                 }),
                 body: serde_json::from_slice(&buf[head_end..head_end + length]).unwrap(),
@@ -189,6 +196,87 @@ async fn the_planner_request_reaches_the_server_with_the_key_and_the_answer_come
         true
     );
     assert!(seen[0].body.get("stream").is_none());
+}
+
+#[tokio::test]
+async fn a_named_header_carries_the_key_and_no_authorization_goes_out() {
+    let (url, seen) = fake_server(Box::new(|_, _| (200, "{}".to_string()))).await;
+    let settings = settings_with(&url, KEY);
+    let body = json!({ "model": { "key_header": "X-Model-AccessKey" } });
+    settings
+        .apply(Update::parse(&body.to_string()).unwrap())
+        .unwrap();
+
+    let response = gateway_with(settings, ModelState::default())
+        .proxy_request(context(), planner_request())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].access_key.as_deref(), Some(KEY));
+    assert_eq!(seen[0].authorization, None);
+}
+
+#[tokio::test]
+async fn a_new_header_name_clears_a_refusal_of_the_old_one() {
+    let (url, seen) = fake_server(Box::new(|request, _| {
+        if request.access_key.is_some() {
+            (200, "{}".to_string())
+        } else {
+            (401, json!({ "error": { "message": "no" } }).to_string())
+        }
+    }))
+    .await;
+    let state = ModelState::default();
+    let settings = settings_with(&url, KEY);
+    let gateway = gateway_with(settings.clone(), state.clone());
+    // Bearer is refused by this server, so the state says so.
+    let first = gateway
+        .proxy_request(context(), planner_request())
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(state.health(&settings.model()), ModelHealth::KeyRejected);
+
+    // The same key under the header this server wants is not the refused request any more.
+    let body = json!({ "model": { "key_header": "x-model-accesskey" } });
+    settings
+        .apply(Update::parse(&body.to_string()).unwrap())
+        .unwrap();
+    assert_eq!(state.health(&settings.model()), ModelHealth::Configured);
+    let second = gateway
+        .proxy_request(context(), planner_request())
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_empty_header_name_sends_the_bearer_key() {
+    let (url, seen) = fake_server(Box::new(|_, _| (200, "{}".to_string()))).await;
+    let settings = settings_with(&url, KEY);
+    // A header set once, then emptied: back to Authorization.
+    for name in ["X-Model-AccessKey", ""] {
+        let body = json!({ "model": { "key_header": name } });
+        settings
+            .apply(Update::parse(&body.to_string()).unwrap())
+            .unwrap();
+    }
+
+    gateway_with(settings, ModelState::default())
+        .proxy_request(context(), planner_request())
+        .await
+        .unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen[0].authorization.as_deref(),
+        Some(&*format!("Bearer {KEY}"))
+    );
+    assert_eq!(seen[0].access_key, None);
 }
 
 #[tokio::test]

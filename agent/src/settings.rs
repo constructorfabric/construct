@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 pub use chat_core::model::Model;
-use chat_core::model::{check_base_url, check_key};
+use chat_core::model::{check_base_url, check_key, key_header_name};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -260,6 +260,8 @@ pub enum Error {
     InvalidBaseUrl,
     /// The key has a control character, or a key and `remove_key` came together.
     InvalidKey,
+    /// The name of the key's header is not a legal header name.
+    InvalidKeyHeader,
     /// The file could not be written.
     Storage,
 }
@@ -273,6 +275,7 @@ impl Error {
                 "base_url must be an https address, or http on localhost or 127.0.0.1, without a user name or password"
             }
             Error::InvalidKey => "invalid api_key",
+            Error::InvalidKeyHeader => "invalid key_header",
             Error::Storage => "the settings file could not be written",
         }
     }
@@ -283,6 +286,7 @@ impl From<chat_core::model::Error> for Error {
         match error {
             chat_core::model::Error::InvalidBaseUrl => Error::InvalidBaseUrl,
             chat_core::model::Error::InvalidKey => Error::InvalidKey,
+            chat_core::model::Error::InvalidKeyHeader => Error::InvalidKeyHeader,
         }
     }
 }
@@ -319,6 +323,7 @@ struct ModelUpdate {
     base_url: Option<String>,
     model: Option<String>,
     api_key: Option<String>,
+    key_header: Option<String>,
     remove_key: bool,
 }
 
@@ -328,6 +333,7 @@ impl fmt::Debug for ModelUpdate {
             .field("base_url", &self.base_url)
             .field("model", &self.model)
             .field("api_key_set", &self.api_key.is_some())
+            .field("key_header", &self.key_header)
             .field("remove_key", &self.remove_key)
             .finish()
     }
@@ -424,6 +430,11 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
         }
         if let Some(name) = m.model {
             next.model.model = name;
+        }
+        if let Some(name) = m.key_header {
+            let name = name.trim().to_owned();
+            key_header_name(&name)?;
+            next.model.key_header = name;
         }
         let new_key = m.api_key.filter(|k| !k.is_empty());
         if m.remove_key {
@@ -632,6 +643,7 @@ impl Settings {
                 "base_url": data.model.base_url,
                 "model": data.model.model,
                 "api_key_set": data.model.api_key.is_some(),
+                "key_header": data.model.key_header,
             },
             "chat": { "harness": data.chat.harness.as_str() },
             "collection": data.collection,
@@ -1005,6 +1017,33 @@ mod tests {
             .apply(update(r#"{"model":{"api_key":"k","remove_key":true}}"#))
             .unwrap_err();
         assert_eq!(err, Error::InvalidKey);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_key_header_is_saved_shown_and_checked() {
+        let dir = scratch("key-header");
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"model":{"key_header":" x-model-accesskey "}}"#))
+            .unwrap();
+        assert_eq!(s.model().key_header, "x-model-accesskey");
+        let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+        assert_eq!(v["model"]["key_header"], "x-model-accesskey");
+        assert_eq!(
+            Settings::open(&dir).unwrap().model().key_header,
+            "x-model-accesskey"
+        );
+        for bad in ["bad name", "x:y", "content-type", "caf\u{e9}"] {
+            let body = serde_json::json!({ "model": { "key_header": bad } }).to_string();
+            assert_eq!(
+                s.apply(update(&body)),
+                Err(Error::InvalidKeyHeader),
+                "{bad}"
+            );
+        }
+        assert_eq!(s.model().key_header, "x-model-accesskey");
+        s.apply(update(r#"{"model":{"key_header":""}}"#)).unwrap();
+        assert_eq!(s.model().key_header, "");
         let _ = fs::remove_dir_all(dir);
     }
 

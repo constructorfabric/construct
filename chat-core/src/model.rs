@@ -23,6 +23,9 @@ pub struct Model {
     pub model: String,
     /// Never printed: `Debug` hides it, and the socket answers only whether it is set.
     pub api_key: Option<String>,
+    /// The header the key goes in, for a gateway that wants its own; empty means
+    /// `Authorization: Bearer`. The name is not a secret.
+    pub key_header: String,
 }
 
 impl fmt::Debug for Model {
@@ -31,6 +34,7 @@ impl fmt::Debug for Model {
             .field("base_url", &self.base_url)
             .field("model", &self.model)
             .field("api_key_set", &self.api_key.is_some())
+            .field("key_header", &self.key_header)
             .finish()
     }
 }
@@ -49,6 +53,8 @@ pub enum Error {
     InvalidBaseUrl,
     /// The key has a control character, or a key and `remove_key` came together.
     InvalidKey,
+    /// The name of the key's header is not a legal header name, or is one the call sets itself.
+    InvalidKeyHeader,
 }
 
 impl Error {
@@ -59,6 +65,7 @@ impl Error {
                 "base_url must be an https address, or http on localhost or 127.0.0.1, without a user name or password"
             }
             Error::InvalidKey => "invalid api_key",
+            Error::InvalidKeyHeader => "invalid key_header",
         }
     }
 }
@@ -106,12 +113,56 @@ pub fn check_key(key: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// The header of a key: `Authorization` for an empty name, otherwise the name given.
+///
+/// # Errors
+/// [`Error::InvalidKeyHeader`] for a name that is not a header name, or is one the call sets
+/// itself.
+pub fn key_header_name(name: &str) -> Result<header::HeaderName, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(header::AUTHORIZATION);
+    }
+    let parsed =
+        header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| Error::InvalidKeyHeader)?;
+    if [
+        header::CONTENT_TYPE,
+        header::ACCEPT,
+        header::HOST,
+        header::CONTENT_LENGTH,
+        header::TRANSFER_ENCODING,
+    ]
+    .contains(&parsed)
+    {
+        return Err(Error::InvalidKeyHeader);
+    }
+    Ok(parsed)
+}
+
+/// The value of a key in its header: `Bearer <key>` in `Authorization`, the bare key in a header
+/// of its own. Marked sensitive.
+///
+/// # Errors
+/// `None` when the key is not a legal header value.
+#[must_use]
+pub fn key_header_value(header: &header::HeaderName, key: &str) -> Option<HeaderValue> {
+    let mut value = if *header == header::AUTHORIZATION {
+        HeaderValue::from_str(&format!("Bearer {key}")).ok()?
+    } else {
+        HeaderValue::from_str(key).ok()?
+    };
+    value.set_sensitive(true);
+    Some(value)
+}
+
 /// A model the settings describe completely, checked for one call.
 pub struct Target {
     /// The API root, without a trailing `/`: the path `/chat/completions` is added to it.
     base_url: String,
     pub model: String,
-    /// `Bearer <key>`, marked sensitive.
+    /// The header the key goes in: `Authorization` unless the settings name another.
+    pub key_header: header::HeaderName,
+    /// The key as that header's value (`Bearer <key>` in `Authorization`), marked sensitive.
     pub authorization: HeaderValue,
 }
 
@@ -134,11 +185,12 @@ impl Target {
             return None;
         }
         // The key goes into a header: it must be a legal value.
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {key}")).ok()?;
-        authorization.set_sensitive(true);
+        let key_header = key_header_name(&model.key_header).ok()?;
+        let authorization = key_header_value(&key_header, key)?;
         Some(Self {
             base_url: base_url.to_string(),
             model: name.to_string(),
+            key_header,
             authorization,
         })
     }
@@ -163,7 +215,7 @@ impl Target {
     ) -> reqwest::RequestBuilder {
         client
             .post(self.url())
-            .header(header::AUTHORIZATION, self.authorization.clone())
+            .header(self.key_header.clone(), self.authorization.clone())
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, accept)
             .body(body)
@@ -248,6 +300,7 @@ mod tests {
             base_url: "https://x.example/v1".into(),
             model: "m".into(),
             api_key: Some("sk-top-secret".into()),
+            key_header: String::new(),
         };
         assert!(!format!("{model:?}").contains("sk-top-secret"));
         assert!(format!("{model:?}").contains("api_key_set: true"));
@@ -255,6 +308,32 @@ mod tests {
             assert!(!error.as_str().contains("sk-top-secret"));
         }
         assert_eq!(check_key("sk-top\nsecret"), Err(Error::InvalidKey));
+    }
+
+    #[test]
+    fn the_key_goes_in_the_named_header_or_as_a_bearer() {
+        let mut model = Model {
+            base_url: "https://x.example/v1".into(),
+            model: "m".into(),
+            api_key: Some("sk-top-secret".into()),
+            key_header: String::new(),
+        };
+        let bearer = Target::from_settings(&model).unwrap();
+        assert_eq!(bearer.key_header, header::AUTHORIZATION);
+        assert_eq!(bearer.authorization, "Bearer sk-top-secret");
+
+        model.key_header = "X-Model-AccessKey".into();
+        let own = Target::from_settings(&model).unwrap();
+        assert_eq!(own.key_header.as_str(), "x-model-accesskey");
+        assert_eq!(own.authorization, "sk-top-secret");
+        assert!(own.authorization.is_sensitive());
+        assert!(!format!("{model:?}").contains("sk-top-secret"));
+
+        for bad in ["bad name", "a:b", "Content-Type", "Host"] {
+            model.key_header = bad.into();
+            assert!(Target::from_settings(&model).is_none(), "{bad}");
+            assert_eq!(key_header_name(bad), Err(Error::InvalidKeyHeader));
+        }
     }
 
     #[test]
@@ -293,6 +372,7 @@ mod tests {
             base_url: url.into(),
             model: name.into(),
             api_key: key.map(Into::into),
+            key_header: String::new(),
         };
         let ok = Target::from_settings(&model("https://x.example/v1/", "m", Some("k"))).unwrap();
         assert_eq!(ok.base_url(), "https://x.example/v1");
