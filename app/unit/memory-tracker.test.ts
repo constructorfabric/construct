@@ -10,6 +10,8 @@ function task(project: string, activity: string): TaskRow {
     product: '',
     project,
     activity,
+    epic: '',
+    story: '',
     ticket: '',
     unclear: false,
   };

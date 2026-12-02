@@ -50,6 +50,10 @@ export interface TaskRow {
   readonly project: string;
   readonly activity: string;
   readonly ticket: string;
+  /** The epic the work belongs to; empty when it has none. */
+  readonly epic: string;
+  /** The story the work belongs to; empty when it has none. */
+  readonly story: string;
   /** True when the model could not tell which activity the work is: it is marked for review. */
   readonly unclear: boolean;
 }
@@ -105,6 +109,10 @@ export type GroupBy =
   | 'activity'
   | 'product'
   | 'task'
+  | 'incoming'
+  | 'meeting'
+  | 'epic'
+  | 'story'
   | 'day'
   | 'app'
   | 'site';
@@ -562,6 +570,8 @@ function parseTask(value: unknown): TaskRow {
     project: value.project,
     activity: value.activity,
     ticket: value.ticket,
+    epic: typeof value.epic === 'string' ? value.epic : '',
+    story: typeof value.story === 'string' ? value.story : '',
     unclear: value.unclear === true,
   };
 }
@@ -640,6 +650,10 @@ const groupings: readonly GroupBy[] = [
   'activity',
   'product',
   'task',
+  'incoming',
+  'meeting',
+  'epic',
+  'story',
   'day',
   'app',
   'site',

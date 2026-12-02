@@ -45,7 +45,7 @@ use crate::activity::rules::{
 use crate::activity::screen_time::Block;
 use crate::activity::tasks::NO_PRODUCT;
 use crate::dashboard::{
-    ActivityDashboardV4, DashboardV1, Filter, GroupBy, Sessions, Source, Widget, WidgetKind,
+    ActivityDashboardV5, DashboardV1, Filter, GroupBy, Sessions, Source, Widget, WidgetKind,
 };
 use crate::dashboard_document::Dashboard;
 use crate::dashboard_screen::{self, ScreenGrouping};
@@ -112,15 +112,21 @@ pub struct TaskRow {
     pub activity: String,
     /// Empty for a task with no ticket.
     pub ticket: String,
+    /// Empty for a task with no epic.
+    pub epic: String,
+    /// Empty for a task with no story.
+    pub story: String,
     /// True when the model could not tell which activity the work is.
     pub unclear: bool,
 }
 
-/// The six parts of a key of [`Grouping::Line`]: name, product, activity, ticket, project and
-/// whether the activity is unclear (`1`, else empty).
-fn line_parts(key: &str) -> Option<[&str; 6]> {
+/// The eight parts of a key of [`Grouping::Line`]: name, product, activity, ticket, project, epic,
+/// story and whether the activity is unclear (`1`, else empty).
+fn line_parts(key: &str) -> Option<[&str; 8]> {
     let mut parts = key.split(LINE_SEPARATOR);
     let line = [
+        parts.next()?,
+        parts.next()?,
         parts.next()?,
         parts.next()?,
         parts.next()?,
@@ -134,7 +140,16 @@ fn line_parts(key: &str) -> Option<[&str; 6]> {
 impl TaskRow {
     /// The task a key of [`Grouping::Line`] stands for.
     fn of(key: &str) -> Option<Self> {
-        let [name, product, activity, ticket, project, unclear] = line_parts(key)?;
+        let [
+            name,
+            product,
+            activity,
+            ticket,
+            project,
+            epic,
+            story,
+            unclear,
+        ] = line_parts(key)?;
         Some(Self {
             name: name.to_owned(),
             // A task with no product has an empty one, as with the ticket.
@@ -151,6 +166,8 @@ impl TaskRow {
             } else {
                 ticket.to_owned()
             },
+            epic: epic.to_owned(),
+            story: story.to_owned(),
             unclear: unclear == "1",
         })
     }
@@ -205,6 +222,8 @@ impl Answer {
                         "project": task.project,
                         "activity": task.activity,
                         "ticket": task.ticket,
+                        "epic": task.epic,
+                        "story": task.story,
                         "unclear": task.unclear,
                     });
                 }
@@ -459,6 +478,10 @@ pub(crate) fn grouping_of(group_by: GroupBy) -> Option<Grouping> {
         GroupBy::Activity => Some(Grouping::Activity),
         GroupBy::Product => Some(Grouping::Product),
         GroupBy::Task => Some(Grouping::Task),
+        GroupBy::Incoming => Some(Grouping::Incoming),
+        GroupBy::Meeting => Some(Grouping::Meeting),
+        GroupBy::Epic => Some(Grouping::Epic),
+        GroupBy::Story => Some(Grouping::Story),
         GroupBy::Day => Some(Grouping::Day),
         GroupBy::App | GroupBy::Site => None,
     }
@@ -476,7 +499,11 @@ pub(crate) fn screen_grouping_of(group_by: GroupBy) -> Option<ScreenGrouping> {
         | GroupBy::Collection
         | GroupBy::Activity
         | GroupBy::Product
-        | GroupBy::Task => None,
+        | GroupBy::Task
+        | GroupBy::Incoming
+        | GroupBy::Meeting
+        | GroupBy::Epic
+        | GroupBy::Story => None,
     }
 }
 
@@ -494,7 +521,7 @@ pub(crate) fn check_counting(
                 "the time on screen is grouped by project, ticket, app, site or day".to_owned()
             }
             (_, _) => {
-                "AI sessions are grouped by project, ticket, tool, collection, activity, product, task or day".to_owned()
+                "AI sessions are grouped by project, ticket, tool, collection, activity, product, task, incoming task, meeting, epic, story or day".to_owned()
             }
         });
     }
@@ -554,7 +581,7 @@ fn read_days(raw: Vec<RawDay>) -> Result<Vec<Day>, String> {
 
 /// The payload of the dashboard document, read once and typed. The document passed its type, so
 /// a payload that does not read is a fault of the agent, and the request is refused.
-pub(crate) type Payload = ActivityDashboardV4;
+pub(crate) type Payload = ActivityDashboardV5;
 
 pub(crate) fn payload_of(document: Option<&Value>) -> Result<Payload, String> {
     let mut document = document
@@ -635,7 +662,7 @@ pub fn tracker(
         .groups
         .iter()
         .filter_map(|group| {
-            let [name, product, activity, ticket, project, _] = line_parts(&group.key)?;
+            let [name, product, activity, ticket, project, _, _, _] = line_parts(&group.key)?;
             Some(TrackerLine {
                 name: name.to_owned(),
                 product: product.to_owned(),
@@ -865,8 +892,9 @@ mod tests {
     #[test]
     fn a_row_is_read_from_a_whole_key_and_from_no_other() {
         let sep = LINE_SEPARATOR;
-        let whole =
-            format!("Rivals{sep}No product{sep}Market analysis{sep}No ticket{sep}Learn{sep}1");
+        let whole = format!(
+            "Rivals{sep}No product{sep}Market analysis{sep}No ticket{sep}Learn{sep}{sep}{sep}1"
+        );
         let row = TaskRow::of(&whole).unwrap();
         assert_eq!(
             (

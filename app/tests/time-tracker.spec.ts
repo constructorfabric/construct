@@ -13,6 +13,8 @@ interface Task {
   readonly project: string;
   readonly activity: string;
   readonly ticket: string;
+  readonly epic?: string;
+  readonly story?: string;
   readonly minutes: number;
   readonly sessions?: number;
   readonly unclear?: boolean;
@@ -198,6 +200,8 @@ function numbersReply(agent: Agent, request: Request): string {
         project: task.project,
         activity: task.activity,
         ticket: task.ticket,
+        epic: task.epic ?? '',
+        story: task.story ?? '',
         unclear: task.unclear === true,
       },
     })),
@@ -704,5 +708,79 @@ test('a task of an activity outside the common list shows by activity type and i
     const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
     await expect(tasks.filter({ hasText: 'Website · Urgent request · WEB-130' })).toHaveCount(1);
     await screenshotBothThemes(page, 'time-tracker-urgent-request');
+  });
+});
+
+// The agent counts the groupings (its tests cover the numbers); this covers the drawing: each
+// way of adding up the week shows its rows, with the time of no epic, story, incoming task or
+// meeting as one "Unassigned" row, and every way adds up to the one total.
+test('the time is added up by task, incoming task, meeting, epic and story with the unassigned time', async ({
+  session,
+}) => {
+  const grouped: readonly Task[] = [
+    {
+      name: 'Fix iOS login bug',
+      project: 'Mobile app',
+      activity: 'Development',
+      ticket: 'MOB-214',
+      epic: 'Mobile sign-in',
+      story: 'Login on iOS',
+      minutes: 370,
+    },
+    {
+      name: 'Write onboarding spec',
+      project: 'Mobile app',
+      activity: 'Documentation',
+      ticket: 'MOB-220',
+      epic: 'Mobile sign-in',
+      minutes: 200,
+    },
+    {
+      name: 'Fix the checkout for the launch partner',
+      project: 'Website',
+      activity: 'Urgent request',
+      ticket: 'WEB-130',
+      minutes: 95,
+    },
+    {
+      name: 'Demo for Tuesday review',
+      project: 'Website',
+      activity: 'Meetings',
+      ticket: 'WEB-118',
+      minutes: 165,
+    },
+    { name: '1:1 with Mark', project: 'Team', activity: 'Meetings', ticket: '', minutes: 45 },
+    {
+      name: 'Pricing page copy review',
+      project: 'Website',
+      activity: 'Documentation',
+      ticket: '',
+      minutes: 50,
+    },
+  ];
+  const agent = newAgent({ matched: grouped });
+  await withAgent(session, agent, async (page) => {
+    await expect(page.locator('#value-time-spent')).toHaveText('15 h 25 min');
+    const rows = page.locator('#spent-time-spent li');
+    const expected = {
+      task: [6, 'Fix iOS login bug'],
+      incoming: [2, 'Fix the checkout for the launch partner'],
+      meeting: [3, 'Demo for Tuesday review'],
+      epic: [2, 'Mobile sign-in'],
+      story: [2, 'Login on iOS'],
+    } as const;
+    for (const [by, [count, first]] of Object.entries(expected)) {
+      await page.locator(`#spent-by-${by}`).click();
+      await expect(rows).toHaveCount(count);
+      await expect(rows.first()).toContainText(first);
+      if (by !== 'task') {
+        await expect(rows.last()).toContainText('Unassigned');
+      }
+      await screenshotBothThemes(page, `time-tracker-by-${by}`);
+    }
+    // The unassigned time of a grouping is what the rows before it leave of the total.
+    await page.locator('#spent-by-epic').click();
+    await expect(rows.first()).toContainText('9 h 30 min · 62%');
+    await expect(rows.last()).toContainText('5 h 55 min · 38%');
   });
 });

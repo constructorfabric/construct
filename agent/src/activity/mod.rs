@@ -740,7 +740,7 @@ fn upload_task(tool: &str, session: &str) -> Vec<tasks::Task> {
         name: kind.task_name().to_owned(),
         product: String::new(),
         activity: kind.activity().to_owned(),
-        unclear: false,
+        ..tasks::Task::default()
     }]
 }
 

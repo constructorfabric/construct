@@ -29,6 +29,8 @@ import {
   trackerBlock,
   trackerPeriod,
   trackerTime,
+  unassigned,
+  unassignedBy,
 } from './time-tracker';
 import type { SpentBy, Task, TrackerView } from './time-tracker';
 
@@ -111,10 +113,10 @@ function description(props: TrackerProps): string {
 
 function spentGroup(widget: Widget): SpentBy {
   const by = widget.groupBy;
-  return by === 'activity' || by === 'ticket' ? by : 'project';
+  return spentByValues.find((one) => one === by) ?? 'project';
 }
 
-/** "Time spent": the total of the period, and the time by project, activity type or ticket. */
+/** "Time spent": the total of the period, and the time by project, activity type, ticket, task, incoming task, meeting, epic or story. */
 export function TimeSpentCard(props: TrackerProps): ReactNode {
   const { widget, numbers, view } = props;
   const [by, setBy] = useState<SpentBy>(spentGroup(widget));
@@ -179,7 +181,9 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                     const shown =
                       by === 'ticket' && row.name === noTicket
                         ? t('TimeTracker.NoTicket')
-                        : row.name;
+                        : row.name === unassigned && unassignedBy.includes(by)
+                          ? t('TimeTracker.Unassigned')
+                          : row.label;
                     return (
                       <li key={row.name} className={styles.spentRow}>
                         <span className={styles.spentName}>

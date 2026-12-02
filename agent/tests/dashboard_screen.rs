@@ -426,7 +426,7 @@ fn what_the_source_cannot_answer_is_refused_in_plain_words() {
     let request = json!({ "group_by": "site", "days": days_json() });
     assert_eq!(
         refused(&request),
-        "AI sessions are grouped by project, ticket, tool, collection, activity, product, task or day"
+        "AI sessions are grouped by project, ticket, tool, collection, activity, product, task, incoming task, meeting, epic, story or day"
     );
     let request = json!({ "widget": "total", "source": "on_screen", "days": days_json() });
     assert_eq!(

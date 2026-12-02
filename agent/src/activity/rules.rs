@@ -77,8 +77,17 @@ pub enum Grouping {
     /// The task of a session: its name, its product and its ticket, so two tasks of one name in
     /// different products or tickets are two rows.
     Task,
-    /// One line of the Time tracker: the task by its name, product, activity, ticket and project,
-    /// joined by [`LINE_SEPARATOR`]. The lines of a period add up to its total.
+    /// The incoming task of a session: the urgent request its work is on; other work is
+    /// [`super::tasks::UNASSIGNED`].
+    Incoming,
+    /// The meeting of a session's work; other work is [`super::tasks::UNASSIGNED`].
+    Meeting,
+    /// The epic the setup session gave the task; none is [`super::tasks::UNASSIGNED`].
+    Epic,
+    /// The story the setup session gave the task; none is [`super::tasks::UNASSIGNED`].
+    Story,
+    /// One line of the Time tracker: the task by its name, product, activity, ticket, project,
+    /// epic and story, joined by [`LINE_SEPARATOR`]. The lines of a period add up to its total.
     Line,
     /// The days the caller gave, oldest first.
     Day,
@@ -128,6 +137,10 @@ fn group_keys(
         Grouping::Activity => tasks.iter().map(|t| t.activity_key().to_owned()).collect(),
         Grouping::Product => tasks.iter().map(|t| t.product_key().to_owned()).collect(),
         Grouping::Task => tasks.iter().map(|t| t.key(&session.ticket)).collect(),
+        Grouping::Incoming => tasks.iter().map(|t| t.incoming_key().to_owned()).collect(),
+        Grouping::Meeting => tasks.iter().map(|t| t.meeting_key().to_owned()).collect(),
+        Grouping::Epic => tasks.iter().map(|t| t.epic_key().to_owned()).collect(),
+        Grouping::Story => tasks.iter().map(|t| t.story_key().to_owned()).collect(),
         Grouping::Line => {
             let ticket = match session.ticket.as_str() {
                 "" => assign::NO_TICKET,
@@ -142,6 +155,8 @@ fn group_keys(
                         task.activity_key(),
                         &line_part(ticket),
                         &line_part(&project()),
+                        &line_part(&task.epic),
+                        &line_part(&task.story),
                         if task.unclear { "1" } else { "" },
                     ]
                     .join(&LINE_SEPARATOR.to_string())

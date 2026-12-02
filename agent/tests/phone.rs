@@ -2300,7 +2300,7 @@ mod sync {
                     name: format!("Task {name}"),
                     product: product.into(),
                     activity: activity.into(),
-                    unclear: false,
+                    ..Default::default()
                 }];
                 s
             };
@@ -2407,7 +2407,7 @@ mod sync {
                         name: format!("{i:03} {}", "n".repeat(70)),
                         product: "p".repeat(70),
                         activity: "Planning".into(),
-                        unclear: false,
+                        ..Default::default()
                     }];
                     s
                 })

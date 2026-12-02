@@ -233,7 +233,7 @@ pub fn split(mut sessions: Vec<SessionMinutes>, requests: &[Request]) -> Vec<Ses
                     name: request.title.clone(),
                     product: String::new(),
                     activity: ACTIVITY.to_owned(),
-                    unclear: false,
+                    ..Task::default()
                 }],
                 unattended: false,
                 minutes,

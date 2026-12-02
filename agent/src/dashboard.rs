@@ -1,6 +1,6 @@
 //! The dashboard: a document, kept in the workspace, that is an instance of a registered type.
 //!
-//! `DashboardV1` is the base type and `ActivityDashboardV4` the type derived from it; a kind
+//! `DashboardV1` is the base type and `ActivityDashboardV5` the type derived from it; a kind
 //! for another audience is one more derived struct. `#[gts_type_schema]` submits each schema to
 //! the link-time inventory, which the host's types registry reads when it starts.
 //!
@@ -25,9 +25,15 @@ pub const BASE_TYPE: &str = gts_id!("cf.construct.core.dashboard.v1~");
 /// every document the old one accepted, and a longer list of names in `group_by` is not provable
 /// (see the tests of the schema). So the groupings of the time on screen came with a new major
 /// version again: `activity`, `product` and `task` came with the third, the Time tracker's blocks
-/// (`time_spent` and `task_list`) with the fourth, and [`ACTIVITY_TYPE_V3`], [`ACTIVITY_TYPE_V2`]
-/// and [`ACTIVITY_TYPE_V1`] are the ones before it.
+/// (`time_spent` and `task_list`) with the fourth, `incoming`, `meeting`, `epic` and `story` with
+/// the fifth, and [`ACTIVITY_TYPE_V4`], [`ACTIVITY_TYPE_V3`], [`ACTIVITY_TYPE_V2`] and
+/// [`ACTIVITY_TYPE_V1`] are the ones before it.
 pub const ACTIVITY_TYPE: &str =
+    gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v5~");
+/// The activity dashboard as the builds with the Time tracker's blocks wrote it, before the
+/// groupings by incoming task, meeting, epic and story. A document of this type is still read and
+/// shown.
+pub const ACTIVITY_TYPE_V4: &str =
     gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v4~");
 /// The activity dashboard as the builds with the tasks wrote it, before the Time tracker's blocks.
 /// A document of this type is still read and shown.
@@ -153,6 +159,14 @@ pub enum GroupBy {
     Product,
     /// AI sessions only: the task, by its name, product and ticket.
     Task,
+    /// AI sessions only: the incoming task, the urgent request the work is on.
+    Incoming,
+    /// AI sessions only: the meeting.
+    Meeting,
+    /// AI sessions only: the epic of the task.
+    Epic,
+    /// AI sessions only: the story of the task.
+    Story,
     Day,
     /// On screen only: the application in front.
     App,
@@ -166,7 +180,15 @@ impl GroupBy {
     pub const fn fits(self, source: Source) -> bool {
         match self {
             Self::Project | Self::Ticket | Self::Day => true,
-            Self::Tool | Self::Collection | Self::Activity | Self::Product | Self::Task => {
+            Self::Tool
+            | Self::Collection
+            | Self::Activity
+            | Self::Product
+            | Self::Task
+            | Self::Incoming
+            | Self::Meeting
+            | Self::Epic
+            | Self::Story => {
                 matches!(source, Source::AiSessions)
             }
             Self::App | Self::Site => matches!(source, Source::OnScreen),
@@ -233,11 +255,11 @@ pub struct Widget {
 #[gts_type_schema(
     dir_path = "schemas",
     base = DashboardV1,
-    type_id = gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v4~"),
+    type_id = gts_id!("cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v5~"),
     description = "The activity dashboard: a developer's time by project and ticket. It lists the widgets of the page, each with a kind, a place on a grid of 12 columns and optionally its own period, sessions, source and filter, and holds the projects the page hides and the names it shows for projects. The source of time is AI sessions or On screen, and a document with none reads as AI sessions.",
     properties = "period,sessions,source,widgets,hidden_projects,project_names"
 )]
-pub struct ActivityDashboardV4 {
+pub struct ActivityDashboardV5 {
     /// The period of every widget that has none of its own.
     pub period: Period,
     /// The sessions of every widget that has none of its own.
@@ -283,7 +305,7 @@ pub fn base_schema() -> Value {
 /// The schema of the activity dashboard type.
 #[must_use]
 pub fn activity_schema() -> Value {
-    ActivityDashboardV4::gts_schema_with_refs()
+    ActivityDashboardV5::gts_schema_with_refs()
 }
 
 /// The schema a document of the activity type must pass, in one piece: the base type's schema and
@@ -355,7 +377,10 @@ pub fn validate(schema: &Value, document: &Value) -> Result<(), Violation> {
 
 /// Whether `type_id` is a type of the activity dashboard before the current one.
 fn is_earlier_type(type_id: &Value) -> bool {
-    *type_id == ACTIVITY_TYPE_V1 || *type_id == ACTIVITY_TYPE_V2 || *type_id == ACTIVITY_TYPE_V3
+    *type_id == ACTIVITY_TYPE_V1
+        || *type_id == ACTIVITY_TYPE_V2
+        || *type_id == ACTIVITY_TYPE_V3
+        || *type_id == ACTIVITY_TYPE_V4
 }
 
 /// [`validate`] for the activity dashboard.
@@ -430,11 +455,23 @@ fn check_rules(document: &Value) -> Result<(), Violation> {
             && widget
                 .get("group_by")
                 .and_then(Value::as_str)
-                .is_some_and(|by| !matches!(by, "project" | "ticket" | "activity"))
+                .is_some_and(|by| {
+                    !matches!(
+                        by,
+                        "project"
+                            | "ticket"
+                            | "activity"
+                            | "task"
+                            | "incoming"
+                            | "meeting"
+                            | "epic"
+                            | "story"
+                    )
+                })
         {
             return Err(violation(
                 "/group_by",
-                "the time spent is grouped by project, activity or ticket",
+                "the time spent is grouped by project, activity, ticket, task, incoming task, meeting, epic or story",
             ));
         }
         let source = widget
