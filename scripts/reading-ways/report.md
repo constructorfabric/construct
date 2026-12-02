@@ -2,11 +2,12 @@
 
 ## In short
 
-The agent has to say how long a person was *in* each AI chat (Claude Code, Codex, the Claude app),
-which is not the time the chat's agent worked. Six ways of telling were compared on one reference
-run, in which the true time is known: a script played a person at a Mac for 2 hours 10 minutes and
-wrote down what was in front and when (`scripts/reference-session`, record and report in
-`scripts/reference-session/real-run`).
+The agent has to say how long a person was *in* each AI chat (Claude Code, Codex, the Claude app):
+the time the person spent writing, reading and thinking with that chat on the screen, not the time
+the chat's AI worked on its own. Six ways of telling were compared on one reference run, in which
+the true time is known: a script played a person at a Mac for 2 hours 10 minutes and wrote down
+what was in front and when (`scripts/reference-session`, record and report in
+`scripts/reference-session/real-run`). The section "The reference run" below tells how.
 
 **Chosen: way c. Read the text of the front window through Accessibility, on average every 40
 seconds, and match it with the stored chats on the Mac.** On the reference run it gave 4% too little
@@ -14,6 +15,15 @@ time to the chats in all, and was 7% off when the error of each chat is counted.
 about 1.5 ms of processor time per reading, and nothing leaves the Mac. The ways that ask a model
 (e and f) were two points better and cost $0.15 to $0.49 a day and 4.5 to 5.4 seconds of processor
 time per reading. The way the agent counts today, the chat logs alone (a), gave 51% too little.
+
+**The 7% holds only when the text of every chat is stored on the Mac. When the text of a chat
+cannot be read, way c is 21% off, not 7%.** Way c names a chat by matching the screen with the text
+of that chat, and with no text it cannot name the chat, so all of that chat's time is lost. On this
+Mac the Claude app keeps no chat text that can be read, so this is the case today for that app. In
+the table below the Claude app's chat was given to the ways as the prompts the script had typed
+into it, which is more than the app gives. With nothing stored for the Claude app, way c and way d
+were 21% off, and the logs alone (a) 58% (the table "Accuracy when the Claude app has no stored
+chat" below). Ways e and f were not measured in that case.
 
 | way                                                  | run error | all chats | readings right | money per day at 40 s | processor time per reading |
 | ---------------------------------------------------- | --------: | --------: | -------------: | --------------------: | -------------------------: |
@@ -24,26 +34,88 @@ time per reading. The way the agent counts today, the chat logs alone (a), gave 
 | e. Vision text to a model                            |        5% |       -1% |           100% |        $0.15 to $0.38 |                    5373 ms |
 | f. screenshot to a vision model                      |        5% |       -1% |           100% |        $0.23 to $0.49 |                    4521 ms |
 
-"Run error" is the sum of the errors of the four chats, each taken without its sign, over the true
-time of all four. "All chats" is the error of the total time given to chats, with its sign. For e
-and f the money is given twice: first an estimate on the model the app uses by default, then what
-the calls cost on Haiku, which stood in for it (see the limits below). A day is eight hours of the
-person at the Mac. The tables below have the error of each chat and every figure behind this one.
+For e and f the money is given twice: first an estimate on the model the app uses by default, then
+what the calls cost on Haiku, which stood in for it (see the limits below). The tables below have
+the error of each chat and every figure behind this one.
+
+## How to read the table
+
+Every number in the table is a comparison with the true time of the reference run, which is known
+because the script wrote it down. Four chats were in the run, so each way gives a time to each of
+the four, and each time is compared with the true one.
+
+- **Run error.** For each of the four chats, take how many minutes the way's time is away from the
+  true time, whether too much or too little. Add the four up and divide by the true time of the four
+  chats together, 106 minutes 38 seconds. Zero is a perfect way. An example, way c: its chats were
+  +1.0, -3.5, -2.6 and +0.4 minutes away from the true time, which is 7.5 minutes in all, and 7.5
+  minutes of 106.6 is 7%. A chat that gets too much time and a chat that gets too little do not
+  cancel each other here, so this is the strict number, and the one to look at first.
+- **All chats.** The same four differences, added with their signs, over the same 106 minutes 38
+  seconds. It says whether the way gives too much or too little time to chats as a whole, and a
+  minus means time the way did not find. Errors of different chats cancel here, so it is smaller:
+  way c, +1.0 - 3.5 - 2.6 + 0.4 = -4.7 minutes, is -4%.
+- **Readings right.** A reading is one moment at which the agent looks at the screen (more in the
+  next section). It is right when the way names the chat the person was in at that moment, or
+  names no chat when the person was in Chrome. Of the 189 readings that were measured, way c was
+  right in 184, which is 97%. Way a works on the minutes of the chat logs and not on moments, so it
+  has no figure ("n/a").
+- **Money per day at 40 s.** What the calls to a model cost for a day of 8 hours at the Mac, with a
+  reading every 40 seconds on average. For e and f it is a range: the first figure is an estimate
+  for the app's own model, the second is what the calls cost on Haiku.
+- **Processor time per reading.** How long the Mac's processor works to read and name one reading.
+  The time the program only waits is not counted.
+
+Four terms are used for the ways. **Accessibility** is the macOS feature through which a program
+asks a window for the text it shows. **Apple Vision** is the text recognition built into macOS: it
+reads the words off a picture. The **stored chats** are the chats of Claude Code, Codex and the
+Claude app that the agent already keeps and reads on the Mac. A **vision model** is an AI model that
+is given a picture and answers a question about it.
 
 ## The reference run
 
-The script kept four chats open at the same time and moved between them and a Chrome window at
-random moments, typing a small prompt now and then: two Claude Code chats (`cc-1` about tides and
-sailing, `cc-2` about baking), one Codex chat (`cx-1`, chess openings) and one Claude app chat
-(`ca-1`, vegetable gardening). A person was present for 2:00:21 of the run and absent for 0:09:43.
-In the 2:00:21 the person was in a chat for 1:46:38 and in Chrome for 0:13:43. That true time is
-the reference.
+To say how well a way works, the true answer must be known, and a real person's day has no record
+of what the person looked at. So a script played the person. It used the Mac as a person does: it
+brought windows to the front, moved the pointer and typed prompts, with nobody at the Mac, and it
+wrote down every change of what was in front, with the time. That record is the true time. The run
+lasted 2 hours 10 minutes 51 seconds, in 52 segments, each a stretch with one window in front.
 
-At random moments, 204 times, about every 40 seconds, it kept a screenshot, the text of the front
-window and the front application with its window title. The 15 readings taken while nobody was
-there are left out, so 189 readings are measured, one for every 38.2 seconds of the person's time.
-A reading stands for that many seconds: a chat's time by a way is the number of readings the way
-gives to the chat times 38.2 seconds.
+**What was open.** Four chats at the same time, each about its own subject: two Claude Code chats
+(`cc-1` about tides and sailing, `cc-2` about baking), one Codex chat (`cx-1`, chess openings) and
+one Claude app chat (`ca-1`, vegetable gardening), and a Chrome window of its own. The script typed
+36 small prompts into the chats, because chats cost money, and the chats answered for real.
+
+**What the script did.** About 71 minutes were random switching: the script went to one of the
+four chats or to Chrome for 40 seconds to 5 minutes, typed a prompt in most chat visits, and now and
+then stopped for a while. The rest were set scenes, the stretches that a way must get right:
+
+- **Two chats in turn:** `cc-1` for 10 minutes, then `cc-2` for 10 minutes. Each should get about
+  ten minutes, not twenty.
+- **The agent works while the person is elsewhere:** the script gave `cc-1` a long job, went to
+  `cc-2` for 15 minutes and came back to `cc-1`. The 15 minutes belong to `cc-2`, not to the chat
+  whose AI was busy.
+- **Chrome for 5 minutes:** the time belongs to no chat.
+- **The Claude app for 8 minutes** (`ca-1`).
+- **The person goes away and the screen locks:** a chat stays in front, the script makes no input
+  for 4 minutes, and then 4 minutes are recorded as a locked screen. A real lock needs a password
+  to unlock, so the script does not lock the Mac; the lock is only written in the record.
+
+**Present and away.** A person was present for 2:00:21 of the run and absent for 0:09:43 (0:05:43
+away and 0:04:00 locked); the other 0:47 is the time the script spent switching windows, which
+belongs to nobody. While a person is meant to be there, the script moves the pointer at least every
+20 seconds. The agent takes a person for present until the last input is 120 seconds old, so the
+first 120 seconds of an away stretch still count as present, and so they do in the record. In the
+2:00:21 the person was in a chat for 1:46:38 and in Chrome for 0:13:43. That true time is the
+reference.
+
+**The readings.** At random moments the script kept a reading: a screenshot, the text of the front
+window read through Accessibility, and the name of the front application with its window title.
+The gap between two readings was random, 40 seconds on average, so that no rhythm of switching
+could line up with the readings. There were 204 readings: 153 with Terminal in front (it shows the
+Claude Code and Codex chats), 26 with the Claude app and 25 with Chrome. The 15 taken while nobody
+was there are left out, as the agent takes none then, so 189 readings are measured, one for every
+38.2 seconds of the person's time. Ways c to f were all given the same 189 moments, so they are
+compared on equal terms. A reading stands for that many seconds: a chat's time by a way is the
+number of readings the way gives to the chat times 38.2 seconds.
 
 **The reference**
 
@@ -129,8 +201,9 @@ On this Mac the Claude app keeps no chat text that can be read (the app, version
 only a cache of its pages), so the stored chat of `ca-1` in the tables above is only the prompts the
 script typed. That is more than the app gives, and the table above shows what the ways that match a
 screen to stored chats lose when there is nothing to match: all the time of that chat, 15.6 minutes
-of 106.6, and the run error rises from 7% to 21%. Ways e and f are shown the same stored chats and
-are in the same position.
+of 106.6, and the run error rises from 7% to 21%. Ways e and f were not measured in this case: the
+readings were deleted when the work was done, and the model calls were not run again. They too are
+shown the stored chats to name the chat from, so they may lose time as well.
 
 **Cost**
 
