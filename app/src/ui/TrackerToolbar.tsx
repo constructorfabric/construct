@@ -1,24 +1,15 @@
 import { Button, Heading, ToggleGroup, ToggleGroupItem } from '@gears-frontx/ui-kit';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { addDays, format, startOfDay } from 'date-fns';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { download } from './download';
+import { ReportDialog } from './ReportDialog';
+import type { TrackerExport } from './TimeTracker';
 import { csvName, reachesToday, tasksCsv, trackerLabel } from './time-tracker';
-import type { Task, TrackerView } from './time-tracker';
-
-/** Hands the text to the person as a file, the way a link to a download does. */
-function download(name: string, text: string): void {
-  const link = window.document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-  link.download = name;
-  window.document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => {
-    URL.revokeObjectURL(link.href);
-  }, 1000);
-}
+import type { TrackerView } from './time-tracker';
 
 /**
  * The head of the Time tracker: its name with the Day / Week switch, the period with its arrows,
@@ -27,19 +18,23 @@ function download(name: string, text: string): void {
 export function TrackerToolbar({
   view,
   day,
-  tasks,
+  exported,
   updatedAt,
   onView,
   onDay,
 }: {
   readonly view: TrackerView;
   readonly day: Date;
-  /** What the page lists, for the export; none while it is not counted. */
-  readonly tasks: readonly Task[] | null;
+  /** What the page lists, for the exports; none while it is not counted. */
+  readonly exported: TrackerExport | null;
   readonly updatedAt: Date | null;
   readonly onView: (view: TrackerView) => void;
   readonly onDay: (day: Date) => void;
 }): ReactNode {
+  const [reporting, setReporting] = useState(false);
+  // Kept here, so a report that closes while the numbers are counted again keeps the choice.
+  const [requestTitles, setRequestTitles] = useState(false);
+  const tasks = exported?.tasks ?? null;
   const today = startOfDay(new Date());
   const current = reachesToday(day, view, today);
   const step = view === 'day' ? 1 : 7;
@@ -117,14 +112,36 @@ export function TrackerToolbar({
             disabled={tasks === null || tasks.length === 0}
             onClick={() => {
               if (tasks !== null) {
-                download(csvName(day, view), tasksCsv(tasks, day, view));
+                download(csvName(day, view), tasksCsv(tasks, day, view), 'text/csv;charset=utf-8');
               }
             }}
           >
             {t('TimeTracker.Export')}
           </Button>
+          <Button
+            id="tracker-report"
+            variant="outline"
+            size="sm"
+            title={t('TimeTracker.Report.Hint')}
+            disabled={tasks === null || tasks.length === 0}
+            onClick={() => {
+              setReporting(true);
+            }}
+          >
+            {t('TimeTracker.Report')}
+          </Button>
         </div>
       </div>
+      {reporting && exported !== null && (
+        <ReportDialog
+          exported={exported}
+          requestTitles={requestTitles}
+          onRequestTitles={setRequestTitles}
+          onClose={() => {
+            setReporting(false);
+          }}
+        />
+      )}
     </>
   );
 }

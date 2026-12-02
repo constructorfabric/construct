@@ -18,6 +18,7 @@ import { WidgetCard } from './WidgetCard';
 import type { WidgetNumbers } from './useDashboard';
 import type { SessionsSource } from './useSessions';
 import {
+  blockDays,
   distinct,
   filterTasks,
   noTicket,
@@ -42,16 +43,33 @@ function tasksFrom(
   return { tasks, total: tasks.reduce((sum, task) => sum + task.minutes, 0), activities };
 }
 
-/** The tasks of the block of the page that lists them, for the export. */
-export function exportTasks(
+/** What the exports of the page are made from: the block that lists the tasks, as it counted. */
+export interface TrackerExport {
+  readonly tasks: Task[];
+  readonly activities: readonly CommonActivity[];
+  /** The labels of the days the block counted, as it counted them. */
+  readonly days: readonly string[];
+}
+
+/** The tasks of the block of the page that lists them, for the exports; none while not counted. */
+export function exportBlock(
   document: DashboardDocument,
   numbers: ReadonlyMap<string, WidgetNumbers>,
-): Task[] | null {
+  view: TrackerView,
+  day: Date,
+): TrackerExport | null {
   const widget =
     document.widgets.find((one) => one.kind === 'task_list') ??
     document.widgets.find((one) => one.kind === 'time_spent');
   const counted = widget === undefined ? undefined : numbers.get(widget.id);
-  return counted === undefined ? null : (tasksFrom(counted)?.tasks ?? null);
+  const from = counted === undefined ? null : tasksFrom(counted);
+  return widget === undefined || from === null
+    ? null
+    : {
+        tasks: from.tasks,
+        activities: from.activities,
+        days: blockDays(document, widget, day, view),
+      };
 }
 
 function CardBody({

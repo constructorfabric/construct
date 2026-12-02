@@ -341,23 +341,27 @@ test('the task list is filtered by project and by activity', async ({ session })
   });
 });
 
+/** Takes the file a page offers for download in the page, so no dialog of the system opens. */
+async function stubDownload(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const made = URL.createObjectURL.bind(URL);
+    Reflect.set(window, 'exported', []);
+    URL.createObjectURL = (blob: Blob | MediaSource): string => {
+      (Reflect.get(window, 'exported') as unknown[]).push(blob);
+      return made(blob);
+    };
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement): void {
+      Reflect.set(window, 'exportedName', this.download);
+    };
+  });
+}
+
 test('Export CSV gives a row for each task and the totals by project and by activity type', async ({
   session,
 }) => {
   await withAgent(session, newAgent(), async (page) => {
     await expect(page.locator('#value-time-spent')).toHaveText('22 h');
-    // The file is taken in the page, so no dialog of the system opens in the test.
-    await page.evaluate(() => {
-      const made = URL.createObjectURL.bind(URL);
-      Reflect.set(window, 'exported', []);
-      URL.createObjectURL = (blob: Blob | MediaSource): string => {
-        (Reflect.get(window, 'exported') as unknown[]).push(blob);
-        return made(blob);
-      };
-      HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement): void {
-        Reflect.set(window, 'exportedName', this.download);
-      };
-    });
+    await stubDownload(page);
     await page.locator('#tracker-export').click();
     const { bytes, text } = await page.evaluate(async () => {
       const blobs = Reflect.get(window, 'exported') as Blob[];
@@ -415,6 +419,110 @@ test('a ticket in the Time spent rows opens the sessions of that ticket', async 
     await expect(page.locator('#drill-count')).toHaveText('0 of 3 sessions');
     // The window asked for the sessions of that ticket, grouped by ticket.
     expect(agent.sessionRequests[0]).toMatchObject({ group: 'MOB-214', group_by: 'ticket' });
+  });
+});
+
+test('the report for the lead has every part and no message text', async ({ session }) => {
+  const matched: readonly Task[] = [
+    ...weekTasks,
+    {
+      name: 'Hotfix for the payment partner',
+      project: 'Mobile app',
+      activity: 'Urgent request',
+      ticket: 'MOB-230',
+      minutes: 90,
+    },
+    {
+      name: 'Call the printer back',
+      project: 'Team',
+      activity: 'Urgent request',
+      ticket: '',
+      minutes: 30,
+      sessions: 2,
+    },
+    // Work of an activity of the common list: it has occurrences and a target.
+    {
+      name: 'Size the market | *draft*',
+      project: 'Strategy',
+      activity: 'Market analysis',
+      ticket: 'STR-4',
+      minutes: 45,
+      sessions: 3,
+    },
+  ];
+  await withAgent(session, newAgent({ matched }), async (page) => {
+    await expect(page.locator('#value-time-spent')).toHaveText('24 h 45 min');
+    await stubDownload(page);
+    await page.locator('#tracker-report').click();
+    const body = page.locator('#report-body');
+    for (const id of ['tasks', 'activities', 'urgent', 'meetings', 'unassigned']) {
+      await expect(body.locator(`#report-${id}`)).toBeVisible();
+    }
+    await expect(body.locator('#report-urgent')).toContainText('Urgent request 1');
+    await expect(body.locator('#report-urgent')).toContainText('2 h');
+    await expect(body.locator('#report-urgent')).not.toContainText('payment partner');
+    await expect(body.locator('#report-meetings')).toContainText('3 h 30 min');
+    // No-ticket work, an urgent request included, with its title hidden here as well.
+    await expect(body.locator('#report-unassigned')).toContainText('Urgent request 2');
+    await expect(body.locator('#report-unassigned')).not.toContainText('printer');
+    await expect(body.locator('#report-activities')).toContainText('Target: Once');
+    await expect(body.locator('#report-activities')).toContainText('3 occurrences · 45 min');
+    await screenshotBothThemes(page, 'time-tracker-report');
+    await body.locator('#report-urgent').scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'time-tracker-report-urgent');
+    await page.locator('#report-download').click();
+    const text = await page.evaluate(
+      async () => (await (Reflect.get(window, 'exported') as Blob[])[0]?.text()) ?? '',
+    );
+    // The file has the sections of the preview.
+    for (const heading of [
+      '# Time report, 2026-11-16 to 2026-11-22',
+      'Total: 24 h 45 min',
+      '## Time by activity',
+      '## Time by project',
+      '## Tasks: 22 h 45 min',
+      '## Activities',
+      '### Identify the opportunity (target: Once)',
+      '## Urgent requests: 2 h',
+      '## Meetings: 3 h 30 min',
+      '## Unassigned time (no ticket): 4 h 5 min',
+    ]) {
+      expect(text).toContain(heading);
+    }
+    expect(text).toContain('| Urgent request 1 | Mobile app | Urgent request | 1 h 30 min |');
+    expect(text).toContain('| Market analysis | 3 | 45 min |');
+    expect(text).toContain(
+      '| Size the market \\| \\*draft\\* | Strategy | Market analysis | 45 min |',
+    );
+    expect(text).not.toContain('payment partner');
+    expect(text).not.toContain('printer');
+    expect(await page.evaluate(() => Reflect.get(window, 'exportedName'))).toBe(
+      'time-tracker-report-2026-11-16-to-2026-11-22.md',
+    );
+    // With the titles asked for, they come.
+    await page.getByRole('switch', { name: 'Name urgent requests by their titles' }).click();
+    await expect(body.locator('#report-urgent')).toContainText('Hotfix for the payment partner');
+    await body.locator('#report-urgent').scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'time-tracker-report-titles');
+  });
+});
+
+test('the report of the Day view names that day', async ({ session }) => {
+  await withAgent(session, newAgent(), async (page) => {
+    await page.locator('#tracker-view-day').click();
+    await expect(page.locator('#value-time-spent')).toHaveText('5 h 10 min');
+    await stubDownload(page);
+    await page.locator('#tracker-report').click();
+    await expect(page.getByRole('dialog')).toContainText('Report for the lead, 2026-11-18');
+    await page.locator('#report-download').click();
+    const text = await page.evaluate(
+      async () => (await (Reflect.get(window, 'exported') as Blob[])[0]?.text()) ?? '',
+    );
+    expect(text).toContain('# Time report, 2026-11-18\n');
+    expect(text).toContain('Total: 5 h 10 min');
+    expect(await page.evaluate(() => Reflect.get(window, 'exportedName'))).toBe(
+      'time-tracker-report-2026-11-18.md',
+    );
   });
 });
 

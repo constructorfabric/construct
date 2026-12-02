@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { CommonActivity } from '../dashboard-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
-import { activityGroups, trackerTime } from './time-tracker';
+import { activityGroups, occurrenceText, trackerTime } from './time-tracker';
 import type { Task } from './time-tracker';
 
 /**
@@ -46,12 +46,7 @@ export function ActivityList({
                   <span className={styles.taskMeta}>
                     {row.occurrences === 0
                       ? t('TimeTracker.Activities.NotRecorded')
-                      : `${t(
-                          row.occurrences === 1
-                            ? 'TimeTracker.Activities.Occurrence.One'
-                            : 'TimeTracker.Activities.Occurrence.Many',
-                          { count: row.occurrences },
-                        )} · ${row.work.join(', ')}`}
+                      : `${occurrenceText(row.occurrences)} · ${row.work.join(', ')}`}
                   </span>
                 </span>
                 <span className={styles.taskTime}>
