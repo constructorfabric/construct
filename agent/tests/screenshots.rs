@@ -1043,6 +1043,8 @@ fn the_list_of_the_agents_own_stores_reaches_the_times() {
     let manage =
         Manager::open(&dirs.root.join("manage"), dirs.settings(), Link::default()).unwrap();
     let sessions = Erase::new(&dirs.data(), &["claude-code", "codex"]);
+    // The store of the looks removes the folder of the times of the screenshots too.
+    let looks = construct_agent::looks::LookTimes::new(&dirs.data());
     let stores = own_stores(
         &sessions,
         None,
@@ -1050,7 +1052,7 @@ fn the_list_of_the_agents_own_stores_reaches_the_times() {
         &Feed::new(),
         None,
         None,
-        Some(&times),
+        Some(&looks),
         runtime.handle(),
     );
     let failed = stores.erase();

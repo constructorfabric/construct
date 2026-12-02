@@ -17,6 +17,8 @@ use tokio::sync::Notify;
 
 use super::Store;
 use super::findings::Findings;
+use super::rules::Look;
+use crate::chat_match::ChatIndex;
 use crate::records::{FileSink, Recorder};
 use crate::screen::{self, Line};
 use crate::sync::lock;
@@ -29,6 +31,8 @@ const MAX_QUEUED: usize = 100_000;
 /// The runs of screen samples the queue holds. A run that grows replaces its own entry, so the
 /// queue is bounded by the runs that were not applied yet.
 const MAX_QUEUED_RUNS: usize = 10_000;
+/// The looks at the screen the queue holds, which come one in about forty seconds.
+const MAX_QUEUED_LOOKS: usize = 10_000;
 /// The most turn text the queue holds.
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 /// The file of the setup findings in the workspace.
@@ -110,6 +114,8 @@ struct Queue {
     records: VecDeque<Record>,
     /// The latest state of each run of screen samples not applied yet, by its first sample.
     runs: BTreeMap<String, Line>,
+    /// The looks at the screen not applied yet, in the order they were taken.
+    looks: VecDeque<Look>,
     /// Bytes the queued records weigh, as [`weight`] counts them.
     bytes: usize,
     /// The store may miss records: the queue overflowed or a record could not be applied.
@@ -138,6 +144,9 @@ struct Shared {
     look_now: AtomicBool,
     /// The urgent requests, once the agent has opened them.
     urgent: Mutex<Option<super::urgent::Urgent>>,
+    /// The words of the chats on this computer, which the looks at the screen name a chat by. It
+    /// learns from every turn pushed, whatever the store is doing.
+    chats: Mutex<Option<Arc<ChatIndex>>>,
 }
 
 /// The queue between the follower and the activity store, and what `status` shows of it.
@@ -158,6 +167,7 @@ impl Feed {
             queue: Mutex::new(Queue {
                 records: VecDeque::new(),
                 runs: BTreeMap::new(),
+                looks: VecDeque::new(),
                 bytes: 0,
                 stale: true,
             }),
@@ -172,7 +182,20 @@ impl Feed {
             findings_poll: AtomicU64::new(FINDINGS_POLL.as_secs() * 1000),
             look_now: AtomicBool::new(false),
             urgent: Mutex::new(None),
+            chats: Mutex::new(None),
         }))
+    }
+
+    /// Has every turn pushed from now on taught to `chats`, so that a look at the screen can name
+    /// the chat a window shows by it.
+    pub fn set_chats(&self, chats: Arc<ChatIndex>) {
+        *lock(&self.0.chats) = Some(chats);
+    }
+
+    /// The words of the chats once they are set: the erasure clears them with the rest.
+    #[must_use]
+    pub fn chats(&self) -> Option<Arc<ChatIndex>> {
+        lock(&self.0.chats).clone()
     }
 
     /// Remembers the urgent requests, which the numbers take time for.
@@ -298,6 +321,9 @@ impl Feed {
     /// while a failed build waits to be tried again, and when the store cannot be opened (the
     /// build reads the files).
     pub fn push(&self, record: &Record) {
+        if let Some(chats) = lock(&self.0.chats).as_ref() {
+            chats.learn(record);
+        }
         if !super::is_activity(record)
             || matches!(
                 lock(&self.0.state).0,
@@ -325,6 +351,33 @@ impl Feed {
     pub fn screen_observer(&self) -> screen::Observer {
         let feed = self.clone();
         Arc::new(move |line| feed.push_run(line))
+    }
+
+    /// What the sampler of the looks calls with each look it has written. Like
+    /// [`Feed::push`] it never waits for the store.
+    #[must_use]
+    pub fn look_observer(&self) -> crate::looks::Observer {
+        let feed = self.clone();
+        Arc::new(move |look| feed.push_look(look))
+    }
+
+    /// Queues a look at the screen that is on the disk.
+    pub fn push_look(&self, look: &Look) {
+        if matches!(
+            lock(&self.0.state).0,
+            Phase::Waiting | Phase::Behind | Phase::Off
+        ) {
+            return;
+        }
+        {
+            let mut queue = lock(&self.0.queue);
+            if queue.looks.len() >= MAX_QUEUED_LOOKS {
+                queue.stale = true;
+            } else {
+                queue.looks.push_back(look.clone());
+            }
+        }
+        self.0.wake.notify_one();
     }
 
     /// Queues a run of screen samples that is on the disk; a later state of the same run
@@ -421,12 +474,16 @@ impl Feed {
             queue.stale = false;
             queue.records.clear();
             queue.runs.clear();
+            queue.looks.clear();
             queue.bytes = 0;
             return Next::Rebuild;
         }
         if let Some(record) = queue.records.pop_front() {
             queue.bytes -= weight(&record);
             return Next::Record(record);
+        }
+        if let Some(look) = queue.looks.pop_front() {
+            return Next::Look(look);
         }
         match queue.runs.pop_first() {
             Some((_, line)) => Next::Run(line),
@@ -450,6 +507,7 @@ impl Feed {
             let mut queue = lock(&self.0.queue);
             queue.records.clear();
             queue.runs.clear();
+            queue.looks.clear();
             queue.bytes = 0;
             queue.stale = true;
         }
@@ -527,6 +585,13 @@ impl Feed {
         )
     }
 
+    /// Applies one look at the screen; false when it keeps failing.
+    async fn apply_look(&self, store: &Store, look: &Look) -> bool {
+        self.retry("a look at the screen", || store.apply_look(look))
+            .await
+            .is_some()
+    }
+
     /// Applies one run of screen samples; false when it keeps failing.
     async fn apply_run(&self, store: &Store, line: &Line) -> bool {
         self.retry("a run of screen samples", || store.apply_screen(line))
@@ -559,6 +624,11 @@ impl Feed {
                 }
                 Next::Run(line) => {
                     if !self.apply_run(store, &line).await {
+                        self.mark_stale();
+                    }
+                }
+                Next::Look(look) => {
+                    if !self.apply_look(store, &look).await {
                         self.mark_stale();
                     }
                 }
@@ -618,6 +688,7 @@ enum Next {
     Rebuild,
     Record(Record),
     Run(Line),
+    Look(Look),
     Empty,
 }
 

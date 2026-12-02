@@ -97,6 +97,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSRunLoop", "NSDate", "NSString", "NSObjCRuntime", "NSArray", "NSURL"] }
 accessibility = "0.2"
 accessibility-sys = "0.2"
+core-foundation = "0.10"
 
 [dev-dependencies]
 # Zones with a clock change, for the tests of the days.

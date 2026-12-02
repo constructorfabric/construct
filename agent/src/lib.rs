@@ -9,6 +9,8 @@ pub mod browser_tabs;
 #[cfg(unix)]
 pub mod chat;
 #[cfg(unix)]
+pub mod chat_match;
+#[cfg(unix)]
 pub mod claude_chat;
 #[cfg(unix)]
 pub mod claude_code;
@@ -38,10 +40,14 @@ pub mod follow;
 #[cfg(unix)]
 pub mod host;
 pub mod ipc;
+#[cfg(unix)]
+pub mod looks;
 #[cfg(target_os = "macos")]
 pub mod mac_screenshot;
 #[cfg(target_os = "macos")]
 pub mod mac_signals;
+#[cfg(target_os = "macos")]
+pub mod mac_window_text;
 #[cfg(unix)]
 pub mod manage;
 #[cfg(unix)]
