@@ -22,6 +22,8 @@ export interface ToolCall {
 
 export interface Seen {
   readonly authorization: string | undefined;
+  /** The key in the header `x-model-accesskey`, for a gateway that wants its own. */
+  readonly accessKey?: string;
   readonly model: string;
 }
 
@@ -185,7 +187,8 @@ export async function startProvider(): Promise<{ provider: Provider; server: Ser
       const body = Object(JSON.parse(raw) as unknown) as Record<string, unknown>;
       const model = String(body.model);
       const { authorization } = request.headers;
-      seen.push({ authorization, model });
+      const accessKey = request.headers['x-model-accesskey'];
+      seen.push({ authorization, accessKey: String(accessKey ?? '') || undefined, model });
       conversations.push(body.messages);
       const answer = (status: number, payload: unknown): void => {
         setTimeout(() => {
@@ -193,7 +196,8 @@ export async function startProvider(): Promise<{ provider: Provider; server: Ser
           response.end(JSON.stringify(payload));
         }, provider.delayMs);
       };
-      if (authorization !== `Bearer ${goodKey}`) {
+      const ownHeader = authorization === undefined && accessKey === goodKey;
+      if (authorization !== `Bearer ${goodKey}` && !ownHeader) {
         answer(401, { error: { message: `bad key ${String(authorization)} in ${raw}` } });
       } else if (model !== goodModel) {
         answer(404, { error: { message: `no such model, request ${raw}` } });

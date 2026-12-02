@@ -28,6 +28,7 @@ type FormValues = {
   readonly baseUrl: string;
   readonly model: string;
   readonly apiKey: string;
+  readonly keyHeader: string;
 };
 
 type Required = 'baseUrl' | 'model';
@@ -37,12 +38,17 @@ function formValues(settings: ModelSettings): FormValues {
     baseUrl: settings.baseUrl === '' ? DEFAULT_BASE_URL : settings.baseUrl,
     model: settings.model === '' ? DEFAULT_MODEL : settings.model,
     apiKey: '',
+    keyHeader: settings.keyHeader,
   };
 }
 
 /** A key field nobody touched sends no key, so the agent keeps the saved one. */
 function modelInput(values: FormValues): ModelInput {
-  const base = { baseUrl: values.baseUrl.trim(), model: values.model.trim() };
+  const base = {
+    baseUrl: values.baseUrl.trim(),
+    model: values.model.trim(),
+    keyHeader: values.keyHeader.trim(),
+  };
   return values.apiKey === '' ? base : { ...base, apiKey: values.apiKey };
 }
 
@@ -66,7 +72,7 @@ export function ModelSettingsForm({
   };
   const edit = (name: keyof FormValues, value: string): void => {
     setValues((current) => ({ ...current, [name]: value }));
-    if (name !== 'apiKey') {
+    if (name !== 'apiKey' && name !== 'keyHeader') {
       touch(name);
     }
   };
@@ -204,6 +210,15 @@ export function ModelSettingsForm({
         hint={settings.apiKeySet ? t('ModelSettingsForm.KeySavedHint') : undefined}
         disabled={busy !== null}
         onChange={(value) => edit('apiKey', value)}
+      />
+      <TextFieldRow
+        id="model-key-header"
+        label={t('ModelSettingsForm.KeyHeader')}
+        value={values.keyHeader}
+        placeholder="Authorization"
+        hint={t('ModelSettingsForm.KeyHeaderHint')}
+        disabled={busy !== null}
+        onChange={(value) => edit('keyHeader', value)}
       />
     </Section>
   );

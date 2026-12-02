@@ -64,7 +64,7 @@ describe('the settings handlers', () => {
         expect(await handlers.get()).toEqual({
           ok: true,
           harness: 'model',
-          model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true },
+          model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
           ...collectionOut,
         });
         expect(lines).toEqual(['settings-get']);
@@ -206,7 +206,7 @@ describe('the settings handlers', () => {
         expect(await handlers.removeKey()).toEqual({
           ok: true,
           harness: 'model',
-          model: { baseUrl: 'u', model: 'm', apiKeySet: false },
+          model: { baseUrl: 'u', model: 'm', apiKeySet: false, keyHeader: '' },
           ...collectionOut,
         });
         expect(lines).toEqual(['settings-set {"model":{"remove_key":true}}']);
@@ -221,7 +221,7 @@ describe('the settings handlers', () => {
         expect(await handlers.saveCollection({ claudeCode: false, enabled: true })).toEqual({
           ok: true,
           harness: 'model',
-          model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true },
+          model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
           ...collectionOut,
         });
         expect(lines).toEqual(['settings-set {"collection":{"enabled":true,"claude_code":false}}']);

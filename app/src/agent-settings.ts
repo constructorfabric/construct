@@ -6,6 +6,8 @@ export interface ModelSettings {
   readonly model: string;
   /** Whether the agent holds a key. The key itself never comes back. */
   readonly apiKeySet: boolean;
+  /** The header the key goes in; empty means `Authorization: Bearer`. Not a secret. */
+  readonly keyHeader: string;
 }
 
 /** What the chat runs on: the Claude Code on this computer, or the person's own model. */
@@ -21,6 +23,8 @@ export interface ModelInput {
   readonly baseUrl: string;
   readonly model: string;
   readonly apiKey?: string;
+  /** The header the key goes in; empty means `Authorization: Bearer`, and left out the saved one. */
+  readonly keyHeader?: string;
 }
 
 /** What the agent collects: all of it, each tool on its own, and the apps and websites. */
@@ -152,14 +156,22 @@ export function parseModelInput(value: unknown): ModelInput | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { baseUrl, model, apiKey } = value;
+  const { baseUrl, model, apiKey, keyHeader } = value;
   if (typeof baseUrl !== 'string' || typeof model !== 'string') {
     return null;
   }
-  if (apiKey === undefined) {
-    return { baseUrl, model };
+  if (
+    (apiKey !== undefined && typeof apiKey !== 'string') ||
+    (keyHeader !== undefined && typeof keyHeader !== 'string')
+  ) {
+    return null;
   }
-  return typeof apiKey === 'string' ? { baseUrl, model, apiKey } : null;
+  return {
+    baseUrl,
+    model,
+    ...(apiKey !== undefined && { apiKey }),
+    ...(keyHeader !== undefined && { keyHeader }),
+  };
 }
 
 /** The input of a harness call, which comes from the window and so is checked. */
@@ -246,6 +258,9 @@ export function settingsSetLine(input: ModelInput): string {
   if (input.apiKey !== undefined && input.apiKey !== '') {
     model.api_key = input.apiKey;
   }
+  if (input.keyHeader !== undefined) {
+    model.key_header = input.keyHeader;
+  }
   return `settings-set ${JSON.stringify({ model })}`;
 }
 
@@ -266,6 +281,9 @@ export function settingsTestLine(input: ModelInput): string {
   }
   if (input.apiKey !== undefined && input.apiKey !== '') {
     body.api_key = input.apiKey;
+  }
+  if (input.keyHeader !== undefined) {
+    body.key_header = input.keyHeader;
   }
   body.progress = true;
   return `settings-test ${JSON.stringify(body)}`;
@@ -318,7 +336,12 @@ export function parseSettingsReply(line: string): SettingsResult {
   return {
     ok: true,
     harness: isRecord(chat) && isHarness(chat.harness) ? chat.harness : 'model',
-    model: { baseUrl: model.base_url, model: model.model, apiKeySet: model.api_key_set },
+    model: {
+      baseUrl: model.base_url,
+      model: model.model,
+      apiKeySet: model.api_key_set,
+      keyHeader: typeof model.key_header === 'string' ? model.key_header : '',
+    },
     collection: {
       enabled: collection.enabled,
       claudeCode: collection.claude_code,

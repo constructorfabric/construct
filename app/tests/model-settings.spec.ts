@@ -406,3 +406,37 @@ test('the page with a saved key looks right in both themes', async ({ page }) =>
   await expect(page.getByRole('button', { name: 'Remove key' })).toBeVisible();
   await screenshotBothThemes(page, 'settings-saved');
 });
+
+test('the key goes in the header the page names, and Test uses it too', async ({
+  page,
+  provider,
+}) => {
+  await openSettings(page, 'Model');
+  await expect(page.getByLabel('Key header')).toHaveValue('');
+  await screenshotBothThemes(page, 'key-header-empty');
+
+  await fill(page, { address: provider.url, model: goodModel, key: goodKey });
+  await page.getByLabel('Key header').fill('x-model-accesskey');
+  await screenshotBothThemes(page, 'key-header-filled');
+  await page.getByRole('button', { name: 'Test' }).click();
+  await expect(outcome(page)).toContainText('Works');
+  expect(provider.seen.at(-1)).toEqual({
+    authorization: undefined,
+    accessKey: goodKey,
+    model: goodModel,
+  });
+
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(outcome(page)).toContainText('Saved');
+  await expect(page.getByLabel('Key header')).toHaveValue('x-model-accesskey');
+  await screenshotBothThemes(page, 'key-header-saved');
+  // The saved header is used by a Test with no field typed.
+  await page.getByRole('button', { name: 'Test' }).click();
+  await expect(outcome(page)).toContainText('Works');
+  expect(provider.seen.at(-1)?.accessKey).toBe(goodKey);
+
+  await page.getByLabel('Key header').fill('');
+  await page.getByRole('button', { name: 'Test' }).click();
+  await expect(outcome(page)).toContainText('Works');
+  expect(provider.seen.at(-1)).toEqual({ authorization: `Bearer ${goodKey}`, model: goodModel });
+});

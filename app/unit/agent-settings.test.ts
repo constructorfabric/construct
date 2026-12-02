@@ -34,6 +34,27 @@ describe('the command lines', () => {
     expect(line.split('\n')).toHaveLength(1);
   });
 
+  it('sends the header of the key, an empty one too, and leaves it out when not given', () => {
+    expect(
+      settingsSetLine({ baseUrl: 'https://x', model: 'm', keyHeader: 'x-model-accesskey' }),
+    ).toBe(
+      'settings-set {"model":{"base_url":"https://x","model":"m","key_header":"x-model-accesskey"}}',
+    );
+    expect(settingsSetLine({ baseUrl: 'https://x', model: 'm', keyHeader: '' })).toContain(
+      '"key_header":""',
+    );
+    expect(settingsSetLine({ baseUrl: 'https://x', model: 'm' })).not.toContain('key_header');
+    expect(settingsTestLine({ baseUrl: '', model: '', keyHeader: 'x-model-accesskey' })).toBe(
+      'settings-test {"key_header":"x-model-accesskey","progress":true}',
+    );
+    expect(parseModelInput({ baseUrl: 'a', model: 'b', keyHeader: 'h' })).toEqual({
+      baseUrl: 'a',
+      model: 'b',
+      keyHeader: 'h',
+    });
+    expect(parseModelInput({ baseUrl: 'a', model: 'b', keyHeader: 3 })).toBeNull();
+  });
+
   it('removes the key with a flag', () => {
     expect(removeKeyLine).toBe('settings-set {"model":{"remove_key":true}}');
   });
@@ -89,7 +110,7 @@ describe('parseSettingsReply', () => {
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
       harness: 'model',
-      model: { baseUrl: 'u', model: 'm', apiKeySet: true },
+      model: { baseUrl: 'u', model: 'm', apiKeySet: true, keyHeader: '' },
       collection: {
         enabled: false,
         claudeCode: true,
@@ -147,7 +168,7 @@ describe('parseSettingsReply', () => {
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
       harness: 'model',
-      model: { baseUrl: 'u', model: 'm', apiKeySet: true },
+      model: { baseUrl: 'u', model: 'm', apiKeySet: true, keyHeader: '' },
       collection: {
         enabled: true,
         claudeCode: true,
@@ -295,7 +316,7 @@ describe('withCollectionReply', () => {
   const current = {
     ok: true,
     harness: 'model',
-    model: { baseUrl: 'new', model: 'new', apiKeySet: false },
+    model: { baseUrl: 'new', model: 'new', apiKeySet: false, keyHeader: '' },
     collection: {
       enabled: true,
       claudeCode: true,
@@ -326,7 +347,7 @@ describe('withCollectionReply', () => {
       ok: true,
       supportsScreen: true,
       harness: 'model',
-      model: { baseUrl: 'new', model: 'new', apiKeySet: false },
+      model: { baseUrl: 'new', model: 'new', apiKeySet: false, keyHeader: '' },
       answered: true,
       sources: ['claude_code'],
       ...reply,

@@ -131,6 +131,7 @@ pub fn model_at(addr: SocketAddr) -> Model {
         base_url: format!("http://127.0.0.1:{}/v1", addr.port()),
         model: "m".into(),
         api_key: Some("sk-test-key-4f9a".into()),
+        key_header: String::new(),
     }
 }
 
