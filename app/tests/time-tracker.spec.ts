@@ -647,8 +647,11 @@ test('the Time tracker shows the common activities with time, occurrences and ta
   await withAgent(session, agent, async (page) => {
     const list = page.locator('section[aria-label="Activities"]');
     await expect(list).toBeVisible();
-    // Every activity of the list is there, for every user, whatever the work was.
-    await expect(list.locator('li')).toHaveCount(27);
+    // Only the activities with time are there, each in its group; the others are left out.
+    await expect(list.locator('li')).toHaveCount(3);
+    await expect(list.getByText('Identify the opportunity')).toBeVisible();
+    await expect(list.getByText('Define target customers')).toBeVisible();
+    await expect(list.getByText('Target:')).toHaveCount(2);
     const review = list.locator('li', { hasText: 'Competitive landscape review' });
     await expect(review).toContainText('2 occurrences');
     await expect(review).toContainText('Competitors of the Learn app in Turkey');
@@ -661,10 +664,9 @@ test('the Time tracker shows the common activities with time, occurrences and ta
     await expect(list.locator('li', { hasText: 'Market analysis' })).toContainText('Needs review');
     // The target of each group.
     await expect(list.getByText('Target: Once').first()).toBeVisible();
-    // An activity with no work.
-    const none = list.locator('li', { hasText: 'Trend identification' });
-    await expect(none).toContainText('Not recorded');
-    await expect(none).not.toContainText('Needs review');
+    // An activity with no work is left out, and so is a group with none.
+    await expect(list.locator('li', { hasText: 'Trend identification' })).toHaveCount(0);
+    await expect(list.getByText('Not recorded')).toHaveCount(0);
     // The work that is none of them keeps its type in the list of tasks.
     await expect(page.locator('#tasks-tasks')).toContainText('Mobile app · Development');
     await list.scrollIntoViewIfNeeded();
@@ -672,12 +674,12 @@ test('the Time tracker shows the common activities with time, occurrences and ta
   });
 });
 
-test('with only unmatched work every activity says "Not recorded"', async ({ session }) => {
+test('with only unmatched work the activities say there is none with time', async ({ session }) => {
   const agent = newAgent();
   await withAgent(session, agent, async (page) => {
     const list = page.locator('section[aria-label="Activities"]');
-    await expect(list.locator('li')).toHaveCount(27);
-    await expect(list.getByText('Not recorded')).toHaveCount(27);
+    await expect(list.locator('li')).toHaveCount(0);
+    await expect(list.getByText('No activities with time in this period.')).toBeVisible();
     await list.scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'time-tracker-activities-none');
   });

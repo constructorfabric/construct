@@ -2,13 +2,13 @@ import type { ReactNode } from 'react';
 import type { CommonActivity } from '../dashboard-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
-import { activityGroups, occurrenceText, trackerTime } from './time-tracker';
+import { activityGroups, groupsWithTime, occurrenceText, trackerTime } from './time-tracker';
 import type { Task } from './time-tracker';
 
 /**
- * The common list of activities with the time, the occurrences, the target frequency and the work
- * behind each; an activity with no work is "Not recorded", and an unclear occurrence is marked
- * for review. It is the same for everyone.
+ * The activities of the common list that have time in the period, with the time, the occurrences,
+ * the target frequency and the work behind each; an unclear occurrence is marked for review. A
+ * group with no such activity is left out, and a period with none says so.
  */
 export function ActivityList({
   tasks,
@@ -17,13 +17,19 @@ export function ActivityList({
   readonly tasks: readonly Task[];
   readonly catalog: readonly CommonActivity[];
 }): ReactNode {
-  if (catalog.length === 0) {
+  // An agent that sends no list while it has tasks is an older one: there is nothing to match. With
+  // no tasks the list is empty too, and the section says so.
+  if (catalog.length === 0 && tasks.length > 0) {
     return null;
   }
+  const groups = groupsWithTime(activityGroups(tasks, catalog));
   return (
     <section className={styles.activities} aria-label={t('TimeTracker.Activities')}>
       <h3 className={styles.activitiesTitle}>{t('TimeTracker.Activities')}</h3>
-      {activityGroups(tasks, catalog).map((group) => (
+      {groups.length === 0 && (
+        <p className={styles.taskMeta}>{t('TimeTracker.Activities.Empty')}</p>
+      )}
+      {groups.map((group) => (
         <div key={group.name} className={styles.activityGroup}>
           <div className={styles.activityGroupHead}>
             <span className={styles.activityGroupName}>{group.name}</span>
@@ -44,14 +50,10 @@ export function ActivityList({
                     )}
                   </span>
                   <span className={styles.taskMeta}>
-                    {row.occurrences === 0
-                      ? t('TimeTracker.Activities.NotRecorded')
-                      : `${occurrenceText(row.occurrences)} · ${row.work.join(', ')}`}
+                    {`${occurrenceText(row.occurrences)} · ${row.work.join(', ')}`}
                   </span>
                 </span>
-                <span className={styles.taskTime}>
-                  {row.occurrences === 0 ? '–' : trackerTime(row.minutes)}
-                </span>
+                <span className={styles.taskTime}>{trackerTime(row.minutes)}</span>
               </li>
             ))}
           </ul>

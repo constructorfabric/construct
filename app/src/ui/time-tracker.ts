@@ -314,3 +314,13 @@ export function activityGroups(
     rows,
   }));
 }
+
+/** The groups with only the activities that have time in the period; a group with none is left out. */
+export function groupsWithTime(groups: readonly ActivityGroup[]): ActivityGroup[] {
+  return groups
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((row) => row.occurrences > 0 || row.minutes > 0),
+    }))
+    .filter((group) => group.rows.length > 0);
+}
