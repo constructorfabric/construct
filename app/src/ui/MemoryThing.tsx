@@ -370,7 +370,8 @@ export function MemoryThing({
   readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
   readonly onBack: () => void;
   readonly onOpen: (id: string) => void;
-  readonly onForget: (id: string, name: string) => void;
+  /** `activity` is true for an activity of the work space, which the Time tracker counts too. */
+  readonly onForget: (id: string, name: string, activity: boolean) => void;
   readonly onOpenSettings: () => void;
 }): ReactNode {
   const [read, setRead] = useState<Read>({ kind: 'reading' });
@@ -459,7 +460,11 @@ export function MemoryThing({
                 name={page.thing.name}
                 disabled={deleting}
                 onForget={() => {
-                  onForget(id, page.thing.name);
+                  onForget(
+                    id,
+                    page.thing.name,
+                    page.thing.kind === 'activity' && page.thing.space === 'work',
+                  );
                 }}
               />
             </div>

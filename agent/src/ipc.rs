@@ -21,6 +21,9 @@
 //! `dashboard-show <JSON object>` (`{"project": <folder>}`) and `dashboard-rename <JSON object>`
 //! (`{"project": <folder>, "name": <name to show>}`) change the document in the file and answer
 //! as `dashboard-get` does once the change is read back; an error is a plain text.
+//! `dashboard-forget-activity <JSON object>` (`{"activity": <name>}`) takes an activity off the
+//! tasks the Time tracker counts it for, which then count as not classified, and answers
+//! `{"ok": true, "sessions": <how many>}` (see `activity::forgotten`).
 //! `dashboard-numbers <JSON object>` answers the numbers of a widget, or of a period, for the days
 //! the request lists (see `dashboard_numbers`); the answer is longer than a status.
 //! `dashboard-sessions <JSON object>`, `dashboard-summary <JSON object>` and `dashboard-state` answer
@@ -661,6 +664,17 @@ mod unix {
                     },
                 )
             }
+            ("dashboard-forget-activity", _) => shared.activity.map_or_else(
+                || error_response("the activity time is not available"),
+                |activity| match forget_argument(argument)
+                    .and_then(|name| activity.forget_activity(&name))
+                {
+                    Ok(sessions) => {
+                        serde_json::json!({ "ok": true, "sessions": sessions }).to_string()
+                    }
+                    Err(message) => error_response(&message),
+                },
+            ),
             ("dashboard-numbers", _) => shared.numbers.map_or_else(
                 || error_response("the dashboard numbers are not available"),
                 |numbers| numbers.answer(argument),
@@ -707,6 +721,20 @@ mod unix {
             ),
             ("settings-get" | "settings-set", None) => error_response("settings are not available"),
             _ => unknown_command_response(line),
+        }
+    }
+
+    /// The activity of a `dashboard-forget-activity` request: a JSON object with `activity` alone.
+    fn forget_argument(argument: &str) -> Result<String, String> {
+        let bad = "the request needs an activity, and nothing else";
+        let value: serde_json::Value = serde_json::from_str(argument).map_err(|_| bad)?;
+        let object = value.as_object().ok_or(bad)?;
+        match (
+            object.len(),
+            object.get("activity").and_then(|a| a.as_str()),
+        ) {
+            (1, Some(name)) if !name.trim().is_empty() => Ok(name.to_owned()),
+            _ => Err(bad.to_owned()),
         }
     }
 

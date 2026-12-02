@@ -136,6 +136,8 @@ struct Shared {
     findings: Mutex<Option<Arc<Workspace>>>,
     /// How many times the file of the findings was read.
     findings_reads: AtomicU64,
+    /// Held while a forgotten activity is added to its file.
+    forgetting: Mutex<()>,
     /// The store [`Feed::run`] works on, from the moment the task starts, built or not.
     opened: Mutex<Option<Store>>,
     /// How long the feed waits before it looks at the findings by itself, in milliseconds.
@@ -178,6 +180,7 @@ impl Feed {
             store: Mutex::new(None),
             findings: Mutex::new(None),
             findings_reads: AtomicU64::new(0),
+            forgetting: Mutex::new(()),
             opened: Mutex::new(None),
             findings_poll: AtomicU64::new(FINDINGS_POLL.as_secs() * 1000),
             look_now: AtomicBool::new(false),
@@ -270,17 +273,27 @@ impl Feed {
                     crate::dashboard_document::MAX_BYTES,
                 )
                 .unwrap_or_default();
-            (findings, labels)
+            // What the person forgot; a file that cannot be read is kept out of the way below,
+            // not taken for an empty one.
+            let forgotten = super::forgotten::Forgotten::load(&workspace);
+            (findings, labels, forgotten)
         })
         .await;
-        let (text, labels) = match read {
-            Ok((Ok(text), labels)) => (text, labels),
-            Ok((Err(crate::workspace::Error::NotFound), labels)) => (String::new(), labels),
-            Ok((Err(e), _)) => return Self::unusable(watch, &format!("{e}")),
+        let (text, labels, forgotten) = match read {
+            Ok((Ok(text), labels, forgotten)) => (text, labels, forgotten),
+            Ok((Err(crate::workspace::Error::NotFound), labels, forgotten)) => {
+                (String::new(), labels, forgotten)
+            }
+            Ok((Err(e), _, _)) => return Self::unusable(watch, &format!("{e}")),
             Err(_) => return,
         };
-        // What was applied is both files: a change in either is read.
-        let seen = format!("{text}\0{labels}");
+        // A forgotten list that cannot be used leaves the last good findings in place.
+        let forgotten = match forgotten {
+            Ok(forgotten) => forgotten,
+            Err(why) => return Self::unusable(watch, &why),
+        };
+        // What was applied is all three files: a change in any is read.
+        let seen = format!("{text}\0{labels}\0{}", forgotten.text());
         if watch.seen.as_deref() == Some(seen.as_str()) {
             return;
         }
@@ -295,7 +308,8 @@ impl Feed {
         let findings = match serde_json::from_str::<serde_json::Value>(&labels) {
             Ok(root) => findings.with_labels(super::tasks::parse(&root)),
             Err(_) => findings,
-        };
+        }
+        .without_forgotten(&forgotten);
         match store.set_findings(findings).await {
             Ok(changed) => {
                 Self::log(&format!(
@@ -307,6 +321,35 @@ impl Feed {
             // The next look tries again.
             Err(e) => Self::log(&format!("setup findings not applied: {e}")),
         }
+    }
+
+    /// Forgets an activity: the tasks the Time tracker counts under it now count as not classified,
+    /// and the time stays. Sessions labelled with the activity later count under it again. Answers
+    /// how many sessions it was taken off.
+    ///
+    /// # Errors
+    /// The reason, in plain words: the name cannot be forgotten, there is no workspace or store to
+    /// work on yet, or the file could not be saved.
+    pub fn forget_activity(&self, activity: &str) -> Result<usize, String> {
+        use super::forgotten::Forgotten;
+        if !Forgotten::can_forget(activity) {
+            return Err("that name is not an activity that can be forgotten".to_owned());
+        }
+        let workspace = lock(&self.0.findings)
+            .clone()
+            .ok_or("the activity time has no workspace")?;
+        let store = self.readable_store().map_err(str::to_owned)?;
+        // One at a time, so two forgets do not write over each other.
+        let _one = lock(&self.0.forgetting);
+        let sessions = store.sessions_of_activity(activity);
+        let mut forgotten = Forgotten::load(&workspace)?;
+        let count = sessions.len();
+        forgotten.add(activity, sessions);
+        // A long list follows the sessions there are, so it does not grow without end.
+        forgotten.prune(|tool, session| store.has_tasks(tool, session));
+        forgotten.save(&workspace)?;
+        self.findings_changed();
+        Ok(count)
     }
 
     /// How many times the file of the findings was read. Only the tests use it, to tell that a
