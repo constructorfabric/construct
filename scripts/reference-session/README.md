@@ -31,6 +31,21 @@ python3 -m unittest discover -s scripts/reference-session
 
 Start it from a program that holds the grants below, and leave the Mac alone while it runs.
 
+## The real run
+
+`real-run/` holds the record and the report of one run of 2 hours 10 minutes, seed 7, on macOS
+27.2.1 with Claude Code 2.1.331 and Codex 0.173.0: 52 segments, 36 prompts typed, 204 readings,
+ended `done` with no `problem` event. A person was present for 2:00:21 and absent for 0:09:43.
+
+- `real-run/record.jsonl` is the record as the script wrote it, except that the account name in
+  the folder names of the Claude Code logs is written `me`.
+- `real-run/report.md` is the report made from it: the true time per chat and per application.
+
+The readings (screenshots, window texts), the chat logs and the Vision text stay on the Mac that
+made them and are not in the repository. The Codex chat is started with
+`check_for_update_on_startup=false`: an update prompt at start takes the first typed prompt as its
+answer, and Codex upgrades itself and quits.
+
 ## What the Mac needs
 
 - Accessibility and Automation of System Events for the program that starts the script. They are
