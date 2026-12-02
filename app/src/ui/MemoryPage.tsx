@@ -148,6 +148,9 @@ function ThingCard({
       return;
     }
     let cancelled = false;
+    if (thing.unstored === true) {
+      return;
+    }
     void readNode(thing.id).then((result) => {
       if (!cancelled && result.ok) {
         setMore(moreOf(result.node, thing.id));
@@ -168,21 +171,27 @@ function ThingCard({
       <div ref={ref}>
         <CardHeader>
           <CardTitle render={<h2 />} className={styles.cardTitle}>
-            <Button
-              variant="link"
-              className={styles.cardOpen}
-              onClick={() => {
-                onOpen(thing.id);
-              }}
-            >
-              {thing.name}
-            </Button>
+            {thing.unstored === true ? (
+              thing.name
+            ) : (
+              <Button
+                variant="link"
+                className={styles.cardOpen}
+                onClick={() => {
+                  onOpen(thing.id);
+                }}
+              >
+                {thing.name}
+              </Button>
+            )}
           </CardTitle>
-          <CardAction>
-            <Text typography="meta" tone="muted" render={<span />} className={styles.cardChanged}>
-              {agoText(card.changed, now)}
-            </Text>
-          </CardAction>
+          {thing.unstored !== true && (
+            <CardAction>
+              <Text typography="meta" tone="muted" render={<span />} className={styles.cardChanged}>
+                {agoText(card.changed, now)}
+              </Text>
+            </CardAction>
+          )}
         </CardHeader>
         <CardContent>
           {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
@@ -396,7 +405,7 @@ export function MemoryPage({ onOpenSettings }: { readonly onOpenSettings: () => 
   /** The pages opened one from another; the last one shows. */
   const [stack, setStack] = useState<readonly string[]>([]);
   const book = useMemo(
-    () => (state.kind === 'ready' ? buildBook(state.categories) : null),
+    () => (state.kind === 'ready' ? buildBook(state.categories, state.tracked) : null),
     [state],
   );
   // The first look lands on the space that has things, when work has none.

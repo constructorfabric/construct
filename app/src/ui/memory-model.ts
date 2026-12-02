@@ -7,6 +7,8 @@ import type {
   ProfileNodeFact,
 } from '../memory-protocol';
 import { t } from '../translation';
+import { sameName } from './memory-tracker';
+import type { Tracked } from './memory-tracker';
 
 /** A sorted copy. */
 function sorted<T>(items: readonly T[], compare: (first: T, second: T) => number): T[] {
@@ -54,6 +56,8 @@ export interface Thing {
   readonly status: string;
   readonly summary: string;
   readonly storedAt: Date;
+  /** From the Time tracker alone, with no node of the profile behind it, so it has no page. */
+  readonly unstored?: boolean;
 }
 
 export function thingOf(node: ProfileNodeFact): Thing {
@@ -263,7 +267,68 @@ export interface Book {
   readonly entries: ReadonlyMap<string, readonly ProfileNodeFact[]>;
 }
 
-export function buildBook(categories: readonly ProfileCategory[]): Book {
+/** The kinds whose things are the ones the Time tracker counts, under its names. */
+const countedKinds = ['project', 'activity'] as const;
+
+/**
+ * The work things of the kinds the Time tracker counts, made to tell its story: those the week did
+ * not count leave, those it counted that the profile lacks come in as things with no page, and each
+ * one that stays takes the name the Time tracker gives it.
+ */
+function inLineWith(things: readonly Thing[], tracked: Tracked): Thing[] {
+  const rest = things.filter(
+    (thing) => thing.space !== 'work' || !countedKinds.some((kind) => kind === thing.kind),
+  );
+  for (const kind of countedKinds) {
+    const names = kind === 'project' ? tracked.projects : tracked.activities;
+    const profile = things.filter((thing) => thing.kind === kind && thing.space === 'work');
+    // A name of the Time tracker takes the entry of the profile that has it exactly; the names
+    // left take, by the letters in any case, an entry no name has taken. Each entry serves one name.
+    const taken = new Map<string, Thing>();
+    const used = new Set<Thing>();
+    const take = (matches: (thing: Thing, name: string) => boolean): void => {
+      for (const name of names) {
+        const found = taken.has(name)
+          ? undefined
+          : profile.find((thing) => !used.has(thing) && matches(thing, name));
+        if (found !== undefined) {
+          taken.set(name, found);
+          used.add(found);
+        }
+      }
+    };
+    take((thing, name) => thing.name === name);
+    take((thing, name) => sameName(thing.name) === sameName(name));
+    for (const name of names) {
+      const known = taken.get(name);
+      rest.push(
+        known === undefined
+          ? {
+              id: `time-tracker:${kind}:${name}`,
+              kind,
+              name,
+              space: 'work',
+              status: '',
+              summary: '',
+              // Nothing was stored; the card shows no time of change.
+              storedAt: new Date(0),
+              unstored: true,
+            }
+          : { ...known, name },
+      );
+    }
+  }
+  return rest;
+}
+
+/**
+ * `tracked` is what the Time tracker counted in its week, or `null` when it cannot say; the
+ * projects and activities of the work space are then the ones it counted, under its names.
+ */
+export function buildBook(
+  categories: readonly ProfileCategory[],
+  tracked: Tracked | null = null,
+): Book {
   const things: Thing[] = [];
   const entries = new Map<string, ProfileNodeFact[]>();
   for (const category of categories) {
@@ -277,7 +342,7 @@ export function buildBook(categories: readonly ProfileCategory[]): Book {
       }
     }
   }
-  return { things, entries };
+  return { things: tracked === null ? things : inLineWith(things, tracked), entries };
 }
 
 /** The tabs of a space: the kinds it has things of, with their counts. */
@@ -301,7 +366,7 @@ export function thingsOf(book: Book, space: Space, kind: string, search: string)
       (thing) =>
         thing.kind === kind &&
         thing.space === space &&
-        (wanted === '' || thing.name.toLocaleLowerCase().includes(wanted)),
+        (wanted === '' || sameName(thing.name).includes(wanted)),
     ),
     (first, second) => first.name.localeCompare(second.name),
   );
