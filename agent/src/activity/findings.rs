@@ -161,6 +161,36 @@ impl Findings {
         self
     }
 
+    /// These findings without the activity of the tasks that were forgotten: such a task stays, and
+    /// counts as not classified.
+    #[must_use]
+    pub fn without_forgotten(mut self, forgotten: &super::forgotten::Forgotten) -> Self {
+        for ((tool, session), list) in &mut self.tasks {
+            for task in list.iter_mut() {
+                if forgotten.has(tool, session, &task.activity) {
+                    task.activity.clear();
+                    task.unclear = false;
+                }
+            }
+        }
+        self
+    }
+
+    /// The `(tool, session)` of the sessions that have a task of this activity, by the letters in
+    /// any case.
+    #[must_use]
+    pub fn sessions_of_activity(&self, activity: &str) -> Vec<(String, String)> {
+        let wanted = activity.trim();
+        self.tasks
+            .iter()
+            .filter(|(_, list)| {
+                list.iter()
+                    .any(|t| !t.activity.is_empty() && t.activity.eq_ignore_ascii_case(wanted))
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
     /// The mapping a folder (as [`assign::project_of`] gives it) is tied to. A named folder beats
     /// a repository name, and a longer name beats a shorter one.
     fn mapping_of(&self, project: &str) -> Option<&Mapping> {
@@ -324,6 +354,36 @@ mod tests {
         ],
         "groupings": [{"name": "work", "projects": ["PLAT", "BLOG"]}]
     }"#;
+
+    #[test]
+    fn a_forgotten_activity_leaves_its_tasks_and_a_later_session_keeps_it() {
+        use super::super::forgotten::Forgotten;
+        let found = parse(
+            r#"{"tasks": [
+                {"tool": "claude", "session": "old", "name": "Size the market", "activity": "Market analysis"},
+                {"tool": "claude", "session": "old", "name": "Fix login", "activity": "Development"},
+                {"tool": "claude", "session": "new", "name": "Look at rivals", "activity": "Market analysis"}
+            ]}"#,
+        );
+        let key = |session: &str| ("claude".to_owned(), session.to_owned());
+        assert_eq!(
+            found.sessions_of_activity("market ANALYSIS"),
+            vec![key("new"), key("old")]
+        );
+        // Forgotten for the session that had it then; the later session is not in it.
+        let mut forgotten = Forgotten::default();
+        forgotten.add("Market analysis", [key("old")]);
+        let after = found.without_forgotten(&forgotten);
+        let old = &after.tasks()[&key("old")];
+        assert_eq!(old[0].activity_key(), crate::activity::tasks::NO_ACTIVITY);
+        assert_eq!(old[0].name, "Size the market");
+        assert_eq!(old[1].activity, "Development");
+        assert_eq!(after.tasks()[&key("new")][0].activity, "Market analysis");
+        assert_eq!(
+            after.sessions_of_activity("Market analysis"),
+            vec![key("new")]
+        );
+    }
 
     #[test]
     fn a_mapping_without_a_project_and_a_file_that_is_not_json_say_nothing() {

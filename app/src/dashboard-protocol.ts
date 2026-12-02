@@ -1,4 +1,4 @@
-import { isRecord, parseLine, replyError } from './agent-json';
+import { isCount, isRecord, parseLine, replyError } from './agent-json';
 
 /** Whose time the page counts: the user's own, the unattended agents', or both. */
 export type Whose = 'own' | 'unattended' | 'all';
@@ -264,6 +264,10 @@ export type SummaryResult =
     }
   | { readonly ok: false; readonly error: string; readonly reading?: true };
 
+/** What forgetting an activity came to: how many sessions it was taken off. */
+export type ForgetActivityResult =
+  { readonly ok: true; readonly sessions: number } | { readonly ok: false; readonly error: string };
+
 export interface DashboardApi {
   readonly getDashboardNumbers: (input: DashboardInput) => Promise<DashboardResult>;
   readonly getDashboardSessions: (input: SessionsInput) => Promise<SessionsResult>;
@@ -271,6 +275,11 @@ export interface DashboardApi {
   readonly getDashboardDocument: () => Promise<DocumentResult>;
   /** Writes the change into the dashboard document; the answer is the document as it is then. */
   readonly changeDashboardProject: (change: ProjectChange) => Promise<DocumentResult>;
+  /**
+   * Takes an activity off the Time tracker's tasks: they count as not classified and their time
+   * stays.
+   */
+  readonly forgetDashboardActivity: (activity: string) => Promise<ForgetActivityResult>;
 }
 
 /** What the agent answers while it builds the activity time from the history. */
@@ -279,6 +288,7 @@ export const readingHistoryError = 'the activity time is being built';
 export const DASHBOARD_NUMBERS_CHANNEL = 'dashboard:numbers';
 export const DASHBOARD_DOCUMENT_CHANNEL = 'dashboard:document';
 export const DASHBOARD_PROJECT_CHANNEL = 'dashboard:project';
+export const DASHBOARD_FORGET_ACTIVITY_CHANNEL = 'dashboard:forget-activity';
 export const DASHBOARD_SESSIONS_CHANNEL = 'dashboard:sessions';
 export const DASHBOARD_SUMMARY_CHANNEL = 'dashboard:summary';
 
@@ -519,6 +529,29 @@ export function projectChangeLine(change: ProjectChange): string {
       ? { project: change.project, name: change.name }
       : { project: change.project };
   return `dashboard-${change.action} ${JSON.stringify(request)}`;
+}
+
+/** The activity of a bridge call, which comes from the window and so is checked. */
+export function parseForgetActivity(value: unknown): string | null {
+  return isProjectText(value) ? value.trim() : null;
+}
+
+/** `dashboard-forget-activity {...}`. */
+export function forgetActivityLine(activity: string): string {
+  return `dashboard-forget-activity ${JSON.stringify({ activity })}`;
+}
+
+/** Turns the reply to `dashboard-forget-activity` into a result. */
+export function parseForgetActivityReply(line: string): ForgetActivityResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (reply.ok !== true || !isCount(reply.sessions)) {
+    throw new Error('the agent reply is not the count of sessions an activity was forgotten for');
+  }
+  return { ok: true, sessions: reply.sessions };
 }
 
 function isNumber(value: unknown): value is number {

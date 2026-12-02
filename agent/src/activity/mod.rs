@@ -42,6 +42,7 @@ pub use feed::{ActivityStore, FINDINGS_POLL, Feed, Readiness};
 pub mod assign;
 pub mod common;
 pub mod findings;
+pub mod forgotten;
 pub mod label;
 pub mod rules;
 pub mod screen_time;
@@ -433,6 +434,20 @@ impl Store {
 
     fn findings(&self) -> Findings {
         lock(&self.findings).clone()
+    }
+
+    /// Whether the findings have tasks for the session.
+    #[must_use]
+    pub fn has_tasks(&self, tool: &str, session: &str) -> bool {
+        lock(&self.findings)
+            .tasks()
+            .contains_key(&(tool.to_owned(), session.to_owned()))
+    }
+
+    /// The `(tool, session)` of the sessions whose tasks have this activity now.
+    #[must_use]
+    pub fn sessions_of_activity(&self, activity: &str) -> Vec<(String, String)> {
+        lock(&self.findings).sessions_of_activity(activity)
     }
 
     /// Takes new findings and assigns again the sessions they change, and only those: a session

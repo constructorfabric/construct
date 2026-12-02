@@ -513,8 +513,8 @@ export function MemoryPage({ onOpenSettings }: { readonly onOpenSettings: () => 
                 onOpen={(id) => {
                   setStack([...stack, id]);
                 }}
-                onForget={(id, name) => {
-                  void remove(id, name).then((gone) => {
+                onForget={(id, name, activity) => {
+                  void remove(id, name, activity).then((gone) => {
                     if (gone) {
                       setStack([]);
                     }
