@@ -741,7 +741,25 @@ fn the_variables_of_a_parent_claude_code_are_not_passed_on() {
     );
 }
 
-/// The inside of the test above, run in a process of its own with the variables set.
+/// Claude Code's own memory would keep what the person says in its files, outside the folder.
+#[test]
+fn a_turn_runs_with_claude_codes_own_memory_and_memory_files_off() {
+    let rig = Rig::new(&echo(&[success()]));
+    assert_eq!(
+        rig.send("", MESSAGE).last().unwrap(),
+        &json!({"event":"done"})
+    );
+    let env = rig.read("env.txt");
+    for switch in [
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
+    ] {
+        assert!(env.lines().any(|l| l == switch), "{switch}");
+    }
+}
+
+/// The inside of `the_variables_of_a_parent_claude_code_are_not_passed_on`, run in a process of
+/// its own with the variables set.
 #[test]
 fn scrub_inner() {
     let Some(out) = std::env::var_os("CB_SCRUB_OUT") else {

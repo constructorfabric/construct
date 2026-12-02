@@ -719,6 +719,37 @@ fn a_backfill_is_refused_without_a_host_a_model_or_while_one_runs() {
 }
 
 #[test]
+fn with_no_model_set_the_prompts_wait_until_claude_code_is_chosen() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    history(stand.data(), 2, 0);
+    stand
+        .settings
+        .apply(Update::parse(r#"{"model":{"remove_key":true}}"#).unwrap())
+        .unwrap();
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    manage.spawn();
+    let live = turn("claude-code", "cc", &later(5), Role::User, "live one");
+    store(stand.data(), std::slice::from_ref(&live));
+    (manage.observer())(&live);
+    wait_for("the queue", || manage.status()["live"]["queued"] == 1);
+    // Ten rounds of the sender: nothing goes out while no model answers.
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(host.count(), 0);
+    assert!(manage.backfill("{}").contains("no model"));
+
+    stand
+        .settings
+        .apply(Update::parse(r#"{"chat":{"harness":"claude-code"}}"#).unwrap())
+        .unwrap();
+    wait_for("the live prompt", || manage.status()["live"]["sent"] == 1);
+    assert_eq!(host.messages(), ["live one"]);
+    let reply: Value = serde_json::from_str(&manage.backfill("{}")).unwrap();
+    assert_eq!(reply["queued"], 2, "{reply}");
+}
+
+#[test]
 fn nothing_a_prompt_said_is_in_the_status_or_the_journal() {
     let stand = Stand::new();
     let host = FakeHost::start();

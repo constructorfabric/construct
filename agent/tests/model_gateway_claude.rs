@@ -112,6 +112,139 @@ fn result(text: &str) -> String {
 
 const SECOND: Duration = Duration::from_secs(1);
 
+/// `body` with one function tool, as Construct's planner sends its tools.
+fn with_tools(mut body: Value) -> Value {
+    body["tools"] = json!([{
+        "type": "function",
+        "function": {
+            "name": "add_fact",
+            "description": "Add a fact about the person.",
+            "parameters": {
+                "type": "object",
+                "properties": { "text": { "type": "string" } },
+                "required": ["text"],
+            },
+        },
+    }]);
+    body["max_completion_tokens"] = json!(4000);
+    body
+}
+
+/// The second round of a call with tools: the first round's call of `add_fact` and its result.
+fn after_a_call() -> Value {
+    let mut body = with_tools(plain());
+    let messages = body["messages"].as_array_mut().unwrap();
+    messages.push(json!({
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [{
+            "id": "call_first",
+            "type": "function",
+            "function": { "name": "add_fact", "arguments": "{\"text\":\"drinks tea\"}" },
+        }],
+    }));
+    messages.push(json!({ "role": "tool", "tool_call_id": "call_first", "content": "stored" }));
+    body
+}
+
+#[tokio::test]
+async fn a_call_with_tools_comes_back_as_tool_calls_and_its_result_leads_to_the_final_text() {
+    let calls =
+        json!({ "tool_calls": [{ "name": "add_fact", "arguments": { "text": "drinks tea" } }] });
+    let rig = Rig::new(&result(&calls.to_string()), SECOND);
+    let response = rig.call(with_tools(plain())).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    let choice = &body["choices"][0];
+    assert_eq!(choice["finish_reason"], "tool_calls");
+    assert!(choice["message"]["content"].is_null());
+    let call = &choice["message"]["tool_calls"][0];
+    assert_eq!(call["type"], "function");
+    assert_eq!(call["function"]["name"], "add_fact");
+    assert!(call["id"].as_str().unwrap().starts_with("call_"));
+    // The arguments are a JSON text, as an OpenAI-compatible API gives them.
+    let arguments: Value =
+        serde_json::from_str(call["function"]["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(arguments, json!({ "text": "drinks tea" }));
+    // Construct's planner counts the tokens of every round.
+    assert!(body["usage"]["prompt_tokens"].is_u64());
+    // Claude Code is told the function and the two forms of the answer.
+    let prompt = rig.read("prompt.txt");
+    for part in [
+        "<functions>",
+        "add_fact",
+        "Add a fact about the person.",
+        "\"final\"",
+        SECRET,
+    ] {
+        assert!(prompt.contains(part), "{part}");
+    }
+
+    let rig = Rig::new(&result("{\"final\":\"done\"}"), SECOND);
+    let response = rig.call(after_a_call()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let choice = &body_json(response).await["choices"][0];
+    assert_eq!(choice["finish_reason"], "stop");
+    assert_eq!(choice["message"]["content"], "done");
+    assert!(choice["message"].get("tool_calls").is_none());
+    // The earlier call and its result are in the text Claude Code reads.
+    let prompt = rig.read("prompt.txt");
+    for part in ["call_first", "drinks tea", "Tool result", "stored"] {
+        assert!(prompt.contains(part), "{part}");
+    }
+}
+
+#[tokio::test]
+async fn a_call_that_does_not_fit_the_offered_functions_is_tried_again_and_never_passed_on() {
+    let mut required = with_tools(plain());
+    required["tool_choice"] = json!("required");
+    for (answer, body) in [
+        // A function that was not offered, with arguments that would fit the one that was.
+        (
+            json!({ "tool_calls": [{ "name": "drop_table", "arguments": { "text": "x" } }] }),
+            with_tools(plain()),
+        ),
+        // Arguments that do not fit the parameters.
+        (
+            json!({ "tool_calls": [{ "name": "add_fact", "arguments": { "text": 5 } }] }),
+            with_tools(plain()),
+        ),
+        // Neither form.
+        (json!({ "answer": "x" }), with_tools(plain())),
+        // The final text while a call is required.
+        (json!({ "final": "done" }), required.clone()),
+    ] {
+        let rig = Rig::new(&result(&answer.to_string()), SECOND);
+        let err = rig
+            .gateway
+            .proxy_request(SecurityContext::anonymous(), request(&body))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                oagw_sdk::ServiceGatewayError::from(err),
+                oagw_sdk::ServiceGatewayError::Unavailable { .. }
+            ),
+            "{answer}"
+        );
+        assert_eq!(rig.runs(), 3, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn with_tool_choice_none_the_tools_are_not_offered() {
+    let mut body = with_tools(plain());
+    body["tool_choice"] = json!("none");
+    let rig = Rig::new(&result("a plain answer"), SECOND);
+    let response = rig.call(body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["choices"][0]["message"]["content"],
+        "a plain answer"
+    );
+    assert!(!rig.read("prompt.txt").contains("<functions>"));
+}
+
 #[tokio::test]
 async fn an_answer_comes_back_as_a_chat_completion_and_the_call_is_made_safely() {
     let rig = Rig::new(&result("a fact"), SECOND);
@@ -220,15 +353,26 @@ async fn a_failure_that_may_pass_is_tried_again() {
 #[tokio::test]
 async fn what_claude_cannot_do_is_a_400_and_claude_is_not_started() {
     let rig = Rig::new(&result("x"), SECOND);
-    let mut with_tools = plain();
-    with_tools["tools"] = json!([{ "type": "function", "function": { "name": "f" } }]);
+    let mut legacy = plain();
+    legacy["functions"] = json!([{ "name": "f" }]);
+    let mut not_a_function = with_tools(plain());
+    not_a_function["tools"][0]["type"] = json!("code_interpreter");
+    let mut tools_and_json = with_tools(plain());
+    tools_and_json["response_format"] = json!({ "type": "json_object" });
     let mut streaming = plain();
     streaming["stream"] = json!(true);
     let mut several = plain();
     several["n"] = json!(2);
     let mut image = plain();
     image["messages"][1]["content"] = json!([{ "type": "image_url", "image_url": { "url": "x" } }]);
-    for body in [with_tools, streaming, several, image] {
+    for body in [
+        legacy,
+        not_a_function,
+        tools_and_json,
+        streaming,
+        several,
+        image,
+    ] {
         let response = rig.call(body).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = body_json(response).await;

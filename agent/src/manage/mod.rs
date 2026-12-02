@@ -44,7 +44,7 @@ use crate::host::Connection;
 use crate::ipc::{create_private_dir, error_response};
 use crate::model::Target;
 use crate::records::{FileSink, Sink, fnv};
-use crate::settings::{Settings, Update};
+use crate::settings::{Harness, Settings, Update};
 use crate::sync::lock;
 use call::{Answer, Reply, call};
 use input::input;
@@ -598,8 +598,11 @@ impl Inner {
         }
     }
 
-    fn model_is_set(&self) -> bool {
-        Target::from_settings(&self.settings.model()).is_some()
+    /// Whether the host's model calls get an answer: Claude Code is chosen, which the model
+    /// gateway answers them on, or My model is set.
+    fn model_answers(&self) -> bool {
+        self.settings.harness() == Harness::ClaudeCode
+            || Target::from_settings(&self.settings.model()).is_some()
     }
 
     fn backfill(&self, request: &BackfillRequest) -> Result<Value, String> {
@@ -641,8 +644,11 @@ impl Inner {
         if self.link.get().is_none() {
             return Err("Construct is not running yet".into());
         }
-        if !self.model_is_set() {
-            return Err("no model is set: save its address, name and key in the settings".into());
+        if !self.model_answers() {
+            return Err(
+                "no model is set: choose Claude Code, or save the address, name and key of your model in the settings"
+                    .into(),
+            );
         }
         let mut queue = lock(&self.queue);
         if queue.backfill.as_ref().is_some_and(|left| !left.is_empty()) {
@@ -757,7 +763,7 @@ impl Inner {
                 self.wait_for_work();
                 continue;
             };
-            if !self.model_is_set() {
+            if !self.model_answers() {
                 self.wait_for_work();
                 continue;
             }

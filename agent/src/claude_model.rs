@@ -1,16 +1,22 @@
 //! Construct's model calls answered by Claude Code (the `claude-code` harness).
 //!
 //! The gateway hands a chat-completions request here when the harness is Claude Code. One
-//! `claude -p` runs per attempt, in one turn and with no tools, in a folder of its own that the
-//! Claude Code reader skips (see `workspace::agent_session_folders`), and no session is kept. The
-//! text goes in on stdin, never in the arguments. What `claude -p` cannot do (tools, streaming,
-//! more than one answer, images, log probabilities, a stop sequence, any field this module does
-//! not know) is refused with a plain `400`, not answered wrongly; only the fields in [`IGNORED`]
-//! are accepted and not applied, since they tune the answer and do not change its shape. A JSON
-//! answer (`response_format`) is asked for in the instruction and checked: `json_object` must
-//! give a JSON object, `json_schema` a JSON value that the schema accepts. The person's text and
-//! `claude`'s output are never logged; the sign-in is Claude Code's own. The person's Claude Code
-//! settings, hooks, memory files and skills are not loaded (the sign-in is not among them).
+//! `claude -p` runs per attempt, in one turn and with none of its own tools, in a folder of its
+//! own that the Claude Code reader skips (see `workspace::agent_session_folders`), and no session
+//! is kept. The text goes in on stdin, never in the arguments.
+//!
+//! The request's function tools are described in the text, with the earlier calls and their
+//! results; Claude Code answers with one JSON object that either calls functions or gives the
+//! final text, and the calls come back as `tool_calls` once each one names an offered function
+//! and fits its parameters. What `claude -p` cannot do (streaming, more than one answer, images,
+//! log probabilities, a stop sequence, any field this module does not know) is refused with a
+//! plain `400`, not answered wrongly; only the fields in [`IGNORED`] are accepted and not
+//! applied, since they tune the answer and do not change its shape. A JSON answer
+//! (`response_format`) is asked for in the instruction and checked: `json_object` must give a JSON
+//! object, `json_schema` a JSON value that the schema accepts. An answer that does not fit is
+//! tried again. The person's text and `claude`'s output are never logged; the sign-in is Claude
+//! Code's own. The person's Claude Code settings, hooks, memory files and skills are not loaded
+//! (the sign-in is not among them).
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -59,10 +65,11 @@ const IGNORED: &[&str] = &[
     "top_logprobs",
     "stop",
     "logit_bias",
-    // Refused when they ask for something, checked by name.
+    // Read on their own.
     "tools",
-    "functions",
     "tool_choice",
+    // Refused when they ask for something, checked by name.
+    "functions",
     "stream",
     "n",
 ];
@@ -128,6 +135,8 @@ impl ClaudeModel {
         let request = match Request::parse(body) {
             Ok(request) => request,
             Err(message) => {
+                // The reason names fields and kinds of messages, never their text.
+                eprintln!("model: Claude Code cannot answer this request: {message}");
                 return Some(error(
                     StatusCode::BAD_REQUEST,
                     "invalid_request_error",
@@ -147,10 +156,12 @@ impl ClaudeModel {
             };
             let failure = match once {
                 Once::Answer(text) => match request.shape(&text) {
-                    Some(text) => return Some(answer(&text, None)),
+                    Some(Shaped::Text(text)) => return Some(text_answer(&text)),
+                    Some(Shaped::Calls(calls)) => return Some(calls_answer(&calls)),
+                    None if request.calls_functions() => "the answer was no call and no final text",
                     None => "the answer was not JSON",
                 },
-                Once::Refused(text) => return Some(answer("", Some(&text))),
+                Once::Refused(text) => return Some(refusal_answer(&text)),
                 // Not retried: the limit stays until it resets.
                 Once::UsageLimit => {
                     eprintln!("model: Claude Code's usage limit is reached");
@@ -192,10 +203,6 @@ impl ClaudeModel {
             return Once::Failed("the folder cannot be opened");
         }
         let mut command = claude_command(&program, &search, &self.folder, arguments());
-        // The person's memory files and auto-memory would change the answers.
-        command
-            .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
-            .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
         let Ok(mut child) = command.spawn() else {
             return Once::Failed("Claude Code does not start");
         };
@@ -289,6 +296,12 @@ fn result_of(out: &[u8]) -> Option<Value> {
     }
 }
 
+/// The request's messages: the system texts, and the turns with who each is from.
+struct Conversation {
+    system: Vec<String>,
+    turns: Vec<(&'static str, String)>,
+}
+
 /// What a request asks for, once it is known `claude -p` can give it.
 struct Request {
     system: Vec<String>,
@@ -298,6 +311,27 @@ struct Request {
     schema: Option<Value>,
     /// The schema, compiled, when a `json_schema` is asked for.
     validator: Option<jsonschema::Validator>,
+    /// The functions Claude Code may call; empty when none is offered or `tool_choice` is
+    /// `none`.
+    functions: Vec<Function>,
+    /// Whether the answer must call at least one function (`tool_choice: required`).
+    must_call: bool,
+}
+
+/// A function tool of the request.
+struct Function {
+    name: String,
+    /// What Claude Code is told of it: its name, description and parameters.
+    described: Value,
+    /// Its parameters, compiled: a call's arguments must fit them.
+    parameters: jsonschema::Validator,
+}
+
+/// An answer in the shape the request asked for.
+enum Shaped {
+    Text(String),
+    /// Calls of offered functions, each with arguments that fit its parameters.
+    Calls(Vec<(String, Value)>),
 }
 
 impl Request {
@@ -305,11 +339,6 @@ impl Request {
     fn parse(body: &[u8]) -> Result<Self, String> {
         let v: Value = serde_json::from_slice(body)
             .map_err(|_| "the request is not a JSON chat-completions request".to_owned())?;
-        let unsupported = |what: &str| {
-            format!(
-                "Claude Code answers plain text and JSON requests only: {what} is not supported"
-            )
-        };
         let unknown = v
             .as_object()
             .and_then(|o| o.keys().find(|k| !IGNORED.contains(&k.as_str())));
@@ -322,13 +351,23 @@ impl Request {
         {
             return Err(unsupported("logprobs, stop or logit_bias"));
         }
-        for key in ["tools", "functions"] {
-            if v[key].as_array().is_some_and(|a| !a.is_empty()) {
-                return Err(unsupported("calling tools"));
-            }
+        if v["functions"].as_array().is_some_and(|a| !a.is_empty()) {
+            return Err(unsupported("`functions` (use `tools`)"));
         }
-        if !v["tool_choice"].is_null() && v["tool_choice"].as_str() != Some("none") {
-            return Err(unsupported("tool_choice"));
+        let (offered, must_call) = match &v["tool_choice"] {
+            Value::Null => (true, false),
+            Value::String(s) if s == "auto" => (true, false),
+            Value::String(s) if s == "required" => (true, true),
+            Value::String(s) if s == "none" => (false, false),
+            _ => return Err(unsupported("this tool_choice")),
+        };
+        let functions = if offered {
+            functions_of(&v["tools"])?
+        } else {
+            Vec::new()
+        };
+        if must_call && functions.is_empty() {
+            return Err("tool_choice `required` with no tool to call".into());
         }
         if v["stream"].as_bool() == Some(true) {
             return Err(unsupported("streaming"));
@@ -345,23 +384,10 @@ impl Request {
             ),
             Some(_) => return Err(unsupported("this response_format")),
         };
-        let mut system = Vec::new();
-        let mut turns = Vec::new();
-        for message in v["messages"]
-            .as_array()
-            .ok_or("the request has no messages")?
-        {
-            let text = text_of(&message["content"])
-                .ok_or_else(|| unsupported("a message that is not text"))?;
-            match message["role"].as_str() {
-                Some("system" | "developer") => system.push(text),
-                Some("user") => turns.push(("User", text)),
-                Some("assistant") if message["tool_calls"].as_array().is_none_or(Vec::is_empty) => {
-                    turns.push(("Assistant", text));
-                }
-                _ => return Err(unsupported("this kind of message")),
-            }
+        if json && !functions.is_empty() {
+            return Err(unsupported("tools with a JSON answer"));
         }
+        let Conversation { system, turns } = conversation(&v["messages"])?;
         if turns.is_empty() {
             return Err("the request has no user message".into());
         }
@@ -379,14 +405,41 @@ impl Request {
             json,
             schema,
             validator,
+            functions,
+            must_call,
         })
+    }
+
+    /// Whether the answer is to call functions or give the final text.
+    fn calls_functions(&self) -> bool {
+        !self.functions.is_empty()
     }
 
     /// The one text `claude` is given.
     fn prompt(&self) -> String {
         let mut out = String::from(
-            "Answer the request below in one reply. You have no tools and no files: do not try to use any. Reply with the answer only.\n",
+            "Answer the request below in one reply. You have no tools of your own and no files: do not try to use any.",
         );
+        if self.calls_functions() {
+            out.push_str(
+                " You may call the functions in <functions>. Reply with one JSON object only, with no prose and no code fence, in one of two forms:\n\
+                 - to call functions: {\"tool_calls\": [{\"name\": \"<function>\", \"arguments\": {<arguments that fit its parameters>}}]}\n\
+                 - when you are done: {\"final\": \"<your answer as text>\"}\n\
+                 The results of earlier calls are in the conversation, as Tool result.",
+            );
+            if self.must_call {
+                out.push_str(" Call at least one function: the final form is not accepted now.");
+            }
+            let described: Vec<Value> =
+                self.functions.iter().map(|f| f.described.clone()).collect();
+            let _ = write!(
+                out,
+                "\n<functions>\n{}\n</functions>\n",
+                Value::from(described)
+            );
+        } else {
+            out.push_str(" Reply with the answer only.\n");
+        }
         if self.json {
             out.push_str("Reply with one JSON value only: no prose, no code fence.");
             if let Some(schema) = self.schema.as_ref().filter(|s| !s.is_null()) {
@@ -408,24 +461,153 @@ impl Request {
     }
 
     /// The answer as it is given back: a JSON one is cut out of a code fence and checked (an
-    /// object for `json_object`, what the schema accepts for `json_schema`); `None` when it is
-    /// not.
-    fn shape(&self, text: &str) -> Option<String> {
-        if !self.json {
-            return Some(text.to_owned());
+    /// object for `json_object`, what the schema accepts for `json_schema`); with functions, the
+    /// calls of offered functions with arguments that fit, or the final text. `None` when it is
+    /// none of these.
+    fn shape(&self, text: &str) -> Option<Shaped> {
+        if self.calls_functions() {
+            return self.calls_or_final(&serde_json::from_str(unfenced(text)).ok()?);
         }
-        let trimmed = text.trim();
-        let inner = trimmed
-            .strip_prefix("```")
-            .and_then(|t| t.strip_suffix("```"))
-            .map_or(trimmed, |t| t.strip_prefix("json").unwrap_or(t).trim());
+        if !self.json {
+            return Some(Shaped::Text(text.to_owned()));
+        }
+        let inner = unfenced(text);
         let value = serde_json::from_str::<Value>(inner).ok()?;
         let fits = match &self.validator {
             Some(validator) => validator.is_valid(&value),
             None => value.is_object(),
         };
-        fits.then(|| inner.to_owned())
+        fits.then(|| Shaped::Text(inner.to_owned()))
     }
+
+    fn calls_or_final(&self, answer: &Value) -> Option<Shaped> {
+        if let Some(calls) = answer["tool_calls"].as_array().filter(|c| !c.is_empty()) {
+            return calls
+                .iter()
+                .map(|call| {
+                    let name = call["name"].as_str()?;
+                    let arguments = match &call["arguments"] {
+                        Value::Null => json!({}),
+                        other => other.clone(),
+                    };
+                    let function = self.functions.iter().find(|f| f.name == name)?;
+                    function
+                        .parameters
+                        .is_valid(&arguments)
+                        .then(|| (name.to_owned(), arguments))
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(Shaped::Calls);
+        }
+        let text = answer["final"].as_str().filter(|t| !t.trim().is_empty())?;
+        (!self.must_call).then(|| Shaped::Text(text.to_owned()))
+    }
+}
+
+/// The plain reason a request cannot be answered: `what` is not supported.
+fn unsupported(what: &str) -> String {
+    format!("Claude Code answers text, JSON and function calls only: {what} is not supported")
+}
+
+/// The system texts and the turns of the request's messages, in order. An assistant turn that
+/// called functions carries the calls, and a tool result names the call it answers.
+fn conversation(messages: &Value) -> Result<Conversation, String> {
+    let mut system = Vec::new();
+    let mut turns = Vec::new();
+    for message in messages.as_array().ok_or("the request has no messages")? {
+        let calls = message["tool_calls"].as_array().filter(|c| !c.is_empty());
+        // An assistant turn that only calls functions has no text.
+        let text = match (&message["content"], calls) {
+            (Value::Null, Some(_)) => String::new(),
+            (content, _) => {
+                text_of(content).ok_or_else(|| unsupported("a message that is not text"))?
+            }
+        };
+        match message["role"].as_str() {
+            Some("system" | "developer") => system.push(text),
+            Some("user") => turns.push(("User", text)),
+            Some("assistant") => match calls {
+                None => turns.push(("Assistant", text)),
+                Some(calls) => turns.push(("Assistant", called(&text, calls)?)),
+            },
+            Some("tool") => {
+                let id = message["tool_call_id"]
+                    .as_str()
+                    .ok_or_else(|| unsupported("a tool result with no tool_call_id"))?;
+                turns.push(("Tool result", format!("(call {id})\n{text}")));
+            }
+            _ => return Err(unsupported("this kind of message")),
+        }
+    }
+    Ok(Conversation { system, turns })
+}
+
+/// The text with a code fence around it taken off.
+fn unfenced(text: &str) -> &str {
+    let trimmed = text.trim();
+    trimmed
+        .strip_prefix("```")
+        .and_then(|t| t.strip_suffix("```"))
+        .map_or(trimmed, |t| t.strip_prefix("json").unwrap_or(t).trim())
+}
+
+/// The function tools of a request: each one's name, what Claude Code is told of it and its
+/// parameters, compiled. Only `function` tools with a name are known.
+fn functions_of(tools: &Value) -> Result<Vec<Function>, String> {
+    let Some(tools) = tools.as_array() else {
+        return Ok(Vec::new());
+    };
+    tools
+        .iter()
+        .map(|tool| {
+            let function = &tool["function"];
+            let name = function["name"]
+                .as_str()
+                .filter(|n| tool["type"] == "function" && !n.is_empty())
+                .ok_or("Claude Code answers function tools with a name only")?;
+            let parameters = match &function["parameters"] {
+                Value::Null => json!({ "type": "object" }),
+                schema => schema.clone(),
+            };
+            let compiled = jsonschema::options().build(&parameters).map_err(|_| {
+                format!("the parameters of the tool `{name}` are not a valid schema")
+            })?;
+            Ok(Function {
+                name: name.to_owned(),
+                described: json!({
+                    "name": name,
+                    "description": function["description"],
+                    "parameters": parameters,
+                }),
+                parameters: compiled,
+            })
+        })
+        .collect()
+}
+
+/// An assistant turn that called functions, as Claude Code reads it: its text, if any, then the
+/// calls with their ids, in the form Claude Code answers in.
+fn called(text: &str, calls: &[Value]) -> Result<String, String> {
+    let calls = calls
+        .iter()
+        .map(|call| {
+            let function = &call["function"];
+            let name = function["name"]
+                .as_str()
+                .ok_or("a tool call with no function name")?;
+            // The arguments come as a JSON text; one that is not JSON is passed on as it is.
+            let arguments = function["arguments"].as_str().map_or(Value::Null, |a| {
+                serde_json::from_str(a).unwrap_or_else(|_| Value::from(a))
+            });
+            Ok(json!({ "id": call["id"], "name": name, "arguments": arguments }))
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    let calls = json!({ "tool_calls": calls });
+    Ok(if text.trim().is_empty() {
+        calls.to_string()
+    } else {
+        format!("{text}\n{calls}")
+    })
 }
 
 /// The text of a message's content: a string, or the text parts of a list. `None` for any other
@@ -442,12 +624,37 @@ fn text_of(content: &Value) -> Option<String> {
     }
 }
 
-/// A chat-completions answer: `text`, or a refusal.
-fn answer(text: &str, refusal: Option<&str>) -> (StatusCode, Bytes) {
-    let message = match refusal {
-        Some(r) => json!({ "role": "assistant", "content": null, "refusal": r }),
-        None => json!({ "role": "assistant", "content": text }),
-    };
+fn text_answer(text: &str) -> (StatusCode, Bytes) {
+    answer(&json!({ "role": "assistant", "content": text }), "stop")
+}
+
+fn refusal_answer(refusal: &str) -> (StatusCode, Bytes) {
+    answer(
+        &json!({ "role": "assistant", "content": null, "refusal": refusal }),
+        "stop",
+    )
+}
+
+/// The calls as `tool_calls`, each with an id of its own and its arguments as a JSON text.
+fn calls_answer(calls: &[(String, Value)]) -> (StatusCode, Bytes) {
+    let tool_calls: Vec<Value> = calls
+        .iter()
+        .map(|(name, arguments)| {
+            json!({
+                "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
+                "type": "function",
+                "function": { "name": name, "arguments": arguments.to_string() },
+            })
+        })
+        .collect();
+    answer(
+        &json!({ "role": "assistant", "content": null, "tool_calls": tool_calls }),
+        "tool_calls",
+    )
+}
+
+/// A chat-completions answer with `message`.
+fn answer(message: &Value, finish_reason: &str) -> (StatusCode, Bytes) {
     let body = json!({
         "id": "chatcmpl-claude-code",
         "object": "chat.completion",
@@ -455,7 +662,7 @@ fn answer(text: &str, refusal: Option<&str>) -> (StatusCode, Bytes) {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
         "model": "claude-code",
-        "choices": [{ "index": 0, "message": message, "finish_reason": "stop" }],
+        "choices": [{ "index": 0, "message": message, "finish_reason": finish_reason }],
         "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 },
     });
     (StatusCode::OK, Bytes::from(body.to_string()))
