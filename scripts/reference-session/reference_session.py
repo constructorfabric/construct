@@ -1501,6 +1501,11 @@ class Session:
         return True
 
     def begin_stretch(self, seg: Seg, front: Front) -> None:
+        # A moment that came while the window was being raised has passed: the sampler takes what
+        # is in front at its moments and does not move them, so none is held over to the start of
+        # the stretch, where it would count a little more for every window the script raises.
+        if self.next_reading is not None and self.next_reading < self.clock.now():
+            self.schedule_reading()
         # The sampler still sees a person until the last input is older than the idle limit.
         head = max(0.0, IDLE_LIMIT_S - self.mac.idle_s()) if seg.person == "away" else 0.0
         self.record.write(

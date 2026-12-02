@@ -311,6 +311,24 @@ class ReadingsTest(unittest.TestCase):
             self.assertEqual(r["app"], {"Terminal": rs.TERMINAL_BUNDLE, "Claude": rs.CLAUDE_APP_BUNDLE,
                                         "Chrome": rs.CHROME_BUNDLE}[app])
 
+    def test_a_moment_that_came_while_a_window_was_raised_is_not_held_over(self):
+        class Slow(rs.FakeMac):
+            def raise_terminal(self, title):
+                self.clock.sleep(30.0)  # longer than any gap between moments is likely to be
+                return super().raise_terminal(title)
+
+        _, events, _ = run_dry(rs.make_plan(7, 130), Slow)
+        starts = [e["t"] for e in events if e["ev"] == "seg_start"]
+        got = [e["t"] for e in events if e["ev"] == "reading"]
+        firsts = []
+        for a, b in zip(starts, starts[1:] + [float("inf")]):
+            inside = [t for t in got if a <= t < b]
+            if inside:
+                firsts.append(inside[0] - a)
+        self.assertGreater(len(firsts), 20)
+        # A moment held over would be taken at the first tick of the stretch.
+        self.assertGreater(min(firsts), 2 * rs.TICK_S)
+
     def test_the_readings_do_not_change_the_plan_or_the_prompts(self):
         clock = rs.FakeClock()
         off = rs.Session(rs.FakeMac(clock), clock, self.plan, "test", 1, "full", Path(tempfile.mkdtemp()),
