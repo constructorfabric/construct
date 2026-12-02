@@ -455,6 +455,11 @@ class ChatCommandTest(unittest.TestCase):
         self.assertIn("read-only", cmd)
         self.assertIn("never", cmd)
 
+    def test_a_codex_chat_does_not_offer_to_update_itself_at_start(self):
+        # An update prompt takes the first typed prompt as its answer and the chat is gone.
+        cmd = rs.chat_command(rs.CHATS["cx-1"], Path("/x"))
+        self.assertIn("check_for_update_on_startup=false", cmd)
+
     def test_home_is_written_with_a_tilde(self):
         self.assertEqual(rs.tilde(Path.home() / "a" / "b"), "~/a/b")
         self.assertEqual(rs.tilde("/tmp/x"), "/tmp/x")

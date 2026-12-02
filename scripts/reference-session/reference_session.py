@@ -1218,6 +1218,7 @@ def chat_command(chat: Chat, cwd: Path) -> list[str]:
         return [
             "codex", "-a", "never", "-s", "read-only", "--no-alt-screen",
             "-c", 'model_reasoning_effort="low"',
+            "-c", "check_for_update_on_startup=false",
             "-c", f'projects."{cwd}".trust_level="trusted"',
         ]  # fmt: skip
     raise ValueError(chat.tool)
