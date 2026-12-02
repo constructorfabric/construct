@@ -140,6 +140,44 @@ async fn an_answer_comes_back_as_a_chat_completion_and_the_call_is_made_safely()
 }
 
 #[tokio::test]
+async fn a_label_is_asked_through_claude_code_with_no_tools_and_its_text_comes_back() {
+    use construct_agent::activity::label::{Answer, Ask};
+
+    let rig = Rig::new(&result("[]"), SECOND);
+    let text = rig.gateway.ask("Label it.", SECRET).await;
+    assert_eq!(text, Answer::Text("[]".to_owned()));
+    let prompt = rig.read("prompt.txt");
+    assert!(prompt.contains(SECRET) && prompt.contains("Label it."));
+    let args = rig.read("args.txt");
+    let args: Vec<&str> = args.lines().collect();
+    let at = args.iter().position(|a| *a == "--tools").unwrap();
+    assert_eq!(args[at + 1], "");
+    assert_eq!(rig.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_usage_limit_and_a_signed_out_claude_are_no_answer_for_any_label() {
+    use construct_agent::activity::label::{Answer, Ask};
+
+    let limit = format!(
+        "printf '%s' '{}'",
+        json!({ "type": "result", "subtype": "success", "is_error": true,
+                "result": "Claude AI usage limit reached|1900000000" })
+    );
+    let rig = Rig::new(&limit, SECOND);
+    assert_eq!(rig.gateway.ask("s", "u").await, Answer::Unavailable);
+    let rig = Rig::new("echo 'Not logged in' >&2\nexit 1", SECOND);
+    assert_eq!(rig.gateway.ask("s", "u").await, Answer::Unavailable);
+    // Claude Code the harness, and no `claude` attached.
+    let bare = ModelGateway::new(
+        Settings::open(&rig.base.join("config")).unwrap(),
+        ModelState::default(),
+    )
+    .unwrap();
+    assert_eq!(bare.ask("s", "u").await, Answer::Unavailable);
+}
+
+#[tokio::test]
 async fn a_refusal_comes_back_as_a_refusal() {
     let script = format!(
         "printf '%s' '{}'",

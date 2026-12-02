@@ -38,6 +38,7 @@ pub use feed::{ActivityStore, FINDINGS_POLL, Feed, Readiness};
 pub mod assign;
 pub mod common;
 pub mod findings;
+pub mod label;
 pub mod rules;
 pub mod screen_time;
 pub mod tasks;

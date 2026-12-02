@@ -151,6 +151,16 @@ impl Findings {
         &self.tasks
     }
 
+    /// These findings with the tasks of `labels` added for the sessions they do not name already:
+    /// what the setup labelled stays as it is.
+    #[must_use]
+    pub fn with_labels(mut self, labels: super::tasks::Tasks) -> Self {
+        for (key, list) in labels {
+            self.tasks.entry(key).or_insert(list);
+        }
+        self
+    }
+
     /// The mapping a folder (as [`assign::project_of`] gives it) is tied to. A named folder beats
     /// a repository name, and a longer name beats a shorter one.
     fn mapping_of(&self, project: &str) -> Option<&Mapping> {

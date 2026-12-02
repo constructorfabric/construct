@@ -683,3 +683,50 @@ async fn a_request_without_tools_is_not_sent_again_after_that_refusal() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_label_is_asked_as_a_plain_completion_and_its_text_is_read_back() {
+    use construct_agent::activity::label::{Answer, Ask};
+
+    let answer = json!({ "choices": [{ "message": { "role": "assistant", "content": "[]" } }] });
+    let reply = answer.to_string();
+    let (url, seen) = fake_server(Box::new(move |_, _| (200, reply.clone()))).await;
+
+    let text = gateway(&url, KEY).ask("Label it.", "A session.").await;
+    assert_eq!(text, Answer::Text("[]".to_owned()));
+
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].request_line, "POST /v1/chat/completions HTTP/1.1");
+        assert_eq!(seen[0].body["model"], "gpt-4.1");
+        assert_eq!(seen[0].body["temperature"], 0);
+        assert!(seen[0].body.get("tools").is_none());
+        assert_eq!(seen[0].body["messages"][0]["content"], "Label it.");
+        assert_eq!(seen[0].body["messages"][1]["content"], "A session.");
+    }
+
+    // A request the model will not take is a refusal of this session; a rejected key is no
+    // answer for any; a reply with no text is a refusal.
+    let (url, _) = fake_server(Box::new(|_, _| (400, "{}".to_owned()))).await;
+    assert_eq!(gateway(&url, KEY).ask("s", "u").await, Answer::Refused);
+    for (status, answer) in [
+        (401, Answer::Unavailable),
+        (403, Answer::Unavailable),
+        (404, Answer::Unavailable),
+        (408, Answer::Unavailable),
+        (413, Answer::Refused),
+        (422, Answer::Refused),
+        // Tried three times and still failing: the server, not this session.
+        (500, Answer::Unavailable),
+    ] {
+        let (url, _) = fake_server(Box::new(move |_, _| (status, "{}".to_owned()))).await;
+        assert_eq!(gateway(&url, KEY).ask("s", "u").await, answer, "{status}");
+    }
+    // A reply that is not JSON is not a model's: the address is wrong.
+    let (url, _) = fake_server(Box::new(|_, _| (200, "<html>".to_owned()))).await;
+    assert_eq!(gateway(&url, KEY).ask("s", "u").await, Answer::Unavailable);
+    let empty = json!({ "choices": [{ "message": { "role": "assistant", "content": null } }] });
+    let (url, _) = fake_server(Box::new(move |_, _| (200, empty.to_string()))).await;
+    assert_eq!(gateway(&url, KEY).ask("s", "u").await, Answer::Refused);
+}

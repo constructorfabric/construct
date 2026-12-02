@@ -560,6 +560,231 @@ mod store {
         stand.finish().await;
     }
 
+    /// The tasks the store has joined to the sessions: the name of the first task of each.
+    async fn task_names(store: &construct_agent::activity::Store) -> BTreeMap<String, String> {
+        store
+            .session_minutes()
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s.session.clone(),
+                    s.tasks.first().map(|t| t.name.clone()).unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    async fn wait_for_names(
+        store: &construct_agent::activity::Store,
+        what: &str,
+        done: impl Fn(&BTreeMap<String, String>) -> bool,
+    ) {
+        let start = std::time::Instant::now();
+        while !done(&task_names(store).await) {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(30),
+                "{what}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    /// The feed reads `labels.json` next to `findings.json`: at the start and when it changes. A
+    /// label of the setup is kept when the file has one for the same session.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "starts PostgreSQL; run with --ignored"]
+    async fn the_feed_adds_the_labels_the_agent_made_and_keeps_the_setups() {
+        use construct_agent::activity::Feed;
+        use construct_agent::workspace::Workspace;
+        use std::sync::Arc;
+
+        let stand = Stand::new("act-labels-feed").await;
+        let store = Arc::new(stand.store().await);
+        let workspace = Arc::new(Workspace::open(&stand.root.join("data")).unwrap());
+        workspace
+            .write(
+                "findings.json",
+                r#"{"tasks":[{"tool":"claude","session":"shop","name":"The setup's name","activity":"Planning"}]}"#,
+            )
+            .unwrap();
+        workspace
+            .write(
+                "labels.json",
+                r#"{"tasks":[
+                    {"tool":"claude","session":"shop","name":"The agent's name","activity":"Development"},
+                    {"tool":"claude","session":"blog","name":"Compare the rivals","activity":"Market analysis"}],
+                  "sessions":[]}"#,
+            )
+            .unwrap();
+        let feed = Feed::new();
+        feed.watch_findings(Arc::clone(&workspace));
+        let files = sink(&stand);
+        let task = {
+            let (feed, store) = (feed.clone(), Arc::clone(&store));
+            tokio::spawn(async move { feed.run(&store, &files).await })
+        };
+        wait_for_names(&store, "the labels were not read at the start", |n| {
+            n.get("blog").is_some_and(|n| n == "Compare the rivals")
+        })
+        .await;
+        assert_eq!(task_names(&store).await["shop"], "The setup's name");
+
+        // A change of the labels alone is read, with the findings as they were.
+        workspace
+            .write(
+                "labels.json",
+                r#"{"tasks":[{"tool":"claude","session":"lab","name":"Size the market","activity":"Market analysis"}],"sessions":[]}"#,
+            )
+            .unwrap();
+        feed.findings_changed();
+        wait_for_names(&store, "the changed labels were not read", |n| {
+            n.get("lab").is_some_and(|n| n == "Size the market")
+                && n.get("blog").is_some_and(String::is_empty)
+        })
+        .await;
+        task.abort();
+        let _ = task.await;
+        store.close().await;
+        stand.finish().await;
+    }
+
+    /// Two sessions of a person, "rivals" and "plan", in the records under `data`.
+    fn write_two_sessions(data: &std::path::Path) {
+        let mut files = FileSink::new(data);
+        for (session, minute, text) in [
+            ("rivals", 0, "look at the competitors of Atlas"),
+            ("plan", 30, "prepare the weekly review"),
+        ] {
+            for extra in 0..3 {
+                files
+                    .append(&Record::Turn(Turn {
+                        tool: "claude-code".into(),
+                        session: session.into(),
+                        time: format!("2026-11-10T09:{:02}:00Z", minute + extra),
+                        folder: "/w/atlas".into(),
+                        branch: String::new(),
+                        role: Role::User,
+                        author: Author::Person,
+                        text: text.into(),
+                        tools: Vec::new(),
+                    }))
+                    .unwrap();
+            }
+            files.flush_session("claude-code", session).unwrap();
+        }
+    }
+
+    /// The whole path: the labeller asks a model about two sessions of the records, writes the
+    /// labels, the feed applies them, and the store's report by activity and by task shows them.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "starts PostgreSQL; run with --ignored"]
+    async fn two_sessions_the_agent_labelled_show_their_names_and_activities_in_the_numbers() {
+        use async_trait::async_trait;
+        use construct_agent::activity::Feed;
+        use construct_agent::activity::label::{Answer, Ask, Labeller};
+        use construct_agent::settings::{Settings, Update};
+        use construct_agent::workspace::Workspace;
+        use std::sync::Arc;
+
+        struct Model;
+        #[async_trait]
+        impl Ask for Model {
+            async fn ask(&self, _: &str, user: &str) -> Answer {
+                Answer::Text(
+                    if user.contains("competitors") {
+                        r#"[{"name":"Compare the rivals","activity":"Market analysis"}]"#
+                    } else {
+                        r#"[{"name":"Plan the weekly review","activity":"Planning"}]"#
+                    }
+                    .to_owned(),
+                )
+            }
+        }
+
+        let stand = Stand::new("act-labels-whole").await;
+        let store = Arc::new(stand.store().await);
+        let data = stand.root.join("data");
+        write_two_sessions(&data);
+        let workspace = Arc::new(Workspace::open(&data).unwrap());
+        let feed = Feed::new();
+        feed.watch_findings(Arc::clone(&workspace));
+        let task = {
+            let (feed, store) = (feed.clone(), Arc::clone(&store));
+            tokio::spawn(async move { feed.run(&store, &FileSink::new(&data)).await })
+        };
+        wait_for_names(&store, "the sessions were not built", |n| n.len() == 2).await;
+        assert!(task_names(&store).await.values().all(String::is_empty));
+
+        let settings = Settings::open(&stand.root.join("config")).unwrap();
+        settings
+            .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
+            .unwrap();
+        let now = time::OffsetDateTime::parse(
+            "2026-11-12T12:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap();
+        let mut labeller = Labeller::new(
+            Arc::clone(&workspace),
+            FileSink::new(&stand.root.join("data")),
+            settings,
+            Arc::new(Model),
+        )
+        .with_feed(feed.clone());
+        assert_eq!(labeller.pass(now).await.labelled, 2);
+        wait_for_names(&store, "the labels did not reach the store", |n| {
+            n.get("rivals").is_some_and(|n| n == "Compare the rivals")
+                && n.get("plan").is_some_and(|n| n == "Plan the weekly review")
+        })
+        .await;
+
+        let day = Day {
+            label: "2026-11-10".into(),
+            start: at("2026-11-10T00:00"),
+            end: at("2026-11-11T00:00"),
+        };
+        let keys = |grouping| {
+            let store = Arc::clone(&store);
+            let day = day.clone();
+            async move {
+                store
+                    .activity(std::slice::from_ref(&day), Kind::Both, grouping)
+                    .await
+                    .unwrap()
+                    .groups
+                    .into_iter()
+                    .map(|g| g.key)
+                    .collect::<Vec<_>>()
+            }
+        };
+        let activities = keys(Grouping::Activity).await;
+        assert!(
+            activities.contains(&"Market analysis".to_owned()),
+            "{activities:?}"
+        );
+        assert!(
+            activities.contains(&"Planning".to_owned()),
+            "{activities:?}"
+        );
+        let tasks = keys(Grouping::Task).await;
+        assert!(
+            tasks.iter().any(|k| k.starts_with("Compare the rivals")),
+            "{tasks:?}"
+        );
+        assert!(
+            tasks
+                .iter()
+                .any(|k| k.starts_with("Plan the weekly review")),
+            "{tasks:?}"
+        );
+        task.abort();
+        let _ = task.await;
+        store.close().await;
+        stand.finish().await;
+    }
+
     /// The feed reads `findings.json` from the workspace: at the start, when it changes, and not
     /// when it is half written; a record that comes in live is assigned by what it read.
     #[tokio::test(flavor = "multi_thread")]
