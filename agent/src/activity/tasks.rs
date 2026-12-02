@@ -32,12 +32,17 @@ pub const TYPES: [&str; 6] = [
     "Hiring",
 ];
 
+/// The activity of the time spent in meetings.
+pub const MEETINGS: &str = "Meetings";
 /// What a report calls the time of a session with no activity given.
 pub const NO_ACTIVITY: &str = "Not classified";
 /// What a report calls the time of a session with no product given.
 pub const NO_PRODUCT: &str = "No product";
 /// What a report calls a session that has no name given.
 pub const UNNAMED: &str = "Unnamed task";
+/// What a report calls the time that does not belong to the epic, the story, the incoming task or
+/// the meeting it is grouped by.
+pub const UNASSIGNED: &str = "Unassigned";
 /// The longest name or product kept, in characters.
 pub const MAX_NAME: usize = 80;
 /// The most tasks kept for one session.
@@ -49,6 +54,10 @@ pub struct Task {
     pub name: String,
     pub product: String,
     pub activity: String,
+    /// The epic the work belongs to, as the session names it; empty when it names none.
+    pub epic: String,
+    /// The story the work belongs to; empty when the session names none.
+    pub story: String,
     /// True when the model could not tell which activity the work is: the page marks it for review.
     pub unclear: bool,
 }
@@ -121,6 +130,8 @@ pub fn parse(root: &Value) -> Tasks {
         let task = Task {
             name: text(entry, "name"),
             product: text(entry, "product"),
+            epic: text(entry, "epic"),
+            story: text(entry, "story"),
             // A label that is none of the list and the types is a label the model was unsure of.
             unclear: entry.get("unclear").and_then(Value::as_bool) == Some(true)
                 || (activity.is_empty() && !label.is_empty()),
@@ -162,6 +173,48 @@ impl Task {
     pub fn key(&self, ticket: &str) -> String {
         let ticket = if ticket.is_empty() { NO_TICKET } else { ticket };
         format!("{} · {} · {ticket}", self.name_key(), self.product_key())
+    }
+
+    /// The epic a report groups by, [`UNASSIGNED`] when the work has none.
+    #[must_use]
+    pub fn epic_key(&self) -> &str {
+        if self.epic.is_empty() {
+            UNASSIGNED
+        } else {
+            &self.epic
+        }
+    }
+
+    /// The story a report groups by, [`UNASSIGNED`] when the work has none.
+    #[must_use]
+    pub fn story_key(&self) -> &str {
+        if self.story.is_empty() {
+            UNASSIGNED
+        } else {
+            &self.story
+        }
+    }
+
+    /// The incoming task a report groups by: the name of an urgent request's work, and
+    /// [`UNASSIGNED`] for any other.
+    #[must_use]
+    pub fn incoming_key(&self) -> &str {
+        if self.activity == super::urgent::ACTIVITY {
+            self.name_key()
+        } else {
+            UNASSIGNED
+        }
+    }
+
+    /// The meeting a report groups by: the name of a meeting's work, and [`UNASSIGNED`] for any
+    /// other.
+    #[must_use]
+    pub fn meeting_key(&self) -> &str {
+        if self.activity == MEETINGS {
+            self.name_key()
+        } else {
+            UNASSIGNED
+        }
     }
 
     /// The name a report groups by.

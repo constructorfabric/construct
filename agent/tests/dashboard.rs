@@ -6,9 +6,9 @@
 
 use construct_agent::dashboard::{
     ACTIVITY_FILE, ACTIVITY_TYPE, ACTIVITY_TYPE_V1, ACTIVITY_TYPE_V2, ACTIVITY_TYPE_V3,
-    ActivityDashboardV4, BASE_TYPE, DashboardV1, GRID_COLUMNS, activity_schema, base_schema,
-    default_activity, default_activity_with_screen, ensure_default, ensure_default_for,
-    offer_screen, validate, validate_activity,
+    ACTIVITY_TYPE_V4, ActivityDashboardV5, BASE_TYPE, DashboardV1, GRID_COLUMNS, activity_schema,
+    base_schema, default_activity, default_activity_with_screen, ensure_default,
+    ensure_default_for, offer_screen, validate, validate_activity,
 };
 use construct_agent::workspace::Workspace;
 use gts::GtsSchema;
@@ -77,7 +77,7 @@ fn the_default_document_validates_and_reads_into_the_type() {
     // The type reads every member as present: a document with no source is read with a null one.
     let mut read = document.clone();
     read["payload"]["source"] = Value::Null;
-    let typed: DashboardV1<ActivityDashboardV4> = serde_json::from_value(read.clone()).unwrap();
+    let typed: DashboardV1<ActivityDashboardV5> = serde_json::from_value(read.clone()).unwrap();
     assert_eq!(typed.payload.widgets.len(), 2);
     assert_eq!(typed.payload.source, None);
     assert_eq!(serde_json::to_value(&typed).unwrap(), read);
@@ -364,6 +364,7 @@ fn a_page_that_is_still_the_default_of_earlier_builds_moves_to_the_time_tracker(
         ACTIVITY_TYPE_V1,
         ACTIVITY_TYPE_V2,
         ACTIVITY_TYPE_V3,
+        ACTIVITY_TYPE_V4,
         ACTIVITY_TYPE,
     ] {
         for with_screen in [false, true] {
@@ -594,7 +595,7 @@ fn compare_with(earlier: &str) -> gts::SchemaComparison {
 /// and write the new schema as the fixture of that version.
 #[test]
 fn the_schema_accepts_every_document_the_one_as_written_accepted() {
-    let earlier = include_str!("fixtures/dashboard-activity-v4.schema.json");
+    let earlier = include_str!("fixtures/dashboard-activity-v5.schema.json");
     assert_eq!(
         serde_json::from_str::<Value>(earlier).unwrap()["$id"],
         activity_schema()["$id"]
@@ -625,7 +626,12 @@ fn the_comparison_cannot_prove_the_new_groupings_over_the_earlier_schemas() {
     // The fourth type added two kinds of widget, which cannot be proved either.
     cannot_be_proved(
         include_str!("fixtures/dashboard-activity-v3.schema.json"),
-        &["$.payload.widgets[].kind"],
+        &["$.payload.widgets[].group_by", "$.payload.widgets[].kind"],
+    );
+    // The fifth added four groupings.
+    cannot_be_proved(
+        include_str!("fixtures/dashboard-activity-v4.schema.json"),
+        &["$.payload.widgets[].group_by"],
     );
 }
 
@@ -645,6 +651,13 @@ fn cannot_be_proved(earlier: &str, places_wanted: &[&str]) {
         comparison.backward_diagnostics[0].finding,
         gts::CompatibilityFinding::NotProvable
     );
+}
+
+#[test]
+fn a_document_of_the_fourth_type_is_still_valid() {
+    let mut fourth = classic_activity();
+    fourth["type"] = json!(ACTIVITY_TYPE_V4);
+    validate_activity(&fourth).unwrap();
 }
 
 #[test]
@@ -680,12 +693,14 @@ fn the_time_trackers_blocks_are_checked() {
     };
     validate_activity(&with("time_spent", Some("ticket"))).unwrap();
     validate_activity(&with("time_spent", Some("activity"))).unwrap();
+    validate_activity(&with("time_spent", Some("epic"))).unwrap();
+    validate_activity(&with("time_spent", Some("incoming"))).unwrap();
     validate_activity(&with("task_list", None)).unwrap();
     assert_eq!(
         validate_activity(&with("time_spent", Some("tool")))
             .unwrap_err()
             .message,
-        "the time spent is grouped by project, activity or ticket"
+        "the time spent is grouped by project, activity, ticket, task, incoming task, meeting, epic or story"
     );
     assert_eq!(
         validate_activity(&with("task_list", Some("project")))
@@ -731,6 +746,6 @@ fn a_document_of_the_first_type_is_still_valid() {
     );
     // Any other type is refused.
     let mut other = classic_activity();
-    other["type"] = json!(format!("{BASE_TYPE}cf.construct.dashboard.activity.v5~"));
+    other["type"] = json!(format!("{BASE_TYPE}cf.construct.dashboard.activity.v6~"));
     assert_eq!(validate_activity(&other).unwrap_err().place, "/type");
 }

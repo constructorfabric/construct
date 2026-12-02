@@ -33,7 +33,7 @@ function row(
     minutes,
     share: 0,
     sessions,
-    task: { name, product: '', project, activity, ticket, unclear: false },
+    task: { name, product: '', project, activity, ticket, epic: '', story: '', unclear: false },
   };
 }
 

@@ -349,6 +349,35 @@ fn a_period_with_a_grouping_renders_that_table_and_leaves_the_file_alone() {
 }
 
 #[test]
+fn the_chat_asks_for_each_grouping_of_the_time_tracker() {
+    let groupings = ["incoming", "meeting", "epic", "story"];
+    let mut turns: Vec<Turn> = groupings
+        .iter()
+        .map(|by| {
+            Turn::Calls(vec![(
+                "render_dashboard",
+                json!({ "period": "this_week", "group_by": by }),
+            )])
+        })
+        .collect();
+    turns.push(Turn::Text("Done."));
+    let stand = Stand::new(turns);
+    let document = classic_activity();
+    is_done(&stand.say());
+    let want: Vec<String> = groupings
+        .iter()
+        .map(|by| {
+            let answer = command(&document, &json!({ "days": week(), "group_by": by }));
+            format!(
+                "Table for this_week, own sessions, by {by}\n{}",
+                expected_lines(&answer, false, by).trim_end()
+            )
+        })
+        .collect();
+    assert_eq!(stand.results(), want);
+}
+
+#[test]
 fn hidden_and_renamed_projects_are_left_out_and_named_as_the_page_does() {
     let stand = Stand::new(vec![
         Turn::Calls(vec![(
@@ -493,15 +522,15 @@ fn the_time_trackers_blocks_are_rendered_by_task_with_the_parts_of_a_row_named()
     let text = results.first().unwrap();
     assert!(text.contains("Widget time-spent (time_spent, this_week, own sessions, by task)"));
     assert!(text.contains("Widget tasks (task_list, this_week, own sessions, by task)"));
-    assert!(text.contains("A row is: task / product / project / activity / ticket"));
+    assert!(text.contains("A row is: task / product / project / activity / ticket / epic / story"));
     // A row holds no separator character and names the parts of its task.
     assert!(!text.contains('\u{1f}'));
     assert!(
         text.contains(
-            "  Unnamed task / No product / shop / Not classified / SHOP-7: 55 min, 69%, 2"
+            "  Unnamed task / No product / shop / Not classified / SHOP-7 / Unassigned / Unassigned: 55 min, 69%, 2"
         )
     );
     assert!(text.contains(
-        "  Unnamed task / No product / blog / Not classified / No ticket: 25 min, 31%, 1"
+        "  Unnamed task / No product / blog / Not classified / No ticket / Unassigned / Unassigned: 25 min, 31%, 1"
     ));
 }

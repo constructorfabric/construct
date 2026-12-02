@@ -645,6 +645,8 @@ fn session_meta(s: &SessionMinutes) -> [u8; 32] {
             task.name.as_bytes(),
             task.product.as_bytes(),
             task.activity.as_bytes(),
+            task.epic.as_bytes(),
+            task.story.as_bytes(),
             flag.as_slice(),
         ]);
     }

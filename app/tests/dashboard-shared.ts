@@ -105,7 +105,7 @@ export function writeEarlierDashboard(session: Session): void {
       widget('by-ticket', 'table', [6, 6, 6, 5], { group_by: 'ticket' }),
       widget('end-of-day', 'day_summary', [0, 11, 12, 3]),
     ]),
-    type: 'gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v4~',
+    type: 'gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v5~',
     title: 'Earlier layout',
   };
   mkdirSync(path.dirname(file), { recursive: true });

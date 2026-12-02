@@ -21,7 +21,7 @@ use time::{Date, Duration, Month};
 use super::tool::ChatTool;
 use crate::activity::assign::NO_TICKET;
 use crate::activity::rules::Day;
-use crate::activity::tasks::NO_PRODUCT;
+use crate::activity::tasks::{NO_PRODUCT, UNASSIGNED};
 use crate::dashboard::{Filter, GroupBy, Period, Sessions, Source, WidgetKind};
 use crate::dashboard_numbers::{
     Answer, Data, Payload, Spec, check_counting, count, payload_of, spec_of, spec_without_widget,
@@ -34,7 +34,7 @@ pub const NAME: &str = "render_dashboard";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool: give period and group_by \
 together, or neither; period is one of today, this_week, last_week, this_month, last_month, \
 last_7_days, last_30_days; source is one of ai_sessions, on_screen; sessions is one of own, \
-unattended, all, for ai_sessions only; group_by is one of project, ticket, tool, collection, activity, product, task, day \
+unattended, all, for ai_sessions only; group_by is one of project, ticket, tool, collection, activity, product, task, incoming, meeting, epic, story, day \
 for ai_sessions, and project, ticket, app, site, day for on_screen; filter has projects, tickets \
 and tools, each a list of names, and tools is for ai_sessions only";
 
@@ -188,6 +188,10 @@ const fn group_name(group: GroupBy) -> &'static str {
         GroupBy::Activity => "activity",
         GroupBy::Product => "product",
         GroupBy::Task => "task",
+        GroupBy::Incoming => "incoming",
+        GroupBy::Meeting => "meeting",
+        GroupBy::Epic => "epic",
+        GroupBy::Story => "story",
         GroupBy::Day => "day",
         GroupBy::App => "app",
         GroupBy::Site => "site",
@@ -330,7 +334,7 @@ fn write_answer(
         if answer.groups.iter().any(|row| row.task.is_some()) {
             let _ = writeln!(
                 text,
-                "  A row is: task / product / project / activity / ticket"
+                "  A row is: task / product / project / activity / ticket / epic / story"
             );
         }
         for row in &answer.groups {
@@ -347,8 +351,18 @@ fn write_answer(
                     } else {
                         task.product.as_str()
                     };
+                    let epic = if task.epic.is_empty() {
+                        UNASSIGNED
+                    } else {
+                        task.epic.as_str()
+                    };
+                    let story = if task.story.is_empty() {
+                        UNASSIGNED
+                    } else {
+                        task.story.as_str()
+                    };
                     format!(
-                        "{} / {product} / {} / {} / {ticket}",
+                        "{} / {product} / {} / {} / {ticket} / {epic} / {story}",
                         task.name, task.project, task.activity
                     )
                 },

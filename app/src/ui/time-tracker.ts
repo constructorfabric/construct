@@ -14,9 +14,38 @@ import { mondayOf, periodAnchor, periodDays } from './dashboard-period';
 export type TrackerView = 'day' | 'week';
 
 /** The ways the time spent is added up. */
-export type SpentBy = 'project' | 'activity' | 'ticket';
+export type SpentBy =
+  | 'project'
+  | 'activity'
+  | 'ticket'
+  | 'task'
+  | 'incoming'
+  | 'meeting'
+  | 'epic'
+  | 'story';
 
-export const spentByValues: readonly SpentBy[] = ['project', 'activity', 'ticket'];
+export const spentByValues: readonly SpentBy[] = [
+  'project',
+  'activity',
+  'ticket',
+  'task',
+  'incoming',
+  'meeting',
+  'epic',
+  'story',
+];
+
+/** The groupings whose rows hold the time that belongs to none of them as one `Unassigned` row. */
+export const unassignedBy: readonly SpentBy[] = ['incoming', 'meeting', 'epic', 'story'];
+
+/** The agent's group key of that time, which an unassigned row opens by. */
+export const unassigned = 'Unassigned';
+
+/** The activity of the work on an urgent request, the page's incoming tasks. */
+const incomingActivity = 'Urgent request';
+
+/** The activity of the work in meetings. */
+const meetingActivity = 'Meetings';
 
 /** A task of the page: the agent's row with its time in whole minutes. */
 export interface Task extends TaskRow {
@@ -28,7 +57,10 @@ export interface Task extends TaskRow {
 
 /** One row of the time spent. */
 export interface SpentRow {
+  /** The agent's group key, which the row opens by. */
   readonly name: string;
+  /** What the row shows: the key, except for a task, which shows its name. */
+  readonly label: string;
   readonly minutes: number;
   /** How many tasks the row adds up. */
   readonly tasks: number;
@@ -92,6 +124,17 @@ export function tasksOf(groups: readonly GroupMinutes[], total: number): Task[] 
 
 function nameOf(task: Task, by: SpentBy): string {
   switch (by) {
+    case 'task':
+      // The agent's key of a task: its name, product and ticket.
+      return `${task.name} · ${task.product === '' ? 'No product' : task.product} · ${task.ticket === '' ? noTicket : task.ticket}`;
+    case 'incoming':
+      return task.activity === incomingActivity ? task.name : unassigned;
+    case 'meeting':
+      return task.activity === meetingActivity ? task.name : unassigned;
+    case 'epic':
+      return task.epic === '' ? unassigned : task.epic;
+    case 'story':
+      return task.story === '' ? unassigned : task.story;
     case 'project':
       return task.project;
     case 'activity':
@@ -101,21 +144,34 @@ function nameOf(task: Task, by: SpentBy): string {
   }
 }
 
-/** The tasks added up by project, activity or ticket, the longest first and no ticket last. */
+/**
+ * The tasks added up by project, activity, ticket, task, incoming task, meeting, epic or story,
+ * the longest first, and the time with no ticket or no such thing last. Every row is made of
+ * tasks, so the rows add up to the total.
+ */
 export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
-  const rows = new Map<string, { minutes: number; tasks: number; project: string }>();
+  const rows = new Map<
+    string,
+    { label: string; minutes: number; tasks: number; project: string }
+  >();
   for (const task of tasks) {
     const name = nameOf(task, by);
-    const row = rows.get(name) ?? { minutes: 0, tasks: 0, project: task.project };
+    const row = rows.get(name) ?? {
+      label: by === 'task' ? task.name : name,
+      minutes: 0,
+      tasks: 0,
+      project: task.project,
+    };
     row.minutes += task.minutes;
     row.tasks += 1;
     rows.set(name, row);
   }
+  const last = by === 'ticket' ? noTicket : unassignedBy.includes(by) ? unassigned : null;
   return [...rows]
     .map(([name, row]) => ({ name, ...row }))
     .sort(
       (a, b) =>
-        Number(a.name === noTicket) - Number(b.name === noTicket) ||
+        Number(a.name === last) - Number(b.name === last) ||
         b.minutes - a.minutes ||
         a.name.localeCompare(b.name),
     );

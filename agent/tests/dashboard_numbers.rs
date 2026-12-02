@@ -751,6 +751,8 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
         name: name.to_owned(),
         product: String::new(),
         activity: activity.to_owned(),
+        epic: String::new(),
+        story: String::new(),
         unclear: false,
     };
     let mut sessions = vec![
@@ -787,7 +789,7 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
             json!({
                 "name": "Fix the cart", "product": "", "project": "shop",
                 "activity": "Development",
-                "ticket": "SHOP-7", "unclear": false,
+                "ticket": "SHOP-7", "epic": "", "story": "", "unclear": false,
             })
         );
         // A task with no ticket has an empty one, and a session with no label a name of its own.
@@ -802,6 +804,145 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
         &sessions,
     );
     assert!(table["groups"][0].get("task").is_none());
+}
+
+#[test]
+fn each_grouping_of_the_time_tracker_adds_up_to_the_total_with_the_unassigned_time() {
+    use construct_agent::activity::tasks::{Task, UNASSIGNED};
+    let task = |name: &str, activity: &str, epic: &str, story: &str| Task {
+        name: name.to_owned(),
+        activity: activity.to_owned(),
+        epic: epic.to_owned(),
+        story: story.to_owned(),
+        ..Default::default()
+    };
+    let mut sessions = vec![
+        session(
+            "claude",
+            "a",
+            "/w/shop",
+            "SHOP-7",
+            &run(at("2026-11-09T10:00"), 30),
+        ),
+        session(
+            "claude",
+            "b",
+            "/w/shop",
+            "SHOP-8",
+            &run(at("2026-11-09T12:00"), 20),
+        ),
+        session(
+            "claude",
+            "c",
+            "/w/blog",
+            "",
+            &run(at("2026-11-10T10:00"), 10),
+        ),
+        session(
+            "claude",
+            "d",
+            "/w/blog",
+            "",
+            &run(at("2026-11-10T12:00"), 15),
+        ),
+    ];
+    sessions[0].tasks = vec![task("Fix the cart", "Development", "Checkout", "Cart bug")];
+    sessions[1].tasks = vec![task("Answer the buyer", "Urgent request", "Checkout", "")];
+    sessions[2].tasks = vec![task("Weekly sync", "Meetings", "", "")];
+    // A session of two tasks shares its time between them, and a session with none is one task.
+    sessions[3].tasks = vec![
+        task("Write the post", "Documentation", "", ""),
+        task("Weekly sync", "Meetings", "", ""),
+    ];
+    let document = classic_activity();
+    let total_of = |group_by: &str| {
+        let request = json!({ "group_by": group_by, "days": days_json() }).to_string();
+        let answer = ask(&document, &request, &sessions);
+        let rows: Vec<(String, f64)> = answer["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| {
+                (
+                    g["key"].as_str().unwrap().to_owned(),
+                    g["minutes"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        let sum: f64 = rows.iter().map(|(_, m)| m).sum();
+        assert!(
+            (sum - answer["total_minutes"].as_f64().unwrap()).abs() < 1e-9,
+            "{group_by}: {answer}"
+        );
+        rows
+    };
+    for group_by in ["task", "incoming", "meeting", "epic", "story", "project"] {
+        total_of(group_by);
+    }
+    let unassigned = |rows: &[(String, f64)]| {
+        rows.iter()
+            .find(|(key, _)| key == UNASSIGNED)
+            .map(|(_, minutes)| *minutes)
+    };
+    // Cart (30) and buyer (20) are in the epic; the rest, 10 + 15, has none.
+    assert_eq!(unassigned(&total_of("epic")), Some(25.0));
+    assert_eq!(unassigned(&total_of("story")), Some(45.0));
+    let incoming = total_of("incoming");
+    assert!(
+        incoming
+            .iter()
+            .any(|(k, m)| k == "Answer the buyer" && (m - 20.0).abs() < 1e-9)
+    );
+    assert_eq!(unassigned(&incoming), Some(55.0));
+    let meeting = total_of("meeting");
+    assert!(
+        meeting
+            .iter()
+            .any(|(k, m)| k == "Weekly sync" && (m - 17.5).abs() < 1e-9)
+    );
+    assert_eq!(unassigned(&meeting), Some(57.5));
+    // The groupings are for AI sessions only.
+    let screen = json!({ "source": "on_screen", "group_by": "epic", "days": days_json() });
+    let reply = ask(&document, &screen.to_string(), &sessions);
+    assert!(reply["error"].is_string(), "{reply}");
+}
+
+#[test]
+fn the_epic_and_the_story_of_the_setup_reach_the_rows_of_the_tracker() {
+    use construct_agent::activity::tasks;
+    // The names the page reads the incoming tasks and the meetings by.
+    assert_eq!(
+        construct_agent::activity::urgent::ACTIVITY,
+        "Urgent request"
+    );
+    assert_eq!(tasks::MEETINGS, "Meetings");
+    assert_eq!(tasks::UNASSIGNED, "Unassigned");
+    let labels = tasks::parse(&json!({ "tasks": [
+        { "tool": "claude", "session": "a", "name": "Fix the cart", "activity": "Development",
+          "epic": "Checkout", "story": "Cart bug" },
+    ]}));
+    let mut sessions = vec![session(
+        "claude",
+        "a",
+        "/w/shop",
+        "SHOP-7",
+        &run(at("2026-11-09T10:00"), 30),
+    )];
+    sessions[0].tasks = labels[&("claude".to_owned(), "a".to_owned())].clone();
+    let (answer, lines) = construct_agent::dashboard_numbers::tracker(
+        &sessions,
+        &week(),
+        &[],
+        &std::collections::BTreeMap::default(),
+    )
+    .unwrap();
+    assert!(answer.total_minutes > 0.0);
+    assert_eq!(lines.len(), 1);
+    let row = &answer.groups[0].task.as_ref().unwrap();
+    assert_eq!(
+        (row.epic.as_str(), row.story.as_str()),
+        ("Checkout", "Cart bug")
+    );
 }
 
 #[test]

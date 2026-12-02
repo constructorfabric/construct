@@ -8,6 +8,7 @@ import {
   groupsWithTime,
   percent,
   reachesToday,
+  spentByValues,
   spentRows,
   tasksCsv,
   tasksOf,
@@ -24,21 +25,23 @@ function row(
   activity: string,
   ticket: string,
   minutes: number,
+  epic = '',
+  story = '',
 ): GroupMinutes {
   return {
     key: `${name}|${project}|${activity}|${ticket}`,
     minutes,
     share: 0,
     sessions: 1,
-    task: { name, product: '', project, activity, ticket, unclear: false },
+    task: { name, product: '', project, activity, ticket, epic, story, unclear: false },
   };
 }
 
 /** The sample week's nine tasks, in minutes. */
 const sample: GroupMinutes[] = [
-  row('Fix iOS login bug', 'Mobile app', 'Development', 'MOB-214', 370),
+  row('Fix iOS login bug', 'Mobile app', 'Development', 'MOB-214', 370, 'Mobile', 'Login'),
   row('Draft Q1 roadmap', 'Q1 planning', 'Planning', 'PLAN-31', 270),
-  row('Write onboarding spec', 'Mobile app', 'Documentation', 'MOB-220', 200),
+  row('Write onboarding spec', 'Mobile app', 'Documentation', 'MOB-220', 200, 'Mobile'),
   row('Demo for Tuesday review', 'Website', 'Meetings', 'WEB-118', 165),
   row('Interview two designers', 'Team', 'Hiring', '', 120),
   row('Send Q1 budget to finance', 'Q1 planning', 'Planning', 'PLAN-29', 75),
@@ -84,6 +87,40 @@ describe('the tasks of the Time tracker', () => {
       ['Team', 165, 2],
     ]);
     expect(percent(570, total)).toBe(43);
+  });
+
+  it('adds each grouping up to the total, with the unassigned time as its own row', () => {
+    const tasks = tasksOf(sample, total);
+    for (const by of spentByValues) {
+      const rows = spentRows(tasks, by);
+      expect(rows.reduce((sum, one) => sum + one.minutes, 0)).toBe(total);
+    }
+    expect(spentRows(tasks, 'epic').map((one) => [one.name, one.minutes])).toEqual([
+      ['Mobile', 570],
+      ['Unassigned', 750],
+    ]);
+    expect(spentRows(tasks, 'story').map((one) => [one.name, one.minutes])).toEqual([
+      ['Login', 370],
+      ['Unassigned', 950],
+    ]);
+    const withRequest = tasksOf(
+      [...sample, row('Pricing question from sales', 'Website', 'Urgent request', '', 40)],
+      total + 40,
+    );
+    expect(spentRows(withRequest, 'incoming').map((one) => [one.name, one.minutes])).toEqual([
+      ['Pricing question from sales', 40],
+      ['Unassigned', 1320],
+    ]);
+    expect(spentRows(tasks, 'meeting').map((one) => [one.name, one.minutes])).toEqual([
+      ['Demo for Tuesday review', 165],
+      ['1:1 with Mark', 45],
+      ['Unassigned', 1110],
+    ]);
+    const byTask = spentRows(tasks, 'task');
+    expect(byTask[0]).toMatchObject({
+      name: 'Fix iOS login bug · No product · MOB-214',
+      label: 'Fix iOS login bug',
+    });
   });
 
   it('puts the time with no ticket last', () => {
