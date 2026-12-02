@@ -39,16 +39,18 @@ abstract class PhoneConstructTestCases {
     open fun closeCopy(driver: SqlDriver) = driver.close()
 
     @Test
-    fun streamsChangesToFactsAndKeepsThePartialAnswer() =
+    fun streamsChangesToTheProfileAndKeepsThePartialAnswer() =
         withCopy { chat, sql, settings ->
-            sql("INSERT INTO fact VALUES ('f1', 'IDENTITY', 'name', '\"Ada\"', '2026-01-01T00:00:00Z', NULL)")
+            sql(
+                "INSERT INTO thing VALUES ('f1', 'identity', 'name', '\"Ada\"', '2026-01-01T00:00:00Z', NULL, NULL, 0)",
+            )
             val partial = Reply.Stream(delta("partial"), holdOpen = true)
             fakes.start(listOf(complete, complete, complete, partial)).use { provider ->
                 settings.saveProvider(provider.baseUrl, "local-model", FAKE_API_KEY)
                 chat.events { events ->
                     val id = answer(chat, events, "", "one")
                     answer(chat, events, id, "two")
-                    sql("UPDATE fact SET value_json = '\"Lin\"' WHERE fact_id = 'f1'")
+                    sql("UPDATE thing SET value_json = '\"Lin\"' WHERE thing_id = 'f1'")
                     answer(chat, events, id, "three")
                     assertEquals(Outcome.Ok(Unit), chat.sendMessage(ChatInput(id, "four")))
                     assertEquals(ChatEvent.Start(id), events.receive())

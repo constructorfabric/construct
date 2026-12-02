@@ -52,11 +52,11 @@ class MemoryHolderTest {
             val holder = MemoryHolder(fake, backgroundScope)
             holder.settled()
 
-            fake.deleteMemoryFact("f1")
+            fake.deleteMemoryFact("t3")
             runCurrent()
 
             val state = holder.state.value
-            assertEquals(FakeConstruct.seededFacts.drop(1), state.facts)
+            assertEquals(FakeConstruct.seededFacts.dropLast(1), state.facts)
             assertFalse(state.loading)
             assertNull(state.failure)
         }

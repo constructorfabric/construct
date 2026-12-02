@@ -446,7 +446,7 @@ def sync_chat(chat_id, title):
 
 def sync_facts(properties):
     """Facts for the data file: `properties` is a list of (property, value) pairs."""
-    return [{"fact_id": f"f{number}", "entity_kind": "skill", "property": name, "value": value,
+    return [{"fact_id": f"f{number}", "entity_kind": "project", "property": name, "value": value,
              "stored_at": "2026-11-01T10:00:00Z"} for number, (name, value) in enumerate(properties, 1)]
 
 
@@ -455,7 +455,7 @@ def write_sync_data(path, chats, facts=None, sessions=None, hidden=()):
     The dashboard is the program's default one, a total, bars per day, two tables and the summary of a day, unless
     `hidden` names projects the person hides on the computer."""
     facts = facts or sync_facts([(f"Skill {number}", f"Level {number}") for number in range(1, 13)])
-    path.write_text(json.dumps({"zone": COMPUTER_ZONE, "facts": {"version": 1, "items": facts},
+    path.write_text(json.dumps({"zone": COMPUTER_ZONE, "facts": {"version": 1, "items": facts, "profile": facts},
                                 "chats": chats, "document": activity_document(hidden) if hidden else None,
                                 "sessions": sessions or []}))
 

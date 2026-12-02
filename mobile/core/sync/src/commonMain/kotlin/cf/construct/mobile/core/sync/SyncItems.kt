@@ -2,8 +2,9 @@ package cf.construct.mobile.core.sync
 
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.MemoryFact
+import cf.construct.mobile.core.model.MemoryLearned
+import cf.construct.mobile.core.model.MemoryLink
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -11,17 +12,50 @@ import kotlinx.serialization.json.JsonPrimitive
 /** What the copy shows for an item of a chat that this app cannot show: one line, and the chat goes on. */
 const val UNKNOWN_ITEM_LINE = "Something here cannot be shown in this version of the app."
 
-/** A fact of the computer, or null for one in a shape this app does not know: a kind of fact it has no name for. */
-internal fun fact(item: JsonObject): MemoryFact? =
+/**
+ * A thing of the computer's linked profile, or null for one in a shape this app does not know. The `fact` items
+ * that come before the profile are the old four-category facts: the copy no longer keeps them.
+ */
+internal fun thing(item: JsonObject): MemoryFact? =
     readOrNull {
-        item.text("kind").takeIf { it == "fact" }.required()
+        item.text("kind").takeIf { it == "thing" }.required()
         MemoryFact(
             factId = item.text("id").required(),
-            entityKind = enumOf<EntityKind>(item.text("entity_kind")).required(),
+            entityKind = item.text("entity_kind").required(),
             property = item.text("property").required(),
             value = item["value"]?.takeUnless { it is JsonNull }.required(),
             storedAt = item.text("time").required(),
-            tool = item.text("tool"),
+            space = item.text("space"),
+            owner = item.text("owner"),
+            cut = item["cut"]?.let { it as? JsonPrimitive }?.content == "true",
+        )
+    }
+
+/** A link between two things of the profile, or null for one in a shape this app does not know. */
+internal fun link(item: JsonObject): MemoryLink? =
+    readOrNull {
+        item.text("kind").takeIf { it == "link" }.required()
+        MemoryLink(
+            from = item.text("from").required(),
+            link = item.text("link").required(),
+            to = item.text("to").required(),
+            fields = item["fields"]?.takeUnless { it is JsonNull } ?: JsonObject(emptyMap()),
+        )
+    }
+
+/** A tool that taught the profile a thing, or null for one in a shape this app does not know. */
+internal fun learned(item: JsonObject): MemoryLearned? =
+    readOrNull {
+        item.text("kind").takeIf { it == "learned" }.required()
+        MemoryLearned(
+            factId = item.text("id").required(),
+            tool = item.text("tool").required(),
+            count =
+                item
+                    .number("count")
+                    ?.takeIf { it >= 0 }
+                    .required()
+                    .toLong(),
         )
     }
 

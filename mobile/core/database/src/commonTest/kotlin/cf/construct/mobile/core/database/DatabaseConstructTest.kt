@@ -10,7 +10,6 @@ import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DayMinutes
 import cf.construct.mobile.core.model.DocumentProblem
 import cf.construct.mobile.core.model.DocumentState
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
@@ -151,19 +150,15 @@ class DatabaseConstructTest {
             store.saveFacts(MemoryFacts(emptyList(), 2L))
             driver.execute(
                 null,
-                "INSERT INTO fact VALUES ('f9', 'ROLE', 'title', 'not json', '2026-01-01T08:00:00Z', NULL)",
+                "INSERT INTO thing VALUES ('f9', 'role', 'title', 'not json', '2026-01-01T08:00:00Z', NULL, NULL, 0)",
                 0,
             )
-            driver.execute(
-                null,
-                "INSERT INTO fact VALUES ('f8', 'GONE', 'title', '\"x\"', '2026-01-01T08:00:00Z', NULL)",
-                0,
-            )
+            driver.execute(null, "INSERT INTO link VALUES ('f9', 'works_on', 'f8', 'not json')", 0)
             assertEquals(Outcome.Failed(DatabaseConstruct.UNREADABLE), construct.memoryFacts.first())
             assertEquals(Outcome.Ok(2L), construct.getMemoryVersion())
-            driver.execute(null, "DELETE FROM fact WHERE fact_id = 'f9'", 0)
+            driver.execute(null, "DELETE FROM thing WHERE thing_id = 'f9'", 0)
             assertEquals(Outcome.Failed(DatabaseConstruct.UNREADABLE), construct.memoryFacts.first())
-            driver.execute(null, "DELETE FROM fact WHERE fact_id = 'f8'", 0)
+            driver.execute(null, "DELETE FROM link", 0)
             assertEquals(Outcome.Ok(MemoryFacts(emptyList(), 2L)), construct.memoryFacts.first())
         }
 
@@ -173,15 +168,15 @@ class DatabaseConstructTest {
             store.saveFacts(MemoryFacts(emptyList(), 2L))
             driver.execute(
                 null,
-                "INSERT INTO fact VALUES ('f9', 'ROLE', 'title', 'not json', '2026-01-01T08:00:00Z', NULL)",
+                "INSERT INTO thing VALUES ('f9', 'role', 'title', 'not json', '2026-01-01T08:00:00Z', NULL, NULL, 0)",
                 0,
             )
             val seen = collectFacts(construct)
             runCurrent()
             assertEquals(listOf(Outcome.Failed(DatabaseConstruct.UNREADABLE)), seen)
 
-            driver.execute(null, "DELETE FROM fact WHERE fact_id = 'f9'", 0)
-            driver.notifyListeners("fact")
+            driver.execute(null, "DELETE FROM thing WHERE thing_id = 'f9'", 0)
+            driver.notifyListeners("thing")
             runCurrent()
 
             assertEquals(Outcome.Ok(MemoryFacts(emptyList(), 2L)), seen.last())
@@ -336,7 +331,7 @@ class DatabaseConstructTest {
     @Test
     fun aFactWithFieldsOfItsOwnKeepsThem() {
         val value = buildJsonObject { put("city", "Paris") }
-        val fact = MemoryFact("f1", EntityKind.IDENTITY, "home", value, "2026-01-01T08:00:00Z", "editor")
+        val fact = MemoryFact("f1", "identity", "home", value, "2026-01-01T08:00:00Z", space = "work", owner = "f0")
         store.saveFacts(MemoryFacts(listOf(fact), 7L))
         assertEquals(MemoryFacts(listOf(fact), 7L), store.facts())
     }

@@ -15,7 +15,6 @@ import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DayBounds
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.GroupBy
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Source
@@ -88,7 +87,7 @@ class SyncEngineTest {
 
             assertEquals(listOf("f1", "f2", "f3"), copy.facts().facts.map { it.factId })
             assertEquals(
-                EntityKind.SKILL,
+                "project",
                 copy
                     .facts()
                     .facts
@@ -232,20 +231,66 @@ class SyncEngineTest {
         }
 
     @Test
-    fun aFactInAShapeThePhoneDoesNotKnowIsLeftOutAndTheOthersStay() =
+    fun aThingInAShapeThePhoneDoesNotKnowIsLeftOutAndTheOthersStay() =
         runTest {
             computer.facts =
                 listOf(
                     fact("f1"),
                     fact("f2", kind = "mood"),
                     buildJsonObject {
-                        put("kind", "fact")
+                        put("kind", "thing")
                         put("id", "f3")
                     },
                     fact("f4"),
                 )
             assertEquals(SyncResult.Done, engine.sync())
-            assertEquals(listOf("f1", "f4"), copy.facts().facts.map { it.factId })
+            assertEquals(listOf("f1", "f2", "f4"), copy.facts().facts.map { it.factId })
+        }
+
+    @Test
+    fun theOldFactsOfAComputerAreNotKeptButItsProfileIs() =
+        runTest {
+            computer.facts =
+                listOf(
+                    oldFact("old1"),
+                    fact("t1"),
+                    fact("t2"),
+                    oldFact("old2"),
+                    link("t1", "t2"),
+                    link("t1", "gone"),
+                    learned("t2", "editor", 3),
+                    learned("gone", "editor", 1),
+                )
+            assertEquals(SyncResult.Done, engine.sync())
+            val profile = copy.facts()
+            assertEquals(listOf("t1", "t2"), profile.facts.map { it.factId })
+            // A link or a source that names a thing the copy does not hold is left out.
+            assertEquals(listOf("t1" to "t2"), profile.links.map { it.from to it.to })
+            assertEquals(listOf("t2" to 3L), profile.learned.map { it.factId to it.count })
+        }
+
+    @Test
+    fun aThingKeepsItsSpaceItsOwnerAndThatItWasCut() =
+        runTest {
+            computer.facts =
+                listOf(
+                    buildJsonObject {
+                        put("kind", "thing")
+                        put("id", "c1")
+                        put("entity_kind", "commitment")
+                        put("property", "commitment")
+                        put("value", "{\"title\":\"A very long")
+                        put("time", "2026-11-01T10:00:00Z")
+                        put("space", "work")
+                        put("owner", "p1")
+                        put("cut", true)
+                    },
+                )
+            engine.sync()
+            val thing = copy.facts().facts.single()
+            assertEquals("work", thing.space)
+            assertEquals("p1", thing.owner)
+            assertTrue(thing.cut)
         }
 
     @Test

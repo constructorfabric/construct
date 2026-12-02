@@ -13,7 +13,14 @@ import cf.construct.mobile.core.model.MemoryFacts
 fun CopyStore.seedWithSampleData(): Boolean {
     if (memoryVersion() != null || syncRecord().computer != null) return false
     FakeConstruct.seededConversations.forEach { (summary, messages) -> saveConversation(summary, messages) }
-    saveFacts(MemoryFacts(FakeConstruct.seededFacts, FakeConstruct.FACTS_VERSION))
+    saveFacts(
+        MemoryFacts(
+            FakeConstruct.seededFacts,
+            FakeConstruct.FACTS_VERSION,
+            FakeConstruct.seededLinks,
+            FakeConstruct.seededLearned,
+        ),
+    )
     saveDocument(DocumentState(FakeConstruct.seededDocument, null))
     return true
 }

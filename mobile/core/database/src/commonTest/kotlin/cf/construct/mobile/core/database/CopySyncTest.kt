@@ -1,6 +1,8 @@
 package cf.construct.mobile.core.database
 
 import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.keys.ProviderSettings
+import cf.construct.mobile.core.model.ChatInput
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
@@ -9,9 +11,10 @@ import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.DayBounds
 import cf.construct.mobile.core.model.DocumentState
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.MemoryLearned
+import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Whose
@@ -22,7 +25,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -36,8 +42,12 @@ class CopySyncTest {
     private val store = CopyStore(newInMemoryDriver())
     private val construct = DatabaseConstruct(store, Dispatchers.Unconfined)
 
-    private val fact = MemoryFact("f1", EntityKind.SKILL, "skills", JsonPrimitive("Rust"), "2026-11-01T10:00:00Z")
-    private val other = MemoryFact("f2", EntityKind.ROLE, "title", JsonPrimitive("Engineer"), "2026-11-02T10:00:00Z")
+    private val fact = MemoryFact("f1", "project", "project", JsonPrimitive("Rust"), "2026-11-01T10:00:00Z")
+    private val other =
+        MemoryFact("f2", "commitment", "commitment", JsonPrimitive("Engineer"), "2026-11-02T10:00:00Z", owner = "f1")
+    private val link = MemoryLink("f1", "works_on", "f2", JsonObject(emptyMap()))
+    private val learned = MemoryLearned("f2", "editor", 3)
+    private val profile = MemoryFacts(listOf(fact, other), null, listOf(link), listOf(learned))
     private val input = DashboardInput.ForWidget(listOf(DayBounds("2026-11-01", "a", "b")), "total")
     private val numbers = DashboardNumbers(60, 1, emptyList(), emptyList(), hiddenProjectCount = 2)
     private val document = DashboardDocument("Week", Period.THIS_WEEK, Whose.OWN, emptyList())
@@ -291,4 +301,59 @@ class CopySyncTest {
             assertTrue(dashboard.size >= 2)
             assertEquals(emptyList(), construct.chatEvents.toList())
         }
+
+    @Test
+    fun aThingForgottenOnTheComputerLeavesTheCopyWithItsLinksAndSources() {
+        store.adoptComputer("A")
+        store.applySync(update(facts = FactsUpdate("tf1", profile)))
+        assertEquals(MemoryFacts(listOf(fact, other), 1L, listOf(link), listOf(learned)), store.facts())
+
+        // The computer forgot `f2`; its link and its source went with it.
+        store.applySync(update(facts = FactsUpdate("tf2", MemoryFacts(listOf(fact), null))))
+
+        assertEquals(MemoryFacts(listOf(fact), 2L), store.facts())
+        assertEquals("tf2", store.syncRecord().factsToken)
+    }
+
+    @Test
+    fun aResetLeavesNoThingLinkOrSourceInTheCopy() {
+        store.adoptComputer("A")
+        store.applySync(update(facts = FactsUpdate("tf1", profile)))
+
+        store.reset("m2")
+
+        assertEquals(MemoryFacts(emptyList(), null), store.facts())
+        assertNull(store.syncRecord().factsToken)
+    }
+
+    @Test
+    fun anotherComputerLeavesNoThingLinkOrSourceInTheCopy() {
+        store.adoptComputer("A")
+        store.applySync(update(facts = FactsUpdate("tf1", profile)))
+
+        store.adoptComputer("B")
+
+        assertEquals(MemoryFacts(emptyList(), null), store.facts())
+    }
+
+    @Test
+    fun theProfileTheChatGetsHasTheThingsByKindAsTheComputerGivesThem() {
+        val settings = ProviderSettings("http://localhost", "m", "k")
+        val request = answerRequest(ChatInput("c", "Hi"), settings, emptyList(), profile)
+        val sent =
+            Json
+                .parseToJsonElement(request)
+                .jsonObject
+                .getValue("profile")
+                .jsonObject
+                .getValue("categories")
+        val project =
+            """{"entity_kind":"project","facts":[""" +
+                """{"fact_id":"f1","property":"project","value":"Rust","stored_at":"2026-11-01T10:00:00Z"}]}"""
+        val commitment =
+            """{"entity_kind":"commitment","facts":[""" +
+                """{"fact_id":"f2","property":"commitment","value":"Engineer","owner":"f1",""" +
+                """"stored_at":"2026-11-02T10:00:00Z"}]}"""
+        assertEquals("[$project,$commitment]", sent.toString())
+    }
 }

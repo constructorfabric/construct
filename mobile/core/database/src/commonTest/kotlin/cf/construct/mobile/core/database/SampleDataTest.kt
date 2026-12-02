@@ -14,7 +14,15 @@ class SampleDataTest {
     fun anEmptyCopyGetsTheSeededFacts() {
         assertTrue(store.seedWithSampleData())
 
-        assertEquals(MemoryFacts(FakeConstruct.seededFacts, FakeConstruct.FACTS_VERSION), store.facts())
+        assertEquals(
+            MemoryFacts(
+                FakeConstruct.seededFacts,
+                FakeConstruct.FACTS_VERSION,
+                FakeConstruct.seededLinks,
+                FakeConstruct.seededLearned,
+            ),
+            store.facts(),
+        )
     }
 
     @Test

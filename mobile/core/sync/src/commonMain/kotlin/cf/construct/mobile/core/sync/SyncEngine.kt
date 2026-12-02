@@ -13,6 +13,7 @@ import cf.construct.mobile.core.database.CopyUpdate
 import cf.construct.mobile.core.database.DashboardUpdate
 import cf.construct.mobile.core.database.FactsUpdate
 import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.core.model.MemoryFacts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -179,9 +180,13 @@ class SyncEngine(
     ): FactsUpdate {
         progress(StepProgress(SyncStep.MEMORY))
         val read = channel.pages("sync-facts") { progress(StepProgress(SyncStep.MEMORY, copied = it)) }
-        val facts = read.items.mapNotNull(::fact)
-        progress(StepProgress(SyncStep.MEMORY, facts.size, facts.size, done = true))
-        return FactsUpdate(read.token, facts)
+        val things = read.items.mapNotNull(::thing)
+        val ids = things.mapTo(HashSet()) { it.factId }
+        // A link or a source of a thing that is not in the copy would point at nothing.
+        val links = read.items.mapNotNull(::link).filter { it.from in ids && it.to in ids }
+        val learned = read.items.mapNotNull(::learned).filter { it.factId in ids }
+        progress(StepProgress(SyncStep.MEMORY, things.size, things.size, done = true))
+        return FactsUpdate(read.token, MemoryFacts(things, null, links, learned))
     }
 
     private fun chats(
