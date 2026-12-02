@@ -343,10 +343,16 @@ impl Tool for ClaudeCode {
             ("assistant", Some(Content::Text(t))) if !t.is_empty() => (Role::Assistant, t),
             _ => return mark(),
         };
+        let scripted = line
+            .entrypoint
+            .as_deref()
+            .is_some_and(|e| e.starts_with("sdk"));
         let author = match (role, line.origin_kind) {
-            (Role::Assistant, _) | (_, None) => Author::Unknown,
             (Role::User, Some(kind)) if kind == "human" => Author::Person,
             (Role::User, Some(_)) => Author::Unattended,
+            // A session a script started (`claude -p`, the SDKs) writes no origin.
+            (Role::User, None) if scripted => Author::Unattended,
+            (Role::Assistant, _) | (Role::User, None) => Author::Unknown,
         };
         Parsed::Record(Record::Turn(Turn {
             tool: self.name().into(),
@@ -385,6 +391,9 @@ struct Line {
     /// never costs the turn.
     #[serde(default, rename = "origin", deserialize_with = "origin_kind")]
     origin_kind: Option<String>,
+    /// How the session was started: `cli` for a terminal, `sdk-*` for a script.
+    #[serde(default, deserialize_with = "plain_string")]
+    entrypoint: Option<String>,
 }
 
 fn origin_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -579,6 +588,17 @@ mod tests {
         );
         assert_eq!(author(""), Author::Unknown);
         assert_eq!(author(r#","origin":{}"#), Author::Unknown);
+        // A script's session has an entrypoint and no origin; an origin wins over it.
+        assert_eq!(author(r#","entrypoint":"sdk-cli""#), Author::Unattended);
+        assert_eq!(author(r#","entrypoint":"cli""#), Author::Unknown);
+        assert_eq!(
+            author(r#","entrypoint":"sdk-cli","origin":{"kind":"human"}"#),
+            Author::Person
+        );
+        // An entrypoint that is not a string gives no mark, and only a prompt can be unattended.
+        assert_eq!(author(r#","entrypoint":7"#), Author::Unknown);
+        let reply = line("assistant", r#","entrypoint":"sdk-cli""#, r#""ok""#);
+        assert_eq!(turn(parse(&reply)).author, Author::Unknown);
         // A shape that is not expected keeps the turn and gives no mark.
         for odd in [
             r#""human""#,
