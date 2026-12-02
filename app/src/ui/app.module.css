@@ -576,7 +576,8 @@
   overflow-wrap: anywhere;
 }
 
-.drillContent.drillContent {
+.drillContent.drillContent,
+.reportContent.reportContent {
   max-width: min(64rem, calc(100% - 2rem));
 }
 
@@ -846,4 +847,18 @@
 /* The title keeps the place it has on every page; the switch sits level with its top. */
 .trackerHead {
   align-items: flex-start;
+}
+
+.reportBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-height: min(34rem, 60vh);
+  overflow-y: auto;
+}
+
+.reportSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
