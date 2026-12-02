@@ -43,6 +43,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::handoff;
 use crate::model::{
     ANSWER_LIMIT, ModelSource, Target, read_capped, refuses_tools_with_reasoning, without_reasoning,
 };
@@ -122,14 +123,29 @@ pub enum Step<'a> {
     },
     /// The result of the call `id`.
     Result { id: &'a str, text: &'a str },
+    /// The harness's session that answers the turn: the chat notes it as the one that has seen the
+    /// conversation. Said again when the harness starts another.
+    Session(&'a str),
 }
 
 /// The turn a harness outside the chat answers.
 pub struct ExternalTurn<'a> {
     pub conversation: &'a str,
     pub message: &'a str,
-    /// The conversation has had an answer before, so the harness continues its own session.
-    pub resume: bool,
+    /// The session that has seen every turn before this message: the harness continues it. None
+    /// when there is none, and a new session starts.
+    pub resume: Option<&'a str>,
+    /// The id for a new session.
+    pub fresh: &'a str,
+    /// The conversation before this message as a text, for a new session. Empty when there is none.
+    pub earlier: &'a str,
+    /// The person's facts for this turn: the text of the `recall_facts` result, or the one that
+    /// says memory is off. As the facts are, not quoted: a harness that puts them in a block
+    /// quotes them with `handoff::quote`, as `earlier` already is.
+    pub facts: &'a str,
+    /// The facts differ from those the conversation held before this turn. A session that is
+    /// continued gets them only then; a new one always does.
+    pub facts_changed: bool,
     pub cancel: &'a CancellationToken,
 }
 
@@ -263,6 +279,8 @@ struct Running {
     cancel: CancellationToken,
     /// The time of the user turn this call answers, once it is stored.
     turn: Option<String>,
+    /// A harness outside the chat answers it.
+    external: bool,
 }
 
 struct Inner {
@@ -536,15 +554,14 @@ impl Chat {
             out(&event_error("no model"));
             return;
         }
-        let slot = self.acquire_with_stop(&conversation, &cancel);
-        // A harness outside the chat has one session for a conversation: one turn at a time.
-        if external.is_some()
-            && lock(&inner.running)
-                .iter()
-                .filter(|r| r.conversation == conversation)
-                .count()
-                > 1
-        {
+        let slot = self.acquire_with_stop(&conversation, &cancel, external.is_some());
+        // A harness outside the chat has one session for a conversation: one turn at a time, and
+        // no model answer beside it. A model turn stored while the harness answers would come
+        // after what the session has seen, but before the marker that says it saw everything.
+        // Both sides register before they look, so two that meet are both told `busy`.
+        if lock(&inner.running).iter().any(|r| {
+            r.conversation == conversation && r.id != slot.id && (r.external || external.is_some())
+        }) {
             drop(slot);
             out(&event_error("busy"));
             return;
@@ -562,9 +579,6 @@ impl Chat {
             }
         };
 
-        let resume = history
-            .iter()
-            .any(|r| matches!(r, Record::Turn(t) if t.role == Role::Assistant));
         let mut last = history.iter().filter_map(|r| millis(r.time())).max();
         // A failed answer with no text leaves its user turn as the last record: sending the same
         // text again is a retry and answers that turn, it does not store the message a second
@@ -585,6 +599,34 @@ impl Chat {
         }
         .filter(|time| !self.answering(&conversation, time));
         let message = request.message.clone();
+        // The records before this message; a retried message is not one of them.
+        let before = match &retried {
+            Some(time) => {
+                let at = history
+                    .iter()
+                    .rposition(|r| matches!(r, Record::Turn(t) if &t.time == time));
+                &history[..at.unwrap_or(history.len())]
+            }
+            None => &history[..],
+        };
+        // What a harness with a session of its own has seen of them. The conversation so far is
+        // made for every turn of such a harness: it goes to a session that has not seen it,
+        // whichever way that is found out when the turn runs.
+        let (resume, earlier, fresh) = if external.is_some() {
+            (
+                handoff::session(before),
+                handoff::earlier(before),
+                // The first session of a conversation has its id; a later one must not take a
+                // used id.
+                if handoff::used(before) {
+                    Uuid::new_v4().to_string()
+                } else {
+                    conversation.clone()
+                },
+            )
+        } else {
+            (None, String::new(), String::new())
+        };
         let user = Record::Turn(Turn {
             tool: SOURCE.into(),
             session: conversation.clone(),
@@ -606,21 +648,35 @@ impl Chat {
             out(&event_error("cannot save"));
             return;
         };
+        let user_time = turn.clone();
         self.claim(slot.id, turn);
         drop(intake);
         if !out(&json!({ "event": "start", "conversation": conversation }).to_string()) {
             return;
         }
         if let Some(external) = external {
+            let Ok((facts, facts_changed)) = self
+                .recall(&conversation, &history, before, &mut last)
+                .await
+            else {
+                drop(slot);
+                out(&event_error("cannot save"));
+                return;
+            };
             let end = self
                 .answer_external(
                     external.as_ref(),
                     ExternalTurn {
                         conversation: &conversation,
                         message: &message,
-                        resume,
+                        resume: resume.as_deref(),
+                        fresh: &fresh,
+                        earlier: &earlier,
+                        facts: &facts,
+                        facts_changed,
                         cancel: &cancel,
                     },
+                    &user_time,
                     &mut last,
                     out,
                 )
@@ -638,7 +694,7 @@ impl Chat {
             return;
         };
         if self
-            .recall(&conversation, &history, &mut last)
+            .recall(&conversation, &history, &history, &mut last)
             .await
             .is_err()
         {
@@ -646,7 +702,7 @@ impl Chat {
             out(&event_error("cannot save"));
             return;
         }
-        let Ok(records) = self.read(&conversation) else {
+        let Ok(records) = self.read_for_model(&conversation) else {
             drop(slot);
             out(&event_error("cannot read"));
             return;
@@ -691,6 +747,7 @@ impl Chat {
         &self,
         external: &dyn External,
         turn: ExternalTurn<'_>,
+        since: &str,
         last: &mut Option<i64>,
         out: &mut dyn FnMut(&str) -> bool,
     ) -> End {
@@ -698,6 +755,7 @@ impl Chat {
         let mut text = String::new();
         let mut saved = true;
         let mut gone = false;
+        let mut session: Option<String> = None;
         let outcome = {
             let mut step = |step: Step<'_>| -> bool {
                 if !saved {
@@ -708,6 +766,7 @@ impl Chat {
                     return false;
                 }
                 match step {
+                    Step::Session(id) => session = Some(id.to_owned()),
                     Step::Text(piece) => {
                         text.push_str(piece);
                         gone = !out(&Piece::Text(piece).event());
@@ -758,6 +817,17 @@ impl Chat {
         if !saved {
             return End::Failed(Failure::CannotSave);
         }
+        // The marker says the session has seen everything stored so far, so it is written only
+        // for an answer that ended by itself, and when nobody else stored a message meanwhile (a
+        // phone message lands before it). After a failure or a stop the harness may not have kept
+        // the message, and the facts that came with it: the next turn then starts a session of
+        // its own, from the records.
+        if let (Some(id), Outcome::Done, false) = (&session, &outcome, gone)
+            && !self.written_elsewhere(&conversation, since)
+            && self.store_marker(&conversation, last, id).is_err()
+        {
+            return End::Failed(Failure::CannotSave);
+        }
         match outcome {
             _ if gone => End::Stopped,
             Outcome::Done => End::Done,
@@ -766,34 +836,87 @@ impl Chat {
         }
     }
 
+    /// Whether a message of the person was stored in the conversation after the turn stored at
+    /// `since`: nothing else of the answer is a user turn. A conversation that cannot be read, or
+    /// that no longer holds the turn, counts as written to. `chat-delete` and the erase wait for a
+    /// running answer, so the turn can only be removed by a change to the files from outside this
+    /// process; no marker is then the safe answer.
+    fn written_elsewhere(&self, conversation: &str, since: &str) -> bool {
+        let Ok(records) = self.read(conversation) else {
+            return true;
+        };
+        let Some(at) = records
+            .iter()
+            .position(|r| matches!(r, Record::Turn(t) if t.time == since))
+        else {
+            return true;
+        };
+        records[at + 1..]
+            .iter()
+            .any(|r| matches!(r, Record::Turn(t) if t.role == Role::User))
+    }
+
     /// Store the `recall_facts` call and its result after the user's turn when the text of the
-    /// result differs from the last one in `history` (none yet counts as no facts).
+    /// result differs from the last one in `history` (none yet counts as no facts). Answers the
+    /// text and whether it differs from the last one in `before`, the records before the message
+    /// (the same as `history`, but for a retried message, whose failed attempt may have stored
+    /// the pair already): a harness that keeps a session is told only of facts that changed.
     async fn recall(
         &self,
         conversation: &str,
         history: &[Record],
+        before: &[Record],
         last: &mut Option<i64>,
-    ) -> io::Result<()> {
+    ) -> io::Result<(String, bool)> {
         let inner = &self.inner;
         let text = if inner.facts.enabled() {
             recall::facts(&inner.client, inner.facts.as_ref()).await
         } else {
             recall::MEMORY_OFF.to_string()
         };
-        if text == recall::last_result(history) {
-            return Ok(());
+        if text != recall::last_result(history) {
+            self.store_hidden_pair(conversation, last, recall::NAME, "{}", &text)?;
         }
+        let changed = text != recall::last_result(before);
+        Ok((text, changed))
+    }
+
+    /// Store the hidden pair that says `session` has seen the conversation up to here.
+    fn store_marker(
+        &self,
+        conversation: &str,
+        last: &mut Option<i64>,
+        session: &str,
+    ) -> io::Result<()> {
+        self.store_hidden_pair(
+            conversation,
+            last,
+            handoff::SEEN,
+            &handoff::marker_arguments(session),
+            handoff::SEEN_RESULT,
+        )
+    }
+
+    /// Store a synthetic call of the chat's own, `name` with `arguments`, and its `result`.
+    fn store_hidden_pair(
+        &self,
+        conversation: &str,
+        last: &mut Option<i64>,
+        name: &str,
+        arguments: &str,
+        result: &str,
+    ) -> io::Result<()> {
         let call_id = format!("call_{}", Uuid::new_v4().simple());
         self.store(&Record::ToolCall(ToolCall {
             tool: SOURCE.into(),
             session: conversation.into(),
             time: next_time(last),
             call_id: call_id.clone(),
-            name: recall::NAME.into(),
-            arguments: "{}".into(),
+            name: name.into(),
+            arguments: arguments.into(),
         }))
         .map(|_| ())?;
-        self.store_result(conversation, last, &call_id, &text)
+        self.store_result(conversation, last, &call_id, result)
     }
 
     /// The stored records of the conversation a request names: none for a new one, and the
@@ -817,17 +940,23 @@ impl Chat {
     #[must_use]
     pub fn acquire(&self, conversation: &str) -> (Slot, CancellationToken) {
         let cancel = CancellationToken::new();
-        let slot = self.acquire_with_stop(conversation, &cancel);
+        let slot = self.acquire_with_stop(conversation, &cancel, false);
         (slot, cancel)
     }
 
-    fn acquire_with_stop(&self, conversation: &str, cancel: &CancellationToken) -> Slot {
+    fn acquire_with_stop(
+        &self,
+        conversation: &str,
+        cancel: &CancellationToken,
+        external: bool,
+    ) -> Slot {
         let id = self.inner.next_call.fetch_add(1, Ordering::SeqCst);
         lock(&self.inner.running).push(Running {
             id,
             conversation: conversation.to_string(),
             cancel: cancel.clone(),
             turn: None,
+            external,
         });
         Slot {
             inner: Arc::clone(&self.inner),
@@ -851,6 +980,12 @@ impl Chat {
 
     fn read(&self, conversation: &str) -> io::Result<Vec<Record>> {
         lock(&self.inner.sink).read_session(SOURCE, conversation)
+    }
+
+    /// The records a model is shown: without the markers of a harness's session, a call it was
+    /// never offered.
+    fn read_for_model(&self, conversation: &str) -> io::Result<Vec<Record>> {
+        self.read(conversation).map(handoff::without_markers)
     }
 
     /// Appends one record and makes it durable (the session only, never the readers' progress).
@@ -925,7 +1060,7 @@ impl Chat {
             if let Err(end) = self.run_calls(&run, conversation, calls, last, emit).await {
                 return end;
             }
-            records = match self.read(conversation) {
+            records = match self.read_for_model(conversation) {
                 Ok(records) => records,
                 Err(_) => return End::Failed(Failure::Internal),
             };
@@ -1240,8 +1375,8 @@ impl Chat {
     }
 
     /// The JSON lines for `chat-get`, one per record, oldest first. The tool records are marked
-    /// `hidden`: the window does not show them. A call that is not the facts call also gets an entry
-    /// of its own, a turn of the role `tool` whose text is its line, made from the stored arguments
+    /// `hidden`: the window does not show them. A call that is not one of the chat's own (the facts,
+    /// the marker of a harness's session: [`handoff::hidden`]) also gets an entry of its own, a turn of the role `tool` whose text is its line, made from the stored arguments
     /// so it reads the same after a restart.
     #[must_use]
     pub fn get(&self, conversation: &str) -> Vec<String> {
@@ -1268,7 +1403,7 @@ impl Chat {
                         "name": c.name,
                         "arguments": c.arguments,
                     })];
-                    if c.name != recall::NAME {
+                    if !handoff::hidden(&c.name) {
                         entries.push(json!({
                             "kind": "turn",
                             "role": "tool",

@@ -37,7 +37,7 @@
 //!   with a gap would keep it under the same token.
 //! * `sync-chats`: one `chat` item per chat started on this computer (`id`, `title`, `started`,
 //!   `count` of its items); `sync-chat` with an `id` gives that chat's `message` items (`role`,
-//!   `time`, `text`) and `tool` items (`time`, `line`). The hidden `recall_facts` calls are not
+//!   `time`, `text`) and `tool` items (`time`, `line`). The hidden calls of the chat (`recall_facts`, the marker of a Claude Code session) are not
 //!   in a chat.
 //! * `sync-document`: the dashboard `document` and the `zone` (the name of the computer's time
 //!   zone), on one line of their own.
@@ -251,7 +251,7 @@ pub fn chat_items(records: &[Record], line: &dyn Fn(&str, &str) -> String) -> Ve
                 "time": t.time,
                 "text": t.text,
             })),
-            Record::ToolCall(c) if c.name != chat_core::recall::NAME => Some(json!({
+            Record::ToolCall(c) if !chat_core::handoff::hidden(&c.name) => Some(json!({
                 "kind": "tool",
                 "time": c.time,
                 "line": line(&c.name, &c.arguments),

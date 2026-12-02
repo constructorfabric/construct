@@ -16,6 +16,7 @@
 
 pub mod chat;
 pub mod fixture;
+pub mod handoff;
 pub mod model;
 pub mod model_test;
 pub mod recall;
