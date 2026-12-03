@@ -14,13 +14,21 @@ struct ChatMessagesScreen: View {
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
-                        ForEach(Array(thread.messages.enumerated()), id: \.offset) { index, message in
-                            ChatMessageRow(
-                                message: message,
-                                bubbleWidth: (space.size.width - 2 * ConstructTheme.Space.large)
-                                    * ConstructTheme.ControlSize.bubbleWidth,
-                                emphasized: state.answering && index == newestTool
-                            )
+                        ForEach(ChatRow.rows(thread.messages)) { row in
+                            switch row {
+                            case let .message(index):
+                                ChatMessageRow(
+                                    message: thread.messages[index],
+                                    bubbleWidth: (space.size.width - 2 * ConstructTheme.Space.large)
+                                        * ConstructTheme.ControlSize.bubbleWidth
+                                )
+                            case let .tools(range):
+                                // A run of tool lines is one folded unit; the records keep every line.
+                                ChatToolGroup(
+                                    lines: thread.messages[range].map(\.text),
+                                    moving: state.answering && range.last == newestTool
+                                )
+                            }
                         }
                         if let reply = visibleReply {
                             replyNotice(reply)
@@ -67,10 +75,62 @@ struct ChatMessagesScreen: View {
     }
 }
 
+/// One row of the thread: a message, or the run of tool lines that follow one another.
+private enum ChatRow: Identifiable {
+    case message(Int)
+    case tools(Range<Int>)
+
+    /// The position of the first message of the row: messages only grow at the end, so it is stable.
+    var id: Int {
+        switch self {
+        case let .message(index): index
+        case let .tools(range): range.lowerBound
+        }
+    }
+
+    static func rows(_ messages: [ChatMessage]) -> [ChatRow] {
+        var rows: [ChatRow] = []
+        for (index, message) in messages.enumerated() {
+            if message.role != .tool {
+                rows.append(.message(index))
+            } else if case let .tools(range)? = rows.last {
+                rows[rows.count - 1] = .tools(range.lowerBound ..< index + 1)
+            } else {
+                rows.append(.tools(index ..< index + 1))
+            }
+        }
+        return rows
+    }
+}
+
+/// The folded run of tool calls: the current call while the answer goes on, "Used N tools" after.
+private struct ChatToolGroup: View {
+    let lines: [String]
+    let moving: Bool
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    InlineNotice(text: line, icon: "ChatTool")
+                }
+            }
+            .padding(.top, ConstructTheme.Space.small)
+        } label: {
+            InlineNotice(
+                text: moving ? (lines.last ?? "") : (lines.count == 1 ? "Used 1 tool" : "Used \(lines.count) tools"),
+                icon: "ChatTool",
+                emphasized: moving
+            )
+        }
+        .tint(ConstructTheme.color(.foreground))
+    }
+}
+
 private struct ChatMessageRow: View {
     let message: ChatMessage
     let bubbleWidth: CGFloat
-    let emphasized: Bool
 
     var body: some View {
         switch message.role {
@@ -91,7 +151,8 @@ private struct ChatMessageRow: View {
             ChatAnswer(text: message.text)
                 .foregroundStyle(ConstructTheme.color(.foreground))
         case .tool:
-            InlineNotice(text: message.text, icon: "ChatTool", emphasized: emphasized)
+            // Tool lines are shown by ChatToolGroup.
+            EmptyView()
         }
     }
 }

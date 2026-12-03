@@ -1,6 +1,7 @@
 package cf.construct.mobile.feature.chat
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,7 +15,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -218,18 +220,87 @@ private fun ThreadMessages(
             if (reply != null) {
                 item("reply") { ReplyNotice(reply, state.modelReady, actions) }
             }
-            itemsIndexed(messages.asReversed(), key = { index, _ -> messages.lastIndex - index }) { index, message ->
-                ThreadMessage(message, emphasized = state.answering && messages.lastIndex - index == newestTool)
+            items(messages.rows().asReversed(), key = { it.start }) { row ->
+                when (row) {
+                    is ThreadRow.One -> {
+                        ThreadMessage(row.message)
+                    }
+
+                    // A run of tool lines is one folded unit; the records keep every line.
+                    is ThreadRow.Tools -> {
+                        ToolGroup(
+                            lines = row.lines,
+                            moving = state.answering && row.start + row.lines.lastIndex == newestTool,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One row of the thread: a message, or the run of tool lines that follow one another. */
+private sealed interface ThreadRow {
+    /** The position of its first message; messages only grow at the end, so it is stable. */
+    val start: Int
+
+    data class One(
+        override val start: Int,
+        val message: ChatMessage,
+    ) : ThreadRow
+
+    data class Tools(
+        override val start: Int,
+        val lines: List<String>,
+    ) : ThreadRow
+}
+
+private fun List<ChatMessage>.rows(): List<ThreadRow> {
+    val rows = mutableListOf<ThreadRow>()
+    forEachIndexed { index, message ->
+        val last = rows.lastOrNull()
+        when {
+            message.role != ChatRole.TOOL -> rows += ThreadRow.One(index, message)
+            last is ThreadRow.Tools -> rows[rows.lastIndex] = last.copy(lines = last.lines + message.text)
+            else -> rows += ThreadRow.Tools(index, listOf(message.text))
+        }
+    }
+    return rows
+}
+
+/** The folded run of tool calls: the current call while the answer goes on, "Used N tools" after. */
+@Composable
+private fun ToolGroup(
+    lines: List<String>,
+    moving: Boolean,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+        ChatNotice(
+            if (moving) {
+                lines.last()
+            } else if (lines.size == 1) {
+                "Used 1 tool"
+            } else {
+                "Used ${lines.size} tools"
+            },
+            modifier =
+                Modifier.clickable(onClickLabel = if (open) "Fold the tool lines" else "Show the tool lines") {
+                    open = !open
+                },
+            icon = ChatIcons.tool,
+            emphasized = moving,
+        )
+        if (open) {
+            for (line in lines) {
+                ChatNotice(line, icon = ChatIcons.tool)
             }
         }
     }
 }
 
 @Composable
-private fun ThreadMessage(
-    message: ChatMessage,
-    emphasized: Boolean,
-) {
+private fun ThreadMessage(message: ChatMessage) {
     val scheme = MaterialTheme.colorScheme
     when (message.role) {
         ChatRole.USER -> {
@@ -247,9 +318,8 @@ private fun ThreadMessage(
             MarkdownAnswer(message.text)
         }
 
-        ChatRole.TOOL -> {
-            ChatNotice(message.text, icon = ChatIcons.tool, emphasized = emphasized)
-        }
+        // Tool lines are shown by ToolGroup.
+        ChatRole.TOOL -> {}
     }
 }
 
