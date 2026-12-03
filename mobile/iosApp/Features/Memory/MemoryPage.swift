@@ -5,8 +5,8 @@ import SwiftUI
 struct MemoryPage: View {
     @StateObject private var model: MemoryModel
 
-    init(construct: Construct) {
-        _model = StateObject(wrappedValue: MemoryModel(construct: construct))
+    init(construct: Construct, copy: CopyStore) {
+        _model = StateObject(wrappedValue: MemoryModel(construct: construct, copy: copy))
     }
 
     var body: some View {
@@ -22,8 +22,8 @@ final class MemoryModel: ObservableObject {
     private let holder: MemoryHolder
     private let scope = UiScope()
 
-    init(construct: Construct) {
-        holder = MemoryHolder(construct: construct, scope: scope)
+    init(construct: Construct, copy: CopyStore) {
+        holder = MemoryHolder(construct: construct, scope: scope, record: { copy.syncRecord() })
         state = FlowState(holder.state)
     }
 

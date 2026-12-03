@@ -79,7 +79,7 @@ struct RootView: View {
                     active: selected == .chat,
                     openSettings: { selected = .settings }
                 )
-            case .memory: MemoryPage(construct: composition.construct)
+            case .memory: MemoryPage(construct: composition.construct, copy: composition.copy)
             case .dashboard:
                 DashboardPage(
                     construct: composition.construct,

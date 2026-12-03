@@ -32,6 +32,10 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":core:construct"))
+            // The holder reads the time zone of the computer's days from what the copy remembers.
+            api(project(":core:database"))
+            implementation(libs.datetime)
+            implementation(libs.serialization.json)
             implementation(libs.compose.runtime)
         }
         androidMain.dependencies {
