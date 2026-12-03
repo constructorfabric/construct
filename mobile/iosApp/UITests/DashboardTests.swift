@@ -21,6 +21,7 @@ final class DashboardTests: ComputerTestCase {
         verifyEmptyBeforeTheFirstCopy()
         try pairAndCopy(fixture)
         try verifyTodayWithEveryWidgetKind()
+        verifyTheTimeTracker()
         verifyThePreviousDayAndWeek()
         verifyPickingADate()
         verifyADayAndAWeekTheComputerSentNothingFor()
@@ -38,6 +39,11 @@ final class DashboardTests: ComputerTestCase {
         XCTAssertTrue(empty.label.hasPrefix("Nothing from your computer yet"), "the empty state says \(empty.label)")
         XCTAssertFalse(element("dashboard-widget-total").exists)
         shot("dashboard-empty")
+        openTimeTracker()
+        XCTAssertTrue(element("tracker-empty").waitForExistence(timeout: 10), "no empty Time tracker")
+        XCTAssertFalse(element("tracker-total").exists)
+        shot("tracker-empty")
+        leaveTimeTracker()
     }
 
     private func pairAndCopy(_ fixture: NWEndpoint.Port) throws {
@@ -84,6 +90,38 @@ final class DashboardTests: ComputerTestCase {
         app.swipeUp()
         shot("dashboard-today-lower")
         app.swipeDown()
+    }
+
+    /// The Time tracker shows the computer's numbers for the same day and week as the Dashboard, the time of the last
+    /// update, a day and a week the computer did not send as "not sent", and nothing that changes the computer.
+    private func verifyTheTimeTracker() {
+        openTimeTracker()
+        expectLabel(app.staticTexts["tracker-total"], time(int("today.minutes")), "the Time tracker of today")
+        XCTAssertTrue(element("tracker-updated").label.hasPrefix("Updated "), "the time of the update")
+        XCTAssertEqual(elements(startingWith: "tracker-spent-").count, 2, "a row for each project of today")
+        XCTAssertEqual(elements(startingWith: "tracker-task-").count, 2, "a task for each session of today")
+        XCTAssertFalse(element("tracker-not-sent").exists)
+        XCTAssertFalse(element("tracker-next").isEnabled, "the page can go into the future")
+        shot("tracker-day")
+        app.segmentedControls["tracker-by"].buttons["Activity types"].tap()
+        XCTAssertTrue(element("tracker-spent-Planning").waitForExistence(timeout: 10) || !elements(startingWith: "tracker-spent-").isEmpty, "no activity row")
+        shot("tracker-activity")
+        app.segmentedControls["tracker-by"].buttons["Tickets"].tap()
+        XCTAssertTrue(elements(startingWith: "tracker-spent-").count >= 2, "no ticket rows")
+        shot("tracker-ticket")
+
+        element("tracker-previous").tap()
+        expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.minutes")), "the Time tracker of yesterday")
+        app.segmentedControls["tracker-span"].buttons["Week"].tap()
+        expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.week.minutes")), "the Time tracker's week")
+        shot("tracker-week")
+        for _ in 0..<3 { element("tracker-previous").tap() }
+        let notSent = element("tracker-not-sent")
+        XCTAssertTrue(notSent.waitForExistence(timeout: 10), "no line for a week not sent")
+        XCTAssertTrue(notSent.label.hasPrefix("Your computer has not sent"), "the line says \(notSent.label)")
+        XCTAssertFalse(app.staticTexts["tracker-total"].exists, "numbers where nothing was sent")
+        shot("tracker-not-sent")
+        leaveTimeTracker()
     }
 
     /// Moving back by a day, and by a week, shows the numbers the copy holds for that day and week.
@@ -198,9 +236,23 @@ final class DashboardTests: ComputerTestCase {
         openDashboard()
         XCTAssertTrue(element("dashboard-empty").waitForExistence(timeout: 10), "no empty state after unpairing")
         XCTAssertFalse(element("dashboard-widget-total").exists)
+        openTimeTracker()
+        XCTAssertTrue(element("tracker-empty").waitForExistence(timeout: 10), "no empty Time tracker after unpairing")
+        leaveTimeTracker()
     }
 
     // MARK: Helpers
+
+    private func openTimeTracker() {
+        openDashboard()
+        element("open-time-tracker").tap()
+        XCTAssertTrue(app.navigationBars["Time tracker"].waitForExistence(timeout: 5))
+    }
+
+    private func leaveTimeTracker() {
+        app.navigationBars["Time tracker"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
+    }
 
     private func restart() {
         app.terminate()
