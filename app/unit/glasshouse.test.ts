@@ -117,10 +117,15 @@ describe('what a failed load means', () => {
 });
 
 describe('the screenshot handling of each system', () => {
-  it('hides the window on macOS, tells the person on Linux and does nothing on Windows', () => {
-    expect(screenshotModeOf('darwin')).toBe('protected');
-    expect(screenshotModeOf('linux')).toBe('open');
-    expect(screenshotModeOf('win32')).toBe('none');
+  it.each([
+    ['darwin', false, 'protected'],
+    ['darwin', true, 'allowed'],
+    ['linux', false, 'open'],
+    ['linux', true, 'open'],
+    ['win32', false, 'none'],
+    ['win32', true, 'none'],
+  ] as const)('on %s with captures allowed %s, is %s', (platform, captureAllowed, mode) => {
+    expect(screenshotModeOf(platform, captureAllowed)).toBe(mode);
   });
 
   const standIn = () => {
@@ -142,8 +147,8 @@ describe('the screenshot handling of each system', () => {
     expect(calls).toEqual([true, false]);
   });
 
-  it('leaves the window alone where the system has no protection', () => {
-    for (const mode of ['open', 'none'] as const) {
+  it('leaves the window alone in every mode but protected', () => {
+    for (const mode of ['allowed', 'open', 'none'] as const) {
       const { calls, window } = standIn();
       const guard = new ScreenGuard(mode);
       guard.show(window);

@@ -21,10 +21,10 @@ export type BlockedAction = 'download' | 'print' | 'tools';
 
 /**
  * What the system lets restricted mode do about a screenshot of the page: `protected` (the window
- * is hidden from captures), `open` (it cannot be blocked, and the person is told), `none` (this
- * system has no handling).
+ * is hidden from captures), `allowed` (it could be, but the Mac's user default lets captures show
+ * it), `open` (it cannot be blocked, and the person is told), `none` (this system has no handling).
  */
-export type ScreenshotMode = 'protected' | 'open' | 'none';
+export type ScreenshotMode = 'protected' | 'allowed' | 'open' | 'none';
 
 export interface GlasshouseState {
   /** The address the page is on, or the one it is going to. Empty before the first one. */
@@ -160,10 +160,24 @@ export function problemOf(code: number): GlasshouseProblem {
   }
 }
 
-/** The screenshot handling of a system: macOS hides the window, Linux cannot, Windows has none. */
-export function screenshotModeOf(platform: NodeJS.Platform): ScreenshotMode {
+/**
+ * The macOS user default that lets screenshots and screen recordings show the page, for a demo:
+ * `defaults write cf.construct.browser GlasshouseAllowsCapture -bool true`, then restart the app.
+ * That is the packaged app's domain; a development run reads `com.github.Electron`. Settings does
+ * not show it; the rest of restricted mode stays on.
+ */
+export const CAPTURE_USER_DEFAULT = 'GlasshouseAllowsCapture';
+
+/**
+ * The screenshot handling of a system: macOS hides the window unless its user default allows
+ * captures, Linux cannot, Windows has none.
+ */
+export function screenshotModeOf(
+  platform: NodeJS.Platform,
+  captureAllowed: boolean,
+): ScreenshotMode {
   if (platform === 'darwin') {
-    return 'protected';
+    return captureAllowed ? 'allowed' : 'protected';
   }
   return platform === 'linux' ? 'open' : 'none';
 }
