@@ -1,6 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, systemPreferences } from 'electron';
 import started from 'electron-squirrel-startup';
 import {
   agentBinaryPath,
@@ -51,6 +51,7 @@ import {
 import { createCopyHandler, createLinkHandler, createPaneHandler } from './external-calls';
 import { COPY_TEXT_CHANNEL, OPEN_LINK_CHANNEL, OPEN_PANE_CHANNEL } from './external';
 import {
+  CAPTURE_USER_DEFAULT,
   GLASSHOUSE_GO_CHANNEL,
   GLASSHOUSE_HIDE_CHANNEL,
   GLASSHOUSE_SHOW_CHANNEL,
@@ -348,7 +349,13 @@ function startApp(): void {
       settings.answerCollection(answer),
     );
     // The web page of the Glasshouse page is made when the page is first opened, and stays.
-    const glasshouse = new Glasshouse(() => mainWindow, process.env);
+    const glasshouse = new Glasshouse(
+      () => mainWindow,
+      process.env,
+      process.platform,
+      process.platform === 'darwin' &&
+        systemPreferences.getUserDefault(CAPTURE_USER_DEFAULT, 'boolean'),
+    );
     ipcMain.handle(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => glasshouse.show(bounds));
     ipcMain.handle(GLASSHOUSE_HIDE_CHANNEL, () => {
       glasshouse.hide();

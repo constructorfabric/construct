@@ -85,7 +85,8 @@ function configureSession(ses: Session): void {
  * - the sandbox header on every document, so the page cannot print;
  * - the refused shortcuts (print, developer tools) and print, each said in the app's window;
  * - the clipboard, kept to the page and put back when it loses the focus;
- * - the window kept out of screenshots while the page is shown, or a notice where it cannot be;
+ * - the window kept out of screenshots while the page is shown, unless the Mac's user default
+ *   allows them, or a notice where it cannot be;
  * - the start address, and a page that closed itself shown as stopped, with Reload.
  * Like the link panel's, the page gets no download, no developer tools and no permission prompt;
  * unlike it, it gets no permission at all and keeps Electron's choice of client certificate.
@@ -109,9 +110,10 @@ export class Glasshouse {
   constructor(
     private readonly window: () => BrowserWindow | null,
     private readonly env: Readonly<Record<string, string | undefined>>,
-    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly platform: NodeJS.Platform,
+    captureAllowed: boolean,
   ) {
-    this.screenshot = screenshotModeOf(platform);
+    this.screenshot = screenshotModeOf(platform, captureAllowed);
     this.screen = new ScreenGuard(this.screenshot);
     this.page = new BrowserPage(window, {
       partition: GLASSHOUSE_PARTITION,

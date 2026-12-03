@@ -8,12 +8,13 @@ const { GLASSHOUSE_STATE_CHANNEL } = await import('../src/glasshouse');
 
 const bounds = { x: 0, y: 0, width: 100, height: 100 };
 
-const make = (platform: NodeJS.Platform, env: Record<string, string> = {}) => {
+const make = (platform: NodeJS.Platform, captureAllowed = false) => {
   const stand = standInWindow(GLASSHOUSE_STATE_CHANNEL);
   const glasshouse = new Glasshouse(
     () => stand.window as never,
-    { CONSTRUCT_GLASSHOUSE_URL: 'https://example.com/', ...env },
+    { CONSTRUCT_GLASSHOUSE_URL: 'https://example.com/' },
     platform,
+    captureAllowed,
   );
   return { ...stand, glasshouse };
 };
@@ -33,6 +34,15 @@ describe('the Glasshouse page, on a window stand-in', () => {
     expect(protection).toEqual([true, false]);
     glasshouse.show(bounds);
     expect(protection).toEqual([true, false, true]);
+  });
+
+  it('on macOS with captures allowed, leaves the window open to them and opens the start address at once', () => {
+    const { glasshouse, protection } = make('darwin', true);
+    const state = glasshouse.show(bounds);
+    glasshouse.hide();
+    expect(protection).toEqual([]);
+    expect(state).toMatchObject({ screenshot: 'allowed', waiting: false });
+    expect(made.views[0]?.webContents.loaded).toEqual(['https://example.com/']);
   });
 
   it('does not touch the window on Linux or Windows', () => {
