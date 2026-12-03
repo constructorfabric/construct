@@ -2,16 +2,18 @@
 //! and a cheap check whether any of them changed.
 //!
 //! **Format.** Every answer to a command that lists (every one but the check and the document) is
-//! `{"ok": true, "format": 1, "token": "...", "items": [...], "next": n}`. Each item is an object with a `kind`. A reader keeps the kinds it knows and
+//! `{"ok": true, "format": 2, "token": "...", "items": [...], "next": n}`. Each item is an object with a `kind`. A reader keeps the kinds it knows and
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
 //! changes only for what an old phone cannot read. The kinds of format 1 are `fact`, `chat`,
 //! `message`, `tool` and `numbers`; `tracker`, `thing`, `link` and `learned` are skipped by a
-//! reader that does not know them (a phone of protocol 1).
+//! reader that does not know them (a phone of protocol 1). Format 2 adds the `origin` of a `chat`
+//! item and the command `sync-push-chat`: a phone of format 1 ignores the one and never sends the
+//! other, so the protocol stays as it is, and a phone that sees a `format` below 2 does not push.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
-//! * `sync-check` answers `{"ok": true, "format": 1, "tokens": {"facts", "chats", "dashboard"},
+//! * `sync-check` answers `{"ok": true, "format": 2, "tokens": {"facts", "chats", "dashboard"},
 //!   "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the same text until
 //!   everything about the person is erased on the computer, and then it is another. A phone that
 //!   sees a `reset` other than the one it saw last empties itself and keeps the new one; a phone
@@ -35,10 +37,25 @@
 //!   A profile of more than 1000 nodes is cut there. A profile that cannot be read in full now
 //!   (an error, or too slow) fails the command, like the facts, and the phone asks again; a copy
 //!   with a gap would keep it under the same token.
-//! * `sync-chats`: one `chat` item per chat started on this computer (`id`, `title`, `started`,
-//!   `count` of its items); `sync-chat` with an `id` gives that chat's `message` items (`role`,
-//!   `time`, `text`) and `tool` items (`time`, `line`). The hidden calls of the chat (`recall_facts`, the marker of a Claude Code session) are not
-//!   in a chat.
+//! * `sync-chats`: one `chat` item per chat, whoever started it (`id`, `title`, `started`, `origin`
+//!   and `count` of its items). `origin` says where the chat was started: `computer`, `phone` (a
+//!   phone pushed it first) or `continued` (the computer's chat, continued on the phone: see
+//!   `sync-push-chat`). `sync-chat` with an `id` gives that chat's `message` items (`role`,
+//!   `time`, `text`) and `tool` items (`time`, `line`). The hidden calls of the chat (`recall_facts`,
+//!   the marker of a Claude Code session, the origin) are not in a chat.
+//! * `sync-push-chat`, the one command that writes: the phone sends the turns it wrote, `{"cmd":
+//!   "sync-push-chat", "id": "<chat id>", "seen": "<time>" | null, "turns": [{"role": "user" |
+//!   "assistant", "time": "<RFC 3339, UTC, with a Z>", "text": "..."}]}`, on one line like any
+//!   other, so a longer run of turns goes in several pushes, in order. `id` is the phone's id of the
+//!   chat (a lower case, hyphenated UUID). `seen` is the `time` of the last item of that chat that
+//!   the phone has from the computer or has pushed before; `null` when it has seen nothing of it.
+//!   The agent stores the turns in its chat records with the times they carry (they are never
+//!   compared with the computer's clock), so the chat shows them and learns from them. It answers
+//!   `{"ok": true, "format": 2, "id", "forked", "added"}`. When the computer holds records of the
+//!   chat after `seen` that the push does not hold, both sides wrote: the computer's chat is left
+//!   as it is, a new chat is made of the earlier part (up to `seen`) and the phone's turns, and
+//!   `id` is the new chat's, `forked` is `true`; the phone then keeps the turns there. `added` is
+//!   how many turns were stored now: a push sent again adds nothing and forks nothing.
 //! * `sync-document`: the dashboard `document` and the `zone` (the name of the computer's time
 //!   zone), on one line of their own.
 //! * `sync-dashboard`: each `numbers` item is the answer of `dashboard-numbers` to its `input` (a
@@ -87,11 +104,12 @@ use sha2::{Digest, Sha256};
 
 use crate::activity::rules::{REACH, SessionMinutes};
 use crate::activity::screen_time;
+use crate::chat::from_phone::{self, PhoneTurn, Push, Taken};
 use crate::dashboard::Source;
 use crate::dashboard_numbers::{self, Data as Activity};
 
 /// The version of the format of the items.
-pub const FORMAT: u64 = 1;
+pub const FORMAT: u64 = 2;
 /// About how many bytes of items one answer holds.
 pub const BUDGET: usize = 12 * 1024;
 /// The most characters of one text of a message or of a fact's value kept whole.
@@ -132,6 +150,8 @@ pub struct ChatRead {
     pub id: String,
     pub title: String,
     pub started: String,
+    /// Where it was started: `computer`, `phone` or `continued`.
+    pub origin: &'static str,
     pub items: Vec<Value>,
 }
 
@@ -157,6 +177,15 @@ pub trait Data: Send + Sync {
     /// # Errors
     /// With a fixed reason when they cannot be read now.
     fn chats(&self) -> Result<Vec<ChatRead>, Reason>;
+
+    /// Stores the turns a phone pushed into the chat records (see the module for how a push that
+    /// meets turns of the computer is stored).
+    ///
+    /// # Errors
+    /// With a fixed reason when the push is not valid or cannot be stored now.
+    fn take_chat(&self, _push: &Push) -> Result<Taken, Reason> {
+        Err("chats unavailable")
+    }
 
     /// The dashboard document; `None` when there is none.
     ///
@@ -232,6 +261,7 @@ pub fn handles(command: &str) -> bool {
             | "sync-facts"
             | "sync-chats"
             | "sync-chat"
+            | "sync-push-chat"
             | "sync-document"
             | "sync-dashboard"
     )
@@ -282,6 +312,7 @@ pub fn chat_read(
         id,
         title,
         started,
+        origin: from_phone::origin_of(records),
         items: chat_items(records, line),
     })
 }
@@ -566,6 +597,56 @@ fn read_ask(request: &Value) -> Option<Ask> {
         Some(v) => Some(v.as_str()?.to_owned()),
     };
     Some(Ask { after, id, token })
+}
+
+/// A time as the phone writes it: RFC 3339, in UTC, with the `Z`.
+fn utc_time(text: &str) -> Option<String> {
+    (text.len() <= 40 && text.ends_with('Z') && chrono::DateTime::parse_from_rfc3339(text).is_ok())
+        .then(|| text.to_owned())
+}
+
+/// What a `sync-push-chat` asks, read; `None` for a request of any other shape.
+fn read_push(request: &Value) -> Option<Push> {
+    let object = request.as_object()?;
+    if object
+        .keys()
+        .any(|k| !matches!(k.as_str(), "cmd" | "id" | "seen" | "turns"))
+    {
+        return None;
+    }
+    let id = object.get("id")?.as_str()?.to_owned();
+    let seen = match object.get("seen") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(utc_time(v.as_str()?)?),
+    };
+    let turns = object.get("turns")?.as_array()?;
+    if turns.is_empty() || turns.len() > from_phone::MAX_TURNS {
+        return None;
+    }
+    let turns = turns
+        .iter()
+        .map(|turn| {
+            let turn = turn.as_object()?;
+            if turn
+                .keys()
+                .any(|k| !matches!(k.as_str(), "role" | "time" | "text"))
+            {
+                return None;
+            }
+            let role = match turn.get("role")?.as_str()? {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                _ => return None,
+            };
+            let text = turn.get("text")?.as_str().filter(|t| !t.is_empty())?;
+            Some(PhoneTurn {
+                role,
+                time: utc_time(turn.get("time")?.as_str()?)?,
+                text: text.to_owned(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Push { id, seen, turns })
 }
 
 fn failure(text: &str) -> Value {
@@ -856,10 +937,13 @@ impl Engine {
         let Some(command) = request.get("cmd").and_then(Value::as_str) else {
             return failure("unknown command");
         };
+        if command == "sync-push-chat" {
+            return self.push_chat(request);
+        }
         let Some(ask) = read_ask(request) else {
             return failure("invalid sync request");
         };
-        if self.erasing.as_ref().is_some_and(|erasing| erasing()) {
+        if self.is_erasing() {
             return failure("erasing");
         }
         let reply = match command {
@@ -878,6 +962,30 @@ impl Engine {
                 changed(now)
             }
             _ => reply,
+        }
+    }
+
+    fn is_erasing(&self) -> bool {
+        self.erasing.as_ref().is_some_and(|erasing| erasing())
+    }
+
+    /// The chat of a phone, stored in the chat records; see the module for the answer.
+    fn push_chat(&self, request: &Value) -> Value {
+        let Some(push) = read_push(request) else {
+            return failure("invalid sync request");
+        };
+        if self.is_erasing() {
+            return failure("erasing");
+        }
+        match self.data.take_chat(&push) {
+            Ok(Taken { id, forked, added }) => json!({
+                "ok": true,
+                "format": FORMAT,
+                "id": id,
+                "forked": forked,
+                "added": added,
+            }),
+            Err(reason) => failure(reason),
         }
     }
 
@@ -939,7 +1047,7 @@ impl Engine {
     fn chats_token(chats: &[ChatRead]) -> String {
         let all: Vec<String> = chats
             .iter()
-            .map(|c| json!([c.id, c.title, c.started, c.items]).to_string())
+            .map(|c| json!([c.id, c.title, c.started, c.origin, c.items]).to_string())
             .collect();
         token(
             "chats",
@@ -959,6 +1067,7 @@ impl Engine {
                     "id": c.id,
                     "title": c.title,
                     "started": c.started,
+                    "origin": c.origin,
                     "count": c.items.len(),
                 })
             })

@@ -621,8 +621,10 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-impl Sink for FileSink {
-    fn append(&mut self, record: &Record) -> io::Result<bool> {
+impl FileSink {
+    /// Stores `record` for the first time and makes nobody the wiser: the record as written, or
+    /// `None` when the session holds it already. [`Sink::append`] adds the tellings.
+    fn write(&mut self, record: &Record) -> io::Result<Option<Record>> {
         let path = self.session_path(record.tool(), record.session());
         if !self.sessions.contains_key(&path) {
             let mut known = SessionFile {
@@ -637,7 +639,7 @@ impl Sink for FileSink {
         // A replay after a crash (the offset was saved before the last records) re-sends
         // what is stored already: drop it, so nothing is stored twice.
         if self.sessions.get(&path).is_some_and(|k| k.has(record)) {
-            return Ok(false);
+            return Ok(None);
         }
         // A mark in a minute that has one is stored as the names it adds; reading merges it
         // into the first.
@@ -666,10 +668,29 @@ impl Sink for FileSink {
         if let Some(known) = self.sessions.get_mut(&path) {
             known.note(record);
         }
+        Ok(Some(record.clone()))
+    }
+
+    /// Stores `record` as [`Sink::append`] does, but tells neither the observer nor the recorder:
+    /// for a record that is a copy of one they were told of already (the earlier part of a
+    /// conversation that was forked). `false` when the session holds it already.
+    ///
+    /// # Errors
+    /// Fails when the record cannot be written.
+    pub fn copy(&mut self, record: &Record) -> io::Result<bool> {
+        Ok(self.write(record)?.is_some())
+    }
+}
+
+impl Sink for FileSink {
+    fn append(&mut self, record: &Record) -> io::Result<bool> {
+        let Some(record) = self.write(record)? else {
+            return Ok(false);
+        };
         if let Some(recorder) = &self.recorder {
-            recorder(record);
+            recorder(&record);
         }
-        if let (Record::Turn(turn), Some(observer)) = (record, &self.observer)
+        if let (Record::Turn(turn), Some(observer)) = (&record, &self.observer)
             && turn.role == Role::User
         {
             observer(turn);
