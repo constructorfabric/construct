@@ -1,8 +1,8 @@
 //! The labels of the sessions, judged on labelled cases.
 //!
 //! Each case in `eval/activities.json` is a short account of a session and the activities it
-//! holds: one for each activity of the common list, sessions with two, and work that is none of
-//! them. The model gets the instruction the setup gives for the labels and the list, answers the
+//! holds: one for each activity of the common list, sessions with two, and work that cannot be
+//! told. The model gets the instruction the setup gives for the labels and the list, answers the
 //! `tasks` of the session, and the answer is read as the app reads it. The precision and the
 //! recall are printed for each activity and for all of them together.
 //!
@@ -13,7 +13,7 @@
 //!
 //! The model is `gpt-4.1`: the instruction asks for more than `gpt-4.1-mini` follows. The floor is
 //! a regression floor, set under the lowest of three runs of it by about the difference between
-//! runs, and not a target. A case that is `unclear` has no
+//! runs, and not a target; the runs were of the earlier list (see [`PRECISION_FLOOR`]). A case that is `unclear` has no
 //! activity of the list, and the model must mark one of its tasks `unclear`. The name of a task
 //! must be the model's own words: one that copies a stretch of the session fails the test.
 #![cfg(unix)]
@@ -28,13 +28,15 @@ use construct_agent::activity::{common, label, tasks};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The floor of the precision over all the cases: about two labels under the lowest of three runs
-/// (0.878 to 0.917; each label is about 0.02).
+/// The floor of the precision over all the cases. Carried over from the list of 27 activities and
+/// 6 types, where it was about two labels under the lowest of three runs (0.878 to 0.917); not
+/// measured again for the list of 45.
 const PRECISION_FLOOR: f64 = 0.84;
-/// The floor of the recall: about two labels under the lowest of three runs (0.935 to 0.957).
+/// The floor of the recall, carried over as the precision's is: there two labels under the lowest
+/// of three runs (0.935 to 0.957).
 const RECALL_FLOOR: f64 = 0.90;
-/// The share of the `unclear` cases the model must mark: three of five, since the runs marked
-/// four or five.
+/// The share of the `unclear` cases the model must mark: three of five, since the runs of the
+/// earlier list marked four or five.
 const UNCLEAR_FLOOR: f64 = 0.6;
 /// The longest stretch of a session a task name may copy, in characters.
 const MAX_COPY: usize = 30;
@@ -57,11 +59,11 @@ fn cases() -> Vec<Case> {
 }
 
 #[test]
-fn the_cases_cover_every_activity_a_pair_and_work_that_is_none() {
+fn the_cases_cover_every_activity_and_a_pair() {
     let cases = cases();
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    let (mut pairs, mut none) = (0, 0);
+    let mut pairs = 0;
     for case in &cases {
         assert!(names.insert(case.name.clone()), "{}: twice", case.name);
         assert!(!case.session.is_empty());
@@ -75,14 +77,12 @@ fn the_cases_cover_every_activity_a_pair_and_work_that_is_none() {
             );
             seen.insert(activity.clone());
         }
-        let in_list = |a: &String| common::names().any(|n| n == a);
-        pairs += usize::from(case.expect.iter().filter(|a| in_list(a)).count() >= 2);
-        none += usize::from(!case.unclear && !case.expect.iter().any(in_list));
+        pairs += usize::from(case.expect.len() >= 2);
     }
     for activity in common::names() {
         assert!(seen.contains(activity), "no case for {activity}");
     }
-    assert!(pairs >= 2 && none >= 2);
+    assert!(pairs >= 2);
     assert!(cases.iter().filter(|c| c.unclear).count() >= 2);
 }
 

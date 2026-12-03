@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::label::{
-    Answer, Ask, LABELS_FILE, Labeller, MAX_FAILURES, MAX_SESSION, Outcome, PER_PASS, read_answer,
+    Answer, Ask, LABELS_FILE, LIST_VERSION, Labeller, MAX_FAILURES, MAX_SESSION, Outcome, PER_PASS,
+    read_answer,
 };
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
@@ -65,7 +66,7 @@ impl Ask for Fake {
             // The model names another tool and session: they are not trusted.
             r#"Here: [{"tool":"codex","session":"other","name":"Compare the rivals","product":"Atlas","activity":"Market analysis"}]"#
         } else if user.contains("weekly") {
-            r#"[{"name":"Plan the weekly review","activity":"Planning"}]"#
+            r#"[{"name":"Plan the weekly review","activity":"Roadmap planning"}]"#
         } else {
             "[]"
         }
@@ -488,7 +489,9 @@ impl Ask for Picky {
         if user.contains("refuse me") {
             Answer::Refused
         } else {
-            Answer::Text(r#"[{"name":"Plan the weekly review","activity":"Planning"}]"#.to_owned())
+            Answer::Text(
+                r#"[{"name":"Plan the weekly review","activity":"Roadmap planning"}]"#.to_owned(),
+            )
         }
     }
 }
@@ -578,7 +581,9 @@ impl Ask for Moody {
         if user.contains(self.0) {
             Answer::Unavailable
         } else {
-            Answer::Text(r#"[{"name":"Plan the weekly review","activity":"Planning"}]"#.to_owned())
+            Answer::Text(
+                r#"[{"name":"Plan the weekly review","activity":"Roadmap planning"}]"#.to_owned(),
+            )
         }
     }
 }
@@ -622,7 +627,9 @@ struct WrongModel(Arc<std::sync::atomic::AtomicBool>);
 impl Ask for WrongModel {
     async fn ask(&self, _: &str, _: &str) -> Answer {
         if self.0.load(Ordering::SeqCst) {
-            Answer::Text(r#"[{"name":"Plan the weekly review","activity":"Planning"}]"#.to_owned())
+            Answer::Text(
+                r#"[{"name":"Plan the weekly review","activity":"Roadmap planning"}]"#.to_owned(),
+            )
         } else {
             Answer::Refused
         }
@@ -707,32 +714,190 @@ async fn a_labels_file_that_cannot_be_written_labels_nothing_and_counts_nothing(
 }
 
 #[test]
-fn a_short_answer_keeps_one_task_for_each_activity_and_a_long_one_keeps_all() {
+fn an_answer_keeps_every_task_also_several_of_one_activity() {
     let task =
         |name: &str, activity: &str| format!(r#"{{"name":"{name}","activity":"{activity}"}}"#);
-    let short = format!(
+    let answer = format!(
         "[{}]",
         [
-            task("one", "Development"),
-            task("two", "Development"),
-            task("three", "Planning")
+            task("Interview the first buyer", "Customer interviews"),
+            task("Interview the second buyer", "Customer interviews"),
+            task("Plan the quarter", "Roadmap planning")
         ]
         .join(",")
     );
-    let got = read_answer(&short, "claude-code", "s1").unwrap();
+    let got = read_answer(&answer, "claude-code", "s1").unwrap();
     let names: Vec<&str> = got.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["one", "three"]);
-    let long = format!(
-        "[{}]",
+    assert_eq!(
+        names,
         [
-            task("one", "Development"),
-            task("two", "Development"),
-            task("three", "Planning"),
-            task("four", "Development")
+            "Interview the first buyer",
+            "Interview the second buyer",
+            "Plan the quarter"
         ]
-        .join(",")
     );
-    assert_eq!(read_answer(&long, "claude-code", "s1").unwrap().len(), 4);
+}
+
+/// A file of the labels from before the list had versions: one answer in the window, one older.
+const EARLIER_LABELS: &str = r#"{"tasks":[{"tool":"claude-code","session":"old","name":"Old plan","activity":"Planning"},{"tool":"claude-code","session":"mine","name":"Old review","activity":"Planning"}],"sessions":[{"tool":"claude-code","session":"old","last":"2026-09-01T09:00:00Z"},{"tool":"claude-code","session":"mine","last":"2026-11-10T09:00:00Z"}]}"#;
+
+#[tokio::test]
+async fn answers_under_an_earlier_list_and_dead_setup_labels_are_asked_again_in_the_window() {
+    let mut rig = Rig::new();
+    rig.say(
+        "old",
+        "2026-09-01T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    rig.say(
+        "mine",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    rig.say(
+        "dead",
+        "2026-11-10T10:00:00Z",
+        Author::Person,
+        "the competitors",
+    );
+    rig.say(
+        "live",
+        "2026-11-10T11:00:00Z",
+        Author::Person,
+        "the competitors",
+    );
+    let findings = r#"{"trackers":[{"name":"YouTrack"}],"tasks":[{"tool":"claude-code","session":"dead","name":"Rivals","activity":"Planning"},{"tool":"claude-code","session":"live","name":"Rivals","activity":"Market analysis"}]}"#;
+    rig.workspace.write("findings.json", findings).unwrap();
+    rig.workspace.write(LABELS_FILE, EARLIER_LABELS).unwrap();
+    let model = Arc::new(Fake::default());
+    let outcome = rig.labeller(model.clone()).pass(now()).await;
+    assert_eq!((outcome.labelled, outcome.empty), (2, 0));
+    // The earlier answer in the window and the setup's dead label are asked again; the older
+    // answer and the setup's live label are not, and the setup's file is left as it is.
+    let mut got: Vec<(String, String)> = rig
+        .labelled()
+        .into_iter()
+        .map(|(_, session, name)| (session, name))
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            ("dead".to_owned(), "Compare the rivals".to_owned()),
+            ("mine".to_owned(), "Plan the weekly review".to_owned()),
+            ("old".to_owned(), "Old plan".to_owned()),
+        ]
+    );
+    assert_eq!(
+        rig.workspace.read_whole("findings.json", 1 << 20).unwrap(),
+        findings
+    );
+    let labels: serde_json::Value =
+        serde_json::from_str(&rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap()).unwrap();
+    let list_of = |session: &str| {
+        labels["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session"] == session)
+            .unwrap()["list"]
+            .clone()
+    };
+    assert_eq!(list_of("mine"), LIST_VERSION);
+    assert_eq!(list_of("old"), 1);
+    // Once is enough: the next pass, also in a new process, asks nothing.
+    let asked = model.users().len();
+    assert_eq!(
+        rig.labeller(model.clone()).pass(now()).await,
+        Outcome::default()
+    );
+    assert_eq!(model.users().len(), asked);
+}
+
+#[tokio::test]
+async fn a_paused_collection_asks_nothing_and_the_sessions_are_asked_when_it_is_on_again() {
+    let mut rig = Rig::new();
+    rig.say(
+        "mine",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    rig.say(
+        "dead",
+        "2026-11-10T10:00:00Z",
+        Author::Person,
+        "the competitors",
+    );
+    // No file of the labels yet, and the setup's label is dead.
+    rig.workspace
+        .write(
+            "findings.json",
+            r#"{"tasks":[{"tool":"claude-code","session":"dead","name":"Rivals","activity":"Communication"}]}"#,
+        )
+        .unwrap();
+    rig.workspace.write(LABELS_FILE, EARLIER_LABELS).unwrap();
+    rig.settings
+        .apply(Update::parse(r#"{"collection":{"enabled":false}}"#).unwrap())
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    let mut labeller = rig.labeller(model.clone());
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
+    assert!(model.users().is_empty());
+    rig.settings
+        .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
+        .unwrap();
+    assert_eq!(labeller.pass(now()).await.labelled, 2);
+}
+
+#[tokio::test]
+async fn an_answer_under_this_list_is_kept_even_with_no_activity_of_it() {
+    let mut rig = Rig::new();
+    rig.say(
+        "mine",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    let model = Arc::new(Fake::default());
+    model.answers(Answer::Text(
+        r#"[{"name":"Plan the weekly review","activity":"Planning"}]"#.to_owned(),
+    ));
+    assert_eq!(rig.labeller(model.clone()).pass(now()).await.labelled, 1);
+    assert_eq!(
+        rig.labeller(model.clone()).pass(now()).await,
+        Outcome::default()
+    );
+    assert_eq!(model.users().len(), 1);
+}
+
+#[tokio::test]
+async fn a_dead_setup_label_with_no_labels_file_is_asked_and_a_live_one_is_not() {
+    let mut rig = Rig::new();
+    rig.say(
+        "dead",
+        "2026-11-10T10:00:00Z",
+        Author::Person,
+        "the competitors",
+    );
+    rig.say(
+        "live",
+        "2026-11-10T11:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    rig.workspace
+        .write(
+            "findings.json",
+            r#"{"tasks":[{"tool":"claude-code","session":"dead","name":"Rivals","activity":"Documentation"},{"tool":"claude-code","session":"live","name":"Plan","activity":"Roadmap planning"}]}"#,
+        )
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    assert_eq!(rig.labeller(model.clone()).pass(now()).await.labelled, 1);
+    assert_eq!(model.users().len(), 1);
+    assert!(model.users()[0].contains("competitors"));
 }
 
 #[test]

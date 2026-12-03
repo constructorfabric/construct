@@ -5,7 +5,10 @@
 //! tools), and keeps the answer in `labels.json` of the workspace, which the feed reads next to
 //! the `findings.json` of the setup. A session the setup labelled is not asked again, and nor is
 //! one the model has answered for: a session is labelled once, as it was when it had been quiet
-//! for [`QUIET_MINUTES`], and a later turn does not ask again.
+//! for [`QUIET_MINUTES`], and a later turn does not ask again. When the list of activities or the
+//! rules of the labels change ([`LIST_VERSION`]), a session of the last [`DAYS`] days is asked
+//! again when the model answered for it under an earlier list, or when the setup's label has an
+//! activity the list no longer holds; the new answer replaces the old label.
 //!
 //! The instruction is the one the setup gives for the labels; the session is an excerpt of the
 //! person's own turns ([`crate::session_files::excerpt`]). A session that ran unattended, with no
@@ -44,6 +47,10 @@ pub const MAX_FAILURES: u32 = 3;
 
 /// How far back the sessions are taken, in days.
 pub const DAYS: i64 = 30;
+/// The version of the list of activities and the rules the labels follow, kept with each answer.
+/// Change it when they change: the sessions of the last [`DAYS`] days answered for under an
+/// earlier one are then asked again. An answer with no version was made under the first.
+pub const LIST_VERSION: u64 = 2;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How often a pass runs.
@@ -188,24 +195,7 @@ pub fn read_answer(text: &str, tool: &str, id: &str) -> Option<Vec<Task>> {
         .into_values()
         .flatten()
         .collect();
-    Some(if found.len() <= ONE_PER_ACTIVITY {
-        one_per_activity(found)
-    } else {
-        // A long answer is a long session, with several pieces of work of one activity.
-        found
-    })
-}
-
-/// The answers of up to this many tasks keep one task for each activity.
-const ONE_PER_ACTIVITY: usize = 3;
-
-/// The tasks with the first of each activity; a task with no activity is always kept.
-fn one_per_activity(found: Vec<Task>) -> Vec<Task> {
-    let mut seen = std::collections::HashSet::new();
-    found
-        .into_iter()
-        .filter(|task| task.activity.is_empty() || seen.insert(task.activity.clone()))
-        .collect()
+    Some(found)
 }
 
 /// Whether the person wrote nothing in the session: it ran unattended, or has no turn of theirs.
@@ -228,11 +218,17 @@ fn before(now: OffsetDateTime, back: time::Duration) -> Option<String> {
 type Key = (String, String);
 
 /// What `labels.json` holds: the tasks, and for every session the model has answered for the time
-/// of its last record, so the oldest can be dropped when the file is too long.
+/// of its last record, so the oldest can be dropped when the file is too long, and the
+/// [`LIST_VERSION`] it was answered under.
 #[derive(Default)]
 struct State {
     tasks: Tasks,
-    answered: BTreeMap<Key, String>,
+    answered: BTreeMap<Key, Answered>,
+}
+
+struct Answered {
+    last: String,
+    list: u64,
 }
 
 impl State {
@@ -249,7 +245,10 @@ impl State {
                         e.get("tool")?.as_str()?.to_owned(),
                         e.get("session")?.as_str()?.to_owned(),
                     ),
-                    e.get("last")?.as_str()?.to_owned(),
+                    Answered {
+                        last: e.get("last")?.as_str()?.to_owned(),
+                        list: e.get("list").and_then(Value::as_u64).unwrap_or(1),
+                    },
                 ))
             })
             .collect();
@@ -268,7 +267,7 @@ impl State {
             .keys()
             .filter(|key| Some(*key) != keep)
             .collect();
-        order.sort_by(|a, b| compare_times(&self.answered[*a], &self.answered[*b]));
+        order.sort_by(|a, b| compare_times(&self.answered[*a].last, &self.answered[*b].last));
         let mut dropped = 0;
         loop {
             let gone: BTreeSet<&Key> = order[..dropped].iter().copied().collect();
@@ -288,8 +287,9 @@ impl State {
                 .answered
                 .iter()
                 .filter(|(key, _)| !gone.contains(key))
-                .map(|((tool, session), last)| {
-                    json!({ "tool": tool, "session": session, "last": last })
+                .map(|((tool, session), answered)| {
+                    json!({ "tool": tool, "session": session, "last": answered.last,
+                            "list": answered.list })
                 })
                 .collect();
             let text = json!({ "tasks": entries, "sessions": sessions }).to_string();
@@ -377,8 +377,14 @@ impl Labeller {
     /// be read as findings, since then it is not known what the setup labelled.
     fn setup_labelled(&self) -> Option<BTreeSet<Key>> {
         match self.workspace.read_whole(FINDINGS_FILE, MAX_BYTES) {
-            Ok(text) => super::findings::Findings::try_parse(&text)
-                .map(|found| found.tasks().keys().cloned().collect()),
+            Ok(text) => super::findings::Findings::try_parse(&text).map(|found| {
+                found
+                    .tasks()
+                    .iter()
+                    .filter(|(_, list)| !tasks::is_stale(list))
+                    .map(|(key, _)| key.clone())
+                    .collect()
+            }),
             Err(Error::NotFound) => Some(BTreeSet::new()),
             Err(_) => None,
         }
@@ -422,11 +428,20 @@ impl Labeller {
     /// Keeps the answer for `key` (no tasks when `found` is empty) and saves the file; `false`
     /// when it could not be saved.
     fn record(&mut self, state: &mut State, key: &Key, last: &str, found: Vec<Task>) -> bool {
-        if !found.is_empty() {
+        if found.is_empty() {
+            // An answer under a later list replaces the earlier one, also with nothing.
+            state.tasks.remove(key);
+        } else {
             state.tasks.insert(key.clone(), found);
         }
         self.answered.insert(key.clone());
-        state.answered.insert(key.clone(), last.to_owned());
+        state.answered.insert(
+            key.clone(),
+            Answered {
+                last: last.to_owned(),
+                list: LIST_VERSION,
+            },
+        );
         let saved = self.save(state, key);
         if !saved {
             // Counts only: the file is the person's and so is the text in it.
@@ -488,8 +503,15 @@ impl Labeller {
             return outcome;
         };
         let mut state = self.read_state();
-        // What the file holds is remembered too, for it may drop it when it is full.
-        self.answered.extend(state.answered.keys().cloned());
+        // What the file holds is remembered too, for it may drop it when it is full; an answer
+        // under an earlier list is asked again.
+        self.answered.extend(
+            state
+                .answered
+                .iter()
+                .filter(|(_, answered)| answered.list == LIST_VERSION)
+                .map(|(key, _)| key.clone()),
+        );
         let system = system_text();
         let mut sent = 0;
         let mut refused: Vec<Key> = Vec::new();
