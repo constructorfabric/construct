@@ -268,6 +268,51 @@ fn a_streamed_answer_is_told_and_stored_like_a_model_answer() {
 }
 
 #[test]
+fn a_call_of_claude_code_shows_its_tool_and_a_full_path_as_the_file_name() {
+    let script = echo(&[
+        call(
+            "toolu_1",
+            "Read",
+            &json!({"file_path":"/home/me/workspace/reports/week.md"}),
+        ),
+        call("toolu_2", "Grep", &json!({"pattern":"time tracker"})),
+        call("toolu_3", "LS", &json!({"path":"/home/me/workspace/"})),
+        // A pattern is shown whole, even when it starts like a path.
+        call(
+            "toolu_4",
+            "Glob",
+            &json!({"pattern":"/home/me/workspace/reports/*.md"}),
+        ),
+        // A tool the chat's Claude Code is denied: its call is refused, so the line names nothing.
+        call(
+            "toolu_5",
+            "Bash",
+            &json!({"command":"rm -rf reports","description":"Delete the old reports"}),
+        ),
+        call("toolu_6", "made_up", &json!({"q":"secret"})),
+        success(),
+    ]);
+    let rig = Rig::new(&script);
+    let events = rig.send("", MESSAGE);
+    let lines: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "tool")
+        .map(|e| e["line"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Read week.md",
+            "Grep time tracker",
+            "LS workspace",
+            "Searched /home/me/workspace/reports/*.md",
+            "Bash",
+            "unknown tool",
+        ]
+    );
+}
+
+#[test]
 fn the_tools_are_confined_by_rules() {
     let rig = Rig::new(&echo(&[success()]));
     let _ = rig.send("", MESSAGE);

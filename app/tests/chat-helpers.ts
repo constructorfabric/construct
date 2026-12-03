@@ -29,5 +29,7 @@ export async function ask(page: Page, message: string): Promise<void> {
   await input(page).press('Enter');
 }
 
-/** The line the thread shows for each tool call. */
+/** The line the thread shows for each tool call, unless the line is in a run that is folded. */
 export const toolLines = (page: Page) => page.locator('[data-role=tool]');
+/** Each run of tool calls in a row, shown as one line that opens to the lines of its calls. */
+export const toolRuns = (page: Page) => page.locator('[data-role=tool-run]');

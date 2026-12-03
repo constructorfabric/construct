@@ -10,7 +10,7 @@ import {
   windowText,
   withStandIn,
 } from './fixtures';
-import { ask, assistant, configure, input, rows, test, toolLines } from './chat-helpers';
+import { ask, assistant, configure, input, rows, test, toolLines, toolRuns } from './chat-helpers';
 import { settingsReply } from './dashboard-shared';
 import { closedPort, goodKey, goodModel } from './provider';
 import { screenshotBothThemes } from './screenshots';
@@ -909,7 +909,7 @@ test('screenshots of a conversation in the light and the dark theme', async ({
   await screenshotBothThemes(page, 'chat-streamed');
 });
 
-test('a line for each tool call stands between the messages, and stays after a restart', async ({
+test('tool calls in a row are one line that moves while they run, folds, opens, and stays after a restart', async ({
   session,
   provider,
 }) => {
@@ -927,17 +927,16 @@ test('a line for each tool call stands between the messages, and stays after a r
   try {
     await configure(first.page, { address: provider.url });
     await ask(first.page, 'save my plan');
-    await expect(toolLines(first.page)).toHaveText([
-      'Wrote notes/plan.txt',
-      'Changed notes/plan.txt',
-    ]);
-    await expect(toolLines(first.page).first()).toHaveAttribute('role', 'status');
-    // Only the newest line moves, and the waiting spinner gives way to it.
-    const newest = toolLines(first.page).last().locator('.shimmer');
-    await expect(newest).toHaveCount(1);
+    const run = toolRuns(first.page);
+    const runLine = run.getByRole('button');
+    // While the answer is on the second call, the run's one line is that call, moving, and the
+    // waiting spinner gives way to it.
+    await expect(run.locator('.shimmer')).toHaveText('Changed notes/plan.txt');
     // The class does something only with the kit's utilities loaded: the sweep runs.
-    await expect(newest).toHaveCSS('animation-name', 'shimmer-sweep');
-    await expect(toolLines(first.page).first().locator('.shimmer')).toHaveCount(0);
+    await expect(run.locator('.shimmer')).toHaveCSS('animation-name', 'shimmer-sweep');
+    await expect(run.getByRole('status')).toHaveCount(1);
+    await expect(runLine).toHaveAttribute('aria-expanded', 'false');
+    await expect(toolLines(first.page)).toHaveCount(0);
     await expect(first.page.locator('#chat-waiting')).toHaveCount(0);
     await expect(assistant(first.page)).toHaveCount(0);
 
@@ -947,9 +946,20 @@ test('a line for each tool call stands between the messages, and stays after a r
     await expect(assistant(first.page)).toHaveText('I saved the plan.');
     await expect(first.page.locator('#chat-stop-button')).toHaveCount(0);
     await expect(first.page.locator('.shimmer')).toHaveCount(0);
-    // The lines are in order with the messages: the question, the two calls, the answer.
-    expect(await roles(first.page)).toEqual(['user', 'tool', 'tool', 'assistant']);
-    await screenshotBothThemes(first.page, 'chat-tool-lines');
+    // The run stands between the question and the answer, folded, and says what it holds.
+    await expect(runLine).toHaveText('Used 2 tools');
+    await expect(runLine).toHaveAttribute('aria-expanded', 'false');
+    expect(await roles(first.page)).toEqual(['user', 'tool-run', 'assistant']);
+    await screenshotBothThemes(first.page, 'chat-tool-run-folded');
+    // Opened, it shows the line of each call, in order.
+    await runLine.click();
+    await expect(runLine).toHaveAttribute('aria-expanded', 'true');
+    await expect(toolLines(first.page)).toHaveText([
+      'Wrote notes/plan.txt',
+      'Changed notes/plan.txt',
+    ]);
+    expect(await roles(first.page)).toEqual(['user', 'tool-run', 'tool', 'tool', 'assistant']);
+    await screenshotBothThemes(first.page, 'chat-tool-run-open');
     const text = await windowText(first.page);
     expect(text).not.toContain(secret);
     expect(text).not.toContain('alpha');
@@ -965,7 +975,9 @@ test('a line for each tool call stands between the messages, and stays after a r
   try {
     await rows(second.page).first().getByRole('button').first().click();
     await expect(assistant(second.page)).toHaveText('I saved the plan.');
-    expect(await roles(second.page)).toEqual(['user', 'tool', 'tool', 'assistant']);
+    expect(await roles(second.page)).toEqual(['user', 'tool-run', 'assistant']);
+    await expect(toolRuns(second.page).getByRole('button')).toHaveText('Used 2 tools');
+    await toolRuns(second.page).getByRole('button').click();
     await expect(toolLines(second.page)).toHaveText([
       'Wrote notes/plan.txt',
       'Changed notes/plan.txt',

@@ -3,6 +3,9 @@ import {
   Bubble,
   BubbleContent,
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Empty,
   EmptyActions,
   EmptyHeader,
@@ -12,6 +15,7 @@ import {
   InputGroupTextarea,
   Marker,
   MarkerContent,
+  MarkerIcon,
   Message,
   MessageContent,
   MessageScroller,
@@ -24,13 +28,13 @@ import {
   useMessageScroller,
   useMessageScrollerScrollable,
 } from '@gears-frontx/ui-kit';
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronRight, Square } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { reasonText } from './chat-reasons';
-import { activeThread, isAnswering, isMoving, isWaiting } from './chat-state';
+import { activeThread, isAnswering, isMoving, isWaiting, threadRows } from './chat-state';
 import type { Failed } from './chat-state';
 import { useDelayedLoader } from './components/useDelayedLoader';
 import { Markdown } from './markdown';
@@ -185,46 +189,60 @@ export function ChatPage({
             }}
           >
             <MessageScrollerContent className={styles.threadContent}>
-              {messages.map((message, index) => (
-                <MessageScrollerItem
-                  // Messages are only ever added at the end or grown, so the position is their
-                  // identity.
-                  key={index}
-                  messageId={`message-${index}`}
-                  scrollAnchor={`message-${index}` === lastId}
-                >
-                  {message.role === 'tool' ? (
-                    // Only the newest line of a running answer moves; the rest are still.
-                    <ToolLine text={message.text} moving={isMoving(thread, index)} />
-                  ) : (
-                    <Message
-                      align={message.role === 'user' ? 'end' : 'start'}
-                      data-role={message.role}
+              {threadRows(messages).map((row) => {
+                if (row.kind === 'tools') {
+                  return (
+                    <MessageScrollerItem
+                      // Messages are only ever added at the end or grown, so the position of a
+                      // row's first message is its identity.
+                      key={row.first}
+                      messageId={`message-${row.last}`}
+                      scrollAnchor={`message-${row.last}` === lastId}
                     >
-                      <MessageContent>
-                        <Bubble
-                          variant={message.role === 'user' ? 'outline' : 'ghost'}
-                          align={message.role === 'user' ? 'end' : 'start'}
-                        >
-                          {message.role === 'user' ? (
-                            <BubbleContent className={styles.messageText}>
-                              {message.text}
-                            </BubbleContent>
-                          ) : (
-                            <BubbleContent className={styles.answerText}>
-                              <Markdown
-                                text={message.text}
-                                onOpenLink={openLink}
-                                imageLabel={t('Markdown.Image')}
-                              />
-                            </BubbleContent>
-                          )}
-                        </Bubble>
-                      </MessageContent>
-                    </Message>
-                  )}
-                </MessageScrollerItem>
-              ))}
+                      <ToolRun lines={row.lines} moving={isMoving(thread, row.last)} />
+                    </MessageScrollerItem>
+                  );
+                }
+                const { index, message } = row;
+                return (
+                  <MessageScrollerItem
+                    key={index}
+                    messageId={`message-${index}`}
+                    scrollAnchor={`message-${index}` === lastId}
+                  >
+                    {message.role === 'tool' ? (
+                      // Only the newest line of a running answer moves; the rest are still.
+                      <ToolLine text={message.text} moving={isMoving(thread, index)} />
+                    ) : (
+                      <Message
+                        align={message.role === 'user' ? 'end' : 'start'}
+                        data-role={message.role}
+                      >
+                        <MessageContent>
+                          <Bubble
+                            variant={message.role === 'user' ? 'outline' : 'ghost'}
+                            align={message.role === 'user' ? 'end' : 'start'}
+                          >
+                            {message.role === 'user' ? (
+                              <BubbleContent className={styles.messageText}>
+                                {message.text}
+                              </BubbleContent>
+                            ) : (
+                              <BubbleContent className={styles.answerText}>
+                                <Markdown
+                                  text={message.text}
+                                  onOpenLink={openLink}
+                                  imageLabel={t('Markdown.Image')}
+                                />
+                              </BubbleContent>
+                            )}
+                          </Bubble>
+                        </MessageContent>
+                      </Message>
+                    )}
+                  </MessageScrollerItem>
+                );
+              })}
               {trailing.map((item) => (
                 <MessageScrollerItem
                   key={item.id}
@@ -281,6 +299,38 @@ function ToolLine({
     <Marker role="status" data-role="tool">
       <MarkerContent className={moving ? 'shimmer' : undefined}>{text}</MarkerContent>
     </Marker>
+  );
+}
+
+/**
+ * Tool lines in a row, folded under one line that opens to all of them. While the answer is on the
+ * newest call, the line is that call, moving; then it says how many tools were used.
+ */
+function ToolRun({
+  lines,
+  moving,
+}: {
+  readonly lines: readonly string[];
+  readonly moving: boolean;
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} data-role="tool-run">
+      <Marker role="status">
+        <CollapsibleTrigger className={styles.toolRunTrigger}>
+          <MarkerIcon>{open ? <ChevronDown /> : <ChevronRight />}</MarkerIcon>
+          <MarkerContent className={moving ? 'shimmer' : undefined}>
+            {moving ? lines.at(-1) : t('ToolRun.Used', { count: lines.length })}
+          </MarkerContent>
+        </CollapsibleTrigger>
+      </Marker>
+      <CollapsibleContent className={styles.toolRunLines}>
+        {lines.map((line, index) => (
+          // The lines of a run are only ever added at the end.
+          <ToolLine key={index} text={line} moving={false} />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 

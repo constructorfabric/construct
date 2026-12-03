@@ -14,8 +14,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,9 +32,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,7 +189,6 @@ private fun ThreadMessages(
 ) {
     val list = rememberLazyListState()
     val messages = thread.messages
-    val newestTool = messages.indexOfLast { it.role == ChatRole.TOOL }
     val reply = thread.reply.takeUnless { (it as? ChatReply.Failed)?.modelMissing == true && !state.modelReady }
     val newestRow =
         when {
@@ -218,10 +220,22 @@ private fun ThreadMessages(
             if (reply != null) {
                 item("reply") { ReplyNotice(reply, state.modelReady, actions) }
             }
-            itemsIndexed(messages.asReversed(), key = { index, _ -> messages.lastIndex - index }) { index, message ->
-                ThreadMessage(message, emphasized = state.answering && messages.lastIndex - index == newestTool)
+            // A row's first message is its identity: messages are only ever added at the end or grown.
+            items(threadRows(messages).asReversed(), key = { row -> row.first }) { row ->
+                ThreadRowItem(row, emphasized = isMoving(row, messages, state.answering))
             }
         }
+    }
+}
+
+@Composable
+private fun ThreadRowItem(
+    row: ThreadRow,
+    emphasized: Boolean,
+) {
+    when (row) {
+        is ThreadRow.Message -> ThreadMessage(row.message, emphasized)
+        is ThreadRow.Tools -> ToolRun(row, emphasized)
     }
 }
 
@@ -248,7 +262,37 @@ private fun ThreadMessage(
         }
 
         ChatRole.TOOL -> {
-            ChatNotice(message.text, icon = ChatIcons.tool, emphasized = emphasized)
+            ChatNotice(message.text, icon = ChatIcons.tool, emphasized = emphasized, busy = emphasized)
+        }
+    }
+}
+
+/** Tool lines in a row: while the answer is on the newest call, the line is that call; then the count of tools. */
+@Composable
+private fun ToolRun(
+    row: ThreadRow.Tools,
+    emphasized: Boolean,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+        ChatNotice(
+            if (emphasized) row.lines.last() else row.summary,
+            modifier =
+                Modifier
+                    .heightIn(min = SmallControls.action)
+                    .toggleable(value = open, role = Role.Button, onValueChange = { open = it }),
+            icon = if (open) ChatIcons.unfolded else ChatIcons.folded,
+            emphasized = emphasized,
+            busy = emphasized,
+        )
+        if (open) {
+            for (line in row.lines) {
+                ChatNotice(
+                    line,
+                    modifier = Modifier.padding(start = SmallControls.icon + Spacing.S.dp),
+                    icon = ChatIcons.tool,
+                )
+            }
         }
     }
 }

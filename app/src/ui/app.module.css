@@ -103,6 +103,22 @@
   padding: var(--page-padding) var(--page-padding) var(--space-8);
 }
 
+/* The line of a run of tool calls: the caret right beside the text, as on every other line. The
+   class is doubled to outrank the kit's own trigger style. */
+.toolRunTrigger.toolRunTrigger {
+  justify-content: start;
+  width: auto;
+}
+
+/* The lines of an open run stand under the text of its line, closer than the messages are. */
+.toolRunLines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  padding-inline-start: calc(var(--icon-size-sm) + var(--space-2));
+}
+
 .messageText {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
