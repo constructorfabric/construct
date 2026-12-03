@@ -34,8 +34,8 @@ fun ThingPageScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Each page has a list state of its own: a page opened from another starts at its top, and back finds the
-    // page below where it was left.
+    // Each page has a list state of its own: a page opened from another starts at its top, and back to a page
+    // shows it from its top too, as the list state is dropped when the page is left.
     key(page.id) {
         LazyColumn(modifier.fillMaxSize()) {
             item { TextButton(onClick = onBack, Modifier.padding(horizontal = Spacing.S.dp)) { Text("‹ Back") } }
