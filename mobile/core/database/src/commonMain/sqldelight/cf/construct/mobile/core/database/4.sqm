@@ -1,8 +1,0 @@
--- The computer's Time tracker over one day or one week, as the computer counted it. `span` is DAY or WEEK, `start` the
--- date of the day or of the week's Monday, and `tracker_json` the period as JSON text.
-CREATE TABLE tracker (
-    span TEXT NOT NULL,
-    start TEXT NOT NULL,
-    tracker_json TEXT NOT NULL,
-    PRIMARY KEY (span, start)
-);
