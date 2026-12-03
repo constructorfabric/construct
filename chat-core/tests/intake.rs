@@ -182,11 +182,47 @@ impl External for Harness {
     }
 }
 
+/// A harness that says something, calls a tool, gets its result and says more, then ends.
+struct Working;
+
+impl External for Working {
+    fn takes(&self) -> bool {
+        true
+    }
+
+    fn run<'a>(&'a self, _turn: ExternalTurn<'a>, step: StepFn<'a>) -> ExternalRun<'a> {
+        Box::pin(async move {
+            step(Step::Session(SESSION));
+            step(Step::Text("let me look"));
+            step(Step::Call {
+                id: "call-1",
+                name: "read",
+                arguments: "{}",
+            });
+            step(Step::Result {
+                id: "call-1",
+                text: "the file",
+            });
+            step(Step::Text("it says so"));
+            Outcome::Done
+        })
+    }
+}
+
 /// A chat on `store` whose answers are the harness's, and the runtime it works on.
 fn chat_of(
     store: Looking,
     during: impl Fn(&str) + Send + Sync + 'static,
 ) -> (Chat, tokio::runtime::Runtime) {
+    chat_with(
+        store,
+        Arc::new(Harness {
+            during: Box::new(during),
+        }),
+    )
+}
+
+fn chat_with(store: Looking, external: Arc<dyn External>) -> (Chat, tokio::runtime::Runtime) {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let nowhere: SocketAddr = "127.0.0.1:9".parse().unwrap();
     let chat = Chat::new(
@@ -196,9 +232,7 @@ fn chat_of(
         Deadlines::default(),
     )
     .unwrap()
-    .with_external(Arc::new(Harness {
-        during: Box::new(during),
-    }));
+    .with_external(external);
     (chat, rt)
 }
 
@@ -221,6 +255,27 @@ fn an_answer_that_ends_by_itself_is_marked() {
     let (chat, _rt) = chat_of(Looking::new(memory.clone()), |_| {});
     send_hello(&chat);
     let stored = memory.0.lock().unwrap().clone();
+    assert_eq!(
+        stored.iter().filter(|r| is_marker(r)).count(),
+        1,
+        "{stored:?}"
+    );
+}
+
+#[test]
+fn an_answer_that_says_something_before_and_after_a_tool_call_is_marked_once() {
+    let memory = Memory::default();
+    let (chat, _rt) = chat_with(Looking::new(memory.clone()), Arc::new(Working));
+    send_hello(&chat);
+    let stored = memory.0.lock().unwrap().clone();
+    // The text before the call is a turn of its own, and so is the text after the result: both
+    // are the answer's, and nothing came from outside.
+    for text in ["let me look", "it says so"] {
+        assert!(
+            stored.iter().any(|r| is_turn(r, text)),
+            "{text}: {stored:?}"
+        );
+    }
     assert_eq!(
         stored.iter().filter(|r| is_marker(r)).count(),
         1,

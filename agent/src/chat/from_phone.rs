@@ -262,9 +262,8 @@ fn write_all(
 impl Chat {
     /// Stores the turns a phone sent into the chat's records, or into a fork of the conversation
     /// when both sides have written since the phone last saw it (see the module). `erased` is
-    /// asked once the store is held, under the intake and the lock of the store: while it says
-    /// that an erasure began since the caller checked, nothing is written. It must not wait for
-    /// anything outside the process.
+    /// asked once the store is held, under the intake and the lock of the store, and nothing is
+    /// written when it says yes (see `manage::Manager::erasures`).
     ///
     /// # Errors
     /// With a fixed reason when the id is not a conversation id, there is no turn, `seen` is in no
@@ -283,9 +282,7 @@ impl Chat {
 
     fn store_push(&self, push: &Push, erased: &dyn Fn() -> bool) -> Result<Taken, &'static str> {
         let turns: Vec<Turn> = push.turns.iter().map(|t| turn_of(&push.id, t)).collect();
-        // The whole of it under the lock of the store. The erasure empties the store under this
-        // lock after it has begun, so a push is refused here, or is written before the store is
-        // emptied; it never brings data back after.
+        // The whole of it under the lock of the store, which the erasure empties the store under.
         let mut sink = lock(&self.sink);
         if erased() {
             return Err("erasing");

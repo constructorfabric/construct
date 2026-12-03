@@ -173,8 +173,7 @@ pub trait Data: Send + Sync {
 
     /// Stores the turns a phone pushed into the chat records (see [`crate::chat::from_phone`] for
     /// how a push that meets turns of the computer is stored). `erased` is asked once the records
-    /// are held, and nothing is written when it says that an erasure began since the command did:
-    /// it is asked under a lock of the chat, so it must not wait for anything outside the process.
+    /// are held, and nothing is written when it says yes (see `manage::Manager::erasures`).
     ///
     /// # Errors
     /// With a fixed reason when the push is not valid or cannot be stored now.
@@ -837,8 +836,7 @@ pub struct Engine {
     cache: Mutex<HashMap<String, (String, Value)>>,
     /// Says whether an erasure of the person is running; while it does, a command is refused.
     erasing: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    /// How many erasures have begun; a push that finds it changed once its records are held is
-    /// refused. It never waits, as `erasing` may.
+    /// How many erasures have begun (see `manage::Manager::erasures`).
     erasures: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     counted: std::sync::atomic::AtomicUsize,
     page_time: Duration,
@@ -869,8 +867,8 @@ impl Engine {
     /// Refuse a command with the error `erasing` when `erasing` says, as the command starts, that
     /// an erasure is running. A command already reading when the erasure begins finishes: the
     /// marker has changed by then, so the phone empties itself and copies again at its next check.
-    /// A push is refused too when `erasures`, the number of erasures begun, is not what it was
-    /// as the command started, once the records it writes are held.
+    /// A push is also refused when `erasures` changed since the command started (see
+    /// `manage::Manager::erasures`).
     #[must_use]
     pub fn with_erasing(
         mut self,

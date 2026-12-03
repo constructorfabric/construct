@@ -5,12 +5,14 @@
 
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::chat::Link;
+use construct_agent::erase::{OwnStore, OwnStores};
 use construct_agent::host::Connection;
 use construct_agent::manage::Manager;
 use construct_agent::records::{FileSink, Progress, Sink};
@@ -652,6 +654,43 @@ fn the_manager_counts_the_erasures_that_got_as_far_as_deleting() {
     host.answer(200, SETTINGS_OFF);
     assert!(!stand.manage.erasing());
     assert_eq!(stand.manage.erasures(), 1);
+}
+
+/// A store of the agent's own that tells what the manager counts while its own erasure runs.
+struct Counting {
+    manage: Manager,
+    seen: Arc<AtomicU64>,
+}
+
+impl OwnStore for Counting {
+    fn name(&self) -> &'static str {
+        "a store that reads the count"
+    }
+
+    fn erase(&self) -> Result<(), String> {
+        self.seen.store(self.manage.erasures(), Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[test]
+fn the_count_has_changed_when_the_agents_own_stores_start_to_be_deleted() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    // A command that read the count before the deleting began and writes after it must see the
+    // change, so the count is made before the first store is erased.
+    let seen = Arc::new(AtomicU64::new(0));
+    stand
+        .manage
+        .set_own_stores(OwnStores::new(vec![Arc::new(Counting {
+            manage: stand.manage.clone(),
+            seen: Arc::clone(&seen),
+        })]));
+    host.answer(200, SETTINGS_ON);
+    host.answer(202, ERASING);
+    assert_eq!(reply(&stand.manage.erase())["erasure"], "started");
+    assert_eq!(seen.load(Ordering::SeqCst), 1);
 }
 
 /// The commands over the agent's socket, the way the app sends them.

@@ -317,10 +317,15 @@ impl Manager {
             .is_some_and(|gear| gear.erasure_in_progress)
     }
 
-    /// How many times `memory-erase` has started deleting the agent's own stores. A check made as
-    /// a command starts, and made again while the command holds the records it writes, says
-    /// whether an erasure began, running or already over, in between. It asks nothing outside the
-    /// process, so it is safe to ask under a lock of the chat.
+    /// How many times `memory-erase` has started deleting the agent's own stores. This is the one
+    /// place that tells how a command that writes (a phone's push of turns) is kept from writing
+    /// into an erasure.
+    ///
+    /// The command asks [`Manager::erasing`] as it starts, which may wait for the host, and reads
+    /// this count then. Once it holds the records it writes, it reads the count again and writes
+    /// nothing, answering `erasing`, when it has changed: an erasure began in between, running or
+    /// already over. The count asks nothing outside the process, so it is safe to read under a lock
+    /// of the chat, which `erasing` is not.
     #[must_use]
     pub fn erasures(&self) -> u64 {
         self.inner.erasures.load(Ordering::SeqCst)

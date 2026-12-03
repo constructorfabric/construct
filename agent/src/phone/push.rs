@@ -58,9 +58,8 @@ pub const MAX_AHEAD: i64 = 24 * 60 * 60;
 const INVALID: &str = "invalid sync request";
 const TOO_FAR_AHEAD: &str = "time too far ahead";
 
-/// Answers a `sync-push-chat`: stores the turns through `data`, unless everything is being erased:
-/// `erasing` is asked as the command starts (it may ask the host, and wait for it), and `erasures`
-/// again as the records are written, where nothing may wait (see `Data::take_chat`).
+/// Answers a `sync-push-chat`: stores the turns through `data`, unless everything is being erased
+/// (see `manage::Manager::erasures` for how the command is kept from writing into an erasure).
 pub(super) fn answer(
     data: &dyn Data,
     erasing: &dyn Fn() -> bool,
@@ -71,7 +70,7 @@ pub(super) fn answer(
         Ok(push) => push,
         Err(reason) => return failure(reason),
     };
-    // Counted before the check, so an erasure that runs, or ends, after this line is seen.
+    // Read before `erasing` is asked, so that an erasure from here on is seen.
     let started = erasures();
     if erasing() {
         return failure("erasing");
