@@ -20,9 +20,23 @@ use crate::recall::VALUE_CUT as CUT_NOTE;
 /// [`CUT_NOTE`].
 pub const MAX_RESULT: usize = 64 * 1024;
 
-/// The line of a call to a name that is no tool of the list: the name is whatever the model wrote,
-/// so it is not shown.
-const UNKNOWN_LINE: &str = "unknown tool";
+/// The arguments, in this order, whose text is the main one of a call to a tool the list does not
+/// have (a Claude Code tool): the first one present and a text is shown. File content, patches and
+/// results are never among them.
+const MAIN_ARGUMENTS: [&str; 9] = [
+    "file_path",
+    "notebook_path",
+    "pattern",
+    "path",
+    "command",
+    "url",
+    "query",
+    "description",
+    "skill",
+];
+
+/// Longest name of a tool the line shows as it came.
+const MAX_NAME: usize = 64;
 
 /// Most characters of the line a call shows. A longer line is cut and ends with an ellipsis.
 const MAX_LINE: usize = 80;
@@ -379,12 +393,13 @@ impl ChatTools {
         self.listing.as_deref()
     }
 
-    /// The line for a call to `name` with `arguments`: the tool's own, or a fixed text when no tool has
-    /// it. One line of at most [`MAX_LINE`] characters whatever the tool wrote.
+    /// The line for a call to `name` with `arguments`: the tool's own, or, when no tool has it (a
+    /// Claude Code tool), its name and main argument as they came. One line of at most [`MAX_LINE`]
+    /// characters whatever the tool wrote.
     pub(super) fn line(&self, name: &str, arguments: &str) -> String {
         let line = self
             .find(name)
-            .map_or_else(|| UNKNOWN_LINE.to_string(), |tool| tool.line(arguments));
+            .map_or_else(|| foreign_line(name, arguments), |tool| tool.line(arguments));
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
         let line = if line.is_empty() {
             name.to_string()
@@ -402,6 +417,35 @@ impl ChatTools {
     /// The tool called `name`.
     pub(super) fn find(&self, name: &str) -> Option<Arc<dyn ChatTool>> {
         self.tools.iter().find(|tool| tool.name() == name).cloned()
+    }
+}
+
+/// The line of a call to a tool the list does not have: its name, when that is a plain identifier,
+/// and its main argument (see [`MAIN_ARGUMENTS`]). A command shows its first two words, as the
+/// chat's own shell tool does.
+fn foreign_line(name: &str, arguments: &str) -> String {
+    let plain = !name.is_empty()
+        && name.len() <= MAX_NAME
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
+    let name = if plain { name } else { "tool" };
+    let value = serde_json::from_str::<serde_json::Value>(arguments).ok();
+    let main = value.as_ref().and_then(|v| {
+        MAIN_ARGUMENTS.iter().find_map(|key| {
+            v[*key]
+                .as_str()
+                .filter(|t| !t.trim().is_empty())
+                .map(|t| (*key, t))
+        })
+    });
+    match main {
+        Some(("command", command)) => {
+            let words: Vec<&str> = command.split_whitespace().take(2).collect();
+            format!("{name} {}", words.join(" "))
+        }
+        Some((_, text)) => format!("{name} {text}"),
+        None => name.to_string(),
     }
 }
 
@@ -506,7 +550,22 @@ mod tests {
             "Read notes.txt"
         );
         assert_eq!(tools.line("read", "{not json"), "read");
-        assert_eq!(tools.line("nothing", "{}"), UNKNOWN_LINE);
+        // A tool the list lacks shows its name and main argument, never content.
+        assert_eq!(tools.line("nothing", "{}"), "nothing");
+        assert_eq!(
+            tools.line("Grep", r#"{"pattern":"time-tracker","path":"/a"}"#),
+            "Grep time-tracker"
+        );
+        assert_eq!(tools.line("LS", r#"{"path":"/Users/x"}"#), "LS /Users/x");
+        assert_eq!(
+            tools.line("Bash", r#"{"command":"git status --short"}"#),
+            "Bash git status"
+        );
+        assert_eq!(
+            tools.line("NoteWrite", r#"{"content":"secret text"}"#),
+            "NoteWrite"
+        );
+        assert_eq!(tools.line("bad name\nx", r#"{"query":"q"}"#), "tool q");
         assert_eq!(tools.line("read", r#"{"path":"a\nb\tc"}"#), "Read a b c");
         let long = tools.line("read", &format!(r#"{{"path":"{}"}}"#, "x".repeat(500)));
         assert_eq!(long.chars().count(), MAX_LINE);

@@ -3,6 +3,9 @@ import {
   Bubble,
   BubbleContent,
   Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Empty,
   EmptyActions,
   EmptyHeader,
@@ -24,7 +27,7 @@ import {
   useMessageScroller,
   useMessageScrollerScrollable,
 } from '@gears-frontx/ui-kit';
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, ChevronRight, Square } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { t } from '../translation';
@@ -185,46 +188,56 @@ export function ChatPage({
             }}
           >
             <MessageScrollerContent className={styles.threadContent}>
-              {messages.map((message, index) => (
-                <MessageScrollerItem
-                  // Messages are only ever added at the end or grown, so the position is their
-                  // identity.
-                  key={index}
-                  messageId={`message-${index}`}
-                  scrollAnchor={`message-${index}` === lastId}
-                >
-                  {message.role === 'tool' ? (
-                    // Only the newest line of a running answer moves; the rest are still.
-                    <ToolLine text={message.text} moving={isMoving(thread, index)} />
-                  ) : (
-                    <Message
-                      align={message.role === 'user' ? 'end' : 'start'}
-                      data-role={message.role}
-                    >
-                      <MessageContent>
-                        <Bubble
-                          variant={message.role === 'user' ? 'outline' : 'ghost'}
-                          align={message.role === 'user' ? 'end' : 'start'}
-                        >
-                          {message.role === 'user' ? (
-                            <BubbleContent className={styles.messageText}>
-                              {message.text}
-                            </BubbleContent>
-                          ) : (
-                            <BubbleContent className={styles.answerText}>
-                              <Markdown
-                                text={message.text}
-                                onOpenLink={openLink}
-                                imageLabel={t('Markdown.Image')}
-                              />
-                            </BubbleContent>
-                          )}
-                        </Bubble>
-                      </MessageContent>
-                    </Message>
-                  )}
-                </MessageScrollerItem>
-              ))}
+              {blocksOf(messages).map((block) => {
+                const index = block.kind === 'message' ? block.index : block.end;
+                const message = messages[index];
+                if (message === undefined) {
+                  return null;
+                }
+                return (
+                  <MessageScrollerItem
+                    // Messages are only ever added at the end or grown, so the position of the
+                    // first of a block is its identity.
+                    key={block.kind === 'message' ? block.index : block.start}
+                    messageId={`message-${index}`}
+                    scrollAnchor={`message-${index}` === lastId}
+                  >
+                    {block.kind === 'tools' ? (
+                      // The run is one unit; it moves while its newest line is the one that moves.
+                      <ToolGroup
+                        lines={messages.slice(block.start, block.end + 1).map((m) => m.text)}
+                        moving={isMoving(thread, block.end)}
+                      />
+                    ) : (
+                      <Message
+                        align={message.role === 'user' ? 'end' : 'start'}
+                        data-role={message.role}
+                      >
+                        <MessageContent>
+                          <Bubble
+                            variant={message.role === 'user' ? 'outline' : 'ghost'}
+                            align={message.role === 'user' ? 'end' : 'start'}
+                          >
+                            {message.role === 'user' ? (
+                              <BubbleContent className={styles.messageText}>
+                                {message.text}
+                              </BubbleContent>
+                            ) : (
+                              <BubbleContent className={styles.answerText}>
+                                <Markdown
+                                  text={message.text}
+                                  onOpenLink={openLink}
+                                  imageLabel={t('Markdown.Image')}
+                                />
+                              </BubbleContent>
+                            )}
+                          </Bubble>
+                        </MessageContent>
+                      </Message>
+                    )}
+                  </MessageScrollerItem>
+                );
+              })}
               {trailing.map((item) => (
                 <MessageScrollerItem
                   key={item.id}
@@ -267,6 +280,67 @@ export function ChatPage({
       </div>
     </div>
   );
+}
+
+/**
+ * The run of tool calls between two pieces of the answer, as one folded unit. While the answer
+ * goes on it shows the current call (the newest line, shimmering); when the answer has moved on or
+ * ended it says how many tools were used. It opens to the full list of lines. The records keep one
+ * line per call: only the showing is folded.
+ */
+function ToolGroup({
+  lines,
+  moving,
+}: {
+  readonly lines: readonly string[];
+  readonly moving: boolean;
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  const label = moving
+    ? (lines.at(-1) ?? '')
+    : t(lines.length === 1 ? 'Thread.ToolsUsed.One' : 'Thread.ToolsUsed.Many', {
+        count: lines.length,
+      });
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className={styles.toolGroup} data-role="tools">
+      <CollapsibleTrigger className={styles.toolGroupTrigger}>
+        <ChevronRight aria-hidden size={14} />
+        <span
+          role="status"
+          className={moving ? `${styles.toolGroupLabel} shimmer` : styles.toolGroupLabel}
+        >
+          {label}
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className={styles.toolGroupLines}>
+        {lines.map((line, index) => (
+          // The lines of a run only ever grow at the end, so the position is their identity.
+          <ToolLine key={index} text={line} moving={false} />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** One run of the thread: a message, or the tool lines that follow one another. */
+type Block =
+  | { readonly kind: 'message'; readonly index: number }
+  | { readonly kind: 'tools'; readonly start: number; readonly end: number };
+
+/** The thread as blocks: every run of tool lines is one block, whatever its length. */
+function blocksOf(messages: readonly { readonly role: string }[]): Block[] {
+  const blocks: Block[] = [];
+  messages.forEach((message, index) => {
+    const previous = blocks.at(-1);
+    if (message.role !== 'tool') {
+      blocks.push({ kind: 'message', index });
+    } else if (previous?.kind === 'tools') {
+      blocks[blocks.length - 1] = { kind: 'tools', start: previous.start, end: index };
+    } else {
+      blocks.push({ kind: 'tools', start: index, end: index });
+    }
+  });
+  return blocks;
 }
 
 /** The quiet status line of one tool call; the text comes from the agent. */

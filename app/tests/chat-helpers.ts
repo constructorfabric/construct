@@ -29,5 +29,16 @@ export async function ask(page: Page, message: string): Promise<void> {
   await input(page).press('Enter');
 }
 
-/** The line the thread shows for each tool call. */
+/** The line the thread shows for each tool call, once its group is open. */
 export const toolLines = (page: Page) => page.locator('[data-role=tool]');
+
+/** The folded unit a run of tool calls is shown as. */
+export const toolGroups = (page: Page) => page.locator('[data-role=tools]');
+
+/** Opens every group of tool lines that is folded. */
+export async function openToolGroups(page: Page): Promise<void> {
+  const folded = page.locator('[data-role=tools] button[aria-expanded=false]');
+  while ((await folded.count()) > 0) {
+    await folded.first().click();
+  }
+}
