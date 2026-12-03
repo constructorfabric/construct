@@ -4,21 +4,29 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private val tabLabels: Map<String, String> =
+    mapOf(
+        "project" to "Projects",
+        "product" to "Products",
+        "activity" to "Activities",
+        "team" to "Teams",
+        "competitor" to "Competitors",
+        "customer" to "Customers",
+        "partner" to "Partners",
+        "identity" to "Identity",
+        "role" to "Roles",
+        "skill" to "Skills",
+        "preference" to "Preferences",
+    )
+
 /** The label of a tab, as the computer's Memory page words it: a person is a colleague at work. */
 internal fun tabLabel(
     kind: String,
     space: MemorySpace,
 ): String =
     when (kind) {
-        "project" -> "Projects"
-        "product" -> "Products"
-        "activity" -> "Activities"
-        "team" -> "Teams"
-        "competitor" -> "Competitors"
         "person" -> if (space == MemorySpace.WORK) "Colleagues" else "People"
-        "customer" -> "Customers"
-        "partner" -> "Partners"
-        else -> kind
+        else -> tabLabels[kind] ?: kind
     }
 
 internal fun spaceLabel(space: MemorySpace): String = if (space == MemorySpace.WORK) "Work" else "Personal"
@@ -70,10 +78,10 @@ internal fun nextText(next: MemoryNext): String {
     val dayWords = shortDay(due, todayYear)
     val mark =
         when {
-            next.tone == DueTone.OVERDUE -> "Overdue, was due $dayWords"
+            next.tone == DueTone.OVERDUE -> "Overdue · was due $dayWords"
             days == 0 -> "Due today"
             days == 1 -> "Due tomorrow"
-            next.tone == DueTone.SOON -> "Due in $days days, $dayWords"
+            next.tone == DueTone.SOON -> "Due in $days days · $dayWords"
             else -> "Due $dayWords"
         }
     return "${next.text} · $mark"

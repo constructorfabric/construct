@@ -2,6 +2,7 @@ package cf.construct.mobile.feature.memory
 
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
@@ -9,6 +10,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
@@ -90,9 +92,21 @@ class MemoryTabsTest {
         }
     }
 
+    private fun TestScope.holderOf(
+        pushed: Pushed,
+        zone: String? = "UTC",
+        at: Instant = now,
+    ) = MemoryHolder(
+        pushed,
+        backgroundScope,
+        { SyncRecord(zone = zone) },
+        { at },
+        UnconfinedTestDispatcher(testScheduler),
+    )
+
     private fun TestScope.holder(facts: List<MemoryFact> = profile): Pair<MemoryHolder, Pushed> {
         val pushed = Pushed(this, facts)
-        val holder = MemoryHolder(pushed, backgroundScope, { now }, TimeZone.UTC)
+        val holder = holderOf(pushed)
         runCurrent()
         return holder to pushed
     }
@@ -322,7 +336,7 @@ class MemoryTabsTest {
     fun anEmptyCopyIsLoadingFirstThenSaysNothingIsLearned() =
         runTest {
             val pushed = Pushed(this, emptyList())
-            val holder = MemoryHolder(pushed, backgroundScope, { now }, TimeZone.UTC)
+            val holder = holderOf(pushed)
             assertTrue(holder.state.value.loading)
             assertFalse(holder.state.value.nothingLearned)
 
@@ -368,7 +382,7 @@ class MemoryTabsTest {
         runTest {
             val pushed = Pushed(this, emptyList())
             pushed.facts.value = Outcome.Failed("offline")
-            val holder = MemoryHolder(pushed, backgroundScope, { now }, TimeZone.UTC)
+            val holder = holderOf(pushed)
             runCurrent()
 
             val state = holder.state.value
@@ -391,9 +405,9 @@ class MemoryTabsTest {
         }
 
     @Test
-    fun theDueDayAndTheAgoFollowTheTimeZone() =
+    fun theDueDayFollowsTheTimeZoneOfTheComputer() =
         runTest {
-            // 23:30 UTC on 10 Jan is already 11 Jan in Tokyo, so a task due on 11 Jan is due today there.
+            // 23:30 UTC on 10 Jan is 11 Jan in the computer's Tokyo: a task due on 11 Jan is due today there.
             val late = Instant.parse("2026-01-10T23:30:00Z")
             val facts =
                 listOf(
@@ -401,8 +415,8 @@ class MemoryTabsTest {
                     commitment("x", "p1", "Send", due = "2026-01-11"),
                 )
             val pushed = Pushed(this, facts)
-            val tokyo = MemoryHolder(pushed, backgroundScope, { late }, TimeZone.of("Asia/Tokyo"))
-            val utc = MemoryHolder(pushed, backgroundScope, { late }, TimeZone.UTC)
+            val tokyo = holderOf(pushed, zone = "Asia/Tokyo", at = late)
+            val utc = holderOf(pushed, zone = "UTC", at = late)
             runCurrent()
 
             assertEquals(
@@ -420,6 +434,90 @@ class MemoryTabsTest {
                     ?.dueInDays,
             )
         }
+
+    @Test
+    fun aCopyWithNoZoneOrAnUnknownOneUsesTheDaysOfThePhone() =
+        runTest {
+            val facts = listOf(thing("p1", "project", "A"), commitment("x", "p1", "Send", due = "2026-01-10"))
+            val unknown = holderOf(Pushed(this, facts), zone = "Not/AZone")
+            val none = holderOf(Pushed(this, facts), zone = null)
+            runCurrent()
+
+            // Both fall back to the phone's zone, so they cut the day the same way.
+            assertEquals(
+                none.state.value.rows
+                    .single()
+                    .next,
+                unknown.state.value.rows
+                    .single()
+                    .next,
+            )
+            assertEquals(
+                none.state.value.rows
+                    .single()
+                    .changed,
+                unknown.state.value.rows
+                    .single()
+                    .changed,
+            )
+        }
+
+    @Test
+    fun theFirstGoodReadOpensPersonalWhenWorkHasNothing() =
+        runTest {
+            val (holder, pushed) = holder(profile.filter { it.space == "personal" })
+
+            assertEquals(MemorySpace.PERSONAL, holder.state.value.space)
+            assertEquals("person", holder.state.value.kind)
+
+            // Only the first read chooses: a later change that brings work things stays on Personal.
+            pushed.put(profile)
+            runCurrent()
+            assertEquals(MemorySpace.PERSONAL, holder.state.value.space)
+        }
+
+    @Test
+    fun aSpaceTheyChoseIsNotReplacedByTheFirstRead() =
+        runTest {
+            val pushed = Pushed(this, emptyList())
+            pushed.facts.value = Outcome.Failed("offline")
+            val holder = holderOf(pushed)
+            runCurrent()
+            holder.chooseSpace(MemorySpace.WORK)
+
+            pushed.put(profile.filter { it.space == "personal" })
+            runCurrent()
+
+            assertEquals(MemorySpace.WORK, holder.state.value.space)
+        }
+
+    @Test
+    fun theOldFactsOfAComputerWithoutAProfileAreListedByTheirKinds() =
+        runTest {
+            val facts =
+                listOf(
+                    legacy("f1", "identity", "Priya Shah"),
+                    legacy("f2", "skill", "Kotlin"),
+                    legacy("f3", "skill", "Swift"),
+                )
+            val (holder, _) = holder(facts)
+
+            val state = holder.state.value
+            assertFalse(state.nothingLearned)
+            assertEquals(listOf(MemoryTab("identity", 1), MemoryTab("skill", 2)), state.tabs)
+            holder.chooseKind("skill")
+            assertEquals(
+                listOf("Kotlin", "Swift"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+        }
+
+    private fun legacy(
+        id: String,
+        kind: String,
+        text: String,
+    ) = MemoryFact(id, kind, kind, kotlinx.serialization.json.JsonPrimitive(text), "2026-01-10T07:00:00Z")
 
     @Test
     fun agoFollowsTheSteps() {

@@ -1,14 +1,19 @@
 package cf.construct.mobile.feature.memory
 
 import cf.construct.mobile.core.construct.Construct
+import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.Outcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -25,18 +30,28 @@ import kotlin.time.Instant
  * watch before it, and that holds only without a second thread in between.
  *
  * @param scope where the watch runs; the screen's owner cancels it.
+ * Days are cut as the computer cuts them: in the time zone it sent with the copy ([record]), or the phone's own
+ * when the copy has none or one the phone does not know. The first good read opens Personal when Work has no tab
+ * and Personal has one, as the computer's page does, unless the person chose a space before.
+ *
+ * @param record what the copy remembers: the computer's time zone.
  * @param now the time, for "overdue" and "2 h ago".
- * @param zone the time zone of the person's days.
+ * @param storage where [record] is read.
  */
 class MemoryHolder(
     private val construct: Construct,
     private val scope: CoroutineScope,
+    private val record: () -> SyncRecord,
     private val now: () -> Instant,
-    private val zone: TimeZone,
+    private val storage: CoroutineDispatcher,
 ) {
-    /** For Swift, which sees no default arguments: the clock and the time zone of the phone. */
+    /** For Swift, which sees no default arguments: the clock of the phone, and the default dispatcher for storage. */
+    constructor(construct: Construct, scope: CoroutineScope, record: () -> SyncRecord) :
+        this(construct, scope, record, { Clock.System.now() }, Dispatchers.Default)
+
+    /** For a holder with no copy behind it: the days are the phone's own, and nothing is read from storage. */
     constructor(construct: Construct, scope: CoroutineScope) :
-        this(construct, scope, { Clock.System.now() }, TimeZone.currentSystemDefault())
+        this(construct, scope, { SyncRecord() }, { Clock.System.now() }, Dispatchers.Unconfined)
 
     private var watching: Job? = null
     private var loading = true
@@ -46,6 +61,9 @@ class MemoryHolder(
     private var space = MemorySpace.WORK
     private var chosenKind: String? = null
     private var searchText = ""
+    private var spaceChosen = false
+    private var opened = false
+    private var zone: TimeZone = TimeZone.currentSystemDefault()
     private val mutableState = MutableStateFlow(MemoryState())
     val state: StateFlow<MemoryState> = mutableState.asStateFlow()
 
@@ -68,9 +86,11 @@ class MemoryHolder(
                     loading = false
                     when (read) {
                         is Outcome.Ok -> {
+                            zone = zoneOf(remembered()?.zone)
                             facts = read.value.facts
                             book = Book(facts)
                             failure = null
+                            openOnTheSpaceWithThings()
                         }
 
                         is Outcome.Failed -> {
@@ -84,6 +104,7 @@ class MemoryHolder(
 
     /** Shows Work or Personal, on the first tab it has; the search is cleared. */
     fun chooseSpace(space: MemorySpace) {
+        spaceChosen = true
         this.space = space
         chosenKind = null
         searchText = ""
@@ -103,6 +124,26 @@ class MemoryHolder(
         searchText = text
         publish()
     }
+
+    /** Once, on the first good read: Personal when Work has no tab and Personal has one. */
+    private fun openOnTheSpaceWithThings() {
+        if (opened) return
+        opened = true
+        if (!spaceChosen && book.tabs(MemorySpace.WORK).isEmpty() && book.tabs(MemorySpace.PERSONAL).isNotEmpty()) {
+            space = MemorySpace.PERSONAL
+        }
+    }
+
+    /** What the copy remembers, or null when it cannot be read (a damaged file, a full disk). */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun remembered(): SyncRecord? =
+        try {
+            withContext(storage) { record() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
 
     private fun publish() {
         val tabs = book.tabs(space)
@@ -129,3 +170,7 @@ class MemoryHolder(
             )
     }
 }
+
+/** A zone the phone does not know is the phone's own. */
+private fun zoneOf(name: String?): TimeZone =
+    name?.let { runCatching { TimeZone.of(it) }.getOrNull() } ?: TimeZone.currentSystemDefault()

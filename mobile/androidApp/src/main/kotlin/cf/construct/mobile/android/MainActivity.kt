@@ -86,7 +86,12 @@ class MainActivity : ComponentActivity() {
         get() = if (glasshouseModel.isInitialized()) glasshouseModel.value.web.restriction else null
 
     private val memory: MemoryViewModel by viewModels {
-        viewModelFactory { initializer { MemoryViewModel((application as ConstructApp).construct) } }
+        viewModelFactory {
+            initializer {
+                val app = application as ConstructApp
+                MemoryViewModel(app.construct, app.copy)
+            }
+        }
     }
 
     private val timeTracker: TimeTrackerViewModel by viewModels {
@@ -273,8 +278,9 @@ class MainActivity : ComponentActivity() {
 /** Keeps the Memory holder across a turn of the screen. */
 internal class MemoryViewModel(
     construct: Construct,
+    copy: CopyStore,
 ) : ViewModel() {
-    val holder = MemoryHolder(construct, viewModelScope)
+    val holder = MemoryHolder(construct, viewModelScope, copy::syncRecord)
 }
 
 /** Keeps the Time tracker holder across a turn of the screen. */

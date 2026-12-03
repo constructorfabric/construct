@@ -19,10 +19,10 @@ class MemoryTextTest {
             tone: DueTone,
             due: String,
         ) = nextText(MemoryNext("Send it", due, tone, days))
-        assertEquals("Send it · Overdue, was due 8 Jan", next(-2, DueTone.OVERDUE, "2026-01-08"))
+        assertEquals("Send it · Overdue · was due 8 Jan", next(-2, DueTone.OVERDUE, "2026-01-08"))
         assertEquals("Send it · Due today", next(0, DueTone.SOON, "2026-01-10"))
         assertEquals("Send it · Due tomorrow", next(1, DueTone.SOON, "2026-01-11"))
-        assertEquals("Send it · Due in 2 days, 12 Jan", next(2, DueTone.SOON, "2026-01-12"))
+        assertEquals("Send it · Due in 2 days · 12 Jan", next(2, DueTone.SOON, "2026-01-12"))
         assertEquals("Send it · Due 1 Feb", next(22, DueTone.LATER, "2026-02-01"))
         assertEquals("Send it", nextText(MemoryNext("Send it")))
     }
@@ -31,7 +31,7 @@ class MemoryTextTest {
     fun aDayOfAnotherYearShowsItsYear() {
         // Today is 10 Jan 2026: a day 48 days back is in 2025.
         assertEquals(
-            "Send it · Overdue, was due 23 Nov 2025",
+            "Send it · Overdue · was due 23 Nov 2025",
             nextText(MemoryNext("Send it", "2025-11-23", DueTone.OVERDUE, -48)),
         )
     }

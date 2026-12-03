@@ -10,11 +10,19 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlin.time.Instant
 
+/**
+ * The kinds of the old four-category facts. A computer that sends no linked profile gives only these (the copy keeps
+ * them as things, see `legacyFact`), so the page lists them, last, rather than turn that person's profile into
+ * "nothing is learned yet". A computer with the linked profile sends none.
+ */
+internal val LEGACY_KINDS: List<String> = listOf("identity", "role", "skill", "preference")
+
 /** The tabs of each space, in the order of the computer's Memory page, by the kind each one lists. */
 internal val tabKinds: Map<MemorySpace, List<String>> =
     mapOf(
         MemorySpace.WORK to
-            listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner"),
+            listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner") +
+            LEGACY_KINDS,
         MemorySpace.PERSONAL to listOf("person", "project", "activity"),
     )
 
