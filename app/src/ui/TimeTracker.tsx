@@ -320,7 +320,16 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                       <li key={task.key} className={styles.taskRow}>
                         <span className={styles.taskBody}>
                           <span className={styles.taskName}>
-                            {task.name}
+                            <button
+                              type="button"
+                              className={styles.openName}
+                              aria-label={t('TimeTracker.Ticket.Open', { name: task.name })}
+                              onClick={() => {
+                                open(task);
+                              }}
+                            >
+                              {task.name}
+                            </button>
                             {task.unclear && (
                               <span className={styles.activityReview}>
                                 {t('TimeTracker.Activities.Review')}
@@ -332,13 +341,17 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                             {task.project} · {task.activity} ·{' '}
                             {task.ticket === '' ? (
                               t('TimeTracker.NoTicket')
+                            ) : task.ticketUrl === '' ? (
+                              task.ticket
                             ) : (
                               <button
                                 type="button"
                                 className={styles.ticketLink}
-                                aria-label={t('TimeTracker.Ticket.Open', { name: task.ticket })}
+                                aria-label={t('TimeTracker.Ticket.OpenInTracker', {
+                                  name: task.ticket,
+                                })}
                                 onClick={() => {
-                                  open(task);
+                                  void window.constructAgent.openLink(task.ticketUrl);
                                 }}
                               >
                                 {task.ticket}

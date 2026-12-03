@@ -21,6 +21,7 @@ fn session(project: &str, ticket: &str, minutes: &[&str]) -> SessionMinutes {
         session: format!("{project}-{ticket}"),
         project: project.to_owned(),
         ticket: ticket.to_owned(),
+        ticket_url: String::new(),
         area: String::new(),
         collection: String::new(),
         tasks: Vec::new(),

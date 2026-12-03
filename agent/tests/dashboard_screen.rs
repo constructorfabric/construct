@@ -42,6 +42,7 @@ fn folder(path: &str) -> SessionMinutes {
         session: path.to_owned(),
         project: path.to_owned(),
         ticket: String::new(),
+        ticket_url: String::new(),
         unattended: false,
         area: String::new(),
         collection: String::new(),

@@ -160,6 +160,7 @@ fn group_keys(
                         &line_part(&task.epic),
                         &line_part(&task.story),
                         if task.unclear { "1" } else { "" },
+                        &line_part(&session.ticket_url),
                     ]
                     .join(&LINE_SEPARATOR.to_string())
                 })
@@ -178,6 +179,8 @@ pub struct SessionMinutes {
     pub project: String,
     /// The ticket kept in the store, empty when the session has none.
     pub ticket: String,
+    /// The address that opens the ticket in its tracker, empty when none is known.
+    pub ticket_url: String,
     /// The project of a tracker the setup findings tie the folder to, empty when they tie it to
     /// none. A report names the project by it (see [`project_names`]).
     pub area: String,

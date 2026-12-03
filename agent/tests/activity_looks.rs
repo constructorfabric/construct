@@ -28,6 +28,7 @@ fn chat(name: &str, unattended: bool, minutes: Vec<i64>) -> SessionMinutes {
         session: name.into(),
         project: format!("/work/{name}"),
         ticket: String::new(),
+        ticket_url: String::new(),
         area: String::new(),
         collection: String::new(),
         tasks: Vec::new(),

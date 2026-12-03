@@ -588,6 +588,7 @@ mod tests {
             session: id.to_owned(),
             project: "/work/shop".to_owned(),
             ticket: String::new(),
+            ticket_url: String::new(),
             area: String::new(),
             collection: String::new(),
             unattended: false,

@@ -789,7 +789,7 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
             json!({
                 "name": "Fix the cart", "product": "", "project": "shop",
                 "activity": "Development",
-                "ticket": "SHOP-7", "epic": "", "story": "", "unclear": false,
+                "ticket": "SHOP-7", "ticket_url": "", "epic": "", "story": "", "unclear": false,
             })
         );
         // A task with no ticket has an empty one, and a session with no label a name of its own.
