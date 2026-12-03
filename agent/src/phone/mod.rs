@@ -41,6 +41,7 @@
 pub mod live;
 pub mod paired;
 pub mod pairing;
+pub mod push;
 mod service;
 pub mod sync;
 mod tls;

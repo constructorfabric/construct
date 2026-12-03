@@ -1595,7 +1595,7 @@ mod sync {
             Ok(self.inner.lock().unwrap().chats.clone())
         }
 
-        fn take_chat(&self, push: &Push) -> Result<Taken, Reason> {
+        fn take_chat(&self, push: &Push, _: &dyn Fn() -> bool) -> Result<Taken, Reason> {
             self.check()?;
             self.pushes.lock().unwrap().push(push.clone());
             Ok(Taken {
@@ -2936,11 +2936,26 @@ mod sync {
             let answer = phone.recv().await.unwrap();
             assert_eq!(answer, json!({"error": "erasing"}), "{command}");
         }
+        // The one command that writes is refused too, and nothing is stored.
+        let push = json!({"cmd": "sync-push-chat", "id": "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10",
+            "seen": null, "turns": [{"role": "user", "time": "2026-11-30T08:00:00Z",
+                "text": "Where is the folder?"}]});
+        phone.send(&push).await;
+        assert_eq!(
+            phone.recv().await.unwrap(),
+            json!({"error": "erasing"}),
+            "sync-push-chat"
+        );
+        assert!(rig.fake.pushes.lock().unwrap().is_empty());
         erasing.store(false, Ordering::SeqCst);
         phone.send(&json!({"cmd": "sync-check"})).await;
         let answer = phone.recv().await.unwrap();
         assert_eq!(answer["ok"], true, "{answer}");
         assert!(answer["reset"].is_string());
+        // And it is taken again after.
+        phone.send(&push).await;
+        assert_eq!(phone.recv().await.unwrap()["added"], 1);
+        assert_eq!(rig.fake.pushes.lock().unwrap().len(), 1);
     }
 
     /// The first copy of a history of about 140,000 prompts in 30 days, timed. Run it with

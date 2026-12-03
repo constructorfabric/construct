@@ -1,8 +1,9 @@
 //! What a paired phone copies from the computer: the facts, the chats and the dashboard numbers,
 //! and a cheap check whether any of them changed.
 //!
-//! **Format.** Every answer to a command that lists (every one but the check and the document) is
-//! `{"ok": true, "format": 2, "token": "...", "items": [...], "next": n}`. Each item is an object with a `kind`. A reader keeps the kinds it knows and
+//! **Format.** Every answer to a command that lists (every one but the check, the document and the
+//! push) is `{"ok": true, "format": 2, "token": "...", "items": [...], "next": n}`. Each item is an
+//! object with a `kind`. A reader keeps the kinds it knows and
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
 //! changes only for what an old phone cannot read. The kinds of format 1 are `fact`, `chat`,
@@ -43,19 +44,11 @@
 //!   `sync-push-chat`). `sync-chat` with an `id` gives that chat's `message` items (`role`,
 //!   `time`, `text`) and `tool` items (`time`, `line`). The hidden calls of the chat (`recall_facts`,
 //!   the marker of a Claude Code session, the origin) are not in a chat.
-//! * `sync-push-chat`, the one command that writes: the phone sends the turns it wrote, `{"cmd":
-//!   "sync-push-chat", "id": "<chat id>", "seen": "<time>" | null, "turns": [{"role": "user" |
-//!   "assistant", "time": "<RFC 3339, UTC, with a Z>", "text": "..."}]}`, on one line like any
-//!   other, so a longer run of turns goes in several pushes, in order. `id` is the phone's id of the
-//!   chat (a lower case, hyphenated UUID). `seen` is the `time` of the last item of that chat that
-//!   the phone has from the computer or has pushed before; `null` when it has seen nothing of it.
-//!   The agent stores the turns in its chat records with the times they carry (they are never
-//!   compared with the computer's clock), so the chat shows them and learns from them. It answers
-//!   `{"ok": true, "format": 2, "id", "forked", "added"}`. When the computer holds records of the
-//!   chat after `seen` that the push does not hold, both sides wrote: the computer's chat is left
-//!   as it is, a new chat is made of the earlier part (up to `seen`) and the phone's turns, and
-//!   `id` is the new chat's, `forked` is `true`; the phone then keeps the turns there. `added` is
-//!   how many turns were stored now: a push sent again adds nothing and forks nothing.
+//! * `sync-push-chat`, the one command that writes: the phone sends the turns it wrote in a chat,
+//!   and the agent stores them in its chat records. Its request, its answer, its errors and the
+//!   limit of a line are in [`push`]; what is stored, and when the chat forks, in
+//!   [`crate::chat::from_phone`]. It answers `{"ok": true, "format": 2, "id", "forked", "added"}`,
+//!   not a page.
 //! * `sync-document`: the dashboard `document` and the `zone` (the name of the computer's time
 //!   zone), on one line of their own.
 //! * `sync-dashboard`: each `numbers` item is the answer of `dashboard-numbers` to its `input` (a
@@ -73,7 +66,7 @@
 //!   check. An item over [`ITEM_MAX`] folds its last tasks into one called [`OTHER_TASKS`] and
 //!   carries `"cut": true`; its tasks still add up.
 //!
-//! Every command but the check and the document takes `after`, the `next` of the page before,
+//! Every command that lists takes `after`, the `next` of the page before,
 //! and answers a page of about [`BUDGET`] bytes (and at least one item). `next` is a position in
 //! a list that is built again on each call, so a phone sends the `token` of the first page with
 //! every later request: when the part changed meanwhile the answer is `"changed": true` with no
@@ -89,7 +82,9 @@
 //! newest days come first.
 //!
 //! While everything about the person is being erased on the computer, every command answers the
-//! error `erasing`: a half-erased state is not given out as the truth. The phone asks again later.
+//! error `erasing`: a half-erased state is not given out as the truth, and a push is not stored
+//! (it is refused again where the chat records are written, in case the erasure began after the
+//! command did). The phone asks again later.
 //!
 //! No fact, text of a chat or number is in a log or in an error: failures are fixed words.
 
@@ -102,9 +97,10 @@ use connectors::{Record, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::push;
 use crate::activity::rules::{REACH, SessionMinutes};
 use crate::activity::screen_time;
-use crate::chat::from_phone::{self, PhoneTurn, Push, Taken};
+use crate::chat::from_phone::{self, Push, Taken};
 use crate::dashboard::Source;
 use crate::dashboard_numbers::{self, Data as Activity};
 
@@ -178,12 +174,13 @@ pub trait Data: Send + Sync {
     /// With a fixed reason when they cannot be read now.
     fn chats(&self) -> Result<Vec<ChatRead>, Reason>;
 
-    /// Stores the turns a phone pushed into the chat records (see the module for how a push that
-    /// meets turns of the computer is stored).
+    /// Stores the turns a phone pushed into the chat records (see [`crate::chat::from_phone`] for
+    /// how a push that meets turns of the computer is stored). `erasing` is asked again once the
+    /// records are held, and nothing is written when it says so.
     ///
     /// # Errors
     /// With a fixed reason when the push is not valid or cannot be stored now.
-    fn take_chat(&self, _push: &Push) -> Result<Taken, Reason> {
+    fn take_chat(&self, _push: &Push, _erasing: &dyn Fn() -> bool) -> Result<Taken, Reason> {
         Err("chats unavailable")
     }
 
@@ -327,7 +324,9 @@ pub fn known_kind(item: &Value) -> Option<&str> {
         .filter(|k| matches!(*k, "fact" | "chat" | "message" | "tool" | "numbers"))
 }
 
-fn digest(parts: &[&[u8]]) -> String {
+/// The SHA-256 of `parts`, each with its length in front, so that no two lists of parts make the
+/// same text.
+pub(crate) fn digest(parts: &[&[u8]]) -> String {
     let mut hash = Sha256::new();
     for part in parts {
         hash.update((part.len() as u64).to_le_bytes());
@@ -599,57 +598,7 @@ fn read_ask(request: &Value) -> Option<Ask> {
     Some(Ask { after, id, token })
 }
 
-/// A time as the phone writes it: RFC 3339, in UTC, with the `Z`.
-fn utc_time(text: &str) -> Option<String> {
-    (text.len() <= 40 && text.ends_with('Z') && chrono::DateTime::parse_from_rfc3339(text).is_ok())
-        .then(|| text.to_owned())
-}
-
-/// What a `sync-push-chat` asks, read; `None` for a request of any other shape.
-fn read_push(request: &Value) -> Option<Push> {
-    let object = request.as_object()?;
-    if object
-        .keys()
-        .any(|k| !matches!(k.as_str(), "cmd" | "id" | "seen" | "turns"))
-    {
-        return None;
-    }
-    let id = object.get("id")?.as_str()?.to_owned();
-    let seen = match object.get("seen") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(utc_time(v.as_str()?)?),
-    };
-    let turns = object.get("turns")?.as_array()?;
-    if turns.is_empty() || turns.len() > from_phone::MAX_TURNS {
-        return None;
-    }
-    let turns = turns
-        .iter()
-        .map(|turn| {
-            let turn = turn.as_object()?;
-            if turn
-                .keys()
-                .any(|k| !matches!(k.as_str(), "role" | "time" | "text"))
-            {
-                return None;
-            }
-            let role = match turn.get("role")?.as_str()? {
-                "user" => Role::User,
-                "assistant" => Role::Assistant,
-                _ => return None,
-            };
-            let text = turn.get("text")?.as_str().filter(|t| !t.is_empty())?;
-            Some(PhoneTurn {
-                role,
-                time: utc_time(turn.get("time")?.as_str()?)?,
-                text: text.to_owned(),
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Push { id, seen, turns })
-}
-
-fn failure(text: &str) -> Value {
+pub(super) fn failure(text: &str) -> Value {
     json!({ "error": text })
 }
 
@@ -938,7 +887,7 @@ impl Engine {
             return failure("unknown command");
         };
         if command == "sync-push-chat" {
-            return self.push_chat(request);
+            return push::answer(self.data.as_ref(), &|| self.is_erasing(), request);
         }
         let Some(ask) = read_ask(request) else {
             return failure("invalid sync request");
@@ -967,26 +916,6 @@ impl Engine {
 
     fn is_erasing(&self) -> bool {
         self.erasing.as_ref().is_some_and(|erasing| erasing())
-    }
-
-    /// The chat of a phone, stored in the chat records; see the module for the answer.
-    fn push_chat(&self, request: &Value) -> Value {
-        let Some(push) = read_push(request) else {
-            return failure("invalid sync request");
-        };
-        if self.is_erasing() {
-            return failure("erasing");
-        }
-        match self.data.take_chat(&push) {
-            Ok(Taken { id, forked, added }) => json!({
-                "ok": true,
-                "format": FORMAT,
-                "id": id,
-                "forked": forked,
-                "added": added,
-            }),
-            Err(reason) => failure(reason),
-        }
     }
 
     fn check(&self) -> Value {

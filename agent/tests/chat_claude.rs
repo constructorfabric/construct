@@ -1002,7 +1002,7 @@ fn a_turn_the_phone_wrote_in_a_computer_chat_makes_the_next_claude_code_turn_sta
         seen: Some(last_turn_time(&rig, &id)),
         turns: vec![phone_turn],
     };
-    let taken = rig.chat.take_from_phone(&push).unwrap();
+    let taken = rig.chat.take_from_phone(&push, &|| false).unwrap();
     assert!(!taken.forked, "{taken:?}");
     assert_eq!((taken.id.as_str(), taken.added), (id.as_str(), 1));
 
@@ -1030,7 +1030,7 @@ fn a_turn_the_phone_wrote_in_a_computer_chat_makes_the_next_claude_code_turn_sta
     assert_eq!(after(&rig.args(), "--resume"), session);
     assert_eq!(blocks(&rig), ["fourth"]);
     // The same turn sent again changes nothing: the next turn goes on in the session.
-    let again = rig.chat.take_from_phone(&push).unwrap();
+    let again = rig.chat.take_from_phone(&push, &|| false).unwrap();
     assert_eq!((again.forked, again.added), (false, 0));
     rig.send(&id, "fifth");
     assert_eq!(after(&rig.args(), "--resume"), session);

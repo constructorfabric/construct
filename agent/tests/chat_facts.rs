@@ -372,7 +372,7 @@ fn a_fact_is_learned_from_a_phone_turn_once_and_the_copied_part_of_a_fork_is_not
             from_the_phone(Assistant, 1, "Good to know."),
         ],
     };
-    let taken = stand.chat.take_from_phone(&push).unwrap();
+    let taken = stand.chat.take_from_phone(&push, &|| false).unwrap();
     assert_eq!((taken.forked, taken.added), (false, 2));
     // The message of the person goes out for the facts, as one typed on the computer does; the
     // answer of the assistant does not.
@@ -381,7 +381,7 @@ fn a_fact_is_learned_from_a_phone_turn_once_and_the_copied_part_of_a_fork_is_not
     assert_eq!(calls[0]["message"], "I keep my notes in Obsidian");
     assert_eq!(calls[0]["conversation"], "");
     // Sent again, it is not told of again.
-    let again = stand.chat.take_from_phone(&push).unwrap();
+    let again = stand.chat.take_from_phone(&push, &|| false).unwrap();
     assert_eq!(again.added, 0);
     Stand::settle();
     assert_eq!(stand.bodies().len(), 1);
@@ -396,11 +396,14 @@ fn a_fact_is_learned_from_a_phone_turn_once_and_the_copied_part_of_a_fork_is_not
     let recorded_before = stand.recorded.lock().unwrap().len();
     let fork = stand
         .chat
-        .take_from_phone(&Push {
-            id: id.into(),
-            seen: Some(push.turns[1].time.clone()),
-            turns: vec![from_the_phone(User, 5, "I also write notes by hand")],
-        })
+        .take_from_phone(
+            &Push {
+                id: id.into(),
+                seen: Some(push.turns[1].time.clone()),
+                turns: vec![from_the_phone(User, 5, "I also write notes by hand")],
+            },
+            &|| false,
+        )
         .unwrap();
     assert!(fork.forked && fork.id != id, "{fork:?}");
     stand.wait_for_calls(3);
@@ -422,11 +425,14 @@ fn a_phone_turn_from_before_the_first_start_is_history_and_is_not_sent() {
     };
     let taken = stand
         .chat
-        .take_from_phone(&Push {
-            id: "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d".into(),
-            seen: None,
-            turns: vec![old],
-        })
+        .take_from_phone(
+            &Push {
+                id: "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d".into(),
+                seen: None,
+                turns: vec![old],
+            },
+            &|| false,
+        )
         .unwrap();
     assert_eq!(taken.added, 1);
     Stand::settle();

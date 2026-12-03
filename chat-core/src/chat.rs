@@ -385,9 +385,11 @@ impl Facts for NoFacts {
     }
 }
 
-/// Only the canonical form (lower case, hyphenated) is accepted: an id becomes a file name, and
-/// the braced, simple and URN spellings of one UUID would be three names for one conversation.
-fn valid_id(id: &str) -> bool {
+/// Whether `id` is a conversation id. Only the canonical form (lower case, hyphenated) is
+/// accepted: an id becomes a file name, and the braced, simple and URN spellings of one UUID would
+/// be three names for one conversation.
+#[must_use]
+pub fn valid_id(id: &str) -> bool {
     Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == id)
 }
 
@@ -823,8 +825,9 @@ impl Chat {
         // the message, and the facts that came with it: the next turn then starts a session of
         // its own, from the records.
         if let (Some(id), Outcome::Done, false) = (&session, &outcome, gone)
-            && !self.written_elsewhere(&conversation, since)
-            && self.store_marker(&conversation, last, id).is_err()
+            && self
+                .mark_unless_written_elsewhere(&conversation, since, last, id)
+                .is_err()
         {
             return End::Failed(Failure::CannotSave);
         }
@@ -834,6 +837,34 @@ impl Chat {
             Outcome::Stopped => End::Stopped,
             Outcome::Failed(reason) => End::Failed(Failure::Reason(reason)),
         }
+    }
+
+    /// Store the marker of `session` unless a message of the person was stored after the turn
+    /// stored at `since` (see [`Chat::written_elsewhere`]). The look and the marker are one step
+    /// under the intake: a message stored by [`Chat::with_intake`] is either seen by the look or
+    /// stored after the marker, and never between the two.
+    fn mark_unless_written_elsewhere(
+        &self,
+        conversation: &str,
+        since: &str,
+        last: &mut Option<i64>,
+        session: &str,
+    ) -> io::Result<()> {
+        let _intake = lock(&self.inner.intake);
+        if self.written_elsewhere(conversation, since) {
+            return Ok(());
+        }
+        self.store_marker(conversation, last, session)
+    }
+
+    /// Run `work` while no message of the chat is being checked and stored, and no marker of a
+    /// harness's session is being written: for a store that puts turns into the conversations
+    /// from outside the chat (a paired phone), so that its turns are never stored between the look
+    /// at a conversation and the write that goes by it. `work` may take the store, but must not
+    /// call the chat.
+    pub fn with_intake<R>(&self, work: impl FnOnce() -> R) -> R {
+        let _intake = lock(&self.inner.intake);
+        work()
     }
 
     /// Whether a message of the person was stored in the conversation after the turn stored at
@@ -985,7 +1016,7 @@ impl Chat {
     /// The records a model is shown: without the markers of a harness's session, a call it was
     /// never offered.
     fn read_for_model(&self, conversation: &str) -> io::Result<Vec<Record>> {
-        self.read(conversation).map(handoff::without_markers)
+        self.read(conversation).map(handoff::without_own_calls)
     }
 
     /// Appends one record and makes it durable (the session only, never the readers' progress).
