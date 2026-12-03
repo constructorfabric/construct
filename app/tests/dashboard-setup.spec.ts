@@ -12,12 +12,22 @@ async function shoot(page: Page, name: string): Promise<void> {
   await screenshotBothThemes(page, name);
 }
 
+/** The choice of the model at the top of the window, with the text that says what it answers. */
+async function shootChoice(page: Page, name: string): Promise<void> {
+  await page.locator('#harness-section-title').evaluate((heading) => {
+    heading.scrollIntoView({ block: 'start' });
+  });
+  await screenshotBothThemes(page, name);
+}
+
 type Phase = 'idle' | 'writing_files' | 'reading_and_building' | 'done' | 'failed' | 'cancelled';
 
 /** What the stand-in agent answers, and what it has been asked. */
 interface Agent {
   phase: Phase;
   modelSet: boolean;
+  /** The chosen answerer of the chat and the labels. */
+  harness: 'model' | 'claude-code';
   sessions: number;
   textBytes: number;
   sent: number;
@@ -34,6 +44,7 @@ function newAgent(overrides: Partial<Agent> = {}): Agent {
   return {
     phase: 'idle',
     modelSet: true,
+    harness: 'model',
     sessions: 0,
     textBytes: 0,
     sent: 0,
@@ -69,6 +80,7 @@ function statusReply(agent: Agent, error?: string): string {
 
 function settingsReply(agent: Agent): string {
   return JSON.stringify({
+    chat: { harness: agent.harness },
     model: agent.modelSet
       ? { base_url: 'https://example.invalid/v1', model: 'example-model', api_key_set: true }
       : { base_url: '', model: '', api_key_set: false },
@@ -384,9 +396,30 @@ test('with no model the button explains why and the link goes to the model secti
     await expect(page.locator('#setup-no-model')).toContainText('No model is set');
     await expect(start(page)).toHaveAttribute('aria-describedby', 'setup-no-model');
     await shoot(page, 'setup-no-model');
+    await shootChoice(page, 'choice-my-model');
 
     await page.locator('#setup-go-to-model').click();
     await expect(page.locator('#model-base-url')).toBeFocused();
+    expect(agent.lines).not.toContain('dashboard-setup-start');
+  });
+});
+
+test('with Claude Code chosen and no model saved the labels work and the dashboard build asks for My model', async ({
+  session,
+}) => {
+  const agent = newAgent({ modelSet: false, harness: 'claude-code' });
+  await withAgent(session, agent, async (page) => {
+    await expect(page.locator('#harness-section-title').locator('xpath=..')).toContainText(
+      'writes the labels of your tasks and activities in the Time tracker',
+    );
+    await expect(page.locator('#setup-no-model')).toContainText(
+      'The task and activity labels work with Claude Code. Building the dashboard needs My model',
+    );
+    await expect(start(page)).toBeDisabled();
+    await shoot(page, 'setup-claude-code');
+    await shootChoice(page, 'choice-claude-code');
+    // The form of My model is not on the page, so there is no link to it.
+    await expect(page.locator('#setup-go-to-model')).toHaveCount(0);
     expect(agent.lines).not.toContain('dashboard-setup-start');
   });
 });
