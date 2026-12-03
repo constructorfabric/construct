@@ -397,9 +397,10 @@ impl ChatTools {
     /// Claude Code tool), its name and main argument as they came. One line of at most [`MAX_LINE`]
     /// characters whatever the tool wrote.
     pub(super) fn line(&self, name: &str, arguments: &str) -> String {
-        let line = self
-            .find(name)
-            .map_or_else(|| foreign_line(name, arguments), |tool| tool.line(arguments));
+        let line = self.find(name).map_or_else(
+            || foreign_line(name, arguments),
+            |tool| tool.line(arguments),
+        );
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
         let line = if line.is_empty() {
             name.to_string()
