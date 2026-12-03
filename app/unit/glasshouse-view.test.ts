@@ -145,7 +145,8 @@ describe('a trusted origin of the Glasshouse page', () => {
     expect(session()?.ask('display-capture', from(`${exam}/s`))).toBe(true);
     expect(session()?.ask('media', from('https://other.example/', ['video']))).toBe(false);
     expect(session()?.ask('geolocation', from(`${exam}/s`))).toBe(false);
-    expect(session()?.ask('clipboard-sanitized-write', from(`${exam}/s`))).toBe(false);
+    expect(session()?.ask('midi', from(`${exam}/s`))).toBe(false);
+    expect(session()?.ask('clipboard-sanitized-write', from(`${exam}/s`))).toBe(true);
     expect(session()?.check('media', exam, { mediaType: 'video' })).toBe(true);
     expect(session()?.check('media', 'https://other.example', { mediaType: 'video' })).toBe(false);
   });

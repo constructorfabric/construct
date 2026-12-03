@@ -59,14 +59,13 @@ describe('what a trusted page gets', () => {
     expect(allowsTrustedPermission('display-capture', from('https://exam.example/'), trusted)).toBe(
       true,
     );
-    for (const other of [
-      'geolocation',
-      'notifications',
-      'clipboard-read',
-      'fullscreen',
-      'midi',
-      'hid',
-    ]) {
+    expect(allowsTrustedPermission('clipboard-read', from('https://exam.example/'), trusted)).toBe(
+      true,
+    );
+    expect(allowsTrustedPermission('clipboard-read', from('https://other.example/'), trusted)).toBe(
+      false,
+    );
+    for (const other of ['geolocation', 'notifications', 'fullscreen', 'midi', 'hid']) {
       expect(allowsTrustedPermission(other, from('https://exam.example/'), trusted), other).toBe(
         false,
       );

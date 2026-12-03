@@ -53,7 +53,8 @@ const MEDIA_TYPES = ['video', 'audio'];
 
 /**
  * Whether a trusted page may have `permission`: the camera and the microphone (never anything
- * else that `media` stands for), and the share of the screen. Every other permission is refused.
+ * else that `media` stands for), the share of the screen, and the clipboard (which a proctored page
+ * reads to know what a student pasted). Every other permission is refused.
  */
 export function allowsTrustedPermission(
   permission: string,
@@ -63,7 +64,11 @@ export function allowsTrustedPermission(
   if (!isTrusted(details.requestingUrl, trusted)) {
     return false;
   }
-  if (permission === 'display-capture') {
+  if (
+    permission === 'display-capture' ||
+    permission === 'clipboard-read' ||
+    permission === 'clipboard-sanitized-write'
+  ) {
     return true;
   }
   if (permission !== 'media') {

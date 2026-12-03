@@ -10,7 +10,8 @@ interview site, for example) can be named as **trusted**. Nothing here is specif
 | --- | --- | --- |
 | Camera and microphone | refused | allowed |
 | Share of the screen | refused | allowed: the first screen, no picker |
-| Geolocation, notifications, clipboard, devices | refused | refused |
+| Clipboard (read, sanitized write) | refused | allowed |
+| Geolocation, notifications, devices | refused | refused |
 | Window in screenshots and recordings (macOS) | hidden | visible while the page is on that origin |
 | Opened by a `construct://` link | no | yes |
 | Notice about screenshots on Linux | shown | not shown |
