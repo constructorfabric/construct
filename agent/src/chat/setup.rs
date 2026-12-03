@@ -42,8 +42,18 @@ The file `activities.json` in the workspace folder is the common list of activit
 target frequency for each group: when the work is one of its activities, write that activity's name exactly. \
 A session that holds several of them gets one object of `tasks` for each activity, with its own `name`, \
 for example one task for the competitors of a market and another for its customers. When you are not sure which activity the work is, or the session shows no clear work, \
-still write its object and add `\"unclear\": true` to it: a task marked unclear is better than a guess. When the work is none of the activities, \
-`activity` is one of `Development`, `Planning`, `Meetings`, `Documentation`, `Communication` or `Hiring`. "
+still write its object and add `\"unclear\": true` to it: a task marked unclear is better than a guess, and it still gets the activity you find most likely, \
+so `activity` is never empty. When the work is none of the activities, \
+`activity` is one of `Development`, `Planning`, `Meetings`, `Documentation`, `Communication` or `Hiring`. \
+One task stands for one piece of work the person asked for: never two tasks with the same activity, unless the session says it holds many separate pieces of work. A step on the way \
+(saving a file, a test run, a small fix, reading code) is part of its task, not a task of its own. Most sessions hold one task, a few two or three. \
+Read every activity of the list and take the one whose description fits best, not a broader neighbour. \
+Take an activity of the list only when the person studies a market, customers, users, competitors, a technology, or the value, \
+the price, the concept or the prototype of a product. Splitting work into tasks, following up on tasks and agents, coordinating people and unblocking work are `Planning`; \
+messages, replies and status updates are `Communication`. \
+`Documentation` only when a document was the goal, never for saving a file. \
+Writing, reviewing or debugging code, merge requests, pipelines and setting up the tools for them are `Development`, never an activity of the list. \
+A session about the person's own computer or private matters that belongs to no project is not work and gets no task. "
     };
 }
 

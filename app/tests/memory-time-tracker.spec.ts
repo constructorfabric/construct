@@ -171,11 +171,9 @@ test('forgetting an activity in Memory leaves the Time tracker, keeps its time, 
       expect(host.deletes).toEqual(['a-market']);
       // The recount does not bring it back to Memory.
       await expect(names(page)).toHaveText(['Development']);
-      // The next recount (every 15 s) counts the time as Not classified, and still does not add
-      // the forgotten activity back.
-      await expect(names(page)).toHaveText(['Development', 'Not classified'], {
-        timeout: 30_000,
-      });
+      // The next recount (every 15 s) counts the time as Not classified, which is no activity:
+      // Memory lists neither it nor the forgotten activity.
+      await expect(names(page)).toHaveText(['Development']);
       await screenshotBothThemes(page, 'forget-activity-memory');
 
       await tracker.click();

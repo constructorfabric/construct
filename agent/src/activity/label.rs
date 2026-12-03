@@ -36,14 +36,14 @@ pub const LABELS_FILE: &str = "labels.json";
 /// The most sessions one pass asks about, so a first run over a week does not hold the model.
 pub const PER_PASS: usize = 40;
 /// The most characters of a session sent to the model.
-pub const MAX_SESSION: usize = 5_800;
+pub const MAX_SESSION: usize = 12_000;
 /// Refusals in a row that end a pass without charging any session.
 const MAX_REFUSED_IN_A_ROW: usize = 3;
 /// Unreadable answers a session gets before it is left alone until the agent starts again.
 pub const MAX_FAILURES: u32 = 3;
 
 /// How far back the sessions are taken, in days.
-const DAYS: i64 = 7;
+pub const DAYS: i64 = 30;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How often a pass runs.
@@ -184,12 +184,28 @@ pub fn read_answer(text: &str, tool: &str, id: &str) -> Option<Vec<Task>> {
             _ => None,
         })
         .collect();
-    Some(
-        tasks::parse(&json!({ "tasks": entries }))
-            .into_values()
-            .flatten()
-            .collect(),
-    )
+    let found: Vec<Task> = tasks::parse(&json!({ "tasks": entries }))
+        .into_values()
+        .flatten()
+        .collect();
+    Some(if found.len() <= ONE_PER_ACTIVITY {
+        one_per_activity(found)
+    } else {
+        // A long answer is a long session, with several pieces of work of one activity.
+        found
+    })
+}
+
+/// The answers of up to this many tasks keep one task for each activity.
+const ONE_PER_ACTIVITY: usize = 3;
+
+/// The tasks with the first of each activity; a task with no activity is always kept.
+fn one_per_activity(found: Vec<Task>) -> Vec<Task> {
+    let mut seen = std::collections::HashSet::new();
+    found
+        .into_iter()
+        .filter(|task| task.activity.is_empty() || seen.insert(task.activity.clone()))
+        .collect()
 }
 
 /// Whether the person wrote nothing in the session: it ran unattended, or has no turn of theirs.

@@ -193,13 +193,29 @@ impl Findings {
 
     /// The mapping a folder (as [`assign::project_of`] gives it) is tied to. A named folder beats
     /// a repository name, and a longer name beats a shorter one.
+    /// A folder inside a folder of a mapping belongs to that mapping: the folder itself is tried
+    /// first, then each folder above it.
     fn mapping_of(&self, project: &str) -> Option<&Mapping> {
-        let path = normalized(project);
+        let mut path = normalized(project);
+        loop {
+            if let Some(found) = self.mapping_at(&path) {
+                return Some(found);
+            }
+            let parent = path.rsplit_once('/')?.0;
+            if parent.is_empty() {
+                return None;
+            }
+            path = parent.to_owned();
+        }
+    }
+
+    /// The mapping a folder is tied to, without looking above it.
+    fn mapping_at(&self, path: &str) -> Option<&Mapping> {
         let mut best: Option<(&Mapping, usize)> = None;
         for mapping in &self.mappings {
             for folder in &mapping.folders {
                 let len = normalized(folder).len();
-                if ends_with_parts(&path, folder) && best.is_none_or(|(_, longest)| len > longest) {
+                if ends_with_parts(path, folder) && best.is_none_or(|(_, longest)| len > longest) {
                     best = Some((mapping, len));
                 }
             }
@@ -405,6 +421,23 @@ mod tests {
         assert_eq!(found.mapping_of("/w/blog").unwrap().project, "BLOG");
         assert!(found.mapping_of("/w/lab").is_none());
         assert!(found.mapping_of("").is_none());
+    }
+
+    #[test]
+    fn a_folder_inside_a_mapped_folder_belongs_to_its_mapping() {
+        let found = parse(TEXT);
+        assert_eq!(found.mapping_of("/w/shop/tasks").unwrap().project, "PLAT");
+        assert_eq!(
+            found.mapping_of("/w/team/shop/a/b").unwrap().project,
+            "PLAT"
+        );
+        // By the repository name too, and a folder beside a mapped one is not inside it.
+        assert_eq!(found.mapping_of("/w/blog/docs").unwrap().project, "BLOG");
+        assert!(found.mapping_of("/w/workshop/tasks").is_none());
+        assert_eq!(
+            found.assign("/w/shop/tasks", "", &[]).area,
+            found.assign("/w/shop", "", &[]).area
+        );
     }
 
     #[test]
