@@ -10,9 +10,17 @@ struct MemoryPage: View {
     }
 
     var body: some View {
-        MemoryScreen(state: model.state)
+        MemoryScreen(state: model.state, actions: model.actions)
             .onAppear(perform: model.refresh)
     }
+}
+
+/// What the person can do on the page, so that the screen needs no state holder.
+struct MemoryActions {
+    let refresh: () -> Void
+    let chooseSpace: (MemorySpace) -> Void
+    let chooseKind: (String) -> Void
+    let search: (String) -> Void
 }
 
 /// Owns the holder and the scope its reads run in, and closes the scope with the page.
@@ -25,6 +33,15 @@ final class MemoryModel: ObservableObject {
     init(construct: Construct, copy: CopyStore) {
         holder = MemoryHolder(construct: construct, scope: scope, record: { copy.syncRecord() })
         state = FlowState(holder.state)
+    }
+
+    var actions: MemoryActions {
+        MemoryActions(
+            refresh: holder.refresh,
+            chooseSpace: holder.chooseSpace,
+            chooseKind: holder.chooseKind,
+            search: holder.search
+        )
     }
 
     func refresh() {
