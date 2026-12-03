@@ -92,38 +92,6 @@ final class DashboardTests: ComputerTestCase {
         app.swipeDown()
     }
 
-    /// The Time tracker shows the computer's numbers for the same day and week as the Dashboard, the time of the last
-    /// update, a day and a week the computer did not send as "not sent", and nothing that changes the computer.
-    private func verifyTheTimeTracker() {
-        openTimeTracker()
-        expectLabel(app.staticTexts["tracker-total"], time(int("today.minutes")), "the Time tracker of today")
-        XCTAssertTrue(element("tracker-updated").label.hasPrefix("Updated "), "the time of the update")
-        XCTAssertEqual(elements(startingWith: "tracker-spent-").count, 2, "a row for each project of today")
-        XCTAssertEqual(elements(startingWith: "tracker-task-").count, 2, "a task for each session of today")
-        XCTAssertFalse(element("tracker-not-sent").exists)
-        XCTAssertFalse(element("tracker-next").isEnabled, "the page can go into the future")
-        shot("tracker-day")
-        app.segmentedControls["tracker-by"].buttons["Activity types"].tap()
-        XCTAssertTrue(element("tracker-spent-Planning").waitForExistence(timeout: 10) || !elements(startingWith: "tracker-spent-").isEmpty, "no activity row")
-        shot("tracker-activity")
-        app.segmentedControls["tracker-by"].buttons["Tickets"].tap()
-        XCTAssertTrue(elements(startingWith: "tracker-spent-").count >= 2, "no ticket rows")
-        shot("tracker-ticket")
-
-        element("tracker-previous").tap()
-        expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.minutes")), "the Time tracker of yesterday")
-        app.segmentedControls["tracker-span"].buttons["Week"].tap()
-        expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.week.minutes")), "the Time tracker's week")
-        shot("tracker-week")
-        for _ in 0..<3 { element("tracker-previous").tap() }
-        let notSent = element("tracker-not-sent")
-        XCTAssertTrue(notSent.waitForExistence(timeout: 10), "no line for a week not sent")
-        XCTAssertTrue(notSent.label.hasPrefix("Your computer has not sent"), "the line says \(notSent.label)")
-        XCTAssertFalse(app.staticTexts["tracker-total"].exists, "numbers where nothing was sent")
-        shot("tracker-not-sent")
-        leaveTimeTracker()
-    }
-
     /// Moving back by a day, and by a week, shows the numbers the copy holds for that day and week.
     private func verifyThePreviousDayAndWeek() {
         element("dashboard-previous").tap()
@@ -243,17 +211,6 @@ final class DashboardTests: ComputerTestCase {
 
     // MARK: Helpers
 
-    private func openTimeTracker() {
-        openDashboard()
-        element("open-time-tracker").tap()
-        XCTAssertTrue(app.navigationBars["Time tracker"].waitForExistence(timeout: 5))
-    }
-
-    private func leaveTimeTracker() {
-        app.navigationBars["Time tracker"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
-    }
-
     private func restart() {
         app.terminate()
         app.launch()
@@ -341,5 +298,55 @@ final class DashboardTests: ComputerTestCase {
         }
         XCTAssertTrue(days.firstMatch.waitForExistence(timeout: 5), "no day \(label) in the calendar")
         days.firstMatch.tap()
+    }
+}
+
+// MARK: The Time tracker
+
+/// The Time tracker page, opened from the Dashboard page, against the same program and the same copy.
+extension DashboardTests {
+    /// The Time tracker shows the computer's numbers for the same day and week as the Dashboard, the time of the last
+    /// update, a day and a week the computer did not send as "not sent", and nothing that changes the computer.
+    private func verifyTheTimeTracker() {
+        openTimeTracker()
+        expectLabel(app.staticTexts["tracker-total"], time(int("today.minutes")), "the Time tracker of today")
+        XCTAssertTrue(element("tracker-updated").label.hasPrefix("Updated "), "the time of the update")
+        XCTAssertEqual(elements(startingWith: "tracker-spent-").count, 2, "a row for each project of today")
+        XCTAssertEqual(elements(startingWith: "tracker-task-").count, 2, "a task for each session of today")
+        XCTAssertFalse(element("tracker-not-sent").exists)
+        XCTAssertFalse(element("tracker-next").isEnabled, "the page can go into the future")
+        shot("tracker-day")
+        app.segmentedControls["tracker-by"].buttons["Activity types"].tap()
+        let planning = element("tracker-spent-Planning")
+        let anyRow = !elements(startingWith: "tracker-spent-").isEmpty
+        XCTAssertTrue(planning.waitForExistence(timeout: 10) || anyRow, "no activity row")
+        shot("tracker-activity")
+        app.segmentedControls["tracker-by"].buttons["Tickets"].tap()
+        XCTAssertTrue(elements(startingWith: "tracker-spent-").count >= 2, "no ticket rows")
+        shot("tracker-ticket")
+
+        element("tracker-previous").tap()
+        expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.minutes")), "the Time tracker of yesterday")
+        app.segmentedControls["tracker-span"].buttons["Week"].tap()
+        expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.week.minutes")), "the Time tracker's week")
+        shot("tracker-week")
+        for _ in 0..<3 { element("tracker-previous").tap() }
+        let notSent = element("tracker-not-sent")
+        XCTAssertTrue(notSent.waitForExistence(timeout: 10), "no line for a week not sent")
+        XCTAssertTrue(notSent.label.hasPrefix("Your computer has not sent"), "the line says \(notSent.label)")
+        XCTAssertFalse(app.staticTexts["tracker-total"].exists, "numbers where nothing was sent")
+        shot("tracker-not-sent")
+        leaveTimeTracker()
+    }
+
+    private func openTimeTracker() {
+        openDashboard()
+        element("open-time-tracker").tap()
+        XCTAssertTrue(app.navigationBars["Time tracker"].waitForExistence(timeout: 5))
+    }
+
+    private func leaveTimeTracker() {
+        app.navigationBars["Time tracker"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
     }
 }
