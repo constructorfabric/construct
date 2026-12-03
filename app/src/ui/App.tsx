@@ -58,6 +58,8 @@ export function App(): ReactNode {
   const linkPanel = useLinkPanel();
   // On first start nothing is collected until the person answers; allowing opens the Time tracker.
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
+  // A deep link asked for a page: show the Glasshouse page, which is where it opened.
+  useEffect(() => window.constructAgent.onGlasshouseRequested(() => setPage('glasshouse')), []);
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
     if (page === 'chat') {

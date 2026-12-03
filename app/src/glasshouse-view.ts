@@ -1,6 +1,14 @@
-import { app, clipboard, ClipboardItem } from 'electron';
+import { app, clipboard, ClipboardItem, desktopCapturer } from 'electron';
 import type { BrowserWindow, ClipboardBookmark, Session, WebContents } from 'electron';
 import { BrowserPage, isBounds } from './browser-view';
+import { deepLinkAddress } from './deep-link';
+import {
+  allowsTrustedCheck,
+  allowsTrustedPermission,
+  isTrusted,
+  screenToShare,
+  trustedOrigins,
+} from './glasshouse-trust';
 import {
   BLOCKED_NOTICE_MS,
   ClipboardHold,
@@ -9,6 +17,7 @@ import {
   isFocusInput,
   refusedShortcut,
   screenshotModeOf,
+  GLASSHOUSE_REQUESTED_CHANNEL,
   GLASSHOUSE_STATE_CHANNEL,
   glasshouseUserAgent,
   startAddress,
@@ -67,8 +76,34 @@ const systemClipboard = {
   },
 };
 
-/** Sandboxes every document and frame the page loads, which keeps it from printing. */
-function configureSession(ses: Session): void {
+/**
+ * Sandboxes every document and frame the page loads, which keeps it from printing, and gives the
+ * pages on trusted origins (and only them) the camera, the microphone and a share of the screen.
+ */
+function configureSession(ses: Session, trusted: readonly string[]): void {
+  ses.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    callback(allowsTrustedPermission(permission, details, trusted));
+  });
+  ses.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) =>
+    allowsTrustedCheck(permission, requestingOrigin, details.mediaType, trusted),
+  );
+  // A share goes to a trusted page only, and is always the first screen: the page has no picker.
+  // macOS asks the person for the screen recording permission the first time.
+  ses.setDisplayMediaRequestHandler((request, callback) => {
+    if (!isTrusted(request.securityOrigin, trusted)) {
+      callback({});
+      return;
+    }
+    desktopCapturer
+      .getSources({ types: ['screen'] })
+      .then((screens) => {
+        const screen = screenToShare(request.securityOrigin, screens, trusted);
+        callback(screen === null ? {} : { video: screen });
+      })
+      .catch(() => {
+        callback({});
+      });
+  });
   // A document without `allow-modals` cannot print: Chromium ignores `window.print()` there.
   ses.webRequest.onHeadersReceived((details, callback) => {
     if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') {
@@ -90,6 +125,8 @@ function configureSession(ses: Session): void {
  * - the start address, and a page that closed itself shown as stopped, with Reload.
  * Like the link panel's, the page gets no download, no developer tools and no permission prompt;
  * unlike it, it gets no permission at all and keeps Electron's choice of client certificate.
+ * The exception is a trusted origin (`glasshouse-trust.ts`): the camera, the microphone and a share
+ * of the screen, with the window left capturable while the page is on it.
  */
 export class Glasshouse {
   private readonly page: BrowserPage;
@@ -98,6 +135,10 @@ export class Glasshouse {
   private closedAt: string | null = null;
   // The start address waits here while the notice about the screenshot shows.
   private pendingStart: string | null = null;
+  // An address a deep link asked for before the page was made; it replaces the start address.
+  private requested: string | null = null;
+  private requestPending = false;
+  private readonly trusted: readonly string[];
   private blocked: BlockedAction | null = null;
   private blockedTimer: NodeJS.Timeout | null = null;
   private readonly clipboard = new ClipboardHold(systemClipboard, (error) => {
@@ -112,16 +153,21 @@ export class Glasshouse {
     private readonly env: Readonly<Record<string, string | undefined>>,
     private readonly platform: NodeJS.Platform,
     captureAllowed: boolean,
+    packagedTrusted = '',
   ) {
+    this.trusted = trustedOrigins(env, packagedTrusted);
     this.screenshot = screenshotModeOf(platform, captureAllowed);
     this.screen = new ScreenGuard(this.screenshot);
     this.page = new BrowserPage(window, {
       partition: GLASSHOUSE_PARTITION,
       userAgent: (base) => glasshouseUserAgent(base, app.getVersion()),
-      // Camera, microphone, location, notifications and the rest are refused without a prompt.
+      // Camera, microphone, location, notifications and the rest are refused without a prompt;
+      // `configureSession` lets a trusted origin have the camera, the microphone and the screen.
       permissions: new Set(),
       refuseClientCertificates: false,
-      configureSession,
+      configureSession: (ses) => {
+        configureSession(ses, this.trusted);
+      },
       configurePage: (contents) => {
         this.configurePage(contents);
       },
@@ -130,6 +176,7 @@ export class Glasshouse {
         this.refuse('download');
       },
       onChange: () => {
+        this.syncScreen();
         this.publish();
       },
       onCrash: () => {
@@ -168,7 +215,7 @@ export class Glasshouse {
     this.page.show(rawBounds);
     this.bounds = rawBounds;
     this.watch(window);
-    this.screen.show(window);
+    this.syncScreen();
     return this.state();
   }
 
@@ -214,6 +261,58 @@ export class Glasshouse {
     }
   }
 
+  /**
+   * A deep link asked for this address. Only an address on a trusted origin opens; the person's
+   * window is told, so it can show the page.
+   */
+  openLink(raw: unknown): GoResult {
+    const address = deepLinkAddress(raw, this.trusted);
+    if (address === null) {
+      return 'refused';
+    }
+    this.pendingStart = null;
+    this.requestPending = true;
+    if (this.page.isOpen() || this.closedAt !== null) {
+      this.reopen();
+      this.page.load(address);
+    } else {
+      this.requested = address;
+    }
+    return 'opened';
+  }
+
+  /** Tells the app's window that a link asked for a page, when it is loaded to hear. */
+  announce(): void {
+    const window = this.window();
+    if (this.requestPending && window !== null && !window.isDestroyed()) {
+      this.requestPending = false;
+      window.webContents.send(GLASSHOUSE_REQUESTED_CHANNEL);
+    }
+  }
+
+  /** A window that was not there when the link came asks once it is up. */
+  takeRequest(): boolean {
+    const pending = this.requestPending;
+    this.requestPending = false;
+    return pending;
+  }
+
+  /**
+   * The window is capturable while the page is on a trusted origin (it may record the screen), and
+   * kept out of screenshots on any other, wherever the system can do it.
+   */
+  private syncScreen(): void {
+    const window = this.window();
+    if (this.bounds === null || window === null || window.isDestroyed()) {
+      return;
+    }
+    if (isTrusted(this.page.navigation().address, this.trusted)) {
+      this.screen.hide();
+    } else {
+      this.screen.show(window);
+    }
+  }
+
   /** Makes a new page for one that closed itself, in the box the page was last shown in. */
   private reopen(): void {
     if (this.closedAt === null) {
@@ -226,8 +325,10 @@ export class Glasshouse {
 
   /** A new page opens the start address, or waits with it while the notice about the screenshot shows. */
   private start(): void {
-    const start = startAddress(this.env);
-    if (start !== null && this.screenshot === 'open') {
+    const start = this.requested ?? startAddress(this.env);
+    this.requested = null;
+    // A trusted site wants the screen to be captured, so the notice about screenshots is not for it.
+    if (start !== null && this.screenshot === 'open' && !isTrusted(start, this.trusted)) {
       // The person reads the notice about the screenshot first; the page asks to go on.
       this.pendingStart = start;
     } else if (start !== null) {

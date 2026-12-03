@@ -40,9 +40,24 @@ export function standInEvent(fields: Record<string, unknown> = {}) {
 export class StandInSession extends Emitter {
   userAgent = 'Mozilla/5.0 Chrome/1.0 Electron/1.0 app/1.0.0';
   permissionRequest:
-    | ((contents: unknown, permission: string, grant: (on: boolean) => void) => void)
+    | ((
+        contents: unknown,
+        permission: string,
+        grant: (on: boolean) => void,
+        details: Record<string, unknown>,
+      ) => void)
     | null = null;
-  permissionCheck: ((contents: unknown, permission: string) => boolean) | null = null;
+  permissionCheck:
+    | ((
+        contents: unknown,
+        permission: string,
+        origin?: string,
+        details?: Record<string, unknown>,
+      ) => boolean)
+    | null = null;
+  displayMedia:
+    | ((request: { securityOrigin: string }, callback: (streams: unknown) => void) => void)
+    | null = null;
   devicePermission: (() => boolean) | null = null;
   readonly webRequest = { onHeadersReceived: () => undefined };
 
@@ -64,13 +79,34 @@ export class StandInSession extends Emitter {
     this.devicePermission = handler;
   };
 
+  setDisplayMediaRequestHandler = (handler: StandInSession['displayMedia']) => {
+    this.displayMedia = handler;
+  };
+
   /** What the page is told when it asks for `permission`. */
-  ask(permission: string): boolean | undefined {
+  ask(permission: string, details: Record<string, unknown> = {}): boolean | undefined {
     let granted: boolean | undefined;
-    this.permissionRequest?.(null, permission, (on) => {
-      granted = on;
-    });
+    this.permissionRequest?.(
+      null,
+      permission,
+      (on) => {
+        granted = on;
+      },
+      details,
+    );
     return granted;
+  }
+
+  /** What the page is told when it checks `permission` without asking. */
+  check(permission: string, origin: string, details: Record<string, unknown> = {}): boolean {
+    return this.permissionCheck?.(null, permission, origin, details) ?? false;
+  }
+
+  /** What the page gets when it asks to share the screen: the streams the handler chose. */
+  share(securityOrigin: string): Promise<unknown> {
+    return new Promise((resolve) => {
+      this.displayMedia?.({ securityOrigin }, resolve);
+    });
   }
 }
 
@@ -186,6 +222,9 @@ export function standInWindow(channel: string) {
 
 export const electron = {
   app: { getVersion: () => '1.0.0', on: made.app.on },
+  desktopCapturer: {
+    getSources: () => Promise.resolve([{ id: 'screen:1:0' }, { id: 'screen:2:0' }]),
+  },
   session: {
     fromPartition: (name: string) => {
       const ses = made.sessions.get(name) ?? new StandInSession(name);
