@@ -669,96 +669,125 @@ mod store {
             .collect()
     }
 
+    /// The labels of the forget tests: a task of Development and a task of Market analysis.
+    const FORGET_LABELS: &str = r#"{"tasks":[
+        {"tool":"claude","session":"shop","name":"Fix login","activity":"Development"},
+        {"tool":"claude","session":"blog","name":"Compare the rivals","activity":"Market analysis"}],
+      "sessions":[]}"#;
+
+    /// What a forget test works with: the stand, the store, the workspace, the feed and its task.
+    struct ForgetFeed {
+        stand: Stand,
+        store: std::sync::Arc<construct_agent::activity::Store>,
+        workspace: std::sync::Arc<construct_agent::workspace::Workspace>,
+        feed: construct_agent::activity::Feed,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl ForgetFeed {
+        /// Runs a feed over `FORGET_LABELS` and waits until it has read them.
+        async fn start(name: &str) -> Self {
+            use construct_agent::activity::Feed;
+            use construct_agent::workspace::Workspace;
+            use std::sync::Arc;
+
+            let stand = Stand::new(name).await;
+            let store = Arc::new(stand.store().await);
+            let workspace = Arc::new(Workspace::open(&stand.root.join("data")).unwrap());
+            workspace.write("labels.json", FORGET_LABELS).unwrap();
+            let feed = Feed::new();
+            feed.watch_findings(Arc::clone(&workspace));
+            let files = sink(&stand);
+            let task = {
+                let (feed, store) = (feed.clone(), Arc::clone(&store));
+                tokio::spawn(async move { feed.run(&store, &files).await })
+            };
+            let started = Self {
+                stand,
+                store,
+                workspace,
+                feed,
+                task,
+            };
+            started
+                .wait("the labels were not read", |a| {
+                    a.get("blog").is_some_and(|a| a == "Market analysis")
+                })
+                .await;
+            started
+        }
+
+        /// Waits until the activities of the sessions are as `done` says.
+        async fn wait(&self, what: &str, done: impl Fn(&BTreeMap<String, String>) -> bool) {
+            let start = std::time::Instant::now();
+            while !done(&task_activities(&self.store).await) {
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(30),
+                    "{what}"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+
+        /// The minutes of all sessions together.
+        async fn minutes(&self) -> usize {
+            self.store
+                .session_minutes()
+                .await
+                .unwrap()
+                .iter()
+                .map(|s| s.minutes.len())
+                .sum()
+        }
+
+        /// Forgets the activity once the feed is ready for it; answers how many sessions had it.
+        async fn forget(&self, activity: &str) -> usize {
+            let start = std::time::Instant::now();
+            loop {
+                match self.feed.forget_activity(activity) {
+                    Ok(count) => return count,
+                    Err(why) => {
+                        assert!(
+                            start.elapsed() < std::time::Duration::from_secs(30),
+                            "{why}"
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        }
+
+        async fn finish(self) {
+            self.task.abort();
+            let _ = self.task.await;
+            self.store.close().await;
+            self.stand.finish().await;
+        }
+    }
+
     /// Forgetting an activity through the feed: the sessions that had it count as not classified
     /// with their time, the file keeps them across a read of the labels, and a session labelled
-    /// with the activity later counts under it again. A forgotten list that cannot be read keeps
-    /// the last good state, and the next forget refuses to write over it.
+    /// with the activity later counts under it again.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "starts PostgreSQL; run with --ignored"]
     async fn a_forgotten_activity_counts_as_not_classified_until_a_later_session_has_it() {
-        use construct_agent::activity::Feed;
-        use construct_agent::workspace::Workspace;
-        use std::sync::Arc;
+        let forget = ForgetFeed::start("act-forget-feed").await;
+        let minutes = forget.minutes().await;
 
-        let stand = Stand::new("act-forget-feed").await;
-        let store = Arc::new(stand.store().await);
-        let workspace = Arc::new(Workspace::open(&stand.root.join("data")).unwrap());
-        workspace
-            .write(
-                "labels.json",
-                r#"{"tasks":[
-                    {"tool":"claude","session":"shop","name":"Fix login","activity":"Development"},
-                    {"tool":"claude","session":"blog","name":"Compare the rivals","activity":"Market analysis"}],
-                  "sessions":[]}"#,
-            )
-            .unwrap();
-        let feed = Feed::new();
-        feed.watch_findings(Arc::clone(&workspace));
-        let files = sink(&stand);
-        let task = {
-            let (feed, store) = (feed.clone(), Arc::clone(&store));
-            tokio::spawn(async move { feed.run(&store, &files).await })
-        };
-        let wait = |what: &'static str, done: Box<dyn Fn(&BTreeMap<String, String>) -> bool>| {
-            let store = Arc::clone(&store);
-            async move {
-                let start = std::time::Instant::now();
-                while !done(&task_activities(&store).await) {
-                    assert!(
-                        start.elapsed() < std::time::Duration::from_secs(30),
-                        "{what}"
-                    );
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-            }
-        };
-        wait(
-            "the labels were not read",
-            Box::new(|a| a.get("blog").is_some_and(|a| a == "Market analysis")),
-        )
-        .await;
-        let minutes: i64 = store
-            .session_minutes()
-            .await
-            .unwrap()
-            .iter()
-            .map(|s| i64::try_from(s.minutes.len()).unwrap())
-            .sum();
-
-        // The feed may not be ready at once: the forget is refused until it is.
-        let start = std::time::Instant::now();
-        let sessions = loop {
-            match feed.forget_activity("market analysis") {
-                Ok(count) => break count,
-                Err(why) => {
-                    assert!(
-                        start.elapsed() < std::time::Duration::from_secs(30),
-                        "{why}"
-                    );
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-            }
-        };
-        assert_eq!(sessions, 1);
-        wait(
-            "the forgotten activity stayed",
-            Box::new(|a| a.get("blog").is_some_and(|a| a == "Not classified")),
-        )
-        .await;
-        assert_eq!(task_activities(&store).await["shop"], "Development");
+        assert_eq!(forget.forget("market analysis").await, 1);
+        forget
+            .wait("the forgotten activity stayed", |a| {
+                a.get("blog").is_some_and(|a| a == "Not classified")
+            })
+            .await;
+        assert_eq!(task_activities(&forget.store).await["shop"], "Development");
         // The time stays, and "Not classified" cannot be forgotten.
-        let after: i64 = store
-            .session_minutes()
-            .await
-            .unwrap()
-            .iter()
-            .map(|s| i64::try_from(s.minutes.len()).unwrap())
-            .sum();
-        assert_eq!(after, minutes);
-        assert!(feed.forget_activity("Not classified").is_err());
+        assert_eq!(forget.minutes().await, minutes);
+        assert!(forget.feed.forget_activity("Not classified").is_err());
 
         // A new read of the labels does not bring it back; a later session with it counts.
-        workspace
+        forget
+            .workspace
             .write(
                 "labels.json",
                 r#"{"tasks":[
@@ -768,21 +797,41 @@ mod store {
                   "sessions":[]}"#,
             )
             .unwrap();
-        feed.findings_changed();
-        wait(
-            "a later session was not counted under the activity",
-            Box::new(|a| a.get("lab").is_some_and(|a| a == "Market analysis")),
-        )
-        .await;
-        assert_eq!(task_activities(&store).await["blog"], "Not classified");
+        forget.feed.findings_changed();
+        forget
+            .wait("a later session was not counted under the activity", |a| {
+                a.get("lab").is_some_and(|a| a == "Market analysis")
+            })
+            .await;
+        assert_eq!(
+            task_activities(&forget.store).await["blog"],
+            "Not classified"
+        );
+        forget.finish().await;
+    }
 
-        // A damaged file keeps the last good state and is not written over.
-        let reads = feed.findings_reads();
-        workspace.write("forgotten.json", "not json").unwrap();
-        feed.findings_changed();
+    /// A forgotten list that cannot be read keeps the last good state, and the next forget
+    /// refuses to write over it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "starts PostgreSQL; run with --ignored"]
+    async fn a_damaged_forgotten_list_keeps_the_last_good_state_and_is_not_written_over() {
+        let forget = ForgetFeed::start("act-forget-damaged").await;
+        assert_eq!(forget.forget("Market analysis").await, 1);
+        forget
+            .wait("the forgotten activity stayed", |a| {
+                a.get("blog").is_some_and(|a| a == "Not classified")
+            })
+            .await;
+
+        let reads = forget.feed.findings_reads();
+        forget
+            .workspace
+            .write("forgotten.json", "not json")
+            .unwrap();
+        forget.feed.findings_changed();
         // The feed has looked at the damaged file, and has not taken it for an empty one.
         let start = std::time::Instant::now();
-        while feed.findings_reads() == reads {
+        while forget.feed.findings_reads() == reads {
             assert!(
                 start.elapsed() < std::time::Duration::from_secs(30),
                 "no look"
@@ -790,16 +839,16 @@ mod store {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        assert!(feed.forget_activity("Development").is_err());
+        assert!(forget.feed.forget_activity("Development").is_err());
         assert_eq!(
-            workspace.read_whole("forgotten.json", 1024).unwrap(),
+            forget.workspace.read_whole("forgotten.json", 1024).unwrap(),
             "not json"
         );
-        assert_eq!(task_activities(&store).await["blog"], "Not classified");
-        task.abort();
-        let _ = task.await;
-        store.close().await;
-        stand.finish().await;
+        assert_eq!(
+            task_activities(&forget.store).await["blog"],
+            "Not classified"
+        );
+        forget.finish().await;
     }
 
     /// Two sessions of a person, "rivals" and "plan", in the records under `data`.
