@@ -11,23 +11,16 @@ enum MemoryText {
         space == .work ? "Work" : "Personal"
     }
 
+    private static let tabLabels: [String: String] = [
+        "project": "Projects", "product": "Products", "activity": "Activities", "team": "Teams",
+        "competitor": "Competitors", "customer": "Customers", "partner": "Partners",
+        "identity": "Identity", "role": "Roles", "skill": "Skills", "preference": "Preferences"
+    ]
+
     /// The label of a tab: a person is a colleague at work.
     static func tab(_ kind: String, space: MemorySpace) -> String {
-        switch kind {
-        case "project": return "Projects"
-        case "product": return "Products"
-        case "activity": return "Activities"
-        case "team": return "Teams"
-        case "competitor": return "Competitors"
-        case "person": return space == .work ? "Colleagues" : "People"
-        case "customer": return "Customers"
-        case "partner": return "Partners"
-        case "identity": return "Identity"
-        case "role": return "Roles"
-        case "skill": return "Skills"
-        case "preference": return "Preferences"
-        default: return kind
-        }
+        if kind == "person" { return space == .work ? "Colleagues" : "People" }
+        return tabLabels[kind] ?? kind
     }
 
     static func searchHint(_ kind: String, space: MemorySpace) -> String {
