@@ -157,9 +157,31 @@ pub fn ticket_for(folder: &str, branch: &str, named: &[(String, i64)]) -> String
         .unwrap_or_default()
 }
 
+/// Whether a session's first and last record are more than a day apart. Its branch is stale by
+/// then and the ids it names most are those of many pieces of work, so neither names a ticket.
+#[must_use]
+pub fn spans_a_day(first: &str, last: &str) -> bool {
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+    match (
+        OffsetDateTime::parse(first, &Rfc3339),
+        OffsetDateTime::parse(last, &Rfc3339),
+    ) {
+        (Ok(first), Ok(last)) => last - first > time::Duration::days(1),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_spans_a_day_when_its_records_are_more_than_a_day_apart() {
+        assert!(spans_a_day("2026-11-10T09:00:00Z", "2026-11-11T09:00:01Z"));
+        assert!(!spans_a_day("2026-11-10T09:00:00Z", "2026-11-11T09:00:00Z"));
+        assert!(!spans_a_day("2026-11-10T09:00:00Z", "not a time"));
+    }
 
     fn named(pairs: &[(&str, i64)]) -> Vec<(String, i64)> {
         pairs.iter().map(|(t, n)| ((*t).to_owned(), *n)).collect()

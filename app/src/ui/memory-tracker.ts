@@ -4,13 +4,17 @@ import { tasksOf, trackerBlock } from './time-tracker';
 
 /**
  * The projects and the activities the Time tracker counted in the current week, under its own
- * names, each name as the Time tracker writes it. "No project" and "Not classified", which the
- * agent gives to work it cannot place, are names like any other: the Time tracker counts them.
+ * names, each name as the Time tracker writes it. "No project", which the agent gives to work it
+ * cannot place, is a name like any other: the Time tracker counts it. "Not classified" is no
+ * activity, so Memory does not list it.
  */
 export interface Tracked {
   readonly projects: readonly string[];
   readonly activities: readonly string[];
 }
+
+/** The name the agent gives to work it cannot place in an activity. */
+const NOT_CLASSIFIED = 'Not classified';
 
 /** How a profile entry is matched to a name of the Time tracker: the same letters, in any case. */
 export function sameName(name: string): string {
@@ -27,7 +31,9 @@ function namesOf(names: readonly string[]): string[] {
 export function trackedOf(tasks: readonly TaskRow[]): Tracked {
   return {
     projects: namesOf(tasks.map((task) => task.project)),
-    activities: namesOf(tasks.map((task) => task.activity)),
+    activities: namesOf(tasks.map((task) => task.activity)).filter(
+      (name) => name !== NOT_CLASSIFIED,
+    ),
   };
 }
 

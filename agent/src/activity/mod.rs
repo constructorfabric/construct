@@ -150,6 +150,8 @@ struct Stored {
     ticket: String,
     area: String,
     collection: String,
+    /// True when the records of the session are more than a day apart.
+    long: bool,
 }
 
 impl Stored {
@@ -163,6 +165,10 @@ impl Stored {
             ticket: row.try_get("ticket")?,
             area: row.try_get("area")?,
             collection: row.try_get("collection")?,
+            long: assign::spans_a_day(
+                &row.try_get::<String, _>("first_time")?,
+                &row.try_get::<String, _>("last_time")?,
+            ),
         })
     }
 
@@ -460,7 +466,8 @@ impl Store {
         let mut tx = self.pool.begin().await.map_err(|e| err("begin", e))?;
         lock_store(&mut tx).await?;
         let rows = sqlx::query(
-            "select tool, session, folder, branch, project, ticket, area, collection
+            "select tool, session, folder, branch, project, ticket, area, collection,
+                    first_time, last_time
              from activity.sessions order by tool, session",
         )
         .fetch_all(&mut *tx)
@@ -481,7 +488,8 @@ impl Store {
             .fetch_all(&mut *tx)
             .await
             .map_err(|e| err("read the tickets named", e))?;
-            let now = new.assign(&stored.folder, &stored.branch, &named);
+            let (branch, named) = evidence(stored.long, &stored.branch, &named);
+            let now = new.assign(&stored.folder, branch, named);
             if stored.is(&now) {
                 continue;
             }
@@ -986,6 +994,32 @@ async fn count_mentions(
     Ok(())
 }
 
+#[cfg(test)]
+mod evidence_tests {
+    use super::evidence;
+
+    #[test]
+    fn a_session_over_a_day_takes_no_ticket_from_its_branch_or_the_ids_it_names() {
+        let named = [("WEB-1".to_owned(), 3)];
+        assert_eq!(evidence(false, "WEB-1-x", &named), ("WEB-1-x", &named[..]));
+        assert_eq!(evidence(true, "WEB-1-x", &named), ("", &[][..]));
+        let found = super::findings::Findings::default();
+        assert_eq!(found.assign("/w/a", "WEB-1-x", &named).ticket, "WEB-1");
+        let (branch, none) = evidence(true, "WEB-1-x", &named);
+        assert_eq!(found.assign("/w/a", branch, none).ticket, "");
+    }
+}
+
+/// What the branch and the ids a session names may say of its ticket: nothing for a session that
+/// spans more than a day.
+fn evidence<'a>(
+    long: bool,
+    branch: &'a str,
+    named: &'a [(String, i64)],
+) -> (&'a str, &'a [(String, i64)]) {
+    if long { ("", &[]) } else { (branch, named) }
+}
+
 /// Works out the project and the ticket of a session from what the store holds now, so that
 /// they depend on the records and not on the order they arrived in.
 async fn assign_in(
@@ -995,8 +1029,9 @@ async fn assign_in(
     findings: &Findings,
 ) -> Result<(), Error> {
     let fail = |e| err("assign the project and the ticket", e);
-    let (folder, branch): (String, String) = sqlx::query_as(
-        "select folder, branch from activity.sessions where tool = $1 and session = $2",
+    let (folder, branch, first, last): (String, String, String, String) = sqlx::query_as(
+        "select folder, branch, first_time, last_time from activity.sessions
+         where tool = $1 and session = $2",
     )
     .bind(tool)
     .bind(session)
@@ -1011,7 +1046,8 @@ async fn assign_in(
     .fetch_all(&mut *conn)
     .await
     .map_err(fail)?;
-    let assigned = findings.assign(&folder, &branch, &named);
+    let (branch, named) = evidence(assign::spans_a_day(&first, &last), &branch, &named);
+    let assigned = findings.assign(&folder, branch, named);
     sqlx::query(
         "update activity.sessions set project = $3, ticket = $4, area = $5, collection = $6
          where tool = $1 and session = $2",

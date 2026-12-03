@@ -96,6 +96,19 @@ pub fn activity_of(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A name written all in small letters, with a capital first letter, so `rolos` and `Rolos` are
+/// one product. A name with a capital anywhere (`iPhone`, `ROLOS`) is the writer's own.
+fn capitalized(name: &str) -> String {
+    if name.chars().any(char::is_uppercase) {
+        return name.to_owned();
+    }
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// Reads the `tasks` of the findings. An entry without a tool and a session is left out.
 #[must_use]
 pub fn parse(root: &Value) -> Tasks {
@@ -129,7 +142,7 @@ pub fn parse(root: &Value) -> Tasks {
         let activity = activity_of(&label);
         let task = Task {
             name: text(entry, "name"),
-            product: text(entry, "product"),
+            product: capitalized(&text(entry, "product")),
             epic: text(entry, "epic"),
             story: text(entry, "story"),
             // A label that is none of the list and the types is a label the model was unsure of.
@@ -254,6 +267,22 @@ mod tests {
         let capped = parse(&json!({ "tasks": many }));
         assert_eq!(capped[&key].len(), MAX_TASKS);
         assert_eq!(capped[&key][0].name, "task 0");
+    }
+
+    #[test]
+    fn a_product_in_small_letters_starts_with_a_capital() {
+        let product = |p: &str| {
+            parse(&json!({ "tasks": [
+                { "tool": "t", "session": "s", "name": "n", "product": p, "activity": "Development" }
+            ]}))[&("t".to_owned(), "s".to_owned())][0]
+                .product
+                .clone()
+        };
+        assert_eq!(product("rolos"), "Rolos");
+        assert_eq!(product("Rolos"), "Rolos");
+        assert_eq!(product("iPhone"), "iPhone");
+        assert_eq!(product("my app"), "My app");
+        assert_eq!(product(""), "");
     }
 
     #[test]

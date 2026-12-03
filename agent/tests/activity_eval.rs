@@ -11,8 +11,9 @@
 //! the key goes in a header of its own instead of `Authorization: Bearer`. The test is synchronous, so it posts the request with `ureq` and does not
 //! use the agent's own async model client.
 //!
-//! The model is `gpt-4.1-mini`. The floor is a regression floor, set under the lowest of three runs
-//! of it by about the difference between runs, and not a target. A case that is `unclear` has no
+//! The model is `gpt-4.1`: the instruction asks for more than `gpt-4.1-mini` follows. The floor is
+//! a regression floor, set under the lowest of three runs of it by about the difference between
+//! runs, and not a target. A case that is `unclear` has no
 //! activity of the list, and the model must mark one of its tasks `unclear`. The name of a task
 //! must be the model's own words: one that copies a stretch of the session fails the test.
 #![cfg(unix)]
@@ -28,14 +29,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// The floor of the precision over all the cases: about two labels under the lowest of three runs
-/// (each label is about 0.02), since runs of the model differ by about two.
-const PRECISION_FLOOR: f64 = 0.78;
-/// The floor of the recall: about three labels under the lowest of three runs, since its runs
-/// ranged over three labels.
-const RECALL_FLOOR: f64 = 0.74;
-/// The share of the `unclear` cases the model must mark: one of five, since three runs marked one,
-/// two and two. It shows the model can mark an unclear task, not that it does so reliably.
-const UNCLEAR_FLOOR: f64 = 0.2;
+/// (0.878 to 0.917; each label is about 0.02).
+const PRECISION_FLOOR: f64 = 0.84;
+/// The floor of the recall: about two labels under the lowest of three runs (0.935 to 0.957).
+const RECALL_FLOOR: f64 = 0.90;
+/// The share of the `unclear` cases the model must mark: three of five, since the runs marked
+/// four or five.
+const UNCLEAR_FLOOR: f64 = 0.6;
 /// The longest stretch of a session a task name may copy, in characters.
 const MAX_COPY: usize = 30;
 
