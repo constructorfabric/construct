@@ -180,6 +180,8 @@ const createWindow = () => {
     height: 640,
     minWidth: 720,
     minHeight: 480,
+    // Windows shows the menu bar only while Alt is held; its shortcuts work all the time.
+    autoHideMenuBar: process.platform === 'win32',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
