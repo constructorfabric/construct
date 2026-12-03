@@ -674,10 +674,11 @@ test('the Time tracker shows the common activities with time, occurrences and ta
     const list = page.locator('section[aria-label="Activities"]');
     await expect(list).toBeVisible();
     // Only the activities with time are there, each in its group; the others are left out.
-    await expect(list.locator('li')).toHaveCount(3);
+    await expect(list.locator('li')).toHaveCount(4);
     await expect(list.getByText('Identify the opportunity')).toBeVisible();
     await expect(list.getByText('Define target customers')).toBeVisible();
-    await expect(list.getByText('Target:')).toHaveCount(2);
+    await expect(list.getByText('Outside PM work')).toBeVisible();
+    await expect(list.getByText('Target:')).toHaveCount(3);
     const review = list.locator('li', { hasText: 'Competitive landscape review' });
     await expect(review).toContainText('2 occurrences');
     await expect(review).toContainText('Competitors of the Learn app in Turkey');
@@ -690,10 +691,11 @@ test('the Time tracker shows the common activities with time, occurrences and ta
     await expect(list.locator('li', { hasText: 'Market analysis' })).toContainText('Needs review');
     // The target of each group.
     await expect(list.getByText('Target: Once').first()).toBeVisible();
+    await expect(list.getByText('Target: Recurring')).toBeVisible();
     // An activity with no work is left out, and so is a group with none.
     await expect(list.locator('li', { hasText: 'Trend identification' })).toHaveCount(0);
     await expect(list.getByText('Not recorded')).toHaveCount(0);
-    // The work that is none of them keeps its type in the list of tasks.
+    await expect(list.locator('li', { hasText: 'Development' })).toContainText('Fix iOS login bug');
     await expect(page.locator('#tasks-tasks')).toContainText('Mobile app · Development');
     await list.scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'time-tracker-activities');
@@ -701,7 +703,8 @@ test('the Time tracker shows the common activities with time, occurrences and ta
 });
 
 test('with only unmatched work the activities say there is none with time', async ({ session }) => {
-  const agent = newAgent();
+  const listed = new Set(commonList.map(({ name }) => name));
+  const agent = newAgent({ matched: weekTasks.filter((task) => !listed.has(task.activity)) });
   await withAgent(session, agent, async (page) => {
     const list = page.locator('section[aria-label="Activities"]');
     await expect(list.locator('li')).toHaveCount(0);
