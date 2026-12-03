@@ -193,6 +193,7 @@ private struct MemoryRowView: View {
             }
         }
         .padding(.vertical, ConstructTheme.Space.small)
+        .accessibilityElement(children: .combine)
     }
 }
 

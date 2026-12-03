@@ -4,6 +4,11 @@ final class MovingBetweenPagesTests: XCTestCase {
     private let titles = ["Chat", "Memory", "Dashboard", "Glasshouse", "Settings"]
     private let app = XCUIApplication()
 
+    /// The row of the sample project on the Memory page; the row is one element whose label starts with its name.
+    private var projectRow: XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Construct Browser onboarding")).firstMatch
+    }
+
     override func setUp() {
         continueAfterFailure = false
         app.launch()
@@ -44,10 +49,9 @@ final class MovingBetweenPagesTests: XCTestCase {
 
     func testMemoryShowsItsListAndAnotherPageDoesNot() {
         app.tabBars.buttons["Memory"].tap()
-        let project = app.staticTexts["Construct Browser onboarding"]
-        XCTAssertTrue(project.waitForExistence(timeout: 5), "Memory shows no thing")
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
         app.tabBars.buttons["Dashboard"].tap()
         XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Construct Browser onboarding"].exists, "Dashboard shows the list of Memory")
+        XCTAssertFalse(projectRow.exists, "Dashboard shows the list of Memory")
     }
 }
