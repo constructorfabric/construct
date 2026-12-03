@@ -61,20 +61,27 @@ internal fun answerRequest(
         put("profile", profile(facts))
     }.toString()
 
+/**
+ * The linked profile in the shape the chat core reads from the computer's own profile route: the things by kind,
+ * each with its property, value and the time it was stored. The core renders one line per thing, so the links and
+ * where each thing was learned are not sent.
+ */
 private fun profile(facts: MemoryFacts): JsonObject =
     buildJsonObject {
         putJsonArray("categories") {
-            facts.facts.groupBy { it.entityKind }.forEach { (kind, factsOfKind) ->
+            facts.facts.groupBy { it.entityKind }.forEach { (kind, thingsOfKind) ->
                 add(
                     buildJsonObject {
-                        put("entity_kind", kind.name.lowercase())
+                        put("entity_kind", kind)
                         putJsonArray("facts") {
-                            factsOfKind.forEach { fact ->
+                            thingsOfKind.forEach { thing ->
                                 add(
                                     buildJsonObject {
-                                        put("property", fact.property)
-                                        put("value", fact.value)
-                                        put("stored_at", fact.storedAt)
+                                        put("fact_id", thing.factId)
+                                        put("property", thing.property)
+                                        put("value", thing.value)
+                                        thing.owner?.let { put("owner", it) }
+                                        put("stored_at", thing.storedAt)
                                     },
                                 )
                             }

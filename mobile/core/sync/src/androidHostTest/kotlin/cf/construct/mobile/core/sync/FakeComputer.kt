@@ -189,17 +189,51 @@ class FakeComputer(
     }
 }
 
+/** A `thing` item of the linked profile. */
 fun fact(
     id: String,
     value: JsonElement = JsonPrimitive("value of $id"),
-    kind: String = "skill",
+    kind: String = "project",
 ) = buildJsonObject {
-    put("kind", "fact")
+    put("kind", "thing")
     put("id", id)
     put("entity_kind", kind)
-    put("property", "skills")
+    put("property", kind)
     put("value", value)
     put("time", "2026-11-01T10:00:00Z")
+}
+
+/** A `fact` item as a computer before the linked profile sent it: the phone no longer keeps these. */
+fun oldFact(id: String) =
+    buildJsonObject {
+        put("kind", "fact")
+        put("id", id)
+        put("entity_kind", "skill")
+        put("property", "skills")
+        put("value", "Rust")
+        put("time", "2026-11-01T10:00:00Z")
+    }
+
+fun link(
+    from: String,
+    to: String,
+) = buildJsonObject {
+    put("kind", "link")
+    put("from", from)
+    put("link", "works_on")
+    put("to", to)
+    put("fields", buildJsonObject { })
+}
+
+fun learned(
+    id: String,
+    tool: String,
+    count: Int,
+) = buildJsonObject {
+    put("kind", "learned")
+    put("id", id)
+    put("tool", tool)
+    put("count", count)
 }
 
 fun message(

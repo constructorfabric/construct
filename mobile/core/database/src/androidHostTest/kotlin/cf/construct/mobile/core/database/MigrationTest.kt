@@ -5,7 +5,6 @@ import cf.construct.mobile.core.database.sql.ConstructDatabase
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationSummary
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,6 +12,7 @@ import java.io.File
 import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -51,12 +51,13 @@ class MigrationTest {
             listOf(ChatMessage(ChatRole.USER, "Plan my week"), ChatMessage(ChatRole.ASSISTANT, "Start on Monday.")),
             store.messages("c1"),
         )
-        val fact = MemoryFact("f1", EntityKind.ROLE, "title", JsonPrimitive("Mobile developer"), "2026-01-01T08:00:00Z")
-        assertEquals(MemoryFacts(listOf(fact), null), store.facts())
+        // The old four-category fact did not come along: the profile of the computer replaces it.
+        assertEquals(MemoryFacts(emptyList(), null), store.facts())
         assertEquals("2026-01-02T10:00:00Z", store.lastSync())
         assertNull(store.memoryVersion())
 
-        store.saveFacts(MemoryFacts(listOf(fact), 4L))
+        val thing = MemoryFact("t1", "project", "project", JsonPrimitive("Atlas"), "2026-01-01T08:00:00Z")
+        store.saveFacts(MemoryFacts(listOf(thing), 4L))
         assertEquals(4L, store.memoryVersion())
         driver.close()
     }
@@ -86,18 +87,68 @@ class MigrationTest {
         assertEquals("phone", store.conversationOrigin("p1"))
         assertEquals(listOf(ChatMessage(ChatRole.USER, "Mine")), store.messages("p1"))
         assertEquals(listOf("a record of the phone"), store.chatRecords("p1"))
-        assertEquals(1, store.facts().facts.size)
+        assertEquals(emptyList(), store.facts().facts)
         assertEquals(SyncRecord(syncedAt = "2026-01-02T10:00:00Z"), store.syncRecord())
-        assertEquals(5L, store.memoryVersion())
+        assertNull(store.memoryVersion())
 
         // A copy made before this version has no computer, takes the first one it pairs with and keeps what it holds.
         store.adoptComputer("A")
         assertEquals("A", store.syncRecord().computer)
+        store.saveFacts(
+            MemoryFacts(
+                listOf(MemoryFact("t1", "project", "project", JsonPrimitive("Atlas"), "2026-01-01T08:00:00Z")),
+                1L,
+            ),
+        )
         assertEquals(1, store.facts().facts.size)
         // After another computer, the phone's chat is still there, and the old copy of the computer is not.
         store.adoptComputer("B")
         assertEquals(listOf("p1"), store.conversations().map { it.id })
         assertTrue(store.facts().facts.isEmpty())
+        driver.close()
+    }
+
+    /** A file as the fourth version made it: old facts, the token that stood for them, and a copy from a computer. */
+    private fun versionFourFile(): File {
+        val file = versionThreeFile()
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${file.path}")
+        ConstructDatabase.Schema.migrate(driver, 3, 4)
+        listOf(
+            "INSERT INTO fact VALUES ('f2', 'SKILL', 'skills', '\"Rust\"', '2026-01-01T08:01:00Z', 'editor')",
+            "UPDATE sync SET computer = 'A', facts_token = 'tf1', chats_token = 'tc1', first_copy_done = 1",
+            "PRAGMA user_version = 4",
+        ).forEach { driver.execute(null, it, 0) }
+        driver.close()
+        return file
+    }
+
+    @Test
+    fun aCopyWithOldFactsMigratesToTheProfileAndKeepsNoneOfThem() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${versionFourFile().path}", Properties(), ConstructDatabase.Schema)
+        val store = CopyStore(driver)
+
+        // The old table is gone, so no old fact can sit beside the profile.
+        val tables = mutableListOf<String>()
+        driver.executeQuery(
+            null,
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+            { cursor ->
+                while (cursor.next().value) tables += cursor.getString(0).orEmpty()
+                app.cash.sqldelight.db.QueryResult.Unit
+            },
+            0,
+        )
+        assertFalse("fact" in tables, tables.toString())
+        // None of the old facts is there, and the profile has no things, links or sources yet.
+        assertEquals(MemoryFacts(emptyList(), null), store.facts())
+        // The copy forgot the token of the facts, so the next sync copies the profile whole; the rest stays.
+        val record = store.syncRecord()
+        assertNull(record.factsToken)
+        assertEquals("tc1", record.chatsToken)
+        assertEquals("A", record.computer)
+        assertTrue(record.firstCopyDone)
+        assertEquals(listOf("p1", "c1"), store.conversations().map { it.id })
+        assertEquals(listOf("a record of the phone"), store.chatRecords("p1"))
         driver.close()
     }
 }

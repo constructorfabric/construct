@@ -13,9 +13,10 @@ import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.DocumentProblem
 import cf.construct.mobile.core.model.DocumentState
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.MemoryLearned
+import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
@@ -26,7 +27,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlin.time.Instant
 
 /**
- * The phone's copy of the conversations, the facts and the dashboard, in SQLite. It has one method
+ * The phone's copy of the conversations, the linked profile and the dashboard, in SQLite. It has one method
  * per read, write and delete of the copy. A caller that must not block a thread runs these calls on
  * its own dispatcher.
  *
@@ -151,30 +152,39 @@ class CopyStore(
             }
         }
 
+    /** The linked profile the copy holds. */
     fun facts(): MemoryFacts =
         queries.transactionWithResult {
-            val facts =
+            val things =
                 queries
-                    .listFacts { id, kind, property, value, storedAt, tool ->
+                    .listThings { id, kind, property, value, storedAt, space, owner, cut ->
                         MemoryFact(
                             id,
-                            EntityKind.valueOf(kind),
+                            kind,
                             property,
                             json.decodeFromString(JsonElement.serializer(), value),
                             storedAt,
-                            tool,
+                            space,
+                            owner,
+                            cut == 1L,
                         )
                     }.executeAsList()
-            MemoryFacts(facts, memoryVersion())
+            val links =
+                queries
+                    .listLinks { from, link, to, fields ->
+                        MemoryLink(from, link, to, json.decodeFromString(JsonElement.serializer(), fields))
+                    }.executeAsList()
+            val learned = queries.listLearned(::MemoryLearned).executeAsList()
+            MemoryFacts(things, memoryVersion(), links, learned)
         }
 
     /**
-     * Signals when it is collected, and again after each write to the `fact` table. That covers the
-     * profile's version too: it is written only in the transaction that rewrites the facts
+     * Signals when it is collected, and again after each write to the profile's tables. That covers the
+     * profile's version too: it is written only in the transaction that rewrites the profile
      * ([saveFacts], [removeComputerData]), and `markSynced` leaves it alone. A write in a transaction
      * signals when the transaction ends, so a reader that answers the signal sees the whole write.
      */
-    internal fun factChanges(): Flow<Unit> = queries.listFacts().asFlow().map { }
+    internal fun factChanges(): Flow<Unit> = queries.profileMarks().asFlow().map { }
 
     /**
      * Signals when it is collected, and again after each write to the conversations or the lines of any
@@ -188,23 +198,33 @@ class CopyStore(
 
     fun memoryVersion(): Long? = queries.memoryVersion().executeAsOneOrNull()?.memory_version
 
-    /** Replaces every fact and the profile's version. */
+    /** Replaces the whole profile and its version. */
     internal fun saveFacts(facts: MemoryFacts) =
         queries.transaction {
-            queries.deleteAllFacts()
-            facts.facts.forEach {
-                queries.saveFact(
-                    it.factId,
-                    it.entityKind.name,
-                    it.property,
-                    json.encodeToString(JsonElement.serializer(), it.value),
-                    it.storedAt,
-                    it.tool,
-                )
-            }
+            writeProfile(facts)
             queries.startSync()
             queries.saveMemoryVersion(facts.version)
         }
+
+    private fun writeProfile(profile: MemoryFacts) {
+        deleteProfile()
+        profile.facts.forEach {
+            queries.saveThing(
+                it.factId,
+                it.entityKind,
+                it.property,
+                json.encodeToString(JsonElement.serializer(), it.value),
+                it.storedAt,
+                it.space,
+                it.owner,
+                if (it.cut) 1L else 0L,
+            )
+        }
+        profile.links.forEach {
+            queries.saveLink(it.from, it.link, it.to, json.encodeToString(JsonElement.serializer(), it.fields))
+        }
+        profile.learned.forEach { queries.saveLearned(it.factId, it.tool, it.count) }
+    }
 
     /** What the copy remembers about the computer it came from and how far it was brought up to date. */
     fun syncRecord(): SyncRecord =
@@ -283,21 +303,13 @@ class CopyStore(
 
     private fun applyFacts(update: FactsUpdate) {
         val held = facts()
-        if (held.facts != update.facts) {
-            queries.deleteAllFacts()
-            update.facts.forEach {
-                queries.saveFact(
-                    it.factId,
-                    it.entityKind.name,
-                    it.property,
-                    json.encodeToString(JsonElement.serializer(), it.value),
-                    it.storedAt,
-                    it.tool,
-                )
-            }
-            // The computer gives no version that fits the stream of the facts, so the copy counts its own: each change
-            // is the next version, and that is what makes the stream give the page the new facts. No facts, no version.
-            queries.saveMemoryVersion(if (update.facts.isEmpty()) null else (held.version ?: 0L) + 1L)
+        val profile = update.profile
+        if (held.facts != profile.facts || held.links != profile.links || held.learned != profile.learned) {
+            writeProfile(profile)
+            // The computer gives no version that fits the stream of the profile, so the copy counts its own: each
+            // change is the next version, and that is what makes the stream give the page the new profile. Nothing on
+            // the profile, no version.
+            queries.saveMemoryVersion(if (profile.facts.isEmpty()) null else (held.version ?: 0L) + 1L)
         }
         queries.saveFactsToken(update.token)
     }
@@ -355,8 +367,14 @@ class CopyStore(
         removeComputerData()
     }
 
+    private fun deleteProfile() {
+        queries.deleteAllThings()
+        queries.deleteAllLinks()
+        queries.deleteAllLearned()
+    }
+
     private fun removeComputerData() {
-        queries.deleteAllFacts()
+        deleteProfile()
         queries.deleteDocument()
         queries.deleteAllNumbers()
         queries.deleteAllTracker()

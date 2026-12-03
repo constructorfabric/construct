@@ -5,6 +5,7 @@ import cf.construct.mobile.core.model.DashboardDocument
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.MemoryFact
+import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 
 /**
@@ -48,10 +49,13 @@ class ChatUpdate(
     val messages: List<ChatMessage>,
 )
 
+/** The linked profile of the computer, whole: it replaces what the copy holds when it differs. */
 class FactsUpdate(
     val token: String,
-    val facts: List<MemoryFact>,
-)
+    val profile: MemoryFacts,
+) {
+    constructor(token: String, facts: List<MemoryFact>) : this(token, MemoryFacts(facts, null))
+}
 
 /** Every chat of the computer, in the order it lists them: a chat of the copy that is not in it is removed. */
 class ChatsUpdate(

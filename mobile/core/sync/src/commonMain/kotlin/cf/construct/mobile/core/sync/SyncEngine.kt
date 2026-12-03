@@ -13,6 +13,7 @@ import cf.construct.mobile.core.database.CopyUpdate
 import cf.construct.mobile.core.database.DashboardUpdate
 import cf.construct.mobile.core.database.FactsUpdate
 import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.core.model.MemoryFacts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -179,9 +180,16 @@ class SyncEngine(
     ): FactsUpdate {
         progress(StepProgress(SyncStep.MEMORY))
         val read = channel.pages("sync-facts") { progress(StepProgress(SyncStep.MEMORY, copied = it)) }
-        val facts = read.items.mapNotNull(::fact)
-        progress(StepProgress(SyncStep.MEMORY, facts.size, facts.size, done = true))
-        return FactsUpdate(read.token, facts)
+        // A page with no thing at all comes from a computer that cannot serve the linked profile: its facts are kept
+        // as things, so the copy is not left empty (and not stuck empty under the token of that page).
+        val things = read.items.mapNotNull(::thing).ifEmpty { read.items.mapNotNull(::legacyFact) }
+        val ids = things.mapTo(HashSet()) { it.factId }
+        // A link or a source of a thing that is not in the copy would point at nothing.
+        val links = read.items.mapNotNull(::link).filter { it.from in ids && it.to in ids }
+        val learned = read.items.mapNotNull(::learned).filter { it.factId in ids }
+        // The count is of the items of the page, as it is while the pages come, so the two agree.
+        progress(StepProgress(SyncStep.MEMORY, read.items.size, read.items.size, done = true))
+        return FactsUpdate(read.token, MemoryFacts(things, null, links, learned))
     }
 
     private fun chats(

@@ -12,12 +12,13 @@ import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.DayMinutes
 import cf.construct.mobile.core.model.DocumentState
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.GroupBy
 import cf.construct.mobile.core.model.GroupMinutes
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.MemoryLearned
+import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Position
@@ -43,7 +44,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * A [Construct] with seeded data and a canned streamed answer, for tests and previews. It keeps
@@ -58,7 +61,7 @@ class FakeConstruct(
     private val deltaDelayMillis: Long = 0,
 ) : Construct {
     private val threads = LinkedHashMap(seededConversations)
-    private val stored = MutableStateFlow(MemoryFacts(seededFacts, FACTS_VERSION))
+    private val stored = MutableStateFlow(MemoryFacts(seededFacts, FACTS_VERSION, seededLinks, seededLearned))
     private val events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = EVENT_BUFFER)
     private var answer: Job? = null
     private var erased = false
@@ -167,7 +170,20 @@ class FakeConstruct(
     override suspend fun getMemoryVersion(): Outcome<Long?> = Outcome.Ok(stored.value.version)
 
     override suspend fun deleteMemoryFact(factId: String): Outcome<Unit> {
-        stored.update { it.copy(facts = it.facts.filterNot { fact -> fact.factId == factId }) }
+        // A forgotten thing takes what it owns, and the links and sources of both, with it.
+        stored.update {
+            val gone =
+                it.facts
+                    .filter { fact ->
+                        fact.factId == factId || fact.owner == factId
+                    }.map { it.factId }
+                    .toSet()
+            it.copy(
+                facts = it.facts.filterNot { fact -> fact.factId in gone },
+                links = it.links.filterNot { link -> link.from in gone || link.to in gone },
+                learned = it.learned.filterNot { source -> source.factId in gone },
+            )
+        }
         return Outcome.Ok(Unit)
     }
 
@@ -244,19 +260,48 @@ class FakeConstruct(
                     ),
             )
 
+        /** The things of the example profile: Priya Shah and the project she works on. */
         val seededFacts: List<MemoryFact> =
             listOf(
-                MemoryFact("f1", EntityKind.IDENTITY, "name", JsonPrimitive("Alex Example"), "2026-01-01T08:00:00Z"),
-                MemoryFact("f2", EntityKind.ROLE, "title", JsonPrimitive("Mobile developer"), "2026-01-01T08:01:00Z"),
-                MemoryFact("f3", EntityKind.SKILL, "skills", JsonPrimitive("Kotlin"), "2026-01-01T08:02:00Z", "editor"),
                 MemoryFact(
-                    "f4",
-                    EntityKind.PREFERENCE,
-                    "style",
-                    JsonPrimitive("Short answers"),
-                    "2026-01-01T08:03:00Z",
+                    "t1",
+                    "identity",
+                    "identity",
+                    buildJsonObject {
+                        put("name", "Priya Shah")
+                        put("title", "Product designer")
+                    },
+                    "2026-01-01T08:00:00Z",
+                    space = "work",
+                ),
+                MemoryFact(
+                    "t2",
+                    "project",
+                    "project",
+                    buildJsonObject {
+                        put("name", "Construct Browser onboarding")
+                        put("status", "active")
+                    },
+                    "2026-01-01T08:01:00Z",
+                    space = "work",
+                ),
+                MemoryFact(
+                    "t3",
+                    "commitment",
+                    "commitment",
+                    buildJsonObject {
+                        put("title", "Review the first-run flow")
+                        put("due", "2026-01-09")
+                    },
+                    "2026-01-01T08:02:00Z",
+                    space = "work",
+                    owner = "t2",
                 ),
             )
+
+        val seededLinks: List<MemoryLink> = listOf(MemoryLink("t1", "works_on", "t2", JsonObject(emptyMap())))
+
+        val seededLearned: List<MemoryLearned> = listOf(MemoryLearned("t2", "editor", 3))
 
         val seededDocument =
             DashboardDocument(

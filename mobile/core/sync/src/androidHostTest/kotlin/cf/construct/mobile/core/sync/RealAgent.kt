@@ -96,6 +96,7 @@ class MadeUpData(
                     buildJsonObject {
                         put("version", facts.size + chats.size)
                         put("items", JsonArray(facts))
+                        put("profile", JsonArray(facts))
                     },
                 )
                 put("chats", JsonArray(chats))
@@ -112,8 +113,8 @@ class MadeUpData(
             value: JsonElement = JsonPrimitive("value of $id"),
         ) = buildJsonObject {
             put("fact_id", id)
-            put("entity_kind", "skill")
-            put("property", "skills")
+            put("entity_kind", "project")
+            put("property", "project")
             put("value", value)
             put("stored_at", "2026-11-01T10:00:00Z")
         }

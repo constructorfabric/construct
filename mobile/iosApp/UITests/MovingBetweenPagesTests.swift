@@ -44,9 +44,9 @@ final class MovingBetweenPagesTests: XCTestCase {
 
     func testMemoryShowsItsListAndAnotherPageDoesNot() {
         app.tabBars.buttons["Memory"].tap()
-        XCTAssertTrue(app.staticTexts["Alex Example"].waitForExistence(timeout: 5), "Memory shows no fact")
+        XCTAssertTrue(app.staticTexts["Priya Shah"].waitForExistence(timeout: 5), "Memory shows no fact")
         app.tabBars.buttons["Dashboard"].tap()
         XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Alex Example"].exists, "Dashboard shows the list of Memory")
+        XCTAssertFalse(app.staticTexts["Priya Shah"].exists, "Dashboard shows the list of Memory")
     }
 }

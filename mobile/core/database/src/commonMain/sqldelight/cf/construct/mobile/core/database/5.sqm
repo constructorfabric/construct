@@ -1,0 +1,30 @@
+-- The linked profile replaces the four-category facts. The old facts are not carried over: they were not the
+-- profile, so the copy drops them, forgets the token of the facts and the profile's version, and the next sync
+-- copies the profile whole from the computer.
+DROP TABLE fact;
+
+CREATE TABLE thing (
+    thing_id TEXT NOT NULL PRIMARY KEY,
+    entity_kind TEXT NOT NULL,
+    property TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    stored_at TEXT NOT NULL,
+    space TEXT,
+    owner TEXT,
+    cut INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE link (
+    from_id TEXT NOT NULL,
+    link TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    fields_json TEXT NOT NULL
+);
+
+CREATE TABLE learned (
+    thing_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    count INTEGER NOT NULL
+);
+
+UPDATE sync SET facts_token = NULL, memory_version = NULL;

@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.designsystem.Spacing
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Shows [state] and loads nothing. A failed read shows its reason above what is already on screen,
@@ -45,12 +44,8 @@ fun MemoryScreen(
             LazyColumn(Modifier.fillMaxSize()) {
                 items(state.facts, key = { it.factId }) { fact ->
                     Column(Modifier.fillMaxWidth().padding(Spacing.L.dp)) {
-                        Text(fact.property, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val value = fact.value
-                        Text(
-                            if (value is JsonPrimitive && value.isString) value.content else value.toString(),
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
+                        Text(fact.entityKind, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(fact.displayText(), color = MaterialTheme.colorScheme.onBackground)
                     }
                 }
             }

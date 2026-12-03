@@ -103,12 +103,13 @@ abstract class ConstructContract {
         }
 
     @Test
-    fun givesTheFactsInOrderWithTheirToolAndTheVersion() =
+    fun givesTheThingsInOrderWithTheirLinksAndSourcesAndTheVersion() =
         runTest {
             val facts = construct().memoryFacts.first().valueOrNull()
             assertEquals(FakeConstruct.seededFacts, facts?.facts)
             assertEquals(FakeConstruct.FACTS_VERSION, facts?.version)
-            assertNull(facts?.facts?.first()?.tool)
+            assertEquals(FakeConstruct.seededLinks, facts?.links)
+            assertEquals(FakeConstruct.seededLearned, facts?.learned)
         }
 
     @Test

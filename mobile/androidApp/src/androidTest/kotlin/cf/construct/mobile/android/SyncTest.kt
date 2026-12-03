@@ -102,7 +102,7 @@ class SyncTest {
     private fun verifyPagesHoldTheComputersData() {
         fixture.backToSettings()
         compose.onNodeWithText("Memory").performClick()
-        fixture.waitUntilDisplayed("Skill 1")
+        fixture.waitUntilDisplayed("Level 1")
         compose.onNodeWithText("Chat").performClick()
         fixture.waitUntilDisplayed("Plan the trip")
         assertTrue(fixture.shownContaining("Garden ideas"))

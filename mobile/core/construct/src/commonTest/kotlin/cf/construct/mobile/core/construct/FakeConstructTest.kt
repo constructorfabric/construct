@@ -161,9 +161,13 @@ class FakeConstructTest {
     fun deletingAFactIsSafeToRepeat() =
         runTest {
             val construct = fake()
-            construct.deleteMemoryFact("f1")
-            assertEquals(Outcome.Ok(Unit), construct.deleteMemoryFact("f1"))
-            assertEquals(listOf("f2", "f3", "f4"), construct.memoryFacts.first().factIds())
+            construct.deleteMemoryFact("t2")
+            assertEquals(Outcome.Ok(Unit), construct.deleteMemoryFact("t2"))
+            // The project goes with what it owned (the commitment), and the link and the source of them.
+            assertEquals(listOf("t1"), construct.memoryFacts.first().factIds())
+            val profile = construct.memoryFacts.first().valueOrNull()
+            assertEquals(emptyList(), profile?.links)
+            assertEquals(emptyList(), profile?.learned)
         }
 
     @Test
@@ -175,9 +179,9 @@ class FakeConstructTest {
                 UnconfinedTestDispatcher(testScheduler),
             ) { construct.memoryFacts.collect { seen += it } }
             runCurrent()
-            construct.deleteMemoryFact("f1")
+            construct.deleteMemoryFact("t3")
             runCurrent()
-            assertEquals(listOf("f2", "f3", "f4"), seen.last().factIds())
+            assertEquals(listOf("t1", "t2"), seen.last().factIds())
             assertEquals(2, seen.size)
         }
 }

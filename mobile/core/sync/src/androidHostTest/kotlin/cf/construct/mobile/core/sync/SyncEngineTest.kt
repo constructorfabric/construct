@@ -15,7 +15,6 @@ import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DayBounds
-import cf.construct.mobile.core.model.EntityKind
 import cf.construct.mobile.core.model.GroupBy
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Source
@@ -88,7 +87,7 @@ class SyncEngineTest {
 
             assertEquals(listOf("f1", "f2", "f3"), copy.facts().facts.map { it.factId })
             assertEquals(
-                EntityKind.SKILL,
+                "project",
                 copy
                     .facts()
                     .facts
@@ -229,23 +228,6 @@ class SyncEngineTest {
             computer.requests.clear()
             engine.sync()
             assertEquals(listOf("sync-check"), computer.commands())
-        }
-
-    @Test
-    fun aFactInAShapeThePhoneDoesNotKnowIsLeftOutAndTheOthersStay() =
-        runTest {
-            computer.facts =
-                listOf(
-                    fact("f1"),
-                    fact("f2", kind = "mood"),
-                    buildJsonObject {
-                        put("kind", "fact")
-                        put("id", "f3")
-                    },
-                    fact("f4"),
-                )
-            assertEquals(SyncResult.Done, engine.sync())
-            assertEquals(listOf("f1", "f4"), copy.facts().facts.map { it.factId })
         }
 
     @Test

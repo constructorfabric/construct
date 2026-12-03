@@ -21,14 +21,32 @@ CREATE TABLE message (
     PRIMARY KEY (conversation_id, position)
 );
 
--- The value is JSON text: a string, or an object.
-CREATE TABLE fact (
-    fact_id TEXT NOT NULL PRIMARY KEY,
+-- The things of the computer's linked profile. The value is JSON text: the thing's fields as an object, or a string
+-- when the computer cut them (`cut` is 1).
+CREATE TABLE thing (
+    thing_id TEXT NOT NULL PRIMARY KEY,
     entity_kind TEXT NOT NULL,
     property TEXT NOT NULL,
     value_json TEXT NOT NULL,
     stored_at TEXT NOT NULL,
-    tool TEXT
+    space TEXT,
+    owner TEXT,
+    cut INTEGER NOT NULL DEFAULT 0
+);
+
+-- A link between two things, in the order the computer lists them. `fields_json` is JSON text.
+CREATE TABLE link (
+    from_id TEXT NOT NULL,
+    link TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    fields_json TEXT NOT NULL
+);
+
+-- A tool that taught the profile a thing, and how many times.
+CREATE TABLE learned (
+    thing_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    count INTEGER NOT NULL
 );
 
 -- One row at most: the last good document and the problem of the file as it is now, both JSON text.
@@ -131,14 +149,36 @@ DELETE FROM message;
 deleteAllConversations:
 DELETE FROM conversation;
 
-listFacts:
-SELECT fact_id, entity_kind, property, value_json, stored_at, tool FROM fact ORDER BY rowid;
+listThings:
+SELECT thing_id, entity_kind, property, value_json, stored_at, space, owner, cut FROM thing ORDER BY rowid;
 
-saveFact:
-INSERT OR REPLACE INTO fact(fact_id, entity_kind, property, value_json, stored_at, tool) VALUES (?, ?, ?, ?, ?, ?);
+saveThing:
+INSERT OR REPLACE INTO thing(thing_id, entity_kind, property, value_json, stored_at, space, owner, cut) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
-deleteAllFacts:
-DELETE FROM fact;
+listLinks:
+SELECT from_id, link, to_id, fields_json FROM link ORDER BY rowid;
+
+saveLink:
+INSERT INTO link(from_id, link, to_id, fields_json) VALUES (?, ?, ?, ?);
+
+listLearned:
+SELECT thing_id, tool, count FROM learned ORDER BY rowid;
+
+saveLearned:
+INSERT INTO learned(thing_id, tool, count) VALUES (?, ?, ?);
+
+deleteAllThings:
+DELETE FROM thing;
+
+deleteAllLinks:
+DELETE FROM link;
+
+deleteAllLearned:
+DELETE FROM learned;
+
+-- Read for the tables it names, not for its answer: a change signal for the profile.
+profileMarks:
+SELECT (SELECT COUNT(*) FROM thing), (SELECT COUNT(*) FROM link), (SELECT COUNT(*) FROM learned);
 
 documentRow:
 SELECT document_json, problem_json FROM document WHERE id = 1;
