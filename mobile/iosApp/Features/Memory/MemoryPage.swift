@@ -21,8 +21,6 @@ struct MemoryActions {
     let chooseSpace: (MemorySpace) -> Void
     let chooseKind: (String) -> Void
     let search: (String) -> Void
-
-    static let none = MemoryActions(refresh: {}, chooseSpace: { _ in }, chooseKind: { _ in }, search: { _ in })
 }
 
 /// Owns the holder and the scope its reads run in, and closes the scope with the page.

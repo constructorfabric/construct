@@ -20,16 +20,32 @@ struct MemoryContent: View {
     let state: MemoryState
     let actions: MemoryActions
 
-    var body: some View {
+    /// What the page shows for a state: the choice the body makes, apart from the drawing.
+    enum Layout: Equatable {
+        case loading
+        /// A first read that failed has nothing to show but its reason.
+        case firstReadFailed
+        case nothingLearned
+        case page
+    }
+
+    static func layout(for state: MemoryState) -> Layout {
         if state.loading && state.facts.isEmpty && state.failure == nil {
-            SyncNoticePage { ProgressView() }
+            return .loading
         } else if state.failure != nil && state.facts.isEmpty {
-            // A first read that failed has nothing to show but its reason.
-            SyncNoticePage { failure }
+            return .firstReadFailed
         } else if state.nothingLearned {
-            SyncNoticePage { message(MemoryText.nothingLearned) }
-        } else {
-            page
+            return .nothingLearned
+        }
+        return .page
+    }
+
+    var body: some View {
+        switch Self.layout(for: state) {
+        case .loading: SyncNoticePage { ProgressView() }
+        case .firstReadFailed: SyncNoticePage { failure }
+        case .nothingLearned: SyncNoticePage { message(MemoryText.nothingLearned) }
+        case .page: page
         }
     }
 
@@ -42,7 +58,11 @@ struct MemoryContent: View {
             spaces
             if let kind = state.kind {
                 tabs(kind)
-                searchField(kind)
+                MemorySearchField(
+                    placeholder: MemoryText.searchHint(kind, space: state.space),
+                    heldText: state.search,
+                    search: actions.search
+                )
                 rows
             } else {
                 message(MemoryText.emptySpace(state.space))
@@ -94,34 +114,6 @@ struct MemoryContent: View {
             .onChange(of: kind) { proxy.scrollTo($0, anchor: .center) }
         }
         .accessibilityIdentifier("memory-tabs")
-    }
-
-    private func searchField(_ kind: String) -> some View {
-        HStack(spacing: ConstructTheme.Space.small) {
-            Image(systemName: "magnifyingglass")
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
-            TextField(
-                MemoryText.searchHint(kind, space: state.space),
-                text: Binding(get: { state.search }, set: actions.search)
-            )
-            .font(.system(size: ConstructTheme.TextSize.body))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.search)
-            .accessibilityIdentifier("memory-search")
-        }
-        .padding(.horizontal, ConstructTheme.Space.medium)
-        .frame(minHeight: ConstructTheme.ControlSize.touch)
-        .background(
-            RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
-                .fill(ConstructTheme.color(.surface))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
-                .stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
-        )
-        .padding(.horizontal, ConstructTheme.Space.large)
-        .padding(.vertical, ConstructTheme.Space.small)
     }
 
     @ViewBuilder private var rows: some View {
@@ -201,6 +193,44 @@ private struct MemoryRowView: View {
             }
         }
         .padding(.vertical, ConstructTheme.Space.small)
-        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The search box. It keeps the text it shows in its own state and passes each change to the holder, so a fast typist
+/// or an input method never sees the text rewritten by the holder's state a tick later. The holder clears the search
+/// when the space or the tab changes, and the box follows that.
+private struct MemorySearchField: View {
+    let placeholder: String
+    let heldText: String
+    let search: (String) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        HStack(spacing: ConstructTheme.Space.small) {
+            Image(systemName: "magnifyingglass")
+                .foregroundColor(ConstructTheme.color(.mutedForeground))
+                .accessibilityHidden(true)
+            TextField(placeholder, text: $text)
+                .font(.system(size: ConstructTheme.TextSize.body))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .accessibilityIdentifier("memory-search")
+        }
+        .padding(.horizontal, ConstructTheme.Space.medium)
+        .frame(minHeight: ConstructTheme.ControlSize.touch)
+        .background(
+            RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
+                .fill(ConstructTheme.color(.surface))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
+                .stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
+        )
+        .padding(.horizontal, ConstructTheme.Space.large)
+        .padding(.vertical, ConstructTheme.Space.small)
+        .onAppear { text = heldText }
+        .onChange(of: text) { if $0 != heldText { search($0) } }
+        .onChange(of: heldText) { if $0 != text && $0.isEmpty { text = "" } }
     }
 }

@@ -35,7 +35,7 @@ enum MemoryText {
     }
 
     static func noMatch(_ search: String) -> String {
-        "Nothing matches \"\(search.trimmingCharacters(in: .whitespaces))\"."
+        "Nothing matches \"\(search.trimmingCharacters(in: .whitespacesAndNewlines))\"."
     }
 
     /// "2 h ago", "Yesterday", "Last week".
@@ -78,25 +78,29 @@ enum MemoryText {
     /// A `YYYY-MM-DD` day as "23 Nov" or "23 Nov 2025"; text that is no day stays as it is.
     static func day(_ text: String, withYear: Bool) -> String {
         guard let date = parse(text) else { return text }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = zone.timeZone
-        formatter.dateFormat = withYear ? "d MMM yyyy" : "d MMM"
-        return formatter.string(from: date)
+        return (withYear ? yearFormat : shortFormat).string(from: date)
     }
 
     /// Days are plain calendar days, so they are read and worded in one fixed zone.
     private static let zone: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        calendar.timeZone = .gmt
         return calendar
     }()
 
-    private static func parse(_ text: String) -> Date? {
+    private static func formatter(_ format: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = zone.timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: text)
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    private static let parser = formatter("yyyy-MM-dd")
+    private static let yearFormat = formatter("d MMM yyyy")
+    private static let shortFormat = formatter("d MMM")
+
+    private static func parse(_ text: String) -> Date? {
+        parser.date(from: text)
     }
 }

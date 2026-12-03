@@ -47,3 +47,25 @@ final class MemoryTextTests: XCTestCase {
         XCTAssertEqual(MemoryText.noMatch(" acme "), "Nothing matches \"acme\".")
     }
 }
+
+/// What the Memory page shows for each state of the holder, without drawing it.
+final class MemoryLayoutTests: XCTestCase {
+    private func state(loading: Bool = false, facts: [MemoryFact] = [], failure: String? = nil,
+                       nothingLearned: Bool = false) -> MemoryState {
+        MemoryState(loading: loading, facts: facts, failure: failure, space: .work, tabs: [], kind: nil, search: "",
+                    rows: [], nothingLearned: nothingLearned)
+    }
+
+    func testTheFirstReadShowsProgressUntilItAnswers() {
+        XCTAssertEqual(MemoryContent.layout(for: state(loading: true)), .loading)
+    }
+
+    func testAFirstReadThatFailedShowsOnlyItsReason() {
+        XCTAssertEqual(MemoryContent.layout(for: state(failure: "no")), .firstReadFailed)
+        XCTAssertEqual(MemoryContent.layout(for: state(loading: true, failure: "no")), .firstReadFailed)
+    }
+
+    func testACopyWithNothingInItSaysNothingIsLearned() {
+        XCTAssertEqual(MemoryContent.layout(for: state(nothingLearned: true)), .nothingLearned)
+    }
+}
