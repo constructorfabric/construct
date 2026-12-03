@@ -54,6 +54,8 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     appBundleId: 'cf.construct.browser',
+    // The packager adds the extension the system wants: .icns on macOS, .ico on Windows.
+    icon: 'assets/icon',
     ...(process.platform === 'darwin' ? { osxSign: identity ? developerIdSign : adHocSign, osxNotarize } : {}),
     // The name of the program in the package: /usr/bin/construct-browser, not the product name with a space.
     executableName: 'construct-browser',
@@ -68,9 +70,12 @@ const config: ForgeConfig = {
     new MakerSquirrel({
       authors: 'Constructor Fabric Foundation',
       setupExe: 'construct-browser-x64-Setup.exe',
+      setupIcon: 'assets/icon.ico',
     }),
-    new MakerDMG({}),
-    new MakerDeb({ options: { name: 'construct-browser', bin: 'construct-browser' } }),
+    new MakerDMG({ icon: 'assets/icon.icns' }),
+    new MakerDeb({
+      options: { name: 'construct-browser', bin: 'construct-browser', icon: 'assets/icon.png' },
+    }),
   ],
   plugins: [
     new VitePlugin({
