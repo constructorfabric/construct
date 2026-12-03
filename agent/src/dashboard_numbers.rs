@@ -112,6 +112,8 @@ pub struct TaskRow {
     pub activity: String,
     /// Empty for a task with no ticket.
     pub ticket: String,
+    /// Where the ticket opens in its tracker; empty when no address is known.
+    pub ticket_url: String,
     /// Empty for a task with no epic.
     pub epic: String,
     /// Empty for a task with no story.
@@ -120,11 +122,12 @@ pub struct TaskRow {
     pub unclear: bool,
 }
 
-/// The eight parts of a key of [`Grouping::Line`]: name, product, activity, ticket, project, epic,
-/// story and whether the activity is unclear (`1`, else empty).
-fn line_parts(key: &str) -> Option<[&str; 8]> {
+/// The nine parts of a key of [`Grouping::Line`]: name, product, activity, ticket, project, epic,
+/// story, whether the activity is unclear (`1`, else empty) and the address of the ticket.
+fn line_parts(key: &str) -> Option<[&str; 9]> {
     let mut parts = key.split(LINE_SEPARATOR);
     let line = [
+        parts.next()?,
         parts.next()?,
         parts.next()?,
         parts.next()?,
@@ -149,6 +152,7 @@ impl TaskRow {
             epic,
             story,
             unclear,
+            ticket_url,
         ] = line_parts(key)?;
         Some(Self {
             name: name.to_owned(),
@@ -169,6 +173,7 @@ impl TaskRow {
             epic: epic.to_owned(),
             story: story.to_owned(),
             unclear: unclear == "1",
+            ticket_url: ticket_url.to_owned(),
         })
     }
 }
@@ -222,6 +227,7 @@ impl Answer {
                         "project": task.project,
                         "activity": task.activity,
                         "ticket": task.ticket,
+                        "ticket_url": task.ticket_url,
                         "epic": task.epic,
                         "story": task.story,
                         "unclear": task.unclear,
@@ -662,7 +668,7 @@ pub fn tracker(
         .groups
         .iter()
         .filter_map(|group| {
-            let [name, product, activity, ticket, project, _, _, _] = line_parts(&group.key)?;
+            let [name, product, activity, ticket, project, _, _, _, _] = line_parts(&group.key)?;
             Some(TrackerLine {
                 name: name.to_owned(),
                 product: product.to_owned(),
@@ -874,6 +880,7 @@ mod tests {
             session: project.to_owned(),
             project: project.to_owned(),
             ticket: String::new(),
+            ticket_url: String::new(),
             unattended: false,
             area: String::new(),
             collection: String::new(),
@@ -893,7 +900,7 @@ mod tests {
     fn a_row_is_read_from_a_whole_key_and_from_no_other() {
         let sep = LINE_SEPARATOR;
         let whole = format!(
-            "Rivals{sep}No product{sep}Market analysis{sep}No ticket{sep}Learn{sep}{sep}{sep}1"
+            "Rivals{sep}No product{sep}Market analysis{sep}No ticket{sep}Learn{sep}{sep}{sep}1{sep}https://t.example/issue/X-1"
         );
         let row = TaskRow::of(&whole).unwrap();
         assert_eq!(
@@ -905,8 +912,45 @@ mod tests {
             ),
             ("Rivals", "", "", true)
         );
+        assert_eq!(row.ticket_url, "https://t.example/issue/X-1");
         assert!(TaskRow::of(&format!("a{sep}b{sep}c")).is_none());
         assert!(TaskRow::of(&format!("{whole}{sep}extra")).is_none());
+    }
+
+    #[test]
+    fn a_task_carries_the_link_of_its_ticket_and_one_without_has_none() {
+        let linked = SessionMinutes {
+            ticket: "PLAT-12".to_owned(),
+            ticket_url: "https://track.example/issue/PLAT-12".to_owned(),
+            ..session("/w/shop", &[500, 501])
+        };
+        let plain = SessionMinutes {
+            ticket: "BLOG-3".to_owned(),
+            ..session("/w/blog", &[502, 503])
+        };
+        let days = [day("d", 500, 600)];
+        let (answer, _) = tracker(&[linked, plain], &days, &[], &BTreeMap::new()).unwrap();
+        let task = |ticket: &str| {
+            answer
+                .groups
+                .iter()
+                .filter_map(|g| g.task.as_ref())
+                .find(|t| t.ticket == ticket)
+                .unwrap()
+        };
+        assert_eq!(
+            task("PLAT-12").ticket_url,
+            "https://track.example/issue/PLAT-12"
+        );
+        assert_eq!(task("BLOG-3").ticket_url, "");
+        let json = answer.to_json();
+        assert!(
+            json["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| { g["task"]["ticket_url"] == "https://track.example/issue/PLAT-12" })
+        );
     }
 
     #[test]

@@ -22,6 +22,7 @@ pub fn session(
         session: name.to_owned(),
         project: project.to_owned(),
         ticket: ticket.to_owned(),
+        ticket_url: String::new(),
         unattended: false,
         area: String::new(),
         collection: String::new(),

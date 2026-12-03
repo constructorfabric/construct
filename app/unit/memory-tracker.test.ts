@@ -13,6 +13,7 @@ function task(project: string, activity: string): TaskRow {
     epic: '',
     story: '',
     ticket: '',
+    ticketUrl: '',
     unclear: false,
   };
 }
@@ -67,7 +68,7 @@ describe('Memory in line with the Time tracker', () => {
     expect(things.map((thing) => thing.unstored === true)).toEqual([true, false]);
   });
 
-  it('lists the names of the Time tracker as it writes them, the placeholders too', () => {
+  it('lists the names of the Time tracker as it writes them, "No project" too but not "Not classified"', () => {
     const tracked = trackedOf([
       task('Mobile app', 'Development'),
       task('mobile app', 'Development'),
@@ -81,7 +82,6 @@ describe('Memory in line with the Time tracker', () => {
     ]);
     expect(thingsOf(book, 'work', 'activity', '').map((thing) => thing.name)).toEqual([
       'Development',
-      'Not classified',
     ]);
   });
 

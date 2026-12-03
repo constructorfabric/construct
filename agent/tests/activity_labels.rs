@@ -330,10 +330,10 @@ async fn a_source_that_is_off_is_not_read() {
 #[tokio::test]
 async fn an_excerpt_is_the_persons_turns_spread_over_the_session_cut_to_the_size() {
     let mut rig = Rig::new();
-    // Forty turns of 700 characters each: more than the excerpt may hold, and the last is about
-    // something the first are not.
-    for minute in 0..40 {
-        let topic = if minute == 39 {
+    // Twenty-five turns of 700 characters each (a long session has more than thirty): more than
+    // the excerpt may hold, and the last is about something the first are not.
+    for minute in 0..25 {
+        let topic = if minute == 24 {
             "the late topic"
         } else {
             "an early topic"
@@ -667,7 +667,7 @@ async fn the_same_refusal_for_session_after_session_charges_none_and_ends_the_pa
 #[tokio::test]
 async fn a_secret_in_the_branch_is_hidden_and_a_long_header_does_not_pass_the_cap() {
     let mut rig = Rig::new();
-    let branch = format!("fix/token=abcdef0123456789 {}", "b".repeat(2_500));
+    let branch = format!("fix/token=abcdef0123456789 {}", "b".repeat(7_000));
     for minute in 0..12 {
         rig.say_on(
             "wide",
@@ -704,6 +704,35 @@ async fn a_labels_file_that_cannot_be_written_labels_nothing_and_counts_nothing(
     let outcome = rig.labeller(model.clone()).pass(now()).await;
     assert_eq!(outcome, Outcome::default());
     assert_eq!(model.users().len(), 1);
+}
+
+#[test]
+fn a_short_answer_keeps_one_task_for_each_activity_and_a_long_one_keeps_all() {
+    let task =
+        |name: &str, activity: &str| format!(r#"{{"name":"{name}","activity":"{activity}"}}"#);
+    let short = format!(
+        "[{}]",
+        [
+            task("one", "Development"),
+            task("two", "Development"),
+            task("three", "Planning")
+        ]
+        .join(",")
+    );
+    let got = read_answer(&short, "claude-code", "s1").unwrap();
+    let names: Vec<&str> = got.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["one", "three"]);
+    let long = format!(
+        "[{}]",
+        [
+            task("one", "Development"),
+            task("two", "Development"),
+            task("three", "Planning"),
+            task("four", "Development")
+        ]
+        .join(",")
+    );
+    assert_eq!(read_answer(&long, "claude-code", "s1").unwrap().len(), 4);
 }
 
 #[test]

@@ -315,6 +315,13 @@ fn render(tool: &str, session: &str, records: &[Record], cleaner: &mut Cleaner) 
 const EXCERPT_TURNS: usize = 10;
 /// The most characters of one turn an excerpt keeps.
 const EXCERPT_TURN: usize = 500;
+/// A session with more turns of the person than this is a long one.
+const LONG_SESSION: usize = 30;
+/// The most turns, and the most characters of each, the excerpt of a long session keeps.
+const LONG_EXCERPT_TURNS: usize = 45;
+const LONG_EXCERPT_TURN: usize = 180;
+/// How the first turn of a resumed session begins: a summary of the earlier one, not the person.
+const CONTINUED: &str = "This session is being continued";
 
 /// A short account of a session for the labels: its header and up to [`EXCERPT_TURNS`] of its
 /// turns, spread over the whole session, each with what looks like a secret hidden first and then
@@ -329,14 +336,34 @@ pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize)
         .iter()
         .map(Record::time)
         .max_by(|a, b| compare_times(a, b))?;
-    let mut typed: Vec<&Turn> = records
+    // The person's own words: what they pasted or ran is not what they asked for, and a turn that
+    // is left empty is skipped. The secrets are hidden before the cut, so a token it would split
+    // is not matched afterwards.
+    // A resumed session holds turns of long ago: only those of the labelling window, counted back
+    // from the last record of the session, are kept, and the summary a resume starts with is not
+    // the person's words.
+    let window = OffsetDateTime::parse(last, &Rfc3339)
+        .ok()
+        .and_then(|at| at.checked_sub(time::Duration::days(crate::activity::label::DAYS)))
+        .and_then(|at| at.to_offset(time::UtcOffset::UTC).format(&Rfc3339).ok());
+    let mut typed: Vec<(&Turn, String)> = records
         .iter()
         .filter_map(|r| match r {
-            Record::Turn(t) if t.author != Author::Unattended => Some(t),
+            Record::Turn(t)
+                if t.role == Role::User
+                    && t.author != Author::Unattended
+                    && window
+                        .as_deref()
+                        .is_none_or(|from| compare_times(&t.time, from).is_ge())
+                    && !t.text.trim_start().starts_with(CONTINUED) =>
+            {
+                let own = own_words(&t.text.replace('\0', ""));
+                (!own.is_empty()).then(|| (t, mask_secrets(&own)))
+            }
             _ => None,
         })
         .collect();
-    typed.sort_by(|a, b| compare_times(&a.time, &b.time));
+    typed.sort_by(|a, b| compare_times(&a.0.time, &b.0.time));
     let mut out = format!(
         "tool: {tool}\nsession: {}\nfolder: {}\nbranch: {}\nfirst: {first}\nlast: {last}\n",
         one_line(session),
@@ -347,23 +374,60 @@ pub(crate) fn excerpt(tool: &str, session: &str, records: &[Record], max: usize)
             records.iter().find_map(branch_of).unwrap_or("")
         )),
     );
+    // A long session holds many pieces of work: more turns, each shorter, and a line that says so.
+    let long = typed.len() > LONG_SESSION;
+    let (turns, size) = if long {
+        (LONG_EXCERPT_TURNS, LONG_EXCERPT_TURN)
+    } else {
+        (EXCERPT_TURNS, EXCERPT_TURN)
+    };
+    if long {
+        let _ = write!(
+            out,
+            "\nThis session ran over hours or days with {} turns of the person: it holds many \
+             separate pieces of work. Give one task for each distinct piece of work you can see \
+             (usually 4 to 8), each with its own activity.\n",
+            typed.len()
+        );
+    }
     // The first and the last turn and the ones between at even steps.
-    let kept = typed.len().min(EXCERPT_TURNS);
+    let kept = typed.len().min(turns);
     let picks: BTreeSet<usize> = (0..kept)
         .map(|i| i * (typed.len() - 1) / (kept - 1).max(1))
         .collect();
-    for turn in picks.into_iter().filter_map(|i| typed.get(i)) {
-        // The secrets first: a token the cut would split is not matched afterwards.
-        let masked = mask_secrets(&turn.text.replace('\0', ""));
-        let text: String = one_line(&masked).chars().take(EXCERPT_TURN).collect();
-        let role = if turn.role == Role::User {
-            "user"
-        } else {
-            "assistant"
-        };
-        let _ = write!(out, "\n[{}] {role}: {text}\n", turn.time);
+    for (turn, masked) in picks.into_iter().filter_map(|i| typed.get(i)) {
+        let text: String = one_line(masked).chars().take(size).collect();
+        let _ = write!(out, "\n[{}] user: {text}\n", turn.time);
     }
     Some(out.chars().take(max).collect())
+}
+
+/// The blocks a person pastes or runs into a turn, and the marks of their images.
+#[allow(clippy::expect_used)] // The pattern is a constant, so a failure is a bug found by the tests.
+static NOT_OWN: LazyLock<Regex> = LazyLock::new(|| {
+    let tags = [
+        "pasted_content",
+        "bash-input",
+        "bash-stdout",
+        "bash-stderr",
+        "command-name",
+        "command-message",
+        "command-args",
+        "local-command-stdout",
+    ];
+    // The pattern has no back-reference, so each tag has its own branch. A block that is never
+    // closed runs to the end of the turn.
+    let mut branches: Vec<String> = tags
+        .iter()
+        .map(|tag| format!(r"<{tag}(?:\s[^>]*)?>.*?(?:</{tag}>|\z)"))
+        .collect();
+    branches.push(r"\[Image #\d+\]".to_owned());
+    Regex::new(&format!("(?s){}", branches.join("|"))).expect("a constant pattern")
+});
+
+/// A turn of the person without what they pasted or ran.
+fn own_words(text: &str) -> String {
+    NOT_OWN.replace_all(text, " ").trim().to_owned()
 }
 
 fn one_line(text: &str) -> String {
@@ -579,6 +643,122 @@ mod tests {
             branch: "feature".into(),
             tools: tools.iter().map(|t| (*t).to_owned()).collect(),
         })
+    }
+
+    #[test]
+    fn an_excerpt_holds_only_what_the_person_wrote() {
+        let records = [
+            turn(
+                "s",
+                "2026-11-10T09:00:00Z",
+                Role::User,
+                "/w",
+                "Fix the login page [Image #1] <pasted_content>a long log with a sk-secret</pasted_content>",
+            ),
+            turn(
+                "s",
+                "2026-11-10T09:01:00Z",
+                Role::Assistant,
+                "/w",
+                "I will fix the login now",
+            ),
+            turn(
+                "s",
+                "2026-11-10T09:02:00Z",
+                Role::User,
+                "/w",
+                "<bash-input>ls</bash-input><bash-stdout>a b</bash-stdout><local-command-stdout>x</local-command-stdout>",
+            ),
+            turn(
+                "s",
+                "2026-11-10T09:03:00Z",
+                Role::User,
+                "/w",
+                "<command-name>/clear</command-name><command-message>clear</command-message><command-args></command-args>Now the footer <bash-stderr>boom",
+            ),
+        ];
+        let out = excerpt("claude-code", "s", &records, 10_000).unwrap();
+        let turns: Vec<&str> = out.lines().filter(|l| l.starts_with('[')).collect();
+        assert_eq!(turns.len(), 2, "{out}");
+        assert!(turns[0].ends_with("] user: Fix the login page"), "{out}");
+        assert!(turns[1].ends_with("] user: Now the footer"), "{out}");
+        assert!(
+            !out.contains("assistant") && !out.contains("I will fix"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_long_session_keeps_more_shorter_turns_and_says_how_long_it_is() {
+        let records: Vec<Record> = (0..40)
+            .map(|i| {
+                turn(
+                    "s",
+                    &format!("2026-11-10T09:{i:02}:00Z"),
+                    Role::User,
+                    "/w",
+                    &format!("turn {i} {}", "x".repeat(400)),
+                )
+            })
+            .collect();
+        let out = excerpt("claude-code", "s", &records, 20_000).unwrap();
+        assert!(out.contains("with 40 turns of the person"), "{out}");
+        let turns: Vec<&str> = out.lines().filter(|l| l.contains("] user: ")).collect();
+        assert_eq!(turns.len(), 40);
+        for line in &turns {
+            assert_eq!(line.split("] user: ").nth(1).unwrap().chars().count(), 180);
+        }
+        // Thirty turns are not a long session: ten turns of 500 characters, and no line.
+        let out = excerpt("claude-code", "s", &records[..30], 20_000).unwrap();
+        assert!(!out.contains("turns of the person"), "{out}");
+        assert_eq!(out.lines().filter(|l| l.contains("] user: ")).count(), 10);
+    }
+
+    #[test]
+    fn a_resumed_session_keeps_the_window_before_its_last_turn_and_not_the_summary() {
+        let records = [
+            turn(
+                "s",
+                "2026-08-01T09:00:00Z",
+                Role::User,
+                "/w",
+                "an old piece of work",
+            ),
+            turn(
+                "s",
+                "2026-11-09T09:00:00Z",
+                Role::User,
+                "/w",
+                "This session is being continued from a previous conversation. Summary: ...",
+            ),
+            turn(
+                "s",
+                "2026-11-10T09:00:00Z",
+                Role::User,
+                "/w",
+                "the new piece of work",
+            ),
+        ];
+        let out = excerpt("claude-code", "s", &records, 10_000).unwrap();
+        assert!(out.contains("the new piece of work"), "{out}");
+        assert!(!out.contains("an old piece of work"), "{out}");
+        assert!(!out.contains("being continued"), "{out}");
+    }
+
+    #[test]
+    fn a_session_that_ran_unattended_or_has_no_words_of_the_person_has_no_turns() {
+        let mut ran = turn(
+            "s",
+            "2026-11-10T09:00:00Z",
+            Role::User,
+            "/w",
+            "a notification",
+        );
+        if let Record::Turn(t) = &mut ran {
+            t.author = Author::Unattended;
+        }
+        let out = excerpt("claude-code", "s", &[ran], 10_000).unwrap();
+        assert!(!out.contains("] user:"), "{out}");
     }
 
     struct Stand {
