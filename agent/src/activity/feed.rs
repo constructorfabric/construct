@@ -17,6 +17,8 @@ use tokio::sync::Notify;
 
 use super::Store;
 use super::findings::Findings;
+use super::rules::Look;
+use crate::chat_match::ChatIndex;
 use crate::records::{FileSink, Recorder};
 use crate::screen::{self, Line};
 use crate::sync::lock;
@@ -29,10 +31,12 @@ const MAX_QUEUED: usize = 100_000;
 /// The runs of screen samples the queue holds. A run that grows replaces its own entry, so the
 /// queue is bounded by the runs that were not applied yet.
 const MAX_QUEUED_RUNS: usize = 10_000;
+/// The looks at the screen the queue holds, which come one in about forty seconds.
+const MAX_QUEUED_LOOKS: usize = 10_000;
 /// The most turn text the queue holds.
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 /// The file of the setup findings in the workspace.
-const FINDINGS_FILE: &str = "findings.json";
+pub(crate) const FINDINGS_FILE: &str = "findings.json";
 /// How often the file of the findings is looked at while no record comes.
 pub const FINDINGS_POLL: Duration = Duration::from_secs(5);
 
@@ -110,6 +114,8 @@ struct Queue {
     records: VecDeque<Record>,
     /// The latest state of each run of screen samples not applied yet, by its first sample.
     runs: BTreeMap<String, Line>,
+    /// The looks at the screen not applied yet, in the order they were taken.
+    looks: VecDeque<Look>,
     /// Bytes the queued records weigh, as [`weight`] counts them.
     bytes: usize,
     /// The store may miss records: the queue overflowed or a record could not be applied.
@@ -130,6 +136,8 @@ struct Shared {
     findings: Mutex<Option<Arc<Workspace>>>,
     /// How many times the file of the findings was read.
     findings_reads: AtomicU64,
+    /// Held while a forgotten activity is added to its file.
+    forgetting: Mutex<()>,
     /// The store [`Feed::run`] works on, from the moment the task starts, built or not.
     opened: Mutex<Option<Store>>,
     /// How long the feed waits before it looks at the findings by itself, in milliseconds.
@@ -138,6 +146,9 @@ struct Shared {
     look_now: AtomicBool,
     /// The urgent requests, once the agent has opened them.
     urgent: Mutex<Option<super::urgent::Urgent>>,
+    /// The words of the chats on this computer, which the looks at the screen name a chat by. It
+    /// learns from every turn pushed, whatever the store is doing.
+    chats: Mutex<Option<Arc<ChatIndex>>>,
 }
 
 /// The queue between the follower and the activity store, and what `status` shows of it.
@@ -158,6 +169,7 @@ impl Feed {
             queue: Mutex::new(Queue {
                 records: VecDeque::new(),
                 runs: BTreeMap::new(),
+                looks: VecDeque::new(),
                 bytes: 0,
                 stale: true,
             }),
@@ -168,11 +180,25 @@ impl Feed {
             store: Mutex::new(None),
             findings: Mutex::new(None),
             findings_reads: AtomicU64::new(0),
+            forgetting: Mutex::new(()),
             opened: Mutex::new(None),
             findings_poll: AtomicU64::new(FINDINGS_POLL.as_secs() * 1000),
             look_now: AtomicBool::new(false),
             urgent: Mutex::new(None),
+            chats: Mutex::new(None),
         }))
+    }
+
+    /// Has every turn pushed from now on taught to `chats`, so that a look at the screen can name
+    /// the chat a window shows by it.
+    pub fn set_chats(&self, chats: Arc<ChatIndex>) {
+        *lock(&self.0.chats) = Some(chats);
+    }
+
+    /// The words of the chats once they are set: the erasure clears them with the rest.
+    #[must_use]
+    pub fn chats(&self) -> Option<Arc<ChatIndex>> {
+        lock(&self.0.chats).clone()
     }
 
     /// Remembers the urgent requests, which the numbers take time for.
@@ -238,16 +264,37 @@ impl Feed {
         watch.checked = Some(Instant::now());
         self.0.findings_reads.fetch_add(1, Ordering::Relaxed);
         let read = tokio::task::spawn_blocking(move || {
-            workspace.read_whole(FINDINGS_FILE, crate::dashboard_document::MAX_BYTES)
+            let findings =
+                workspace.read_whole(FINDINGS_FILE, crate::dashboard_document::MAX_BYTES);
+            // The labels the agent made itself; a missing or unreadable file holds none.
+            let labels = workspace
+                .read_whole(
+                    super::label::LABELS_FILE,
+                    crate::dashboard_document::MAX_BYTES,
+                )
+                .unwrap_or_default();
+            // What the person forgot; a file that cannot be read is kept out of the way below,
+            // not taken for an empty one.
+            let forgotten = super::forgotten::Forgotten::load(&workspace);
+            (findings, labels, forgotten)
         })
         .await;
-        let text = match read {
-            Ok(Ok(text)) => text,
-            Ok(Err(crate::workspace::Error::NotFound)) => String::new(),
-            Ok(Err(e)) => return Self::unusable(watch, &format!("{e}")),
+        let (text, labels, forgotten) = match read {
+            Ok((Ok(text), labels, forgotten)) => (text, labels, forgotten),
+            Ok((Err(crate::workspace::Error::NotFound), labels, forgotten)) => {
+                (String::new(), labels, forgotten)
+            }
+            Ok((Err(e), _, _)) => return Self::unusable(watch, &format!("{e}")),
             Err(_) => return,
         };
-        if watch.seen.as_deref() == Some(text.as_str()) {
+        // A forgotten list that cannot be used leaves the last good findings in place.
+        let forgotten = match forgotten {
+            Ok(forgotten) => forgotten,
+            Err(why) => return Self::unusable(watch, &why),
+        };
+        // What was applied is all three files: a change in any is read.
+        let seen = format!("{text}\0{labels}\0{}", forgotten.text());
+        if watch.seen.as_deref() == Some(seen.as_str()) {
             return;
         }
         let findings = if text.is_empty() {
@@ -255,20 +302,54 @@ impl Feed {
         } else if let Some(found) = Findings::try_parse(&text) {
             found
         } else {
-            watch.seen = Some(text);
+            watch.seen = Some(seen);
             return Self::unusable(watch, "it is not a JSON object");
         };
+        let findings = match serde_json::from_str::<serde_json::Value>(&labels) {
+            Ok(root) => findings.with_labels(super::tasks::parse(&root)),
+            Err(_) => findings,
+        }
+        .without_forgotten(&forgotten);
         match store.set_findings(findings).await {
             Ok(changed) => {
                 Self::log(&format!(
                     "setup findings read, {} sessions assigned again",
                     changed.len()
                 ));
-                watch.seen = Some(text);
+                watch.seen = Some(seen);
             }
             // The next look tries again.
             Err(e) => Self::log(&format!("setup findings not applied: {e}")),
         }
+    }
+
+    /// Forgets an activity: the tasks the Time tracker counts under it now count as not classified,
+    /// and the time stays. Sessions labelled with the activity later count under it again. Answers
+    /// how many sessions it was taken off.
+    ///
+    /// # Errors
+    /// The reason, in plain words: the name cannot be forgotten, there is no workspace or store to
+    /// work on yet, or the file could not be saved.
+    pub fn forget_activity(&self, activity: &str) -> Result<usize, String> {
+        use super::forgotten::Forgotten;
+        if !Forgotten::can_forget(activity) {
+            return Err("that name is not an activity that can be forgotten".to_owned());
+        }
+        let workspace = lock(&self.0.findings)
+            .clone()
+            .ok_or("the activity time has no workspace")?;
+        let store = self.readable_store().map_err(str::to_owned)?;
+        // One at a time, so two forgets do not write over each other.
+        let _one = lock(&self.0.forgetting);
+        let sessions = store.sessions_of_activity(activity);
+        let mut forgotten = Forgotten::load(&workspace)?;
+        let count = sessions.len();
+        forgotten.add(activity, sessions);
+        // A long list follows the sessions there are, so it does not grow without end.
+        forgotten.prune(|tool, session| store.has_tasks(tool, session));
+        forgotten.save(&workspace)?;
+        self.findings_changed();
+        Ok(count)
     }
 
     /// How many times the file of the findings was read. Only the tests use it, to tell that a
@@ -298,6 +379,9 @@ impl Feed {
     /// while a failed build waits to be tried again, and when the store cannot be opened (the
     /// build reads the files).
     pub fn push(&self, record: &Record) {
+        if let Some(chats) = lock(&self.0.chats).as_ref() {
+            chats.learn(record);
+        }
         if !super::is_activity(record)
             || matches!(
                 lock(&self.0.state).0,
@@ -325,6 +409,33 @@ impl Feed {
     pub fn screen_observer(&self) -> screen::Observer {
         let feed = self.clone();
         Arc::new(move |line| feed.push_run(line))
+    }
+
+    /// What the sampler of the looks calls with each look it has written. Like
+    /// [`Feed::push`] it never waits for the store.
+    #[must_use]
+    pub fn look_observer(&self) -> crate::looks::Observer {
+        let feed = self.clone();
+        Arc::new(move |look| feed.push_look(look))
+    }
+
+    /// Queues a look at the screen that is on the disk.
+    pub fn push_look(&self, look: &Look) {
+        if matches!(
+            lock(&self.0.state).0,
+            Phase::Waiting | Phase::Behind | Phase::Off
+        ) {
+            return;
+        }
+        {
+            let mut queue = lock(&self.0.queue);
+            if queue.looks.len() >= MAX_QUEUED_LOOKS {
+                queue.stale = true;
+            } else {
+                queue.looks.push_back(look.clone());
+            }
+        }
+        self.0.wake.notify_one();
     }
 
     /// Queues a run of screen samples that is on the disk; a later state of the same run
@@ -421,12 +532,16 @@ impl Feed {
             queue.stale = false;
             queue.records.clear();
             queue.runs.clear();
+            queue.looks.clear();
             queue.bytes = 0;
             return Next::Rebuild;
         }
         if let Some(record) = queue.records.pop_front() {
             queue.bytes -= weight(&record);
             return Next::Record(record);
+        }
+        if let Some(look) = queue.looks.pop_front() {
+            return Next::Look(look);
         }
         match queue.runs.pop_first() {
             Some((_, line)) => Next::Run(line),
@@ -450,6 +565,7 @@ impl Feed {
             let mut queue = lock(&self.0.queue);
             queue.records.clear();
             queue.runs.clear();
+            queue.looks.clear();
             queue.bytes = 0;
             queue.stale = true;
         }
@@ -527,6 +643,13 @@ impl Feed {
         )
     }
 
+    /// Applies one look at the screen; false when it keeps failing.
+    async fn apply_look(&self, store: &Store, look: &Look) -> bool {
+        self.retry("a look at the screen", || store.apply_look(look))
+            .await
+            .is_some()
+    }
+
     /// Applies one run of screen samples; false when it keeps failing.
     async fn apply_run(&self, store: &Store, line: &Line) -> bool {
         self.retry("a run of screen samples", || store.apply_screen(line))
@@ -559,6 +682,11 @@ impl Feed {
                 }
                 Next::Run(line) => {
                     if !self.apply_run(store, &line).await {
+                        self.mark_stale();
+                    }
+                }
+                Next::Look(look) => {
+                    if !self.apply_look(store, &look).await {
                         self.mark_stale();
                     }
                 }
@@ -618,6 +746,7 @@ enum Next {
     Rebuild,
     Record(Record),
     Run(Line),
+    Look(Look),
     Empty,
 }
 

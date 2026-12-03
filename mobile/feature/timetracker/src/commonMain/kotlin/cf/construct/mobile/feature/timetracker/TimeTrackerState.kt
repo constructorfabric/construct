@@ -1,0 +1,65 @@
+package cf.construct.mobile.feature.timetracker
+
+import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
+
+/** The ways the time spent is added up, as the computer's Time tracker has them. */
+enum class SpentBy { PROJECT, ACTIVITY, TICKET }
+
+/** A date as the computer's calendar names it: no time zone, so that Swift and Kotlin read it the same. */
+data class TrackerDay(
+    val year: Int,
+    val month: Int,
+    val day: Int,
+)
+
+/** One row of the time spent: a project, an activity type or a ticket, with its share and the tasks behind it. */
+data class SpentRow(
+    val name: String,
+    val minutes: Int,
+    /** How many tasks the row adds up. */
+    val tasks: Int,
+    /** The share of the period's time, in whole percent. */
+    val percent: Int,
+    /** The project of the row's first task, which a ticket row names under it. */
+    val project: String,
+)
+
+/** Everything the Time tracker page shows, in one immutable value. */
+data class TimeTrackerState(
+    val loading: Boolean = true,
+    /** Why the last read failed, or null. */
+    val failure: String? = null,
+    /** Whether the copy holds anything from a computer. Before the first copy, and after an erase, it does not. */
+    val hasCopy: Boolean = false,
+    val span: TrackerSpan = TrackerSpan.DAY,
+    val by: SpentBy = SpentBy.PROJECT,
+    /** The day the page stands on, in the computer's time zone: today until the person moves. */
+    val day: TrackerDay? = null,
+    /** The first and the last day of the period: the same day, or Monday and Sunday. */
+    val first: TrackerDay? = null,
+    val last: TrackerDay? = null,
+    val today: TrackerDay? = null,
+    /** The computer's time zone, such as `Europe/Berlin`. */
+    val zoneName: String? = null,
+    /** Whether the page stands on today, or on the week of today when it counts weeks. */
+    val onToday: Boolean = true,
+    /** Whether a day or a week after the one shown can hold time: nothing is counted for the future. */
+    val canGoNext: Boolean = false,
+    /** When the copy was last brought up to date (RFC 3339), or null if it never was. */
+    val updatedAt: String? = null,
+    /** Whether the computer sent this period. When it did not, the page says so and shows no numbers. */
+    val sent: Boolean = false,
+    val totalMinutes: Int = 0,
+    val sessionCount: Int = 0,
+    /** The time spent by [by]: the longest first, and no ticket last. */
+    val spent: List<SpentRow> = emptyList(),
+    /** The tasks of the period, the longest first. */
+    val tasks: List<TrackerTask> = emptyList(),
+) {
+    /** Nothing in the copy: the page tells the person to connect a computer. */
+    val isEmpty: Boolean get() = !loading && failure == null && !hasCopy
+
+    /** The copy is there but the computer sent nothing for this period: not zero time. */
+    val notSent: Boolean get() = hasCopy && !loading && failure == null && !sent
+}

@@ -16,6 +16,7 @@ import type { ClaudeCodeCheck } from './claude-code-protocol';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
   DASHBOARD_NUMBERS_CHANNEL,
+  DASHBOARD_FORGET_ACTIVITY_CHANNEL,
   DASHBOARD_PROJECT_CHANNEL,
   DASHBOARD_SESSIONS_CHANNEL,
   DASHBOARD_SUMMARY_CHANNEL,
@@ -23,6 +24,7 @@ import {
 import type {
   DashboardResult,
   DocumentResult,
+  ForgetActivityResult,
   SessionsResult,
   SummaryResult,
 } from './dashboard-protocol';
@@ -131,6 +133,11 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(DASHBOARD_DOCUMENT_CHANNEL) as Promise<DocumentResult>,
   changeDashboardProject: (change) =>
     ipcRenderer.invoke(DASHBOARD_PROJECT_CHANNEL, change) as Promise<DocumentResult>,
+  forgetDashboardActivity: (activity) =>
+    ipcRenderer.invoke(
+      DASHBOARD_FORGET_ACTIVITY_CHANNEL,
+      activity,
+    ) as Promise<ForgetActivityResult>,
   getDashboardSessions: (input) =>
     ipcRenderer.invoke(DASHBOARD_SESSIONS_CHANNEL, input) as Promise<SessionsResult>,
   getDashboardSummary: (input) =>

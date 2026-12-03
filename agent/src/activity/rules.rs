@@ -13,6 +13,8 @@
 //!   are one share, not two.
 //! * In a shared minute the sessions of the user win over unattended ones: the unattended
 //!   sessions get no part of it.
+//! * When the person has the screen switched on, the minutes of a session come from what was in
+//!   front of them, not from its log: see [`with_looks`]. Without looks, the log is the measure.
 //! * The caller says where each day starts and ends. A block that crosses the end of a day is
 //!   cut there, and a minute outside every day is not counted.
 //!
@@ -273,6 +275,93 @@ pub fn minute_number(time: &str) -> Option<i64> {
 #[must_use]
 pub fn is_unattended(person_prompts: i64, unattended_prompts: i64, unknown_prompts: i64) -> bool {
     unattended_prompts > 0 && person_prompts == 0 && unknown_prompts == 0
+}
+
+/// Two looks of one chat this many seconds apart, or fewer, with no look of anything else between
+/// them, are one stretch with the chat in front: every minute between them is its.
+pub const LOOK_JOIN_SECONDS: i64 = 120;
+
+/// Two looks this many seconds apart, or fewer, are part of one run of looking. Between two looks
+/// further apart nobody was looking (the computer slept, the agent was not running), so the logs
+/// are what there is for that time.
+pub const LOOK_GAP_SECONDS: i64 = 300;
+
+/// One look at the front window: the moment, and the chat it showed. Nothing else of it is kept:
+/// never an image and never a word of the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// The moment of the look, in seconds since the Unix epoch (UTC).
+    pub second: i64,
+    /// The `(tool, session)` of the chat the window showed. `None` when it showed none: another
+    /// application, a text no stored chat has, or nobody at the computer.
+    pub chat: Option<(String, String)>,
+}
+
+/// The sessions with their minutes as the looks at the screen tell them.
+///
+/// Where looks were taken, a session of the user is active only in the minutes in which a look
+/// found its chat in front: a chat that works alone while another is in front, or while the person
+/// is away, gets none of those minutes, whatever its log holds. Where no look was taken, nothing
+/// changes: the minutes of the log stand, so with no looks at all the sessions come back as they
+/// were. Unattended sessions are not looked at by anyone, and keep the minutes of their log.
+///
+/// A look puts the minute it falls in to its chat; two looks of one chat [`LOOK_JOIN_SECONDS`]
+/// apart, with no look of another thing between, put all the minutes between them to it. Looks
+/// at most [`LOOK_GAP_SECONDS`] apart cover the time between them. A session left with no minute is
+/// not listed.
+#[must_use]
+pub fn with_looks(sessions: &[SessionMinutes], looks: &[Look]) -> Vec<SessionMinutes> {
+    if looks.is_empty() {
+        return sessions.to_vec();
+    }
+    let mut looks = looks.to_vec();
+    looks.sort_by_key(|look| look.second);
+    let minute = |second: i64| second.div_euclid(60);
+    let mut covered: BTreeSet<i64> = BTreeSet::new();
+    let mut seen: BTreeMap<(String, String), BTreeSet<i64>> = BTreeMap::new();
+    for (index, look) in looks.iter().enumerate() {
+        let next = looks.get(index + 1);
+        covered.insert(minute(look.second));
+        if let Some(chat) = &look.chat {
+            seen.entry(chat.clone())
+                .or_default()
+                .insert(minute(look.second));
+        }
+        let Some(next) = next else { continue };
+        let apart = next.second - look.second;
+        if apart <= LOOK_GAP_SECONDS {
+            covered.extend(minute(look.second)..=minute(next.second));
+        }
+        if let Some(chat) = &look.chat
+            && next.chat.as_ref() == Some(chat)
+            && apart <= LOOK_JOIN_SECONDS
+        {
+            seen.entry(chat.clone())
+                .or_default()
+                .extend(minute(look.second)..=minute(next.second));
+        }
+    }
+    sessions
+        .iter()
+        .filter_map(|session| {
+            if session.unattended {
+                return Some(session.clone());
+            }
+            let mut minutes: Vec<i64> = session
+                .minutes
+                .iter()
+                .copied()
+                .filter(|m| !covered.contains(m))
+                .collect();
+            if let Some(looked) = seen.get(&(session.tool.clone(), session.session.clone())) {
+                minutes.extend(looked);
+            }
+            (!minutes.is_empty()).then(|| SessionMinutes {
+                minutes,
+                ..session.clone()
+            })
+        })
+        .collect()
 }
 
 /// The blocks of one session, as `(first, last)` minutes, both counted.

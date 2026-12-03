@@ -37,6 +37,7 @@ import { createDashboardHandlers } from './dashboard-calls';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
   DASHBOARD_NUMBERS_CHANNEL,
+  DASHBOARD_FORGET_ACTIVITY_CHANNEL,
   DASHBOARD_PROJECT_CHANNEL,
   DASHBOARD_SESSIONS_CHANNEL,
   DASHBOARD_SUMMARY_CHANNEL,
@@ -309,6 +310,9 @@ function startApp(): void {
     ipcMain.handle(DASHBOARD_DOCUMENT_CHANNEL, () => dashboard.document());
     ipcMain.handle(DASHBOARD_PROJECT_CHANNEL, (_event, change: unknown) =>
       dashboard.project(change),
+    );
+    ipcMain.handle(DASHBOARD_FORGET_ACTIVITY_CHANNEL, (_event, activity: unknown) =>
+      dashboard.forgetActivity(activity),
     );
     const memory = createMemoryHandlers({ env: process.env, platform: process.platform });
     ipcMain.handle(MEMORY_PROFILE_CHANNEL, () => memory.profile());

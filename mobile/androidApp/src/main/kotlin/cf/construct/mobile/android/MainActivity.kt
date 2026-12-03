@@ -24,6 +24,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cf.construct.mobile.core.chat.ChatCore
 import cf.construct.mobile.core.construct.Construct
+import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.keys.ModelSettingsStore
 import cf.construct.mobile.feature.glasshouse.GlasshouseScreen
 import cf.construct.mobile.feature.memory.MemoryHolder
@@ -36,6 +37,9 @@ import cf.construct.mobile.feature.status.ConnectionStatus
 import cf.construct.mobile.feature.status.ConnectionStatusKind
 import cf.construct.mobile.feature.status.FirstCopyScreen
 import cf.construct.mobile.feature.status.SyncState
+import cf.construct.mobile.feature.timetracker.TimeTrackerActions
+import cf.construct.mobile.feature.timetracker.TimeTrackerHolder
+import cf.construct.mobile.feature.timetracker.TimeTrackerScreen
 
 class MainActivity : ComponentActivity() {
     private val connection: ConnectionViewModel by viewModels {
@@ -85,6 +89,15 @@ class MainActivity : ComponentActivity() {
         viewModelFactory { initializer { MemoryViewModel((application as ConstructApp).construct) } }
     }
 
+    private val timeTracker: TimeTrackerViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                val app = application as ConstructApp
+                TimeTrackerViewModel(app.construct, app.copy)
+            }
+        }
+    }
+
     private val settings: SettingsViewModel by viewModels {
         viewModelFactory {
             initializer {
@@ -104,6 +117,7 @@ class MainActivity : ComponentActivity() {
     private fun AppContent() {
         val state by memory.holder.state.collectAsState()
         val settingsState by settings.holder.state.collectAsState()
+        val trackerState by timeTracker.holder.state.collectAsState()
         val connectionState by connection.holder.state.collectAsState()
         val operation by connection.operation.collectAsState()
         val syncState by sync.holder.state.collectAsState()
@@ -128,6 +142,13 @@ class MainActivity : ComponentActivity() {
                         when (page) {
                             Page.Memory -> {
                                 MemoryScreen(state, onRefresh = memory.holder::refresh)
+                            }
+
+                            Page.Dashboard -> {
+                                // The computer's Time tracker from the copy. A sync that only brings the copy up to
+                                // date changes the time of the last update, which the holder reads again.
+                                LaunchedEffect(syncState.lastSyncedAt) { timeTracker.holder.refresh() }
+                                TimeTrackerScreen(trackerState, timeTracker.actions)
                             }
 
                             Page.Settings -> {
@@ -250,6 +271,23 @@ internal class MemoryViewModel(
     val holder = MemoryHolder(construct, viewModelScope)
 }
 
+/** Keeps the Time tracker holder across a turn of the screen. */
+internal class TimeTrackerViewModel(
+    construct: Construct,
+    copy: CopyStore,
+) : ViewModel() {
+    val holder = TimeTrackerHolder(construct, copy::syncRecord, viewModelScope)
+    val actions =
+        TimeTrackerActions(
+            onSpan = holder::showSpan,
+            onBy = holder::showBy,
+            onPrevious = holder::previous,
+            onNext = holder::next,
+            onToday = holder::showToday,
+            onPick = holder::pick,
+        )
+}
+
 /** Keeps the model setup across a turn of the screen. */
 internal class SettingsViewModel(
     store: ModelSettingsStore,
@@ -268,8 +306,8 @@ internal class SettingsViewModel(
 }
 
 /**
- * The pages that are not Memory or Settings: the Glasshouse page, and a placeholder for the rest. The Glasshouse
- * view model is made when its page is first shown, not before.
+ * The pages that are not Memory, Dashboard or Settings: the Glasshouse page, and a placeholder for the rest. The
+ * Glasshouse view model is made when its page is first shown, not before.
  */
 @Composable
 private fun OtherPage(

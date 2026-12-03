@@ -1,0 +1,80 @@
+package cf.construct.mobile.feature.timetracker
+
+import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+/** The words of the Time tracker page. The phone counts nothing: it words what the copy holds. */
+internal object TrackerText {
+    const val TITLE = "Time tracker"
+    const val SPENT = "Time spent"
+    const val TASKS = "Tasks"
+    const val NO_TASKS = "No tasks in this period."
+    const val EMPTY_TITLE = "Nothing from your computer yet"
+    const val EMPTY_TEXT = "Pair this phone with your computer on the Settings page, and its Time tracker shows here."
+    private const val MINUTES_PER_HOUR = 60
+
+    /** Whole minutes as the computer's page shows time: `45 min`, `4 h`, `1 h 5 min`. */
+    fun minutes(value: Int): String =
+        when {
+            value < MINUTES_PER_HOUR -> "$value min"
+            value % MINUTES_PER_HOUR == 0 -> "${value / MINUTES_PER_HOUR} h"
+            else -> "${value / MINUTES_PER_HOUR} h ${value % MINUTES_PER_HOUR} min"
+        }
+
+    fun tasks(count: Int) = if (count == 1) "1 task" else "$count tasks"
+
+    fun taskDetail(task: TrackerTask) = "${task.project} · ${task.activity} · ${task.ticket.ifEmpty { "No ticket" }}"
+
+    fun notSent(span: TrackerSpan) =
+        if (span == TrackerSpan.WEEK) {
+            "Your computer has not sent the Time tracker for this week."
+        } else {
+            "Your computer has not sent the Time tracker for this day."
+        }
+
+    /** "Updated Nov 26, 2026, 10:30 AM", or the words for a copy that has no time. */
+    fun updated(saved: String?): String {
+        val moment = saved?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        return if (moment == null) {
+            "Not updated from your computer yet."
+        } else {
+            "Updated " +
+                DateTimeFormatter
+                    .ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+                    .withLocale(Locale.getDefault())
+                    .withZone(ZoneId.systemDefault())
+                    .format(moment)
+        }
+    }
+}
+
+/** The days of the computer's calendar as the phone words them: its own language and order. */
+internal class TrackerDates(
+    private val locale: Locale = Locale.getDefault(),
+) {
+    private val short = DateTimeFormatter.ofPattern("MMM d", locale)
+    private val withWeekday = DateTimeFormatter.ofPattern("EEE, MMM d", locale)
+
+    private fun date(day: TrackerDay): LocalDate? =
+        runCatching { LocalDate.of(day.year, day.month, day.day) }.getOrNull()
+
+    /** `Wed, Nov 18` for one day, `Nov 16 – Nov 22` for a week. */
+    fun range(
+        first: TrackerDay,
+        last: TrackerDay,
+    ): String {
+        val from = date(first)
+        val to = date(last)
+        return when {
+            from == null || to == null -> ""
+            from == to -> withWeekday.format(from)
+            else -> "${short.format(from)} – ${short.format(to)}"
+        }
+    }
+}

@@ -2,12 +2,15 @@ import { callAgent, dashboardLimits, failureText } from './agent-socket';
 import type { Where } from './agent-socket';
 import {
   dashboardGetLine,
+  forgetActivityLine,
   dashboardNumbersLine,
   dashboardSessionsLine,
   dashboardSummaryLine,
   parseDashboardInput,
   parseDashboardReply,
   parseDocumentReply,
+  parseForgetActivity,
+  parseForgetActivityReply,
   parseProjectChange,
   parseSessionsInput,
   parseSessionsReply,
@@ -18,11 +21,13 @@ import {
 import type {
   DashboardResult,
   DocumentResult,
+  ForgetActivityResult,
   SessionsResult,
   SummaryResult,
 } from './dashboard-protocol';
 
 const invalidInput = 'the window sent a dashboard request in a form the app does not accept';
+const invalidActivity = 'the window sent an activity in a form the app does not accept';
 const invalidChange = 'the window sent a project change in a form the app does not accept';
 
 export interface DashboardHandlers {
@@ -31,6 +36,7 @@ export interface DashboardHandlers {
   readonly summary: (value: unknown) => Promise<SummaryResult>;
   readonly document: () => Promise<DocumentResult>;
   readonly project: (value: unknown) => Promise<DocumentResult>;
+  readonly forgetActivity: (value: unknown) => Promise<ForgetActivityResult>;
 }
 
 /** What the dashboard channel does. The window's input is checked here: the window is not trusted. */
@@ -92,6 +98,19 @@ export function createDashboardHandlers(where: Where): DashboardHandlers {
       try {
         return parseDocumentReply(
           await callAgent(where.env, where.platform, projectChangeLine(change), dashboardLimits),
+        );
+      } catch (error) {
+        return { ok: false, error: failureText(error) };
+      }
+    },
+    forgetActivity: async (value) => {
+      const activity = parseForgetActivity(value);
+      if (activity === null) {
+        return { ok: false, error: invalidActivity };
+      }
+      try {
+        return parseForgetActivityReply(
+          await callAgent(where.env, where.platform, forgetActivityLine(activity), dashboardLimits),
         );
       } catch (error) {
         return { ok: false, error: failureText(error) };

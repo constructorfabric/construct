@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NodeResult, ProfileCategory } from '../memory-protocol';
 import { lostAgent as message } from './lost-agent';
 import { withOwned } from './memory-model';
-import { readTracked } from './memory-tracker';
+import { readTracked, sameName } from './memory-tracker';
 import type { Tracked } from './memory-tracker';
 
 /** How often the open page asks for the profile's version. */
@@ -14,6 +14,33 @@ const versionPollMs = 3000;
  * the next look asks again.
  */
 const trackerPollMs = 15_000;
+
+/**
+ * What the Time tracker counted, without the activities forgotten. With `settle`, a forgotten
+ * activity the tracker no longer counts is not held back any more: a later session that brings it
+ * back shows again.
+ */
+function withoutForgotten(
+  tracked: Tracked | null,
+  forgotten: Set<string>,
+  settle = false,
+): Tracked | null {
+  if (tracked === null || forgotten.size === 0) {
+    return tracked;
+  }
+  const counted = new Set(tracked.activities.map(sameName));
+  if (settle) {
+    for (const name of [...forgotten]) {
+      if (!counted.has(name)) {
+        forgotten.delete(name);
+      }
+    }
+  }
+  return {
+    ...tracked,
+    activities: tracked.activities.filter((name) => !forgotten.has(sameName(name))),
+  };
+}
 
 /** What the page knows of the person's profile. */
 export type MemoryState =
@@ -49,9 +76,11 @@ export interface Memory {
   readonly deleting: boolean;
   /**
    * Forgets a node with what it owns; it leaves the page only once the gear has said it is gone.
-   * `name` is what the notice calls it. Answers whether it is gone.
+   * `name` is what the notice calls it. Answers whether it is gone. An `activity` is taken off the
+   * Time tracker too, first: its tasks count as not classified, with their time, and the recount
+   * of Memory does not bring it back.
    */
-  readonly remove: (factId: string, name: string) => Promise<boolean>;
+  readonly remove: (factId: string, name: string, activity?: boolean) => Promise<boolean>;
   /**
    * Reads one node. A read is kept until the profile changes, for the cards that show the same
    * node again; `fresh` asks the gear again, as a page that opens does.
@@ -119,48 +148,67 @@ export function useMemory(): Memory {
     });
     return read;
   }, []);
-  const remove = useCallback(async (factId: string, name: string): Promise<boolean> => {
-    // The state of `deleting` shows after a render; this holds at once, for a second click.
-    if (busy.current) {
-      return false;
-    }
-    busy.current = true;
-    setDeleting(true);
-    try {
-      let reply;
-      try {
-        reply = await window.constructAgent.deleteMemoryFact(factId);
-      } catch (error) {
-        reply = { ok: false as const, error: message(error) };
-      }
-      if (!reply.ok) {
-        setNotice({ kind: 'failed', id: factId, name, reason: reply.error });
+  /** The activities forgotten, until a read of the Time tracker no longer counts them. */
+  const forgotten = useRef(new Set<string>());
+  const remove = useCallback(
+    async (factId: string, name: string, activity = false): Promise<boolean> => {
+      // The state of `deleting` shows after a render; this holds at once, for a second click.
+      if (busy.current) {
         return false;
       }
-      deleted.current += 1;
-      nodes.current.clear();
-      // The reads still waiting were asked for the old profile: the cards ask again.
-      waiting.current = [];
-      setNotice({ kind: 'deleted', name });
-      setState((current) => {
-        if (current.kind !== 'ready') {
-          return current;
+      busy.current = true;
+      setDeleting(true);
+      try {
+        if (activity) {
+          let forget;
+          try {
+            forget = await window.constructAgent.forgetDashboardActivity(name);
+          } catch (error) {
+            forget = { ok: false as const, error: message(error) };
+          }
+          if (!forget.ok) {
+            setNotice({ kind: 'failed', id: factId, name, reason: forget.error });
+            return false;
+          }
+          forgotten.current.add(sameName(name));
         }
-        const gone = withOwned(current.categories, factId);
-        return {
-          ...current,
-          categories: current.categories.map((category) => ({
-            ...category,
-            facts: category.facts.filter((fact) => !gone.has(fact.fact_id)),
-          })),
-        };
-      });
-      return true;
-    } finally {
-      busy.current = false;
-      setDeleting(false);
-    }
-  }, []);
+        let reply;
+        try {
+          reply = await window.constructAgent.deleteMemoryFact(factId);
+        } catch (error) {
+          reply = { ok: false as const, error: message(error) };
+        }
+        if (!reply.ok) {
+          setNotice({ kind: 'failed', id: factId, name, reason: reply.error });
+          return false;
+        }
+        deleted.current += 1;
+        nodes.current.clear();
+        // The reads still waiting were asked for the old profile: the cards ask again.
+        waiting.current = [];
+        setNotice({ kind: 'deleted', name });
+        setState((current) => {
+          if (current.kind !== 'ready') {
+            return current;
+          }
+          const gone = withOwned(current.categories, factId);
+          return {
+            ...current,
+            tracked: withoutForgotten(current.tracked, forgotten.current),
+            categories: current.categories.map((category) => ({
+              ...category,
+              facts: category.facts.filter((fact) => !gone.has(fact.fact_id)),
+            })),
+          };
+        });
+        return true;
+      } finally {
+        busy.current = false;
+        setDeleting(false);
+      }
+    },
+    [],
+  );
   useEffect(() => {
     let cancelled = false;
     let version: number | null = null;
@@ -182,7 +230,8 @@ export function useMemory(): Memory {
       }
       trackerFailure = '';
       trackerReadAt = Date.now();
-      const next = read.kind === 'tracked' ? read.tracked : null;
+      const next =
+        read.kind === 'tracked' ? withoutForgotten(read.tracked, forgotten.current, true) : null;
       const changed = JSON.stringify(next) !== JSON.stringify(tracked);
       tracked = next;
       return changed;

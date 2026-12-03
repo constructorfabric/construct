@@ -16,20 +16,23 @@ const document = gridPlaces([
   widget('tasks', 'task_list', [0, 6, 12, 11]),
 ]);
 
-function numbers(): string {
-  const total = week.reduce((sum, task) => sum + task.minutes, 0);
+function numbers(
+  rows: typeof week = week,
+  activities: readonly { name: string; group: string; frequency: string }[] = [],
+): string {
+  const total = rows.reduce((sum, task) => sum + task.minutes, 0);
   return JSON.stringify({
     total_minutes: total,
-    session_count: week.length,
+    session_count: rows.length,
     hidden_project_count: 0,
-    groups: week.map((task) => ({
+    groups: rows.map((task) => ({
       key: task.name,
       minutes: task.minutes,
       share: task.minutes / total,
       session_count: 1,
       task: { ...task, product: '', ticket: '', unclear: false },
     })),
-    activities: [],
+    activities,
     days: [{ label: 'Mon', minutes: total }],
   });
 }
@@ -90,6 +93,108 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await page.getByRole('tab', { name: /^Activities/ }).click();
       await expect(names(page)).toHaveText(['Development', 'Documentation', 'Planning']);
       await screenshotBothThemes(page, 'memory-in-line-activities');
+    },
+  );
+});
+
+test('forgetting an activity in Memory leaves the Time tracker, keeps its time, and a later session brings it back', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  host.nodes = [
+    { id: 'a-market', kind: 'activity', value: { name: 'Market analysis' } },
+    { id: 'a-dev', kind: 'activity', value: { name: 'Development' } },
+  ];
+  let forgotten = false;
+  let later = false;
+  const asked: string[] = [];
+  const tasks = (): typeof week =>
+    [
+      { name: 'Size the market', project: 'Atlas', activity: 'Market analysis', minutes: 120 },
+      { name: 'Fix login', project: 'Mobile app', activity: 'Development', minutes: 180 },
+      ...(later
+        ? [{ name: 'Look at rivals', project: 'Atlas', activity: 'Market analysis', minutes: 45 }]
+        : []),
+    ].map((task) =>
+      forgotten && task.name === 'Size the market'
+        ? { ...task, activity: 'Not classified' }
+        : task,
+    );
+  const counted = (): string =>
+    numbers(tasks(), [
+      { name: 'Market analysis', group: 'Strategy', frequency: 'weekly' },
+      { name: 'Development', group: 'Delivery', frequency: 'daily' },
+    ]);
+  await withHostAndAgent(
+    session,
+    host,
+    (line) => {
+      if (line.startsWith('dashboard-forget-activity ')) {
+        asked.push(line.slice('dashboard-forget-activity '.length));
+        forgotten = true;
+        return JSON.stringify({ ok: true, sessions: 1 });
+      }
+      return line.startsWith('dashboard-numbers ')
+        ? counted()
+        : line === 'dashboard-get'
+          ? JSON.stringify({ document })
+          : line.startsWith('settings-get')
+            ? settingsReply(true)
+            : JSON.stringify({ status: 'running', version: '0.1.0', pid: 42 });
+    },
+    async (page) => {
+      host.announce();
+      const tracker = page.getByRole('button', { name: 'Dashboard', exact: true });
+      await tracker.click();
+      const activities = page.getByRole('region', { name: 'Activities' });
+      await expect(activities).toContainText('Market analysis');
+      await expect(page.locator('#spent-time-spent')).toContainText('5 h');
+      // The tasks and the Activities section are what changes: show them.
+      await activities.evaluate((el) => {
+        el.scrollIntoView({ block: 'end' });
+      });
+      await screenshotBothThemes(page, 'forget-activity-before');
+
+      await openMemory(page).click();
+      await page.getByRole('tab', { name: /^Activities/ }).click();
+      await expect(names(page)).toHaveText(['Development', 'Market analysis']);
+      await page
+        .locator('#memory-cards')
+        .getByRole('button', { name: 'Market analysis', exact: true })
+        .click();
+      await page.getByRole('button', { name: 'Forget Market analysis' }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Yes, forget' }).click();
+      await expect(page.locator('#memory-delete-done')).toContainText(
+        'Market analysis is forgotten',
+      );
+      expect(asked).toEqual([JSON.stringify({ activity: 'Market analysis' })]);
+      expect(host.deletes).toEqual(['a-market']);
+      // The recount does not bring it back to Memory.
+      await expect(names(page)).toHaveText(['Development']);
+      // The next recount (every 15 s) counts the time as Not classified, and still does not add
+      // the forgotten activity back.
+      await expect(names(page)).toHaveText(['Development', 'Not classified'], {
+        timeout: 30_000,
+      });
+      await screenshotBothThemes(page, 'forget-activity-memory');
+
+      await tracker.click();
+      // Its time stays in the total, its task shows Not classified, and the section no longer
+      // counts the activity.
+      await expect(page.locator('#spent-time-spent')).toContainText('5 h');
+      await expect(page.getByText('Atlas · Not classified')).toBeVisible();
+      await expect(activities).not.toContainText('Market analysis');
+      await expect(activities).toContainText('Development');
+      await activities.evaluate((el) => {
+        el.scrollIntoView({ block: 'end' });
+      });
+      await screenshotBothThemes(page, 'forget-activity-after');
+
+      // A later session matched to the activity again brings it back.
+      later = true;
+      await openMemory(page).click();
+      await page.getByRole('tab', { name: /^Activities/ }).click();
+      await expect(names(page)).toContainText(['Market analysis'], { timeout: 30_000 });
     },
   );
 });

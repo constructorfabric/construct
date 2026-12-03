@@ -69,6 +69,7 @@ export function SettingsPage({
         modelSet={
           loaded.model.apiKeySet && loaded.model.baseUrl !== '' && loaded.model.model !== ''
         }
+        claudeCode={loaded.harness === 'claude-code'}
         collecting={loaded.collection.enabled}
         onOpenDashboard={onOpenDashboard}
       />

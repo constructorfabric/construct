@@ -243,3 +243,39 @@ describe('the drill-down handlers', () => {
     });
   });
 });
+
+describe('the forget-activity handler', () => {
+  it('asks dashboard-forget-activity for the activity and gives how many sessions it left', async () => {
+    await withFakeAgent('{"ok":true,"sessions":3}', async (handlers, lines) => {
+      expect(await handlers.forgetActivity(' Market analysis ')).toEqual({
+        ok: true,
+        sessions: 3,
+      });
+      expect(lines).toEqual(['dashboard-forget-activity {"activity":"Market analysis"}']);
+    });
+  });
+
+  it('gives the error of the agent for an activity it refuses', async () => {
+    await withFakeAgent(
+      '{"error":"that name is not an activity that can be forgotten"}',
+      async (handlers) => {
+        expect(await handlers.forgetActivity('Not classified')).toEqual({
+          ok: false,
+          error: 'that name is not an activity that can be forgotten',
+        });
+      },
+    );
+  });
+
+  it('refuses what is not an activity, without calling the agent', async () => {
+    await withFakeAgent('{}', async (handlers, lines) => {
+      for (const value of ['', '  ', 7, null, { activity: 'x' }]) {
+        expect(await handlers.forgetActivity(value)).toEqual({
+          ok: false,
+          error: 'the window sent an activity in a form the app does not accept',
+        });
+      }
+      expect(lines).toEqual([]);
+    });
+  });
+});

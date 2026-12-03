@@ -8,6 +8,10 @@
 //! and the ticket ids the user names with how often (the text rule for a ticket). Applying a record is idempotent and the result does not depend on the order records
 //! arrive in, so a step-by-step store equals a rebuilt one (for the time on screen see below).
 //!
+//! The looks at the screen are kept beside it too: the second of each and the chat it showed, as
+//! [`rules::with_looks`] reads them. Where there are looks, they tell the minutes of the sessions of
+//! the user; nothing of a window is kept.
+//!
 //! The time on screen is kept beside it, as blocks of one application in front with the site, the
 //! project and the ticket the rules in [`screen_time`] give: never a title or an address. A run
 //! of screen samples is one block, keyed by its first sample, and the same run again, or a shorter
@@ -38,6 +42,8 @@ pub use feed::{ActivityStore, FINDINGS_POLL, Feed, Readiness};
 pub mod assign;
 pub mod common;
 pub mod findings;
+pub mod forgotten;
+pub mod label;
 pub mod rules;
 pub mod screen_time;
 pub mod tasks;
@@ -48,14 +54,14 @@ pub mod urgent;
 pub const DBNAME: &str = "activity";
 /// The version of the rules that turn records into rows. Change it when a rule changes: the
 /// next start drops the store and it is rebuilt.
-pub const RULES_VERSION: i32 = 5;
+pub const RULES_VERSION: i32 = 6;
 
 /// The advisory lock `apply` and `rebuild` take for their transaction, so that no two writers
 /// overlap: a record applied while the store is being cleared would be lost, and `touch` reads a
 /// row and writes it back.
 pub const LOCK_KEY: i64 = 0x6163_7469_7669_7479;
 
-const SCHEMA: [&str; 6] = [
+const SCHEMA: [&str; 7] = [
     "create table activity.rules (version int not null)",
     "create table activity.sessions (
         tool text not null,
@@ -100,6 +106,12 @@ const SCHEMA: [&str; 6] = [
         site text not null,
         project text not null,
         ticket text not null)",
+    // One look at the front window: the second, and the chat it showed, empty when it showed none.
+    // Never a word of the window.
+    "create table activity.looks (
+        second bigint primary key,
+        tool text not null default '',
+        session text not null default '')",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,6 +332,20 @@ impl Store {
         Ok(())
     }
 
+    /// Applies one look at the screen. The same look twice changes nothing.
+    ///
+    /// # Errors
+    /// Fails when a statement is refused.
+    pub async fn apply_look(&self, look: &rules::Look) -> Result<(), Error> {
+        let mut tx = self.pool.begin().await.map_err(|e| err("begin", e))?;
+        lock_store(&mut tx).await?;
+        apply_look_in(&mut tx, look).await?;
+        tx.commit().await.map_err(|e| err("commit", e))?;
+        // The minutes of the sessions are made from the looks.
+        self.changed();
+        Ok(())
+    }
+
     /// The time on screen, in order of time, with no overlap (see [`screen_time::without_overlap`]).
     ///
     /// # Errors
@@ -393,6 +419,14 @@ impl Store {
                 apply_screen_in(&mut tx, &line).await?;
             }
         }
+        let looks = sink
+            .look_files()
+            .map_err(|e| err("list the look files", e))?;
+        for file in looks {
+            for look in crate::looks::read_file(&file).map_err(|e| err("read a look file", e))? {
+                apply_look_in(&mut tx, &look).await?;
+            }
+        }
         tx.commit().await.map_err(|e| err("commit", e))?;
         self.changed_all();
         Ok(applied)
@@ -400,6 +434,20 @@ impl Store {
 
     fn findings(&self) -> Findings {
         lock(&self.findings).clone()
+    }
+
+    /// Whether the findings have tasks for the session.
+    #[must_use]
+    pub fn has_tasks(&self, tool: &str, session: &str) -> bool {
+        lock(&self.findings)
+            .tasks()
+            .contains_key(&(tool.to_owned(), session.to_owned()))
+    }
+
+    /// The `(tool, session)` of the sessions whose tasks have this activity now.
+    #[must_use]
+    pub fn sessions_of_activity(&self, activity: &str) -> Vec<(String, String)> {
+        lock(&self.findings).sessions_of_activity(activity)
     }
 
     /// Takes new findings and assigns again the sessions they change, and only those: a session
@@ -569,6 +617,18 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(|e| err("read the minutes of the sessions", e))?;
+        let looks: Vec<rules::Look> = sqlx::query_as::<_, (i64, String, String)>(
+            "select second, tool, session from activity.looks order by second",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| err("read the looks", e))?
+        .into_iter()
+        .map(|(second, tool, session)| rules::Look {
+            second,
+            chat: (!tool.is_empty()).then_some((tool, session)),
+        })
+        .collect();
         tx.commit().await.map_err(|e| err("commit", e))?;
         // By the key, not by position: the order the database sorts text in is its own.
         let mut minutes: HashMap<(String, String), Vec<String>> = minutes
@@ -611,7 +671,8 @@ impl Store {
                 minutes: numbers,
             });
         }
-        Ok(sessions)
+        // Where the person had the screen on, what was in front of them tells the minutes.
+        Ok(rules::with_looks(&sessions, &looks))
     }
 
     /// The time of the sessions in the days the caller gives, by the rules in [`rules`].
@@ -667,6 +728,7 @@ async fn clear_in(conn: &mut PgConnection) -> Result<(), Error> {
         "delete from activity.turns",
         "delete from activity.mentions",
         "delete from activity.screen",
+        "delete from activity.looks",
         "delete from activity.sessions",
     ] {
         sqlx::query(statement)
@@ -841,6 +903,24 @@ async fn project_folders(conn: &mut PgConnection) -> Result<Vec<String>, Error> 
         .fetch_all(&mut *conn)
         .await
         .map_err(|e| err("read the projects", e))
+}
+
+/// Stores one look at the screen. A look at a second the store has one of changes nothing.
+async fn apply_look_in(conn: &mut PgConnection, look: &rules::Look) -> Result<(), Error> {
+    let (tool, session) = look.chat.as_ref().map_or(("", ""), |(tool, session)| {
+        (tool.as_str(), session.as_str())
+    });
+    sqlx::query(
+        "insert into activity.looks (second, tool, session) values ($1, $2, $3)
+         on conflict (second) do nothing",
+    )
+    .bind(look.second)
+    .bind(tool)
+    .bind(session)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| err("store a look", e))?;
+    Ok(())
 }
 
 /// Stores the block of a run of screen samples. A run that counts nothing is not stored. A run

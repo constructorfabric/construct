@@ -209,20 +209,32 @@ fn run() -> std::io::Result<()> {
         None => server,
     };
     let screen_alive = screen.as_ref().map(construct_agent::screen::Screen::spawn);
-    // The screenshots at random moments: taken only while the person has the screen switch on and
-    // is at the computer; the reader of this version keeps the time of each and lets the image go.
-    let shot_times = construct_agent::records::data_dir()
+    // The looks at the front window at random moments: made only while the person has the screen
+    // switch on; each keeps its time and the chat the window shows, and the text of the window is
+    // let go. Nothing is sent, and no screenshot is taken.
+    let chats = std::sync::Arc::new(construct_agent::chat_match::ChatIndex::new());
+    activity.set_chats(std::sync::Arc::clone(&chats));
+    if let Ok(dir) = construct_agent::records::data_dir() {
+        // The chats stored so far: read on a thread of its own, as the files may be many.
+        let chats = std::sync::Arc::clone(&chats);
+        std::thread::spawn(move || chats.load(&construct_agent::records::FileSink::new(&dir)));
+    }
+    let look_times = construct_agent::records::data_dir()
         .ok()
-        .map(|dir| construct_agent::screenshots::ShotTimes::new(&dir));
-    let screenshots_alive = settings
+        .map(|dir| construct_agent::looks::LookTimes::new(&dir));
+    if let Some(times) = &look_times {
+        times.set_observer(activity.look_observer());
+    }
+    let looks_alive = settings
         .as_ref()
-        .zip(shot_times.as_ref())
+        .zip(look_times.as_ref())
         .map(|(settings, times)| {
-            construct_agent::screenshots::Screenshots::new(
+            construct_agent::looks::Looks::new(
                 settings.clone(),
                 construct_agent::screen::platform_signals(),
-                construct_agent::screenshots::platform_camera(),
-                std::sync::Arc::new(times.clone()),
+                construct_agent::looks::platform_window_text(),
+                std::sync::Arc::clone(&chats),
+                times.clone(),
             )
             .spawn()
         });
@@ -239,7 +251,7 @@ fn run() -> std::io::Result<()> {
             &activity,
             setup.as_ref(),
             screen.as_ref(),
-            shot_times.as_ref(),
+            look_times.as_ref(),
             rt.handle(),
         ));
     }
@@ -320,7 +332,7 @@ fn run() -> std::io::Result<()> {
         // The activity store is a copy of the records, made in a task of its own: the host does
         // not wait for it and a stop signal cancels it. Without it the agent still runs.
         let activity_task = if let Some(db) = database.as_ref() {
-            start_activity(db, &activity).await
+            start_activity(db, &activity, settings.as_ref().map(|s| (s, &model_state))).await
         } else {
             activity.off("the database is not running");
             None
@@ -367,7 +379,7 @@ fn run() -> std::io::Result<()> {
     // Only now may the follower stop: it is the last thing running besides the exit.
     drop(follow_alive);
     drop(screen_alive);
-    drop(screenshots_alive);
+    drop(looks_alive);
     result
 }
 
@@ -788,6 +800,10 @@ async fn start_construct(
 async fn start_activity(
     db: &construct_agent::database::Database,
     feed: &construct_agent::activity::Feed,
+    model: Option<(
+        &construct_agent::settings::Settings,
+        &construct_agent::model::ModelState,
+    )>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     use construct_agent::activity::{DBNAME, Store};
     use construct_agent::records::{self, FileSink};
@@ -799,6 +815,7 @@ async fn start_activity(
     }
     let socket_dir = db.paths().socket_dir.clone();
     let feed = feed.clone();
+    let model = model.map(|(settings, state)| (settings.clone(), state.clone()));
     Some(tokio::spawn(async move {
         let opened = async {
             let store = Store::open(&socket_dir).await.map_err(|e| e.to_string())?;
@@ -811,7 +828,32 @@ async fn start_activity(
                     .map_err(construct_agent::workspace::Error::from)
                     .and_then(|dir| construct_agent::workspace::Workspace::open(&dir))
                 {
-                    feed.watch_findings(std::sync::Arc::new(workspace));
+                    let workspace = std::sync::Arc::new(workspace);
+                    feed.watch_findings(workspace.clone());
+                    // The agent labels the sessions itself; it ends with the feed.
+                    let labeller = model.as_ref().and_then(|(settings, state)| {
+                        let gateway = construct_agent::activity::label::gateway(settings, state)?;
+                        let data = records::data_dir().ok()?;
+                        Some(
+                            construct_agent::activity::label::Labeller::new(
+                                workspace,
+                                FileSink::new(&data),
+                                settings.clone(),
+                                std::sync::Arc::new(gateway),
+                            )
+                            .with_feed(feed.clone()),
+                        )
+                    });
+                    tokio::select! {
+                        () = feed.run(&store, &files) => {}
+                        () = async {
+                            match labeller {
+                                Some(labeller) => labeller.run().await,
+                                None => std::future::pending().await,
+                            }
+                        } => {}
+                    }
+                    return;
                 }
                 feed.run(&store, &files).await;
             }
