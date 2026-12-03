@@ -13,6 +13,7 @@ function task(project: string, activity: string): TaskRow {
     epic: '',
     story: '',
     ticket: '',
+    ticketUrl: '',
     unclear: false,
   };
 }

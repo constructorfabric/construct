@@ -25,6 +25,9 @@ use super::rules::{SessionMinutes, minute_number};
 use super::tasks::Task;
 use crate::sync::lock;
 
+/// Where urgent minutes were taken from: project, ticket, address of the ticket, area, grouping.
+type Origin = (String, String, String, String, String);
+
 /// The activity the Time tracker gives the time of an urgent request.
 pub const ACTIVITY: &str = "Urgent request";
 /// The source of the time an urgent request takes.
@@ -189,7 +192,7 @@ pub fn split(mut sessions: Vec<SessionMinutes>, requests: &[Request]) -> Vec<Ses
         let until = from + WINDOW;
         // What was taken, by where it came from, so a split of the urgent time by project or by
         // ticket follows the work and not one session of it.
-        let mut taken: BTreeMap<(String, String, String, String), Vec<i64>> = BTreeMap::new();
+        let mut taken: BTreeMap<Origin, Vec<i64>> = BTreeMap::new();
         for session in &mut sessions {
             if !takes_from(session) || !belongs(request, session) {
                 continue;
@@ -202,22 +205,25 @@ pub fn split(mut sessions: Vec<SessionMinutes>, requests: &[Request]) -> Vec<Ses
                 continue;
             }
             session.minutes = rest;
-            let ticket = if request.ticket.is_empty() {
-                session.ticket.clone()
-            } else {
-                request.ticket.clone()
-            };
+            // The session's link is of its own ticket: another ticket of the request has none.
+            let (ticket, ticket_url) =
+                if request.ticket.is_empty() || request.ticket == session.ticket {
+                    (session.ticket.clone(), session.ticket_url.clone())
+                } else {
+                    (request.ticket.clone(), String::new())
+                };
             taken
                 .entry((
                     session.project.clone(),
                     ticket,
+                    ticket_url,
                     session.area.clone(),
                     session.collection.clone(),
                 ))
                 .or_default()
                 .extend(mine);
         }
-        for (at, ((project, ticket, area, collection), mut minutes)) in
+        for (at, ((project, ticket, ticket_url, area, collection), mut minutes)) in
             taken.into_iter().enumerate()
         {
             minutes.sort_unstable();
@@ -227,6 +233,7 @@ pub fn split(mut sessions: Vec<SessionMinutes>, requests: &[Request]) -> Vec<Ses
                 session: format!("{}-{at}", request.id),
                 project,
                 ticket,
+                ticket_url,
                 area,
                 collection,
                 tasks: vec![Task {
@@ -295,6 +302,7 @@ mod tests {
             session: format!("{project}-{ticket}"),
             project: project.to_owned(),
             ticket: ticket.to_owned(),
+            ticket_url: String::new(),
             area: String::new(),
             collection: String::new(),
             tasks: Vec::new(),
@@ -399,6 +407,37 @@ mod tests {
         assert_eq!(apart, [("/w/admin", 2), ("/w/shop", 1)]);
         let ids: BTreeSet<&str> = out.iter().map(|s| s.session.as_str()).collect();
         assert_eq!(ids.len(), out.len(), "every session has its own id");
+    }
+
+    #[test]
+    fn a_split_keeps_the_link_of_its_ticket_and_not_for_another_ticket() {
+        let linked = || SessionMinutes {
+            ticket_url: "https://track.example/issue/SHOP-7".to_owned(),
+            ..session("claude", "/w/shop", "SHOP-7", &["2026-11-12T10:05"])
+        };
+        let url_of = |out: Vec<SessionMinutes>| -> String {
+            out.into_iter()
+                .find(|s| s.tool == SOURCE)
+                .unwrap()
+                .ticket_url
+        };
+        // The request names the session's own ticket, or none: the link stays.
+        assert_eq!(
+            url_of(split(vec![linked()], &[request("Fix", "SHOP-7", "")])),
+            "https://track.example/issue/SHOP-7"
+        );
+        assert_eq!(
+            url_of(split(vec![linked()], &[request("Fix", "", "/w/shop")])),
+            "https://track.example/issue/SHOP-7"
+        );
+        // It names another ticket: the session's link is not that ticket's.
+        assert_eq!(
+            url_of(split(
+                vec![linked()],
+                &[request("Fix", "OTHER-1", "/w/shop")]
+            )),
+            ""
+        );
     }
 
     #[test]

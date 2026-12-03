@@ -128,6 +128,7 @@ mod unix {
                             session: text(s, "session"),
                             project: text(s, "project"),
                             ticket: text(s, "ticket"),
+                            ticket_url: String::new(),
                             unattended: s["unattended"].as_bool().unwrap_or(false),
                             area: text(s, "area"),
                             collection: text(s, "collection"),

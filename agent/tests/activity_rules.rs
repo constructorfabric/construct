@@ -26,6 +26,7 @@ fn session(name: &str, folder: &str, unattended: bool, minutes: Vec<i64>) -> Ses
         session: name.into(),
         project: project_of(folder),
         ticket: String::new(),
+        ticket_url: String::new(),
         unattended,
         area: String::new(),
         collection: String::new(),

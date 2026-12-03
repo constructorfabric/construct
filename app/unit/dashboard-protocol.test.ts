@@ -130,6 +130,38 @@ describe('parseDashboardReply', () => {
     expect(() => parseDashboardReply(reply({ name: 'x' }))).toThrow('a task that is not');
   });
 
+  it('keeps the address of a task ticket, empty when the agent gives none', () => {
+    const reply = (extra: Record<string, unknown>): string =>
+      JSON.stringify({
+        total_minutes: 10,
+        session_count: 1,
+        hidden_project_count: 0,
+        groups: [
+          {
+            key: 'k',
+            minutes: 10,
+            share: 1,
+            session_count: 1,
+            task: {
+              name: 'Fix the cart',
+              product: '',
+              project: 'shop',
+              activity: 'Development',
+              ticket: 'PLAT-12',
+              ...extra,
+            },
+          },
+        ],
+        days: [],
+      });
+    expect(
+      parseDashboardReply(reply({ ticket_url: 'https://track.example/issue/PLAT-12' })),
+    ).toMatchObject({
+      groups: [{ task: { ticketUrl: 'https://track.example/issue/PLAT-12' } }],
+    });
+    expect(parseDashboardReply(reply({}))).toMatchObject({ groups: [{ task: { ticketUrl: '' } }] });
+  });
+
   it('keeps the common list of activities and the unclear mark of a task', () => {
     const reply = JSON.stringify({
       total_minutes: 10,

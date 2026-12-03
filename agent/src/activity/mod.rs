@@ -643,7 +643,8 @@ impl Store {
             .into_iter()
             .map(|(tool, session, texts)| ((tool, session), texts))
             .collect();
-        let tasks = lock(&self.findings).tasks().clone();
+        let findings = lock(&self.findings).clone();
+        let tasks = findings.tasks();
         let mut sessions: Vec<rules::SessionMinutes> = Vec::with_capacity(minutes.len());
         for row in &rows {
             let fail = |e| err("read a session", e);
@@ -663,6 +664,7 @@ impl Store {
             sessions.push(rules::SessionMinutes {
                 project: row.try_get("project").map_err(fail)?,
                 ticket: row.try_get("ticket").map_err(fail)?,
+                ticket_url: String::new(),
                 area: row.try_get("area").map_err(fail)?,
                 collection: row.try_get("collection").map_err(fail)?,
                 tasks: tasks
@@ -679,6 +681,7 @@ impl Store {
                 minutes: numbers,
             });
         }
+        findings.link_tickets(&mut sessions);
         // Where the person had the screen on, what was in front of them tells the minutes.
         Ok(rules::with_looks(&sessions, &looks))
     }

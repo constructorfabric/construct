@@ -502,6 +502,32 @@ mod store {
 
     #[tokio::test]
     #[ignore = "starts PostgreSQL; run with --ignored"]
+    async fn a_session_gets_the_link_of_its_ticket_from_the_url_of_its_tracker() {
+        let stand = Stand::new("act-findings-links").await;
+        let store = stand.store().await;
+        store.rebuild(&sink(&stand)).await.unwrap();
+        let linked = FINDINGS.replace(
+            r#"{ "name": "alpha", "kind": "issue tracker", "evidence": "PLAT-12 in the history" }"#,
+            r#"{ "name": "alpha", "kind": "YouTrack", "url": "https://track.example" }"#,
+        );
+        assert_ne!(linked, FINDINGS);
+        store.set_findings(parse(&linked)).await.unwrap();
+        let urls = |minutes: &[construct_agent::activity::rules::SessionMinutes]| {
+            minutes
+                .iter()
+                .map(|s| (s.session.clone(), s.ticket_url.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let found = urls(&store.session_minutes().await.unwrap());
+        // The shop's tracker has an address; the blog's has none.
+        assert_eq!(found["shop"], "https://track.example/issue/PLAT-12");
+        assert_eq!(found["blog"], "");
+        store.close().await;
+        stand.finish().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "starts PostgreSQL; run with --ignored"]
     async fn a_changed_mapping_assigns_again_only_the_sessions_it_touches() {
         let stand = Stand::new("act-findings-touch").await;
         let store = stand.store().await;

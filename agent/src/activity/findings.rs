@@ -29,6 +29,15 @@ pub struct Mapping {
     pub folders: Vec<String>,
 }
 
+/// A task tracker the person works with: where its tickets can be opened.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tracker {
+    pub name: String,
+    pub kind: String,
+    /// The address of the tracker, empty when the files did not show one.
+    pub url: String,
+}
+
 /// A named set of projects that belong together: the work of one client, one course, one topic.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Collection {
@@ -39,6 +48,7 @@ pub struct Collection {
 /// What the setup found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Findings {
+    trackers: Vec<Tracker>,
     mappings: Vec<Mapping>,
     collections: Vec<Collection>,
     tasks: super::tasks::Tasks,
@@ -79,6 +89,27 @@ pub(crate) fn list(value: &Value, member: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The address of a tracker as the links are made from it: a web address with no credentials,
+/// query or fragment, without a trailing `/` or the `.git` of a repository. Empty for anything else.
+fn web_address(address: &str) -> String {
+    let Ok(mut url) = url::Url::parse(address) else {
+        return String::new();
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return String::new();
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    let path = url.path().trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path).to_owned();
+    url.set_path(&path);
+    url.as_str().trim_end_matches('/').to_owned()
 }
 
 /// A path with `\` read as `/`, without a trailing separator.
@@ -130,6 +161,15 @@ impl Findings {
             // A mapping with no project ties nothing to a tracker.
             .filter(|m| !m.project.is_empty())
             .collect();
+        let trackers = items("trackers")
+            .iter()
+            .map(|t| Tracker {
+                name: text(t, "name"),
+                kind: text(t, "kind"),
+                url: web_address(&text(t, "url")),
+            })
+            .filter(|t| !t.name.is_empty())
+            .collect();
         let collections = items("groupings")
             .iter()
             .map(|g| Collection {
@@ -139,6 +179,7 @@ impl Findings {
             .filter(|g| !g.name.is_empty())
             .collect();
         Some(Self {
+            trackers,
             mappings,
             collections,
             tasks: super::tasks::parse(&root),
@@ -227,6 +268,57 @@ impl Findings {
         self.mappings
             .iter()
             .find(|m| m.folders.is_empty() && repository_name(&m.repository) == name)
+    }
+
+    /// The address that opens a ticket in its tracker, for the ticket of a session of `project`
+    /// (as the store keeps it): the tracker of the project's folder, when that tracker has a
+    /// project with the key of the ticket, the setup found the tracker's address and its `kind` is
+    /// one whose addresses are known (`YouTrack`, Jira, GitHub, GitLab). The name of the tracker
+    /// decides only when it has no kind. `None` when any of that is missing: a link is never
+    /// guessed.
+    #[must_use]
+    pub fn ticket_link(&self, project: &str, ticket: &str) -> Option<String> {
+        // A ticket two trackers share a key for is shown as `WEB-4 (alpha)`: the id is the first word.
+        let id = ticket.split_whitespace().next()?;
+        let name = &self.mapping_of(project)?.tracker;
+        if !self.accepts(Some(name), id) {
+            return None;
+        }
+        let tracker = self
+            .trackers
+            .iter()
+            .find(|t| t.name == *name && !t.url.is_empty())?;
+        let url = &tracker.url;
+        let kind = if tracker.kind.is_empty() {
+            &tracker.name
+        } else {
+            &tracker.kind
+        }
+        .to_ascii_lowercase();
+        let number = id
+            .rsplit('-')
+            .next()
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if kind.contains("youtrack") {
+            Some(format!("{url}/issue/{id}"))
+        } else if kind.contains("jira") {
+            Some(format!("{url}/browse/{id}"))
+        } else if kind.contains("github") {
+            Some(format!("{url}/issues/{}", number?))
+        } else if kind.contains("gitlab") {
+            Some(format!("{url}/-/issues/{}", number?))
+        } else {
+            None
+        }
+    }
+
+    /// `sessions` with the link of each ticket set (see [`Findings::ticket_link`]).
+    pub fn link_tickets(&self, sessions: &mut [super::rules::SessionMinutes]) {
+        for session in sessions {
+            session.ticket_url = self
+                .ticket_link(&session.project, &session.ticket)
+                .unwrap_or_default();
+        }
     }
 
     /// The trackers that have `prefix` as a project key.
@@ -501,6 +593,134 @@ mod tests {
         );
         assert_eq!(found.assign("/w/site-a", "", &[]).collection, "client a");
         assert_eq!(found.assign("/w/site-b", "", &[]).collection, "everyone");
+    }
+
+    #[test]
+    fn a_ticket_links_to_the_tracker_of_its_project_when_the_address_is_known() {
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "alpha", "kind": "YouTrack", "url": "https://track.example/"},
+                {"name": "beta", "kind": "YouTrack"},
+                {"name": "gamma", "kind": "Jira", "url": "https://jira.example"},
+                {"name": "delta", "kind": "GitHub", "url": "https://github.com/o/r"},
+                {"name": "eps", "kind": "GitLab", "url": "https://gitlab.example/o/r"},
+                {"name": "zeta", "kind": "Other", "url": "https://other.example"},
+                {"name": "eta", "kind": "YouTrack", "url": "javascript:alert(1)"}
+            ],
+            "mappings": [
+                {"tracker": "alpha", "project": "PLAT", "folders": ["shop"]},
+                {"tracker": "beta", "project": "BLOG", "folders": ["blog"]},
+                {"tracker": "gamma", "project": "JI", "folders": ["jira"]},
+                {"tracker": "delta", "project": "GH", "folders": ["gh"]},
+                {"tracker": "eps", "project": "GL", "folders": ["gl"]},
+                {"tracker": "zeta", "project": "OT", "folders": ["other"]},
+                {"tracker": "eta", "project": "BAD", "folders": ["bad"]}
+            ]}"#,
+        );
+        let link = |folder: &str, ticket: &str| found.ticket_link(folder, ticket);
+        assert_eq!(
+            link("/w/shop", "PLAT-12").as_deref(),
+            Some("https://track.example/issue/PLAT-12")
+        );
+        assert_eq!(
+            link("/w/shop", "PLAT-12 (alpha)").as_deref(),
+            Some("https://track.example/issue/PLAT-12")
+        );
+        // No address, no tracker of the folder, no ticket, a kind with no known address, an
+        // address that is not a web one: no link.
+        assert_eq!(link("/w/blog", "BLOG-3"), None);
+        assert_eq!(link("/w/elsewhere", "PLAT-12"), None);
+        assert_eq!(link("/w/shop", ""), None);
+        assert_eq!(link("/w/other", "OT-1"), None);
+        assert_eq!(link("/w/bad", "BAD-1"), None);
+        // A key the tracker has no project for is no ticket of it, even when the plain rules took it.
+        assert_eq!(link("/w/shop", "ZZ-1"), None);
+        assert_eq!(
+            link("/w/jira", "JI-5").as_deref(),
+            Some("https://jira.example/browse/JI-5")
+        );
+        assert_eq!(
+            link("/w/gh", "GH-7").as_deref(),
+            Some("https://github.com/o/r/issues/7")
+        );
+        assert_eq!(
+            link("/w/gl", "GL-8").as_deref(),
+            Some("https://gitlab.example/o/r/-/issues/8")
+        );
+    }
+
+    #[test]
+    fn the_kind_decides_the_form_and_the_address_is_made_clean() {
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "jira-board", "kind": "GitHub", "url": "https://github.com/o/r.git"},
+                {"name": "dup", "kind": "YouTrack"},
+                {"name": "dup", "kind": "YouTrack", "url": "https://t.example/base/?x=1#top"},
+                {"name": "jira", "url": "https://j.example"},
+                {"name": "secret", "kind": "GitLab", "url": "https://user:token@gitlab.example/o/r.git"},
+                {"name": "ssh", "kind": "GitLab", "url": "git@gitlab.example:o/r.git"}
+            ],
+            "mappings": [
+                {"tracker": "jira-board", "project": "GH", "folders": ["gh"]},
+                {"tracker": "dup", "project": "DU", "folders": ["dup"]},
+                {"tracker": "jira", "project": "JI", "folders": ["ji"]},
+                {"tracker": "secret", "project": "SE", "folders": ["se"]},
+                {"tracker": "ssh", "project": "SS", "folders": ["ss"]}
+            ]}"#,
+        );
+        let link = |folder: &str, ticket: &str| found.ticket_link(folder, ticket);
+        // The kind wins over a name that says another tracker; a `.git` is dropped.
+        assert_eq!(
+            link("/w/gh", "GH-7").as_deref(),
+            Some("https://github.com/o/r/issues/7")
+        );
+        // The entry that has an address is used, without its query and fragment.
+        assert_eq!(
+            link("/w/dup", "DU-1").as_deref(),
+            Some("https://t.example/base/issue/DU-1")
+        );
+        // With no kind the name decides.
+        assert_eq!(
+            link("/w/ji", "JI-2").as_deref(),
+            Some("https://j.example/browse/JI-2")
+        );
+        // An address with a credential, or one that is not a web address, is not kept.
+        assert_eq!(link("/w/se", "SE-3"), None);
+        assert_eq!(link("/w/ss", "SS-4"), None);
+    }
+
+    #[test]
+    fn sessions_get_the_link_of_their_ticket() {
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "alpha", "kind": "YouTrack", "url": "https://track.example"},
+                {"name": "beta", "kind": "YouTrack"}
+            ],
+            "mappings": [
+                {"tracker": "alpha", "project": "PLAT", "folders": ["shop"]},
+                {"tracker": "beta", "project": "BLOG", "folders": ["blog"]}
+            ]}"#,
+        );
+        let session = |project: &str, ticket: &str| super::super::rules::SessionMinutes {
+            tool: "claude".to_owned(),
+            session: ticket.to_owned(),
+            project: project.to_owned(),
+            ticket: ticket.to_owned(),
+            ticket_url: "stale".to_owned(),
+            area: String::new(),
+            collection: String::new(),
+            tasks: Vec::new(),
+            unattended: false,
+            minutes: Vec::new(),
+        };
+        let mut sessions = vec![
+            session("/w/shop", "PLAT-12"),
+            session("/w/blog", "BLOG-3"),
+            session("/w/shop", ""),
+        ];
+        found.link_tickets(&mut sessions);
+        let urls: Vec<&str> = sessions.iter().map(|s| s.ticket_url.as_str()).collect();
+        assert_eq!(urls, ["https://track.example/issue/PLAT-12", "", ""]);
     }
 
     #[test]

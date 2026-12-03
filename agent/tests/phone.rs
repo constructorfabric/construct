@@ -1514,6 +1514,7 @@ mod sync {
             session: name.into(),
             project: format!("/w/{name}"),
             ticket: String::new(),
+            ticket_url: String::new(),
             unattended: false,
             area: String::new(),
             collection: String::new(),

@@ -50,6 +50,8 @@ export interface TaskRow {
   readonly project: string;
   readonly activity: string;
   readonly ticket: string;
+  /** Where the ticket opens in its tracker; empty when no address is known. */
+  readonly ticketUrl: string;
   /** The epic the work belongs to; empty when it has none. */
   readonly epic: string;
   /** The story the work belongs to; empty when it has none. */
@@ -603,6 +605,7 @@ function parseTask(value: unknown): TaskRow {
     project: value.project,
     activity: value.activity,
     ticket: value.ticket,
+    ticketUrl: typeof value.ticket_url === 'string' ? value.ticket_url : '',
     epic: typeof value.epic === 'string' ? value.epic : '',
     story: typeof value.story === 'string' ? value.story : '',
     unclear: value.unclear === true,

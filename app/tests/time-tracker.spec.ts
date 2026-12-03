@@ -1,5 +1,5 @@
 import type { ElectronApplication, Page } from '@playwright/test';
-import { expect, gate, test, withStandIn } from './fixtures';
+import { expect, gate, recordOpenedLinks, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import type { StandInWidget } from './dashboard-shared';
@@ -13,6 +13,8 @@ interface Task {
   readonly project: string;
   readonly activity: string;
   readonly ticket: string;
+  /** Where the ticket opens in its tracker; none for a task whose tracker has no address. */
+  readonly ticketUrl?: string;
   readonly epic?: string;
   readonly story?: string;
   readonly minutes: number;
@@ -28,6 +30,7 @@ const weekTasks: readonly Task[] = [
     project: 'Mobile app',
     activity: 'Development',
     ticket: 'MOB-214',
+    ticketUrl: 'https://tracker.example/issue/MOB-214',
     minutes: 370,
   },
   {
@@ -200,6 +203,7 @@ function numbersReply(agent: Agent, request: Request): string {
         project: task.project,
         activity: task.activity,
         ticket: task.ticket,
+        ticket_url: task.ticketUrl ?? '',
         epic: task.epic ?? '',
         story: task.story ?? '',
         unclear: task.unclear === true,
@@ -393,12 +397,10 @@ test('Export CSV gives a row for each task and the totals by project and by acti
   });
 });
 
-test('a ticket in the task list opens the sessions of its task, named by the task', async ({
-  session,
-}) => {
+test('the name of a task in the task list opens the sessions of its task', async ({ session }) => {
   const agent = newAgent();
   await withAgent(session, agent, async (page) => {
-    await page.getByRole('button', { name: 'Open the sessions of MOB-214' }).first().click();
+    await page.getByRole('button', { name: 'Open the sessions of Fix iOS login bug' }).click();
     await expect(page.getByRole('dialog')).toContainText('Fix iOS login bug');
     await expect(page.getByRole('dialog')).not.toContainText('\u001f');
     await expect(page.locator('#drill-count')).toHaveText('0 of 3 sessions');
@@ -408,6 +410,26 @@ test('a ticket in the task list opens the sessions of its task, named by the tas
       group: taskKey(weekTasks[0] as Task),
       widget: 'tasks',
     });
+  });
+});
+
+test('a ticket with an address opens in the browser and one without is plain text', async ({
+  session,
+}) => {
+  const agent = newAgent();
+  await withAgent(session, agent, async (page, app) => {
+    const opened = await recordOpenedLinks(app);
+    const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
+    // PLAN-31 has no address: its key is text, not a button.
+    await expect(tasks.nth(1)).toContainText('PLAN-31');
+    await expect(tasks.nth(1).getByRole('button', { name: /PLAN-31/ })).toHaveCount(0);
+    await tasks.first().scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'time-tracker-ticket-link');
+    await page.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
+    await expect.poll(opened).toEqual(['https://tracker.example/issue/MOB-214']);
+    // The sessions were not opened.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(agent.sessionRequests).toEqual([]);
   });
 });
 
