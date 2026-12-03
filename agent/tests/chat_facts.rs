@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use chrono::{Duration as Later, SecondsFormat, Utc};
+use construct_agent::chat::from_phone::{PhoneTurn, Push};
 use construct_agent::chat::tool::{ChatTool, ChatTools};
 use construct_agent::chat::{Chat, Link};
 use construct_agent::ipc::Server;
@@ -89,6 +91,8 @@ struct Stand {
     data: PathBuf,
     settings: Settings,
     link: Link,
+    /// The chat the server answers with, which a phone's turns are stored through.
+    chat: Chat,
     host: FakeHost,
     manager: Manager,
     socket: PathBuf,
@@ -144,13 +148,14 @@ impl Stand {
         let server = Server::bind(&socket)
             .unwrap()
             .with_settings(settings.clone())
-            .with_chat(chat);
+            .with_chat(chat.clone());
         thread::spawn(move || server.serve());
         Self {
             base,
             data,
             settings,
             link,
+            chat,
             host,
             manager,
             socket,
@@ -338,4 +343,98 @@ fn kinds(records: &[Value]) -> Vec<&str> {
         .iter()
         .map(|r| r["kind"].as_str().unwrap())
         .collect()
+}
+
+/// A time `seconds` from now, as a phone writes it. Later than the agent's first start, which is
+/// what makes a message live for the facts.
+fn phone_time(seconds: i64) -> String {
+    (Utc::now() + Later::seconds(60 + seconds)).to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn from_the_phone(role: connectors::Role, seconds: i64, text: &str) -> PhoneTurn {
+    PhoneTurn {
+        role,
+        time: phone_time(seconds),
+        text: text.into(),
+    }
+}
+
+#[test]
+fn a_fact_is_learned_from_a_phone_turn_once_and_the_copied_part_of_a_fork_is_not_sent_again() {
+    use connectors::Role::{Assistant, User};
+    let stand = Stand::new();
+    let id = "5c0e9f3a-61d4-4c8e-b0a7-2f9d4e8c1a33";
+    let push = Push {
+        id: id.into(),
+        seen: None,
+        turns: vec![
+            from_the_phone(User, 0, "I keep my notes in Obsidian"),
+            from_the_phone(Assistant, 1, "Good to know."),
+        ],
+    };
+    let taken = stand.chat.take_from_phone(&push, &|| false).unwrap();
+    assert_eq!((taken.forked, taken.added), (false, 2));
+    // The message of the person goes out for the facts, as one typed on the computer does; the
+    // answer of the assistant does not.
+    stand.wait_for_calls(1);
+    let calls = stand.bodies();
+    assert_eq!(calls[0]["message"], "I keep my notes in Obsidian");
+    assert_eq!(calls[0]["conversation"], "");
+    // Sent again, it is not told of again.
+    let again = stand.chat.take_from_phone(&push, &|| false).unwrap();
+    assert_eq!(again.added, 0);
+    Stand::settle();
+    assert_eq!(stand.bodies().len(), 1);
+    // The phone's turn is in the chat as the computer's own turns are: the recorder was told of
+    // each one stored.
+    assert_eq!(stand.recorded.lock().unwrap().len(), 2);
+
+    // The computer goes on in the chat and the phone has not seen that: a fork. Only the phone's
+    // new turn goes out and is recorded, not the earlier part the fork holds a copy of.
+    stand.send(id, "I use Postgres at work");
+    stand.wait_for_calls(2);
+    let recorded_before = stand.recorded.lock().unwrap().len();
+    let fork = stand
+        .chat
+        .take_from_phone(
+            &Push {
+                id: id.into(),
+                seen: Some(push.turns[1].time.clone()),
+                turns: vec![from_the_phone(User, 5, "I also write notes by hand")],
+            },
+            &|| false,
+        )
+        .unwrap();
+    assert!(fork.forked && fork.id != id, "{fork:?}");
+    stand.wait_for_calls(3);
+    Stand::settle();
+    let calls = stand.bodies();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[2]["message"], "I also write notes by hand");
+    assert_eq!(stand.recorded.lock().unwrap().len(), recorded_before + 1);
+}
+
+#[test]
+fn a_phone_turn_from_before_the_first_start_is_history_and_is_not_sent() {
+    use connectors::Role::User;
+    let stand = Stand::new();
+    let old = PhoneTurn {
+        role: User,
+        time: "2020-01-01T10:00:00Z".into(),
+        text: "I used to write Perl".into(),
+    };
+    let taken = stand
+        .chat
+        .take_from_phone(
+            &Push {
+                id: "9a1d2c3b-4e5f-4a6b-8c7d-0e1f2a3b4c5d".into(),
+                seen: None,
+                turns: vec![old],
+            },
+            &|| false,
+        )
+        .unwrap();
+    assert_eq!(taken.added, 1);
+    Stand::settle();
+    assert!(stand.bodies().is_empty());
 }

@@ -185,8 +185,11 @@ fn run() -> std::io::Result<()> {
             construct_agent::phone::sync::local_calendar(),
         );
         if let Some(manage) = &manage {
-            let manage = manage.clone();
-            engine = engine.with_erasing(std::sync::Arc::new(move || manage.erasing()));
+            let (asking, counting) = (manage.clone(), manage.clone());
+            engine = engine.with_erasing(
+                std::sync::Arc::new(move || asking.erasing()),
+                std::sync::Arc::new(move || counting.erasures()),
+            );
         }
         rt.block_on(phones.set_sync(std::sync::Arc::new(engine)));
     }

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::sync::{ChatRead, Data, FactsRead, ProfileRead, Reason, chat_read};
+use crate::chat::from_phone::{Push, Taken};
 use crate::chat::{Chat, Link};
 use crate::dashboard::Source;
 use crate::dashboard_document::Dashboard;
@@ -164,6 +165,10 @@ impl Data for Live {
             .into_iter()
             .filter_map(|(id, records)| chat_read(id, &records, &line))
             .collect())
+    }
+
+    fn take_chat(&self, push: &Push, erased: &dyn Fn() -> bool) -> Result<Taken, Reason> {
+        self.chat.take_from_phone(push, erased)
     }
 
     fn document(&self) -> Result<Option<Value>, Reason> {

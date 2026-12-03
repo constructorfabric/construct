@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use connectors::Role;
+use construct_agent::chat::from_phone::{PhoneTurn, Push};
 use construct_agent::chat::tool::{chat_list, standard_tools};
 use construct_agent::chat::{Chat, Deadlines};
 use construct_agent::claude_chat::ClaudeChat;
@@ -964,6 +966,75 @@ fn turns_a_model_answered_reach_the_next_session_and_a_seen_conversation_is_resu
     let bodies = bodies.lock().unwrap();
     assert_eq!(bodies.len(), 2);
     assert!(bodies.iter().all(|b| !b.contains("claude_session")));
+}
+
+/// The time of the last turn of the conversation, as a phone that copied it has it.
+fn last_turn_time(rig: &Rig, id: &str) -> String {
+    let records = rig.records(id);
+    records
+        .iter()
+        .rev()
+        .find(|r| r["kind"] == "turn" && r["role"] != "tool")
+        .unwrap()["time"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_turn_the_phone_wrote_in_a_computer_chat_makes_the_next_claude_code_turn_start_from_the_records()
+ {
+    let rig = Rig::new(&echo(&[delta("claude says"), success()]));
+    let id = conversation_of(&rig.send("", "first"));
+    rig.send(&id, "second");
+    // The session is continued: the conversation is not sent again.
+    assert_eq!(blocks(&rig), ["second"]);
+    assert_eq!(after(&rig.args(), "--resume"), id);
+
+    // The phone, which has all of it, wrote a turn in the chat.
+    let phone_turn = PhoneTurn {
+        role: Role::User,
+        time: "2026-12-03T12:00:00Z".into(),
+        text: "The door is blue, by the way.".into(),
+    };
+    let push = Push {
+        id: id.clone(),
+        seen: Some(last_turn_time(&rig, &id)),
+        turns: vec![phone_turn],
+    };
+    let taken = rig.chat.take_from_phone(&push, &|| false).unwrap();
+    assert!(!taken.forked, "{taken:?}");
+    assert_eq!((taken.id.as_str(), taken.added), (id.as_str(), 1));
+
+    // The session did not see that turn: Claude Code starts a new session, from the records, and
+    // the phone's turn is in what it is told.
+    rig.send(&id, "third");
+    let third = blocks(&rig);
+    assert_eq!(third.len(), 3, "{third:?}");
+    assert!(third[0].starts_with("<system-reminder>\n"), "{third:?}");
+    assert!(
+        third[0].contains("User: first\nAssistant: claude says"),
+        "{third:?}"
+    );
+    assert!(
+        third[0].contains("User: The door is blue, by the way."),
+        "{third:?}"
+    );
+    assert_eq!(third[1], "third");
+    let args = rig.args();
+    assert!(!args.iter().any(|a| a == "--resume"), "{args:?}");
+    let session = after(&args, "--session-id").to_owned();
+    assert_ne!(session, id, "a used id is not taken again");
+    // And that session is the one the next turn continues.
+    rig.send(&id, "fourth");
+    assert_eq!(after(&rig.args(), "--resume"), session);
+    assert_eq!(blocks(&rig), ["fourth"]);
+    // The same turn sent again changes nothing: the next turn goes on in the session.
+    let again = rig.chat.take_from_phone(&push, &|| false).unwrap();
+    assert_eq!((again.forked, again.added), (false, 0));
+    rig.send(&id, "fifth");
+    assert_eq!(after(&rig.args(), "--resume"), session);
+    assert_eq!(blocks(&rig), ["fifth"]);
 }
 
 /// The way `claude` is told apart per launch: `case $n` below picks a script by the launch's

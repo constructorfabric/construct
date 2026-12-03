@@ -1465,6 +1465,7 @@ mod sync {
     use connectors::{Author, Record, Role as ChatRole, ToolCall, ToolResult, Turn};
     use construct_agent::activity::rules::{SessionMinutes, minute_number};
     use construct_agent::activity::screen_time::Block;
+    use construct_agent::chat::from_phone::{Push, Taken};
     use construct_agent::dashboard::Source;
     use construct_agent::dashboard_numbers::{Data as Activity, respond};
     use construct_agent::phone::MIN_PROTOCOL;
@@ -1494,6 +1495,8 @@ mod sync {
         inner: Mutex<Inner>,
         broken: AtomicBool,
         reads: AtomicUsize,
+        /// The pushes of chats the engine handed over, in order.
+        pushes: Mutex<Vec<Push>>,
     }
 
     fn fact(id: &str, text: &str) -> Value {
@@ -1542,6 +1545,7 @@ mod sync {
                         id: "c1".into(),
                         title: "First".into(),
                         started: "2026-11-01T10:00:00Z".into(),
+                        origin: "computer",
                         items: vec![message("user", CHAT_TEXT)],
                     }],
                     sessions: vec![session(
@@ -1557,6 +1561,7 @@ mod sync {
                 }),
                 broken: AtomicBool::new(false),
                 reads: AtomicUsize::new(0),
+                pushes: Mutex::new(Vec::new()),
             })
         }
 
@@ -1588,6 +1593,16 @@ mod sync {
         fn chats(&self) -> Result<Vec<ChatRead>, Reason> {
             self.check()?;
             Ok(self.inner.lock().unwrap().chats.clone())
+        }
+
+        fn take_chat(&self, push: &Push, _: &dyn Fn() -> bool) -> Result<Taken, Reason> {
+            self.check()?;
+            self.pushes.lock().unwrap().push(push.clone());
+            Ok(Taken {
+                id: push.id.clone(),
+                forked: false,
+                added: push.turns.len(),
+            })
         }
 
         fn document(&self) -> Result<Option<Value>, Reason> {
@@ -1696,12 +1711,50 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn a_paired_phone_pushes_a_chat_over_the_channel_and_is_told_what_was_stored() {
+        let rig = rig().await;
+        let mut phone = rig.phone().await;
+        let turns = json!([
+            {"role": "user", "time": "2026-11-30T08:00:00Z", "text": "Where is the folder?"},
+            {"role": "assistant", "time": "2026-11-30T08:00:07Z", "text": "On the shelf."},
+        ]);
+        phone
+            .send(
+                &json!({"cmd": "sync-push-chat", "id": "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10",
+                "seen": null, "turns": turns}),
+            )
+            .await;
+        let answer = phone.recv().await.unwrap();
+        assert_eq!(
+            answer,
+            json!({"ok": true, "format": 2, "id": "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10",
+                "forked": false, "added": 2})
+        );
+        let pushes = rig.fake.pushes.lock().unwrap().clone();
+        assert_eq!(pushes.len(), 1);
+        assert_eq!(pushes[0].seen, None);
+        assert_eq!(pushes[0].turns[1].text, "On the shelf.");
+        assert_eq!(pushes[0].turns[0].time, "2026-11-30T08:00:00Z");
+        // The same connection goes on with a read, and a push that is not valid stores nothing.
+        phone
+            .send(&json!({"cmd": "sync-push-chat", "id": "c1", "turns": []}))
+            .await;
+        assert_eq!(
+            phone.recv().await.unwrap(),
+            json!({"error": "invalid sync request"})
+        );
+        phone.send(&json!({"cmd": "sync-chats"})).await;
+        assert_eq!(phone.recv().await.unwrap()["ok"], true);
+        assert_eq!(rig.fake.pushes.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_paired_phone_gets_the_facts_the_chats_and_the_numbers_and_a_stranger_gets_nothing() {
         let rig = rig().await;
         let mut phone = rig.phone().await;
 
         let (facts, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
-        assert_eq!(page["format"], 1);
+        assert_eq!(page["format"], 2);
         assert_eq!(
             facts,
             vec![json!({
@@ -1714,7 +1767,7 @@ mod sync {
         assert_eq!(
             chats,
             vec![json!({"kind": "chat", "id": "c1", "title": "First",
-                        "started": "2026-11-01T10:00:00Z", "count": 1})]
+                        "started": "2026-11-01T10:00:00Z", "origin": "computer", "count": 1})]
         );
         let (items, _) = pull(&mut phone, json!({"cmd": "sync-chat", "id": "c1"})).await;
         assert_eq!(items, vec![message("user", CHAT_TEXT)]);
@@ -1921,7 +1974,7 @@ mod sync {
         });
         let mut phone = rig.phone().await;
         let (items, page) = pull(&mut phone, json!({"cmd": "sync-chat", "id": "c1"})).await;
-        assert_eq!(page["format"], 1);
+        assert_eq!(page["format"], 2);
         assert_eq!(items.len(), 3);
         assert_eq!(items[1]["kind"], "sticker");
         // What a reader of format 1 does: keep the kinds it knows.
@@ -2875,7 +2928,10 @@ mod sync {
                 Arc::clone(&rig.fake) as Arc<dyn Data>,
                 Arc::new(Zone(chrono_tz::Europe::Berlin, "Europe/Berlin".into())),
             )
-            .with_erasing(Arc::new(move || flag.load(Ordering::SeqCst))),
+            .with_erasing(
+                Arc::new(move || flag.load(Ordering::SeqCst)),
+                Arc::new(|| 0),
+            ),
         )));
         let mut phone = rig.phone().await;
         for command in ["sync-check", "sync-facts", "sync-chats", "sync-dashboard"] {
@@ -2883,11 +2939,26 @@ mod sync {
             let answer = phone.recv().await.unwrap();
             assert_eq!(answer, json!({"error": "erasing"}), "{command}");
         }
+        // The one command that writes is refused too, and nothing is stored.
+        let push = json!({"cmd": "sync-push-chat", "id": "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10",
+            "seen": null, "turns": [{"role": "user", "time": "2026-11-30T08:00:00Z",
+                "text": "Where is the folder?"}]});
+        phone.send(&push).await;
+        assert_eq!(
+            phone.recv().await.unwrap(),
+            json!({"error": "erasing"}),
+            "sync-push-chat"
+        );
+        assert!(rig.fake.pushes.lock().unwrap().is_empty());
         erasing.store(false, Ordering::SeqCst);
         phone.send(&json!({"cmd": "sync-check"})).await;
         let answer = phone.recv().await.unwrap();
         assert_eq!(answer["ok"], true, "{answer}");
         assert!(answer["reset"].is_string());
+        // And it is taken again after.
+        phone.send(&push).await;
+        assert_eq!(phone.recv().await.unwrap()["added"], 1);
+        assert_eq!(rig.fake.pushes.lock().unwrap().len(), 1);
     }
 
     /// The first copy of a history of about 140,000 prompts in 30 days, timed. Run it with

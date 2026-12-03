@@ -11,7 +11,9 @@ use opaque_ke::{
 use rand::rngs::OsRng;
 use ring::{digest, hmac};
 
-/// The longest line, in bytes, that either side sends or accepts on the phone channel.
+/// The longest line, in bytes, that either side sends or accepts on the phone channel. The agent
+/// does not read a longer one: it closes the connection without an answer, as for any line it does
+/// not expect. A sender measures every line it writes and splits what does not fit.
 pub const MAX_LINE: usize = 16 * 1024;
 /// The digits of the code a person types.
 pub const CODE_DIGITS: usize = 8;

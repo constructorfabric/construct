@@ -99,6 +99,7 @@ mod unix {
                             id: text(c, "id"),
                             title: text(c, "title"),
                             started: text(c, "started"),
+                            origin: "computer",
                             items: c["items"].as_array().cloned().unwrap_or_default(),
                         })
                         .collect()

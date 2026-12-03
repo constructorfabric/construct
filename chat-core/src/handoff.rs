@@ -7,12 +7,15 @@
 //! whose records after that pair hold anything but hidden calls (a turn a model answered, a message
 //! written elsewhere) has turns the session has not seen: the next turn starts a new session and
 //! gets the conversation from the records, as `earlier` writes it.
+//!
+//! The hidden `chat_origin` call (where a conversation was started) is another kind of note: it is
+//! hidden and left out of what a model is shown, as the marker is, but it names no session, so it
+//! neither makes a session seen nor counts as a turn a session has not seen.
 
 use std::collections::HashSet;
 
 use connectors::{Record, Role, ToolCall};
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::recall;
 
@@ -20,16 +23,31 @@ use crate::recall;
 pub(super) const SEEN: &str = "claude_session";
 /// The result of that call.
 pub(super) const SEEN_RESULT: &str = "seen";
+/// The name of the hidden call that says where a conversation was started when that was not this
+/// computer (a phone sent it). Its arguments name the origin; a conversation without it was
+/// started here.
+pub const ORIGIN: &str = "chat_origin";
+/// The result of that call.
+pub const ORIGIN_RESULT: &str = "noted";
 /// Most bytes of the earlier conversation handed to a new session; the oldest part is left out.
 const EARLIER_LIMIT: usize = 200 * 1024;
 /// Most bytes of one tool result handed over.
 const RESULT_LIMIT: usize = 2000;
 
-/// Whether a call of this name is stored for the chat's own use, and shown to no one: the facts
-/// and the marker of a session. A reader of the records that shows tool calls leaves these out.
+/// Whether a call of this name is stored for the chat's own use, and shown to no one: the facts,
+/// the marker of a session and the origin of the conversation. A reader of the records that shows
+/// tool calls leaves these out.
 #[must_use]
 pub fn hidden(name: &str) -> bool {
-    name == recall::NAME || name == SEEN
+    name == recall::NAME || name == SEEN || name == ORIGIN
+}
+
+/// Whether a call of this name is one the chat stored for itself and no model was offered: the
+/// marker of a session ([`SEEN`]) and the note of where the conversation was started
+/// ([`ORIGIN`]). They are left out of what a model is shown. Only [`SEEN`] says what a session has
+/// seen; the origin is a note and never counts for a session.
+fn is_own_call(name: &str) -> bool {
+    name == SEEN || name == ORIGIN
 }
 
 /// The arguments of the marker for `session`.
@@ -42,7 +60,7 @@ pub(super) fn marker_arguments(session: &str) -> String {
 fn marked_session(arguments: &str) -> Option<String> {
     let value: Value = serde_json::from_str(arguments).ok()?;
     let id = value.get("session")?.as_str()?;
-    (Uuid::parse_str(id).ok()?.hyphenated().to_string() == id).then(|| id.to_owned())
+    crate::chat::valid_id(id).then(|| id.to_owned())
 }
 
 /// The last marker in `records`, with the records after it.
@@ -81,12 +99,12 @@ pub(super) fn used(records: &[Record]) -> bool {
     last_marker(records).is_some()
 }
 
-/// `records` without the markers, for a model: it was never offered that call.
-pub(super) fn without_markers(records: Vec<Record>) -> Vec<Record> {
+/// `records` without the chat's own calls that were never offered to a model (see [`is_own_call`]).
+pub(super) fn without_own_calls(records: Vec<Record>) -> Vec<Record> {
     let ids: HashSet<String> = records
         .iter()
         .filter_map(|r| match r {
-            Record::ToolCall(c) if c.name == SEEN => Some(c.call_id.clone()),
+            Record::ToolCall(c) if is_own_call(&c.name) => Some(c.call_id.clone()),
             _ => None,
         })
         .collect();
@@ -96,7 +114,7 @@ pub(super) fn without_markers(records: Vec<Record>) -> Vec<Record> {
     records
         .into_iter()
         .filter(|r| match r {
-            Record::ToolCall(c) => c.name != SEEN,
+            Record::ToolCall(c) => !is_own_call(&c.name),
             Record::ToolResult(t) => !ids.contains(&t.call_id),
             _ => true,
         })
@@ -304,11 +322,22 @@ mod tests {
         let mut records = vec![turn(Role::User, "hi")];
         records.extend(pair("a", SEEN, &marker_arguments(S1), SEEN_RESULT));
         records.extend(pair("b", recall::NAME, "{}", "No facts."));
-        let kept = without_markers(records);
+        records.extend(pair("c", ORIGIN, r#"{"origin":"phone"}"#, ORIGIN_RESULT));
+        let kept = without_own_calls(records);
         assert_eq!(kept.len(), 3);
         assert!(
             kept.iter()
-                .all(|r| !matches!(r, Record::ToolCall(c) if c.name == SEEN))
+                .all(|r| !matches!(r, Record::ToolCall(c) if c.name == SEEN || c.name == ORIGIN))
         );
+    }
+
+    #[test]
+    fn the_origin_of_a_conversation_is_hidden_and_does_not_make_a_session_stale() {
+        assert!(hidden(ORIGIN));
+        let mut records = vec![turn(Role::User, "hi")];
+        records.extend(pair("a", SEEN, &marker_arguments(S1), SEEN_RESULT));
+        records.extend(pair("c", ORIGIN, r#"{"origin":"phone"}"#, ORIGIN_RESULT));
+        assert_eq!(session(&records).as_deref(), Some(S1));
+        assert!(!earlier(&records).contains(ORIGIN));
     }
 }

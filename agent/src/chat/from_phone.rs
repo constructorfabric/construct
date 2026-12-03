@@ -1,0 +1,331 @@
+//! The conversations a paired phone sends to the computer.
+//!
+//! A phone sends the turns it wrote, in a conversation it started or in one that it copied from the
+//! computer. They are stored in the chat's own records, through the file store the chat answers
+//! with, so `chat-list` and `chat-get` show them, the facts are learned from them and their time is
+//! counted, as for the turns of the chat itself. A turn keeps the time the phone gave it and the
+//! conversation keeps the phone's id. The times are never used to order the turns: the records are
+//! in the order they were stored, and a turn is found by the time it carries.
+//!
+//! **What the phone had seen.** A push says `seen`: the time of the last item of the conversation
+//! that the phone knows the computer has (one it copied from the computer, or one it pushed before),
+//! or nothing, for a conversation of which it has seen nothing. A `seen` that no item of the stored
+//! conversation has (it was deleted, say) is refused as `unknown seen`, and nothing is stored: the
+//! phone sends the conversation again from its start. Several items with the time `seen` are the
+//! last of them. The records the computer holds after that item are what the phone has not seen.
+//! When there are none, the turns are stored after the last record. When there are some, both sides
+//! wrote after `seen`, and the phone's turns do not go into the computer's conversation, which is
+//! left as it is: the earlier part (up to `seen`) and the phone's turns are stored as a new
+//! conversation, the fork, and the phone is told its id. This is the one place that says when a
+//! conversation forks; the wire side of the push is in [`crate::phone::push`].
+//!
+//! **The id of a fork** is made from the phone's id of the conversation, `seen` and the first turn
+//! of the push (its time, role and text). A push that is sent again makes no second fork, and a
+//! later push that starts the same way (a longer run of the same turns) adds its further turns to
+//! the same fork; a push that starts another way makes another fork.
+//!
+//! A push whose turns are all stored already, in order and right after `seen`, adds nothing, whatever
+//! has been stored after them since.
+//!
+//! **Under the intake.** The records are read and written while no message of the person is
+//! checked and stored, and no marker of a Claude Code session is written (see
+//! `chat_core::Chat::with_intake`), and while the store is held, so that a message of the person
+//! that is stored meanwhile is either seen by the check or stored after the turns, and the marker
+//! of a session is never written after a phone turn it did not see. A phone turn of either role
+//! that lands while a Claude Code answer runs gives that answer no marker: the next turn starts a
+//! session from the records.
+
+use std::collections::HashSet;
+use std::io;
+
+use chat_core::chat::valid_id;
+use chat_core::handoff;
+use connectors::{Author, Record, Role, ToolCall, ToolResult, Turn};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Chat, SOURCE};
+use crate::phone::sync::digest;
+use crate::records::{FileSink, Sink, turn_key};
+use crate::sync::lock;
+
+/// The origin of a conversation the computer started: it has no marker.
+pub const COMPUTER: &str = "computer";
+/// The origin of a conversation the phone started.
+pub const PHONE: &str = "phone";
+/// The origin of a fork: the computer's conversation, continued on the phone.
+pub const CONTINUED: &str = "continued";
+
+/// The most turns of one push. It is only a bound: a push is also one line of the channel, so the
+/// phone sends fewer when they are long (see [`crate::phone::push`]).
+pub const MAX_TURNS: usize = 200;
+
+/// One turn the phone wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhoneTurn {
+    pub role: Role,
+    /// RFC 3339, UTC, as the phone has it.
+    pub time: String,
+    pub text: String,
+}
+
+/// What a phone sends for one conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Push {
+    /// The phone's id of the conversation: a lower case, hyphenated UUID.
+    pub id: String,
+    /// The time of the last item of the conversation the phone knows the computer has; `None` for
+    /// a conversation of which the phone has seen nothing from the computer.
+    pub seen: Option<String>,
+    /// The turns, in the order the phone wrote them.
+    pub turns: Vec<PhoneTurn>,
+}
+
+/// What became of a push.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// The conversation the turns are in: the phone's own id, or that of the fork.
+    pub id: String,
+    pub forked: bool,
+    /// How many turns were stored now; turns that were stored before are not counted.
+    pub added: usize,
+}
+
+/// Where the conversation in `records` was started: [`PHONE`], [`CONTINUED`] or [`COMPUTER`].
+#[must_use]
+pub fn origin_of(records: &[Record]) -> &'static str {
+    records
+        .iter()
+        .find_map(|r| match r {
+            Record::ToolCall(c) if c.name == handoff::ORIGIN => {
+                let value: Value = serde_json::from_str(&c.arguments).ok()?;
+                match value.get("origin").and_then(Value::as_str) {
+                    Some(PHONE) => Some(PHONE),
+                    Some(CONTINUED) => Some(CONTINUED),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .unwrap_or(COMPUTER)
+}
+
+/// What a phone sees of a conversation: the turns and the calls of tools it is shown.
+fn visible(record: &Record) -> bool {
+    match record {
+        Record::Turn(_) => true,
+        Record::ToolCall(c) => !handoff::hidden(&c.name),
+        Record::ToolResult(_) | Record::Mark(_) => false,
+    }
+}
+
+fn turn_of(id: &str, turn: &PhoneTurn) -> Turn {
+    Turn {
+        tool: SOURCE.into(),
+        session: id.into(),
+        time: turn.time.clone(),
+        folder: String::new(),
+        branch: String::new(),
+        role: turn.role,
+        author: Author::Unknown,
+        text: turn.text.clone(),
+        tools: Vec::new(),
+    }
+}
+
+/// How many of the turns are stored, in order, at the start of `unseen`.
+fn stored_prefix(unseen: &[&Record], turns: &[Turn]) -> usize {
+    unseen
+        .iter()
+        .zip(turns)
+        .take_while(
+            |(record, turn)| matches!(record, Record::Turn(t) if turn_key(t) == turn_key(turn)),
+        )
+        .count()
+}
+
+/// The id of the fork a push makes: a UUID made from the phone's id, `seen` and the first turn of
+/// the push, so that a push sent again, and a later one that starts the same way, share a fork.
+fn fork_id(push: &Push) -> Option<String> {
+    let first = push.turns.first()?;
+    let role = match first.role {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+    };
+    let text = digest(&[
+        b"fork",
+        push.id.as_bytes(),
+        push.seen.as_deref().unwrap_or("").as_bytes(),
+        first.time.as_bytes(),
+        role.as_bytes(),
+        first.text.as_bytes(),
+    ]);
+    Uuid::parse_str(text.get(..32)?)
+        .ok()
+        .map(|u| u.hyphenated().to_string())
+}
+
+/// `record` as part of the conversation `id`.
+fn moved(record: &Record, id: &str) -> Record {
+    let mut record = record.clone();
+    match &mut record {
+        Record::Turn(r) => r.session = id.into(),
+        Record::ToolCall(r) => r.session = id.into(),
+        Record::ToolResult(r) => r.session = id.into(),
+        Record::Mark(r) => r.session = id.into(),
+    }
+    record
+}
+
+/// The hidden call, and its result, that say where the conversation `id` was started.
+fn origin_records(id: &str, time: &str, origin: &str) -> [Record; 2] {
+    let call_id = "call_origin".to_owned();
+    [
+        Record::ToolCall(ToolCall {
+            tool: SOURCE.into(),
+            session: id.into(),
+            time: time.into(),
+            call_id: call_id.clone(),
+            name: handoff::ORIGIN.into(),
+            arguments: json!({ "origin": origin }).to_string(),
+        }),
+        Record::ToolResult(ToolResult {
+            tool: SOURCE.into(),
+            session: id.into(),
+            time: time.into(),
+            call_id,
+            text: handoff::ORIGIN_RESULT.into(),
+        }),
+    ]
+}
+
+/// The turns and the calls of the earlier part of a conversation, as the fork keeps them: the
+/// results of the calls it keeps, and nothing hidden (the facts of the moment, the marker of a
+/// session of Claude Code, which has not seen the fork).
+fn earlier_part(records: &[Record]) -> Vec<&Record> {
+    let calls: HashSet<&str> = records
+        .iter()
+        .filter_map(|r| match r {
+            Record::ToolCall(c) if !handoff::hidden(&c.name) => Some(c.call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    records
+        .iter()
+        .filter(|r| match r {
+            Record::Turn(_) => true,
+            Record::ToolCall(c) => !handoff::hidden(&c.name),
+            Record::ToolResult(t) => calls.contains(t.call_id.as_str()),
+            Record::Mark(_) => false,
+        })
+        .collect()
+}
+
+/// Writes a conversation the phone's turns go into: its origin when it has none yet, the part
+/// earlier than the phone's turns when it is a fork (copied: nobody is told of it), and the turns
+/// (told to the observer and the recorder, as the chat's own are). Answers how many turns were
+/// stored now.
+fn write_all(
+    sink: &mut FileSink,
+    target: &str,
+    origin: Option<&str>,
+    earlier: &[&Record],
+    turns: &[Turn],
+) -> io::Result<usize> {
+    if let Some(origin) = origin {
+        let time = earlier
+            .first()
+            .map(|r| r.time())
+            .or_else(|| turns.first().map(|t| t.time.as_str()))
+            .unwrap_or_default();
+        for record in origin_records(target, time, origin) {
+            sink.copy(&record)?;
+        }
+    }
+    for record in earlier {
+        sink.copy(&moved(record, target))?;
+    }
+    let mut added = 0;
+    for turn in turns {
+        let turn = Turn {
+            session: target.into(),
+            ..turn.clone()
+        };
+        if sink.append(&Record::Turn(turn))? {
+            added += 1;
+        }
+    }
+    sink.flush_session(SOURCE, target)?;
+    Ok(added)
+}
+
+impl Chat {
+    /// Stores the turns a phone sent into the chat's records, or into a fork of the conversation
+    /// when both sides have written since the phone last saw it (see the module). `erased` is
+    /// asked once the store is held, under the intake and the lock of the store, and nothing is
+    /// written when it says yes (see `manage::Manager::erasures`).
+    ///
+    /// # Errors
+    /// With a fixed reason when the id is not a conversation id, there is no turn, `seen` is in no
+    /// item of the conversation (`unknown seen`), everything is being erased (`erasing`), or the
+    /// records cannot be read or written.
+    pub fn take_from_phone(
+        &self,
+        push: &Push,
+        erased: &dyn Fn() -> bool,
+    ) -> Result<Taken, &'static str> {
+        if !valid_id(&push.id) || push.turns.is_empty() {
+            return Err("invalid chat");
+        }
+        self.core.with_intake(|| self.store_push(push, erased))
+    }
+
+    fn store_push(&self, push: &Push, erased: &dyn Fn() -> bool) -> Result<Taken, &'static str> {
+        let turns: Vec<Turn> = push.turns.iter().map(|t| turn_of(&push.id, t)).collect();
+        // The whole of it under the lock of the store, which the erasure empties the store under.
+        let mut sink = lock(&self.sink);
+        if erased() {
+            return Err("erasing");
+        }
+        let stored = sink
+            .read_session(SOURCE, &push.id)
+            .map_err(|_| "cannot read")?;
+        let from = match push.seen.as_deref() {
+            None => 0,
+            // The last item with that time: two items of one time are both known to the phone
+            // when its last one has it.
+            Some(time) => {
+                stored
+                    .iter()
+                    .rposition(|r| visible(r) && r.time() == time)
+                    .ok_or("unknown seen")?
+                    + 1
+            }
+        };
+        let unseen: Vec<&Record> = stored[from..].iter().filter(|r| visible(r)).collect();
+        let matched = stored_prefix(&unseen, &turns);
+        if matched == turns.len() {
+            return Ok(Taken {
+                id: push.id.clone(),
+                forked: false,
+                added: 0,
+            });
+        }
+        let forked = unseen.len() > matched;
+        let taken = if forked {
+            let id = fork_id(push).ok_or("invalid chat")?;
+            let earlier = earlier_part(&stored[..from]);
+            let added = write_all(&mut sink, &id, Some(CONTINUED), &earlier, &turns);
+            added.map(|added| Taken { id, forked, added })
+        } else {
+            let started = stored.iter().all(|r| !visible(r)).then_some(PHONE);
+            let added = write_all(&mut sink, &push.id, started, &[], &turns);
+            added.map(|added| Taken {
+                id: push.id.clone(),
+                forked,
+                added,
+            })
+        };
+        taken.map_err(|_| "cannot save")
+    }
+}
