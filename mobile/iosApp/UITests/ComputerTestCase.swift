@@ -35,6 +35,11 @@ class ComputerTestCase: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
     }
 
+    /// A button whose label starts with `start`: a row of the Memory page opens its thing, so it is a button.
+    func button(startingWith start: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+    }
+
     private func enter(_ text: String, in field: XCUIElement) {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()

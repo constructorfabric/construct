@@ -4,9 +4,9 @@ final class MovingBetweenPagesTests: XCTestCase {
     private let titles = ["Chat", "Memory", "Dashboard", "Glasshouse", "Settings"]
     private let app = XCUIApplication()
 
-    /// The row of the sample project on the Memory page; the row is one element whose label starts with its name.
+    /// The row of the sample project on the Memory page; the row is one button whose label starts with its name.
     private var projectRow: XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Construct Browser onboarding")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Construct Browser onboarding")).firstMatch
     }
 
     override func setUp() {
