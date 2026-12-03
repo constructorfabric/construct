@@ -37,7 +37,8 @@ a field needs no migration; adding a required field or renaming a field or a con
 
 The linked profile is kept in the `thing`, `link` and `learned` tables: the things of the computer's profile
 (`sync-facts` sends them as `thing` items), the links between them and the tools that taught the profile each one.
-The `fact` items that the same command still sends first are the old four-category facts, and the copy ignores them.
+The `fact` items that the same command still sends first are the old four-category facts, and the copy ignores them,
+unless the page has no `thing` at all (a computer that cannot serve the profile): then they are kept as things.
 The chat gets the things grouped by kind, as the computer's own profile route gives them, also when the computer is
 off. Version 5 of the copy dropped the old facts and forgot their token, so the next sync copies the profile whole.
 

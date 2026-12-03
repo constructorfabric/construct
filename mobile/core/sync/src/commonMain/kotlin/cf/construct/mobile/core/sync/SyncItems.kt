@@ -32,6 +32,23 @@ internal fun thing(item: JsonObject): MemoryFact? =
         )
     }
 
+/**
+ * An old four-category `fact` item as a thing, for a computer that sends no `thing` items (an agent from before the
+ * linked profile, or a gear with no profile route): its facts are then the only profile it has.
+ */
+internal fun legacyFact(item: JsonObject): MemoryFact? =
+    readOrNull {
+        item.text("kind").takeIf { it == "fact" }.required()
+        val kind = item.text("entity_kind").required().lowercase()
+        MemoryFact(
+            factId = item.text("id").required(),
+            entityKind = kind,
+            property = item.text("property").required(),
+            value = item["value"]?.takeUnless { it is JsonNull }.required(),
+            storedAt = item.text("time").required(),
+        )
+    }
+
 /** A link between two things of the profile, or null for one in a shape this app does not know. */
 internal fun link(item: JsonObject): MemoryLink? =
     readOrNull {

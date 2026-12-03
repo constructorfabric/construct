@@ -270,6 +270,27 @@ class SyncEngineTest {
         }
 
     @Test
+    fun aComputerThatSendsNoThingsHasItsOldFactsKeptAsThings() =
+        runTest {
+            computer.facts = listOf(oldFact("old1"), oldFact("old2"))
+            assertEquals(SyncResult.Done, engine.sync())
+            val things = copy.facts().facts
+            assertEquals(listOf("old1", "old2"), things.map { it.factId })
+            assertEquals("skill", things.first().entityKind)
+            assertNotNull(copy.syncRecord().factsToken)
+        }
+
+    @Test
+    fun theLastCountOfTheMemoryStepIsTheItemsItCounted() =
+        runTest {
+            computer.facts = listOf(oldFact("old1"), fact("t1"), fact("t2"), link("t1", "t2"))
+            val seen = mutableListOf<StepProgress>()
+            engine.sync { seen += it }
+            val last = seen.last { it.step == SyncStep.MEMORY }
+            assertEquals(StepProgress(SyncStep.MEMORY, 4, 4, done = true), last)
+        }
+
+    @Test
     fun aThingKeepsItsSpaceItsOwnerAndThatItWasCut() =
         runTest {
             computer.facts =
