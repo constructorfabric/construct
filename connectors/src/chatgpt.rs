@@ -123,6 +123,23 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_app_writes_another_originator_and_its_sessions_split_the_same_way() {
+        let chat = meta(
+            CHAT,
+            &format!(
+                r#""originator":"codex_work_desktop","source":"vscode","cwd":"{CHAT_FOLDER}","runtime_workspace_roots":["/Users/p/Documents/Codex"]"#
+            ),
+        );
+        let project = meta(
+            PROJECT,
+            r#""originator":"codex_work_desktop","source":"vscode","cwd":"/w/app","runtime_workspace_roots":["/w/app"]"#,
+        );
+        let (chats, others) = split("newer", &[(CHAT, chat), (PROJECT, project)]);
+        assert_eq!(chats, [rollout(CHAT)]);
+        assert_eq!(others, [rollout(PROJECT)]);
+    }
+
+    #[test]
     fn a_session_that_may_work_outside_the_workspace_or_in_the_workspace_itself_stays_codex() {
         // A project next to the workspace.
         let both = meta(
