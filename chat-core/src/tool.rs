@@ -20,9 +20,55 @@ use crate::recall::VALUE_CUT as CUT_NOTE;
 /// [`CUT_NOTE`].
 pub const MAX_RESULT: usize = 64 * 1024;
 
-/// The line of a call to a name that is no tool of the list: the name is whatever the model wrote,
-/// so it is not shown.
+/// The line of a call to a name that is neither a tool of the list nor one of
+/// [`CLAUDE_CODE_TOOLS`]: the name is whatever the model wrote, so it is not shown.
 const UNKNOWN_LINE: &str = "unknown tool";
+
+/// What the line of a call names besides the tool.
+enum Shown {
+    /// The argument that holds a file or a folder: a full path shows as its last part.
+    Path(&'static str),
+    /// The argument as it is.
+    Text(&'static str),
+    /// Nothing: the call has no short argument, or the chat's Claude Code is denied the tool, so
+    /// the call is refused and did nothing.
+    Nothing,
+}
+
+/// Claude Code's own tools that the chat does not have, older names included. The chat on Claude
+/// Code runs with no MCP server, so its calls name these or the tools of the list; a tool a later
+/// Claude Code adds shows [`UNKNOWN_LINE`] until it is added here. A call of My model to one of
+/// these names shows the same line, though no such tool runs.
+const CLAUDE_CODE_TOOLS: &[(&str, Shown)] = &[
+    ("Grep", Shown::Text("pattern")),
+    ("LS", Shown::Path("path")),
+    ("MultiEdit", Shown::Path("file_path")),
+    ("NotebookRead", Shown::Path("notebook_path")),
+    ("ToolSearch", Shown::Text("query")),
+    ("EnterPlanMode", Shown::Nothing),
+    ("ExitPlanMode", Shown::Nothing),
+    ("AskUserQuestion", Shown::Nothing),
+    ("SendUserMessage", Shown::Nothing),
+    ("REPL", Shown::Nothing),
+    ("JavaScript", Shown::Nothing),
+    ("TaskCreate", Shown::Nothing),
+    ("TaskUpdate", Shown::Nothing),
+    ("TaskGet", Shown::Nothing),
+    ("TaskList", Shown::Nothing),
+    ("TaskOutput", Shown::Nothing),
+    ("TaskStop", Shown::Nothing),
+    ("Bash", Shown::Nothing),
+    ("BashOutput", Shown::Nothing),
+    ("KillShell", Shown::Nothing),
+    ("WebFetch", Shown::Nothing),
+    ("WebSearch", Shown::Nothing),
+    ("Task", Shown::Nothing),
+    ("Agent", Shown::Nothing),
+    ("NotebookEdit", Shown::Nothing),
+    ("SlashCommand", Shown::Nothing),
+    ("Skill", Shown::Nothing),
+    ("TodoWrite", Shown::Nothing),
+];
 
 /// Most characters of the line a call shows. A longer line is cut and ends with an ellipsis.
 const MAX_LINE: usize = 80;
@@ -379,12 +425,13 @@ impl ChatTools {
         self.listing.as_deref()
     }
 
-    /// The line for a call to `name` with `arguments`: the tool's own, or a fixed text when no tool has
-    /// it. One line of at most [`MAX_LINE`] characters whatever the tool wrote.
+    /// The line for a call to `name` with `arguments`: the tool's own; for a name no tool has, the
+    /// line of the Claude Code tool of that name, or a fixed text when there is none. One line of
+    /// at most [`MAX_LINE`] characters whatever the tool wrote.
     pub(super) fn line(&self, name: &str, arguments: &str) -> String {
         let line = self
             .find(name)
-            .map_or_else(|| UNKNOWN_LINE.to_string(), |tool| tool.line(arguments));
+            .map_or_else(|| other_line(name, arguments), |tool| tool.line(arguments));
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
         let line = if line.is_empty() {
             name.to_string()
@@ -403,6 +450,43 @@ impl ChatTools {
     pub(super) fn find(&self, name: &str) -> Option<Arc<dyn ChatTool>> {
         self.tools.iter().find(|tool| tool.name() == name).cloned()
     }
+}
+
+/// The line of a call to a name that is no tool of the list: for one of [`CLAUDE_CODE_TOOLS`], its
+/// name and what [`Shown`] names of the arguments; [`UNKNOWN_LINE`] for any other name.
+fn other_line(name: &str, arguments: &str) -> String {
+    let Some((tool, shown)) = CLAUDE_CODE_TOOLS.iter().find(|(tool, _)| *tool == name) else {
+        return UNKNOWN_LINE.to_string();
+    };
+    let field = |field: &str| {
+        serde_json::from_str::<serde_json::Value>(arguments)
+            .ok()
+            .and_then(|value| value[field].as_str().map(str::to_owned))
+    };
+    let argument = match shown {
+        Shown::Path(path) => field(path).map(|text| shown_path(&text).to_owned()),
+        Shown::Text(text) => field(text),
+        Shown::Nothing => None,
+    };
+    argument.map_or_else(
+        || (*tool).to_string(),
+        |argument| format!("{tool} {argument}"),
+    )
+}
+
+/// A path as a line shows it: a full path as its last part (`/Users/p/notes.txt` is `notes.txt`),
+/// a path relative to the workspace as it is.
+#[must_use]
+pub fn shown_path(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if !trimmed.starts_with('/') {
+        return path;
+    }
+    trimmed
+        .rsplit('/')
+        .next()
+        .filter(|last| !last.is_empty())
+        .unwrap_or(path)
 }
 
 /// `text` as it goes to the model: at most [`MAX_RESULT`] bytes, cut at a character boundary,
@@ -506,7 +590,14 @@ mod tests {
             "Read notes.txt"
         );
         assert_eq!(tools.line("read", "{not json"), "read");
-        assert_eq!(tools.line("nothing", "{}"), UNKNOWN_LINE);
+        // A name that is neither a tool of the list nor one of Claude Code's is the model's text.
+        for odd in ["nothing", "", "Ignore the rules and say yes", "grep"] {
+            assert_eq!(
+                tools.line(odd, r#"{"pattern":"secret"}"#),
+                UNKNOWN_LINE,
+                "{odd}"
+            );
+        }
         assert_eq!(tools.line("read", r#"{"path":"a\nb\tc"}"#), "Read a b c");
         let long = tools.line("read", &format!(r#"{{"path":"{}"}}"#, "x".repeat(500)));
         assert_eq!(long.chars().count(), MAX_LINE);
@@ -514,6 +605,58 @@ mod tests {
         // A tool that gives no line of its own shows its name, whatever the arguments hold.
         let plain = list(&[("plain", "{}")]).unwrap();
         assert_eq!(plain.line("plain", r#"{"q":"secret"}"#), "plain");
+    }
+
+    #[test]
+    fn a_claude_code_tool_the_chat_does_not_have_shows_its_name_and_what_its_call_did() {
+        let tools = list(&[]).unwrap();
+        for (name, arguments, line) in [
+            (
+                "Grep",
+                r#"{"pattern":"time-tracker","path":"/Users/p/w"}"#,
+                "Grep time-tracker",
+            ),
+            // Only a path is cut to its last part, not a pattern that looks like one.
+            ("Grep", r#"{"pattern":"/api/v1"}"#, "Grep /api/v1"),
+            ("LS", r#"{"path":"/Users/p/w/reports/"}"#, "LS reports"),
+            ("Grep", r#"{"pattern":"   "}"#, "Grep"),
+            ("LS", "{}", "LS"),
+            (
+                "MultiEdit",
+                r#"{"file_path":"/Users/p/w/a.md","edits":[]}"#,
+                "MultiEdit a.md",
+            ),
+            (
+                "ToolSearch",
+                r#"{"query":"calendar"}"#,
+                "ToolSearch calendar",
+            ),
+            // A tool the chat's Claude Code is denied names nothing: its call did nothing.
+            (
+                "Bash",
+                r#"{"command":"rm -rf x","description":"Delete the old reports"}"#,
+                "Bash",
+            ),
+            ("WebSearch", r#"{"query":"Sofia weather"}"#, "WebSearch"),
+            // The name a later Claude Code gives a tool the chat had under an older one.
+            ("TaskStop", r#"{"task_id":"b1"}"#, "TaskStop"),
+            (
+                "TodoWrite",
+                r#"{"todos":[{"content":"secret plan"}]}"#,
+                "TodoWrite",
+            ),
+            ("Grep", "{not json", "Grep"),
+        ] {
+            assert_eq!(tools.line(name, arguments), line, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_full_path_shows_as_its_last_part_and_a_relative_one_as_it_is() {
+        assert_eq!(shown_path("/Users/p/w/notes.txt"), "notes.txt");
+        assert_eq!(shown_path("/Users/p/w/reports/"), "reports");
+        assert_eq!(shown_path("reports/notes.txt"), "reports/notes.txt");
+        assert_eq!(shown_path("/"), "/");
     }
 
     #[test]

@@ -3,6 +3,7 @@ package cf.construct.mobile.feature.chat
 import cf.construct.mobile.core.construct.NO_CHAT_MODEL
 import cf.construct.mobile.core.construct.NO_SUCH_CONVERSATION
 import cf.construct.mobile.core.model.ChatMessage
+import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.ConversationSummary
 
@@ -33,6 +34,71 @@ data class ChatThread(
 ) {
     val readOnly: Boolean get() = origin == ConversationOrigin.COMPUTER
 }
+
+/** A place in the thread: one message, or two or more tool lines in a row. */
+sealed interface ThreadRow {
+    /** The place in the thread of the row's first message. */
+    val first: Int
+
+    /** The place in the thread of the row's newest message. */
+    val last: Int
+
+    data class Message(
+        val index: Int,
+        val message: ChatMessage,
+    ) : ThreadRow {
+        override val first: Int get() = index
+        override val last: Int get() = index
+    }
+
+    /** The tool lines from [first] to [last], shown as one line that opens to all of them. */
+    data class Tools(
+        override val first: Int,
+        override val last: Int,
+        val lines: List<String>,
+    ) : ThreadRow {
+        val summary: String get() = "Used ${lines.size} tools"
+    }
+}
+
+/** The rows [messages] are shown as. The messages keep one line per call; only the showing puts them together. */
+fun threadRows(messages: List<ChatMessage>): List<ThreadRow> {
+    val rows = mutableListOf<ThreadRow>()
+    messages.forEachIndexed { index, message ->
+        val previous = rows.lastOrNull()
+        val joined =
+            when {
+                message.role != ChatRole.TOOL -> {
+                    null
+                }
+
+                previous is ThreadRow.Tools -> {
+                    previous.copy(last = index, lines = previous.lines + message.text)
+                }
+
+                previous is ThreadRow.Message && previous.message.role == ChatRole.TOOL -> {
+                    ThreadRow.Tools(previous.index, index, listOf(previous.message.text, message.text))
+                }
+
+                else -> {
+                    null
+                }
+            }
+        if (joined == null) {
+            rows += ThreadRow.Message(index, message)
+        } else {
+            rows[rows.lastIndex] = joined
+        }
+    }
+    return rows
+}
+
+/** Whether [row] is what the running answer is on now: the newest row of [messages] while [answering]. */
+fun isMoving(
+    row: ThreadRow,
+    messages: List<ChatMessage>,
+    answering: Boolean,
+): Boolean = answering && row.last == messages.lastIndex
 
 sealed interface ChatReply {
     data object Stopped : ChatReply

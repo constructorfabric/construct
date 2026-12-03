@@ -181,6 +181,7 @@
   "ChatPage.Loading": "Loading the conversation",
   "ChatPage.LoadFailed": "The conversation cannot be shown: {{reason}}",
   "Thread.Waiting": "Waiting for the answer",
+  "ToolRun.Used": "Used {{count}} tools",
   "EmptyChat.Title": "What can I help with?",
   "EmptyChat.ExampleKnow": "What do you know about me?",
   "EmptyChat.ExampleRust": "I mostly write Rust",

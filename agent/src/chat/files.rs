@@ -40,10 +40,21 @@ pub(super) fn parse<'a, T: Deserialize<'a>>(arguments: &'a str) -> Result<T, Str
 
 /// The status line `verb` plus the text of `field` in the arguments, or `name` when there is none.
 pub(super) fn line(arguments: &str, field: &str, verb: &str, name: &str) -> String {
+    field_text(arguments, field).map_or_else(|| name.to_string(), |text| format!("{verb} {text}"))
+}
+
+/// [`line`] for a `field` that holds a path: a full path shows as its last part.
+pub(super) fn path_line(arguments: &str, field: &str, verb: &str, name: &str) -> String {
+    field_text(arguments, field).map_or_else(
+        || name.to_string(),
+        |text| format!("{verb} {}", chat_core::tool::shown_path(&text)),
+    )
+}
+
+fn field_text(arguments: &str, field: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(arguments)
         .ok()
-        .and_then(|v| v[field].as_str().map(|text| format!("{verb} {text}")))
-        .unwrap_or_else(|| name.to_string())
+        .and_then(|v| v[field].as_str().map(str::to_owned))
 }
 
 struct Read(Arc<Workspace>);
@@ -69,7 +80,7 @@ impl ChatTool for Read {
     }
 
     fn line(&self, arguments: &str) -> String {
-        line(arguments, "file_path", "Read", self.name())
+        path_line(arguments, "file_path", "Read", self.name())
     }
 
     fn run(&self, arguments: &str) -> Result<String, String> {
@@ -143,7 +154,7 @@ impl ChatTool for Write {
     }
 
     fn line(&self, arguments: &str) -> String {
-        line(arguments, "file_path", "Wrote", self.name())
+        path_line(arguments, "file_path", "Wrote", self.name())
     }
 
     fn run(&self, arguments: &str) -> Result<String, String> {
@@ -184,7 +195,7 @@ impl ChatTool for Edit {
     }
 
     fn line(&self, arguments: &str) -> String {
-        line(arguments, "file_path", "Changed", self.name())
+        path_line(arguments, "file_path", "Changed", self.name())
     }
 
     fn run(&self, arguments: &str) -> Result<String, String> {

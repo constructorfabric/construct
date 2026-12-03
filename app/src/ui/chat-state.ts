@@ -143,6 +143,44 @@ export function isMoving(thread: Thread, index: number): boolean {
   return thread.calls.some((call) => call.last === index);
 }
 
+/** A place in the thread: one message, or the tool lines from `first` to `last` in a row. */
+export type Row =
+  | { readonly kind: 'message'; readonly index: number; readonly message: ChatMessage }
+  | {
+      readonly kind: 'tools';
+      readonly first: number;
+      readonly last: number;
+      readonly lines: readonly string[];
+    };
+
+/**
+ * The rows the thread shows: two or more tool lines in a row are one row, every other message is
+ * its own. The messages keep one line per call; only the showing puts them together.
+ */
+export function threadRows(messages: readonly ChatMessage[]): readonly Row[] {
+  const rows: Row[] = [];
+  messages.forEach((message, index) => {
+    const previous = rows.at(-1);
+    if (message.role === 'tool' && previous?.kind === 'tools') {
+      rows[rows.length - 1] = { ...previous, last: index, lines: [...previous.lines, message.text] };
+    } else if (
+      message.role === 'tool' &&
+      previous?.kind === 'message' &&
+      previous.message.role === 'tool'
+    ) {
+      rows[rows.length - 1] = {
+        kind: 'tools',
+        first: previous.index,
+        last: index,
+        lines: [previous.message.text, message.text],
+      };
+    } else {
+      rows.push({ kind: 'message', index, message });
+    }
+  });
+  return rows;
+}
+
 function isBlank(thread: Thread): boolean {
   return (
     thread.conversation === '' &&

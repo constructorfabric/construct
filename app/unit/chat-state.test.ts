@@ -8,6 +8,7 @@ import {
   isAnswering,
   isMoving,
   isWaiting,
+  threadRows,
 } from '../src/ui/chat-state';
 import type { ChatAction, ChatState, Thread } from '../src/ui/chat-state';
 
@@ -303,5 +304,52 @@ describe('chatReducer, several answers', () => {
       { type: 'reloaded', conversations: [] },
     ]);
     expect(threadOf(state, 'cA')).toBeDefined();
+  });
+});
+
+describe('threadRows', () => {
+  const user = { role: 'user', text: 'hi' } as const;
+  const answer = { role: 'assistant', text: 'Let me look.' } as const;
+  const tool = (text: string) => ({ role: 'tool', text }) as const;
+
+  it('puts tool lines in a row into one row and leaves a lone line and the messages as they are', () => {
+    const messages = [
+      user,
+      tool('Grep time tracker'),
+      tool('Read week.md'),
+      tool('LS reports'),
+      answer,
+      tool('Read notes.txt'),
+      answer,
+      tool('Read a.md'),
+      tool('Read b.md'),
+    ];
+    expect(threadRows(messages)).toEqual([
+      { kind: 'message', index: 0, message: user },
+      {
+        kind: 'tools',
+        first: 1,
+        last: 3,
+        lines: ['Grep time tracker', 'Read week.md', 'LS reports'],
+      },
+      { kind: 'message', index: 4, message: answer },
+      { kind: 'message', index: 5, message: tool('Read notes.txt') },
+      { kind: 'message', index: 6, message: answer },
+      { kind: 'tools', first: 7, last: 8, lines: ['Read a.md', 'Read b.md'] },
+    ]);
+  });
+
+  it('keeps every line of the thread: the rows only show them together', () => {
+    const state = run([
+      send('a', 'hi'),
+      start('a', 'c1'),
+      { type: 'tool', call: 'a', line: 'Grep time tracker' },
+      { type: 'tool', call: 'a', line: 'Read week.md' },
+    ]);
+    const thread = activeThread(state);
+    expect(thread.messages).toHaveLength(3);
+    // The run ends on the newest line, which is the one that moves while the answer goes on.
+    expect(threadRows(thread.messages).at(-1)).toMatchObject({ kind: 'tools', last: 2 });
+    expect(isMoving(thread, 2)).toBe(true);
   });
 });

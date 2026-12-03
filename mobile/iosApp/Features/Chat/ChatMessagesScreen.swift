@@ -8,19 +8,29 @@ struct ChatMessagesScreen: View {
     let openSettings: () -> Void
 
     var body: some View {
-        let newestTool = thread.messages.lastIndex { $0.role == .tool }
         let visibleReply = Self.visibleReply(thread.reply, modelReady: state.modelReady)
         GeometryReader { space in
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
-                        ForEach(Array(thread.messages.enumerated()), id: \.offset) { index, message in
-                            ChatMessageRow(
-                                message: message,
-                                bubbleWidth: (space.size.width - 2 * ConstructTheme.Space.large)
-                                    * ConstructTheme.ControlSize.bubbleWidth,
-                                emphasized: state.answering && index == newestTool
+                        // A row's first message is its identity: messages are only ever added at the end or grown.
+                        ForEach(ChatStateKt.threadRows(messages: thread.messages), id: \.first) { row in
+                            let emphasized = ChatStateKt.isMoving(
+                                row: row,
+                                messages: thread.messages,
+                                answering: state.answering
                             )
+                            switch onEnum(of: row) {
+                            case .message(let one):
+                                ChatMessageRow(
+                                    message: one.message,
+                                    bubbleWidth: (space.size.width - 2 * ConstructTheme.Space.large)
+                                        * ConstructTheme.ControlSize.bubbleWidth,
+                                    emphasized: emphasized
+                                )
+                            case .tools(let run):
+                                ToolRun(run: run, emphasized: emphasized)
+                            }
                         }
                         if let reply = visibleReply {
                             replyNotice(reply)
@@ -91,8 +101,34 @@ private struct ChatMessageRow: View {
             ChatAnswer(text: message.text)
                 .foregroundStyle(ConstructTheme.color(.foreground))
         case .tool:
-            InlineNotice(text: message.text, icon: "ChatTool", emphasized: emphasized)
+            InlineNotice(text: message.text, icon: "ChatTool", emphasized: emphasized, busy: emphasized)
         }
+    }
+}
+
+/// Tool lines in a row: while the answer is on the newest call, the line is that call; then the count of tools.
+private struct ToolRun: View {
+    let run: ThreadRowTools
+    let emphasized: Bool
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+                ForEach(Array(run.lines.enumerated()), id: \.offset) { _, line in
+                    InlineNotice(text: line, icon: "ChatTool")
+                }
+            }
+            .padding(.top, ConstructTheme.Space.small)
+        } label: {
+            InlineNotice(
+                text: emphasized ? run.lines.last ?? run.summary : run.summary,
+                icon: "ChatTool",
+                emphasized: emphasized,
+                busy: emphasized
+            )
+        }
+        .tint(ConstructTheme.color(.mutedForeground))
     }
 }
 

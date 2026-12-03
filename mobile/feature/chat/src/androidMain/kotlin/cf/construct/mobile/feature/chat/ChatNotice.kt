@@ -44,6 +44,8 @@ internal fun ChatNotice(
     error: Boolean = false,
     icon: ImageVector = if (error) ChatIcons.alert else ChatIcons.info,
     emphasized: Boolean = false,
+    // Shows a spinner in place of the icon, for a notice about something still going on.
+    busy: Boolean = false,
     openSettings: (() -> Unit)? = null,
     retry: (() -> Unit)? = null,
 ) {
@@ -52,12 +54,16 @@ internal fun ChatNotice(
         modifier,
         horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(SmallControls.icon),
-            tint = if (error) scheme.error else scheme.onSurfaceVariant,
-        )
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(SmallControls.icon), strokeWidth = chatStroke)
+        } else {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(SmallControls.icon),
+                tint = if (error) scheme.error else scheme.onSurfaceVariant,
+            )
+        }
         Column {
             Text(
                 text,

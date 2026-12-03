@@ -132,7 +132,8 @@ impl Reader {
                     self.produced = true;
                     self.open.push(id.to_owned());
                     // The arguments as Claude Code wrote them: the chat's own tools take the
-                    // same names (`file_path`, `pattern`), so the line is the chat's.
+                    // same names (`file_path`, `pattern`), so the line is the chat's. A Claude
+                    // Code tool the chat does not have gets its line from the chat core's table.
                     let arguments = block["input"].to_string();
                     let name = block["name"].as_str().unwrap_or("tool");
                     if !step(Step::Call {

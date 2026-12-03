@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { isRecord } from '../src/agent-json';
 import { claudePrompt, expect } from './fixtures';
 import type { Session } from './fixtures';
-import { ask, assistant, configure, test, toolLines } from './chat-helpers';
+import { ask, assistant, configure, test, toolLines, toolRuns } from './chat-helpers';
 import type { Provider } from './provider';
 import { writeEarlierDashboard } from './dashboard-shared';
 import { screenshotBothThemes } from './screenshots';
@@ -133,6 +133,7 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
     { name: 'render_dashboard', arguments: {} },
   ];
   await say(page, provider, 'add a table by ticket', 'I added a table by ticket.');
+  await toolRuns(page).getByRole('button').click();
   await expect(toolLines(page)).toHaveCount(2);
   await screenshotBothThemes(page, 'dashboard-chat-lines');
   expect(results(provider, 2)[1]).toContain('By ticket');
