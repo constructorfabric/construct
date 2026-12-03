@@ -16,8 +16,9 @@ use crate::{
     for_each_line,
 };
 
-/// The app that writes a session as a chat when it has the ChatGPT app's own workspace.
-const DESKTOP_ORIGINATOR: &str = "Codex Desktop";
+/// The names the ChatGPT app writes as a session's originator: an older version the first, a
+/// newer one the second. A session of the app is a chat when it has the app's own workspace.
+const DESKTOP_ORIGINATORS: &[&str] = &["Codex Desktop", "codex_work_desktop"];
 
 /// Which of the session files in the Codex sessions directory a reader takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -423,7 +424,11 @@ impl Payload {
     /// project chosen in the app, the workspace itself included, stays Codex. Without the list
     /// of workspaces, the folder of the session decides.
     fn is_chat(&self) -> bool {
-        if self.originator.as_deref() != Some(DESKTOP_ORIGINATOR) {
+        if !self
+            .originator
+            .as_deref()
+            .is_some_and(|originator| DESKTOP_ORIGINATORS.contains(&originator))
+        {
             return false;
         }
         let Some(cwd) = self.cwd.as_deref().map(Path::new) else {
