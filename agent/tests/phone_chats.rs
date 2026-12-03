@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use connectors::Record;
@@ -93,13 +93,18 @@ impl Rig {
         }
     }
 
-    /// The engine of the phone while `erasing` says an erasure runs.
-    fn engine_erasing(&self, erasing: Arc<dyn Fn() -> bool + Send + Sync>) -> Engine {
+    /// The engine of the phone while `erasing` says an erasure runs, and `erasures` counts the
+    /// erasures begun.
+    fn engine_erasing(
+        &self,
+        erasing: Arc<dyn Fn() -> bool + Send + Sync>,
+        erasures: Arc<dyn Fn() -> u64 + Send + Sync>,
+    ) -> Engine {
         Engine::new(
             Arc::clone(&self.live) as Arc<dyn Data>,
             Arc::new(Zone(chrono_tz::Europe::Berlin, "Europe/Berlin".into())),
         )
-        .with_erasing(erasing)
+        .with_erasing(erasing, erasures)
     }
 
     /// The person types `message` in the computer's chat `conversation` (a new one for ""); the
@@ -534,6 +539,46 @@ fn the_order_of_a_chat_is_the_order_the_turns_arrived_whatever_the_phones_clock(
     );
     assert_eq!(shown[2].1, behind);
     assert_eq!(shown[3].1, ahead);
+    // What a time a day ahead does: the computer's later turn of the chat is stored after it, so
+    // that turn is a day ahead too.
+    let time = |text: &str| {
+        let at = shown.iter().find(|t| t.2 == text).unwrap();
+        chrono::DateTime::parse_from_rfc3339(&at.1).unwrap()
+    };
+    assert!(time("Back on the computer.") > time("From the fast phone."));
+}
+
+#[test]
+fn a_turn_too_long_for_a_line_goes_in_parts_that_are_stored_in_order_and_resent_for_nothing() {
+    let rig = Rig::new();
+    // The phone split one answer into three turns of one role, a millisecond apart, and sent the
+    // first two in one push and the last in the next, with the `seen` of the first.
+    let parts = [
+        (
+            "assistant",
+            "2026-11-30T09:00:00.000Z",
+            "The long answer, part one.",
+        ),
+        ("assistant", "2026-11-30T09:00:00.001Z", "Part two."),
+        ("assistant", "2026-11-30T09:00:00.002Z", "Part three."),
+    ];
+    assert_eq!(rig.push(PHONE_CHAT, None, &parts[..2])["added"], 2);
+    assert_eq!(
+        rig.push(PHONE_CHAT, Some(parts[1].1), &parts[2..])["added"],
+        1
+    );
+    // The same pushes again add nothing and fork nothing.
+    for answer in [
+        rig.push(PHONE_CHAT, None, &parts[..2]),
+        rig.push(PHONE_CHAT, Some(parts[1].1), &parts[2..]),
+    ] {
+        assert_eq!(
+            (&answer["added"], &answer["forked"]),
+            (&json!(0), &json!(false))
+        );
+    }
+    let expected: Vec<_> = parts.iter().map(|(r, t, x)| triple(r, t, x)).collect();
+    assert_eq!(shown(&rig.get(PHONE_CHAT)), expected);
 }
 
 #[test]
@@ -541,7 +586,7 @@ fn a_turn_of_a_clock_far_ahead_of_the_computers_is_refused_and_stores_nothing() 
     let rig = Rig::new();
     for far in [from_now(2 * 86_400), "2999-01-01T00:00:00Z".to_owned()] {
         let answer = rig.push(PHONE_CHAT, None, &[("user", &far, "From another year.")]);
-        assert_eq!(answer, json!({ "error": "invalid sync request" }), "{far}");
+        assert_eq!(answer, json!({ "error": "time too far ahead" }), "{far}");
     }
     assert!(rig.list().is_empty());
     // A phone that is years behind is not refused: only what would carry the chat's times away is.
@@ -731,18 +776,26 @@ fn nothing_is_stored_while_everything_is_being_erased() {
     let rig = Rig::new();
     let push = request(PHONE_CHAT, None, &FIRST);
     // An erasure that runs as the command starts.
-    let erasing = rig.engine_erasing(Arc::new(|| true));
+    let erasing = rig.engine_erasing(Arc::new(|| true), Arc::new(|| 0));
     assert_eq!(erasing.answer(&push), json!({ "error": "erasing" }));
     assert!(rig.list().is_empty());
-    // An erasure that starts after the command did, while the records are held: the store is asked
-    // again, at the write.
-    let asked = Arc::new(AtomicU32::new(0));
-    let counter = Arc::clone(&asked);
-    let late = rig.engine_erasing(Arc::new(move || {
-        counter.fetch_add(1, Ordering::SeqCst) >= 1
-    }));
+    // An erasure that begins after the command did, and may be over by the time the records are
+    // held: the count of erasures is read as the command starts and again at the write, and the
+    // check that may wait for the host is asked once.
+    let host_reads = Arc::new(AtomicU32::new(0));
+    let count_reads = Arc::new(AtomicU64::new(0));
+    let (to_host, to_count) = (Arc::clone(&host_reads), Arc::clone(&count_reads));
+    let late = rig.engine_erasing(
+        Arc::new(move || {
+            to_host.fetch_add(1, Ordering::SeqCst);
+            false
+        }),
+        // The first reading is the count as the command starts, the next one is the write's.
+        Arc::new(move || to_count.fetch_add(1, Ordering::SeqCst)),
+    );
     assert_eq!(late.answer(&push), json!({ "error": "erasing" }));
-    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    assert_eq!(host_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(count_reads.load(Ordering::SeqCst), 2);
     assert!(rig.list().is_empty());
     assert!(rig.stored(PHONE_CHAT).is_empty());
     // The chat itself refuses too, for any caller.

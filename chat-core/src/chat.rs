@@ -758,6 +758,8 @@ impl Chat {
         let mut saved = true;
         let mut gone = false;
         let mut session: Option<String> = None;
+        // The turns of this answer stored so far: any other turn after the user's is from outside.
+        let mut own = 0_usize;
         let outcome = {
             let mut step = |step: Step<'_>| -> bool {
                 if !saved {
@@ -779,11 +781,12 @@ impl Chat {
                         arguments,
                     } => {
                         let pending = std::mem::take(&mut text);
-                        if !pending.is_empty()
-                            && self.store_text(&conversation, last, pending).is_err()
-                        {
-                            saved = false;
-                            return false;
+                        if !pending.is_empty() {
+                            if self.store_text(&conversation, last, pending).is_err() {
+                                saved = false;
+                                return false;
+                            }
+                            own += 1;
                         }
                         let call = Record::ToolCall(ToolCall {
                             tool: SOURCE.into(),
@@ -813,20 +816,24 @@ impl Chat {
             };
             external.run(turn, &mut step).await
         };
-        if !text.is_empty() && self.store_text(&conversation, last, text).is_err() {
-            saved = false;
+        if !text.is_empty() {
+            if self.store_text(&conversation, last, text).is_err() {
+                saved = false;
+            } else {
+                own += 1;
+            }
         }
         if !saved {
             return End::Failed(Failure::CannotSave);
         }
         // The marker says the session has seen everything stored so far, so it is written only
-        // for an answer that ended by itself, and when nobody else stored a message meanwhile (a
-        // phone message lands before it). After a failure or a stop the harness may not have kept
+        // for an answer that ended by itself, and when nobody else stored a turn meanwhile (a
+        // phone turn lands before it). After a failure or a stop the harness may not have kept
         // the message, and the facts that came with it: the next turn then starts a session of
         // its own, from the records.
         if let (Some(id), Outcome::Done, false) = (&session, &outcome, gone)
             && self
-                .mark_unless_written_elsewhere(&conversation, since, last, id)
+                .mark_unless_written_elsewhere(&conversation, since, own, last, id)
                 .is_err()
         {
             return End::Failed(Failure::CannotSave);
@@ -839,19 +846,20 @@ impl Chat {
         }
     }
 
-    /// Store the marker of `session` unless a message of the person was stored after the turn
-    /// stored at `since` (see [`Chat::written_elsewhere`]). The look and the marker are one step
-    /// under the intake: a message stored by [`Chat::with_intake`] is either seen by the look or
-    /// stored after the marker, and never between the two.
+    /// Store the marker of `session` unless a turn that is not the answer's was stored after the
+    /// turn stored at `since` (see [`Chat::written_elsewhere`]). The look and the marker are one
+    /// step under the intake: a turn stored by [`Chat::with_intake`] is either seen by the look
+    /// or stored after the marker, and never between the two.
     fn mark_unless_written_elsewhere(
         &self,
         conversation: &str,
         since: &str,
+        own: usize,
         last: &mut Option<i64>,
         session: &str,
     ) -> io::Result<()> {
         let _intake = lock(&self.inner.intake);
-        if self.written_elsewhere(conversation, since) {
+        if self.written_elsewhere(conversation, since, own) {
             return Ok(());
         }
         self.store_marker(conversation, last, session)
@@ -867,12 +875,13 @@ impl Chat {
         work()
     }
 
-    /// Whether a message of the person was stored in the conversation after the turn stored at
-    /// `since`: nothing else of the answer is a user turn. A conversation that cannot be read, or
-    /// that no longer holds the turn, counts as written to. `chat-delete` and the erase wait for a
-    /// running answer, so the turn can only be removed by a change to the files from outside this
-    /// process; no marker is then the safe answer.
-    fn written_elsewhere(&self, conversation: &str, since: &str) -> bool {
+    /// Whether a turn other than the answer's `own` was stored in the conversation after the turn
+    /// stored at `since`: the answer stores only assistant turns, and `send` lets no other call
+    /// store one while it runs, so every turn beyond `own` came from outside, whatever its role. A
+    /// conversation that cannot be read, or that no longer holds the turn, counts as written to.
+    /// `chat-delete` and the erase wait for a running answer, so the turn can only be removed by a
+    /// change to the files from outside this process; no marker is then the safe answer.
+    fn written_elsewhere(&self, conversation: &str, since: &str, own: usize) -> bool {
         let Ok(records) = self.read(conversation) else {
             return true;
         };
@@ -884,7 +893,9 @@ impl Chat {
         };
         records[at + 1..]
             .iter()
-            .any(|r| matches!(r, Record::Turn(t) if t.role == Role::User))
+            .filter(|r| matches!(r, Record::Turn(_)))
+            .count()
+            != own
     }
 
     /// Store the `recall_facts` call and its result after the user's turn when the text of the

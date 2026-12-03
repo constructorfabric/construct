@@ -2928,7 +2928,10 @@ mod sync {
                 Arc::clone(&rig.fake) as Arc<dyn Data>,
                 Arc::new(Zone(chrono_tz::Europe::Berlin, "Europe/Berlin".into())),
             )
-            .with_erasing(Arc::new(move || flag.load(Ordering::SeqCst))),
+            .with_erasing(
+                Arc::new(move || flag.load(Ordering::SeqCst)),
+                Arc::new(|| 0),
+            ),
         )));
         let mut phone = rig.phone().await;
         for command in ["sync-check", "sync-facts", "sync-chats", "sync-dashboard"] {

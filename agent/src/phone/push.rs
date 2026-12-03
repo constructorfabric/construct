@@ -1,37 +1,40 @@
 //! The command `sync-push-chat`, the one command of the sync that writes: a paired phone sends the
-//! turns it wrote to the computer's chat records. The rest of the sync (see [`super::sync`]) only
-//! reads.
+//! turns it wrote in a chat. This is the wire contract; what the agent stores, and when a chat
+//! forks, is told in [`crate::chat::from_phone`].
 //!
-//! **Request.** One JSON line, like any other: `{"cmd": "sync-push-chat", "id": "<chat id>",
-//! "seen": "<time>" | null, "turns": [{"role": "user" | "assistant", "time": "<time>", "text":
-//! "..."}]}`.
+//! **Request.** `{"cmd": "sync-push-chat", "id": "<chat id>", "seen": "<time>" | null, "turns":
+//! [{"role": "user" | "assistant", "time": "<time>", "text": "..."}]}`.
 //!
 //! * `id` is the phone's id of the chat: a lower case, hyphenated UUID.
 //! * `seen` is the `time` of the last item of that chat that the phone has from the computer or has
 //!   pushed before; `null` when it has seen nothing of it.
-//! * A `time` is RFC 3339, in UTC, with the `T` and the `Z`. It is the phone's own: the agent
-//!   keeps it and never orders the turns by it, so the clock of the phone may be behind or ahead
-//!   of the computer's. Only a turn more than [`MAX_AHEAD`] after the computer's clock is refused:
-//!   a wrong clock would otherwise push every later turn of the chat that far into the future.
+//! * A `time` is RFC 3339, in UTC, with the `T` and the `Z`. It is the phone's own: the agent keeps
+//!   it and never uses it to order the turns, which stay in the order they were stored, so the
+//!   phone's clock may be behind or ahead of the computer's. One limit: a time more than
+//!   [`MAX_AHEAD`] after the computer's clock is refused. The computer stores its own later turns
+//!   of a chat after the latest turn the chat holds, so a time days ahead would carry them with it;
+//!   a time within the limit is kept, and does that for up to a day.
 //! * `text` is not empty. A push has at least one turn and at most
 //!   [`MAX_TURNS`](crate::chat::from_phone::MAX_TURNS), and no two of its turns have the same
-//!   `time`, `role` and `text` (the store keeps one of them, so a resend could never be told
-//!   from a push that has more).
+//!   `time`, `role` and `text` (the store keeps one of them, so a resend could never be told from a
+//!   push that has more).
 //!
-//! **The line limit.** A line of more than `phone_pairing::MAX_LINE` bytes (16 KiB) is not read: the
-//! agent closes the channel without an answer, as for any line it does not expect. So the phone
-//! sizes a push to fit, and a longer run of turns goes in several pushes, in order, each with the
-//! `seen` of the one before (the `time` of its last turn). A turn that does not fit in a line of
-//! its own is not sent. The most turns of a push is only a bound, the line is the limit.
+//! **Size.** A push is one line, and a line has a limit (see `phone_pairing::MAX_LINE`: the agent
+//! does not answer a longer one). The phone measures the JSON it writes. A longer run of turns goes
+//! in several pushes, in order, each with the `seen` of the one before (the `time` of its last
+//! turn). A turn too long for a line of its own is split into turns of the same role, in order,
+//! each a millisecond after the one before: nothing is cut or left out, and the computer's chat
+//! holds the parts one after the other.
 //!
 //! **Answer.** `{"ok": true, "format": 2, "id", "forked", "added"}`: `id` is the chat the turns are
 //! in (the phone's own, or the fork's), `forked` says it is a fork, and `added` is how many turns
-//! were stored now. A push sent again adds nothing and forks nothing. What the agent stores, and
-//! when it makes a fork, is told once, in [`crate::chat::from_phone`].
+//! were stored now.
 //!
 //! **Errors**, each `{"error": "<reason>"}`, and nothing stored for any:
 //!
 //! * `invalid sync request`: the request is not the shape above, or a rule above is broken.
+//! * `time too far ahead`: the shape is right, but a `time` is more than [`MAX_AHEAD`] after the
+//!   computer's clock: the phone's clock is wrong.
 //! * `invalid chat`: `id` is not a lower case, hyphenated UUID.
 //! * `unknown seen`: the chat holds no item with the time `seen` (it was deleted on the
 //!   computer, say). The phone sends the chat again from its start, with `seen` `null`.
@@ -49,20 +52,31 @@ use super::sync::{Data, FORMAT, failure};
 use crate::chat::from_phone::{self, PhoneTurn, Push, Taken};
 
 /// How far after the computer's clock a turn of a phone may be, in seconds: a day, for a clock
-/// that is wrong by hours or by a zone. It is a guard for the times of a chat and is not a way to
-/// order the turns.
+/// that is wrong by hours. It guards the times of a chat (see the module) and orders nothing.
 pub const MAX_AHEAD: i64 = 24 * 60 * 60;
 
-/// Answers a `sync-push-chat`: stores the turns through `data`, unless `erasing` says, as the
-/// command starts or as the records are written, that everything is being erased.
-pub(super) fn answer(data: &dyn Data, erasing: &dyn Fn() -> bool, request: &Value) -> Value {
-    let Some(push) = read_push(request, Utc::now()) else {
-        return failure("invalid sync request");
+const INVALID: &str = "invalid sync request";
+const TOO_FAR_AHEAD: &str = "time too far ahead";
+
+/// Answers a `sync-push-chat`: stores the turns through `data`, unless everything is being erased:
+/// `erasing` is asked as the command starts (it may ask the host, and wait for it), and `erasures`
+/// again as the records are written, where nothing may wait (see `Data::take_chat`).
+pub(super) fn answer(
+    data: &dyn Data,
+    erasing: &dyn Fn() -> bool,
+    erasures: &dyn Fn() -> u64,
+    request: &Value,
+) -> Value {
+    let push = match read_push(request, Utc::now()) {
+        Ok(push) => push,
+        Err(reason) => return failure(reason),
     };
+    // Counted before the check, so an erasure that runs, or ends, after this line is seen.
+    let started = erasures();
     if erasing() {
         return failure("erasing");
     }
-    match data.take_chat(&push, erasing) {
+    match data.take_chat(&push, &|| erasures() != started) {
         Ok(Taken { id, forked, added }) => json!({
             "ok": true,
             "format": FORMAT,
@@ -84,9 +98,20 @@ fn utc_time(text: &str) -> Option<DateTime<FixedOffset>> {
     DateTime::parse_from_rfc3339(text).ok()
 }
 
-/// What a `sync-push-chat` asks, read at the computer's time `now`; `None` for a request of any
-/// other shape, or one that breaks a rule of the module.
-fn read_push(request: &Value, now: DateTime<Utc>) -> Option<Push> {
+/// What a `sync-push-chat` asks, read at the computer's time `now`: the reason it is refused when
+/// it is not a push of the shape above, or has a time too far ahead.
+fn read_push(request: &Value, now: DateTime<Utc>) -> Result<Push, &'static str> {
+    let (push, times) = read_shape(request).ok_or(INVALID)?;
+    let latest = now + TimeDelta::seconds(MAX_AHEAD);
+    if times.iter().any(|time| *time > latest) {
+        return Err(TOO_FAR_AHEAD);
+    }
+    Ok(push)
+}
+
+/// The push, and the time of each of its turns, of a request of the right shape; `None` for any
+/// other, or one that breaks a rule of the module that does not need the computer's clock.
+fn read_shape(request: &Value) -> Option<(Push, Vec<DateTime<FixedOffset>>)> {
     let object = request.as_object()?;
     if object
         .keys()
@@ -107,8 +132,7 @@ fn read_push(request: &Value, now: DateTime<Utc>) -> Option<Push> {
     if turns.is_empty() || turns.len() > from_phone::MAX_TURNS {
         return None;
     }
-    let latest = now + TimeDelta::seconds(MAX_AHEAD);
-    let turns = turns
+    let (turns, times): (Vec<PhoneTurn>, Vec<_>) = turns
         .iter()
         .map(|turn| {
             let turn = turn.as_object()?;
@@ -125,18 +149,24 @@ fn read_push(request: &Value, now: DateTime<Utc>) -> Option<Push> {
             };
             let text = turn.get("text")?.as_str().filter(|t| !t.is_empty())?;
             let time = turn.get("time")?.as_str()?;
-            (utc_time(time)? <= latest).then(|| PhoneTurn {
-                role,
-                time: time.to_owned(),
-                text: text.to_owned(),
-            })
+            let at = utc_time(time)?;
+            Some((
+                PhoneTurn {
+                    role,
+                    time: time.to_owned(),
+                    text: text.to_owned(),
+                },
+                at,
+            ))
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .unzip();
     let mut distinct = HashSet::new();
     turns
         .iter()
         .all(|t| distinct.insert((t.role == Role::User, t.time.as_str(), t.text.as_str())))
-        .then_some(Push { id, seen, turns })
+        .then_some((Push { id, seen, turns }, times))
 }
 
 #[cfg(test)]
@@ -174,7 +204,10 @@ mod tests {
     #[test]
     fn a_time_is_utc_with_the_z() {
         for time in ["2026-12-03T11:00:00+02:00", "2026-12-03 11:00:00Z", "soon"] {
-            assert!(read_push(&push(&[turn("user", time, "hi")]), now()).is_none());
+            assert_eq!(
+                read_push(&push(&[turn("user", time, "hi")]), now()).err(),
+                Some(INVALID)
+            );
         }
         let seen = json!({
             "cmd": "sync-push-chat",
@@ -182,47 +215,57 @@ mod tests {
             "seen": "2026-12-03T11:00:00+02:00",
             "turns": [turn("user", "2026-12-03T11:00:00Z", "hi")],
         });
-        assert!(read_push(&seen, now()).is_none());
+        assert_eq!(read_push(&seen, now()).err(), Some(INVALID));
     }
 
     #[test]
-    fn a_turn_far_after_the_computers_clock_is_refused_and_one_before_it_is_not() {
+    fn a_turn_far_after_the_computers_clock_is_refused_as_that_and_one_before_it_is_not() {
         let ahead = |time: &str| read_push(&push(&[turn("user", time, "hi")]), now());
-        // A phone that is hours ahead, or years behind, is read: the times are never ordered.
-        assert!(ahead("2026-12-03T23:59:00Z").is_some());
-        assert!(ahead("2026-12-04T12:00:00Z").is_some());
-        assert!(ahead("2020-01-01T00:00:00Z").is_some());
-        // A clock that is wrong by more than a day would carry the whole chat with it.
-        assert!(ahead("2026-12-04T12:00:01Z").is_none());
-        assert!(ahead("2099-01-01T00:00:00Z").is_none());
+        // A phone that is hours ahead, or years behind, is read: the times order nothing.
+        assert!(ahead("2026-12-03T23:59:00Z").is_ok());
+        assert!(ahead("2026-12-04T12:00:00Z").is_ok());
+        assert!(ahead("2020-01-01T00:00:00Z").is_ok());
+        // A clock that is wrong by more than a day would carry the whole chat with it, and the
+        // phone is told it is the clock.
+        assert_eq!(ahead("2026-12-04T12:00:01Z").err(), Some(TOO_FAR_AHEAD));
+        assert_eq!(ahead("2099-01-01T00:00:00Z").err(), Some(TOO_FAR_AHEAD));
+        // A push that is wrong in shape is that, whatever its times.
+        let both = push(&[
+            turn("user", "2099-01-01T00:00:00Z", "hi"),
+            turn("nobody", "2026-12-03T11:00:00Z", "hi"),
+        ]);
+        assert_eq!(read_push(&both, now()).err(), Some(INVALID));
     }
 
     #[test]
     fn a_turn_sent_twice_in_one_push_is_refused() {
         let same = turn("user", "2026-12-03T11:00:00Z", "hi");
-        assert!(read_push(&push(&[same.clone(), same.clone()]), now()).is_none());
+        assert_eq!(
+            read_push(&push(&[same.clone(), same.clone()]), now()).err(),
+            Some(INVALID)
+        );
         // Another role, time or text is another turn.
         for other in [
             turn("assistant", "2026-12-03T11:00:00Z", "hi"),
             turn("user", "2026-12-03T11:00:01Z", "hi"),
             turn("user", "2026-12-03T11:00:00Z", "hi again"),
         ] {
-            assert!(read_push(&push(&[same.clone(), other]), now()).is_some());
+            assert!(read_push(&push(&[same.clone(), other]), now()).is_ok());
         }
     }
 
     #[test]
     fn an_empty_text_an_unknown_key_and_too_many_turns_are_refused() {
         let ok = turn("user", "2026-12-03T11:00:00Z", "hi");
-        assert!(read_push(&push(&[]), now()).is_none());
-        assert!(read_push(&push(&[turn("user", "2026-12-03T11:00:00Z", "")]), now()).is_none());
+        assert!(read_push(&push(&[]), now()).is_err());
+        assert!(read_push(&push(&[turn("user", "2026-12-03T11:00:00Z", "")]), now()).is_err());
         let mut extra = ok.clone();
         extra["tool"] = json!("x");
-        assert!(read_push(&push(&[extra]), now()).is_none());
+        assert!(read_push(&push(&[extra]), now()).is_err());
         let many: Vec<Value> = (0..=from_phone::MAX_TURNS)
             .map(|n| turn("user", "2026-12-03T11:00:00Z", &format!("turn {n}")))
             .collect();
-        assert!(read_push(&push(&many), now()).is_none());
-        assert!(read_push(&push(&many[..from_phone::MAX_TURNS]), now()).is_some());
+        assert!(read_push(&push(&many), now()).is_err());
+        assert!(read_push(&push(&many[..from_phone::MAX_TURNS]), now()).is_ok());
     }
 }

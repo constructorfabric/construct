@@ -4,8 +4,8 @@
 //! computer. They are stored in the chat's own records, through the file store the chat answers
 //! with, so `chat-list` and `chat-get` show them, the facts are learned from them and their time is
 //! counted, as for the turns of the chat itself. A turn keeps the time the phone gave it and the
-//! conversation keeps the phone's id. The times of the phone and of the computer are never compared:
-//! the records are in the order they were stored, and a turn is found by the time it carries.
+//! conversation keeps the phone's id. The times are never used to order the turns: the records are
+//! in the order they were stored, and a turn is found by the time it carries.
 //!
 //! **What the phone had seen.** A push says `seen`: the time of the last item of the conversation
 //! that the phone knows the computer has (one it copied from the computer, or one it pushed before),
@@ -31,7 +31,9 @@
 //! checked and stored, and no marker of a Claude Code session is written (see
 //! `chat_core::Chat::with_intake`), and while the store is held, so that a message of the person
 //! that is stored meanwhile is either seen by the check or stored after the turns, and the marker
-//! of a session is never written after a phone turn it did not see.
+//! of a session is never written after a phone turn it did not see. A phone turn of either role
+//! that lands while a Claude Code answer runs gives that answer no marker: the next turn starts a
+//! session from the records.
 
 use std::collections::HashSet;
 use std::io;
@@ -259,8 +261,10 @@ fn write_all(
 
 impl Chat {
     /// Stores the turns a phone sent into the chat's records, or into a fork of the conversation
-    /// when both sides have written since the phone last saw it (see the module). `erasing` is
-    /// asked once the store is held: while it says so, nothing is written.
+    /// when both sides have written since the phone last saw it (see the module). `erased` is
+    /// asked once the store is held, under the intake and the lock of the store: while it says
+    /// that an erasure began since the caller checked, nothing is written. It must not wait for
+    /// anything outside the process.
     ///
     /// # Errors
     /// With a fixed reason when the id is not a conversation id, there is no turn, `seen` is in no
@@ -269,21 +273,21 @@ impl Chat {
     pub fn take_from_phone(
         &self,
         push: &Push,
-        erasing: &dyn Fn() -> bool,
+        erased: &dyn Fn() -> bool,
     ) -> Result<Taken, &'static str> {
         if !valid_id(&push.id) || push.turns.is_empty() {
             return Err("invalid chat");
         }
-        self.core.with_intake(|| self.store_push(push, erasing))
+        self.core.with_intake(|| self.store_push(push, erased))
     }
 
-    fn store_push(&self, push: &Push, erasing: &dyn Fn() -> bool) -> Result<Taken, &'static str> {
+    fn store_push(&self, push: &Push, erased: &dyn Fn() -> bool) -> Result<Taken, &'static str> {
         let turns: Vec<Turn> = push.turns.iter().map(|t| turn_of(&push.id, t)).collect();
         // The whole of it under the lock of the store. The erasure empties the store under this
-        // lock after it says it is erasing, so a push is refused here or is written before the
-        // store is emptied; it never brings data back after.
+        // lock after it has begun, so a push is refused here, or is written before the store is
+        // emptied; it never brings data back after.
         let mut sink = lock(&self.sink);
-        if erasing() {
+        if erased() {
             return Err("erasing");
         }
         let stored = sink

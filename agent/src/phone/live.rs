@@ -167,8 +167,8 @@ impl Data for Live {
             .collect())
     }
 
-    fn take_chat(&self, push: &Push, erasing: &dyn Fn() -> bool) -> Result<Taken, Reason> {
-        self.chat.take_from_phone(push, erasing)
+    fn take_chat(&self, push: &Push, erased: &dyn Fn() -> bool) -> Result<Taken, Reason> {
+        self.chat.take_from_phone(push, erased)
     }
 
     fn document(&self) -> Result<Option<Value>, Reason> {

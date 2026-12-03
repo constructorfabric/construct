@@ -44,11 +44,9 @@
 //!   `sync-push-chat`). `sync-chat` with an `id` gives that chat's `message` items (`role`,
 //!   `time`, `text`) and `tool` items (`time`, `line`). The hidden calls of the chat (`recall_facts`,
 //!   the marker of a Claude Code session, the origin) are not in a chat.
-//! * `sync-push-chat`, the one command that writes: the phone sends the turns it wrote in a chat,
-//!   and the agent stores them in its chat records. Its request, its answer, its errors and the
-//!   limit of a line are in [`push`]; what is stored, and when the chat forks, in
-//!   [`crate::chat::from_phone`]. It answers `{"ok": true, "format": 2, "id", "forked", "added"}`,
-//!   not a page.
+//! * `sync-push-chat`, the one command that writes: the phone sends the turns it wrote in a chat
+//!   (see [`push`], and [`crate::chat::from_phone`] for what the agent stores). It does not answer
+//!   a page.
 //! * `sync-document`: the dashboard `document` and the `zone` (the name of the computer's time
 //!   zone), on one line of their own.
 //! * `sync-dashboard`: each `numbers` item is the answer of `dashboard-numbers` to its `input` (a
@@ -82,9 +80,8 @@
 //! newest days come first.
 //!
 //! While everything about the person is being erased on the computer, every command answers the
-//! error `erasing`: a half-erased state is not given out as the truth, and a push is not stored
-//! (it is refused again where the chat records are written, in case the erasure began after the
-//! command did). The phone asks again later.
+//! error `erasing`: a half-erased state is not given out as the truth, and a push is not stored.
+//! The phone asks again later.
 //!
 //! No fact, text of a chat or number is in a log or in an error: failures are fixed words.
 
@@ -175,12 +172,13 @@ pub trait Data: Send + Sync {
     fn chats(&self) -> Result<Vec<ChatRead>, Reason>;
 
     /// Stores the turns a phone pushed into the chat records (see [`crate::chat::from_phone`] for
-    /// how a push that meets turns of the computer is stored). `erasing` is asked again once the
-    /// records are held, and nothing is written when it says so.
+    /// how a push that meets turns of the computer is stored). `erased` is asked once the records
+    /// are held, and nothing is written when it says that an erasure began since the command did:
+    /// it is asked under a lock of the chat, so it must not wait for anything outside the process.
     ///
     /// # Errors
     /// With a fixed reason when the push is not valid or cannot be stored now.
-    fn take_chat(&self, _push: &Push, _erasing: &dyn Fn() -> bool) -> Result<Taken, Reason> {
+    fn take_chat(&self, _push: &Push, _erased: &dyn Fn() -> bool) -> Result<Taken, Reason> {
         Err("chats unavailable")
     }
 
@@ -839,6 +837,9 @@ pub struct Engine {
     cache: Mutex<HashMap<String, (String, Value)>>,
     /// Says whether an erasure of the person is running; while it does, a command is refused.
     erasing: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// How many erasures have begun; a push that finds it changed once its records are held is
+    /// refused. It never waits, as `erasing` may.
+    erasures: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     counted: std::sync::atomic::AtomicUsize,
     page_time: Duration,
 }
@@ -851,6 +852,7 @@ impl Engine {
             calendar,
             cache: Mutex::new(HashMap::new()),
             erasing: None,
+            erasures: None,
             counted: std::sync::atomic::AtomicUsize::new(0),
             page_time: PAGE_TIME,
         }
@@ -867,9 +869,16 @@ impl Engine {
     /// Refuse a command with the error `erasing` when `erasing` says, as the command starts, that
     /// an erasure is running. A command already reading when the erasure begins finishes: the
     /// marker has changed by then, so the phone empties itself and copies again at its next check.
+    /// A push is refused too when `erasures`, the number of erasures begun, is not what it was
+    /// as the command started, once the records it writes are held.
     #[must_use]
-    pub fn with_erasing(mut self, erasing: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+    pub fn with_erasing(
+        mut self,
+        erasing: Arc<dyn Fn() -> bool + Send + Sync>,
+        erasures: Arc<dyn Fn() -> u64 + Send + Sync>,
+    ) -> Self {
         self.erasing = Some(erasing);
+        self.erasures = Some(erasures);
         self
     }
 
@@ -887,7 +896,12 @@ impl Engine {
             return failure("unknown command");
         };
         if command == "sync-push-chat" {
-            return push::answer(self.data.as_ref(), &|| self.is_erasing(), request);
+            return push::answer(
+                self.data.as_ref(),
+                &|| self.is_erasing(),
+                &|| self.erasures.as_ref().map_or(0, |erasures| erasures()),
+                request,
+            );
         }
         let Some(ask) = read_ask(request) else {
             return failure("invalid sync request");

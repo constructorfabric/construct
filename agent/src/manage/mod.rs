@@ -31,6 +31,7 @@ mod person;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -205,6 +206,8 @@ struct Inner {
     /// Keys of the live prompts that were stored at any erasure of the person: one that was being
     /// sent at that moment and then fails is not given back for a later start.
     erased: Mutex<HashSet<u64>>,
+    /// How many times `erase` got as far as deleting the agent's own stores (see `erasures`).
+    erasures: AtomicU64,
     /// The agent's own stores, erased with the person (see `erase`); set once at start.
     own: OnceLock<OwnStores>,
     /// Tells the paired phones that everything was erased; set once at start (see `erase`).
@@ -271,6 +274,7 @@ impl Manager {
                 counts: Mutex::new(Counts::default()),
                 person: Mutex::new(()),
                 erased: Mutex::new(HashSet::new()),
+                erasures: AtomicU64::new(0),
                 own: OnceLock::new(),
                 phones: OnceLock::new(),
             }),
@@ -311,6 +315,15 @@ impl Manager {
             .get()
             .and_then(|connection| person::read(&connection).ok())
             .is_some_and(|gear| gear.erasure_in_progress)
+    }
+
+    /// How many times `memory-erase` has started deleting the agent's own stores. A check made as
+    /// a command starts, and made again while the command holds the records it writes, says
+    /// whether an erasure began, running or already over, in between. It asks nothing outside the
+    /// process, so it is safe to ask under a lock of the chat.
+    #[must_use]
+    pub fn erasures(&self) -> u64 {
+        self.inner.erasures.load(Ordering::SeqCst)
     }
 
     /// What a record store calls with every new user turn (the log readers' and the chat's): a
@@ -381,6 +394,9 @@ impl Manager {
         }
         // What was typed before and not yet sent must not come back after a switch-on.
         self.inner.forget_unsent();
+        // Counted before anything of the agent's own is deleted, so a command that checked before
+        // this line and writes after it sees the count change (see `erasures`).
+        self.inner.erasures.fetch_add(1, Ordering::SeqCst);
         // The agent's own copies go too, also when the host's erasure does not start.
         let left = self
             .inner

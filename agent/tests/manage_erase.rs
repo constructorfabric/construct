@@ -590,9 +590,11 @@ fn the_manager_changes_the_marker_the_phones_see_and_makes_their_checks_wait_for
     stand.manage.set_phone_reset(Arc::new(move || {
         marker.renew_reset().map_err(|_| "no".to_owned())
     }));
-    let manage = stand.manage.clone();
-    let engine = Engine::new(Arc::new(Nothing), local_calendar())
-        .with_erasing(Arc::new(move || manage.erasing()));
+    let (asking, counting) = (stand.manage.clone(), stand.manage.clone());
+    let engine = Engine::new(Arc::new(Nothing), local_calendar()).with_erasing(
+        Arc::new(move || asking.erasing()),
+        Arc::new(move || counting.erasures()),
+    );
     let host = FakeHost::start();
     stand.link.set(host.connection());
 
@@ -630,6 +632,26 @@ fn the_manager_is_erasing_while_the_erase_command_runs() {
     // No call to the host is needed to know: the command holds the lock.
     assert!(stand.manage.erasing());
     assert_eq!(reply(&erasing.join().unwrap())["erasure"], "started");
+}
+
+#[test]
+fn the_manager_counts_the_erasures_that_got_as_far_as_deleting() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    assert_eq!(stand.manage.erasures(), 0);
+    // One that finds the host already erasing deletes nothing and is not counted.
+    host.answer(200, ERASING);
+    assert_eq!(reply(&stand.manage.erase())["erasure"], "running");
+    assert_eq!(stand.manage.erasures(), 0);
+    // One that deletes is counted, and stays counted once it is over: a command that checked
+    // before it, and writes after it, sees the number change though nothing is running by then.
+    host.answer(200, SETTINGS_ON);
+    host.answer(202, ERASING);
+    assert_eq!(reply(&stand.manage.erase())["erasure"], "started");
+    host.answer(200, SETTINGS_OFF);
+    assert!(!stand.manage.erasing());
+    assert_eq!(stand.manage.erasures(), 1);
 }
 
 /// The commands over the agent's socket, the way the app sends them.
