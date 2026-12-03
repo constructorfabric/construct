@@ -69,20 +69,28 @@ private fun shortDay(
         date.format(DateTimeFormatter.ofPattern(if (date.year == todayYear) "d MMM" else "d MMM yyyy", Locale.ENGLISH))
     }.getOrDefault(day)
 
-/** The next open item with its due mark: "Send the script · Overdue, was due 23 Nov". */
+/** The next open item with its due mark: "Send the script · Overdue · was due 23 Nov". */
 internal fun nextText(next: MemoryNext): String {
     val due = next.due ?: return next.text
     val days = next.dueInDays ?: 0
     // Today is the due day less the days between them.
     val todayYear = runCatching { LocalDate.parse(due).minusDays(days.toLong()).year }.getOrDefault(0)
+    return "${next.text} · ${dueMarkText(due, days, next.tone, todayYear)}"
+}
+
+/** How a due day stands, in words: "Overdue · was due 23 Nov", "Due today", "Due in 2 days · 12 Jan", "Due 3 Feb". */
+internal fun dueMarkText(
+    due: String,
+    days: Int,
+    tone: DueTone?,
+    todayYear: Int,
+): String {
     val dayWords = shortDay(due, todayYear)
-    val mark =
-        when {
-            next.tone == DueTone.OVERDUE -> "Overdue · was due $dayWords"
-            days == 0 -> "Due today"
-            days == 1 -> "Due tomorrow"
-            next.tone == DueTone.SOON -> "Due in $days days · $dayWords"
-            else -> "Due $dayWords"
-        }
-    return "${next.text} · $mark"
+    return when {
+        tone == DueTone.OVERDUE -> "Overdue · was due $dayWords"
+        days == 0 -> "Due today"
+        days == 1 -> "Due tomorrow"
+        tone == DueTone.SOON -> "Due in $days days · $dayWords"
+        else -> "Due $dayWords"
+    }
 }
