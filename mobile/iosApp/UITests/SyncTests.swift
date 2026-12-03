@@ -61,7 +61,7 @@ final class SyncTests: ComputerTestCase {
 
     private func verifyPagesHoldTheComputersData() {
         app.tabBars.buttons["Memory"].tap()
-        XCTAssertTrue(text(startingWith: "Level 1").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(startingWith: "Level 1").waitForExistence(timeout: 10))
         app.tabBars.buttons["Chat"].tap()
         XCTAssertTrue(chat("Plan the trip").waitForExistence(timeout: 10))
         XCTAssertTrue(chat("Garden ideas").exists)
