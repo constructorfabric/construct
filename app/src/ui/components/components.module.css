@@ -20,6 +20,11 @@
   padding-inline-start: calc(var(--space-2) + var(--icon-size-sm) + var(--space-2));
 }
 
+/* In the rail the dot is alone: it stands in the middle of the icons' column, under them. */
+.statusCompact[data-state] {
+  justify-items: center;
+}
+
 .action:disabled,
 .action:disabled:hover {
   opacity: var(--opacity-disabled);

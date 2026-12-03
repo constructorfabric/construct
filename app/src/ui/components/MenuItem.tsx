@@ -5,6 +5,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  VisuallyHidden,
 } from '@gears-frontx/ui-kit';
 import type { ReactNode } from 'react';
 import styles from './components.module.css';
@@ -32,6 +33,8 @@ interface MenuItemProps {
   readonly status?: string;
   /** Text for a tooltip that a hover or the keyboard focus opens, for a label that may be cut. */
   readonly hint?: string;
+  /** Only the icon shows, in the sidebar's rail: the label is in the tooltip and for a screen reader. */
+  readonly compact?: boolean;
   readonly onSelect: () => void;
 }
 
@@ -49,8 +52,10 @@ export function MenuItem({
   actionDisabled = false,
   status,
   hint,
+  compact = false,
   onSelect,
 }: MenuItemProps): ReactNode {
+  const tip = hint ?? (compact ? label : undefined);
   const button = (
     <SidebarMenuButton
       isActive={active}
@@ -65,7 +70,11 @@ export function MenuItem({
       }
     >
       {icon}
-      <span className={styles.rowLabel}>{label}</span>
+      {compact ? (
+        <VisuallyHidden>{label}</VisuallyHidden>
+      ) : (
+        <span className={styles.rowLabel}>{label}</span>
+      )}
       {status === undefined ? null : (
         <span className={styles.rowStatus} data-row-status>
           <span className={styles.rowStatusSign} aria-hidden />
@@ -76,12 +85,12 @@ export function MenuItem({
   );
   return (
     <SidebarMenuItem>
-      {hint === undefined ? (
+      {tip === undefined ? (
         button
       ) : (
         <Tooltip>
           <TooltipTrigger render={button} />
-          <TooltipContent side="right">{hint}</TooltipContent>
+          <TooltipContent side="right">{tip}</TooltipContent>
         </Tooltip>
       )}
       {action === undefined ? null : (
