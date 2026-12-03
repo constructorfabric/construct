@@ -61,7 +61,12 @@ test('Chat is the first page and opens by default, with two example questions', 
   page,
 }) => {
   await expect(
-    page.getByRole('navigation', { name: 'Pages' }).getByRole('button').first(),
+    page
+      .getByRole('navigation', { name: 'Pages' })
+      .getByRole('list')
+      .first()
+      .getByRole('button')
+      .first(),
   ).toHaveText('Chat');
   await expect(page.locator('#chat-empty')).toBeVisible();
   await expect(page.locator('#chat-empty button')).toHaveText([
@@ -319,8 +324,7 @@ test('an address with nothing behind it shows its reason within 15 seconds', asy
   });
 });
 
-const goTo = (page: Page, name: string) =>
-  page.getByRole('button', { name, exact: true }).click();
+const goTo = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 
 test('a running answer goes on while the person is on another page', async ({ page, provider }) => {
   provider.script = { chunks: ['Part ', 'one ', 'end.'], pauseMs: 0, holdAt: 1 };
