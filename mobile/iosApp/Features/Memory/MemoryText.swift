@@ -22,6 +22,10 @@ enum MemoryText {
         case "person": return space == .work ? "Colleagues" : "People"
         case "customer": return "Customers"
         case "partner": return "Partners"
+        case "identity": return "Identity"
+        case "role": return "Roles"
+        case "skill": return "Skills"
+        case "preference": return "Preferences"
         default: return kind
         }
     }
@@ -52,7 +56,7 @@ enum MemoryText {
         }
     }
 
-    /// The next open item with its due mark: "Send the script · Overdue, was due 23 Nov".
+    /// The next open item with its due mark: "Send the script · Overdue · was due 23 Nov".
     static func next(_ next: MemoryNext) -> String {
         guard let due = next.due else { return next.text }
         let days = next.dueInDays?.intValue ?? 0
@@ -62,13 +66,13 @@ enum MemoryText {
         let words = day(due, withYear: parse(due).map { zone.component(.year, from: $0) != todayYear } ?? false)
         let mark: String
         if next.tone == .overdue {
-            mark = "Overdue, was due \(words)"
+            mark = "Overdue · was due \(words)"
         } else if days == 0 {
             mark = "Due today"
         } else if days == 1 {
             mark = "Due tomorrow"
         } else if next.tone == .soon {
-            mark = "Due in \(days) days, \(words)"
+            mark = "Due in \(days) days · \(words)"
         } else {
             mark = "Due \(words)"
         }

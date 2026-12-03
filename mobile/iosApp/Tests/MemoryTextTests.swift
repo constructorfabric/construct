@@ -8,6 +8,8 @@ final class MemoryTextTests: XCTestCase {
         XCTAssertEqual(MemoryText.tab("person", space: .work), "Colleagues")
         XCTAssertEqual(MemoryText.tab("person", space: .personal), "People")
         XCTAssertEqual(MemoryText.tab("project", space: .work), "Projects")
+        XCTAssertEqual(MemoryText.tab("identity", space: .personal), "Identity")
+        XCTAssertEqual(MemoryText.tab("preference", space: .personal), "Preferences")
         XCTAssertEqual(MemoryText.searchHint("person", space: .work), "Search colleagues…")
         XCTAssertEqual(MemoryText.space(.work), "Work")
         XCTAssertEqual(MemoryText.space(.personal), "Personal")
@@ -17,10 +19,10 @@ final class MemoryTextTests: XCTestCase {
         func next(_ days: Int32, _ tone: DueTone, _ due: String) -> String {
             MemoryText.next(MemoryNext(text: "Send it", due: due, tone: tone, dueInDays: KotlinInt(int: days)))
         }
-        XCTAssertEqual(next(-2, .overdue, "2026-01-08"), "Send it · Overdue, was due 8 Jan")
+        XCTAssertEqual(next(-2, .overdue, "2026-01-08"), "Send it · Overdue · was due 8 Jan")
         XCTAssertEqual(next(0, .soon, "2026-01-10"), "Send it · Due today")
         XCTAssertEqual(next(1, .soon, "2026-01-11"), "Send it · Due tomorrow")
-        XCTAssertEqual(next(2, .soon, "2026-01-12"), "Send it · Due in 2 days, 12 Jan")
+        XCTAssertEqual(next(2, .soon, "2026-01-12"), "Send it · Due in 2 days · 12 Jan")
         XCTAssertEqual(next(22, .later, "2026-02-01"), "Send it · Due 1 Feb")
         XCTAssertEqual(MemoryText.next(MemoryNext(text: "Send it", due: nil, tone: nil, dueInDays: nil)), "Send it")
     }
@@ -28,7 +30,7 @@ final class MemoryTextTests: XCTestCase {
     func testADayOfAnotherYearShowsItsYear() {
         // Today is 10 Jan 2026: a day 48 days back is in 2025.
         let next = MemoryNext(text: "Send it", due: "2025-11-23", tone: .overdue, dueInDays: KotlinInt(int: -48))
-        XCTAssertEqual(MemoryText.next(next), "Send it · Overdue, was due 23 Nov 2025")
+        XCTAssertEqual(MemoryText.next(next), "Send it · Overdue · was due 23 Nov 2025")
     }
 
     func testTheAgoWords() {
