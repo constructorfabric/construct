@@ -3,9 +3,13 @@ package cf.construct.mobile.feature.timetracker
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.database.DatabaseConstruct
 import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.SessionGroup
+import cf.construct.mobile.core.model.SessionSpan
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerActivity
+import cf.construct.mobile.core.model.TrackerSessions
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.CancellationException
@@ -28,7 +32,6 @@ import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.number
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
-import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -49,6 +52,7 @@ import kotlin.time.Instant
  * @param now the time, for "today".
  * @param storage where [record] is read.
  */
+@Suppress("TooManyFunctions")
 class TimeTrackerHolder(
     private val construct: Construct,
     private val record: () -> SyncRecord,
@@ -75,6 +79,10 @@ class TimeTrackerHolder(
     val state: StateFlow<TimeTrackerState> = mutableState.asStateFlow()
     private var watching: Job? = null
 
+    /** The period on screen, whose sessions a row opens, and the computer's zone they are shown in. */
+    private var shown: TimeTrackerPeriod? = null
+    private var zone: TimeZone = TimeZone.currentSystemDefault()
+
     init {
         refresh()
     }
@@ -92,6 +100,117 @@ class TimeTrackerHolder(
     fun showSpan(span: TrackerSpan) = choice.update { it.copy(span = span) }
 
     fun showBy(by: SpentBy) = choice.update { it.copy(by = by) }
+
+    /** Opens the sessions of the row [name] of the time spent, as it is added up now. */
+    fun openRow(name: String) {
+        val kind =
+            when (mutableState.value.by) {
+                SpentBy.PROJECT -> "project"
+                SpentBy.ACTIVITY -> "activity"
+                SpentBy.TICKET -> "ticket"
+            }
+        open(name, kind, name, if (kind == "ticket") linkOf(name) else "")
+    }
+
+    /**
+     * Opens the sessions of [task]. The row of the tasks the computer folded opens those of the tasks of its
+     * project and ticket that are not listed.
+     */
+    fun openTask(task: TrackerTask) {
+        if (task.name != OTHER_TASKS) {
+            open(task.name, "task", keyOf(task), task.ticketUrl)
+            return
+        }
+        val listed =
+            mutableState.value.tasks
+                .map(::keyOf)
+                .toSet()
+        val folded =
+            shown
+                ?.sessions
+                ?.groups
+                ?.get("task")
+                .orEmpty()
+                .filter { group ->
+                    val parts = group.name.split(SEP)
+                    group.name !in listed &&
+                        parts.getOrNull(PROJECT_PART) == task.project &&
+                        parts.getOrNull(TICKET_PART).orEmpty().ifEmpty { NO_TICKET } ==
+                        task.ticket.ifEmpty { NO_TICKET }
+                }
+        val spans =
+            folded
+                .flatMap { it.spans }
+                .groupBy { it.session }
+                .map { (session, list) ->
+                    SessionSpan(session, list.minOf { it.first }, list.maxOf { it.last }, list.sumOf { it.minutes })
+                }
+        show(task.name, shown?.sessions, SessionGroup(task.name, spans).takeIf { folded.isNotEmpty() }, task.ticketUrl)
+    }
+
+    private fun keyOf(task: TrackerTask) =
+        listOf(task.name, task.product, task.activity, task.ticket, task.project).joinToString(SEP)
+
+    /** Closes the sessions that are open. */
+    fun closeSessions() = mutableState.update { it.copy(sessions = null) }
+
+    /** The link of [ticket] in its tracker, as a task of it carries it; empty when none does. */
+    private fun linkOf(ticket: String): String =
+        shown
+            ?.tasks
+            ?.firstOrNull { it.ticket == ticket && it.ticketUrl.isNotEmpty() }
+            ?.ticketUrl
+            .orEmpty()
+
+    private fun open(
+        title: String,
+        kind: String,
+        key: String,
+        link: String,
+    ) {
+        val behind = shown?.sessions
+        show(title, behind, behind?.groups?.get(kind)?.firstOrNull { it.name == key }, link)
+    }
+
+    private fun show(
+        title: String,
+        behind: TrackerSessions?,
+        group: SessionGroup?,
+        link: String,
+    ) {
+        val lines =
+            if (behind == null || group == null) {
+                emptyList()
+            } else {
+                group.spans.sortedBy { it.first }.map { span ->
+                    val session = behind.sessions[span.session]
+                    SessionLine(
+                        start = clockOf(behind.base + span.first),
+                        end = clockOf(behind.base + span.last + 1),
+                        minutes = span.minutes,
+                        tool = session.tool,
+                        project = session.project,
+                        ticket = session.ticket,
+                        session = session.id,
+                        ticketUrl = linkOf(session.ticket),
+                    )
+                }
+            }
+        mutableState.update { it.copy(sessions = OpenSessions(title, lines, sent = group != null, ticketUrl = link)) }
+    }
+
+    /** A minute since the epoch as the computer's clock shows it: the time, and the day before it in a week. */
+    private fun clockOf(minute: Long): String {
+        val at = Instant.fromEpochSeconds(minute * SECONDS_PER_MINUTE).toLocalDateTime(zone)
+        val time = "${at.hour.toString().padStart(2, '0')}:${at.minute.toString().padStart(2, '0')}"
+        return if (mutableState.value.span ==
+            TrackerSpan.WEEK
+        ) {
+            "${at.day} ${MONTHS[at.month.number - 1]} $time"
+        } else {
+            time
+        }
+    }
 
     /** One day back, or one week back when the page counts weeks. No limit: the copy may hold nothing there. */
     fun previous() = move(-1)
@@ -124,7 +243,7 @@ class TimeTrackerHolder(
             mutableState.update { it.copy(loading = false, failure = UNREADABLE) }
             return
         }
-        val zone = zoneOf(remembered.zone)
+        zone = zoneOf(remembered.zone)
         val today = now().toLocalDateTime(zone).date
         val day = chosen.day?.let { minOf(it, today) } ?: today
         val first = first(chosen.span, day)
@@ -150,6 +269,7 @@ class TimeTrackerHolder(
         }
         when (val read = construct.getTimeTracker(chosen.span, first.toString())) {
             is Outcome.Ok -> {
+                shown = read.value
                 mutableState.value = base.withPeriod(read.value)
             }
 
@@ -170,9 +290,9 @@ class TimeTrackerHolder(
             sent = true,
             totalMinutes = period.totalMinutes,
             sessionCount = period.sessionCount,
-            spent = spentRows(tasks, by, period.totalMinutes),
+            spent = spentRows(tasks, by, period.totalMinutes, period.byActivity),
             tasks = tasks,
-            activities = activityGroups(tasks, period.activities),
+            activities = activityGroups(tasks, period.activities, period.byActivity),
         )
     }
 
@@ -180,7 +300,12 @@ class TimeTrackerHolder(
         const val UNREADABLE = "the copy could not be read"
         const val DAYS_PER_WEEK = 7
         const val NO_TICKET = "No ticket"
-        const val PERCENT = 100.0
+        const val SEP = "\u001f"
+        const val OTHER_TASKS = "Other tasks"
+        const val TICKET_PART = 3
+        const val PROJECT_PART = 4
+        const val SECONDS_PER_MINUTE = 60L
+        val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
         fun length(span: TrackerSpan) = if (span == TrackerSpan.WEEK) DAYS_PER_WEEK else 1
 
@@ -214,14 +339,31 @@ class TimeTrackerHolder(
             tasks: List<TrackerTask>,
             by: SpentBy,
             total: Int,
-        ): List<SpentRow> =
-            tasks
-                .groupBy { nameOf(it, by) }
-                .map { (name, group) ->
-                    val minutes = group.sumOf { it.minutes }
-                    val share = if (total == 0) 0 else (minutes * PERCENT / total).roundToInt()
-                    SpentRow(name, minutes, group.size, share, group.first().project)
+            byActivity: List<ActivityTotal> = emptyList(),
+        ): List<SpentRow> {
+            if (by == SpentBy.ACTIVITY && byActivity.isNotEmpty()) {
+                val shares = wholePercents(byActivity.map { it.minutes }, total)
+                return byActivity
+                    .mapIndexed { index, row -> SpentRow(row.activity, row.minutes, row.tasks, shares[index], "") }
+                    .sortedWith(compareBy({ -it.minutes }, { it.name }))
+            }
+            val groups = tasks.groupBy { nameOf(it, by) }.toList()
+            val shares = wholePercents(groups.map { (_, group) -> group.sumOf { it.minutes } }, total)
+            return groups
+                .mapIndexed { index, (name, group) ->
+                    SpentRow(
+                        name,
+                        group.sumOf { it.minutes },
+                        group.size,
+                        shares[index],
+                        group
+                            .map { it.project }
+                            .distinct()
+                            .singleOrNull()
+                            .orEmpty(),
+                    )
                 }.sortedWith(compareBy({ it.name == NO_TICKET }, { -it.minutes }, { it.name }))
+        }
 
         /**
          * The tasks by the activities of the common list, as the computer's page does: each group and activity in the
@@ -230,6 +372,7 @@ class TimeTrackerHolder(
         fun activityGroups(
             tasks: List<TrackerTask>,
             catalog: List<TrackerActivity>,
+            byActivity: List<ActivityTotal> = emptyList(),
         ): List<ActivityGroup> =
             catalog
                 .groupBy { it.group }
@@ -238,16 +381,31 @@ class TimeTrackerHolder(
                         group,
                         activities.mapNotNull { activity ->
                             val own = tasks.filter { it.activity == activity.name }
-                            if (own.isEmpty()) {
-                                null
-                            } else {
-                                ActivityRow(
-                                    name = activity.name,
-                                    minutes = own.sumOf { it.minutes },
-                                    occurrences = own.sumOf { it.sessions },
-                                    work = own.map { it.name }.distinct(),
-                                    review = own.any { it.unclear },
-                                )
+                            val total = byActivity.find { it.activity == activity.name }
+                            when {
+                                total != null -> {
+                                    ActivityRow(
+                                        name = activity.name,
+                                        minutes = total.minutes,
+                                        occurrences = total.sessions,
+                                        work = own.map { it.name }.distinct(),
+                                        review = own.any { it.unclear },
+                                    )
+                                }
+
+                                own.isEmpty() || byActivity.isNotEmpty() -> {
+                                    null
+                                }
+
+                                else -> {
+                                    ActivityRow(
+                                        name = activity.name,
+                                        minutes = own.sumOf { it.minutes },
+                                        occurrences = own.sumOf { it.sessions },
+                                        work = own.map { it.name }.distinct(),
+                                        review = own.any { it.unclear },
+                                    )
+                                }
                             }
                         },
                     )

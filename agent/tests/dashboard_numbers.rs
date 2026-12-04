@@ -754,6 +754,8 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
         epic: String::new(),
         story: String::new(),
         unclear: false,
+        from: 0,
+        to: 0,
     };
     let mut sessions = vec![
         session(

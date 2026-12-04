@@ -301,6 +301,9 @@ internal class TimeTrackerViewModel(
             onNext = holder::next,
             onToday = holder::showToday,
             onPick = holder::pick,
+            onOpenRow = holder::openRow,
+            onOpenTask = holder::openTask,
+            onCloseSessions = holder::closeSessions,
         )
 }
 

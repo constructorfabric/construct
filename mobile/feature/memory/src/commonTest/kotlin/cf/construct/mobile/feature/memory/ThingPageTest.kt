@@ -8,6 +8,8 @@ import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -120,6 +122,11 @@ class ThingPageTest {
     ) : Construct by fake {
         val facts = MutableStateFlow<Outcome<MemoryFacts>>(Outcome.Ok(initial))
         override val memoryFacts: Flow<Outcome<MemoryFacts>> = facts
+
+        override suspend fun getTimeTracker(
+            span: TrackerSpan,
+            start: String,
+        ): Outcome<TimeTrackerPeriod> = Outcome.Failed("not sent")
     }
 
     private fun TestScope.holder(

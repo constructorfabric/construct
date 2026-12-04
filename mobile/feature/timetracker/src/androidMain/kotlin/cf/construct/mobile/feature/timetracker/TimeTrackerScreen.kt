@@ -1,5 +1,6 @@
 package cf.construct.mobile.feature.timetracker
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -222,7 +225,7 @@ private fun TrackerNumbers(
                 ) { Text(label, maxLines = 1) }
             }
         }
-        state.spent.forEach { SpentRowView(it, state.by) }
+        state.spent.forEach { row -> SpentRowView(row, state.by) { actions.onOpenRow(row.name) } }
         HorizontalDivider()
         Text(
             TrackerText.TASKS,
@@ -230,7 +233,8 @@ private fun TrackerNumbers(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        TaskList(state.tasks)
+        TaskList(state.tasks, actions.onOpenTask)
+        state.sessions?.let { SessionsDialog(it, actions.onCloseSessions) }
         if (state.activities.isNotEmpty()) {
             HorizontalDivider()
             ActivityList(state.activities)
@@ -284,7 +288,11 @@ private fun ActivityList(groups: List<ActivityGroup>) {
 
 /** The tasks of the period: each with its project, activity type and ticket, and its time. Nothing can be changed. */
 @Composable
-private fun TaskList(tasks: List<TrackerTask>) {
+private fun TaskList(
+    tasks: List<TrackerTask>,
+    open: (TrackerTask) -> Unit,
+) {
+    val links = LocalUriHandler.current
     if (tasks.isEmpty()) {
         Text(TrackerText.NO_TASKS, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -295,12 +303,30 @@ private fun TaskList(tasks: List<TrackerTask>) {
                 horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(task.name, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        TrackerText.taskDetail(task),
+                        task.name,
+                        Modifier.clickable { open(task) }.testTag("tracker-task-open-$index"),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        if (task.ticketUrl.isEmpty()) {
+                            TrackerText.taskDetail(
+                                task,
+                            )
+                        } else {
+                            "${task.project} · ${task.activity}"
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (task.ticketUrl.isNotEmpty()) {
+                        Text(
+                            task.ticket,
+                            Modifier.clickable { links.openUri(task.ticketUrl) }.testTag("tracker-ticket-$index"),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
                 Text(TrackerText.minutes(task.minutes), style = MaterialTheme.typography.bodyLarge)
             }
@@ -312,13 +338,18 @@ private fun TaskList(tasks: List<TrackerTask>) {
 private fun SpentRowView(
     row: SpentRow,
     by: SpentBy,
+    onClick: () -> Unit,
 ) {
     val tag = "tracker-spent-${by.name.lowercase()}-${row.name}"
     val spoken = "${row.name}, ${TrackerText.minutes(
         row.minutes,
     )}, ${row.percent} percent, ${TrackerText.tasks(row.tasks)}"
     Column(
-        Modifier.fillMaxWidth().testTag(tag).semantics(mergeDescendants = true) { contentDescription = spoken },
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag(tag)
+            .semantics(mergeDescendants = true) { contentDescription = spoken },
         verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
@@ -327,7 +358,8 @@ private fun SpentRowView(
         }
         LinearProgressIndicator(progress = { row.percent / PERCENT_FULL }, modifier = Modifier.fillMaxWidth())
         Text(
-            "${row.percent}% · ${TrackerText.tasks(row.tasks)}" + if (by == SpentBy.TICKET) " · ${row.project}" else "",
+            "${row.percent}% · ${TrackerText.tasks(row.tasks)}" +
+                if (by == SpentBy.TICKET && row.project.isNotEmpty()) " · ${row.project}" else "",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -335,3 +367,71 @@ private fun SpentRowView(
 }
 
 private const val PERCENT_FULL = 100f
+
+/** The sessions behind a row or a task, as the computer's page lists them when one is opened. */
+@Composable
+private fun SessionsDialog(
+    sessions: OpenSessions,
+    close: () -> Unit,
+) {
+    val links = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = {
+            TextButton(
+                onClick = close,
+                Modifier.testTag("tracker-sessions-done"),
+            ) { Text(TrackerText.DONE) }
+        },
+        title = { Text(sessions.title) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).testTag("tracker-sessions"),
+                verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+            ) {
+                if (sessions.ticketUrl.isNotEmpty()) {
+                    Text(
+                        TrackerText.OPEN_TICKET,
+                        Modifier.clickable { links.openUri(sessions.ticketUrl) }.testTag("tracker-sessions-ticket"),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                when {
+                    !sessions.sent -> Text(TrackerText.SESSIONS_NOT_SENT)
+                    sessions.lines.isEmpty() -> Text(TrackerText.NO_SESSIONS)
+                }
+                sessions.lines.forEachIndexed { index, line -> SessionLineView(index, line) }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SessionLineView(
+    index: Int,
+    line: SessionLine,
+) {
+    val links = LocalUriHandler.current
+    Column(Modifier.testTag("tracker-session-$index")) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+            Text("${line.start} – ${line.end}", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(TrackerText.minutes(line.minutes), style = MaterialTheme.typography.bodyLarge)
+        }
+        Text(
+            "${line.tool} · ${line.project} · ${line.session}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            line.ticket,
+            if (line.ticketUrl.isEmpty()) Modifier else Modifier.clickable { links.openUri(line.ticketUrl) },
+            color =
+                if (line.ticketUrl.isEmpty()) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}

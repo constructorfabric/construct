@@ -6,6 +6,9 @@ import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,6 +90,14 @@ class MemoryTabsTest {
 
         override val memoryFacts: Flow<Outcome<MemoryFacts>> = facts
 
+        /** The current week of the Time tracker; not sent unless a test puts one. */
+        var week: Outcome<TimeTrackerPeriod> = Outcome.Failed("not sent")
+
+        override suspend fun getTimeTracker(
+            span: TrackerSpan,
+            start: String,
+        ): Outcome<TimeTrackerPeriod> = week
+
         fun put(facts: List<MemoryFact>) {
             this.facts.value = Outcome.Ok(MemoryFacts(facts, 2))
         }
@@ -110,6 +121,58 @@ class MemoryTabsTest {
         runCurrent()
         return holder to pushed
     }
+
+    @Test
+    fun theWorkProjectsAndActivitiesAreTheOnesTheTimeTrackerCountedThisWeekUnderItsNames() =
+        runTest {
+            val pushed =
+                Pushed(
+                    this,
+                    listOf(
+                        thing("p1", "project", "atlas", status = "Active"),
+                        thing("p2", "project", "Old idea"),
+                        thing("a1", "activity", "Planning"),
+                        thing("h1", "project", "Garden", space = "personal"),
+                    ),
+                )
+            pushed.week =
+                Outcome.Ok(
+                    TimeTrackerPeriod(
+                        TrackerSpan.WEEK,
+                        "2026-01-05",
+                        90,
+                        3,
+                        emptyList(),
+                        listOf(
+                            TrackerTask("Plan", "", "Planning", "", "Atlas", 60, 1),
+                            TrackerTask("Size", "", "Market analysis", "", "Bravo", 20, 1),
+                            TrackerTask("Other tasks", "", "Other", "", "Bravo", 10, 1),
+                        ),
+                    ),
+                )
+            val holder = holderOf(pushed)
+            runCurrent()
+
+            val state = holder.state.value
+            assertEquals(listOf(MemoryTab("project", 2), MemoryTab("activity", 2)), state.tabs)
+            // The profile's "atlas" takes the tracker's name and keeps its status; "Old idea" was not worked on.
+            assertEquals(listOf("Atlas" to "Active", "Bravo" to ""), state.rows.map { it.name to it.status })
+            holder.chooseKind("activity")
+            assertEquals(
+                listOf("Market analysis", "Planning"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+            // A thing the profile lacks has no page.
+            holder.openThing("time-tracker:activity:Market analysis")
+            assertNull(holder.state.value.page)
+            holder.chooseSpace(MemorySpace.PERSONAL)
+            assertEquals(
+                listOf("Garden"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+        }
 
     @Test
     fun workOpensOnItsFirstTabWithTheCountsOfEachKind() =

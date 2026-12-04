@@ -7,6 +7,7 @@ import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -17,7 +18,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.minus
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -61,6 +66,9 @@ class MemoryHolder(
     private var failure: String? = null
     private var facts: List<MemoryFact> = emptyList()
     private var book = Book(emptyList())
+
+    /** What the Time tracker counted in the current week, or null while it cannot say. */
+    private var tracked: Tracked? = null
     private var links: List<MemoryLink> = emptyList()
     private var learned: List<MemoryLearned> = emptyList()
 
@@ -90,13 +98,14 @@ class MemoryHolder(
         publish()
         watching =
             scope.launch {
+                launch { followTheTracker() }
                 construct.memoryFacts.collect { read ->
                     loading = false
                     when (read) {
                         is Outcome.Ok -> {
                             zone = zoneOf(remembered()?.zone)
                             facts = read.value.facts
-                            book = Book(facts)
+                            book = Book(facts, tracked)
                             links = read.value.links
                             learned = read.value.learned
                             failure = null
@@ -110,6 +119,24 @@ class MemoryHolder(
                     publish()
                 }
             }
+    }
+
+    /**
+     * Reads the current week of the Time tracker on each change of the dashboard, as the computer's Memory page
+     * does, so that the work projects and activities are the ones it counted. A week it cannot read leaves the
+     * last good one.
+     */
+    private suspend fun followTheTracker() {
+        construct.dashboardChanges.collect {
+            val today = now().toLocalDateTime(zoneOf(remembered()?.zone)).date
+            val monday = today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
+            val read = construct.getTimeTracker(TrackerSpan.WEEK, monday.toString())
+            if (read is Outcome.Ok) {
+                tracked = trackedOf(read.value)
+                book = Book(facts, tracked)
+                publish()
+            }
+        }
     }
 
     /** Shows Work or Personal, on the first tab it has; the search is cleared. */
@@ -157,7 +184,7 @@ class MemoryHolder(
 
     /** Opens the page of the thing [id]; from a page it opens one over it. An id that is no thing is ignored. */
     fun openThing(id: String) {
-        if (book.things.none { it.factId == id } || pages.lastOrNull() == id) return
+        if (id.startsWith(TRACKED_ONLY) || book.things.none { it.factId == id } || pages.lastOrNull() == id) return
         pages = pages + id
         publish()
     }

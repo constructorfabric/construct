@@ -63,14 +63,24 @@
 //!   one for each such day and week, for every phone: `period` (`day` or `week`), `start` (the
 //!   date, in the computer's zone, of the day or of the week's Monday) and an `answer` with
 //!   `total_minutes`, `session_count`, `days` (a label and the minutes of each day) and `tasks`,
-//!   each with `name`, `product`, `activity`, `ticket`, `project`, `minutes` and `session_count`.
-//!   The tasks of a period add up to its total. A day or a week with no item was not counted: it
+//!   each with `name`, `product`, `activity`, `ticket`, `project`, `minutes` and `session_count`
+//!   (and `ticket_url` when the ticket has a link),
+//!   `activities` (the common list) and `by_activity` (each activity with time, its `minutes`,
+//!   `session_count` and `task_count` over all the tasks). The tasks of a period add up to its total. A day or a week with no item was not counted: it
 //!   had no activity. The tracker counts the person's own sessions with the hidden projects and
 //!   names of the page, and no widget's filter. A `name` and a `product` are labels the setup
 //!   session wrote; the agent strips the control characters and cuts them, and that they name the
 //!   work and quote no message is what the setup instruction asks, not something the agent can
-//!   check. An item over [`ITEM_MAX`] folds its last tasks into one called [`OTHER_TASKS`] and
-//!   carries `"cut": true`; its tasks still add up.
+//!   check. An item over [`ITEM_MAX`] folds its last tasks into rows called [`OTHER_TASKS`], one for
+//!   each project and ticket, and carries `"cut": true`; its tasks still add up, and
+//!   `by_activity` stays whole. Each `tracker` item is followed by a `tracker-sessions` item of
+//!   the same `period` and `start`: the `sessions` behind it (each `[tool, id, project, ticket]`,
+//!   the id cut to 8 characters), and the `groups` by `project`, `activity`, `ticket` and `task`
+//!   (a task named by its `name`, `product`, `activity`, `ticket` and `project` joined by
+//!   `U+001F`), each `[name, spans]` with a span `[session, first, last, minutes]`: the first and
+//!   last minute counted from `base`, the period's first minute, and the session's share of the
+//!   group. One over [`ITEM_MAX`] leaves out the tasks with the least time first and carries
+//!   `"cut": true`.
 //!
 //! Every command that lists takes `after`, the `next` of the page before,
 //! and answers a page of about [`BUDGET`] bytes (and at least one item). `next` is a position in
@@ -479,8 +489,9 @@ fn limited(mut item: Value) -> Value {
 /// its tasks still add up to its total.
 pub const OTHER_TASKS: &str = "Other tasks";
 
-/// Drops the last task of a list of tasks into the row [`OTHER_TASKS`] at its end, which it makes
-/// when there is none yet.
+/// Drops the last task of a list of tasks into the row [`OTHER_TASKS`] of its project and ticket
+/// at the list's end, which it makes when there is none yet, so the time by project and by ticket
+/// stays right. When every row is folded already, the last two become one of no project.
 fn fold_into_other(list: &mut Vec<Value>) {
     let share = |task: &Value| {
         (
@@ -488,25 +499,47 @@ fn fold_into_other(list: &mut Vec<Value>) {
             task["session_count"].as_u64().unwrap_or(0),
         )
     };
-    let is_other = |task: &Value| task["name"] == OTHER_TASKS && task["product"] == "";
-    let Some(tail) = list.pop() else { return };
-    let (mut minutes, mut sessions) = share(&tail);
-    if is_other(&tail)
-        && let Some(before) = list.pop()
+    let is_other = |task: &Value| task["name"] == OTHER_TASKS;
+    let group = |task: &Value| {
+        (
+            task["project"].as_str().unwrap_or("Other").to_owned(),
+            task["ticket"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    let tail = if let Some(index) = list.iter().rposition(|task| !is_other(task)) {
+        list.remove(index)
+    } else {
+        let (Some(end), Some(before)) = (list.pop(), list.pop()) else {
+            return;
+        };
+        let ((minutes, sessions), (more, count)) = (share(&end), share(&before));
+        json!({ "project": "Other", "minutes": minutes + more, "session_count": sessions + count })
+    };
+    let (minutes, sessions) = share(&tail);
+    let of = group(&tail);
+    if let Some(row) = list
+        .iter_mut()
+        .find(|task| is_other(task) && group(task) == of)
     {
-        let (more, count) = share(&before);
-        minutes += more;
-        sessions += count;
+        let (had, count) = share(row);
+        row["minutes"] = json!(had + minutes);
+        row["session_count"] = json!(count + sessions);
+        return;
     }
-    list.push(json!({
+    let (project, ticket) = of;
+    let mut row = json!({
         "name": OTHER_TASKS,
         "product": "",
-        "activity": "",
-        "ticket": "",
-        "project": "",
+        "activity": "Other",
+        "ticket": ticket,
+        "project": project,
         "minutes": minutes,
         "session_count": sessions,
-    }));
+    });
+    if let Some(link) = tail["ticket_url"].as_str() {
+        row["ticket_url"] = json!(link);
+    }
+    list.push(row);
 }
 
 /// The parts of a node that make a `thing` item, or `None` for a node the gear gave without one.
@@ -1242,6 +1275,21 @@ impl Engine {
         let Some((answer, lines)) = counted else {
             return failure("tracker unavailable");
         };
+        // The time of each activity over all the tasks, so it stays whole when the item folds tasks.
+        let mut by_activity: Vec<(&str, f64, usize, usize)> = Vec::new();
+        for line in &lines {
+            match by_activity
+                .iter_mut()
+                .find(|(name, ..)| *name == line.activity)
+            {
+                Some(entry) => {
+                    entry.1 += line.minutes;
+                    entry.2 += line.sessions;
+                    entry.3 += 1;
+                }
+                None => by_activity.push((&line.activity, line.minutes, line.sessions, 1)),
+            }
+        }
         json!({
             "total_minutes": answer.total_minutes,
             "session_count": answer.sessions,
@@ -1249,19 +1297,114 @@ impl Engine {
                 "label": label,
                 "minutes": minutes,
             })).collect::<Vec<_>>(),
-            "tasks": lines.iter().map(|line| json!({
-                "name": line.name,
-                "product": line.product,
-                "activity": line.activity,
-                "ticket": line.ticket,
-                "project": line.project,
-                "minutes": line.minutes,
-                "session_count": line.sessions,
-                "unclear": line.unclear,
-            })).collect::<Vec<_>>(),
+            "tasks": lines.iter().map(|line| {
+                let mut task = json!({
+                    "name": line.name,
+                    "product": line.product,
+                    "activity": line.activity,
+                    "ticket": line.ticket,
+                    "project": line.project,
+                    "minutes": line.minutes,
+                    "session_count": line.sessions,
+                    "unclear": line.unclear,
+                });
+                // Only a ticket with a link carries it, to keep the item short.
+                if !line.ticket_url.is_empty() {
+                    task["ticket_url"] = json!(line.ticket_url);
+                }
+                task
+            }).collect::<Vec<_>>(),
             // The common list, for the phone to group the tasks by activity as the computer's page does.
             "activities": crate::activity::common::to_json(),
+            "by_activity": by_activity.iter().map(|(name, minutes, sessions, tasks)| json!({
+                "activity": name,
+                "minutes": minutes,
+                "session_count": sessions,
+                "task_count": tasks,
+            })).collect::<Vec<_>>(),
         })
+    }
+
+    /// The sessions behind a period of the Time tracker, by project, activity, ticket and task, for
+    /// the phone to list when a row is opened. The minutes are counted from `base`, the first
+    /// minute of the period. An item over [`ITEM_MAX`] leaves out the tasks with the least time
+    /// first, then the activities, and carries `"cut": true`.
+    fn sessions_item(dash: &Dash, entry: &Entry) -> Value {
+        let head = json!({
+            "kind": "tracker-sessions",
+            "period": if entry.week { "week" } else { "day" },
+            "start": entry.start.format("%Y-%m-%d").to_string(),
+        });
+        let Some((_, data)) = dash.data.iter().find(|(s, _)| *s == Source::AiSessions) else {
+            return head;
+        };
+        let Some(days) = dashboard_numbers::days_of(&Value::Array(entry.days.clone())).ok() else {
+            return head;
+        };
+        let base = days.iter().map(|d| d.start).min().unwrap_or(0);
+        let Ok((sessions, groups)) =
+            dashboard_numbers::tracker_sessions(&data.sessions, &days, &dash.hidden, &dash.names)
+        else {
+            return head;
+        };
+        let mut groups: Vec<(&str, dashboard_numbers::TrackerGroups)> =
+            groups.into_iter().collect();
+        for (_, rows) in &mut groups {
+            rows.sort_by_key(|(name, spans)| {
+                (
+                    std::cmp::Reverse(spans.iter().map(|s| s.3).sum::<u64>()),
+                    name.clone(),
+                )
+            });
+        }
+        let build = |groups: &[(&str, dashboard_numbers::TrackerGroups)], cut: bool| {
+            let mut item = head.clone();
+            item["base"] = json!(base);
+            item["sessions"] = json!(
+                sessions
+                    .iter()
+                    .map(|s| json!([s.tool, s.id, s.project, s.ticket]))
+                    .collect::<Vec<_>>()
+            );
+            item["groups"] = Value::Object(
+                groups
+                    .iter()
+                    .map(|(kind, rows)| {
+                        let rows: Vec<Value> = rows
+                            .iter()
+                            .map(|(name, spans)| {
+                                let spans: Vec<Value> = spans
+                                    .iter()
+                                    .map(|(i, first, last, minutes)| {
+                                        json!([i, first - base, last - base, minutes])
+                                    })
+                                    .collect();
+                                json!([name, spans])
+                            })
+                            .collect();
+                        ((*kind).to_owned(), Value::Array(rows))
+                    })
+                    .collect(),
+            );
+            if cut {
+                item["cut"] = json!(true);
+            }
+            item
+        };
+        let mut item = build(&groups, false);
+        for kind in ["task", "activity", "ticket", "project"] {
+            while item.to_string().len() > ITEM_MAX {
+                let Some((_, rows)) = groups
+                    .iter_mut()
+                    .find(|(k, rows)| *k == kind && !rows.is_empty())
+                else {
+                    break;
+                };
+                rows.pop();
+                item = build(&groups, true);
+            }
+        }
+        item
     }
 
     fn numbers_item(&self, dash: &Dash, entry: &Entry) -> Value {
@@ -1356,12 +1499,24 @@ impl Engine {
         let began = Instant::now();
         let mut items = Vec::new();
         let mut size = 0;
+        // Each entry is two steps: its item, then, for the Time tracker, the sessions behind it.
+        let steps = dash.entries.len() * 2;
+        let skipped = |at: usize| at % 2 == 1 && !dash.entries[at / 2].tracker;
         let mut at = ask.after;
-        while let Some(entry) = dash.entries.get(at) {
+        while at < steps {
+            if skipped(at) {
+                at += 1;
+                continue;
+            }
             if !items.is_empty() && began.elapsed() >= self.page_time {
                 break;
             }
-            let item = limited(self.numbers_item(&dash, entry));
+            let entry = &dash.entries[at / 2];
+            let item = if at.is_multiple_of(2) {
+                limited(self.numbers_item(&dash, entry))
+            } else {
+                Self::sessions_item(&dash, entry)
+            };
             let length = item.to_string().len();
             if !items.is_empty() && size + length > BUDGET {
                 break;
@@ -1370,7 +1525,10 @@ impl Engine {
             items.push(item);
             at += 1;
         }
-        let next = (at < dash.entries.len()).then_some(at);
+        while at < steps && skipped(at) {
+            at += 1;
+        }
+        let next = (at < steps).then_some(at);
         answer(&dash.token, &items, next)
     }
 }

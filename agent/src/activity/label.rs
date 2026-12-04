@@ -53,6 +53,12 @@ pub const DAYS: i64 = 30;
 pub const LIST_VERSION: u64 = 2;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
+/// How long a session goes on before it is labelled without waiting for the quiet.
+const GOING_MINUTES: i64 = 30;
+/// How much a session still going grows after its label before it is labelled again.
+const GROWN_MINUTES: i64 = 60;
+/// How long a session is quiet before its next records make a new part of it.
+const GAP_MINUTES: i64 = 60;
 /// How often a pass runs.
 const EVERY: Duration = Duration::from_mins(5);
 
@@ -262,6 +268,134 @@ fn unattended(records: &[Record]) -> bool {
     !users.any(|author| author != Author::Unattended)
 }
 
+/// Whether `last` is at least [`GROWN_MINUTES`] after `answered`.
+fn grown(answered: &str, last: &str) -> bool {
+    match (
+        super::rules::minute_number(answered),
+        super::rules::minute_number(last),
+    ) {
+        (Some(a), Some(b)) => b - a >= GROWN_MINUTES,
+        _ => false,
+    }
+}
+
+/// Whether the session's first record is at least [`GOING_MINUTES`] before `now`.
+fn going_for_a_while(records: &[Record], now: OffsetDateTime) -> bool {
+    let Some(limit) = before(now, time::Duration::minutes(GOING_MINUTES)) else {
+        return false;
+    };
+    records
+        .iter()
+        .map(Record::time)
+        .min_by(|a, b| compare_times(a, b))
+        .is_some_and(|first| compare_times(first, &limit).is_le())
+}
+
+/// The parts of a session to label one by one, each with the minutes it starts and ends at: each
+/// day (in the computer's time zone) of the labelling window that holds a turn of the person, cut
+/// again where the session was quiet for [`GAP_MINUTES`] or more. The parts of a day cover it
+/// whole, from midnight to midnight. A session of one such part is labelled whole, with no
+/// minutes.
+fn session_parts(records: &[Record], since: &str) -> Vec<(i64, i64, Vec<Record>)> {
+    use chrono::TimeZone as _;
+    let local = |record: &Record| {
+        chrono::DateTime::parse_from_rfc3339(record.time())
+            .ok()
+            .map(|t| t.with_timezone(&chrono::Local))
+    };
+    let own = |part: &[Record]| {
+        part.iter()
+            .any(|r| matches!(r, Record::Turn(t) if t.role == Role::User && t.author != Author::Unattended))
+    };
+    let mut days: BTreeMap<chrono::NaiveDate, Vec<(i64, Record)>> = BTreeMap::new();
+    for record in records {
+        if let Some(time) = local(record) {
+            days.entry(time.date_naive())
+                .or_default()
+                .push((time.timestamp().div_euclid(60), record.clone()));
+        }
+    }
+    let first_day = chrono::DateTime::parse_from_rfc3339(since)
+        .ok()
+        .map(|t| t.with_timezone(&chrono::Local).date_naive());
+    let midnight = |day: chrono::NaiveDate| {
+        day.and_hms_opt(0, 0, 0)
+            .and_then(|start| chrono::Local.from_local_datetime(&start).earliest())
+            .map(|t| t.timestamp().div_euclid(60))
+    };
+    let mut parts: Vec<(i64, i64, Vec<Record>)> = Vec::new();
+    let mut outside = false;
+    for (day, mut held) in days {
+        held.sort_by_key(|(minute, _)| *minute);
+        // The day's records cut where the session was quiet, each piece with its first minute.
+        let mut pieces: Vec<(i64, Vec<Record>)> = Vec::new();
+        let mut previous: Option<i64> = None;
+        for (minute, record) in held {
+            match pieces.last_mut() {
+                Some((_, piece)) if previous.is_some_and(|p| minute - p < GAP_MINUTES) => {
+                    piece.push(record);
+                }
+                _ => pieces.push((minute, vec![record])),
+            }
+            previous = Some(minute);
+        }
+        // A piece with no turn of the person joins the one before it.
+        let mut joined: Vec<(i64, Vec<Record>)> = Vec::new();
+        for (minute, piece) in pieces {
+            match joined.last_mut() {
+                Some((_, before)) if !own(&piece) => before.extend(piece),
+                _ => joined.push((minute, piece)),
+            }
+        }
+        joined.retain(|(_, piece)| own(piece));
+        if joined.is_empty() {
+            continue;
+        }
+        if first_day.is_some_and(|first| day < first) {
+            outside = true;
+            continue;
+        }
+        let (Some(start), Some(end)) = (midnight(day), day.succ_opt().and_then(midnight)) else {
+            continue;
+        };
+        let count = joined.len();
+        let starts: Vec<i64> = joined.iter().map(|(minute, _)| *minute).collect();
+        for (index, (_, piece)) in joined.into_iter().enumerate() {
+            let from = if index == 0 { start } else { starts[index] };
+            let to = if index + 1 == count {
+                end
+            } else {
+                starts[index + 1]
+            };
+            parts.push((from, to, piece));
+        }
+    }
+    if parts.len() < 2 && !outside {
+        return vec![(0, 0, records.to_vec())];
+    }
+    parts
+}
+
+/// The tasks of the parts of a session that had ended when it was labelled last, under this list.
+fn ended_tasks(state: &State, key: &Key) -> Vec<Task> {
+    let Some(last) = state
+        .answered
+        .get(key)
+        .filter(|a| a.list == LIST_VERSION)
+        .and_then(|a| super::rules::minute_number(&a.last))
+    else {
+        return Vec::new();
+    };
+    state
+        .tasks
+        .get(key)
+        .into_iter()
+        .flatten()
+        .filter(|t| t.to != 0 && t.to <= last)
+        .cloned()
+        .collect()
+}
+
 /// The time `back` before `now`, as the records write it.
 fn before(now: OffsetDateTime, back: time::Duration) -> Option<String> {
     now.checked_sub(back)?
@@ -271,6 +405,13 @@ fn before(now: OffsetDateTime, back: time::Duration) -> Option<String> {
 }
 
 type Key = (String, String);
+
+/// What asking the model for the parts of a session came to.
+enum Parts {
+    Found(Vec<Task>),
+    Skip,
+    Stop,
+}
 
 /// What `labels.json` holds: the tasks, and for every session the model has answered for the time
 /// of its last record, so the oldest can be dropped when the file is too long, and the
@@ -332,9 +473,14 @@ impl State {
                 .filter(|(key, _)| !gone.contains(key))
                 .flat_map(|((tool, session), list)| {
                     list.iter().map(move |t| {
-                        json!({ "tool": tool, "session": session, "name": t.name,
+                        let mut entry = json!({ "tool": tool, "session": session, "name": t.name,
                                 "product": t.product, "activity": t.activity,
-                                "unclear": t.unclear })
+                                "unclear": t.unclear });
+                        if t.from != 0 || t.to != 0 {
+                            entry["from"] = json!(t.from);
+                            entry["to"] = json!(t.to);
+                        }
+                        entry
                     })
                 })
                 .collect();
@@ -577,8 +723,18 @@ impl Labeller {
             };
             for info in listed {
                 let key = (source.to_owned(), info.session.clone());
-                let in_window = compare_times(&info.last_time, &cutoff).is_ge()
-                    && compare_times(&info.last_time, &quiet).is_le();
+                let quiet_now = compare_times(&info.last_time, &quiet).is_le();
+                let in_window = compare_times(&info.last_time, &cutoff).is_ge();
+                // A session still going is labelled again once it has grown since its label.
+                if !quiet_now
+                    && self.answered.contains(&key)
+                    && state
+                        .answered
+                        .get(&key)
+                        .is_some_and(|a| grown(&a.last, &info.last_time))
+                {
+                    self.answered.remove(&key);
+                }
                 if !in_window || setup.contains(&key) || self.is_done(&key) {
                     continue;
                 }
@@ -592,46 +748,36 @@ impl Labeller {
                 let Ok(records) = self.sink.read_session(source, &info.session) else {
                     continue;
                 };
+                // A session still going waits until it has gone on for a while.
+                if !quiet_now && !going_for_a_while(&records, now) {
+                    continue;
+                }
                 if unattended(&records) {
                     self.left.insert(key);
                     outcome.skipped += 1;
                     continue;
                 }
-                let Some(excerpt) =
-                    crate::session_files::excerpt(source, &info.session, &records, MAX_SESSION)
-                else {
-                    continue;
-                };
-                sent += 1;
-                let answer = match self.model.ask(&system, &user_text(&excerpt)).await {
-                    Answer::Text(answer) => {
-                        refused.clear();
-                        if let Some(earlier) = unavailable.take() {
-                            self.failed(earlier);
-                        }
-                        answer
-                    }
-                    Answer::Refused => {
-                        outcome.refused += 1;
-                        if self.refuse(key, &mut unavailable, &mut refused) {
-                            outcome.unanswered += 1;
-                            break 'sources;
-                        }
-                        continue;
-                    }
-                    Answer::Unavailable => {
-                        if unavailable.take().is_some() {
-                            outcome.unanswered += 1;
-                            break 'sources;
-                        }
-                        unavailable = Some(key);
-                        continue;
-                    }
-                };
-                let Some(found) = read_answer(&answer, source, &info.session) else {
-                    outcome.unreadable += 1;
-                    self.failed(key);
-                    continue;
+                let earlier = ended_tasks(&state, &key);
+                // A session of several days or parts is labelled part by part, each part's tasks with its time.
+                let found = match self
+                    .ask_parts(
+                        &system,
+                        source,
+                        &key,
+                        &info.session,
+                        &records,
+                        &cutoff,
+                        &earlier,
+                        &mut sent,
+                        &mut outcome,
+                        &mut unavailable,
+                        &mut refused,
+                    )
+                    .await
+                {
+                    Parts::Found(found) => found,
+                    Parts::Skip => continue,
+                    Parts::Stop => break 'sources,
                 };
                 let labelled = !found.is_empty();
                 if !self.record(&mut state, &key, &info.last_time, found) {
@@ -649,6 +795,80 @@ impl Labeller {
             outcome.unanswered += 1;
         }
         outcome
+    }
+
+    /// Asks the model for each part of a session and gives the tasks of all of them, each with the
+    /// minutes of its part; [`Parts::Skip`] when a part got no answer that counts for this session,
+    /// [`Parts::Stop`] when the pass must stop.
+    #[allow(clippy::too_many_arguments)]
+    async fn ask_parts(
+        &mut self,
+        system: &str,
+        source: &str,
+        key: &Key,
+        session: &str,
+        records: &[Record],
+        since: &str,
+        earlier: &[Task],
+        sent: &mut usize,
+        outcome: &mut Outcome,
+        unavailable: &mut Option<Key>,
+        refused: &mut Vec<Key>,
+    ) -> Parts {
+        let mut found_all: Vec<Task> = Vec::new();
+        for (from, to, part) in session_parts(records, since) {
+            // A part labelled before, which had ended by then, keeps its tasks.
+            let kept: Vec<Task> = earlier
+                .iter()
+                .filter(|t| t.from == from && t.to == to)
+                .cloned()
+                .collect();
+            if !kept.is_empty() {
+                found_all.extend(kept);
+                continue;
+            }
+            let Some(excerpt) = crate::session_files::excerpt(source, session, &part, MAX_SESSION)
+            else {
+                continue;
+            };
+            *sent += 1;
+            let answer = match self.model.ask(system, &user_text(&excerpt)).await {
+                Answer::Text(answer) => {
+                    refused.clear();
+                    if let Some(earlier) = unavailable.take() {
+                        self.failed(earlier);
+                    }
+                    answer
+                }
+                Answer::Refused => {
+                    outcome.refused += 1;
+                    if self.refuse(key.clone(), unavailable, refused) {
+                        outcome.unanswered += 1;
+                        return Parts::Stop;
+                    }
+                    return Parts::Skip;
+                }
+                Answer::Unavailable => {
+                    if unavailable.take().is_some() {
+                        outcome.unanswered += 1;
+                        return Parts::Stop;
+                    }
+                    *unavailable = Some(key.clone());
+                    return Parts::Skip;
+                }
+            };
+            let Some(found) = read_answer(&answer, source, session) else {
+                outcome.unreadable += 1;
+                self.failed(key.clone());
+                return Parts::Skip;
+            };
+            found_all.extend(found.into_iter().map(|mut task| {
+                task.from = from;
+                task.to = to;
+                task
+            }));
+        }
+        Parts::Found(found_all)
     }
 
     /// Runs a pass every [`EVERY`], for ever; the first at once.

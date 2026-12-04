@@ -21,7 +21,7 @@ data class SpentRow(
     val tasks: Int,
     /** The share of the period's time, in whole percent. */
     val percent: Int,
-    /** The project of the row's first task, which a ticket row names under it. */
+    /** The project of the row's tasks when they all have one, which a ticket row names under it; else empty. */
     val project: String,
 )
 
@@ -35,6 +35,32 @@ data class ActivityRow(
     val work: List<String>,
     /** Whether one of its tasks is unclear: the page marks it for review. */
     val review: Boolean,
+)
+
+/** One session of an opened row: when it first and last counted in the row, its share of the row, and what it is. */
+data class SessionLine(
+    val start: String,
+    val end: String,
+    val minutes: Int,
+    val tool: String,
+    val project: String,
+    val ticket: String,
+    /** The first characters of the id of the session. */
+    val session: String,
+    /** The link of [ticket] in its tracker; empty when it has none. */
+    val ticketUrl: String = "",
+)
+
+/**
+ * The sessions behind a row of the time spent or a task, as the computer's page lists them when one is opened: the
+ * earliest first. [sent] is false when the computer sent none for it (a copy from before, or a row it left out).
+ */
+data class OpenSessions(
+    val title: String,
+    val lines: List<SessionLine>,
+    val sent: Boolean,
+    /** The link of the ticket the row or task is of, in its tracker; empty when it has none. */
+    val ticketUrl: String = "",
 )
 
 /** A group of the common list with only its activities that have time in the period. */
@@ -74,6 +100,8 @@ data class TimeTrackerState(
     val spent: List<SpentRow> = emptyList(),
     /** The tasks of the period, the longest first. */
     val tasks: List<TrackerTask> = emptyList(),
+    /** The sessions of the row or task the person opened, or null when none is open. */
+    val sessions: OpenSessions? = null,
     /** The groups of the common list with the activities that have time, in the list's order. */
     val activities: List<ActivityGroup> = emptyList(),
 ) {

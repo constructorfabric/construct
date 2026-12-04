@@ -49,8 +49,18 @@ private fun MemoryFact.text(key: String): String = fields().text(key)
 /** The things of the copy that a tab can list, with the things each one owns. */
 internal class Book(
     facts: List<MemoryFact>,
+    tracked: Tracked? = null,
 ) {
-    val things: List<MemoryFact> = facts.filter { it.isThing() }
+    val things: List<MemoryFact> =
+        facts.filter { it.isThing() }.let {
+            if (tracked ==
+                null
+            ) {
+                it
+            } else {
+                inLineWith(it, tracked)
+            }
+        }
     private val owned: Map<String, List<MemoryFact>> =
         facts.filter { !it.isThing() && it.owner != null }.groupBy { it.owner.orEmpty() }
 

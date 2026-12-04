@@ -4,10 +4,15 @@ import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.database.DatabaseConstruct
 import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.DayMinutes
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.SessionGroup
+import cf.construct.mobile.core.model.SessionSpan
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerActivity
+import cf.construct.mobile.core.model.TrackerSession
+import cf.construct.mobile.core.model.TrackerSessions
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -69,6 +74,45 @@ class TimeTrackerHolderTest {
             task("Plan the release", "atlas", "Planning", "ATL-1", 60),
             task("Size the market", "atlas", "Market research", "No ticket", 30),
             task("Fix the login", "bravo", "Planning", "BRV-7", 30),
+        )
+
+    /** The sessions behind the day: two of atlas, and one of them behind its first task. */
+    private val behind =
+        TrackerSessions(
+            base = 29_388_000,
+            sessions =
+                listOf(
+                    TrackerSession("claude-code", "aaaa1111", "atlas", "ATL-1"),
+                    TrackerSession("codex", "bbbb2222", "atlas", "No ticket"),
+                ),
+            groups =
+                mapOf(
+                    "project" to
+                        listOf(
+                            SessionGroup(
+                                "atlas",
+                                listOf(SessionSpan(1, 600, 629, 30), SessionSpan(0, 540, 599, 60)),
+                            ),
+                        ),
+                    "ticket" to listOf(SessionGroup("ATL-1", listOf(SessionSpan(0, 540, 599, 60)))),
+                    "task" to
+                        listOf(
+                            SessionGroup(
+                                listOf(
+                                    "Plan the release",
+                                    "Atlas",
+                                    "Planning",
+                                    "ATL-1",
+                                    "atlas",
+                                ).joinToString("\u001f"),
+                                listOf(SessionSpan(0, 540, 599, 60)),
+                            ),
+                            SessionGroup(
+                                listOf("Folded task", "Atlas", "Planning", "ATL-1", "atlas").joinToString("\u001f"),
+                                listOf(SessionSpan(1, 600, 619, 20)),
+                            ),
+                        ),
+                ),
         )
 
     private fun period(
@@ -175,6 +219,148 @@ class TimeTrackerHolderTest {
                 listOf("ATL-1", "BRV-7", "No ticket"),
                 holder.state.value.spent
                     .map { it.name },
+            )
+        }
+
+    @Test
+    fun aTicketRowNamesItsProjectOnlyWhenAllItsTasksShareIt() =
+        runTest {
+            val copy = copy()
+            val more = tasks + task("Call the client", "bravo", "Planning", "", 30)
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                TimeTrackerPeriod(TrackerSpan.DAY, "2026-11-18", 150, 5, listOf(DayMinutes("2026-11-18", 150)), more)
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.TICKET)
+            runCurrent()
+            assertEquals(
+                listOf("ATL-1" to "atlas", "BRV-7" to "bravo", "No ticket" to ""),
+                holder.state.value.spent
+                    .map { it.name to it.project },
+            )
+        }
+
+    @Test
+    fun theActivitiesTakeTheirTimeFromTheTotalsWhenTheItemFoldedTasks() =
+        runTest {
+            val copy = copy()
+            val folded = tasks.take(2) + task("Other tasks", "bravo", "Other", "", 30)
+            val totals =
+                listOf(
+                    ActivityTotal("Planning", 90, 2, 2),
+                    ActivityTotal("Market research", 30, 1, 1),
+                )
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                TimeTrackerPeriod(
+                    TrackerSpan.DAY,
+                    "2026-11-18",
+                    120,
+                    4,
+                    listOf(DayMinutes("2026-11-18", 120)),
+                    folded,
+                    listOf(TrackerActivity("Market research", "Identify"), TrackerActivity("Planning", "Plan")),
+                    totals,
+                )
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.ACTIVITY)
+            runCurrent()
+            val state = holder.state.value
+            assertEquals(listOf("Planning" to 90, "Market research" to 30), state.spent.map { it.name to it.minutes })
+            assertEquals(listOf(75, 25), state.spent.map { it.percent })
+            assertEquals(listOf(2, 1), state.spent.map { it.tasks })
+            assertEquals(
+                listOf("Market research" to 30, "Planning" to 90),
+                state.activities.flatMap { group -> group.rows.map { it.name to it.minutes } },
+            )
+        }
+
+    @Test
+    fun aRowOrATaskOpensItsSessionsTheEarliestFirstAndSaysWhenNoneWereSent() =
+        runTest {
+            val copy = copy()
+            val linked =
+                tasks.map {
+                    if (it.ticket ==
+                        "ATL-1"
+                    ) {
+                        it.copy(ticketUrl = "https://track.example/issue/ATL-1")
+                    } else {
+                        it
+                    }
+                }
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                period(TrackerSpan.DAY, "2026-11-18").copy(tasks = linked, sessions = behind)
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.openRow("atlas")
+            val opened = holder.state.value.sessions
+            assertEquals("atlas", opened?.title)
+            assertEquals(true, opened?.sent)
+            assertEquals(listOf("aaaa1111", "bbbb2222"), opened?.lines?.map { it.session })
+            assertEquals(listOf(60, 30), opened?.lines?.map { it.minutes })
+            assertEquals("claude-code", opened?.lines?.first()?.tool)
+            holder.openTask(tasks.first())
+            assertEquals(
+                listOf("aaaa1111"),
+                holder.state.value.sessions
+                    ?.lines
+                    ?.map { it.session },
+            )
+            holder.openRow("bravo")
+            assertEquals(
+                false,
+                holder.state.value.sessions
+                    ?.sent,
+            )
+            // The folded row opens the sessions of the tasks of its project and ticket that are not listed.
+            holder.openTask(TrackerTask("Other tasks", "", "Other", "ATL-1", "atlas", 20, 1))
+            assertEquals(
+                listOf("bbbb2222"),
+                holder.state.value.sessions
+                    ?.lines
+                    ?.map { it.session },
+            )
+            holder.closeSessions()
+            assertEquals(null, holder.state.value.sessions)
+        }
+
+    @Test
+    fun aTicketsRowOpensItsSessionsWithTheLinkOfTheTicket() =
+        runTest {
+            val copy = copy()
+            val linked =
+                tasks.map {
+                    if (it.ticket ==
+                        "ATL-1"
+                    ) {
+                        it.copy(ticketUrl = "https://track.example/issue/ATL-1")
+                    } else {
+                        it
+                    }
+                }
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                period(TrackerSpan.DAY, "2026-11-18").copy(tasks = linked, sessions = behind)
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.TICKET)
+            runCurrent()
+            holder.openRow("ATL-1")
+            assertEquals(
+                "https://track.example/issue/ATL-1",
+                holder.state.value.sessions
+                    ?.ticketUrl,
+            )
+            assertEquals(
+                "https://track.example/issue/ATL-1",
+                holder.state.value.sessions
+                    ?.lines
+                    ?.firstOrNull()
+                    ?.ticketUrl,
             )
         }
 

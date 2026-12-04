@@ -1,5 +1,6 @@
 package cf.construct.mobile.core.sync
 
+import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.DashboardDocument
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
@@ -117,11 +118,29 @@ internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
             totalMinutes = answer.minutes("total_minutes").required(),
             sessionCount = answer.number("session_count").required(),
             days = answer.items("days").map(::dayMinutes),
-            tasks = answer.items("tasks").map(::trackerTask),
+            tasks =
+                answer.items("tasks").let { raw ->
+                    val whole = wholeMinutes(raw.map { it.decimal("minutes") ?: 0.0 }, answer.minutes("total_minutes"))
+                    raw.map(::trackerTask).mapIndexed { index, task -> task.copy(minutes = whole[index]) }
+                },
             // An entry of the common list without a name or a group is left out.
             activities =
                 answer.items("activities").mapNotNull { activity ->
                     activity.text("name")?.let { name -> activity.text("group")?.let { TrackerActivity(name, it) } }
+                },
+            byActivity =
+                answer.items("by_activity").let { raw ->
+                    val whole = wholeMinutes(raw.map { it.decimal("minutes") ?: 0.0 }, answer.minutes("total_minutes"))
+                    raw.mapIndexedNotNull { index, total ->
+                        total.text("activity")?.let { name ->
+                            ActivityTotal(
+                                name,
+                                whole[index],
+                                total.number("session_count") ?: 0,
+                                total.number("task_count") ?: 0,
+                            )
+                        }
+                    }
                 },
         )
     }
@@ -136,4 +155,6 @@ private fun trackerTask(task: JsonObject) =
         minutes = task.minutes("minutes").required(),
         sessions = task.number("session_count").required(),
         unclear = (task["unclear"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
+        // Only a link of the web is opened.
+        ticketUrl = task.text("ticket_url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty(),
     )

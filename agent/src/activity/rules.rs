@@ -116,13 +116,23 @@ fn group_keys(
     grouping: Grouping,
     names: &BTreeMap<String, String>,
     day: &str,
+    minute: i64,
 ) -> Vec<String> {
     let project = || names[&session.project].clone();
     let default = super::tasks::Task::default();
+    // A minute goes to the tasks of the part of the session it is in; tasks of the whole session
+    // take every minute, and a minute of no part takes them all.
+    let in_part: Vec<&super::tasks::Task> = session
+        .tasks
+        .iter()
+        .filter(|t| (t.from == 0 && t.to == 0) || (t.from <= minute && minute < t.to))
+        .collect();
     let tasks: Vec<&super::tasks::Task> = if session.tasks.is_empty() {
         vec![&default]
-    } else {
+    } else if in_part.is_empty() {
         session.tasks.iter().collect()
+    } else {
+        in_part
     };
     match grouping {
         Grouping::Project => vec![project()],
@@ -537,9 +547,10 @@ pub fn calculate_spans(
         // the others do not give it more than another session has.
         let mut weights: BTreeMap<String, u64> = BTreeMap::new();
         for index in winners {
-            let keys: BTreeSet<String> = group_keys(&sessions[index], grouping, names, &day.label)
-                .into_iter()
-                .collect();
+            let keys: BTreeSet<String> =
+                group_keys(&sessions[index], grouping, names, &day.label, *minute)
+                    .into_iter()
+                    .collect();
             let each = WEIGHT / keys.len().max(1) as u64;
             for key in keys {
                 by_key.entry(key.clone()).or_default().push(index);

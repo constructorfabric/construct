@@ -2382,6 +2382,8 @@ mod sync {
             ];
             // The model could not tell the activity of b's task.
             d.sessions[1].tasks[0].unclear = true;
+            d.sessions[1].ticket = "AT-7".into();
+            d.sessions[1].ticket_url = "https://track.example/issue/AT-7".into();
         });
         let mut phone = rig.phone().await;
         let tracker = pull_tracker(&mut phone).await;
@@ -2404,6 +2406,9 @@ mod sync {
         assert_eq!(task["unclear"], false);
         let unclear = tasks.iter().find(|t| t["name"] == "Task b").unwrap();
         assert_eq!(unclear["unclear"], true);
+        // A ticket with a link carries it; one without has none.
+        assert_eq!(unclear["ticket_url"], "https://track.example/issue/AT-7");
+        assert!(task.get("ticket_url").is_none());
         // The common list comes along, each activity with its group, for the phone's Activities.
         let activities = day["answer"]["activities"].as_array().unwrap();
         assert!(
@@ -2411,6 +2416,14 @@ mod sync {
                 .iter()
                 .any(|a| a["name"] == "Market analysis" && a["group"].is_string())
         );
+        // The time of each activity comes along too, whatever the item folds.
+        let by_activity = day["answer"]["by_activity"].as_array().unwrap();
+        let planning = by_activity
+            .iter()
+            .find(|a| a["activity"] == "Roadmap planning")
+            .unwrap();
+        assert_eq!(planning["minutes"], task["minutes"]);
+        assert_eq!(planning["task_count"], 1);
         let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
         assert!((sum - day["answer"]["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
         let week = find("week", "2026-11-02");
@@ -2463,6 +2476,67 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn the_sessions_behind_each_row_come_beside_its_period_and_add_up_to_it() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let named = |name: &str, times: &[&str]| {
+                let mut s = session(name, times);
+                s.tasks = vec![construct_agent::activity::tasks::Task {
+                    name: format!("Task {name}"),
+                    activity: "Roadmap planning".into(),
+                    ..Default::default()
+                }];
+                s
+            };
+            d.sessions = vec![
+                named("a", &["2026-11-02T09:00:00Z", "2026-11-02T09:01:00Z"]),
+                named("b", &["2026-11-02T10:00:00Z"]),
+            ];
+        });
+        let mut phone = rig.phone().await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let day = items
+            .iter()
+            .find(|i| i["kind"] == "tracker" && i["period"] == "day" && i["start"] == "2026-11-02")
+            .unwrap();
+        let behind = items
+            .iter()
+            .find(|i| {
+                i["kind"] == "tracker-sessions"
+                    && i["period"] == "day"
+                    && i["start"] == "2026-11-02"
+            })
+            .unwrap();
+        let sessions = behind["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 2);
+        assert!(
+            sessions
+                .iter()
+                .all(|s| s[0].as_str().is_some_and(|tool| !tool.is_empty()))
+        );
+        // The sessions of the projects add up to the day.
+        let projects = behind["groups"]["project"].as_array().unwrap();
+        assert!(projects.iter().any(|p| p[0] == "a"));
+        let minutes: u64 = projects
+            .iter()
+            .flat_map(|p| p[1].as_array().unwrap())
+            .map(|s| s[3].as_u64().unwrap())
+            .sum();
+        assert_eq!(
+            day["answer"]["total_minutes"].as_f64(),
+            Some(f64::from(u32::try_from(minutes).unwrap()))
+        );
+        // A task is named as its line, and lists the session it was found in.
+        let task = behind["groups"]["task"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t[0].as_str().unwrap().starts_with("Task b\u{1f}"))
+            .unwrap();
+        assert_eq!(task[1].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_tracker_item_too_big_for_a_line_folds_its_last_tasks_and_still_adds_up() {
         let rig = rig().await;
         rig.fake.change(|d| {
@@ -2470,6 +2544,10 @@ mod sync {
             d.sessions = (0..200)
                 .map(|i| {
                     let mut s = session(&format!("s{i}"), &[]);
+                    s.project = if i % 2 == 0 { "/w/atlas" } else { "/w/orbit" }.into();
+                    if i % 50 == 7 {
+                        s.ticket = "AT-1".into();
+                    }
                     s.minutes = vec![minute_number("2026-11-02T08:00:00Z").unwrap() + i];
                     s.tasks = vec![construct_agent::activity::tasks::Task {
                         name: format!("{i:03} {}", "n".repeat(70)),
@@ -2491,6 +2569,33 @@ mod sync {
         assert!(day.to_string().len() <= ITEM_MAX + 11);
         let tasks = day["answer"]["tasks"].as_array().unwrap();
         assert_eq!(tasks.last().unwrap()["name"], OTHER_TASKS);
+        let planned: f64 = day["answer"]["by_activity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["activity"] == "Roadmap planning")
+            .map(|a| a["minutes"].as_f64().unwrap())
+            .sum();
+        assert!((planned - 200.0).abs() < 1e-6, "{planned}");
+        // The folded rows keep their project, so the time by project stays right.
+        let others: Vec<&serde_json::Value> =
+            tasks.iter().filter(|t| t["name"] == OTHER_TASKS).collect();
+        assert!(others.iter().all(|t| t["project"] != "Other"));
+        // The tickets of the folded tasks stay too.
+        let ticketed: f64 = tasks
+            .iter()
+            .filter(|t| t["ticket"] == "AT-1")
+            .map(|t| t["minutes"].as_f64().unwrap())
+            .sum();
+        assert!((ticketed - 4.0).abs() < 1e-6, "{ticketed}");
+        for other in others {
+            let of: f64 = tasks
+                .iter()
+                .filter(|t| t["project"] == other["project"])
+                .map(|t| t["minutes"].as_f64().unwrap())
+                .sum();
+            assert!((of - 100.0).abs() < 1e-6, "{} {of}", other["project"]);
+        }
         let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
         let total = day["answer"]["total_minutes"].as_f64().unwrap();
         assert!((sum - total).abs() < 1e-6, "{sum} {total}");

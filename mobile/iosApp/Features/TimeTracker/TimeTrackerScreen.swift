@@ -33,6 +33,17 @@ struct TimeTrackerContent: View {
 
     private var page: some View {
         ScrollView {
+            content
+        }
+        .sheet(isPresented: Binding(get: { state.sessions != nil }, set: { if !$0 { actions.closeSessions() } })) {
+            if let sessions = state.sessions {
+                TrackerSessionsSheet(sessions: sessions, close: actions.closeSessions)
+            }
+        }
+    }
+
+    private var content: some View {
+        Group {
             VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
                 SyncNoticeRow()
                 VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
@@ -206,7 +217,10 @@ private struct TrackerNumbers: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("tracker-by")
                 ForEach(state.spent, id: \.name) { row in
-                    SpentRowView(row: row, grouping: state.by)
+                    Button { actions.openRow(row.name) } label: {
+                        SpentRowView(row: row, grouping: state.by)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(ConstructTheme.Space.large)
@@ -223,7 +237,7 @@ private struct TrackerNumbers: View {
                         .foregroundColor(ConstructTheme.color(.mutedForeground))
                 }
                 ForEach(Array(state.tasks.enumerated()), id: \.offset) { index, task in
-                    TaskRow(task: task, index: index)
+                    TaskRow(task: task, index: index) { actions.openTask(task) }
                 }
             }
             if !state.activities.isEmpty {
@@ -296,7 +310,7 @@ private struct SpentRowView: View {
 
     private var detail: String {
         let base = "\(row.percent)% · \(TimeTrackerText.tasks(row.tasks))"
-        return grouping == .ticket ? "\(base) · \(row.project)" : base
+        return grouping == .ticket && !row.project.isEmpty ? "\(base) · \(row.project)" : base
     }
 
     var body: some View {
@@ -316,7 +330,9 @@ private struct SpentRowView: View {
                     .foregroundColor(ConstructTheme.color(.mutedForeground))
             }
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("tracker-spent-\(row.name)")
     }
 
@@ -329,31 +345,6 @@ private struct SpentRowView: View {
         }
         .frame(width: ConstructTheme.Chart.shareWidth, height: ConstructTheme.Chart.share)
         .accessibilityHidden(true)
-    }
-}
-
-/// A task: its name under its project, activity type and ticket, and its time. Nothing on it can be changed.
-private struct TaskRow: View {
-    let task: TrackerTask
-    let index: Int
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
-            VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
-                Text(task.name)
-                    .font(.system(size: ConstructTheme.TextSize.body))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                Text("\(task.project) · \(task.activity) · \(TimeTrackerText.ticket(task))")
-                    .font(.system(size: ConstructTheme.TextSize.caption))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-            }
-            Spacer(minLength: ConstructTheme.Space.medium)
-            Text(TimeTrackerText.minutes(task.minutes))
-                .font(.system(size: ConstructTheme.TextSize.body))
-                .foregroundColor(ConstructTheme.color(.foreground))
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("tracker-task-\(index)")
     }
 }
 

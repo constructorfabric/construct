@@ -56,7 +56,8 @@ a market sizing report is `TAM/SAM/SOM estimation`; `Status reporting` is only f
 Epics, user stories and acceptance criteria are `Requirements writing`. A message or an e-mail is the activity of whom it is for and why: \
 a customer or a partner is `Customer and partner communication`, an agreement inside the company is `Stakeholder alignment and decisions`, \
 a regular progress update is `Status reporting`. `Meetings` only when no more specific activity fits the meeting. \
-Code is `Development` only when code is the main result: a code prototype is `Prototype evaluation`, and building AI help or an automation for the person's own work is `Workflow automation`. \
+Writing, changing, reviewing, testing or debugging code, and fixing or setting up a system, are `Development`, whoever does it; \
+only a code prototype made to try a product idea is `Prototype evaluation`, and building AI help or an automation for the person's own work is `Workflow automation`. \
 Work that fits no activity of the list is `Other`. \
 A session about the person's own computer or private matters that belongs to no project is not work and gets no task. "
     };
