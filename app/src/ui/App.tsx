@@ -5,6 +5,7 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarHeader,
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
@@ -15,11 +16,13 @@ import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
 import { ChatPage } from './ChatPage';
 import type { ThreadPositions } from './ChatPage';
+import styles from './app.module.css';
 import { ConsentDialog } from './ConsentDialog';
 import { AgentStatusLine } from './components/AgentStatusLine';
 import { ConnectorIndicators } from './components/ConnectorIndicators';
 import { MenuItem } from './components/MenuItem';
 import { PageFrame } from './components/PageFrame';
+import { SidebarToggle } from './components/SidebarToggle';
 import { ConversationList } from './ConversationList';
 import { DashboardPage } from './DashboardPage';
 import { GlasshousePage } from './GlasshousePage';
@@ -48,6 +51,16 @@ const pages = [
 export function App(): ReactNode {
   // A page is a piece of state: the app has no addresses to navigate to.
   const [page, setPage] = useState<Page>('chat');
+  // Glasshouse opens with the sidebar collapsed each time; the other pages keep the person's choice.
+  const [collapsed, setCollapsed] = useState(false);
+  const [glasshouseCollapsed, setGlasshouseCollapsed] = useState(true);
+  const compact = page === 'glasshouse' ? glasshouseCollapsed : collapsed;
+  const openPage = (target: Page): void => {
+    if (target === 'glasshouse' && page !== 'glasshouse') {
+      setGlasshouseCollapsed(true);
+    }
+    setPage(target);
+  };
   const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
@@ -80,10 +93,32 @@ export function App(): ReactNode {
   }, []);
 
   return (
-    // `defaultOpen` keeps the sidebar from reading its cookie; it never collapses on its own, and
-    // the Ctrl/Cmd+B shortcut writes the cookie without any visible effect.
-    <SidebarProvider defaultOpen style={{ '--sidebar-width': '14rem' } as CSSProperties}>
-      <Sidebar collapsible="none" role="navigation" aria-label={t('App.Navigation')}>
+    // `defaultOpen` keeps the sidebar from reading its cookie. The kit's own collapsing stays off:
+    // below its mobile width, which the window reaches, it turns the sidebar into a sheet. The rail
+    // takes the kit's icon width instead, and the Ctrl/Cmd+B shortcut writes the cookie without any
+    // visible effect.
+    <SidebarProvider
+      defaultOpen
+      style={
+        { '--sidebar-width': compact ? 'var(--sidebar-width-icon)' : '14rem' } as CSSProperties
+      }
+    >
+      <Sidebar
+        id="sidebar"
+        className={styles.sidebar}
+        collapsible="none"
+        role="navigation"
+        aria-label={t('App.Navigation')}
+      >
+        <SidebarHeader className={styles.sidebarHeader}>
+          <SidebarToggle
+            collapsed={compact}
+            controls="sidebar"
+            onToggle={() =>
+              page === 'glasshouse' ? setGlasshouseCollapsed(!compact) : setCollapsed(!compact)
+            }
+          />
+        </SidebarHeader>
         <SidebarContent>
           <SidebarGroup>
             <SidebarGroupContent>
@@ -94,17 +129,19 @@ export function App(): ReactNode {
                     icon={<Icon aria-hidden />}
                     label={t(label)}
                     active={page === target}
-                    onSelect={() => setPage(target)}
+                    compact={compact}
+                    onSelect={() => openPage(target)}
                   />
                 ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-          {page === 'chat' ? <ConversationList chat={chat} /> : null}
+          {page === 'chat' && !compact ? <ConversationList chat={chat} /> : null}
         </SidebarContent>
         <SidebarFooter>
-          <AgentStatusLine state={state} />
-          {status?.state === 'running' &&
+          <AgentStatusLine state={state} compact={compact} />
+          {!compact &&
+          status?.state === 'running' &&
           (status.connectors !== undefined || status.screen !== undefined) ? (
             <ConnectorIndicators
               connectors={status.connectors ?? []}

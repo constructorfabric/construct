@@ -5,6 +5,8 @@
   "App.Dashboard": "Dashboard",
   "App.Settings": "Settings",
   "App.AgentState": "Agent",
+  "App.CollapseSidebar": "Collapse sidebar",
+  "App.ExpandSidebar": "Expand sidebar",
   "App.NeedsMove": "Move Construct Browser to Applications, then reopen it, so the agent starts at login.",
   "StatusPage.Title": "Construct agent",
   "StatusPage.Agent": "Agent",

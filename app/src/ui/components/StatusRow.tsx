@@ -1,4 +1,4 @@
-import { StatusDot } from '@gears-frontx/ui-kit';
+import { StatusDot, VisuallyHidden } from '@gears-frontx/ui-kit';
 import type { ComponentProps, ReactNode } from 'react';
 import styles from './components.module.css';
 
@@ -10,6 +10,7 @@ export function StatusRow({
   name,
   word,
   nested = false,
+  compact = false,
 }: {
   readonly id: string;
   readonly state: string;
@@ -18,18 +19,27 @@ export function StatusRow({
   readonly word: string;
   /** The row belongs to a group above it: it is indented one step, under the group's name. */
   readonly nested?: boolean;
+  /** Only the dot shows, in the sidebar's rail: the words are for a screen reader. */
+  readonly compact?: boolean;
 }): ReactNode {
+  const words = (
+    <>
+      <span>{name}</span> <span id={`${id}-word`}>{word}</span>
+    </>
+  );
   return (
     <StatusDot
       id={id}
-      className={nested ? `${styles.statusLine} ${styles.statusNested}` : styles.statusLine}
+      className={[
+        styles.statusLine,
+        nested ? styles.statusNested : '',
+        compact ? styles.statusCompact : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       data-state={state}
       tone={tone}
-      label={
-        <>
-          <span>{name}</span> <span id={`${id}-word`}>{word}</span>
-        </>
-      }
+      label={compact ? <VisuallyHidden>{words}</VisuallyHidden> : words}
     />
   );
 }

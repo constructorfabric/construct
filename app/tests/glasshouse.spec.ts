@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { expect, openApp, recordDownloads, recordNavigations, test as base } from './fixtures';
 import { closedPort, cookieNames, inPage, paths, siteFixture } from './glasshouse-site';
-import { screenshotBothThemes } from './screenshots';
+import { screenshotBothThemes, screenshotWindowBothThemes } from './screenshots';
 import type { Site } from './glasshouse-site';
 
 /** An app that a test opened: `close` ends it early (a restart); the fixture ends any that is still open. */
@@ -562,6 +562,41 @@ test('the restricted sign shows in the app, and a blocked page is drawn over its
   await expect(page.locator('#glasshouse-restricted')).toHaveText('Restricted mode');
   await expect.poll(() => paths(site)).toContain('/second');
   await screenshotBothThemes(page, 'glasshouse-restricted');
+});
+
+test('Glasshouse opens with the sidebar collapsed each time, and the page takes the width it frees', async ({
+  launch,
+  site,
+}) => {
+  const { app, page } = await launch({ start: `${site.url}/second` });
+  const toggle = page.locator('#sidebar-toggle');
+  const viewWidth = () =>
+    app.evaluate(
+      ({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]
+          ?.contentView.children.find((view) => view.getVisible())
+          ?.getBounds().width,
+    );
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+
+  await openGlasshouse(page);
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  await expect.poll(viewWidth).toBeGreaterThan(0);
+  await expect.poll(() => inPage(app, site.url, 'document.title')).toBe('Test site');
+  const collapsed = await viewWidth();
+  await screenshotWindowBothThemes(app, page, 'glasshouse-sidebar-rail');
+
+  await toggle.click();
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+  // The rail is 48 pixels and the sidebar 224: the page box gives back the difference.
+  await expect.poll(viewWidth).toBe((collapsed ?? 0) - 176);
+
+  // Another page has the sidebar as the person left it there; Glasshouse collapses it again.
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+  await openGlasshouse(page);
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  await expect.poll(viewWidth).toBe(collapsed);
 });
 
 test('on Linux the notice about the screenshot shows and the page then opens', async ({

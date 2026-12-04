@@ -3,6 +3,19 @@
   margin: 0;
 }
 
+/* The sidebar is never taller than the window: its menu and list scroll inside it, and it stays in
+   place while a long page scrolls. A taller sidebar would scroll the whole window instead. */
+.sidebar {
+  position: sticky;
+  top: 0;
+  max-height: 100vh;
+}
+
+/* The toggle stands over the icons' column, so it does not move when the sidebar narrows. */
+.sidebarHeader {
+  align-items: flex-start;
+}
+
 .state {
   display: flex;
   align-items: center;
