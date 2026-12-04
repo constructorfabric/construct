@@ -44,6 +44,13 @@ final class TrackerTests: ComputerTestCase {
 
     /// With nothing in the copy (after Unpair, which removes what came from the computer) the empty state shows.
     private func verifyEmptyAfterUnpairing(_ fixture: NWEndpoint.Port) throws {
+        // The program stops first, so the app says the computer is not reachable and offers "Try again", and the
+        // program can come back on the same port.
+        _ = try exchange("stop", with: fixture)
+        app.terminate()
+        app.launch()
+        openTracker()
+        XCTAssertTrue(text(startingWith: "The computer is not reachable").waitForExistence(timeout: 60), "no notice")
         _ = try exchange("restart", with: fixture)
         app.buttons["Try again"].tap()
         XCTAssertTrue(app.staticTexts["Up to date. Synced just now."].waitForExistence(timeout: 60))

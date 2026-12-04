@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs the Computer page test of the app, and with --sync the sync test (on Android and on the iPhone) or with
---dashboard the iPhone Dashboard test, against the phone_pairing example on a disposable Android emulator or on the
+--dashboard the iPhone Tracker test (the flag keeps its name), against the phone_pairing example on a disposable Android emulator or on the
 shared iPhone Simulator (see shared_simulator.py)."""
 
 import argparse
@@ -37,7 +37,7 @@ ANDROID_SYNC_TEST = "cf.construct.mobile.android.SyncTest#sync"
 IOS_COMPUTER_TEST = "ConstructUITests/ComputerPageTests/testComputerPage"
 IOS_SYNC_TEST = "ConstructUITests/SyncTests/testSync"
 IOS_DASHBOARD_TEST = "ConstructUITests/TrackerTests/testTimeTracker"
-# The time zone of the computer in the data file: the days of the Dashboard page are its days.
+# The time zone of the computer in the data file: the days of the Tracker tab are its days.
 COMPUTER_ZONE = "Europe/Berlin"
 # The sync test waits for a loading screen that is slowed on purpose, then for checks, so it runs longer.
 SYNC_TIMEOUT = 600
@@ -616,7 +616,7 @@ def main():
     parser.add_argument("--ios-theme", choices=("light", "dark"), help="Simulator appearance")
     parser.add_argument("--android-theme", choices=("light", "dark"), help="emulator appearance")
     parser.add_argument("--sync", action="store_true", help="run the sync test instead of the Computer page test")
-    parser.add_argument("--dashboard", action="store_true", help="run the iPhone Dashboard test instead")
+    parser.add_argument("--dashboard", action="store_true", help="run the iPhone Tracker test instead")
     parser.add_argument("--screenshots", help="optional directory for the screenshots of the test")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupted)
@@ -624,7 +624,7 @@ def main():
         parser.error("use --device for Android or --ios-build for the iPhone, not both")
     if args.device:
         if args.dashboard:
-            parser.error("the Dashboard test runs on the iPhone only")
+            parser.error("the Tracker test runs on the iPhone only")
         if args.sync:
             verify_sync(args, Android(args.device, args.screenshots, ANDROID_SYNC_TEST, SYNC_SCREENSHOTS,
                                       args.android_theme))
