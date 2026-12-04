@@ -81,7 +81,6 @@ pub trait Ask: Send + Sync {
 pub fn request_body(model: &str, system: &str, user: &str) -> Value {
     json!({
         "model": model,
-        "temperature": 0,
         "messages": [
             { "role": "system", "content": system },
             { "role": "user", "content": user },
@@ -95,31 +94,40 @@ pub fn reply_text(reply: &Value) -> Option<&str> {
     reply.pointer("/choices/0/message/content")?.as_str()
 }
 
-#[async_trait]
-impl Ask for crate::model::ModelGateway {
-    async fn ask(&self, system: &str, user: &str) -> Answer {
-        use http::{Method, Request};
-        use oagw_sdk::{Body, ServiceGatewayClientV1};
-        let body = request_body(crate::model::UPSTREAM_ALIAS, system, user);
-        let Ok(request) = Request::builder()
-            .method(Method::POST)
-            .uri(format!("/{}", crate::model::UPSTREAM_ALIAS))
-            .header("content-type", "application/json")
-            .body(Body::Bytes(body.to_string().into()))
-        else {
-            return Answer::Unavailable;
+/// The name of the request parameter that a 400 says the model does not support, when the error
+/// is `OpenAI`'s `unsupported_parameter` or `unsupported_value` (its `param`), or its message names a
+/// parameter of `body` as not supported. Only a parameter the request carries beyond `model` and
+/// `messages` counts: those two are the request itself.
+fn unsupported_parameter(error: &Value, body: &Value) -> Option<String> {
+    let error = error.get("error").unwrap_or(error);
+    let code = error.get("code").and_then(Value::as_str).unwrap_or("");
+    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+    let removable = |name: &str| name != "model" && name != "messages" && body.get(name).is_some();
+    if matches!(code, "unsupported_parameter" | "unsupported_value")
+        && let Some(param) = error.get("param").and_then(Value::as_str)
+    {
+        return removable(param).then(|| param.to_owned());
+    }
+    let lower = message.to_lowercase();
+    if !(lower.contains("unsupported") || lower.contains("not supported")) {
+        return None;
+    }
+    body.as_object()?
+        .keys()
+        .find(|name| removable(name) && message.contains(name.as_str()))
+        .cloned()
+}
+
+/// Asks with `body`. A 400 that names a parameter of the request as not supported is asked once
+/// more without it, and is no refusal of the session; any other 400 is.
+pub async fn ask_with_body(gateway: &crate::model::ModelGateway, mut body: Value) -> Answer {
+    let mut retried = false;
+    loop {
+        let (status, bytes) = match post(gateway, &body).await {
+            Ok(answer) => answer,
+            Err(answer) => return answer,
         };
-        let Ok(response) = self
-            .proxy_request(toolkit_security::SecurityContext::anonymous(), request)
-            .await
-        else {
-            return Answer::Unavailable;
-        };
-        let status = response.status();
         if status.is_success() {
-            let Ok(bytes) = response.into_body().into_bytes().await else {
-                return Answer::Unavailable;
-            };
             // A body that is not JSON is not a model's answer: the address is wrong.
             let Ok(reply) = serde_json::from_slice::<Value>(&bytes) else {
                 return Answer::Unavailable;
@@ -127,14 +135,61 @@ impl Ask for crate::model::ModelGateway {
             return reply_text(&reply)
                 .map_or(Answer::Refused, |text| Answer::Text(text.to_owned()));
         }
+        if status.as_u16() == 400 && !retried {
+            let error = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+            if let Some(param) = unsupported_parameter(&error, &body) {
+                body.as_object_mut().map(|object| object.remove(&param));
+                retried = true;
+                continue;
+            }
+        }
         // A request the model will not take (too long, filtered) is this session's. The key, the
         // quota, the address and the server's health are every session's. A wrong model name is a
         // 400 too, which the pass tells by the same refusal coming session after session.
-        if matches!(status.as_u16(), 400 | 413 | 422) {
+        return if matches!(status.as_u16(), 400 | 413 | 422) {
             Answer::Refused
         } else {
             Answer::Unavailable
-        }
+        };
+    }
+}
+
+/// One call to the gateway: the status and the body of the answer, or what no answer comes to.
+async fn post(
+    gateway: &crate::model::ModelGateway,
+    body: &Value,
+) -> Result<(http::StatusCode, bytes::Bytes), Answer> {
+    use http::{Method, Request};
+    use oagw_sdk::{Body, ServiceGatewayClientV1};
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/{}", crate::model::UPSTREAM_ALIAS))
+        .header("content-type", "application/json")
+        .body(Body::Bytes(body.to_string().into()))
+        .map_err(|_| Answer::Unavailable)?;
+    let response = gateway
+        .proxy_request(toolkit_security::SecurityContext::anonymous(), request)
+        .await
+        .map_err(|_| Answer::Unavailable)?;
+    let status = response.status();
+    let bytes = response.into_body().into_bytes().await;
+    if status.is_success() {
+        return bytes
+            .map(|bytes| (status, bytes))
+            .map_err(|_| Answer::Unavailable);
+    }
+    // The body of a refusal only tells which parameter; a refusal stands without it.
+    Ok((status, bytes.unwrap_or_default()))
+}
+
+#[async_trait]
+impl Ask for crate::model::ModelGateway {
+    async fn ask(&self, system: &str, user: &str) -> Answer {
+        ask_with_body(
+            self,
+            request_body(crate::model::UPSTREAM_ALIAS, system, user),
+        )
+        .await
     }
 }
 

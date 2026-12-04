@@ -700,7 +700,8 @@ async fn a_label_is_asked_as_a_plain_completion_and_its_text_is_read_back() {
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].request_line, "POST /v1/chat/completions HTTP/1.1");
         assert_eq!(seen[0].body["model"], "gpt-4.1");
-        assert_eq!(seen[0].body["temperature"], 0);
+        assert!(seen[0].body.get("temperature").is_none());
+        assert_eq!(seen[0].body.as_object().unwrap().len(), 2);
         assert!(seen[0].body.get("tools").is_none());
         assert_eq!(seen[0].body["messages"][0]["content"], "Label it.");
         assert_eq!(seen[0].body["messages"][1]["content"], "A session.");
@@ -729,4 +730,121 @@ async fn a_label_is_asked_as_a_plain_completion_and_its_text_is_read_back() {
     let empty = json!({ "choices": [{ "message": { "role": "assistant", "content": null } }] });
     let (url, _) = fake_server(Box::new(move |_, _| (200, empty.to_string()))).await;
     assert_eq!(gateway(&url, KEY).ask("s", "u").await, Answer::Refused);
+}
+
+#[tokio::test]
+async fn a_parameter_the_model_does_not_support_is_dropped_on_one_more_request_and_is_no_refusal() {
+    use construct_agent::activity::label::{Answer, ask_with_body, request_body};
+
+    let refusal = json!({ "error": {
+        "message": "Unsupported value: 'temperature' does not support 0 with this model.",
+        "type": "invalid_request_error",
+        "param": "temperature",
+        "code": "unsupported_value",
+    } })
+    .to_string();
+    let reply =
+        json!({ "choices": [{ "message": { "role": "assistant", "content": "[]" } }] }).to_string();
+    let (url, seen) = fake_server(Box::new(move |request, _| {
+        if request.body.get("temperature").is_some() {
+            (400, refusal.clone())
+        } else {
+            (200, reply.clone())
+        }
+    }))
+    .await;
+
+    let mut body = request_body("gpt-5", "s", "u");
+    body["temperature"] = json!(0);
+    assert_eq!(
+        ask_with_body(&gateway(&url, KEY), body).await,
+        Answer::Text("[]".to_owned())
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[1].body.get("temperature").is_none());
+    assert_eq!(seen[1].body["messages"][1]["content"], "u");
+}
+
+#[tokio::test]
+async fn the_retry_without_a_parameter_happens_once_and_any_other_400_is_a_refusal() {
+    use construct_agent::activity::label::{Answer, ask_with_body, request_body};
+
+    // Two parameters refused one after the other: the second refusal stands.
+    let (url, seen) = fake_server(Box::new(|request, _| {
+        let param = if request.body.get("temperature").is_some() {
+            "temperature"
+        } else {
+            "top_p"
+        };
+        (
+            400,
+            json!({ "error": { "code": "unsupported_parameter", "param": param,
+                "message": "Unsupported parameter" } })
+            .to_string(),
+        )
+    }))
+    .await;
+    let mut body = request_body("m", "s", "u");
+    body["temperature"] = json!(0);
+    body["top_p"] = json!(1);
+    assert_eq!(
+        ask_with_body(&gateway(&url, KEY), body).await,
+        Answer::Refused
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2);
+
+    // A request that is too long is a refusal of the session, and is sent once.
+    let (url, seen) = fake_server(Box::new(|_, _| {
+        (
+            400,
+            json!({ "error": { "code": "context_length_exceeded", "param": "messages",
+                "message": "This model's maximum context length is exceeded." } })
+            .to_string(),
+        )
+    }))
+    .await;
+    let mut body = request_body("m", "s", "u");
+    body["temperature"] = json!(0);
+    assert_eq!(
+        ask_with_body(&gateway(&url, KEY), body).await,
+        Answer::Refused
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_message_that_names_the_parameter_retries_once_and_a_400_that_is_not_json_is_a_refusal() {
+    use construct_agent::activity::label::{Answer, ask_with_body, request_body};
+
+    let reply =
+        json!({ "choices": [{ "message": { "role": "assistant", "content": "[]" } }] }).to_string();
+    let (url, seen) = fake_server(Box::new(move |request, _| {
+        if request.body.get("temperature").is_some() {
+            (
+                400,
+                json!({ "error": { "message": "Unsupported parameter: 'temperature'" } })
+                    .to_string(),
+            )
+        } else {
+            (200, reply.clone())
+        }
+    }))
+    .await;
+    let mut body = request_body("m", "s", "u");
+    body["temperature"] = json!(0);
+    assert_eq!(
+        ask_with_body(&gateway(&url, KEY), body).await,
+        Answer::Text("[]".to_owned())
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2);
+
+    let (url, seen) = fake_server(Box::new(|_, _| (400, "<html>bad</html>".to_owned()))).await;
+    let mut body = request_body("m", "s", "u");
+    body["temperature"] = json!(0);
+    assert_eq!(
+        ask_with_body(&gateway(&url, KEY), body).await,
+        Answer::Refused
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
