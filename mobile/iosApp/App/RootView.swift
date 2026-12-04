@@ -81,27 +81,12 @@ struct RootView: View {
                 )
             case .memory: MemoryPage(construct: composition.construct, copy: composition.copy)
             case .dashboard:
-                DashboardPage(
+                // The computer's Time tracker from the copy, as on Android.
+                TimeTrackerPage(
                     construct: composition.construct,
                     copy: composition.copy,
                     lastSynced: sync.state.value.lastSyncedAt
                 )
-                .toolbar {
-                    // The computer's Time tracker, read-only, one step from the Dashboard.
-                    ToolbarItem(placement: .topBarTrailing) {
-                        NavigationLink {
-                            TimeTrackerPage(
-                                construct: composition.construct,
-                                copy: composition.copy,
-                                lastSynced: sync.state.value.lastSyncedAt
-                            )
-                        } label: {
-                            Image(systemName: "clock")
-                        }
-                        .accessibilityLabel("Time tracker")
-                        .accessibilityIdentifier("open-time-tracker")
-                    }
-                }
             case .glasshouse: GlasshousePage(model: glasshouse)
             case .settings:
                 SettingsPage(
