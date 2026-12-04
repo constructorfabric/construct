@@ -12,14 +12,10 @@
 }
 
 /* The chat and the page side by side, right of the sidebar. */
-.workspace {
+.workspace.workspace {
   display: flex;
   flex: 1;
-  min-width: 0;
-}
-
-.workspace > main {
-  flex: 1;
+  flex-direction: row;
   min-width: 0;
 }
 

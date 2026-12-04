@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { configure, input, test } from './chat-helpers';
-import { expect, withStandIn } from './fixtures';
+import { closeChat, expect, withStandIn } from './fixtures';
 import type { OpenedApp, Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import { fillOnboarding, newHost, openMemory, withHostAndAgent } from './memory-host';
@@ -89,6 +89,7 @@ test('the fields, buttons and switches of Settings share their edges and widths'
 }) => {
   await configure(page, { address: provider.url });
   await openPage(page, 'Settings');
+  await closeChat(page);
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
 
   for (const size of sizes) {
@@ -298,6 +299,7 @@ test('the Status page keeps its blocks apart with a running agent', async ({ pag
 
 test('the Settings page keeps its blocks wide apart with a running agent', async ({ page }) => {
   await openPage(page, 'Settings');
+  await closeChat(page);
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pair a phone' })).toBeVisible();
   // The heading of the page, then the chat's choice, the model form, the dashboard, collection,

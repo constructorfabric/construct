@@ -2,7 +2,7 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import { addDays, startOfDay } from 'date-fns';
 import type { Whose } from '../src/dashboard-protocol';
 import { dayLabel, formatMinutes, mondayOf } from '../src/ui/dashboard-period';
-import { expect, test, withStandIn } from './fixtures';
+import { closeChat, expect, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { firstCells, gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import type { StandInWidget } from './dashboard-shared';
@@ -210,6 +210,7 @@ async function withAgent(
         await page.reload();
       }
       await page.getByRole('button', { name: 'My tracker', exact: true }).click();
+      await closeChat(page);
       await check(page, app);
       await expectNoStyleElements(page);
     },

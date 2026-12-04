@@ -333,7 +333,8 @@ test('a running answer goes on while the person is on another page', async ({ pa
   await expect(assistant(page)).toContainText('Part');
 
   await goTo(page, 'My tracker');
-  await expect(page.locator('#chat-thread')).toHaveCount(0);
+  // The chat is a column beside the page, and it is the same chat.
+  await expect(page.locator('#chat-dock')).toHaveAttribute('data-mode', 'side');
   // Nothing happens when an answer is left alone, so there is nothing to wait for: the wait is the
   // time that leaving a page took to abort the provider before, with some to spare.
   await page.waitForTimeout(stopDeadlineMs + 500);

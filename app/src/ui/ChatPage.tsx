@@ -86,8 +86,11 @@ export function ChatPage({
   positions,
   userName,
   focusToken,
+  asPage,
 }: {
   readonly chat: Chat;
+  /** Whether the chat is the page itself: only then its greeting is the heading of the window. */
+  readonly asPage: boolean;
   /** The person's first name for the greeting of the empty chat; empty when it is not known. */
   readonly userName: string;
   /** Changes whenever the composer should take the focus, such as when the chat is opened. */
@@ -260,7 +263,7 @@ export function ChatPage({
                   {item.node}
                 </MessageScrollerItem>
               ))}
-              {empty ? <EmptyChat onExample={chat.send} userName={userName} /> : null}
+              {empty ? <EmptyChat onExample={chat.send} userName={userName} asPage={asPage} /> : null}
             </MessageScrollerContent>
           </MessageScrollerViewport>
           <JumpToEnd />
@@ -404,14 +407,16 @@ function FollowNewest({
 function EmptyChat({
   onExample,
   userName,
+  asPage,
 }: {
   readonly onExample: (message: string) => void;
   readonly userName: string;
+  readonly asPage: boolean;
 }): ReactNode {
   return (
     <Empty id="chat-empty" className={styles.empty}>
       <EmptyHeader>
-        <EmptyTitle render={<h1 />}>{greeting(new Date().getHours(), userName)}</EmptyTitle>
+        <EmptyTitle render={asPage ? <h1 /> : <h2 />}>{greeting(new Date().getHours(), userName)}</EmptyTitle>
         {userName === '' ? null : <Text tone="muted">{t('EmptyChat.Sub')}</Text>}
       </EmptyHeader>
       <EmptyActions>

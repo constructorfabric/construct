@@ -6,6 +6,7 @@ import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarHeader,
+  SidebarInset,
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
@@ -241,7 +242,7 @@ export function App(): ReactNode {
           ) : null}
         </SidebarFooter>
       </Sidebar>
-      <div className={styles.workspace}>
+      <SidebarInset render={<main className={styles.workspace} />}>
         <ChatDock
           mode={chatMode}
           banner={banner}
@@ -260,6 +261,7 @@ export function App(): ReactNode {
               profileAvailable={profileAvailable}
               userName={userName}
               focusToken={focusToken}
+              asPage={chatIsPage}
               onOpenSettings={() => {
                 openPage('settings');
               }}
@@ -295,7 +297,7 @@ export function App(): ReactNode {
         {chatMode === 'closed' && page !== 'glasshouse' ? (
           <AskBar onOpen={() => showChat('side')} />
         ) : null}
-      </div>
+      </SidebarInset>
       {consent.sources === null ? null : (
         <ConsentDialog
           sources={consent.sources}

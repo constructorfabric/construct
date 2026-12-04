@@ -51,6 +51,8 @@
 .frame {
   --page-padding: var(--space-6);
   box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
   overflow: auto;
   padding: var(--page-padding);
 }
