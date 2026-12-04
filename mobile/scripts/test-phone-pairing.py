@@ -36,7 +36,7 @@ ANDROID_COMPUTER_TEST = "cf.construct.mobile.android.ComputerPageTest#computerPa
 ANDROID_SYNC_TEST = "cf.construct.mobile.android.SyncTest#sync"
 IOS_COMPUTER_TEST = "ConstructUITests/ComputerPageTests/testComputerPage"
 IOS_SYNC_TEST = "ConstructUITests/SyncTests/testSync"
-IOS_DASHBOARD_TEST = "ConstructUITests/DashboardTests/testDashboard"
+IOS_DASHBOARD_TEST = "ConstructUITests/TrackerTests/testTimeTracker"
 # The time zone of the computer in the data file: the days of the Dashboard page are its days.
 COMPUTER_ZONE = "Europe/Berlin"
 # The sync test waits for a loading screen that is slowed on purpose, then for checks, so it runs longer.

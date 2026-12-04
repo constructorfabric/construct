@@ -156,6 +156,7 @@ final class ModelAndChatTests: XCTestCase {
         XCTAssertEqual(app.scrollViews.staticTexts.matching(identifier: "Check the key").count, 1)
         shot("chat-model-not-found")
         app.buttons["Open Settings"].tap()
+        openModel()
         app.buttons["Remove key"].tap()
         XCTAssertTrue(app.buttons["Remove key"].waitForNonExistence(timeout: 10))
     }
