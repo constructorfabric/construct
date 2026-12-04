@@ -138,7 +138,9 @@ test('the fields, buttons and switches of Settings share their edges and widths'
  */
 async function gaps(page: Page): Promise<number[]> {
   return page.evaluate(() => {
-    const column = document.querySelector('main > div:last-child > div:last-child');
+    // The last block of the main area that is not the Ask Construct bar: the page's frame.
+    const frame = [...document.querySelectorAll('main > div:not(#ask-bar)')].at(-1);
+    const column = frame?.lastElementChild ?? null;
     if (column === null) {
       throw new Error('the page has no column');
     }
