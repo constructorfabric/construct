@@ -2,21 +2,20 @@ import SwiftUI
 import UIKit
 
 /// The colours of the Construct Mobile design that the shared colour roles have no name for: the soft backgrounds of
-/// badges and alerts, their text colours, the second surface, the category colours and the colours of a time chart.
+/// badges and alerts, their text colours and the category colours.
 /// The values are the ones Android's `DesignColors` holds, in light and dark.
 enum DesignColor {
-    case surface2, primarySoft, primaryText
+    case primarySoft, primaryText
     case dangerSoft, dangerText, danger
     case warning, warningSoft, warningText
     case success, successSoft, successText
     case infoSoft, infoText
-    case track, other
+    case track
     case catBlue, catPurple, catTeal, catBrown
 
     /// The light and the dark value, as 0xRRGGBB.
     fileprivate var values: (light: Int, dark: Int) {
         switch self {
-        case .surface2: (0xF8FAFC, 0x131C2E)
         case .primarySoft: (0xDFEBFB, 0x123B73)
         case .primaryText: (0x0065E3, 0x5EA2FF)
         case .dangerSoft: (0xFFE4E9, 0x4A2A3A)
@@ -31,7 +30,6 @@ enum DesignColor {
         case .infoSoft: (0xDBEAFE, 0x263E63)
         case .infoText: (0x1D4ED8, 0x93C5FD)
         case .track: (0xEEF2F7, 0x1E293B)
-        case .other: (0x94A3B8, 0x64748B)
         case .catBlue: (0x4E79A7, 0x4E79A7)
         case .catPurple: (0xB07AA1, 0xB07AA1)
         case .catTeal: (0x499894, 0x499894)
@@ -48,10 +46,6 @@ extension ConstructTheme {
             rgb(traits.userInterfaceStyle == .dark ? values.dark : values.light)
         })
     }
-
-    /// The colours of the slices of a time chart, in order.
-    static let chartColors: [Color] = [0x4E79A7, 0xB07AA1, 0x499894, 0x9C755F, 0xF28E2B, 0xE15759, 0x59A14F, 0x76B7B2,
-                                       0xEDC948].map { Color(uiColor: rgb($0)) }
 
     private static func rgb(_ number: Int) -> UIColor {
         UIColor(

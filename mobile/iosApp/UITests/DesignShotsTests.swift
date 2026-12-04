@@ -9,7 +9,10 @@ final class DesignShotsTests: XCTestCase {
     private var folder = ""
 
     func testEveryPageForTheScreenshots() throws {
-        folder = try XCTUnwrap(ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"], "Only the screenshot run.")
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
         app.launchArguments = ["--design-shots"]
         app.launch()
         app.tabBars.buttons["Settings"].tap()
@@ -23,7 +26,11 @@ final class DesignShotsTests: XCTestCase {
     private func shot(_ theme: String, _ name: String) {
         Thread.sleep(forTimeInterval: 1.5)
         let data = XCUIScreen.main.screenshot().pngRepresentation
-        try? data.write(to: URL(fileURLWithPath: "\(folder)/\(theme)-\(name).png"))
+        do {
+            try data.write(to: URL(fileURLWithPath: "\(folder)/\(theme)-\(name).png"))
+        } catch {
+            XCTFail("The screenshot \(theme)-\(name) was not written: \(error)")
+        }
     }
 
     private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
@@ -61,6 +68,7 @@ final class DesignShotsTests: XCTestCase {
         shot(theme, "4-memory")
 
         app.tabBars.buttons["Settings"].tap()
+        // A second tap on the open tab goes back to the root of its page, where the tour left a pushed one.
         app.tabBars.buttons["Settings"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["open-model"].waitForExistence(timeout: 20))
         shot(theme, "5-settings")

@@ -76,11 +76,12 @@ private struct QuadrantCard: View {
         }
     }
 
-    private var hint: String? {
+    private var hint: String {
         switch place {
         case .do: "Now · Urgent · Important"
         case .schedule: "Plan it · Not urgent · Important"
-        default: nil
+        case .delegate: "Hand it over · Urgent · Not important"
+        case .drop: "Let it go · Not urgent · Not important"
         }
     }
 
@@ -93,13 +94,11 @@ private struct QuadrantCard: View {
                             dot: true)
             },
             content: {
-                if let hint {
-                    Text(hint)
-                        .font(.system(size: ConstructTheme.TextSize.caption))
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
-                        .padding(.horizontal, ConstructTheme.Space.large)
-                        .padding(.top, ConstructTheme.Space.small)
-                }
+                Text(hint)
+                    .font(.system(size: ConstructTheme.TextSize.caption))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .padding(.horizontal, ConstructTheme.Space.large)
+                    .padding(.top, ConstructTheme.Space.small)
                 if tasks.isEmpty {
                     Text("Nothing here")
                         .font(.system(size: ConstructTheme.TextSize.secondary))

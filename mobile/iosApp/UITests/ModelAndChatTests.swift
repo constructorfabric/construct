@@ -76,7 +76,7 @@ final class ModelAndChatTests: XCTestCase {
         shot("chat-nomodel")
 
         app.buttons["Open Settings"].tap()
-        assertText("Model")
+        openModel()
         setUpModel(address: address)
         app.tabBars.buttons["Chat"].tap()
         assertText("Model: \(model)")
@@ -143,7 +143,7 @@ final class ModelAndChatTests: XCTestCase {
         shot("chat-failed")
 
         app.buttons["Open Settings"].tap()
-        assertText("Model")
+        openModel()
         replace(app.textFields["Model name"], with: "missing-model")
         XCTAssertEqual(app.textFields["Model name"].value as? String, "missing-model")
         replace(app.secureTextFields["API key"], with: key)
@@ -183,7 +183,7 @@ final class ModelAndChatTests: XCTestCase {
         send("Check the address")
         assertText("Nothing answered at the model address.", timeout: 40)
         app.buttons["Open Settings"].tap()
-        assertText("Model")
+        openModel()
         app.buttons["Remove key"].tap()
         app.tabBars.buttons["Chat"].tap()
         assertText("No model is set yet. Set one in Settings to chat.")
@@ -200,8 +200,17 @@ final class ModelAndChatTests: XCTestCase {
         return "http://127.0.0.1:\(port)/v1"
     }
 
+    /// The Settings tab, and its Model page, where the form is: a row of the Settings list opens it.
     private func settingsTab() {
         app.tabBars.buttons["Settings"].tap()
+        openModel()
+    }
+
+    private func openModel() {
+        let row = app.descendants(matching: .any)["open-model"].firstMatch
+        if !row.waitForExistence(timeout: 3) { app.tabBars.buttons["Settings"].tap() }
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no Model row on the Settings page")
+        row.tap()
         assertText("Model")
     }
 

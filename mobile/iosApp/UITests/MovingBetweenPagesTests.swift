@@ -1,7 +1,7 @@
 import XCTest
 
 final class MovingBetweenPagesTests: XCTestCase {
-    private let titles = ["Chat", "Memory", "Dashboard", "Glasshouse", "Settings"]
+    private let titles = ["Chat", "Glasshouse", "Tracker", "Memory", "Settings"]
     private let app = XCUIApplication()
 
     /// The row of the sample project on the Memory page; the row is one button whose label starts with its name.
@@ -50,8 +50,8 @@ final class MovingBetweenPagesTests: XCTestCase {
     func testMemoryShowsItsListAndAnotherPageDoesNot() {
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
-        app.tabBars.buttons["Dashboard"].tap()
-        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
-        XCTAssertFalse(projectRow.exists, "Dashboard shows the list of Memory")
+        app.tabBars.buttons["Tracker"].tap()
+        XCTAssertTrue(app.navigationBars["Tracker"].waitForExistence(timeout: 5))
+        XCTAssertFalse(projectRow.exists, "Tracker shows the list of Memory")
     }
 }

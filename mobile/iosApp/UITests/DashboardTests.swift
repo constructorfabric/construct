@@ -218,7 +218,7 @@ final class DashboardTests: ComputerTestCase {
 
     private func openDashboard() {
         app.tabBars.buttons["Tracker"].tap()
-        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Tracker"].waitForExistence(timeout: 5))
     }
 
     private func element(_ identifier: String) -> XCUIElement {
@@ -339,14 +339,12 @@ extension DashboardTests {
         leaveTimeTracker()
     }
 
+    /// The Time tracker is the Tracker tab itself: there is no page to open or leave.
     private func openTimeTracker() {
         openDashboard()
-        element("open-time-tracker").tap()
-        XCTAssertTrue(app.navigationBars["Time tracker"].waitForExistence(timeout: 5))
     }
 
     private func leaveTimeTracker() {
-        app.navigationBars["Time tracker"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Tracker"].exists)
     }
 }
