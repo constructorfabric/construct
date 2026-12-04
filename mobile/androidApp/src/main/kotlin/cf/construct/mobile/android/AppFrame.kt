@@ -7,19 +7,14 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import cf.construct.mobile.core.designsystem.DesignTopBar
 import cf.construct.mobile.feature.status.SyncNoticeRow
 import cf.construct.mobile.feature.status.SyncState
 
@@ -44,6 +40,7 @@ fun AppFrame(
     selected: Page,
     onSelect: (Page) -> Unit,
     modifier: Modifier = Modifier,
+    hasActions: Boolean = false,
     pageActions: @Composable RowScope.() -> Unit = {},
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
     content: @Composable (Page, () -> Unit) -> Unit,
@@ -56,20 +53,15 @@ fun AppFrame(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            // The Glasshouse page is a browser: its address bar takes the place of the title, and it has nothing
-            // to sync.
-            if (selected != Page.Glasshouse) {
-                TopAppBar(
-                    title = { Text(detail?.title ?: stringResource(selected.title)) },
+            // The pages of the tabs have no title: the navigation bar says where the person is. A bar is drawn when
+            // the page has actions or is one step down. The Glasshouse page is a browser: its address bar takes the
+            // place of the bar.
+            if (selected != Page.Glasshouse && (detail != null || hasActions)) {
+                DesignTopBar(
+                    title = detail?.title,
+                    onBack = if (detail != null) goBack else null,
+                    statusBarInset = true,
                     actions = { if (detail == null) pageActions() },
-                    navigationIcon = {
-                        if (detail != null) {
-                            IconButton(onClick = goBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 )
             }
         },

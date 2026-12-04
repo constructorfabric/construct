@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +23,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import cf.construct.mobile.core.designsystem.ButtonTone
+import cf.construct.mobile.core.designsystem.DesignButton
+import cf.construct.mobile.core.designsystem.DesignCard
+import cf.construct.mobile.core.designsystem.DesignTopBar
+import cf.construct.mobile.core.designsystem.SectionNote
 import cf.construct.mobile.core.designsystem.Spacing
 
 private const val REQUIRED = "This field is required"
@@ -38,6 +40,7 @@ fun SettingsScreen(
     state: SettingsState,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
+    options: SettingsOptions = SettingsOptions(),
     computerRow: @Composable () -> Unit = {},
 ) {
     when {
@@ -65,57 +68,61 @@ fun SettingsScreen(
         }
 
         else -> {
-            ModelSetup(state, actions, modifier, computerRow)
+            SettingsList(state, actions, options, computerRow, modifier)
         }
     }
 }
 
 @Composable
-private fun ModelSetup(
+internal fun ModelPage(
     state: SettingsState,
     actions: SettingsActions,
-    modifier: Modifier,
-    computerRow: @Composable () -> Unit,
+    onBack: () -> Unit,
 ) {
-    Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.L.dp),
-        verticalArrangement = Arrangement.spacedBy(Spacing.L.dp),
-    ) {
-        Text(
-            "Model",
-            color = MaterialTheme.colorScheme.onBackground,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        FormField(
-            label = "Address",
-            value = state.address,
-            onValueChange = { actions.onChange(SettingsField.Address, it) },
-            tag = "settings-address",
-            error = REQUIRED.takeIf { state.addressMissing },
-            keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-        )
-        FormField(
-            label = "Model name",
-            value = state.model,
-            onValueChange = { actions.onChange(SettingsField.ModelName, it) },
-            tag = "settings-model",
-            error = REQUIRED.takeIf { state.modelMissing },
-            keyboard = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
-        )
-        FormField(
-            label = "API key",
-            value = state.keyEntry,
-            onValueChange = { actions.onChange(SettingsField.Key, it) },
-            tag = "settings-key",
-            hint = KEY_SAVED_HINT.takeIf { state.keyIsSet && state.keyEntry.isEmpty() },
-            placeholder = KEY_DOTS.takeIf { state.keyIsSet },
-            keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-            visualTransformation = PasswordVisualTransformation(),
-        )
-        ActionRow(state, actions)
-        Notices(state)
-        computerRow()
+    Column(Modifier.fillMaxSize()) {
+        DesignTopBar(title = "Model", onBack = onBack)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.L.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.L.dp),
+        ) {
+            SectionNote("The language model Construct uses to answer and to learn from your tools.")
+            DesignCard {
+                Column(Modifier.padding(Spacing.L.dp), verticalArrangement = Arrangement.spacedBy(Spacing.L.dp)) {
+                    FormField(
+                        label = "Address",
+                        value = state.address,
+                        onValueChange = { actions.onChange(SettingsField.Address, it) },
+                        tag = "settings-address",
+                        error = REQUIRED.takeIf { state.addressMissing },
+                        keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                    )
+                    FormField(
+                        label = "Model name",
+                        value = state.model,
+                        onValueChange = { actions.onChange(SettingsField.ModelName, it) },
+                        tag = "settings-model",
+                        error = REQUIRED.takeIf { state.modelMissing },
+                        keyboard =
+                            KeyboardOptions(
+                                autoCorrectEnabled = false,
+                                capitalization = KeyboardCapitalization.None,
+                            ),
+                    )
+                    FormField(
+                        label = "API key",
+                        value = state.keyEntry,
+                        onValueChange = { actions.onChange(SettingsField.Key, it) },
+                        tag = "settings-key",
+                        hint = KEY_SAVED_HINT.takeIf { state.keyIsSet && state.keyEntry.isEmpty() },
+                        placeholder = KEY_DOTS.takeIf { state.keyIsSet },
+                        keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    ActionRow(state, actions)
+                    Notices(state)
+                }
+            }
+        }
     }
 }
 
@@ -124,36 +131,25 @@ private fun ActionRow(
     state: SettingsState,
     actions: SettingsActions,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
-        Button(
-            onClick = actions.onSave,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.testTag("settings-save"),
-        ) {
-            Text("Save")
-        }
-        FilledTonalButton(
-            onClick = actions.onTest,
-            enabled = state.canTest,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.testTag("settings-test"),
-        ) {
-            if (state.testing) CircularProgressIndicator(Modifier.padding(end = Spacing.S.dp))
-            Text("Test")
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+            DesignButton(
+                if (state.testing) "Testing…" else "Test",
+                actions.onTest,
+                Modifier.weight(1f).testTag("settings-test"),
+                tone = ButtonTone.Outline,
+                enabled = state.canTest,
+            )
+            DesignButton("Save", actions.onSave, Modifier.weight(1f).testTag("settings-save"))
         }
         if (state.keyIsSet) {
-            FilledTonalButton(
-                onClick = actions.onRemoveKey,
-                shape = MaterialTheme.shapes.medium,
-                colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                modifier = Modifier.testTag("settings-remove-key"),
-            ) {
-                Text("Remove key")
-            }
+            DesignButton(
+                "Remove key",
+                actions.onRemoveKey,
+                Modifier.testTag("settings-remove-key"),
+                tone = ButtonTone.Destructive,
+                small = true,
+            )
         }
     }
 }

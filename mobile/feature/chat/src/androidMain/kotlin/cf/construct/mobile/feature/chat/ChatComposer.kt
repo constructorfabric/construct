@@ -1,5 +1,6 @@
 package cf.construct.mobile.feature.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,7 +52,7 @@ internal fun ChatComposer(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = composerHeight)
-                .border(chatStroke, scheme.outline, MaterialTheme.shapes.large)
+                .background(scheme.secondary, MaterialTheme.shapes.extraLarge)
                 .padding(start = Spacing.L.dp, end = Spacing.XS.dp, top = Spacing.XS.dp, bottom = Spacing.XS.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

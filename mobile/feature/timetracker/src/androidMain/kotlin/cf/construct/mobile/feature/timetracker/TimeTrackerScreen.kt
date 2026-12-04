@@ -1,5 +1,6 @@
 package cf.construct.mobile.feature.timetracker
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,23 +13,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SelectableDates
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,25 +29,44 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import cf.construct.mobile.core.designsystem.ButtonTone
+import cf.construct.mobile.core.designsystem.ColorDot
+import cf.construct.mobile.core.designsystem.DesignButton
+import cf.construct.mobile.core.designsystem.DesignIconButton
+import cf.construct.mobile.core.designsystem.DesignIcons
+import cf.construct.mobile.core.designsystem.EmptyState
+import cf.construct.mobile.core.designsystem.LocalDesignColors
+import cf.construct.mobile.core.designsystem.RowDivider
+import cf.construct.mobile.core.designsystem.Segmented
 import cf.construct.mobile.core.designsystem.Spacing
+import cf.construct.mobile.core.designsystem.StackBar
+import cf.construct.mobile.core.designsystem.TitledCard
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
-import java.time.LocalDate
-import java.time.ZoneOffset
+
+private enum class TrackerView { MINE, PLAN }
 
 /**
- * Shows [state] and loads nothing: the computer's Time tracker as the copy on the phone holds it, in one column. It is
- * read-only. The phone counts nothing, so a day or a week the computer sent nothing for says so and shows no zeros.
+ * Shows [state] and loads nothing: the computer's Time tracker as the copy on the phone holds it, in one column, as
+ * cards. It is read-only. The phone counts nothing, so a day or a week the computer sent nothing for says so and shows
+ * no zeros. [extras] holds what no copy holds yet (the plan, the details of a ticket, the time per app): without it
+ * those parts are not there.
  */
 @Composable
 fun TimeTrackerScreen(
     state: TimeTrackerState,
     actions: TimeTrackerActions,
     modifier: Modifier = Modifier,
+    extras: TrackerExtras? = null,
 ) {
+    var ticket by rememberSaveable { mutableStateOf<String?>(null) }
+    val details = ticket?.let { extras?.tickets?.get(it) }
+    if (details != null) {
+        BackHandler { ticket = null }
+        TicketScreen(details, state.span, onBack = { ticket = null }, modifier = modifier)
+        return
+    }
     when {
         state.loading && !state.hasCopy && state.failure == null -> {
             Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -66,21 +77,29 @@ fun TimeTrackerScreen(
         }
 
         else -> {
+            var view by rememberSaveable { mutableStateOf(TrackerView.MINE) }
+            val plan = extras?.plan
             Column(
                 modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.L.dp),
                 verticalArrangement = Arrangement.spacedBy(Spacing.L.dp),
             ) {
-                state.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                TrackerHeader(state, actions)
-                if (state.notSent) {
-                    Text(
-                        TrackerText.notSent(state.span),
-                        Modifier.testTag("tracker-not-sent"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                } else if (state.sent) {
-                    TrackerNumbers(state, actions)
+                if (plan != null) {
+                    Segmented(listOf(TrackerView.MINE to "My tracker", TrackerView.PLAN to "Plan"), view, { view = it })
+                }
+                if (plan != null && view == TrackerView.PLAN) {
+                    PlanBody(plan)
+                } else {
+                    state.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    TrackerHeader(state, actions)
+                    if (state.notSent) {
+                        TrackerEmpty(
+                            Modifier.testTag("tracker-not-sent"),
+                            title = null,
+                            text = TrackerText.notSent(state.span),
+                        )
+                    } else if (state.sent) {
+                        TrackerNumbers(state, actions, extras) { ticket = it }
+                    }
                 }
             }
         }
@@ -89,26 +108,12 @@ fun TimeTrackerScreen(
 
 /** What the page says when the copy holds nothing from a computer: before the first copy, after "Delete everything". */
 @Composable
-private fun TrackerEmpty(modifier: Modifier) {
-    Column(
-        modifier.fillMaxSize().padding(horizontal = Spacing.XL.dp).testTag("tracker-empty"),
-        verticalArrangement = Arrangement.spacedBy(Spacing.M.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            TrackerText.EMPTY_TITLE,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            TrackerText.EMPTY_TEXT,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-        )
-    }
+private fun TrackerEmpty(
+    modifier: Modifier,
+    title: String? = TrackerText.EMPTY_TITLE,
+    text: String? = TrackerText.EMPTY_TEXT,
+) {
+    EmptyState(title, text, modifier.testTag("tracker-empty"))
 }
 
 /** The time of the last update, and the controls that move the page: day or week, back, forward, a date. */
@@ -119,73 +124,58 @@ private fun TrackerHeader(
 ) {
     val dates = TrackerDates()
     var picking by remember { mutableStateOf(false) }
+    val weeks = state.span == TrackerSpan.WEEK
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
-            Text(
-                TrackerText.TITLE,
-                Modifier.semantics { heading() },
-                color = MaterialTheme.colorScheme.onBackground,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DesignIconButton(
+                DesignIcons.chevronLeft,
+                if (weeks) "Previous week" else "Previous day",
+                actions.onPrevious,
+                Modifier.testTag("tracker-previous"),
             )
-            Text(
-                TrackerText.updated(state.updatedAt),
-                Modifier.testTag("tracker-updated"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("tracker-span")) {
-            val spans = listOf(TrackerSpan.DAY to "Day", TrackerSpan.WEEK to "Week")
-            spans.forEachIndexed { index, (span, label) ->
-                SegmentedButton(
-                    selected = state.span == span,
-                    onClick = { actions.onSpan(span) },
-                    shape = SegmentedButtonDefaults.itemShape(index, spans.size),
-                ) { Text(label) }
+            Column(
+                Modifier.weight(1f).clickable { picking = true }.testTag("tracker-date"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    state.first?.let { first -> state.last?.let { last -> dates.range(first, last) } }.orEmpty(),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                Text(
+                    TrackerText.updated(state.updatedAt),
+                    Modifier.testTag("tracker-updated"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
+            DesignIconButton(
+                DesignIcons.chevronRight,
+                if (weeks) "Next week" else "Next day",
+                actions.onNext,
+                Modifier.testTag("tracker-next"),
+                enabled = state.canGoNext,
+            )
         }
-        TrackerSteps(state, actions, dates) { picking = true }
+        Segmented(
+            listOf(TrackerSpan.DAY to "Day", TrackerSpan.WEEK to "Week"),
+            state.span,
+            actions.onSpan,
+            Modifier.testTag("tracker-span"),
+        )
         if (!state.onToday) {
-            TextButton(onClick = actions.onToday, modifier = Modifier.testTag("tracker-today")) {
-                Text(if (state.span == TrackerSpan.WEEK) "This week" else "Today")
-            }
+            DesignButton(
+                if (weeks) "This week" else "Today",
+                actions.onToday,
+                Modifier.testTag("tracker-today"),
+                tone = ButtonTone.Tonal,
+                small = true,
+            )
         }
     }
     if (picking) {
         TrackerDatePicker(state, actions.onPick) { picking = false }
-    }
-}
-
-/** Back, the dates the page stands on (a tap opens the calendar) and forward. */
-@Composable
-private fun TrackerSteps(
-    state: TimeTrackerState,
-    actions: TimeTrackerActions,
-    dates: TrackerDates,
-    onPickDate: () -> Unit,
-) {
-    val weeks = state.span == TrackerSpan.WEEK
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
-    ) {
-        TextButton(onClick = actions.onPrevious, modifier = Modifier.testTag("tracker-previous")) {
-            Text(if (weeks) "Previous week" else "Previous day")
-        }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            TextButton(onClick = onPickDate, modifier = Modifier.testTag("tracker-date")) {
-                Text(
-                    state.first?.let { first -> state.last?.let { last -> dates.range(first, last) } }.orEmpty(),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-        TextButton(
-            onClick = actions.onNext,
-            enabled = state.canGoNext,
-            modifier = Modifier.testTag("tracker-next"),
-        ) { Text(if (weeks) "Next week" else "Next day") }
     }
 }
 
@@ -194,52 +184,66 @@ private fun TrackerSteps(
 private fun TrackerNumbers(
     state: TimeTrackerState,
     actions: TimeTrackerActions,
+    extras: TrackerExtras?,
+    onTicket: (String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
-        ) {
-            Text(
-                TrackerText.SPENT,
-                Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.L.dp)) {
+        TitledCard(TrackerText.SPENT) {
+            Segmented(
+                listOf(
+                    SpentBy.PROJECT to "Projects",
+                    SpentBy.ACTIVITY to "Activity types",
+                    SpentBy.TICKET to "Tickets",
+                ),
+                state.by,
+                actions.onBy,
+                Modifier.padding(horizontal = Spacing.L.dp, vertical = Spacing.S.dp).testTag("tracker-by"),
             )
-            Text(
-                TrackerText.minutes(state.totalMinutes),
-                Modifier.testTag("tracker-total"),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("tracker-by")) {
-            val ways =
-                listOf(SpentBy.PROJECT to "Projects", SpentBy.ACTIVITY to "Activity types", SpentBy.TICKET to "Tickets")
-            ways.forEachIndexed { index, (by, label) ->
-                SegmentedButton(
-                    selected = state.by == by,
-                    onClick = { actions.onBy(by) },
-                    shape = SegmentedButtonDefaults.itemShape(index, ways.size),
-                ) { Text(label, maxLines = 1) }
+            Row(
+                Modifier.padding(horizontal = Spacing.L.dp, vertical = Spacing.XS.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
+            ) {
+                Text(
+                    TrackerText.minutes(state.totalMinutes),
+                    Modifier.testTag("tracker-total"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                )
+                Text(
+                    "in total",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
+            val colors = state.spent.mapIndexed { index, row -> spentColor(row, index) }
+            StackBar(
+                state.spent.mapIndexed { index, row -> row.minutes.toFloat() to colors[index] },
+                Modifier.padding(horizontal = Spacing.L.dp, vertical = Spacing.S.dp),
+            )
+            state.spent.forEachIndexed { index, row ->
+                SpentRowView(row, state.by, colors[index]) { actions.onOpenRow(row.name) }
+            }
+            Box(Modifier.padding(bottom = Spacing.S.dp))
         }
-        state.spent.forEach { row -> SpentRowView(row, state.by) { actions.onOpenRow(row.name) } }
-        HorizontalDivider()
-        Text(
-            TrackerText.TASKS,
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        TaskList(state.tasks, actions.onOpenTask)
+        TitledCard(TrackerText.TASKS) {
+            TaskList(state.tasks, actions.onOpenTask, extras?.tickets?.keys.orEmpty(), onTicket)
+            Box(Modifier.padding(bottom = Spacing.S.dp))
+        }
         state.sessions?.let { SessionsDialog(it, actions.onCloseSessions) }
-        if (state.activities.isNotEmpty()) {
-            HorizontalDivider()
-            ActivityList(state.activities)
-        }
+        if (state.activities.isNotEmpty()) ActivityList(state.activities)
+        extras?.unread?.let { UnreadCard(it, state.span) }
     }
+}
+
+@Composable
+private fun spentColor(
+    row: SpentRow,
+    index: Int,
+): androidx.compose.ui.graphics.Color {
+    val design = LocalDesignColors.current
+    return if (row.name == TrackerText.NO_TICKET) design.other else design.chart[index % design.chart.size]
 }
 
 /**
@@ -248,41 +252,44 @@ private fun TrackerNumbers(
  */
 @Composable
 private fun ActivityList(groups: List<ActivityGroup>) {
-    Column(Modifier.testTag("tracker-activities"), verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
-        Text(
-            TrackerText.ACTIVITIES,
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
+    TitledCard(TrackerText.ACTIVITIES, Modifier.testTag("tracker-activities")) {
         groups.forEach { group ->
-            Text(group.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                group.name,
+                Modifier.padding(start = Spacing.L.dp, end = Spacing.L.dp, top = Spacing.M.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
             group.rows.forEach { row ->
                 Row(
-                    Modifier.fillMaxWidth().testTag("tracker-activity-${row.name}"),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Spacing.L.dp, vertical = Spacing.S.dp)
+                        .testTag("tracker-activity-${row.name}"),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
-                            Text(row.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(row.name, color = MaterialTheme.colorScheme.onSurface)
                             if (row.review) {
-                                Text(
+                                cf.construct.mobile.core.designsystem.Badge(
                                     TrackerText.NEEDS_REVIEW,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    tone = cf.construct.mobile.core.designsystem.Tone.Warning,
                                 )
                             }
                         }
                         Text(
                             (listOf(TrackerText.occurrences(row.occurrences)) + row.work).joinToString(" · "),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Text(TrackerText.minutes(row.minutes), style = MaterialTheme.typography.bodyLarge)
+                    Text(TrackerText.minutes(row.minutes), color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
+        Box(Modifier.padding(bottom = Spacing.S.dp))
     }
 }
 
@@ -291,45 +298,63 @@ private fun ActivityList(groups: List<ActivityGroup>) {
 private fun TaskList(
     tasks: List<TrackerTask>,
     open: (TrackerTask) -> Unit,
+    detailed: Set<String>,
+    onTicket: (String) -> Unit,
 ) {
     val links = LocalUriHandler.current
     if (tasks.isEmpty()) {
-        Text(TrackerText.NO_TASKS, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        EmptyState(null, TrackerText.NO_TASKS)
     }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
-        tasks.forEachIndexed { index, task ->
-            Row(
-                Modifier.fillMaxWidth().testTag("tracker-task-$index"),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
+    tasks.forEachIndexed { index, task ->
+        if (index > 0) RowDivider()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = Spacing.L.dp,
+                    vertical = Spacing.M.dp,
+                ).testTag("tracker-task-$index"),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
+                Text(
+                    task.name,
+                    Modifier.clickable { open(task) }.testTag("tracker-task-open-$index"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                )
+                Text(
+                    if (task.ticketUrl.isEmpty() && task.ticket !in detailed) {
+                        TrackerText.taskDetail(task)
+                    } else {
+                        "${task.project} · ${task.activity}"
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (task.ticket in detailed) {
                     Text(
-                        task.name,
-                        Modifier.clickable { open(task) }.testTag("tracker-task-open-$index"),
-                        style = MaterialTheme.typography.bodyLarge,
+                        task.ticket,
+                        Modifier.clickable { onTicket(task.ticket) }.testTag("tracker-ticket-$index"),
+                        color = LocalDesignColors.current.primaryText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     )
+                } else if (task.ticketUrl.isNotEmpty()) {
                     Text(
-                        if (task.ticketUrl.isEmpty()) {
-                            TrackerText.taskDetail(
-                                task,
-                            )
-                        } else {
-                            "${task.project} · ${task.activity}"
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
+                        task.ticket,
+                        Modifier.clickable { links.openUri(task.ticketUrl) }.testTag("tracker-ticket-$index"),
+                        color = LocalDesignColors.current.primaryText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     )
-                    if (task.ticketUrl.isNotEmpty()) {
-                        Text(
-                            task.ticket,
-                            Modifier.clickable { links.openUri(task.ticketUrl) }.testTag("tracker-ticket-$index"),
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
                 }
-                Text(TrackerText.minutes(task.minutes), style = MaterialTheme.typography.bodyLarge)
             }
+            Text(
+                TrackerText.minutes(task.minutes),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
         }
     }
 }
@@ -338,35 +363,40 @@ private fun TaskList(
 private fun SpentRowView(
     row: SpentRow,
     by: SpentBy,
+    color: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit,
 ) {
     val tag = "tracker-spent-${by.name.lowercase()}-${row.name}"
     val spoken = "${row.name}, ${TrackerText.minutes(
         row.minutes,
     )}, ${row.percent} percent, ${TrackerText.tasks(row.tasks)}"
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .padding(horizontal = Spacing.L.dp, vertical = Spacing.S.dp)
             .testTag(tag)
             .semantics(mergeDescendants = true) { contentDescription = spoken },
-        verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
-            Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(TrackerText.minutes(row.minutes), style = MaterialTheme.typography.bodyLarge)
+        ColorDot(color)
+        Column(Modifier.weight(1f)) {
+            Text(
+                row.name,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            )
+            Text(
+                "${row.percent}% · ${TrackerText.tasks(row.tasks)}" +
+                    if (by == SpentBy.TICKET && row.project.isNotEmpty()) " · ${row.project}" else "",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
-        LinearProgressIndicator(progress = { row.percent / PERCENT_FULL }, modifier = Modifier.fillMaxWidth())
-        Text(
-            "${row.percent}% · ${TrackerText.tasks(row.tasks)}" +
-                if (by == SpentBy.TICKET && row.project.isNotEmpty()) " · ${row.project}" else "",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Text(TrackerText.minutes(row.minutes), color = MaterialTheme.colorScheme.onSurface)
     }
 }
-
-private const val PERCENT_FULL = 100f
 
 /** The sessions behind a row or a task, as the computer's page lists them when one is opened. */
 @Composable

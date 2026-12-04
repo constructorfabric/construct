@@ -41,3 +41,6 @@ internal fun kindLabel(
 /** Where a tool taught the profile a thing: "editor · 3 times". */
 internal fun learnedText(item: PageLearned): String =
     "${item.tool} · ${if (item.count == 1L) "once" else "${item.count} times"}"
+
+/** How many times a tool taught the profile a thing: "once", "3 times". */
+internal fun learnedCount(item: PageLearned): String = if (item.count == 1L) "once" else "${item.count} times"

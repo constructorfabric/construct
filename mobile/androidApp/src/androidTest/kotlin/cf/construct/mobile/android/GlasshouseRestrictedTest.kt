@@ -79,7 +79,7 @@ class GlasshouseRestrictedTest {
     // from the first moment, before any address is typed.
     @Test
     fun theWindowIsSecureOnThePageAndOnlyThere() {
-        for (other in listOf("Chat", "Memory", "Dashboard", "Settings")) {
+        for (other in listOf("Chat", "Memory", "Tracker", "Settings")) {
             page.openTab(other)
             compose.waitForIdle()
             assertFalse(page.secure(), "the window is secure on the $other page")

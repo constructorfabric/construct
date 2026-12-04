@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cf.construct.mobile.core.designsystem.DesignCard
 import cf.construct.mobile.core.designsystem.SmallControls
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.model.ConversationOrigin
@@ -74,21 +75,33 @@ private fun ConversationList(
     actions: ChatListActions,
 ) {
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(contentPadding = PaddingValues(bottom = chatFabClearance)) {
+        LazyColumn(
+            contentPadding =
+                PaddingValues(
+                    start = Spacing.L.dp,
+                    end = Spacing.L.dp,
+                    top = Spacing.S.dp,
+                    bottom = chatFabClearance,
+                ),
+            verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+        ) {
             items(state.conversations, key = { it.id }) { summary ->
                 val active = state.thread?.id == summary.id
-                ConversationRow(
-                    summary = summary,
-                    answering = state.answering && active,
-                    enabled = !state.deleting && (!state.answering || active),
-                    onClick = { actions.onOpen(summary) },
-                )
+                DesignCard {
+                    ConversationRow(
+                        summary = summary,
+                        answering = state.answering && active,
+                        enabled = !state.deleting && (!state.answering || active),
+                        onClick = { actions.onOpen(summary) },
+                    )
+                }
             }
         }
         if (!state.answering && !state.deleting) {
             FloatingActionButton(
                 onClick = actions.onNew,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.L.dp),
+                shape = MaterialTheme.shapes.large,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
@@ -118,7 +131,7 @@ private fun ConversationRow(
         Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = Spacing.L.dp, vertical = Spacing.S.dp),
+            .padding(horizontal = Spacing.L.dp, vertical = Spacing.M.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

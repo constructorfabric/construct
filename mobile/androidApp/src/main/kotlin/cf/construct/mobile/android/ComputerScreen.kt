@@ -46,7 +46,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.connection.PAIRING_CODE_LENGTH
+import cf.construct.mobile.core.designsystem.Chevron
+import cf.construct.mobile.core.designsystem.DesignRow
+import cf.construct.mobile.core.designsystem.LocalDesignColors
 import cf.construct.mobile.core.designsystem.Spacing
+import cf.construct.mobile.core.designsystem.Tile
+import cf.construct.mobile.core.designsystem.TrailText
 import cf.construct.mobile.feature.status.ComputerOperation
 import cf.construct.mobile.feature.status.ConnectionStatus
 import cf.construct.mobile.feature.status.ConnectionStatusKind
@@ -60,16 +65,16 @@ internal fun ComputerSettingsRow(
     connection: ConnectionStatus,
     open: () -> Unit,
 ) {
-    ListItem(
-        headlineContent = { Text("Computer") },
-        supportingContent = connection.endpoint?.let { address -> { Text(address) } },
-        trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(connection.label, style = MaterialTheme.typography.bodyMedium)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-            }
+    DesignRow(
+        "Computer",
+        sub = connection.endpoint,
+        lead = { Tile(PageIcons.unlink, LocalDesignColors.current.success, small = true, solid = true) },
+        trail = {
+            TrailText(connection.label)
+            Chevron()
         },
-        modifier = Modifier.clickable(onClick = open).testTag("open-computer"),
+        modifier = Modifier.testTag("open-computer"),
+        onClick = open,
     )
 }
 

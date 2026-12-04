@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cf.construct.mobile.core.designsystem.ColorRole
 import cf.construct.mobile.core.designsystem.Colors
+import cf.construct.mobile.core.designsystem.ProvideDesignColors
+import cf.construct.mobile.feature.settings.ThemeChoice
 
 /*
  * The Android theme. The colours come from the tokens both apps share. The text sizes and the radii
@@ -56,26 +58,38 @@ internal fun colorSchemeOf(dark: Boolean): ColorScheme {
         onSecondary = role(ColorRole.SECONDARY_FOREGROUND),
         background = role(ColorRole.BACKGROUND),
         onBackground = role(ColorRole.FOREGROUND),
-        secondaryContainer = role(ColorRole.SELECTION_SUBTLE),
+        secondaryContainer = if (dark) Color(0xFF123B73) else Color(0xFFDFEBFB),
         onSecondaryContainer = role(ColorRole.FOREGROUND),
-        surface = role(ColorRole.SURFACE),
-        onSurface = role(ColorRole.CARD_FOREGROUND),
+        // The design's cards are a step lighter than the page in the dark theme, and its quiet text is lighter.
+        surface = if (dark) Color(0xFF172135) else role(ColorRole.SURFACE),
+        onSurface = if (dark) Color(0xFFCBD5E1) else Color(0xFF334155),
         surfaceVariant = role(ColorRole.MUTED),
-        onSurfaceVariant = role(ColorRole.MUTED_FOREGROUND),
+        onSurfaceVariant = if (dark) Color(0xFF94A3B8) else Color(0xFF64748B),
         error = role(ColorRole.DESTRUCTIVE),
         onError = role(ColorRole.DESTRUCTIVE_FOREGROUND),
         outline = role(ColorRole.BORDER_STRONG),
-        outlineVariant = role(ColorRole.BORDER),
+        outlineVariant = if (dark) Color(0xFF2A3850) else role(ColorRole.BORDER),
     )
 }
 
-/** Follows the system light or dark theme. */
+/** Follows the system light or dark theme unless the person chose one. */
 @Composable
-fun ConstructTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = colorSchemeOf(dark = isSystemInDarkTheme()),
-        typography = constructTypography,
-        shapes = constructShapes,
-        content = content,
-    )
+fun ConstructTheme(
+    theme: ThemeChoice = ThemeChoice.SYSTEM,
+    content: @Composable () -> Unit,
+) {
+    val dark =
+        when (theme) {
+            ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+            ThemeChoice.LIGHT -> false
+            ThemeChoice.DARK -> true
+        }
+    ProvideDesignColors(dark) {
+        MaterialTheme(
+            colorScheme = colorSchemeOf(dark = dark),
+            typography = constructTypography,
+            shapes = constructShapes,
+            content = content,
+        )
+    }
 }
