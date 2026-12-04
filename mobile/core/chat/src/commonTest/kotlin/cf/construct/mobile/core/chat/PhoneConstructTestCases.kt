@@ -4,6 +4,9 @@ import app.cash.sqldelight.db.SqlDriver
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.PhoneConstruct
+import cf.construct.mobile.core.database.SAMPLE_COMPUTER_CHAT
+import cf.construct.mobile.core.database.SAMPLE_CONTINUED_CHAT
+import cf.construct.mobile.core.database.seedSampleContinuableChats
 import cf.construct.mobile.core.keys.FakeModelSettingsStore
 import cf.construct.mobile.core.model.ChatEvent
 import cf.construct.mobile.core.model.ChatInput
@@ -218,6 +221,35 @@ abstract class PhoneConstructTestCases {
                     listOf("Kept"),
                     assertIs<Outcome.Ok<List<ChatMessage>>>(chat.getConversation("old")).value.map { it.text },
                 )
+            }
+        }
+
+    @Test
+    fun theSampleChatOfTheComputerAndItsForkAreContinuedOnThePhone() =
+        withCopy { chat, _, settings ->
+            copy.seedSampleContinuableChats()
+            fakes.start(listOf(complete, complete)).use { provider ->
+                settings.saveProvider(provider.baseUrl, "local-model", FAKE_API_KEY)
+                chat.events { events ->
+                    for (id in listOf(SAMPLE_COMPUTER_CHAT, SAMPLE_CONTINUED_CHAT)) {
+                        assertEquals(id, answer(chat, events, id, "And the shoes?"))
+                    }
+
+                    val origins = copy.conversations().associate { it.id to it.origin }
+                    assertEquals(ConversationOrigin.COMPUTER, origins.getValue(SAMPLE_COMPUTER_CHAT))
+                    assertEquals(ConversationOrigin.CONTINUED, origins.getValue(SAMPLE_CONTINUED_CHAT))
+                    val fork = assertIs<Outcome.Ok<List<ChatMessage>>>(chat.getConversation(SAMPLE_CONTINUED_CHAT))
+                    assertEquals(
+                        listOf(
+                            "Pack for the trip",
+                            "Start with the passport and the charger.",
+                            "Add the rain jacket",
+                            "And the shoes?",
+                            "first second",
+                        ),
+                        fork.value.map { it.text },
+                    )
+                }
             }
         }
 

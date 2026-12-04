@@ -29,9 +29,12 @@ final class Composition: ObservableObject {
         var defaults = UserDefaults.standard
         var copyName = CopyFileKt.COPY_FILE
         var seed = false
+        var continuableChats: String?
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         seed = true
+        // A UI test that needs a chat of the computer asks for it, alone ("computer") or with its fork ("fork").
+        continuableChats = environment["CONSTRUCT_UI_TEST_CONTINUABLE_CHATS"]
         // UI tests exercise the real Keychain and database in their own namespace.
         if let id = environment["CONSTRUCT_UI_TEST_ID"].flatMap(UUID.init(uuidString:)) {
             service += ".test.\(id.uuidString)"
@@ -49,7 +52,7 @@ final class Composition: ObservableObject {
         let store = CopyStore(driver: NativeDriverKt.nativeCopyDriver(name: copyName))
         // Seed only once so an unpair stays cleared when a debug build is reopened.
         if seed && !defaults.bool(forKey: "sampleCopySeeded") {
-            _ = store.seedWithSampleData()
+            Self.seed(store, continuableChats: continuableChats)
             defaults.set(true, forKey: "sampleCopySeeded")
         }
         copy = store
@@ -74,6 +77,13 @@ final class Composition: ObservableObject {
         syncer = sync.syncer
         syncTiming = sync.timing
         network.start(queue: DispatchQueue(label: "Construct network"))
+    }
+
+    /// The sample copy, and with it the chat of the computer a UI test asked for (and its fork, for "fork").
+    private static func seed(_ store: CopyStore, continuableChats: String?) {
+        if store.seedWithSampleData(), let chats = continuableChats {
+            store.seedSampleContinuableChats(withFork: chats == "fork")
+        }
     }
 
     /// The phone's copy as `Construct`, or in the Simulator's screenshot run (`--design-shots`) `FakeConstruct`, which

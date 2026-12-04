@@ -65,6 +65,10 @@ code calls that through `core/chat`:
   (the copied lines have the time the computer gave them, and a chat whose lines have none yet is
   continued after the next copy). Deleting all chats removes the ones started on the phone and
   leaves the chats of the computer in place.
+- On both phones every chat has the composer and Delete, whether it began on the phone, on the computer or as a
+  fork: the chat the computer made when it held lines the phone had not seen, labelled "Continued" and saying so.
+  Deleting a chat of the computer or a fork removes it from the phone now and from the computer at the next sync,
+  and the confirmation says so.
 
 Why a C interface: Kotlin/Native cannot load the Kotlin bindings that Rust bridge generators write,
 and a C header is read by cinterop as it is. Android calls the same functions by name through JNA

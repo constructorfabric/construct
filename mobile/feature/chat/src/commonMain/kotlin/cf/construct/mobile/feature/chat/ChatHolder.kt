@@ -7,7 +7,6 @@ import cf.construct.mobile.core.model.ChatEvent
 import cf.construct.mobile.core.model.ChatInput
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
-import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.ConversationSummary
 import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.core.model.Outcome
@@ -84,7 +83,7 @@ class ChatHolder(
 
     fun newChat() {
         if (state.value.answering || state.value.deleting) return
-        show(ChatThread())
+        show(ChatThread(keyNote = !state.value.hasWrittenOnPhone))
     }
 
     fun open(summary: ConversationSummary) {
@@ -98,7 +97,15 @@ class ChatHolder(
     }
 
     private fun loadThread(summary: ConversationSummary) {
-        show(ChatThread(summary.id, summary.title, summary.origin, loading = true))
+        show(
+            ChatThread(
+                summary.id,
+                summary.title,
+                summary.origin,
+                loading = true,
+                keyNote = !state.value.hasWrittenOnPhone,
+            ),
+        )
         threadRead =
             scope.launch {
                 when (val result = construct.getConversation(summary.id)) {
@@ -166,9 +173,9 @@ class ChatHolder(
         if (current.answering || current.deleting) return
         val canDelete =
             if (which == DELETE_ALL_CONVERSATIONS) {
-                current.conversations.any { it.origin == ConversationOrigin.PHONE }
+                current.hasPhoneChat
             } else {
-                current.thread?.let { it.id == which && !it.readOnly } == true && which.isNotEmpty()
+                current.thread?.id == which && which.isNotEmpty()
             }
         if (!canDelete) return
         mutable.update { it.copy(deleting = true, deleteFailed = false) }
@@ -290,7 +297,7 @@ class ChatHolder(
 }
 
 private fun ChatState.canSend(thread: ChatThread): Boolean =
-    threadOpen && modelReady && !answering && !deleting && !thread.readOnly && !thread.loading && !thread.loadFailed
+    threadOpen && modelReady && !answering && !deleting && !thread.loading && !thread.loadFailed
 
 private fun List<ChatMessage>.withDelta(delta: String): List<ChatMessage> {
     val last = lastOrNull()

@@ -59,7 +59,7 @@ fun ChatListScreen(
             }
 
             state.conversations.isEmpty() -> {
-                EmptyChats(actions.onNew, Modifier.align(Alignment.Center))
+                EmptyChats(state.keyNote, actions.onNew, Modifier.align(Alignment.Center))
             }
 
             else -> {
@@ -176,16 +176,22 @@ private fun ConversationRow(
 
 @Composable
 private fun OriginLabel(origin: ConversationOrigin) {
-    val phone = origin == ConversationOrigin.PHONE
     val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val (icon, label) =
+        when (origin) {
+            ConversationOrigin.PHONE -> ChatIcons.phone to "This phone"
+            ConversationOrigin.COMPUTER -> ChatIcons.computer to "Desktop"
+            ConversationOrigin.CONTINUED -> ChatIcons.phone to "Continued"
+        }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
-        Icon(if (phone) ChatIcons.phone else ChatIcons.computer, null, Modifier.size(SmallControls.icon), tint = color)
-        Text(if (phone) "This phone" else "Desktop", style = MaterialTheme.typography.bodySmall, color = color)
+        Icon(icon, null, Modifier.size(SmallControls.icon), tint = color)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = color)
     }
 }
 
 @Composable
 private fun EmptyChats(
+    keyNote: String,
     onNew: () -> Unit,
     modifier: Modifier,
 ) {
@@ -202,6 +208,7 @@ private fun EmptyChats(
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
+        ChatNotice(keyNote)
         OutlinedButton(onClick = onNew, modifier = Modifier.heightIn(min = SmallControls.action)) {
             Icon(ChatIcons.plus, null, Modifier.size(SmallControls.icon))
             Text("New chat", Modifier.padding(start = Spacing.S.dp))

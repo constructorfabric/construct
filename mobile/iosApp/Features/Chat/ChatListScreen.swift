@@ -112,7 +112,10 @@ struct ChatListScreen: View {
             ContentUnavailableView {
                 emptyLabel
             } description: {
-                Text("Start a chat to see it here.")
+                VStack(spacing: ConstructTheme.Space.medium) {
+                    Text("Start a chat to see it here.")
+                    InlineNotice(text: state.keyNote)
+                }
             } actions: {
                 emptyAction
             }
@@ -121,6 +124,8 @@ struct ChatListScreen: View {
                 emptyLabel
                 Text("Start a chat to see it here.")
                     .foregroundStyle(ConstructTheme.color(.mutedForeground))
+                InlineNotice(text: state.keyNote)
+                    .padding(.horizontal, ConstructTheme.Space.large)
                 emptyAction
             }
         }
@@ -147,7 +152,7 @@ private struct ChatRow: View {
     let answering: Bool
 
     var body: some View {
-        let phone = conversation.origin == .phone
+        let origin = Self.originLabel(conversation.origin)
         VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
             HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
                 Text(conversation.title.isEmpty ? "Untitled" : conversation.title)
@@ -172,8 +177,8 @@ private struct ChatRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: ConstructTheme.Space.extraSmall) {
-                    FeatureIcon(phone ? "ChatPhone" : "ChatComputer", size: ConstructTheme.ControlSize.smallIcon)
-                    Text(phone ? "This phone" : "Desktop")
+                    FeatureIcon(origin.icon, size: ConstructTheme.ControlSize.smallIcon)
+                    Text(origin.title)
                 }
                 .font(.caption)
                 .fixedSize(horizontal: true, vertical: false)
@@ -184,6 +189,14 @@ private struct ChatRow: View {
         .foregroundStyle(ConstructTheme.color(.mutedForeground))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private static func originLabel(_ origin: ConversationOrigin) -> (icon: String, title: String) {
+        switch origin {
+        case .phone: return ("ChatPhone", "This phone")
+        case .computer: return ("ChatComputer", "Desktop")
+        case .continued: return ("ChatPhone", "Continued")
+        }
     }
 
     private static func dateLabel(_ timestamp: String) -> String {

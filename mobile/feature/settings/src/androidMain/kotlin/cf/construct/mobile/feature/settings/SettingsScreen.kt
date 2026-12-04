@@ -118,6 +118,7 @@ internal fun ModelPage(
                         keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         visualTransformation = PasswordVisualTransformation(),
                     )
+                    MessageLine(MessageKind.Notice, state.keyNote, Modifier.testTag("settings-key-note"))
                     ActionRow(state, actions)
                     Notices(state)
                 }
