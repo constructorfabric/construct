@@ -666,7 +666,7 @@ const matchedTasks: readonly Task[] = [
   },
 ];
 
-test('the Time tracker shows the common activities with time, occurrences and target', async ({
+test('the Time tracker shows the common activities with time and occurrences', async ({
   session,
 }) => {
   const agent = newAgent({ matched: matchedTasks });
@@ -678,7 +678,7 @@ test('the Time tracker shows the common activities with time, occurrences and ta
     await expect(list.getByText('Identify the opportunity')).toBeVisible();
     await expect(list.getByText('Define target customers')).toBeVisible();
     await expect(list.getByText('Outside PM work')).toBeVisible();
-    await expect(list.getByText('Target:')).toHaveCount(3);
+    await expect(list.getByText('Target:')).toHaveCount(0);
     const review = list.locator('li', { hasText: 'Competitive landscape review' });
     await expect(review).toContainText('2 occurrences');
     await expect(review).toContainText('Competitors of the Learn app in Turkey');
@@ -689,9 +689,6 @@ test('the Time tracker shows the common activities with time, occurrences and ta
     );
     // An unclear occurrence is marked for review.
     await expect(list.locator('li', { hasText: 'Market analysis' })).toContainText('Needs review');
-    // The target of each group.
-    await expect(list.getByText('Target: Once').first()).toBeVisible();
-    await expect(list.getByText('Target: Recurring')).toBeVisible();
     // An activity with no work is left out, and so is a group with none.
     await expect(list.locator('li', { hasText: 'Trend identification' })).toHaveCount(0);
     await expect(list.getByText('Not recorded')).toHaveCount(0);
@@ -796,8 +793,14 @@ test('the time is added up by task, incoming task, meeting, epic and story with 
       epic: [2, 'Mobile sign-in'],
       story: [2, 'Login on iOS'],
     } as const;
+    // The tabs are the design's three; another grouping shows while the block is grouped by it.
+    await expect(page.locator('[id^="spent-by-"]')).toHaveCount(3);
     for (const [by, [count, first]] of Object.entries(expected)) {
-      await page.locator(`#spent-by-${by}`).click();
+      agent.document = gridPlaces([
+        widget('time-spent', 'time_spent', [0, 0, 12, 6], { group_by: by }),
+        trackerWidgets[1] as StandInWidget,
+      ]);
+      await expect(page.locator(`#spent-by-${by}`)).toHaveAttribute('aria-pressed', 'true');
       await expect(rows).toHaveCount(count);
       await expect(rows.first()).toContainText(first);
       if (by !== 'task') {
@@ -806,7 +809,11 @@ test('the time is added up by task, incoming task, meeting, epic and story with 
       await screenshotBothThemes(page, `time-tracker-by-${by}`);
     }
     // The unassigned time of a grouping is what the rows before it leave of the total.
-    await page.locator('#spent-by-epic').click();
+    agent.document = gridPlaces([
+      widget('time-spent', 'time_spent', [0, 0, 12, 6], { group_by: 'epic' }),
+      trackerWidgets[1] as StandInWidget,
+    ]);
+    await expect(page.locator('#spent-by-epic')).toHaveAttribute('aria-pressed', 'true');
     await expect(rows.first()).toContainText('9 h 30 min · 62%');
     await expect(rows.last()).toContainText('5 h 55 min · 38%');
   });
