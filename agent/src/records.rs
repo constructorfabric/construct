@@ -259,6 +259,7 @@ impl FileSink {
                 session: first.session().to_owned(),
                 last_time: last_time.to_owned(),
                 first_user_text: first_user_text.unwrap_or_default(),
+                deleted_at: chat_core::handoff::deleted_at(&records),
             });
         }
         sessions.sort_by(|a, b| compare_times(&b.last_time, &a.last_time));
@@ -338,22 +339,6 @@ impl FileSink {
         let mut files = jsonl_files(&self.dir.join("records").join(LOOK_SOURCE))?;
         files.sort();
         Ok(files)
-    }
-
-    /// Removes a session, and what this sink remembers of it, so a conversation that reuses
-    /// the id starts clean. A session that is not there is not an error.
-    ///
-    /// # Errors
-    /// Fails when the file cannot be removed.
-    pub fn delete_session(&mut self, tool: &str, session: &str) -> io::Result<()> {
-        let path = self.session_path(tool, session);
-        self.sessions.remove(&path);
-        self.unsynced.remove(&path);
-        match fs::remove_file(&path) {
-            Ok(()) => path.parent().map_or(Ok(()), sync_dir),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-        }
     }
 
     /// Removes every session of a source and what this sink remembers of them. Other sources
@@ -1210,11 +1195,13 @@ mod tests {
                     session: "new".into(),
                     last_time: "2026-11-12T09:00:00.500Z".into(),
                     first_user_text: "first new".into(),
+                    deleted_at: None,
                 },
                 SessionInfo {
                     session: "old".into(),
                     last_time: "2026-11-11T10:00:01.000Z".into(),
                     first_user_text: "first old".into(),
+                    deleted_at: None,
                 },
             ]
         );
@@ -1281,28 +1268,6 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_session_removes_its_file_listing_and_memory() {
-        let dir = temp("delete-session");
-        let mut sink = FileSink::new(&dir);
-        let first = turn("chat", "s1", "2026-11-11T10:00:00.000Z", "a");
-        sink.append(&first).unwrap();
-        sink.append(&turn("chat", "s2", "2026-11-11T10:00:00.000Z", "b"))
-            .unwrap();
-        assert_eq!(sink.unsynced.len(), 2);
-        sink.delete_session("chat", "s1").unwrap();
-        assert!(!dir.join("records/chat/s1.jsonl").exists());
-        // The deleted file is not waited for any more, so saving the progress still works.
-        sink.save_progress(&Progress::default()).unwrap();
-        let listed = sink.list_sessions("chat").unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].session, "s2");
-        // A new conversation that reuses the id keeps its first records.
-        assert!(sink.append(&first).unwrap());
-        assert_eq!(sink.read_session("chat", "s1").unwrap(), [first]);
-        sink.delete_session("chat", "never-there").unwrap();
-    }
-
-    #[test]
     fn deleting_a_source_leaves_other_sources_and_the_progress() {
         let dir = temp("delete-source");
         let mut sink = FileSink::new(&dir);
@@ -1358,8 +1323,6 @@ mod tests {
         assert!(sink.read_session("chat", "../../x").unwrap().is_empty());
         assert!(sink.list_sessions("..").unwrap().is_empty());
         assert!(sink.list_sessions("../x").unwrap().is_empty());
-        sink.delete_session("chat", "../x").unwrap();
-        sink.delete_session("chat", "../../x").unwrap();
         sink.delete_source("../x").unwrap();
         sink.delete_source("..").unwrap();
         sink.delete_source("").unwrap();

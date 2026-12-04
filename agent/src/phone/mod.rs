@@ -38,6 +38,7 @@
 //!
 //! Errors carry fixed texts; the secret, the codes, the tokens and the keys are in no log.
 
+pub mod delete;
 pub mod live;
 pub mod paired;
 pub mod pairing;

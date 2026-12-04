@@ -112,10 +112,6 @@ impl Records for SharedSink {
         lock(&self.0).flush_session(source, session)
     }
 
-    fn delete_session(&mut self, source: &str, session: &str) -> io::Result<()> {
-        lock(&self.0).delete_session(source, session)
-    }
-
     fn delete_source(&mut self, source: &str) -> io::Result<()> {
         lock(&self.0).delete_source(source)
     }

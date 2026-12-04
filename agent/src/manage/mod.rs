@@ -318,14 +318,14 @@ impl Manager {
     }
 
     /// How many times `memory-erase` has started deleting the agent's own stores. This is the one
-    /// place that tells how a command that writes (a phone's push of turns) is kept from writing
-    /// into an erasure.
+    /// place that tells how a command that writes (a phone's push of turns, a phone's delete of a
+    /// chat) is kept from writing into an erasure.
     ///
-    /// The command asks [`Manager::erasing`] as it starts, which may wait for the host, and reads
-    /// this count then. Once it holds the records it writes, it reads the count again and writes
-    /// nothing, answering `erasing`, when it has changed: an erasure began in between, running or
-    /// already over. The count asks nothing outside the process, so it is safe to read under a lock
-    /// of the chat, which `erasing` is not.
+    /// The command reads this count just before it asks [`Manager::erasing`], which may wait for
+    /// the host. Once it holds the records it writes, it reads the count again and writes nothing,
+    /// answering `erasing`, when it has changed: an erasure began in between, running or already
+    /// over. The count asks nothing outside the process, so it is safe to read under a lock of the
+    /// chat, which `erasing` is not.
     #[must_use]
     pub fn erasures(&self) -> u64 {
         self.inner.erasures.load(Ordering::SeqCst)

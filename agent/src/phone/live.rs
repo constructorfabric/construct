@@ -171,6 +171,10 @@ impl Data for Live {
         self.chat.take_from_phone(push, erased)
     }
 
+    fn delete_chat(&self, id: &str, time: &str, erased: &dyn Fn() -> bool) -> Result<(), Reason> {
+        self.chat.delete_from_phone(id, time, erased).map(|_| ())
+    }
+
     fn document(&self) -> Result<Option<Value>, Reason> {
         let Some(dashboard) = &self.dashboard else {
             return Ok(None);
