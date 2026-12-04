@@ -750,6 +750,7 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
     let task = |name: &str, activity: &str| Task {
         name: name.to_owned(),
         product: String::new(),
+        project: String::new(),
         activity: activity.to_owned(),
         ticket: String::new(),
         ticket_url: String::new(),
@@ -1130,5 +1131,53 @@ fn no_group_gets_more_than_one_session_has() {
             ("Market analysis".to_owned(), 8.0),
             ("Segmentation".to_owned(), 4.0)
         ]
+    );
+}
+
+#[test]
+fn a_task_with_a_project_of_the_profile_counts_under_it_and_one_without_under_its_folder() {
+    let mut sessions = vec![session(
+        "claude",
+        "a",
+        "/w/shop",
+        "",
+        &run(at("2026-11-09T10:00"), 30),
+    )];
+    sessions[0].tasks = vec![
+        construct_agent::activity::tasks::Task {
+            project: "Client onboarding".to_owned(),
+            ..labelled("Plan the kickoff", "Meetings", false)
+        },
+        labelled("Fix the cart", "Development", false),
+    ];
+    let mut document = classic_activity();
+    document["payload"]["widgets"] = json!([
+        { "id": "tasks", "kind": "task_list",
+          "position": { "column": 0, "row": 0, "width": 12, "height": 5 } },
+    ]);
+    let report = calculate(&sessions, &week(), Kind::Person, Grouping::Project).unwrap();
+    let mut keys: Vec<(&str, u64)> = report
+        .groups
+        .iter()
+        .map(|g| (g.key.as_str(), g.parts / PARTS_PER_MINUTE))
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, [("Client onboarding", 15), ("shop", 15)]);
+    let answer = ask(&document, &widget_request("tasks"), &sessions);
+    let mut projects: Vec<(&str, &str)> = answer["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            (
+                g["task"]["name"].as_str().unwrap(),
+                g["task"]["project"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    projects.sort_unstable();
+    assert_eq!(
+        projects,
+        [("Fix the cart", "shop"), ("Plan the kickoff", "Client onboarding")]
     );
 }

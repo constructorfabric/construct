@@ -10,10 +10,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   Heading,
   Text,
   VisuallyHidden,
@@ -27,65 +23,20 @@ import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
 import { agoText, dayText, dueMark, isThingKind, pageOf } from './memory-model';
-import type { Commitment, Decision, DueMark, Metric, Question, ThingPage } from './memory-model';
+import type {
+  Commitment,
+  Decision,
+  DueMark,
+  Metric,
+  Question,
+  ThingPage,
+  TrackedPart,
+} from './memory-model';
 import { kindNoun } from './memory-text';
+import { Panel, Rows } from './MemoryPanel';
+import { TrackedLinked, TrackedTasks } from './MemoryTracked';
+import { trackerTime } from './time-tracker';
 import type { DeleteNotice } from './useMemory';
-
-/** A list shows this many rows; the rest opens with "Show full history". */
-const shownRows = 4;
-
-function Panel({
-  title,
-  children,
-}: {
-  readonly title: string;
-  readonly children: ReactNode;
-}): ReactNode {
-  return (
-    <Card className={styles.thingPanel} data-section={title}>
-      <CardHeader>
-        <CardTitle render={<h2 />}>{title}</CardTitle>
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
-  );
-}
-
-/** The first rows of a list, and a button that shows the others. */
-function Rows<T extends { readonly id: string }>({
-  items,
-  row,
-}: {
-  readonly items: readonly T[];
-  readonly row: (item: T) => ReactNode;
-}): ReactNode {
-  const [all, setAll] = useState(false);
-  const hidden = items.length - shownRows;
-  const shown = all || hidden <= 0 ? items : items.slice(0, shownRows);
-  return (
-    <>
-      <ul className={styles.thingRows}>
-        {shown.map((item) => (
-          <li key={item.id} className={styles.thingRow}>
-            {row(item)}
-          </li>
-        ))}
-      </ul>
-      {hidden > 0 && (
-        <Button
-          variant="link"
-          size="sm"
-          aria-expanded={all}
-          onClick={() => {
-            setAll(!all);
-          }}
-        >
-          {all ? t('MemoryPage.ShowLess') : t('MemoryPage.ShowMore', { count: hidden })}
-        </Button>
-      )}
-    </>
-  );
-}
 
 function Mark({ mark }: { readonly mark: DueMark }): ReactNode {
   return (
@@ -170,16 +121,23 @@ function MetricRow({ item }: { readonly item: Metric }): ReactNode {
 
 function ThingBody({
   page,
+  tracked,
   now,
   onOpen,
   onOpenSettings,
 }: {
   readonly page: ThingPage;
+  readonly tracked: TrackedPart | null;
   readonly now: Date;
   readonly onOpen: (id: string) => void;
   readonly onOpenSettings: () => void;
 }): ReactNode {
   const { thing } = page;
+  // A thing the Time tracker links this one to is listed there, with its time, not again here.
+  const linked = new Set(
+    tracked?.linked.flatMap((group) => group.links.map((link) => link.id)) ?? [],
+  );
+  const related = page.related.filter((item) => !linked.has(item.id));
   const commitments = (title: string, items: readonly Commitment[]): ReactNode =>
     items.length === 0 ? null : (
       <Panel title={title}>
@@ -204,6 +162,7 @@ function ThingBody({
         </Panel>
       )}
       {commitments(t('MemoryPage.Section.Actions'), page.actions)}
+      {tracked !== null && <TrackedTasks part={tracked} kind={thing.kind} />}
       {page.metrics.length > 0 && (
         <Panel title={t('MemoryPage.Section.Metrics')}>
           <Rows items={page.metrics} row={(item) => <MetricRow item={item} />} />
@@ -268,10 +227,11 @@ function ThingBody({
           <Rows items={page.questions} row={(item) => <QuestionRow item={item} now={now} />} />
         </Panel>
       )}
-      {page.related.length > 0 && (
+      {tracked !== null && <TrackedLinked part={tracked} onOpen={onOpen} />}
+      {related.length > 0 && (
         <Panel title={t('MemoryPage.Section.Related')}>
           <Rows
-            items={page.related}
+            items={related}
             row={(item) => (
               <>
                 {isThingKind(item.kind) ? (
@@ -351,6 +311,8 @@ type Read =
 /** The page of one thing, from one node read; it is read again when the profile changes. */
 export function MemoryThing({
   id,
+  name,
+  tracked,
   profile,
   backLabel,
   notice,
@@ -362,6 +324,10 @@ export function MemoryThing({
   onOpenSettings,
 }: {
   readonly id: string;
+  /** The name the lists give the thing, the Time tracker's when it counted it; `''` for the profile's. */
+  readonly name: string;
+  /** What the Time tracker counted for the thing in its last days; `null` when it counted nothing. */
+  readonly tracked: TrackedPart | null;
   /** The profile as it was read; a new read makes this page read its node again. */
   readonly profile: unknown;
   readonly backLabel: string;
@@ -430,12 +396,15 @@ export function MemoryThing({
             <div className={styles.thingHeader}>
               <div>
                 <Heading typography="display" render={<h1 />}>
-                  {page.thing.name}
+                  {name || page.thing.name}
                 </Heading>
                 <Text tone="muted" render={<p />}>
                   {[
                     kindNoun(page.thing.kind, page.thing.space),
                     page.thing.status,
+                    tracked === null
+                      ? ''
+                      : t('MemoryPage.Tracked.Recent', { time: trackerTime(tracked.minutes) }),
                     agoText(page.changed, now),
                   ]
                     .filter((part) => part !== '')
@@ -457,18 +426,24 @@ export function MemoryThing({
                 )}
               </div>
               <Forget
-                name={page.thing.name}
+                name={name || page.thing.name}
                 disabled={deleting}
                 onForget={() => {
                   onForget(
                     id,
-                    page.thing.name,
+                    name || page.thing.name,
                     page.thing.kind === 'activity' && page.thing.space === 'work',
                   );
                 }}
               />
             </div>
-            <ThingBody page={page} now={now} onOpen={onOpen} onOpenSettings={onOpenSettings} />
+            <ThingBody
+              page={page}
+              tracked={tracked}
+              now={now}
+              onOpen={onOpen}
+              onOpenSettings={onOpenSettings}
+            />
           </div>
         )}
       </DelayedLoader>

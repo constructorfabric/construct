@@ -664,6 +664,7 @@ test('the token and the port of the host never reach the window', async ({ sessi
       'getMemoryNode',
       'getMemoryProfile',
       'getMemoryVersion',
+      'matchMemoryNames',
     ]);
   });
 });

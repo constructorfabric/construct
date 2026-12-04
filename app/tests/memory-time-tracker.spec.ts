@@ -4,11 +4,23 @@ import { expect, test } from './fixtures';
 import { newHost, openMemory, withHostAndAgent } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
 
-/** A recorded week: each task with its project, activity and minutes. */
+/** A recorded week: each task with its project, activity, product and minutes. */
 const week = [
-  { name: 'Fix login', project: 'Mobile app', activity: 'Development', minutes: 180 },
-  { name: 'Write the spec', project: 'Mobile app', activity: 'Documentation', minutes: 90 },
-  { name: 'Plan the quarter', project: 'Roadmap', activity: 'Planning', minutes: 60 },
+  {
+    name: 'Fix login',
+    project: 'Mobile app',
+    activity: 'Development',
+    product: 'Atlas',
+    minutes: 180,
+  },
+  {
+    name: 'Write the spec',
+    project: 'Mobile app',
+    activity: 'Documentation',
+    product: '',
+    minutes: 90,
+  },
+  { name: 'Plan the quarter', project: 'Roadmap', activity: 'Planning', product: '', minutes: 60 },
 ];
 
 const document = gridPlaces([
@@ -17,7 +29,13 @@ const document = gridPlaces([
 ]);
 
 function numbers(
-  rows: typeof week = week,
+  rows: readonly {
+    name: string;
+    project: string;
+    activity: string;
+    product?: string;
+    minutes: number;
+  }[] = week,
   activities: readonly { name: string; group: string; frequency: string }[] = [],
 ): string {
   const total = rows.reduce((sum, task) => sum + task.minutes, 0);
@@ -30,20 +48,24 @@ function numbers(
       minutes: task.minutes,
       share: task.minutes / total,
       session_count: 1,
-      task: { ...task, product: '', ticket: '', unclear: false },
+      task: { product: '', ...task, ticket: '', unclear: false },
     })),
     activities,
     days: [{ label: 'Mon', minutes: total }],
   });
 }
 
-/** Answers only a request for the seven days of a block of the Time tracker, as the page asks. */
+/**
+ * Answers only a request of a block of the Time tracker for the seven days the page asks for, or the
+ * fourteen Memory asks for.
+ */
 function numbersFor(line: string): string {
   const asked = JSON.parse(line.slice('dashboard-numbers '.length)) as {
     days?: unknown[];
     widget?: string;
   };
-  return asked.days?.length === 7 && (asked.widget === 'time-spent' || asked.widget === 'tasks')
+  return (asked.days?.length === 7 || asked.days?.length === 14) &&
+    (asked.widget === 'time-spent' || asked.widget === 'tasks')
     ? numbers()
     : JSON.stringify({ error: 'not a request of the Time tracker' });
 }
@@ -85,15 +107,60 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await screenshotBothThemes(page, 'memory-in-line-time-tracker');
 
       await openMemory(page).click();
+      // Only the projects the Time tracker counted, under its names; the profile's Old idea it
+      // did not count is not listed.
       await page.getByRole('tab', { name: /^Projects/ }).click();
       await expect(page.getByRole('tab', { name: /^Projects/ })).toContainText('2');
       await expect(names(page)).toHaveText(['Mobile app', 'Roadmap']);
       await expect(page.locator('#memory-found')).toHaveText('Construct found 2 projects');
+      const cards = page.locator('#memory-cards');
+      await expect(cards.locator('[data-kind]', { hasText: 'Mobile app' })).toContainText(
+        '2 weeks',
+      );
+      await expect(cards.locator('[data-source="time-tracker"]')).toHaveCount(1);
       await screenshotBothThemes(page, 'memory-in-line-projects');
+
+      // A project only the Time tracker knows opens a page of its tasks and activities.
+      await cards.getByRole('button', { name: 'Roadmap', exact: true }).click();
+      const tracked = page.locator('#memory-thing[data-source="time-tracker"]');
+      await expect(tracked.getByRole('heading', { name: 'Roadmap', level: 1 })).toBeVisible();
+      await expect(tracked).toContainText('1 h in the Time tracker in the last 2 weeks');
+      await expect(tracked).toContainText('Plan the quarter');
+      await screenshotBothThemes(page, 'memory-tracked-project');
+      await tracked.getByRole('button', { name: 'Planning', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Planning', level: 1 })).toBeVisible();
+      await expect(page.locator('#memory-thing')).toContainText('Roadmap');
+      await page.locator('#memory-back').click();
+      await page.locator('#memory-back').click();
 
       await page.getByRole('tab', { name: /^Activities/ }).click();
       await expect(names(page)).toHaveText(['Development', 'Documentation', 'Planning']);
       await screenshotBothThemes(page, 'memory-in-line-activities');
+
+      // A product the week counted is a card too; its page links to its projects only.
+      await page.getByRole('tab', { name: /^Products/ }).click();
+      await expect(names(page)).toHaveText(['Atlas']);
+      await cards.getByRole('button', { name: 'Atlas', exact: true }).click();
+      await expect(tracked.getByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
+      await expect(tracked).toContainText('3 h in the Time tracker in the last 2 weeks');
+      await expect(tracked.getByRole('button', { name: 'Mobile app', exact: true })).toBeVisible();
+      await expect(tracked).not.toContainText('Activities');
+      await screenshotBothThemes(page, 'memory-tracked-product');
+      await tracked.getByRole('button', { name: 'Mobile app', exact: true }).click();
+      // The profile holds Mobile app: its own page opens, with what the Time tracker counted for it.
+      const own = page.locator('#memory-thing:not([data-source])');
+      await expect(
+        own.getByRole('heading', { name: 'Mobile app', level: 1, exact: true }),
+      ).toBeVisible();
+      await expect(own).toContainText('4 h 30 min in the Time tracker in the last 2 weeks');
+      await expect(own).toContainText('Fix login');
+      await expect(own.getByRole('button', { name: 'Development', exact: true })).toBeVisible();
+      await expect(own.getByRole('button', { name: 'Documentation', exact: true })).toBeVisible();
+      await expect(own.getByRole('button', { name: 'Atlas', exact: true })).toBeVisible();
+      await screenshotBothThemes(page, 'memory-profile-with-tracker');
+      // The matched activity opens its profile page.
+      await own.getByRole('button', { name: 'Development', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Development', level: 1 })).toBeVisible();
     },
   );
 });
@@ -109,7 +176,7 @@ test('forgetting an activity in Memory leaves the Time tracker, keeps its time, 
   let forgotten = false;
   let later = false;
   const asked: string[] = [];
-  const tasks = (): typeof week =>
+  const tasks = (): Parameters<typeof numbers>[0] =>
     [
       { name: 'Size the market', project: 'Atlas', activity: 'Market analysis', minutes: 120 },
       { name: 'Fix login', project: 'Mobile app', activity: 'Development', minutes: 180 },
@@ -192,6 +259,77 @@ test('forgetting an activity in Memory leaves the Time tracker, keeps its time, 
       await openMemory(page).click();
       await page.getByRole('tab', { name: /^Activities/ }).click();
       await expect(names(page)).toContainText(['Market analysis'], { timeout: 30_000 });
+    },
+  );
+});
+
+test('a name the Time tracker writes another way takes the profile entry the agent matches it to', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  host.nodes = [
+    {
+      id: 'p-onboarding',
+      kind: 'project',
+      value: { name: 'Construct Browser onboarding', status: 'Active' },
+    },
+  ];
+  const rows = [
+    { name: 'Fix the setup', project: 'construct', activity: 'Development', minutes: 90 },
+  ];
+  const asked: string[] = [];
+  await withHostAndAgent(
+    session,
+    host,
+    (line) => {
+      if (line.startsWith('memory-match ')) {
+        asked.push(line.slice('memory-match '.length));
+        // The first ask starts the model; the next one has its answer.
+        return JSON.stringify(
+          asked.length === 1
+            ? { ok: true, state: 'working', matches: [] }
+            : {
+                ok: true,
+                state: 'done',
+                matches: [{ kind: 'project', name: 'construct', id: 'p-onboarding' }],
+              },
+        );
+      }
+      return line.startsWith('dashboard-numbers ')
+        ? numbers(rows)
+        : line === 'dashboard-get'
+          ? JSON.stringify({ document })
+          : line.startsWith('settings-get')
+            ? settingsReply(true)
+            : JSON.stringify({ status: 'running', version: '0.1.0', pid: 42 });
+    },
+    async (page) => {
+      host.announce();
+      await openMemory(page).click();
+      const cards = page.locator('#memory-cards');
+      // Until the agent answers, the name stands alone and the profile entry is hidden.
+      await expect(names(page)).toHaveText(['construct']);
+      await expect(cards.locator('[data-source="time-tracker"]')).toHaveCount(1);
+      // The next look has the match: the card is the profile's, under the Time tracker's name.
+      await expect(cards.locator('[data-source="time-tracker"]')).toHaveCount(0, {
+        timeout: 30_000,
+      });
+      await expect(names(page)).toHaveText(['construct']);
+      expect(JSON.parse(asked[0] ?? '{}')).toEqual({
+        kinds: [
+          {
+            kind: 'project',
+            names: ['construct'],
+            candidates: [{ id: 'p-onboarding', name: 'Construct Browser onboarding', summary: '' }],
+          },
+        ],
+      });
+      await cards.getByRole('button', { name: 'construct', exact: true }).click();
+      const own = page.locator('#memory-thing:not([data-source])');
+      await expect(own.getByRole('heading', { name: 'construct', level: 1 })).toBeVisible();
+      await expect(own).toContainText('Active');
+      await expect(own).toContainText('1 h 30 min in the Time tracker in the last 2 weeks');
+      await screenshotBothThemes(page, 'memory-matched-by-agent');
     },
   );
 });

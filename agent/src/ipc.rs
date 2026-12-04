@@ -18,6 +18,9 @@
 //! `memory-erase` switches all collection off, has Construct erase everything about the person and
 //! erases the agent's own copies: the collected sessions, the chats and the activity time (see
 //! `erase`).
+//! `memory-match <JSON object>` asks which entry of the profile each name of the Time tracker that
+//! Memory could not match by itself stands for (see `memory_match`): it answers at once, with the
+//! matches kept or `working` while the model is asked.
 //! `dashboard-get` answers the current dashboard document and, when the file does not pass its
 //! type, the error with its place (see `dashboard_document`). `dashboard-hide <JSON object>`,
 //! `dashboard-show <JSON object>` (`{"project": <folder>}`) and `dashboard-rename <JSON object>`
@@ -195,6 +198,7 @@ mod unix {
     use crate::database::Health;
     use crate::follow::Stats;
     use crate::manage::Manager;
+    use crate::memory_match::Matcher;
     use crate::model::{ModelHealth, ModelState};
     use crate::phone::Service as Phones;
     use crate::screen::Screen;
@@ -246,6 +250,7 @@ mod unix {
         screen_reads: Option<crate::screen_reads::ScreenReads>,
         phones: Option<Phones>,
         suggest: Option<Suggester>,
+        matcher: Option<Matcher>,
     }
 
     impl Server {
@@ -289,6 +294,7 @@ mod unix {
                 screen_reads: None,
                 phones: None,
                 suggest: None,
+                matcher: None,
             })
         }
 
@@ -400,6 +406,13 @@ mod unix {
             self
         }
 
+        /// Serve `memory-match` from this matcher. Without it the command answers an error.
+        #[must_use]
+        pub fn with_matcher(mut self, matcher: Matcher) -> Self {
+            self.matcher = Some(matcher);
+            self
+        }
+
         /// Show the screen samples as the `screen` row of `status`.
         #[must_use]
         pub fn with_screen(mut self, screen: Screen) -> Self {
@@ -451,6 +464,7 @@ mod unix {
                         let screen_reads = self.screen_reads.clone();
                         let phones = self.phones.clone();
                         let suggest = self.suggest.clone();
+                        let matcher = self.matcher.clone();
                         thread::spawn(move || {
                             let shared = Shared {
                                 database: &database,
@@ -470,6 +484,7 @@ mod unix {
                                 screen_reads: screen_reads.as_ref(),
                                 phones: phones.as_ref(),
                                 suggest: suggest.as_ref(),
+                                matcher: matcher.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
                                 eprintln!("connection error: {e}");
@@ -600,6 +615,7 @@ mod unix {
         screen_reads: Option<&'a crate::screen_reads::ScreenReads>,
         phones: Option<&'a Phones>,
         suggest: Option<&'a Suggester>,
+        matcher: Option<&'a Matcher>,
     }
 
     /// The `screen` row of `status`, with the state of the window text reads as its `text` part.
@@ -760,6 +776,10 @@ mod unix {
                     Err(reason) => error_response(&reason),
                 }
             }
+            ("memory-match", _) => shared.matcher.map_or_else(
+                || error_response("memory-match is not available"),
+                |matcher| matcher.answer(argument),
+            ),
             ("memory-erase", _) if argument.is_empty() => shared.manage.map_or_else(
                 || error_response("memory-erase is not available"),
                 Manager::erase,

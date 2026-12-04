@@ -53,6 +53,8 @@ pub mod mac_window_text;
 #[cfg(unix)]
 pub mod manage;
 #[cfg(unix)]
+pub mod memory_match;
+#[cfg(unix)]
 pub mod model;
 #[cfg(unix)]
 pub mod model_test;

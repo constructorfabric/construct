@@ -1,14 +1,17 @@
 import { differenceInCalendarDays, format, startOfDay } from 'date-fns';
+import { maxMatchItems } from '../memory-protocol';
 import type {
   JsonValue,
+  MatchRequest,
+  NameMatch,
   NodeFields,
   ProfileCategory,
   ProfileNode,
   ProfileNodeFact,
 } from '../memory-protocol';
 import { t } from '../translation';
-import { sameName } from './memory-tracker';
-import type { Tracked } from './memory-tracker';
+import { NOT_CLASSIFIED, sameName } from './memory-tracker';
+import type { Tracked, TrackedTask } from './memory-tracker';
 
 /** A sorted copy. */
 function sorted<T>(items: readonly T[], compare: (first: T, second: T) => number): T[] {
@@ -87,8 +90,18 @@ export interface Thing {
   readonly status: string;
   readonly summary: string;
   readonly storedAt: Date;
-  /** From the Time tracker alone, with no node of the profile behind it, so it has no page. */
+  /**
+   * From the Time tracker alone, with no node of the profile behind it: its page is made of what
+   * the Time tracker counted.
+   */
   readonly unstored?: boolean;
+  /** Counted by the Time tracker in its last days (`TRACKED_DAYS`). */
+  readonly counted?: boolean;
+  /**
+   * In the profile, of a kind the Time tracker counts, and not counted in its last days: the lists
+   * leave it out, its page still opens from a link.
+   */
+  readonly hidden?: boolean;
 }
 
 export function thingOf(node: ProfileNodeFact): Thing {
@@ -292,26 +305,65 @@ export function newestDecisions(decisions: readonly Decision[]): Decision[] {
   return sorted(decisions, (first, second) => second.date.getTime() - first.date.getTime());
 }
 
-/** The profile as the page reads it: the things, and the entries each one owns. */
+/**
+ * The profile as the page reads it: the things, the entries each one owns, and what the Time
+ * tracker counted in its last days (`null` when it cannot say).
+ */
 export interface Book {
   readonly things: readonly Thing[];
   readonly entries: ReadonlyMap<string, readonly ProfileNodeFact[]>;
+  readonly tracked: Tracked | null;
 }
 
 /** The kinds whose things are the ones the Time tracker counts, under its names. */
-const countedKinds = ['project', 'activity'] as const;
+const countedKinds = ['project', 'activity', 'product'] as const;
+
+type CountedKind = (typeof countedKinds)[number];
+
+function isCountedKind(kind: string): kind is CountedKind {
+  return countedKinds.some((one) => one === kind);
+}
+
+/** The names of one kind the Time tracker counted. */
+function namesOfKind(tracked: Tracked, kind: CountedKind): readonly string[] {
+  return kind === 'project'
+    ? tracked.projects
+    : kind === 'activity'
+      ? tracked.activities
+      : tracked.products;
+}
+
+/** The name a task gives to a thing of one kind; `''` when it gives none. */
+function nameIn(task: TrackedTask, kind: CountedKind): string {
+  return task[kind];
+}
 
 /**
- * The work things of the kinds the Time tracker counts, made to tell its story: those the week did
- * not count leave, those it counted that the profile lacks come in as things with no page, and each
- * one that stays takes the name the Time tracker gives it.
+ * The kinds a page of the Time tracker links a counted thing to: those the schema of the profile
+ * links it to. An activity serves a project, a project is about a product; an activity and a
+ * product have no link.
  */
-function inLineWith(things: readonly Thing[], tracked: Tracked): Thing[] {
-  const rest = things.filter(
-    (thing) => thing.space !== 'work' || !countedKinds.some((kind) => kind === thing.kind),
-  );
+const linkedKinds: Readonly<Record<CountedKind, readonly CountedKind[]>> = {
+  project: ['activity', 'product'],
+  activity: ['project'],
+  product: ['project'],
+};
+
+/**
+ * The work things of the kinds the Time tracker counts, joined with what it counted: each name it
+ * counted takes the profile entry of that name, in any case, or the one the agent matched it to
+ * (`matches`), and shows under the Time tracker's name, a name the
+ * profile lacks comes in as a thing whose page is made of the Time tracker's tasks, and the profile
+ * entries those days did not count are hidden from the lists; their pages still open from links.
+ */
+function inLineWith(
+  things: readonly Thing[],
+  tracked: Tracked,
+  matches: readonly NameMatch[],
+): Thing[] {
+  const rest = things.filter((thing) => thing.space !== 'work' || !isCountedKind(thing.kind));
   for (const kind of countedKinds) {
-    const names = kind === 'project' ? tracked.projects : tracked.activities;
+    const names = namesOfKind(tracked, kind);
     const profile = things.filter((thing) => thing.kind === kind && thing.space === 'work');
     // A name of the Time tracker takes the entry of the profile that has it exactly; the names
     // left take, by the letters in any case, an entry no name has taken. Each entry serves one name.
@@ -330,12 +382,16 @@ function inLineWith(things: readonly Thing[], tracked: Tracked): Thing[] {
     };
     take((thing, name) => thing.name === name);
     take((thing, name) => sameName(thing.name) === sameName(name));
+    // The names still left take the entry the agent matched them to, if no name has taken it.
+    take((thing, name) =>
+      matches.some((one) => one.kind === kind && one.name === name && one.id === thing.id),
+    );
     for (const name of names) {
       const known = taken.get(name);
       rest.push(
         known === undefined
           ? {
-              id: `time-tracker:${kind}:${name}`,
+              id: trackedId(kind, name),
               kind,
               name,
               space: 'work',
@@ -344,21 +400,141 @@ function inLineWith(things: readonly Thing[], tracked: Tracked): Thing[] {
               // Nothing was stored; the card shows no time of change.
               storedAt: new Date(0),
               unstored: true,
+              counted: true,
             }
-          : { ...known, name },
+          : { ...known, name, counted: true },
       );
     }
+    rest.push(
+      ...profile.filter((thing) => !used.has(thing)).map((thing) => ({ ...thing, hidden: true })),
+    );
   }
   return rest;
 }
 
+const trackedPrefix = 'time-tracker:';
+
+function trackedId(kind: string, name: string): string {
+  return `${trackedPrefix}${kind}:${name}`;
+}
+
+/** Whether the id is of a thing the Time tracker counted that the profile lacks. */
+export function isTrackedId(id: string): boolean {
+  return id.startsWith(trackedPrefix);
+}
+
+/** The tasks that make a project, an activity or a product the Time tracker counted. */
+function tasksOfThing(tracked: Tracked, thing: Thing): TrackedTask[] {
+  const { kind } = thing;
+  return isCountedKind(kind)
+    ? tracked.tasks.filter((task) => nameIn(task, kind) === thing.name)
+    : [];
+}
+
+/** The time the Time tracker counted for a thing; `null` for a thing it did not count. */
+export function recentMinutes(book: Book, thing: Thing): number | null {
+  if (book.tracked === null || thing.counted !== true) {
+    return null;
+  }
+  return tasksOfThing(book.tracked, thing).reduce((sum, task) => sum + task.minutes, 0);
+}
+
+/** A thing linked to a counted one, with the time of their tasks; `id` opens its page. */
+export interface TrackedLink {
+  readonly name: string;
+  readonly minutes: number;
+  readonly id: string | null;
+}
+
+/** The things of one kind a counted thing is linked to, the longest first. */
+export interface TrackedLinks {
+  readonly kind: CountedKind;
+  readonly links: readonly TrackedLink[];
+}
+
+/** What the Time tracker counted for a thing: its time, the things it links to and its tasks. */
+export interface TrackedPart {
+  readonly minutes: number;
+  /** Per kind the schema links the thing to, the kinds with no link left out. */
+  readonly linked: readonly TrackedLinks[];
+  /** The longest first. */
+  readonly tasks: readonly TrackedTask[];
+}
+
+/** The page of a thing the Time tracker counted that the profile lacks. */
+export interface TrackedPage extends TrackedPart {
+  readonly thing: Thing;
+}
+
+function longestFirst<T extends { readonly name: string; readonly minutes: number }>(
+  items: readonly T[],
+): T[] {
+  return sorted(
+    items,
+    (first, second) => second.minutes - first.minutes || first.name.localeCompare(second.name),
+  );
+}
+
+function partOf(book: Book, thing: Thing): TrackedPart | null {
+  if (book.tracked === null || thing.counted !== true || !isCountedKind(thing.kind)) {
+    return null;
+  }
+  const tasks = longestFirst(tasksOfThing(book.tracked, thing));
+  const linked = linkedKinds[thing.kind].flatMap((other) => {
+    const times = new Map<string, number>();
+    for (const task of tasks) {
+      // Work no activity holds is named; a task under no product links to none.
+      const name = other === 'activity' ? task.activity || NOT_CLASSIFIED : nameIn(task, other);
+      if (name !== '') {
+        times.set(name, (times.get(name) ?? 0) + task.minutes);
+      }
+    }
+    const links = longestFirst(
+      [...times].map(([name, minutes]) => ({
+        name,
+        minutes,
+        id:
+          book.things.find(
+            (one) =>
+              one.kind === other &&
+              one.space === 'work' &&
+              one.counted === true &&
+              one.name === name,
+          )?.id ?? null,
+      })),
+    );
+    return links.length === 0 ? [] : [{ kind: other, links }];
+  });
+  return { minutes: tasks.reduce((sum, task) => sum + task.minutes, 0), linked, tasks };
+}
+
+/** What the Time tracker counted for one of its things the profile lacks; `null` for any other. */
+export function trackedPageOf(book: Book, id: string): TrackedPage | null {
+  const thing = book.things.find((one) => one.id === id);
+  const part = thing?.unstored === true ? partOf(book, thing) : null;
+  return thing === undefined || part === null ? null : { thing, ...part };
+}
+
 /**
- * `tracked` is what the Time tracker counted in its week, or `null` when it cannot say; the
- * projects and activities of the work space are then the ones it counted, under its names.
+ * What the Time tracker counted for a profile thing it counted, which its page shows besides the
+ * profile's; `null` for a thing it did not count.
+ */
+export function trackedPartOf(book: Book, id: string): TrackedPart | null {
+  const thing = book.things.find((one) => one.id === id);
+  return thing === undefined || thing.unstored === true ? null : partOf(book, thing);
+}
+
+/**
+ * `matches` are the agent's matches of the names left by their letters (see `matchRequestOf`).
+ *
+ * `tracked` is what the Time tracker counted in its last days, or `null` when it cannot say; the
+ * projects, activities and products the lists show in the work space are then the ones it counted,
+ * under its names.
  */
 export function buildBook(
   categories: readonly ProfileCategory[],
   tracked: Tracked | null = null,
+  matches: readonly NameMatch[] = [],
 ): Book {
   const things: Thing[] = [];
   const entries = new Map<string, ProfileNodeFact[]>();
@@ -373,7 +549,34 @@ export function buildBook(
       }
     }
   }
-  return { things: tracked === null ? things : inLineWith(things, tracked), entries };
+  return {
+    things: tracked === null ? things : inLineWith(things, tracked, matches),
+    entries,
+    tracked,
+  };
+}
+
+/**
+ * What to ask the agent to match, from a book built without its matches: for each kind, the names
+ * of the Time tracker no profile entry has by its letters, and the profile entries no name took.
+ * A kind that lacks either is left out.
+ */
+export function matchRequestOf(book: Book): MatchRequest {
+  return {
+    kinds: countedKinds.flatMap((kind) => {
+      const of = (keep: (thing: Thing) => boolean): Thing[] =>
+        book.things
+          .filter((thing) => thing.kind === kind && thing.space === 'work' && keep(thing))
+          .slice(0, maxMatchItems);
+      const names = of((thing) => thing.unstored === true).map((thing) => thing.name);
+      const candidates = of((thing) => thing.hidden === true).map((thing) => ({
+        id: thing.id,
+        name: thing.name,
+        summary: thing.summary,
+      }));
+      return names.length === 0 || candidates.length === 0 ? [] : [{ kind, names, candidates }];
+    }),
+  };
 }
 
 /** The tabs of a space: the kinds it has things of, with counts; known kinds first, then the others by name. */
@@ -383,7 +586,7 @@ export function tabsOf(
 ): { readonly kind: string; readonly count: number }[] {
   const counts = new Map<string, number>();
   for (const thing of book.things) {
-    if (thing.space === space) {
+    if (thing.space === space && thing.hidden !== true) {
       counts.set(thing.kind, (counts.get(thing.kind) ?? 0) + 1);
     }
   }
@@ -397,7 +600,10 @@ export function tabsOf(
   return kinds.map((kind) => ({ kind, count: counts.get(kind) ?? 0 }));
 }
 
-/** The things of one tab whose name holds the search text, in the order of their names. */
+/**
+ * The things of one tab whose name holds the search text: those the Time tracker counted
+ * first, each part in the order of the names.
+ */
 export function thingsOf(book: Book, space: Space, kind: string, search: string): Thing[] {
   const wanted = search.trim().toLocaleLowerCase();
   return sorted(
@@ -405,9 +611,12 @@ export function thingsOf(book: Book, space: Space, kind: string, search: string)
       (thing) =>
         thing.kind === kind &&
         thing.space === space &&
+        thing.hidden !== true &&
         (wanted === '' || sameName(thing.name).includes(wanted)),
     ),
-    (first, second) => first.name.localeCompare(second.name),
+    (first, second) =>
+      Number(second.counted === true) - Number(first.counted === true) ||
+      first.name.localeCompare(second.name),
   );
 }
 
@@ -418,6 +627,8 @@ export interface Card {
   readonly counts: Counts;
   /** The latest time the thing or one of its entries changed. */
   readonly changed: Date;
+  /** The time the Time tracker counted in its last days; `null` for a thing it did not count. */
+  readonly recent: number | null;
 }
 
 /** What the card of a thing shows, from the profile read alone. */
@@ -446,6 +657,7 @@ export function cardOf(thing: Thing, book: Book, now: Date): Card {
         : { text: decision.text, day: dayText(decision.date, startOfDay(now)) },
     counts: countDue(commitments, now),
     changed: new Date(changed),
+    recent: recentMinutes(book, thing),
   };
 }
 

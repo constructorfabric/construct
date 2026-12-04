@@ -39,10 +39,21 @@ import type { NodeResult, ProfileNode } from '../memory-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
-import { agoText, buildBook, cardOf, tabsOf, thingsOf } from './memory-model';
+import {
+  agoText,
+  buildBook,
+  cardOf,
+  isTrackedId,
+  tabsOf,
+  thingsOf,
+  trackedPageOf,
+  trackedPartOf,
+} from './memory-model';
 import type { Book, Card as CardData, Space, Thing } from './memory-model';
 import { kindNoun, tabLabel } from './memory-text';
+import { MemoryTracked } from './MemoryTracked';
 import { MemoryThing } from './MemoryThing';
+import { trackerTime } from './time-tracker';
 import { useMemory } from './useMemory';
 
 function unavailableText(reason: string): string {
@@ -207,18 +218,12 @@ function ThingCard({
   );
   return (
     <Card
-      className={
-        thing.unstored === true ? styles.thingCard : `${styles.thingCard} ${styles.thingCardOpen}`
-      }
+      className={`${styles.thingCard} ${styles.thingCardOpen}`}
       data-kind={thing.kind}
       // The title is the button for the keyboard; a click anywhere on the card opens the page too.
-      onClick={
-        thing.unstored === true
-          ? undefined
-          : () => {
-              onOpen(thing.id);
-            }
-      }
+      onClick={() => {
+        onOpen(thing.id);
+      }}
     >
       <div ref={ref}>
         <CardHeader>
@@ -226,31 +231,32 @@ function ThingCard({
             <span className={styles.cardIcon} aria-hidden>
               <KindIcon kind={thing.kind} />
             </span>
-            {thing.unstored === true ? (
-              thing.name
-            ) : (
-              <Button
-                variant="link"
-                className={styles.cardOpen}
-                onClick={() => {
-                  onOpen(thing.id);
-                }}
-              >
-                {thing.name}
-              </Button>
-            )}
+            <Button
+              variant="link"
+              className={styles.cardOpen}
+              onClick={() => {
+                onOpen(thing.id);
+              }}
+            >
+              {thing.name}
+            </Button>
           </CardTitle>
-          {thing.unstored !== true && (
-            <CardAction>
+          <CardAction>
+            {thing.unstored === true ? (
+              <Badge size="xs" variant="ghost" data-source="time-tracker">
+                {t('MemoryPage.Card.TimeTracker')}
+              </Badge>
+            ) : (
               <Text typography="meta" tone="muted" render={<span />} className={styles.cardChanged}>
                 {agoText(card.changed, now)}
               </Text>
-            </CardAction>
-          )}
+            )}
+          </CardAction>
         </CardHeader>
         <CardContent>
           {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
           <dl className={styles.cardRows}>
+            {card.recent !== null && row(t('MemoryPage.Row.Recent'), trackerTime(card.recent))}
             {thing.status !== '' &&
               row(
                 t('MemoryPage.Row.Status'),
@@ -514,7 +520,8 @@ export function MemoryPage({
   /** The pages opened one from another; the last one shows. */
   const [stack, setStack] = useState<readonly string[]>(thing === null ? [] : [thing]);
   const book = useMemo(
-    () => (state.kind === 'ready' ? buildBook(state.categories, state.tracked) : null),
+    () =>
+      state.kind === 'ready' ? buildBook(state.categories, state.tracked, state.matches) : null,
     [state],
   );
   // The first look lands on the space that has things, when work has none.
@@ -607,10 +614,24 @@ export function MemoryPage({
                   }}
                 />
               )
+            ) : isTrackedId(open) ? (
+              <MemoryTracked
+                key={open}
+                page={trackedPageOf(book, open)}
+                backLabel={backLabel}
+                onBack={() => {
+                  setStack(stack.slice(0, -1));
+                }}
+                onOpen={(id) => {
+                  setStack([...stack, id]);
+                }}
+              />
             ) : (
               <MemoryThing
                 key={open}
                 id={open}
+                name={nameOf(open)}
+                tracked={trackedPartOf(book, open)}
                 profile={state}
                 backLabel={backLabel}
                 notice={notice}

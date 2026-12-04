@@ -7,6 +7,9 @@ import type { CallLimits, Where } from './agent-socket';
 import {
   eraseLine,
   isDeletableFactId,
+  matchLine,
+  parseMatchReply,
+  parseMatchRequest,
   parseEraseReply,
   parseErasing,
   parseProfile,
@@ -17,6 +20,7 @@ import {
 } from './memory-protocol';
 import type {
   EraseResult,
+  MatchResult,
   ErasingResult,
   FactDeleteResult,
   NodeResult,
@@ -53,6 +57,9 @@ export const memoryLimits: MemoryLimits = {
  */
 export const eraseLimits: CallLimits = { deadlineMs: 180_000, maxReplyChars: 4096 };
 
+/** `memory-match` answers at once: what it keeps, or that it asks the model. */
+export const matchLimits: CallLimits = { deadlineMs: 5000, maxReplyChars: 256 * 1024 };
+
 export interface MemoryHandlers {
   readonly profile: () => Promise<ProfileResult>;
   /** The id comes from the window, so it is checked here before it is put in a route. */
@@ -64,6 +71,8 @@ export interface MemoryHandlers {
   readonly erase: () => Promise<EraseResult>;
   /** Whether the gear still reports an erasure that runs. */
   readonly erasing: () => Promise<ErasingResult>;
+  /** The request comes from the window, so it is checked here before it goes to the agent. */
+  readonly match: (request: unknown) => Promise<MatchResult>;
 }
 
 /** A failure whose text is one of the app's fixed reasons: it never holds a token or an answer. */
@@ -304,6 +313,22 @@ export function createMemoryHandlers(
         return { ok: true };
       } catch (error) {
         return failure(error);
+      }
+    },
+    match: async (value) => {
+      const request = parseMatchRequest(value);
+      if (request === null) {
+        return {
+          ok: false,
+          error: 'the window sent a match request in a form the app does not accept',
+        };
+      }
+      try {
+        return parseMatchReply(
+          await callAgent(where.env, where.platform, matchLine(request), matchLimits),
+        );
+      } catch (error) {
+        return { ok: false, error: failureText(error) };
       }
     },
     erase: async () => {
