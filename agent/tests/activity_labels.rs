@@ -1016,3 +1016,93 @@ async fn a_session_still_going_is_labelled_after_a_while_and_again_once_it_has_g
     assert!(model.users().len() > first);
     assert!(model.users().last().unwrap().contains("notes"));
 }
+
+#[tokio::test]
+async fn a_day_with_a_quiet_hour_is_asked_part_by_part_and_the_parts_cover_it() {
+    let mut rig = Rig::new();
+    rig.say(
+        "day",
+        "2026-11-10T08:00:00Z",
+        Author::Person,
+        "look at the competitors of Atlas",
+    );
+    rig.say(
+        "day",
+        "2026-11-10T11:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    let model = Arc::new(Fake::default());
+    assert_eq!(rig.labeller(model.clone()).pass(now()).await.labelled, 1);
+    let users = model.users();
+    assert_eq!(users.len(), 2);
+    assert!(users[0].contains("competitors") && !users[0].contains("weekly"));
+    let text = rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap();
+    let root: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let parts: Vec<(i64, i64)> = root["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["from"].as_i64().unwrap(), t["to"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].1, parts[1].0);
+    assert!(parts.iter().all(|(from, to)| from < to));
+}
+
+#[tokio::test]
+async fn a_session_labelled_again_asks_only_the_parts_that_had_not_ended() {
+    let mut rig = Rig::new();
+    rig.say(
+        "long",
+        "2026-11-09T12:00:00Z",
+        Author::Person,
+        "look at the competitors of Atlas",
+    );
+    rig.say(
+        "long",
+        "2026-11-12T11:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    rig.say(
+        "long",
+        "2026-11-12T11:58:00Z",
+        Author::Person,
+        "and its agenda",
+    );
+    let model = Arc::new(Fake::default());
+    let mut labeller = rig.labeller(model.clone());
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    assert_eq!(model.users().len(), 2);
+    rig.say(
+        "long",
+        "2026-11-12T12:30:00Z",
+        Author::Person,
+        "one more point",
+    );
+    rig.say(
+        "long",
+        "2026-11-12T13:00:00Z",
+        Author::Person,
+        "the weekly review notes",
+    );
+    assert_eq!(
+        labeller
+            .pass(now() + time::Duration::minutes(62))
+            .await
+            .labelled,
+        1
+    );
+    // The day of the competitors had ended: only today is asked again.
+    let users = model.users();
+    assert_eq!(users.len(), 3);
+    assert!(users[2].contains("notes") && !users[2].contains("competitors"));
+    let names: Vec<String> = rig
+        .labelled()
+        .into_iter()
+        .map(|(_, _, name)| name)
+        .collect();
+    assert!(names.contains(&"Compare the rivals".to_owned()));
+    assert!(names.contains(&"Plan the weekly review".to_owned()));
+}

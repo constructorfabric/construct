@@ -4,6 +4,7 @@ import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.database.DatabaseConstruct
 import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.DayMinutes
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
@@ -194,6 +195,42 @@ class TimeTrackerHolderTest {
                 listOf("ATL-1" to "atlas", "BRV-7" to "bravo", "No ticket" to ""),
                 holder.state.value.spent
                     .map { it.name to it.project },
+            )
+        }
+
+    @Test
+    fun theActivitiesTakeTheirTimeFromTheTotalsWhenTheItemFoldedTasks() =
+        runTest {
+            val copy = copy()
+            val folded = tasks.take(2) + task("Other tasks", "bravo", "Other", "", 30)
+            val totals =
+                listOf(
+                    ActivityTotal("Planning", 90, 2, 2),
+                    ActivityTotal("Market research", 30, 1, 1),
+                )
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                TimeTrackerPeriod(
+                    TrackerSpan.DAY,
+                    "2026-11-18",
+                    120,
+                    4,
+                    listOf(DayMinutes("2026-11-18", 120)),
+                    folded,
+                    listOf(TrackerActivity("Market research", "Identify"), TrackerActivity("Planning", "Plan")),
+                    totals,
+                )
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.ACTIVITY)
+            runCurrent()
+            val state = holder.state.value
+            assertEquals(listOf("Planning" to 90, "Market research" to 30), state.spent.map { it.name to it.minutes })
+            assertEquals(listOf(75, 25), state.spent.map { it.percent })
+            assertEquals(listOf(2, 1), state.spent.map { it.tasks })
+            assertEquals(
+                listOf("Market research" to 30, "Planning" to 90),
+                state.activities.flatMap { group -> group.rows.map { it.name to it.minutes } },
             )
         }
 

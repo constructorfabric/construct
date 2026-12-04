@@ -2411,6 +2411,14 @@ mod sync {
                 .iter()
                 .any(|a| a["name"] == "Market analysis" && a["group"].is_string())
         );
+        // The time of each activity comes along too, whatever the item folds.
+        let by_activity = day["answer"]["by_activity"].as_array().unwrap();
+        let planning = by_activity
+            .iter()
+            .find(|a| a["activity"] == "Roadmap planning")
+            .unwrap();
+        assert_eq!(planning["minutes"], task["minutes"]);
+        assert_eq!(planning["task_count"], 1);
         let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
         assert!((sum - day["answer"]["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
         let week = find("week", "2026-11-02");
@@ -2495,6 +2503,14 @@ mod sync {
         assert!(day.to_string().len() <= ITEM_MAX + 11);
         let tasks = day["answer"]["tasks"].as_array().unwrap();
         assert_eq!(tasks.last().unwrap()["name"], OTHER_TASKS);
+        let planned: f64 = day["answer"]["by_activity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["activity"] == "Roadmap planning")
+            .map(|a| a["minutes"].as_f64().unwrap())
+            .sum();
+        assert!((planned - 200.0).abs() < 1e-6, "{planned}");
         // The folded rows keep their project, so the time by project stays right.
         let others: Vec<&serde_json::Value> =
             tasks.iter().filter(|t| t["name"] == OTHER_TASKS).collect();

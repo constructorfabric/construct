@@ -3,6 +3,7 @@ package cf.construct.mobile.feature.timetracker
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.database.DatabaseConstruct
 import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerActivity
@@ -169,9 +170,9 @@ class TimeTrackerHolder(
             sent = true,
             totalMinutes = period.totalMinutes,
             sessionCount = period.sessionCount,
-            spent = spentRows(tasks, by, period.totalMinutes),
+            spent = spentRows(tasks, by, period.totalMinutes, period.byActivity),
             tasks = tasks,
-            activities = activityGroups(tasks, period.activities),
+            activities = activityGroups(tasks, period.activities, period.byActivity),
         )
     }
 
@@ -212,7 +213,14 @@ class TimeTrackerHolder(
             tasks: List<TrackerTask>,
             by: SpentBy,
             total: Int,
+            byActivity: List<ActivityTotal> = emptyList(),
         ): List<SpentRow> {
+            if (by == SpentBy.ACTIVITY && byActivity.isNotEmpty()) {
+                val shares = wholePercents(byActivity.map { it.minutes }, total)
+                return byActivity
+                    .mapIndexed { index, row -> SpentRow(row.activity, row.minutes, row.tasks, shares[index], "") }
+                    .sortedWith(compareBy({ -it.minutes }, { it.name }))
+            }
             val groups = tasks.groupBy { nameOf(it, by) }.toList()
             val shares = wholePercents(groups.map { (_, group) -> group.sumOf { it.minutes } }, total)
             return groups
@@ -238,6 +246,7 @@ class TimeTrackerHolder(
         fun activityGroups(
             tasks: List<TrackerTask>,
             catalog: List<TrackerActivity>,
+            byActivity: List<ActivityTotal> = emptyList(),
         ): List<ActivityGroup> =
             catalog
                 .groupBy { it.group }
@@ -246,16 +255,31 @@ class TimeTrackerHolder(
                         group,
                         activities.mapNotNull { activity ->
                             val own = tasks.filter { it.activity == activity.name }
-                            if (own.isEmpty()) {
-                                null
-                            } else {
-                                ActivityRow(
-                                    name = activity.name,
-                                    minutes = own.sumOf { it.minutes },
-                                    occurrences = own.sumOf { it.sessions },
-                                    work = own.map { it.name }.distinct(),
-                                    review = own.any { it.unclear },
-                                )
+                            val total = byActivity.find { it.activity == activity.name }
+                            when {
+                                total != null -> {
+                                    ActivityRow(
+                                        name = activity.name,
+                                        minutes = total.minutes,
+                                        occurrences = total.sessions,
+                                        work = own.map { it.name }.distinct(),
+                                        review = own.any { it.unclear },
+                                    )
+                                }
+
+                                own.isEmpty() || byActivity.isNotEmpty() -> {
+                                    null
+                                }
+
+                                else -> {
+                                    ActivityRow(
+                                        name = activity.name,
+                                        minutes = own.sumOf { it.minutes },
+                                        occurrences = own.sumOf { it.sessions },
+                                        work = own.map { it.name }.distinct(),
+                                        review = own.any { it.unclear },
+                                    )
+                                }
                             }
                         },
                     )

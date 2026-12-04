@@ -57,6 +57,8 @@ const QUIET_MINUTES: i64 = 10;
 const GOING_MINUTES: i64 = 30;
 /// How much a session still going grows after its label before it is labelled again.
 const GROWN_MINUTES: i64 = 60;
+/// How long a session is quiet before its next records make a new part of it.
+const GAP_MINUTES: i64 = 60;
 /// How often a pass runs.
 const EVERY: Duration = Duration::from_mins(5);
 
@@ -289,45 +291,108 @@ fn going_for_a_while(records: &[Record], now: OffsetDateTime) -> bool {
         .is_some_and(|first| compare_times(first, &limit).is_le())
 }
 
-/// The parts of a session to label one by one: one part for each day (in the computer's time
-/// zone) that holds a turn of the person, with the minutes the day starts and ends at, when there
-/// are two or more such days; else the whole session, with no minutes.
-fn day_parts(records: &[Record], since: &str) -> Vec<(i64, i64, Vec<Record>)> {
+/// The parts of a session to label one by one, each with the minutes it starts and ends at: each
+/// day (in the computer's time zone) of the labelling window that holds a turn of the person, cut
+/// again where the session was quiet for [`GAP_MINUTES`] or more. The parts of a day cover it
+/// whole, from midnight to midnight. A session of one such part is labelled whole, with no
+/// minutes.
+fn session_parts(records: &[Record], since: &str) -> Vec<(i64, i64, Vec<Record>)> {
     use chrono::TimeZone as _;
-    let day_of = |record: &Record| {
+    let local = |record: &Record| {
         chrono::DateTime::parse_from_rfc3339(record.time())
             .ok()
-            .map(|t| t.with_timezone(&chrono::Local).date_naive())
+            .map(|t| t.with_timezone(&chrono::Local))
     };
-    let mut days: BTreeMap<chrono::NaiveDate, Vec<Record>> = BTreeMap::new();
-    for record in records {
-        if let Some(day) = day_of(record) {
-            days.entry(day).or_default().push(record.clone());
-        }
-    }
     let own = |part: &[Record]| {
         part.iter()
             .any(|r| matches!(r, Record::Turn(t) if t.role == Role::User && t.author != Author::Unattended))
     };
+    let mut days: BTreeMap<chrono::NaiveDate, Vec<(i64, Record)>> = BTreeMap::new();
+    for record in records {
+        if let Some(time) = local(record) {
+            days.entry(time.date_naive())
+                .or_default()
+                .push((time.timestamp().div_euclid(60), record.clone()));
+        }
+    }
     let first_day = chrono::DateTime::parse_from_rfc3339(since)
         .ok()
         .map(|t| t.with_timezone(&chrono::Local).date_naive());
-    let with_turns: Vec<_> = days.into_iter().filter(|(_, part)| own(part)).collect();
-    if with_turns.len() < 2 {
-        return vec![(0, 0, records.to_vec())];
-    }
-    let in_window: Vec<_> = with_turns
-        .into_iter()
-        .filter(|(day, _)| first_day.is_none_or(|first| *day >= first))
-        .collect();
-    let start = |day: chrono::NaiveDate| {
+    let midnight = |day: chrono::NaiveDate| {
         day.and_hms_opt(0, 0, 0)
-            .and_then(|midnight| chrono::Local.from_local_datetime(&midnight).earliest())
+            .and_then(|start| chrono::Local.from_local_datetime(&start).earliest())
             .map(|t| t.timestamp().div_euclid(60))
     };
-    in_window
+    let mut parts: Vec<(i64, i64, Vec<Record>)> = Vec::new();
+    let mut outside = false;
+    for (day, mut held) in days {
+        held.sort_by_key(|(minute, _)| *minute);
+        // The day's records cut where the session was quiet, each piece with its first minute.
+        let mut pieces: Vec<(i64, Vec<Record>)> = Vec::new();
+        let mut previous: Option<i64> = None;
+        for (minute, record) in held {
+            match pieces.last_mut() {
+                Some((_, piece)) if previous.is_some_and(|p| minute - p < GAP_MINUTES) => {
+                    piece.push(record);
+                }
+                _ => pieces.push((minute, vec![record])),
+            }
+            previous = Some(minute);
+        }
+        // A piece with no turn of the person joins the one before it.
+        let mut joined: Vec<(i64, Vec<Record>)> = Vec::new();
+        for (minute, piece) in pieces {
+            match joined.last_mut() {
+                Some((_, before)) if !own(&piece) => before.extend(piece),
+                _ => joined.push((minute, piece)),
+            }
+        }
+        joined.retain(|(_, piece)| own(piece));
+        if joined.is_empty() {
+            continue;
+        }
+        if first_day.is_some_and(|first| day < first) {
+            outside = true;
+            continue;
+        }
+        let (Some(start), Some(end)) = (midnight(day), day.succ_opt().and_then(midnight)) else {
+            continue;
+        };
+        let count = joined.len();
+        let starts: Vec<i64> = joined.iter().map(|(minute, _)| *minute).collect();
+        for (index, (_, piece)) in joined.into_iter().enumerate() {
+            let from = if index == 0 { start } else { starts[index] };
+            let to = if index + 1 == count {
+                end
+            } else {
+                starts[index + 1]
+            };
+            parts.push((from, to, piece));
+        }
+    }
+    if parts.len() < 2 && !outside {
+        return vec![(0, 0, records.to_vec())];
+    }
+    parts
+}
+
+/// The tasks of the parts of a session that had ended when it was labelled last, under this list.
+fn ended_tasks(state: &State, key: &Key) -> Vec<Task> {
+    let Some(last) = state
+        .answered
+        .get(key)
+        .filter(|a| a.list == LIST_VERSION)
+        .and_then(|a| super::rules::minute_number(&a.last))
+    else {
+        return Vec::new();
+    };
+    state
+        .tasks
+        .get(key)
         .into_iter()
-        .filter_map(|(day, part)| Some((start(day)?, start(day.succ_opt()?)?, part)))
+        .flatten()
+        .filter(|t| t.to != 0 && t.to <= last)
+        .cloned()
         .collect()
 }
 
@@ -692,7 +757,8 @@ impl Labeller {
                     outcome.skipped += 1;
                     continue;
                 }
-                // A session of several days is labelled day by day, each day's tasks with its time.
+                let earlier = ended_tasks(&state, &key);
+                // A session of several days or parts is labelled part by part, each part's tasks with its time.
                 let found = match self
                     .ask_parts(
                         &system,
@@ -701,6 +767,7 @@ impl Labeller {
                         &info.session,
                         &records,
                         &cutoff,
+                        &earlier,
                         &mut sent,
                         &mut outcome,
                         &mut unavailable,
@@ -742,13 +809,24 @@ impl Labeller {
         session: &str,
         records: &[Record],
         since: &str,
+        earlier: &[Task],
         sent: &mut usize,
         outcome: &mut Outcome,
         unavailable: &mut Option<Key>,
         refused: &mut Vec<Key>,
     ) -> Parts {
         let mut found_all: Vec<Task> = Vec::new();
-        for (from, to, part) in day_parts(records, since) {
+        for (from, to, part) in session_parts(records, since) {
+            // A part labelled before, which had ended by then, keeps its tasks.
+            let kept: Vec<Task> = earlier
+                .iter()
+                .filter(|t| t.from == from && t.to == to)
+                .cloned()
+                .collect();
+            if !kept.is_empty() {
+                found_all.extend(kept);
+                continue;
+            }
             let Some(excerpt) = crate::session_files::excerpt(source, session, &part, MAX_SESSION)
             else {
                 continue;

@@ -63,15 +63,16 @@
 //!   one for each such day and week, for every phone: `period` (`day` or `week`), `start` (the
 //!   date, in the computer's zone, of the day or of the week's Monday) and an `answer` with
 //!   `total_minutes`, `session_count`, `days` (a label and the minutes of each day) and `tasks`,
-//!   each with `name`, `product`, `activity`, `ticket`, `project`, `minutes` and `session_count`.
-//!   The tasks of a period add up to its total. A day or a week with no item was not counted: it
+//!   each with `name`, `product`, `activity`, `ticket`, `project`, `minutes` and `session_count`,
+//!   `activities` (the common list) and `by_activity` (each activity with time, its `minutes`,
+//!   `session_count` and `task_count` over all the tasks). The tasks of a period add up to its total. A day or a week with no item was not counted: it
 //!   had no activity. The tracker counts the person's own sessions with the hidden projects and
 //!   names of the page, and no widget's filter. A `name` and a `product` are labels the setup
 //!   session wrote; the agent strips the control characters and cuts them, and that they name the
 //!   work and quote no message is what the setup instruction asks, not something the agent can
 //!   check. An item over [`ITEM_MAX`] folds its last tasks into rows called [`OTHER_TASKS`], one for
-//!   each project and ticket, and
-//!   carries `"cut": true`; its tasks still add up.
+//!   each project and ticket, and carries `"cut": true`; its tasks still add up, and
+//!   `by_activity` stays whole.
 //!
 //! Every command that lists takes `after`, the `next` of the page before,
 //! and answers a page of about [`BUDGET`] bytes (and at least one item). `next` is a position in
@@ -1262,6 +1263,21 @@ impl Engine {
         let Some((answer, lines)) = counted else {
             return failure("tracker unavailable");
         };
+        // The time of each activity over all the tasks, so it stays whole when the item folds tasks.
+        let mut by_activity: Vec<(&str, f64, usize, usize)> = Vec::new();
+        for line in &lines {
+            match by_activity
+                .iter_mut()
+                .find(|(name, ..)| *name == line.activity)
+            {
+                Some(entry) => {
+                    entry.1 += line.minutes;
+                    entry.2 += line.sessions;
+                    entry.3 += 1;
+                }
+                None => by_activity.push((&line.activity, line.minutes, line.sessions, 1)),
+            }
+        }
         json!({
             "total_minutes": answer.total_minutes,
             "session_count": answer.sessions,
@@ -1281,6 +1297,12 @@ impl Engine {
             })).collect::<Vec<_>>(),
             // The common list, for the phone to group the tasks by activity as the computer's page does.
             "activities": crate::activity::common::to_json(),
+            "by_activity": by_activity.iter().map(|(name, minutes, sessions, tasks)| json!({
+                "activity": name,
+                "minutes": minutes,
+                "session_count": sessions,
+                "task_count": tasks,
+            })).collect::<Vec<_>>(),
         })
     }
 

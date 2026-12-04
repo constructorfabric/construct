@@ -1,5 +1,6 @@
 package cf.construct.mobile.core.sync
 
+import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.DashboardDocument
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
@@ -126,6 +127,20 @@ internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
             activities =
                 answer.items("activities").mapNotNull { activity ->
                     activity.text("name")?.let { name -> activity.text("group")?.let { TrackerActivity(name, it) } }
+                },
+            byActivity =
+                answer.items("by_activity").let { raw ->
+                    val whole = wholeMinutes(raw.map { it.decimal("minutes") ?: 0.0 }, answer.minutes("total_minutes"))
+                    raw.mapIndexedNotNull { index, total ->
+                        total.text("activity")?.let { name ->
+                            ActivityTotal(
+                                name,
+                                whole[index],
+                                total.number("session_count") ?: 0,
+                                total.number("task_count") ?: 0,
+                            )
+                        }
+                    }
                 },
         )
     }

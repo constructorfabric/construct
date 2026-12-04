@@ -29,6 +29,15 @@ data class TrackerActivity(
     val group: String,
 )
 
+/** The time of an activity over all the tasks of a period, the tasks the phone was not sent among them. */
+@Serializable
+data class ActivityTotal(
+    val activity: String,
+    val minutes: Int,
+    val sessions: Int,
+    val tasks: Int,
+)
+
 /**
  * The computer's Time tracker over one day or one week: the total, the minutes of each day (a week has seven)
  * and the tasks. [start] is the date of the day, or of the week's Monday, in the computer's zone, as
@@ -44,4 +53,6 @@ data class TimeTrackerPeriod(
     val tasks: List<TrackerTask>,
     /** The common list of activities, in its order; empty when the computer sent none. */
     val activities: List<TrackerActivity> = emptyList(),
+    /** The time of each activity with time; empty when the computer sent none, and the tasks tell it. */
+    val byActivity: List<ActivityTotal> = emptyList(),
 )
