@@ -253,6 +253,7 @@ private struct TrackerActivities: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("tracker-activities")
     }
 }
@@ -263,24 +264,25 @@ private struct ActivityRowView: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
             VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
-                HStack(spacing: ConstructTheme.Space.small) {
-                    Text(row.name)
-                        .font(.system(size: ConstructTheme.TextSize.body))
-                        .foregroundColor(ConstructTheme.color(.foreground))
-                    if row.review {
-                        Text(TimeTrackerText.needsReview)
-                            .font(.system(size: ConstructTheme.TextSize.caption))
-                            .foregroundColor(ConstructTheme.color(.mutedForeground))
-                    }
+                Text(row.name)
+                    .font(.system(size: ConstructTheme.TextSize.body))
+                    .foregroundColor(ConstructTheme.color(.foreground))
+                    .fixedSize(horizontal: false, vertical: true)
+                if row.review {
+                    Text(TimeTrackerText.needsReview)
+                        .font(.system(size: ConstructTheme.TextSize.caption, weight: .semibold))
+                        .foregroundColor(ConstructTheme.color(.mutedForeground))
                 }
                 Text(([TimeTrackerText.occurrences(row.occurrences)] + row.work).joined(separator: " · "))
                     .font(.system(size: ConstructTheme.TextSize.caption))
                     .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: ConstructTheme.Space.medium)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(TimeTrackerText.minutes(row.minutes))
                 .font(.system(size: ConstructTheme.TextSize.body))
                 .foregroundColor(ConstructTheme.color(.foreground))
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tracker-activity-\(row.name)")
