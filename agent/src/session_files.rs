@@ -302,6 +302,20 @@ fn render(tool: &str, session: &str, records: &[Record], cleaner: &mut Cleaner) 
                     m.tools.join(", ")
                 );
             }
+            Record::ScreenText(s) => {
+                let address = s.address.as_deref().map_or_else(String::new, |address| {
+                    format!(" <{}>", one_line(&mask_secrets(address)))
+                });
+                let private = if s.private { " (private window)" } else { "" };
+                let _ = write!(
+                    out,
+                    "\n[{}] window text, {}, \"{}\"{address}{private}:\n{}\n",
+                    s.time,
+                    one_line(&mask_secrets(&s.application)),
+                    one_line(&mask_secrets(&s.title)),
+                    mask_secrets(&s.text.replace('\0', ""))
+                );
+            }
             // Marks without tools say only that the session was active; the calls and results
             // of a chat are tool data, which the files leave out.
             Record::Mark(_) | Record::ToolCall(_) | Record::ToolResult(_) => {}
@@ -1331,6 +1345,53 @@ mod tests {
             mask_secrets("a sk-learn model, the token count: 5\nnext  line"),
             "a sk-learn model, the token count: 5\nnext  line"
         );
+    }
+
+    #[test]
+    fn the_screen_text_source_is_a_session_file_when_the_run_names_it() {
+        let mut stand = Stand::new();
+        stand.add(&turn(
+            "a",
+            "2026-11-14T09:00:00Z",
+            Role::User,
+            "/w",
+            "a question",
+        ));
+        stand.add(&Record::ScreenText(connectors::ScreenText {
+            time: "2026-11-14T09:30:00Z".into(),
+            application: "Safari".into(),
+            title: "Issue 7".into(),
+            address: Some("https://example.org/issues/7".into()),
+            private: true,
+            text: "first line\nkey ghp_0123456789abcdefghij".into(),
+        }));
+
+        // Named, its days are sessions like any source's; not named, the run is as it was.
+        let sources = ["claude-code", connectors::SCREEN_TEXT];
+        let run = write_all(
+            &stand.workspace,
+            &stand.sink,
+            &sources,
+            NonZeroU32::new(30),
+            now(),
+        )
+        .unwrap();
+        assert_eq!(run.files().len(), 2);
+        let window = stand.read(&run.files()[1]);
+        assert!(
+            window.starts_with("tool: screen-text\nsession: 2026-11-14\n"),
+            "{window}"
+        );
+        assert!(
+            window.contains(
+                "window text, Safari, \"Issue 7\" <https://example.org/issues/7> (private window):"
+            ),
+            "{window}"
+        );
+        assert!(window.contains("first line"), "{window}");
+        assert!(!window.contains("ghp_0123"), "{window}");
+        drop(run);
+        assert_eq!(stand.run(30).files().len(), 1);
     }
 
     #[test]

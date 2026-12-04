@@ -249,6 +249,8 @@ fn provider_order(records: &[Record]) -> Vec<usize> {
                 order.push(at);
             }
             Record::Mark(_) => order.push(at),
+            // The text of a window is not a message: it is never sent to a model.
+            Record::ScreenText(_) => {}
         }
     }
     order
@@ -309,7 +311,7 @@ pub(crate) fn request_body_with(
                 tool_calls: Vec::new(),
                 tool_call_id: Some(call_id),
             }),
-            Record::Mark(_) => {}
+            Record::Mark(_) | Record::ScreenText(_) => {}
         }
     }
     serde_json::to_string(&RequestBody {
@@ -397,6 +399,23 @@ mod tests {
             )
         });
         assert!(many.last().unwrap().is_err());
+    }
+
+    #[test]
+    fn the_text_of_a_window_among_the_records_is_not_sent_to_the_model() {
+        let text = Record::ScreenText(connectors::ScreenText {
+            time: "2026-11-13T10:00:01.000Z".into(),
+            application: "Safari".into(),
+            title: "Issue 7".into(),
+            address: None,
+            private: false,
+            text: "what the window showed".into(),
+        });
+        let plain = [turn(Role::User, "hi"), turn(Role::Assistant, "ok")];
+        let mixed = [plain[0].clone(), text, plain[1].clone()];
+        let body = request_body("m", &mixed, None).unwrap();
+        assert!(!body.contains("what the window showed"), "{body}");
+        assert_eq!(body, request_body("m", &plain, None).unwrap());
     }
 
     #[test]

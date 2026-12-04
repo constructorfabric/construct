@@ -818,12 +818,13 @@ fn upload_task(tool: &str, session: &str) -> Vec<tasks::Task> {
 }
 
 /// Whether the store counts the record at all: tool calls and results carry no activity, and
-/// neither does anything the chat of the app wrote (time in the chat is not work time).
+/// neither does anything the chat of the app wrote (time in the chat is not work time) or the
+/// text of a window (reading is not AI time).
 fn is_activity(record: &Record) -> bool {
     match record {
         Record::Turn(turn) => turn.tool != crate::chat::SOURCE,
         Record::Mark(mark) => mark.tool != crate::chat::SOURCE,
-        Record::ToolCall(_) | Record::ToolResult(_) => false,
+        Record::ToolCall(_) | Record::ToolResult(_) | Record::ScreenText(_) => false,
     }
 }
 
@@ -896,7 +897,9 @@ async fn apply_in(
             assign_in(conn, tool, session, findings).await?;
         }
         // See `is_activity`.
-        Record::ToolCall(_) | Record::ToolResult(_) => return Ok(false),
+        Record::ToolCall(_) | Record::ToolResult(_) | Record::ScreenText(_) => {
+            return Ok(false);
+        }
     }
     Ok(true)
 }
@@ -1202,5 +1205,18 @@ mod tests {
         assert!(is_activity(&mark("claude")));
         assert!(!is_activity(&turn("chat")));
         assert!(!is_activity(&mark("chat")));
+    }
+
+    #[test]
+    fn the_text_of_a_window_is_not_activity() {
+        let text = Record::ScreenText(connectors::ScreenText {
+            time: "2026-11-11T10:15:30Z".into(),
+            application: "Terminal".into(),
+            title: String::new(),
+            address: None,
+            private: false,
+            text: "claude-code is working".into(),
+        });
+        assert!(!is_activity(&text));
     }
 }

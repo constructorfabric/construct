@@ -30,7 +30,8 @@ pub use indexeddb::{Error as CacheError, StoredValue, ValueError};
 pub use lines::{Line, MAX_LINE_BYTES, for_each_line};
 pub use parsed::Parsed;
 pub use record::{
-    Author, Mark, Record, Role, ToolCall, ToolResult, Turn, compare_times, minute_of,
+    Author, Mark, Record, Role, SCREEN_TEXT, ScreenText, ToolCall, ToolResult, Turn, compare_times,
+    minute_of,
 };
 pub use snapshot::{Conversation, Identified, Snapshot};
 pub use tool::{FileState, Listing, Registry, Tool, tools};

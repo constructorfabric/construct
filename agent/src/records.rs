@@ -127,6 +127,8 @@ impl SessionFile {
             Record::Turn(t) => self.turns.contains(&turn_key(t)),
             Record::ToolCall(c) => self.turns.contains(&tool_key(record, &c.call_id)),
             Record::ToolResult(r) => self.turns.contains(&tool_key(record, &r.call_id)),
+            // Nothing replays a window text, so none is checked against the file.
+            Record::ScreenText(_) => false,
         }
     }
 
@@ -161,6 +163,7 @@ impl SessionFile {
             Record::ToolResult(r) => {
                 self.turns.insert(tool_key(record, &r.call_id));
             }
+            Record::ScreenText(_) => {}
         }
     }
 }
@@ -611,7 +614,8 @@ impl FileSink {
     /// `None` when the session holds it already. [`Sink::append`] adds the tellings.
     fn write(&mut self, record: &Record) -> io::Result<Option<Record>> {
         let path = self.session_path(record.tool(), record.session());
-        if !self.sessions.contains_key(&path) {
+        // The file of a day of window texts is large and nothing replays one: it is not read.
+        if !matches!(record, Record::ScreenText(_)) && !self.sessions.contains_key(&path) {
             let mut known = SessionFile {
                 marked: HashMap::new(),
                 turns: HashSet::new(),

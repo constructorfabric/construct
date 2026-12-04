@@ -330,6 +330,7 @@ fn the_chat_tells_its_recorder_of_each_record_it_stores() {
             connectors::Record::Mark(_) => "mark",
             connectors::Record::ToolCall(_) => "tool_call",
             connectors::Record::ToolResult(_) => "tool_result",
+            connectors::Record::ScreenText(_) => "screen_text",
         })
         .collect();
     assert_eq!(

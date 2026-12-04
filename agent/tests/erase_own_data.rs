@@ -20,6 +20,7 @@ use construct_agent::erase::{OwnStore, OwnStores, own_stores};
 use construct_agent::follow::{self, Erase, Follower, Stats};
 use construct_agent::manage::Manager;
 use construct_agent::records::{FileSink, Sink};
+use construct_agent::screen_text::ScreenTexts;
 use construct_agent::settings::{Collection, Settings, Update};
 use construct_agent::workspace::Workspace;
 use serde_json::{Value, json};
@@ -122,6 +123,7 @@ struct Stand {
     manage: Manager,
     chat: Chat,
     erase: Erase,
+    screen_texts: ScreenTexts,
     host: FakeHost,
     /// Runs the chat's answers; kept alive with the stand.
     _rt: tokio::runtime::Runtime,
@@ -163,6 +165,7 @@ impl Stand {
         // The feed holds what the PM told the chat, which the list of stores erases too.
         let feed = Feed::new();
         feed.set_urgent(construct_agent::activity::urgent::Urgent::open(&data));
+        let screen_texts = ScreenTexts::new(&data);
         manage.set_own_stores(own_stores(
             &erase,
             Some(&chat),
@@ -171,6 +174,7 @@ impl Stand {
             None,
             None,
             None,
+            Some(&screen_texts),
             rt.handle(),
         ));
         // Codex's own switch is on again for the tests that read both tools.
@@ -185,6 +189,7 @@ impl Stand {
             manage,
             chat,
             erase,
+            screen_texts,
             host,
             _rt: rt,
             stats: Stats::default(),
@@ -432,6 +437,32 @@ fn the_erase_command_removes_the_uploads_and_the_urgent_requests_a_pm_told_the_c
     assert_eq!(answer["erasure"], "started", "{answer}");
     assert!(stand.records().is_empty());
     assert!(!stand.data.join("urgent.json").exists());
+}
+
+#[test]
+fn the_erase_command_removes_the_window_texts() {
+    let stand = Stand::new("http://127.0.0.1:9/v1");
+    for time in ["2026-11-12T10:00:00Z", "2026-11-13T10:00:00Z"] {
+        stand
+            .screen_texts
+            .keep(connectors::ScreenText {
+                time: time.to_owned(),
+                application: "Safari".to_owned(),
+                title: "Issue 7".to_owned(),
+                address: None,
+                private: false,
+                text: "what the window showed".to_owned(),
+            })
+            .unwrap();
+    }
+    assert_eq!(stand.records().len(), 2);
+
+    let answer = stand.erase_command();
+
+    // Removing the store from the list makes this test fail.
+    assert_eq!(answer["erasure"], "started", "{answer}");
+    assert!(stand.records().is_empty());
+    assert!(!stand.data.join("records/screen-text").exists());
 }
 
 #[test]

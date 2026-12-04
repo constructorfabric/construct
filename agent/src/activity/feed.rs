@@ -874,6 +874,24 @@ mod tests {
         assert_eq!(lock(&feed.0.queue).bytes, 0);
     }
 
+    #[test]
+    fn the_text_of_a_window_is_never_queued_for_the_store() {
+        let feed = Feed::new();
+        feed.set(Phase::Ready, None);
+        let _ = feed.next();
+        feed.push(&Record::ScreenText(connectors::ScreenText {
+            time: "2026-11-11T10:00:00Z".into(),
+            application: "Terminal".into(),
+            title: String::new(),
+            address: None,
+            private: false,
+            text: "a window with a chat in it".into(),
+        }));
+        assert!(lock(&feed.0.queue).records.is_empty());
+        assert_eq!(lock(&feed.0.queue).bytes, 0);
+        assert!(matches!(feed.next(), Next::Empty));
+    }
+
     #[tokio::test]
     async fn an_erasure_drops_what_is_queued_and_asks_for_a_build_from_the_files() {
         let feed = Feed::new();
