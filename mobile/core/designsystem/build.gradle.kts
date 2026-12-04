@@ -30,6 +30,10 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
+        commonMain.dependencies {
+            // The compose compiler plugin needs the runtime on every target; the parts themselves are Android's.
+            implementation(libs.compose.runtime)
+        }
         androidMain.dependencies {
             implementation(project.dependencies.platform(libs.compose.bom))
             implementation(libs.compose.ui)
