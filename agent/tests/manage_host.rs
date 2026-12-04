@@ -73,6 +73,7 @@ impl FakeModel {
                     }
                     let answered_tools = body.contains(r#""role":"tool""#);
                     if !answered_tools {
+                        eprintln!("DIAG request: {}", &body.chars().rev().take(900).collect::<Vec<_>>().into_iter().rev().collect::<String>());
                         counter.fetch_add(1, Ordering::SeqCst);
                     }
                     thread::sleep(*held.lock().unwrap());
@@ -81,8 +82,8 @@ impl FakeModel {
                             "role": "assistant",
                             "content": null,
                             "tool_calls": [call("call_1", "add", &json!({
-                                "property": "remembered_notes",
-                                "value": "The person loves cats",
+                                "kind": "activity",
+                                "value": { "name": "Playing with cats" },
                                 "confidence": 0.9,
                             }))],
                         })
@@ -92,13 +93,13 @@ impl FakeModel {
                             "content": null,
                             "tool_calls": [
                                 call("call_1", "add", &json!({
-                                    "property": "programming_languages",
+                                    "kind": "product",
                                     "value": { "name": "Rust" },
                                     "confidence": 0.9,
                                 })),
                                 call("call_2", "add", &json!({
-                                    "property": "repositories",
-                                    "value": "gears-rust",
+                                    "kind": "project",
+                                    "value": { "name": "gears-rust" },
                                     "confidence": 0.9,
                                 })),
                             ],
@@ -212,7 +213,11 @@ impl Stand {
 
     fn set_model(&self, url: &str) {
         self.wait("the socket", |_| true);
-        let update = json!({ "model": { "base_url": url, "model": "m", "api_key": "k" } });
+        // Nothing is collected before the person answers the first-start question.
+        let update = json!({
+            "model": { "base_url": url, "model": "m", "api_key": "k" },
+            "answered": true,
+        });
         let reply = self.ask(&format!("settings-set {update}"));
         assert!(reply.get("error").is_none(), "{reply}");
     }
@@ -447,22 +452,22 @@ fn prompts_become_facts_and_a_kill_9_loses_and_repeats_nothing() {
     let dry = stand.ask(r#"backfill {"dry_run":true}"#);
     assert_eq!(
         dry["prompts"],
-        json!({ "chat": 0, "claude-code": 15, "codex": 10 }),
+        json!({ "chat": 0, "chatgpt": 0, "claude-app": 0, "claude-code": 15, "codex": 10 }),
         "{dry}"
     );
     assert_eq!(dry["total"], 25);
     assert_eq!(model.conversations(), 0, "history went out by itself");
-    assert!(values_of(&stand.profile(), "repositories").is_empty());
+    assert!(values_of(&stand.profile(), "project").is_empty());
 
     // A prompt typed after the first start goes out and the profile can be read back.
     stand.type_live_prompt(LANGUAGE_AND_REPOSITORY);
     stand.wait("the live prompt", |s| s["facts"]["live"]["stored"] == 1);
     let profile = stand.profile();
-    assert_eq!(values_of(&profile, "repositories"), [json!("gears-rust")]);
     assert_eq!(
-        values_of(&profile, "programming_languages")[0]["name"],
-        "Rust"
+        values_of(&profile, "project"),
+        [json!({ "name": "gears-rust" })]
     );
+    assert_eq!(values_of(&profile, "product")[0]["name"], "Rust");
     assert_eq!(model.conversations(), 1);
 
     // A small first run, then the rest after a crash.
@@ -491,8 +496,8 @@ fn prompts_become_facts_and_a_kill_9_loses_and_repeats_nothing() {
     stand.wait_ready();
     stand.wait("the first scan again", scanned);
     assert_eq!(
-        values_of(&stand.profile(), "repositories"),
-        [json!("gears-rust")],
+        values_of(&stand.profile(), "project"),
+        [json!({ "name": "gears-rust" })],
         "the profile lost its facts"
     );
     let dry = stand.ask(r#"backfill {"dry_run":true}"#);
@@ -591,14 +596,14 @@ fn a_chat_message_in_the_real_agent_becomes_a_prompt_for_the_facts_route() {
 
     send_chat_message(&stand, &model, LANGUAGE_AND_REPOSITORY);
     assert_eq!(
-        values_of(&stand.profile(), "repositories"),
-        [json!("gears-rust")]
+        values_of(&stand.profile(), "project"),
+        [json!({ "name": "gears-rust" })]
     );
 }
 
 #[test]
 #[ignore = "starts PostgreSQL and the Construct host; run with --ignored"]
-fn a_request_to_remember_lands_in_the_remembered_notes_property() {
+fn a_request_to_remember_lands_in_an_activity_node() {
     let stand = Stand::new("mf-notes");
     let model = FakeModel::start();
     let _agent = stand.agent();
@@ -608,10 +613,10 @@ fn a_request_to_remember_lands_in_the_remembered_notes_property() {
     send_chat_message(&stand, &model, REMEMBER_CATS);
     let profile = stand.profile();
     assert_eq!(
-        values_of(&profile, "remembered_notes"),
-        [json!("The person loves cats")]
+        values_of(&profile, "activity"),
+        [json!({ "name": "Playing with cats" })]
     );
-    // The note is the only fact the message produced.
+    // The activity is the only fact the message produced.
     let facts: usize = profile["categories"]
         .as_array()
         .unwrap()
@@ -660,10 +665,10 @@ fn the_persons_own_routes_answer_to_the_token_and_the_erasure_empties_the_list()
     stand.wait("the live prompt", |s| s["facts"]["live"]["stored"] == 1);
     let facts = stand.listed();
     assert_eq!(facts.len(), 2, "{facts:?}");
-    let (repository_id, _) = facts.iter().find(|(_, p)| p == "repositories").unwrap();
+    let (repository_id, _) = facts.iter().find(|(_, p)| p == "project").unwrap();
     let (status, _) = stand.own("DELETE", &format!("facts/{repository_id}"), None);
     assert_eq!(status, 204);
-    assert!(stand.listed().iter().all(|(_, p)| p != "repositories"));
+    assert!(stand.listed().iter().all(|(_, p)| p != "project"));
 
     // The same prompt is read again after a restart: the journal of what was sent keeps the
     // deleted fact from being made again.
@@ -679,7 +684,7 @@ fn the_persons_own_routes_answer_to_the_token_and_the_erasure_empties_the_list()
     wait_until("the second prompt", || model.conversations() >= 2);
     wait_until("its fact", || stand.listed().len() == 2);
     assert_eq!(model.conversations(), 2, "the first prompt was sent again");
-    assert!(stand.listed().iter().all(|(_, p)| p != "repositories"));
+    assert!(stand.listed().iter().all(|(_, p)| p != "project"));
     let erased = stand.ask("memory-erase");
     assert_eq!(erased["erasure"], "started", "{erased}");
     assert_eq!(erased["collection_enabled"], false);
@@ -723,7 +728,7 @@ fn the_persons_own_routes_answer_to_the_token_and_the_erasure_empties_the_list()
     });
     wait_until("the facts from before the erasure", || {
         let properties: Vec<String> = stand.listed().into_iter().map(|(_, p)| p).collect();
-        ["programming_languages", "remembered_notes", "repositories"]
+        ["activity", "product", "project"]
             .iter()
             .all(|wanted| properties.iter().any(|p| p == wanted))
     });
