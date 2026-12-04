@@ -102,7 +102,8 @@ class SyncTest {
     private fun verifyPagesHoldTheComputersData() {
         fixture.backToSettings()
         compose.onNodeWithText("Memory").performClick()
-        fixture.waitUntilDisplayed("Level 1")
+        // "Level 1" is also the start of "Level 10" to "Level 12", which are on the page too.
+        fixture.waitUntilDisplayed("Level 1", substring = false)
         compose.onNodeWithText("Chat").performClick()
         fixture.waitUntilDisplayed("Plan the trip")
         assertTrue(fixture.shownContaining("Garden ideas"))
