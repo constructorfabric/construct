@@ -235,6 +235,34 @@ class TimeTrackerHolderTest {
         }
 
     @Test
+    fun aPickedRowListsOnlyItsTasksUntilItIsPickedAgainOrTheGroupingChanges() =
+        runTest {
+            val copy = copy()
+            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18")
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showOnly("bravo")
+            runCurrent()
+            assertEquals("bravo", holder.state.value.only)
+            assertEquals(
+                listOf("Fix the login"),
+                holder.state.value.tasks
+                    .map { it.name },
+            )
+            assertEquals(2, holder.state.value.spent.size)
+            holder.showOnly("bravo")
+            runCurrent()
+            assertEquals(null, holder.state.value.only)
+            assertEquals(3, holder.state.value.tasks.size)
+            holder.showOnly("atlas")
+            holder.showBy(SpentBy.ACTIVITY)
+            runCurrent()
+            assertEquals(null, holder.state.value.only)
+            assertEquals(3, holder.state.value.tasks.size)
+        }
+
+    @Test
     fun asksForTheWeekByItsMondayAndMovesByDaysAndWeeksUpToToday() =
         runTest {
             val copy = copy()

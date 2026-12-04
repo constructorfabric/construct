@@ -155,4 +155,6 @@ private fun trackerTask(task: JsonObject) =
         minutes = task.minutes("minutes").required(),
         sessions = task.number("session_count").required(),
         unclear = (task["unclear"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
+        // Only a link of the web is opened.
+        ticketUrl = task.text("ticket_url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty(),
     )

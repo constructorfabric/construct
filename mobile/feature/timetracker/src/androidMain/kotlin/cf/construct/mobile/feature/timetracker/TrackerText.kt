@@ -15,6 +15,10 @@ internal object TrackerText {
     const val SPENT = "Time spent"
     const val TASKS = "Tasks"
     const val NO_TASKS = "No tasks in this period."
+    const val SHOW_ALL = "Show all"
+
+    fun only(name: String) = "Only $name"
+
     const val ACTIVITIES = "Activities"
     const val NEEDS_REVIEW = "Needs review"
     const val EMPTY_TITLE = "Nothing from your computer yet"

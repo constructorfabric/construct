@@ -27,6 +27,11 @@ enum TimeTrackerText {
     static let spent = "Time spent"
     static let tasksTitle = "Tasks"
     static let noTasks = "No tasks in this period."
+    static let showAll = "Show all"
+
+    static func only(_ name: String) -> String {
+        "Only \(name)"
+    }
     static let emptyTitle = "Nothing from your computer yet"
     static let emptyText = "Pair this phone with your computer on the Settings page, and its Time tracker shows here."
 

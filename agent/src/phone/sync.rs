@@ -63,7 +63,8 @@
 //!   one for each such day and week, for every phone: `period` (`day` or `week`), `start` (the
 //!   date, in the computer's zone, of the day or of the week's Monday) and an `answer` with
 //!   `total_minutes`, `session_count`, `days` (a label and the minutes of each day) and `tasks`,
-//!   each with `name`, `product`, `activity`, `ticket`, `project`, `minutes` and `session_count`,
+//!   each with `name`, `product`, `activity`, `ticket`, `project`, `minutes` and `session_count`
+//!   (and `ticket_url` when the ticket has a link),
 //!   `activities` (the common list) and `by_activity` (each activity with time, its `minutes`,
 //!   `session_count` and `task_count` over all the tasks). The tasks of a period add up to its total. A day or a week with no item was not counted: it
 //!   had no activity. The tracker counts the person's own sessions with the hidden projects and
@@ -519,7 +520,7 @@ fn fold_into_other(list: &mut Vec<Value>) {
         return;
     }
     let (project, ticket) = of;
-    list.push(json!({
+    let mut row = json!({
         "name": OTHER_TASKS,
         "product": "",
         "activity": "Other",
@@ -527,7 +528,11 @@ fn fold_into_other(list: &mut Vec<Value>) {
         "project": project,
         "minutes": minutes,
         "session_count": sessions,
-    }));
+    });
+    if let Some(link) = tail["ticket_url"].as_str() {
+        row["ticket_url"] = json!(link);
+    }
+    list.push(row);
 }
 
 /// The parts of a node that make a `thing` item, or `None` for a node the gear gave without one.
@@ -1285,16 +1290,23 @@ impl Engine {
                 "label": label,
                 "minutes": minutes,
             })).collect::<Vec<_>>(),
-            "tasks": lines.iter().map(|line| json!({
-                "name": line.name,
-                "product": line.product,
-                "activity": line.activity,
-                "ticket": line.ticket,
-                "project": line.project,
-                "minutes": line.minutes,
-                "session_count": line.sessions,
-                "unclear": line.unclear,
-            })).collect::<Vec<_>>(),
+            "tasks": lines.iter().map(|line| {
+                let mut task = json!({
+                    "name": line.name,
+                    "product": line.product,
+                    "activity": line.activity,
+                    "ticket": line.ticket,
+                    "project": line.project,
+                    "minutes": line.minutes,
+                    "session_count": line.sessions,
+                    "unclear": line.unclear,
+                });
+                // Only a ticket with a link carries it, to keep the item short.
+                if !line.ticket_url.is_empty() {
+                    task["ticket_url"] = json!(line.ticket_url);
+                }
+                task
+            }).collect::<Vec<_>>(),
             // The common list, for the phone to group the tasks by activity as the computer's page does.
             "activities": crate::activity::common::to_json(),
             "by_activity": by_activity.iter().map(|(name, minutes, sessions, tasks)| json!({

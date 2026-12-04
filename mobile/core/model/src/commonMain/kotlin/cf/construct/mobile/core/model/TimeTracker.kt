@@ -20,6 +20,8 @@ data class TrackerTask(
     val sessions: Int,
     /** True when the computer's model could not tell which activity the work is: the page marks it for review. */
     val unclear: Boolean = false,
+    /** The link of the ticket in its tracker; empty when it has none. */
+    val ticketUrl: String = "",
 )
 
 /** An activity of the common list the computer counts with, and the group it is in. */

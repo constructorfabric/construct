@@ -2382,6 +2382,8 @@ mod sync {
             ];
             // The model could not tell the activity of b's task.
             d.sessions[1].tasks[0].unclear = true;
+            d.sessions[1].ticket = "AT-7".into();
+            d.sessions[1].ticket_url = "https://track.example/issue/AT-7".into();
         });
         let mut phone = rig.phone().await;
         let tracker = pull_tracker(&mut phone).await;
@@ -2404,6 +2406,9 @@ mod sync {
         assert_eq!(task["unclear"], false);
         let unclear = tasks.iter().find(|t| t["name"] == "Task b").unwrap();
         assert_eq!(unclear["unclear"], true);
+        // A ticket with a link carries it; one without has none.
+        assert_eq!(unclear["ticket_url"], "https://track.example/issue/AT-7");
+        assert!(task.get("ticket_url").is_none());
         // The common list comes along, each activity with its group, for the phone's Activities.
         let activities = day["answer"]["activities"].as_array().unwrap();
         assert!(

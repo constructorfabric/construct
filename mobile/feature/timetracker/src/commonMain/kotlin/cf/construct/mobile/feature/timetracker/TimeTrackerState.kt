@@ -72,8 +72,10 @@ data class TimeTrackerState(
     val sessionCount: Int = 0,
     /** The time spent by [by]: the longest first, and no ticket last. */
     val spent: List<SpentRow> = emptyList(),
-    /** The tasks of the period, the longest first. */
+    /** The tasks of the period, the longest first; only those of [only] when the person picked a row. */
     val tasks: List<TrackerTask> = emptyList(),
+    /** The row of [spent] whose tasks alone are listed, or null for all of them. */
+    val only: String? = null,
     /** The groups of the common list with the activities that have time, in the list's order. */
     val activities: List<ActivityGroup> = emptyList(),
 ) {

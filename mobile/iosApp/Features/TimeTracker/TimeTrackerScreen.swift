@@ -206,7 +206,10 @@ private struct TrackerNumbers: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("tracker-by")
                 ForEach(state.spent, id: \.name) { row in
-                    SpentRowView(row: row, grouping: state.by)
+                    Button { actions.showOnly(row.name) } label: {
+                        SpentRowView(row: row, grouping: state.by, picked: state.only == row.name)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(ConstructTheme.Space.large)
@@ -217,6 +220,18 @@ private struct TrackerNumbers: View {
                     .font(.system(size: ConstructTheme.TextSize.section, weight: .semibold))
                     .foregroundColor(ConstructTheme.color(.foreground))
                     .accessibilityAddTraits(.isHeader)
+                if let only = state.only {
+                    HStack(spacing: ConstructTheme.Space.small) {
+                        Text(TimeTrackerText.only(only))
+                            .font(.system(size: ConstructTheme.TextSize.caption))
+                            .foregroundColor(ConstructTheme.color(.mutedForeground))
+                        Spacer(minLength: ConstructTheme.Space.medium)
+                        Button(TimeTrackerText.showAll) { actions.showOnly(nil) }
+                            .font(.system(size: ConstructTheme.TextSize.caption, weight: .semibold))
+                            .tint(ConstructTheme.color(.primary))
+                            .accessibilityIdentifier("tracker-show-all")
+                    }
+                }
                 if state.tasks.isEmpty {
                     Text(TimeTrackerText.noTasks)
                         .font(.system(size: ConstructTheme.TextSize.secondary))
@@ -293,6 +308,8 @@ private struct ActivityRowView: View {
 private struct SpentRowView: View {
     let row: SpentRow
     let grouping: SpentBy
+    /// Whether the task list shows only this row's tasks.
+    let picked: Bool
 
     private var detail: String {
         let base = "\(row.percent)% · \(TimeTrackerText.tasks(row.tasks))"
@@ -303,7 +320,7 @@ private struct SpentRowView: View {
         VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.name)
-                    .font(.system(size: ConstructTheme.TextSize.body))
+                    .font(.system(size: ConstructTheme.TextSize.body, weight: picked ? .semibold : .regular))
                 Spacer(minLength: ConstructTheme.Space.medium)
                 Text(TimeTrackerText.minutes(row.minutes))
                     .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
@@ -316,7 +333,9 @@ private struct SpentRowView: View {
                     .foregroundColor(ConstructTheme.color(.mutedForeground))
             }
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("tracker-spent-\(row.name)")
     }
 
@@ -329,31 +348,6 @@ private struct SpentRowView: View {
         }
         .frame(width: ConstructTheme.Chart.shareWidth, height: ConstructTheme.Chart.share)
         .accessibilityHidden(true)
-    }
-}
-
-/// A task: its name under its project, activity type and ticket, and its time. Nothing on it can be changed.
-private struct TaskRow: View {
-    let task: TrackerTask
-    let index: Int
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
-            VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
-                Text(task.name)
-                    .font(.system(size: ConstructTheme.TextSize.body))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                Text("\(task.project) · \(task.activity) · \(TimeTrackerText.ticket(task))")
-                    .font(.system(size: ConstructTheme.TextSize.caption))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-            }
-            Spacer(minLength: ConstructTheme.Space.medium)
-            Text(TimeTrackerText.minutes(task.minutes))
-                .font(.system(size: ConstructTheme.TextSize.body))
-                .foregroundColor(ConstructTheme.color(.foreground))
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("tracker-task-\(index)")
     }
 }
 

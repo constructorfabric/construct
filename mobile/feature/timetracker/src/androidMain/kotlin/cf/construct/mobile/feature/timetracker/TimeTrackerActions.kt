@@ -10,4 +10,6 @@ class TimeTrackerActions(
     val onNext: () -> Unit,
     val onToday: () -> Unit,
     val onPick: (TrackerDay) -> Unit,
+    /** Lists only the tasks of a row of the time spent; the same row again, or null, lists them all. */
+    val onOnly: (String?) -> Unit = {},
 )

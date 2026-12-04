@@ -49,6 +49,7 @@ import kotlin.time.Instant
  * @param now the time, for "today".
  * @param storage where [record] is read.
  */
+@Suppress("TooManyFunctions")
 class TimeTrackerHolder(
     private val construct: Construct,
     private val record: () -> SyncRecord,
@@ -68,6 +69,7 @@ class TimeTrackerHolder(
         val span: TrackerSpan = TrackerSpan.DAY,
         val day: LocalDate? = null,
         val by: SpentBy = SpentBy.PROJECT,
+        val only: String? = null,
     )
 
     private val choice = MutableStateFlow(Choice())
@@ -91,7 +93,10 @@ class TimeTrackerHolder(
 
     fun showSpan(span: TrackerSpan) = choice.update { it.copy(span = span) }
 
-    fun showBy(by: SpentBy) = choice.update { it.copy(by = by) }
+    fun showBy(by: SpentBy) = choice.update { it.copy(by = by, only = null) }
+
+    /** Lists only the tasks of the row [name] of the time spent; the same row again, or null, lists them all. */
+    fun showOnly(name: String?) = choice.update { it.copy(only = if (it.only == name) null else name) }
 
     /** One day back, or one week back when the page counts weeks. No limit: the copy may hold nothing there. */
     fun previous() = move(-1)
@@ -150,7 +155,7 @@ class TimeTrackerHolder(
         }
         when (val read = construct.getTimeTracker(chosen.span, first.toString())) {
             is Outcome.Ok -> {
-                mutableState.value = base.withPeriod(read.value)
+                mutableState.value = base.withPeriod(read.value, chosen.only)
             }
 
             is Outcome.Failed -> {
@@ -164,14 +169,21 @@ class TimeTrackerHolder(
         }
     }
 
-    private fun TimeTrackerState.withPeriod(period: TimeTrackerPeriod): TimeTrackerState {
+    private fun TimeTrackerState.withPeriod(
+        period: TimeTrackerPeriod,
+        only: String?,
+    ): TimeTrackerState {
         val tasks = period.tasks.sortedWith(compareBy({ -it.minutes }, { it.name }))
+        val spent = spentRows(tasks, by, period.totalMinutes, period.byActivity)
+        // A row the period does not have lists all the tasks.
+        val picked = only?.takeIf { name -> spent.any { it.name == name } }
         return copy(
             sent = true,
             totalMinutes = period.totalMinutes,
             sessionCount = period.sessionCount,
-            spent = spentRows(tasks, by, period.totalMinutes, period.byActivity),
-            tasks = tasks,
+            spent = spent,
+            tasks = if (picked == null) tasks else tasks.filter { nameOf(it, by) == picked },
+            only = picked,
             activities = activityGroups(tasks, period.activities, period.byActivity),
         )
     }

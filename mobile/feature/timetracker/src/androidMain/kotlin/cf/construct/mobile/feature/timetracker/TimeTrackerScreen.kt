@@ -1,5 +1,6 @@
 package cf.construct.mobile.feature.timetracker
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -222,7 +224,7 @@ private fun TrackerNumbers(
                 ) { Text(label, maxLines = 1) }
             }
         }
-        state.spent.forEach { SpentRowView(it, state.by) }
+        state.spent.forEach { row -> SpentRowView(row, state.by, state.only == row.name) { actions.onOnly(row.name) } }
         HorizontalDivider()
         Text(
             TrackerText.TASKS,
@@ -230,6 +232,19 @@ private fun TrackerNumbers(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
+        state.only?.let { only ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    TrackerText.only(only),
+                    Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { actions.onOnly(null) }, Modifier.testTag("tracker-show-all")) {
+                    Text(TrackerText.SHOW_ALL)
+                }
+            }
+        }
         TaskList(state.tasks)
         if (state.activities.isNotEmpty()) {
             HorizontalDivider()
@@ -285,6 +300,7 @@ private fun ActivityList(groups: List<ActivityGroup>) {
 /** The tasks of the period: each with its project, activity type and ticket, and its time. Nothing can be changed. */
 @Composable
 private fun TaskList(tasks: List<TrackerTask>) {
+    val links = LocalUriHandler.current
     if (tasks.isEmpty()) {
         Text(TrackerText.NO_TASKS, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -297,10 +313,24 @@ private fun TaskList(tasks: List<TrackerTask>) {
                 Column(Modifier.weight(1f)) {
                     Text(task.name, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        TrackerText.taskDetail(task),
+                        if (task.ticketUrl.isEmpty()) {
+                            TrackerText.taskDetail(
+                                task,
+                            )
+                        } else {
+                            "${task.project} · ${task.activity}"
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (task.ticketUrl.isNotEmpty()) {
+                        Text(
+                            task.ticket,
+                            Modifier.clickable { links.openUri(task.ticketUrl) }.testTag("tracker-ticket-$index"),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
                 Text(TrackerText.minutes(task.minutes), style = MaterialTheme.typography.bodyLarge)
             }
@@ -312,17 +342,28 @@ private fun TaskList(tasks: List<TrackerTask>) {
 private fun SpentRowView(
     row: SpentRow,
     by: SpentBy,
+    picked: Boolean,
+    onClick: () -> Unit,
 ) {
     val tag = "tracker-spent-${by.name.lowercase()}-${row.name}"
     val spoken = "${row.name}, ${TrackerText.minutes(
         row.minutes,
     )}, ${row.percent} percent, ${TrackerText.tasks(row.tasks)}"
     Column(
-        Modifier.fillMaxWidth().testTag(tag).semantics(mergeDescendants = true) { contentDescription = spoken },
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag(tag)
+            .semantics(mergeDescendants = true) { contentDescription = spoken },
         verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
-            Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                row.name,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
+            )
             Text(TrackerText.minutes(row.minutes), style = MaterialTheme.typography.bodyLarge)
         }
         LinearProgressIndicator(progress = { row.percent / PERCENT_FULL }, modifier = Modifier.fillMaxWidth())
