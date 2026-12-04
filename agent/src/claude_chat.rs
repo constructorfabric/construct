@@ -45,11 +45,28 @@ const WALK_LIMIT: usize = 20_000;
 /// What `claude` may not use, whatever else allows it.
 const DENIED_TOOLS: &str = "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,Agent,NotebookEdit,SlashCommand,Skill,TodoWrite";
 
-/// The chat harness over Claude Code.
-pub struct ClaudeChat {
-    settings: Settings,
-    /// The workspace folder: the working directory of every turn.
+/// What `claude` may do in the folder of a session: the tools it may use there, and the tools it
+/// may not use in some of its subfolders. [`DENIED_TOOLS`] stay denied whatever these allow.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Rules {
+    pub(crate) allowed: &'static [&'static str],
+    /// A subfolder, by its path in the folder, and the tools denied in it.
+    pub(crate) denied: &'static [(&'static str, &'static [&'static str])],
+}
+
+/// The chat's rules: it reads and writes the files of the workspace folder, and never touches its
+/// own settings folder there.
+pub(crate) const CHAT_RULES: Rules = Rules {
+    allowed: &["Read", "Edit", "Write"],
+    denied: &[(".claude", &["Read", "Edit", "Write"])],
+};
+
+/// Claude Code sessions in one folder under fixed [`Rules`]: it finds `claude`, checks the folder,
+/// and runs one turn of a session with the message its caller wrote.
+pub(crate) struct ClaudeSession {
+    /// The working directory of every turn.
     cwd: PathBuf,
+    rules: Rules,
     /// Where `claude` is, when not searched for (tests).
     program: Option<PathBuf>,
     /// Where to search, in place of this process's own (tests).
@@ -57,37 +74,32 @@ pub struct ClaudeChat {
     idle: Duration,
 }
 
-impl ClaudeChat {
-    #[must_use]
-    pub fn new(settings: Settings, workspace: PathBuf) -> Self {
+/// What a turn needs once `claude` is found and the folder is checked.
+pub(crate) struct Ready {
+    program: PathBuf,
+    search: Search,
+    root: PathBuf,
+}
+
+/// One turn of a session.
+pub(crate) struct SessionTurn<'a> {
+    /// Continue the session `id`, or start it.
+    pub(crate) resume: bool,
+    pub(crate) id: &'a str,
+    /// The content blocks of the message.
+    pub(crate) content: Vec<serde_json::Value>,
+    pub(crate) cancel: &'a tokio_util::sync::CancellationToken,
+}
+
+impl ClaudeSession {
+    pub(crate) fn new(cwd: PathBuf, rules: Rules) -> Self {
         Self {
-            settings,
-            cwd: workspace,
+            cwd,
+            rules,
             program: None,
             search: None,
             idle: IDLE_LIMIT,
         }
-    }
-
-    /// Use the program at `path` instead of searching for `claude`.
-    #[must_use]
-    pub fn with_program(mut self, path: PathBuf) -> Self {
-        self.program = Some(path);
-        self
-    }
-
-    /// Search `search` for `claude`, not this process's own `PATH` and home.
-    #[must_use]
-    pub fn with_search(mut self, search: Search) -> Self {
-        self.search = Some(search);
-        self
-    }
-
-    /// Give a turn up after `idle` of silence.
-    #[must_use]
-    pub fn with_idle(mut self, idle: Duration) -> Self {
-        self.idle = idle;
-        self
     }
 
     fn find(&self, search: &Search) -> Option<PathBuf> {
@@ -97,70 +109,60 @@ impl ClaudeChat {
         crate::claude_code::find(search).map(|found| found.path)
     }
 
-    async fn turn(&self, turn: ExternalTurn<'_>, step: StepFn<'_>) -> Outcome {
+    /// `claude` and the checked folder, or the plain reason a turn cannot start.
+    pub(crate) fn ready(&self) -> Result<Ready, String> {
         let search = self.search.clone().unwrap_or_else(Search::from_env);
         let Some(program) = self.find(&search) else {
-            return Outcome::Failed("Claude Code is not installed".into());
+            return Err("Claude Code is not installed".into());
         };
         let root =
             std::fs::create_dir_all(&self.cwd).and_then(|()| std::fs::canonicalize(&self.cwd));
         let Ok(root) = root else {
-            return Outcome::Failed("the workspace folder cannot be opened".into());
+            return Err("the workspace folder cannot be opened".into());
         };
         // The rules name the folder in one comma and space separated list, with glob characters.
         if root
             .to_string_lossy()
             .contains(|c: char| c.is_whitespace() || ",*?[]{}()!\\\"'`".contains(c))
         {
-            return Outcome::Failed(
+            return Err(
                 "the workspace folder's path has a character that Claude Code's rules cannot hold"
                     .into(),
             );
         }
-        if let Err(reason) = no_link_leads_out(&root) {
-            return Outcome::Failed(reason.into());
-        }
-        let mut resume = turn.resume.is_some();
-        for _ in 0..2 {
-            match self
-                .attempt(&program, &search, &root, &turn, resume, &mut *step)
-                .await
-            {
-                Attempt::Ended(outcome) => return outcome,
-                // The session is not where it was thought to be: try the other way once.
-                Attempt::WrongSession => resume = !resume,
-            }
-        }
-        Outcome::Failed("Claude Code could not open the conversation".into())
+        no_link_leads_out(&root)?;
+        Ok(Ready {
+            program,
+            search,
+            root,
+        })
     }
 
-    async fn attempt(
+    pub(crate) async fn attempt(
         &self,
-        program: &Path,
-        search: &Search,
-        root: &Path,
-        turn: &ExternalTurn<'_>,
-        resume: bool,
+        ready: &Ready,
+        turn: &SessionTurn<'_>,
         step: Steps<'_>,
     ) -> Attempt {
-        // A resume with no session the records know (`resume` after the fallback of a new session
-        // whose id is taken) is of the id the chat made for a new one: with no marker it may be
-        // held by a session from before the chat kept markers.
-        let session = if resume {
-            turn.resume.unwrap_or(turn.fresh)
-        } else {
-            turn.fresh
-        };
-        let mut command = claude_command(program, search, root, arguments(root, resume, session));
+        let Ready {
+            program,
+            search,
+            root,
+        } = ready;
+        let (resume, session) = (turn.resume, turn.id);
+        let mut command = claude_command(
+            program,
+            search,
+            root,
+            arguments(root, &self.rules, resume, session),
+        );
         let Ok(mut child) = command.spawn() else {
             return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
         };
         let mut group = Group(child.id());
         let stderr = child.stderr.take().map(drain_stderr);
         let mut reader = Reader::default();
-        let driven = self
-            .drive(&mut child, turn, (resume, session), &mut reader, &mut *step)
-            .await;
+        let driven = self.drive(&mut child, turn, &mut reader, &mut *step).await;
         let stopped = matches!(driven, Driven::Ended(Outcome::Stopped));
         reader.close_open(
             &mut *step,
@@ -192,17 +194,17 @@ impl ClaudeChat {
     async fn drive(
         &self,
         child: &mut Child,
-        turn: &ExternalTurn<'_>,
-        (resume, session): (bool, &str),
+        turn: &SessionTurn<'_>,
         reader: &mut Reader,
         step: Steps<'_>,
     ) -> Driven {
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Driven::Ended(Outcome::Failed("Claude Code does not start".into()));
         };
+        let session = turn.id;
         let message = json!({
             "type": "user",
-            "message": { "role": "user", "content": content(turn, resume) },
+            "message": { "role": "user", "content": turn.content },
         });
         // A message larger than the pipe, to a `claude` that does not read, would block here.
         let message = message.to_string();
@@ -294,6 +296,74 @@ impl ClaudeChat {
     }
 }
 
+/// The chat harness over Claude Code.
+pub struct ClaudeChat {
+    settings: Settings,
+    /// Sessions in the workspace folder, under the chat's rules.
+    session: ClaudeSession,
+}
+
+impl ClaudeChat {
+    #[must_use]
+    pub fn new(settings: Settings, workspace: PathBuf) -> Self {
+        Self {
+            settings,
+            session: ClaudeSession::new(workspace, CHAT_RULES),
+        }
+    }
+
+    /// Use the program at `path` instead of searching for `claude`.
+    #[must_use]
+    pub fn with_program(mut self, path: PathBuf) -> Self {
+        self.session.program = Some(path);
+        self
+    }
+
+    /// Search `search` for `claude`, not this process's own `PATH` and home.
+    #[must_use]
+    pub fn with_search(mut self, search: Search) -> Self {
+        self.session.search = Some(search);
+        self
+    }
+
+    /// Give a turn up after `idle` of silence.
+    #[must_use]
+    pub fn with_idle(mut self, idle: Duration) -> Self {
+        self.session.idle = idle;
+        self
+    }
+
+    async fn turn(&self, turn: ExternalTurn<'_>, step: StepFn<'_>) -> Outcome {
+        let ready = match self.session.ready() {
+            Ok(ready) => ready,
+            Err(reason) => return Outcome::Failed(reason),
+        };
+        let mut resume = turn.resume.is_some();
+        for _ in 0..2 {
+            // A resume with no session the records know (`resume` after the fallback of a new
+            // session whose id is taken) is of the id the chat made for a new one: with no marker
+            // it may be held by a session from before the chat kept markers.
+            let id = if resume {
+                turn.resume.unwrap_or(turn.fresh)
+            } else {
+                turn.fresh
+            };
+            let attempt = SessionTurn {
+                resume,
+                id,
+                content: content(&turn, resume),
+                cancel: turn.cancel,
+            };
+            match self.session.attempt(&ready, &attempt, &mut *step).await {
+                Attempt::Ended(outcome) => return outcome,
+                // The session is not where it was thought to be: try the other way once.
+                Attempt::WrongSession => resume = !resume,
+            }
+        }
+        Outcome::Failed("Claude Code could not open the conversation".into())
+    }
+}
+
 impl External for ClaudeChat {
     fn takes(&self) -> bool {
         self.settings.harness() == Harness::ClaudeCode
@@ -337,7 +407,7 @@ pub(crate) fn claude_command(
     command
 }
 
-enum Attempt {
+pub(crate) enum Attempt {
     Ended(Outcome),
     WrongSession,
 }
@@ -384,10 +454,11 @@ fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
     blocks
 }
 
-/// The arguments of `claude` for a turn in the folder `root`.
-fn arguments(root: &Path, resume: bool, session: &str) -> Vec<String> {
+/// The arguments of `claude` for a turn in the folder `root` under `rules`.
+fn arguments(root: &Path, rules: &Rules, resume: bool, session: &str) -> Vec<String> {
     // Rules name an absolute path as `//` and the path without its first slash.
-    let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
+    let base = root.to_string_lossy();
+    let base = base.trim_start_matches('/');
     let list = |kinds: &[&str], scope: &str| {
         kinds
             .iter()
@@ -395,14 +466,11 @@ fn arguments(root: &Path, resume: bool, session: &str) -> Vec<String> {
             .collect::<Vec<_>>()
             .join(",")
     };
-    let own_settings = format!(
-        "//{}/.claude/**",
-        root.to_string_lossy().trim_start_matches('/')
-    );
-    let denied = format!(
-        "{DENIED_TOOLS},{}",
-        list(&["Read", "Edit", "Write"], &own_settings)
-    );
+    let mut denied = DENIED_TOOLS.to_owned();
+    for (folder, kinds) in rules.denied {
+        denied.push(',');
+        denied.push_str(&list(kinds, &format!("//{base}/{folder}/**")));
+    }
     [
         "-p",
         "--input-format",
@@ -414,7 +482,7 @@ fn arguments(root: &Path, resume: bool, session: &str) -> Vec<String> {
         "--permission-mode",
         "dontAsk",
         "--allowedTools",
-        &list(&["Read", "Edit", "Write"], &scope),
+        &list(rules.allowed, &format!("//{base}/**")),
         "--disallowedTools",
         &denied,
         "--strict-mcp-config",
@@ -622,6 +690,41 @@ mod tests {
             cancel: &cancel,
         };
         content(&turn, false)
+    }
+
+    /// Every argument of a chat turn, in order: the rules are the chat's security boundary.
+    #[test]
+    fn a_chat_turn_starts_claude_with_these_arguments() {
+        let root = Path::new("/w/space");
+        let rules = "Read(//w/space/**),Edit(//w/space/**),Write(//w/space/**)";
+        let denied = "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,Agent,NotebookEdit,\
+                      SlashCommand,Skill,TodoWrite,Read(//w/space/.claude/**),\
+                      Edit(//w/space/.claude/**),Write(//w/space/.claude/**)";
+        for (resume, flag) in [(false, "--session-id"), (true, "--resume")] {
+            assert_eq!(
+                arguments(root, &CHAT_RULES, resume, "s-1"),
+                [
+                    "-p",
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
+                    "--include-partial-messages",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--allowedTools",
+                    rules,
+                    "--disallowedTools",
+                    denied,
+                    "--strict-mcp-config",
+                    "--setting-sources",
+                    "",
+                    flag,
+                    "s-1",
+                ]
+            );
+        }
     }
 
     #[test]
