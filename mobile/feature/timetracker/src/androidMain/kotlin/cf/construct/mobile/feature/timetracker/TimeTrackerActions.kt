@@ -1,6 +1,7 @@
 package cf.construct.mobile.feature.timetracker
 
 import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.TrackerTask
 
 /** What the person can do on the page, so that the screen needs no state holder. The page changes nothing else. */
 class TimeTrackerActions(
@@ -10,6 +11,9 @@ class TimeTrackerActions(
     val onNext: () -> Unit,
     val onToday: () -> Unit,
     val onPick: (TrackerDay) -> Unit,
-    /** Lists only the tasks of a row of the time spent; the same row again, or null, lists them all. */
-    val onOnly: (String?) -> Unit = {},
+    /** Opens the sessions of a row of the time spent. */
+    val onOpenRow: (String) -> Unit = {},
+    /** Opens the sessions of a task. */
+    val onOpenTask: (TrackerTask) -> Unit = {},
+    val onCloseSessions: () -> Unit = {},
 )

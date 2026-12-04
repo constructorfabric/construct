@@ -2476,6 +2476,67 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn the_sessions_behind_each_row_come_beside_its_period_and_add_up_to_it() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            let named = |name: &str, times: &[&str]| {
+                let mut s = session(name, times);
+                s.tasks = vec![construct_agent::activity::tasks::Task {
+                    name: format!("Task {name}"),
+                    activity: "Roadmap planning".into(),
+                    ..Default::default()
+                }];
+                s
+            };
+            d.sessions = vec![
+                named("a", &["2026-11-02T09:00:00Z", "2026-11-02T09:01:00Z"]),
+                named("b", &["2026-11-02T10:00:00Z"]),
+            ];
+        });
+        let mut phone = rig.phone().await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let day = items
+            .iter()
+            .find(|i| i["kind"] == "tracker" && i["period"] == "day" && i["start"] == "2026-11-02")
+            .unwrap();
+        let behind = items
+            .iter()
+            .find(|i| {
+                i["kind"] == "tracker-sessions"
+                    && i["period"] == "day"
+                    && i["start"] == "2026-11-02"
+            })
+            .unwrap();
+        let sessions = behind["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 2);
+        assert!(
+            sessions
+                .iter()
+                .all(|s| s[0].as_str().is_some_and(|tool| !tool.is_empty()))
+        );
+        // The sessions of the projects add up to the day.
+        let projects = behind["groups"]["project"].as_array().unwrap();
+        assert!(projects.iter().any(|p| p[0] == "a"));
+        let minutes: u64 = projects
+            .iter()
+            .flat_map(|p| p[1].as_array().unwrap())
+            .map(|s| s[3].as_u64().unwrap())
+            .sum();
+        assert_eq!(
+            day["answer"]["total_minutes"].as_f64(),
+            Some(f64::from(u32::try_from(minutes).unwrap()))
+        );
+        // A task is named as its line, and lists the session it was found in.
+        let task = behind["groups"]["task"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t[0].as_str().unwrap().starts_with("Task b\u{1f}"))
+            .unwrap();
+        assert_eq!(task[1].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_tracker_item_too_big_for_a_line_folds_its_last_tasks_and_still_adds_up() {
         let rig = rig().await;
         rig.fake.change(|d| {

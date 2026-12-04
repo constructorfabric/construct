@@ -31,6 +31,47 @@ data class TrackerActivity(
     val group: String,
 )
 
+/** A session behind a period of the Time tracker: its tool, the first characters of its id, its project and ticket. */
+@Serializable
+data class TrackerSession(
+    val tool: String,
+    val id: String,
+    val project: String,
+    val ticket: String,
+)
+
+/**
+ * A session's time in one row: the index of the session in [TrackerSessions.sessions], the first and last minute it
+ * counted in the row (from [TrackerSessions.base]) and its share of the row in whole minutes.
+ */
+@Serializable
+data class SessionSpan(
+    val session: Int,
+    val first: Long,
+    val last: Long,
+    val minutes: Int,
+)
+
+/** A row of the Time tracker with the sessions in it. */
+@Serializable
+data class SessionGroup(
+    val name: String,
+    val spans: List<SessionSpan>,
+)
+
+/**
+ * The sessions behind a period, as the computer lists them when a row is opened: by `project`, `activity`, `ticket`
+ * and `task` (a task named by its name, product, activity, ticket and project joined by U+001F). [base] is the
+ * period's first minute since the epoch. [cut] is true when the computer left the rows with the least time out.
+ */
+@Serializable
+data class TrackerSessions(
+    val base: Long,
+    val sessions: List<TrackerSession>,
+    val groups: Map<String, List<SessionGroup>>,
+    val cut: Boolean = false,
+)
+
 /** The time of an activity over all the tasks of a period, the tasks the phone was not sent among them. */
 @Serializable
 data class ActivityTotal(
@@ -57,4 +98,6 @@ data class TimeTrackerPeriod(
     val activities: List<TrackerActivity> = emptyList(),
     /** The time of each activity with time; empty when the computer sent none, and the tasks tell it. */
     val byActivity: List<ActivityTotal> = emptyList(),
+    /** The sessions behind the rows; null when the computer sent none. */
+    val sessions: TrackerSessions? = null,
 )

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -224,7 +225,7 @@ private fun TrackerNumbers(
                 ) { Text(label, maxLines = 1) }
             }
         }
-        state.spent.forEach { row -> SpentRowView(row, state.by, state.only == row.name) { actions.onOnly(row.name) } }
+        state.spent.forEach { row -> SpentRowView(row, state.by) { actions.onOpenRow(row.name) } }
         HorizontalDivider()
         Text(
             TrackerText.TASKS,
@@ -232,20 +233,8 @@ private fun TrackerNumbers(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        state.only?.let { only ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    TrackerText.only(only),
-                    Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                TextButton(onClick = { actions.onOnly(null) }, Modifier.testTag("tracker-show-all")) {
-                    Text(TrackerText.SHOW_ALL)
-                }
-            }
-        }
-        TaskList(state.tasks)
+        TaskList(state.tasks, actions.onOpenTask)
+        state.sessions?.let { SessionsDialog(it, actions.onCloseSessions) }
         if (state.activities.isNotEmpty()) {
             HorizontalDivider()
             ActivityList(state.activities)
@@ -299,7 +288,10 @@ private fun ActivityList(groups: List<ActivityGroup>) {
 
 /** The tasks of the period: each with its project, activity type and ticket, and its time. Nothing can be changed. */
 @Composable
-private fun TaskList(tasks: List<TrackerTask>) {
+private fun TaskList(
+    tasks: List<TrackerTask>,
+    open: (TrackerTask) -> Unit,
+) {
     val links = LocalUriHandler.current
     if (tasks.isEmpty()) {
         Text(TrackerText.NO_TASKS, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -311,7 +303,11 @@ private fun TaskList(tasks: List<TrackerTask>) {
                 horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(task.name, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        task.name,
+                        Modifier.clickable { open(task) }.testTag("tracker-task-open-$index"),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                     Text(
                         if (task.ticketUrl.isEmpty()) {
                             TrackerText.taskDetail(
@@ -342,7 +338,6 @@ private fun TaskList(tasks: List<TrackerTask>) {
 private fun SpentRowView(
     row: SpentRow,
     by: SpentBy,
-    picked: Boolean,
     onClick: () -> Unit,
 ) {
     val tag = "tracker-spent-${by.name.lowercase()}-${row.name}"
@@ -358,12 +353,7 @@ private fun SpentRowView(
         verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
-            Text(
-                row.name,
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
-            )
+            Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text(TrackerText.minutes(row.minutes), style = MaterialTheme.typography.bodyLarge)
         }
         LinearProgressIndicator(progress = { row.percent / PERCENT_FULL }, modifier = Modifier.fillMaxWidth())
@@ -377,3 +367,49 @@ private fun SpentRowView(
 }
 
 private const val PERCENT_FULL = 100f
+
+/** The sessions behind a row or a task, as the computer's page lists them when one is opened. */
+@Composable
+private fun SessionsDialog(
+    sessions: OpenSessions,
+    close: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = {
+            TextButton(
+                onClick = close,
+                Modifier.testTag("tracker-sessions-done"),
+            ) { Text(TrackerText.DONE) }
+        },
+        title = { Text(sessions.title) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).testTag("tracker-sessions"),
+                verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+            ) {
+                when {
+                    !sessions.sent -> Text(TrackerText.SESSIONS_NOT_SENT)
+                    sessions.lines.isEmpty() -> Text(TrackerText.NO_SESSIONS)
+                }
+                sessions.lines.forEachIndexed { index, line ->
+                    Column(Modifier.testTag("tracker-session-$index")) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+                            Text(
+                                "${line.start} – ${line.end}",
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(TrackerText.minutes(line.minutes), style = MaterialTheme.typography.bodyLarge)
+                        }
+                        Text(
+                            "${line.tool} · ${line.project} · ${line.ticket} · ${line.session}",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        },
+    )
+}

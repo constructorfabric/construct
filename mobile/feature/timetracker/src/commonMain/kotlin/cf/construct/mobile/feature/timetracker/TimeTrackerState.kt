@@ -37,6 +37,28 @@ data class ActivityRow(
     val review: Boolean,
 )
 
+/** One session of an opened row: when it first and last counted in the row, its share of the row, and what it is. */
+data class SessionLine(
+    val start: String,
+    val end: String,
+    val minutes: Int,
+    val tool: String,
+    val project: String,
+    val ticket: String,
+    /** The first characters of the id of the session. */
+    val session: String,
+)
+
+/**
+ * The sessions behind a row of the time spent or a task, as the computer's page lists them when one is opened: the
+ * earliest first. [sent] is false when the computer sent none for it (a copy from before, or a row it left out).
+ */
+data class OpenSessions(
+    val title: String,
+    val lines: List<SessionLine>,
+    val sent: Boolean,
+)
+
 /** A group of the common list with only its activities that have time in the period. */
 data class ActivityGroup(
     val name: String,
@@ -72,10 +94,10 @@ data class TimeTrackerState(
     val sessionCount: Int = 0,
     /** The time spent by [by]: the longest first, and no ticket last. */
     val spent: List<SpentRow> = emptyList(),
-    /** The tasks of the period, the longest first; only those of [only] when the person picked a row. */
+    /** The tasks of the period, the longest first. */
     val tasks: List<TrackerTask> = emptyList(),
-    /** The row of [spent] whose tasks alone are listed, or null for all of them. */
-    val only: String? = null,
+    /** The sessions of the row or task the person opened, or null when none is open. */
+    val sessions: OpenSessions? = null,
     /** The groups of the common list with the activities that have time, in the list's order. */
     val activities: List<ActivityGroup> = emptyList(),
 ) {

@@ -24,7 +24,9 @@ struct TimeTrackerPage: View {
 struct TimeTrackerActions {
     let showSpan: (TrackerSpan) -> Void
     let showBy: (SpentBy) -> Void
-    let showOnly: (String?) -> Void
+    let openRow: (String) -> Void
+    let openTask: (TrackerTask) -> Void
+    let closeSessions: () -> Void
     let previous: () -> Void
     let next: () -> Void
     let showToday: () -> Void
@@ -47,7 +49,9 @@ final class TimeTrackerModel: ObservableObject {
         TimeTrackerActions(
             showSpan: holder.showSpan,
             showBy: holder.showBy,
-            showOnly: holder.showOnly,
+            openRow: holder.openRow,
+            openTask: holder.openTask,
+            closeSessions: holder.closeSessions,
             previous: holder.previous,
             next: holder.next,
             showToday: holder.showToday,

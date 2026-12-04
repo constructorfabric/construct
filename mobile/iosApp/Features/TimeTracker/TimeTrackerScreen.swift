@@ -33,6 +33,17 @@ struct TimeTrackerContent: View {
 
     private var page: some View {
         ScrollView {
+            content
+        }
+        .sheet(isPresented: Binding(get: { state.sessions != nil }, set: { if !$0 { actions.closeSessions() } })) {
+            if let sessions = state.sessions {
+                TrackerSessionsSheet(sessions: sessions, close: actions.closeSessions)
+            }
+        }
+    }
+
+    private var content: some View {
+        Group {
             VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
                 SyncNoticeRow()
                 VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
@@ -206,8 +217,8 @@ private struct TrackerNumbers: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("tracker-by")
                 ForEach(state.spent, id: \.name) { row in
-                    Button { actions.showOnly(row.name) } label: {
-                        SpentRowView(row: row, grouping: state.by, picked: state.only == row.name)
+                    Button { actions.openRow(row.name) } label: {
+                        SpentRowView(row: row, grouping: state.by)
                     }
                     .buttonStyle(.plain)
                 }
@@ -220,25 +231,13 @@ private struct TrackerNumbers: View {
                     .font(.system(size: ConstructTheme.TextSize.section, weight: .semibold))
                     .foregroundColor(ConstructTheme.color(.foreground))
                     .accessibilityAddTraits(.isHeader)
-                if let only = state.only {
-                    HStack(spacing: ConstructTheme.Space.small) {
-                        Text(TimeTrackerText.only(only))
-                            .font(.system(size: ConstructTheme.TextSize.caption))
-                            .foregroundColor(ConstructTheme.color(.mutedForeground))
-                        Spacer(minLength: ConstructTheme.Space.medium)
-                        Button(TimeTrackerText.showAll) { actions.showOnly(nil) }
-                            .font(.system(size: ConstructTheme.TextSize.caption, weight: .semibold))
-                            .tint(ConstructTheme.color(.primary))
-                            .accessibilityIdentifier("tracker-show-all")
-                    }
-                }
                 if state.tasks.isEmpty {
                     Text(TimeTrackerText.noTasks)
                         .font(.system(size: ConstructTheme.TextSize.secondary))
                         .foregroundColor(ConstructTheme.color(.mutedForeground))
                 }
                 ForEach(Array(state.tasks.enumerated()), id: \.offset) { index, task in
-                    TaskRow(task: task, index: index)
+                    TaskRow(task: task, index: index) { actions.openTask(task) }
                 }
             }
             if !state.activities.isEmpty {
@@ -308,8 +307,6 @@ private struct ActivityRowView: View {
 private struct SpentRowView: View {
     let row: SpentRow
     let grouping: SpentBy
-    /// Whether the task list shows only this row's tasks.
-    let picked: Bool
 
     private var detail: String {
         let base = "\(row.percent)% · \(TimeTrackerText.tasks(row.tasks))"
@@ -320,7 +317,7 @@ private struct SpentRowView: View {
         VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.name)
-                    .font(.system(size: ConstructTheme.TextSize.body, weight: picked ? .semibold : .regular))
+                    .font(.system(size: ConstructTheme.TextSize.body))
                 Spacer(minLength: ConstructTheme.Space.medium)
                 Text(TimeTrackerText.minutes(row.minutes))
                     .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
@@ -335,7 +332,7 @@ private struct SpentRowView: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("tracker-spent-\(row.name)")
     }
 

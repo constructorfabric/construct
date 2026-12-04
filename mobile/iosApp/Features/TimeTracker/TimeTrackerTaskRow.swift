@@ -5,13 +5,20 @@ import SwiftUI
 struct TaskRow: View {
     let task: TrackerTask
     let index: Int
+    /// Opens the sessions behind the task.
+    let open: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
             VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
-                Text(task.name)
-                    .font(.system(size: ConstructTheme.TextSize.body))
-                    .foregroundColor(ConstructTheme.color(.foreground))
+                Button(action: open) {
+                    Text(task.name)
+                        .font(.system(size: ConstructTheme.TextSize.body))
+                        .foregroundColor(ConstructTheme.color(.foreground))
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tracker-task-open-\(index)")
                 Text(meta)
                     .font(.system(size: ConstructTheme.TextSize.caption))
                     .foregroundColor(ConstructTheme.color(.mutedForeground))
@@ -31,7 +38,7 @@ struct TaskRow: View {
         var ticket = AttributedString(TimeTrackerText.ticket(task))
         if !task.ticketUrl.isEmpty, let url = URL(string: task.ticketUrl) {
             ticket.link = url
-            ticket.foregroundColor = ConstructTheme.color(.primary)
+            ticket.foregroundColor = ConstructTheme.color(.linkForeground)
         }
         text.append(ticket)
         return text

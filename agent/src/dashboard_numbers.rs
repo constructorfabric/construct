@@ -648,6 +648,102 @@ pub struct TrackerLine {
     pub ticket_url: String,
 }
 
+/// One session behind the Time tracker of some days, as the phone lists it: the tool, the first
+/// characters of its id, its project as the page names it, and its ticket.
+pub struct TrackerSession {
+    pub tool: String,
+    pub id: String,
+    pub project: String,
+    pub ticket: String,
+}
+
+/// A session's time in one group of the Time tracker: the index of the session, the first and last
+/// minute it counted in the group (since the epoch), and its share of the group in whole minutes.
+pub type TrackerSpan = (usize, i64, i64, u64);
+
+/// The groups of one kind of the Time tracker, each with the sessions in it.
+pub type TrackerGroups = Vec<(String, Vec<TrackerSpan>)>;
+
+/// The sessions behind the Time tracker over `days`, and for each project, activity, ticket and
+/// task (by the parts a [`TrackerLine`] has) the sessions in it: what the page lists when a row is
+/// opened. The groups of a kind are the rows of the tracker, under the same names.
+///
+/// # Errors
+/// Fails when the days are not usable.
+pub fn tracker_sessions(
+    sessions: &[SessionMinutes],
+    days: &[Day],
+    hidden_projects: &[String],
+    project_names: &BTreeMap<String, String>,
+) -> Result<(Vec<TrackerSession>, BTreeMap<&'static str, TrackerGroups>), DaysError> {
+    let spec = Spec {
+        kind: Some(Kind::Person),
+        hidden_projects: hidden_projects.to_vec(),
+        project_names: project_names.clone(),
+        ..Spec::default()
+    };
+    let selection = select(sessions, days, &spec);
+    let mut index: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut listed: Vec<TrackerSession> = Vec::new();
+    let mut groups = BTreeMap::new();
+    for (label, grouping) in [
+        ("project", Grouping::Project),
+        ("activity", Grouping::Activity),
+        ("ticket", Grouping::Ticket),
+        ("task", Grouping::Line),
+    ] {
+        let (_, spans) = rules::calculate_spans(
+            &selection.kept,
+            days,
+            Kind::Person,
+            grouping,
+            &selection.shown,
+        )?;
+        let mut rows = Vec::new();
+        for (group, list) in spans {
+            let rows_of: Vec<TrackerSpan> = list
+                .iter()
+                .map(|span| {
+                    let at = *index.entry(span.session).or_insert_with(|| {
+                        let session = &selection.kept[span.session];
+                        listed.push(TrackerSession {
+                            tool: session.tool.clone(),
+                            id: session.session.chars().take(8).collect(),
+                            project: selection
+                                .shown
+                                .get(&session.project)
+                                .unwrap_or(&session.project)
+                                .clone(),
+                            ticket: if session.ticket.is_empty() {
+                                NO_TICKET.to_owned()
+                            } else {
+                                session.ticket.clone()
+                            },
+                        });
+                        listed.len() - 1
+                    });
+                    let minutes = (span.parts + PARTS_PER_MINUTE / 2) / PARTS_PER_MINUTE;
+                    (at, span.first, span.last, minutes)
+                })
+                .collect();
+            // A task is named by its name, product, activity, ticket and project, as its line.
+            let name = if grouping == Grouping::Line {
+                line_parts(&group).map_or(
+                    group.clone(),
+                    |[name, product, activity, ticket, project, ..]| {
+                        [name, product, activity, ticket, project].join("\u{1f}")
+                    },
+                )
+            } else {
+                group
+            };
+            rows.push((name, rows_of));
+        }
+        groups.insert(label, rows);
+    }
+    Ok((listed, groups))
+}
+
 /// The Time tracker over `days`: the tasks of the person's own sessions, each with its time, and the
 /// total and the minutes of each day. The hidden projects and the names are the page's, so the numbers
 /// are those of the computer; the lines add up to the total.

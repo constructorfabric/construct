@@ -7,8 +7,12 @@ import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.DayMinutes
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.SessionGroup
+import cf.construct.mobile.core.model.SessionSpan
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerActivity
+import cf.construct.mobile.core.model.TrackerSession
+import cf.construct.mobile.core.model.TrackerSessions
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -70,6 +74,44 @@ class TimeTrackerHolderTest {
             task("Plan the release", "atlas", "Planning", "ATL-1", 60),
             task("Size the market", "atlas", "Market research", "No ticket", 30),
             task("Fix the login", "bravo", "Planning", "BRV-7", 30),
+        )
+
+    /** The sessions behind the day: two of atlas, and one of them behind its first task. */
+    private val behind =
+        TrackerSessions(
+            base = 29_388_000,
+            sessions =
+                listOf(
+                    TrackerSession("claude-code", "aaaa1111", "atlas", "ATL-1"),
+                    TrackerSession("codex", "bbbb2222", "atlas", "No ticket"),
+                ),
+            groups =
+                mapOf(
+                    "project" to
+                        listOf(
+                            SessionGroup(
+                                "atlas",
+                                listOf(SessionSpan(1, 600, 629, 30), SessionSpan(0, 540, 599, 60)),
+                            ),
+                        ),
+                    "task" to
+                        listOf(
+                            SessionGroup(
+                                listOf(
+                                    "Plan the release",
+                                    "Atlas",
+                                    "Planning",
+                                    "ATL-1",
+                                    "atlas",
+                                ).joinToString("\u001f"),
+                                listOf(SessionSpan(0, 540, 599, 60)),
+                            ),
+                            SessionGroup(
+                                listOf("Folded task", "Atlas", "Planning", "ATL-1", "atlas").joinToString("\u001f"),
+                                listOf(SessionSpan(1, 600, 619, 20)),
+                            ),
+                        ),
+                ),
         )
 
     private fun period(
@@ -235,31 +277,43 @@ class TimeTrackerHolderTest {
         }
 
     @Test
-    fun aPickedRowListsOnlyItsTasksUntilItIsPickedAgainOrTheGroupingChanges() =
+    fun aRowOrATaskOpensItsSessionsTheEarliestFirstAndSaysWhenNoneWereSent() =
         runTest {
             val copy = copy()
-            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18")
+            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18").copy(sessions = behind)
             val holder = holder(copy)
             runCurrent()
 
-            holder.showOnly("bravo")
-            runCurrent()
-            assertEquals("bravo", holder.state.value.only)
+            holder.openRow("atlas")
+            val opened = holder.state.value.sessions
+            assertEquals("atlas", opened?.title)
+            assertEquals(true, opened?.sent)
+            assertEquals(listOf("aaaa1111", "bbbb2222"), opened?.lines?.map { it.session })
+            assertEquals(listOf(60, 30), opened?.lines?.map { it.minutes })
+            assertEquals("claude-code", opened?.lines?.first()?.tool)
+            holder.openTask(tasks.first())
             assertEquals(
-                listOf("Fix the login"),
-                holder.state.value.tasks
-                    .map { it.name },
+                listOf("aaaa1111"),
+                holder.state.value.sessions
+                    ?.lines
+                    ?.map { it.session },
             )
-            assertEquals(2, holder.state.value.spent.size)
-            holder.showOnly("bravo")
-            runCurrent()
-            assertEquals(null, holder.state.value.only)
-            assertEquals(3, holder.state.value.tasks.size)
-            holder.showOnly("atlas")
-            holder.showBy(SpentBy.ACTIVITY)
-            runCurrent()
-            assertEquals(null, holder.state.value.only)
-            assertEquals(3, holder.state.value.tasks.size)
+            holder.openRow("bravo")
+            assertEquals(
+                false,
+                holder.state.value.sessions
+                    ?.sent,
+            )
+            // The folded row opens the sessions of the tasks of its project and ticket that are not listed.
+            holder.openTask(TrackerTask("Other tasks", "", "Other", "ATL-1", "atlas", 20, 1))
+            assertEquals(
+                listOf("bbbb2222"),
+                holder.state.value.sessions
+                    ?.lines
+                    ?.map { it.session },
+            )
+            holder.closeSessions()
+            assertEquals(null, holder.state.value.sessions)
         }
 
     @Test

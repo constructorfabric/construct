@@ -73,7 +73,14 @@
 //!   work and quote no message is what the setup instruction asks, not something the agent can
 //!   check. An item over [`ITEM_MAX`] folds its last tasks into rows called [`OTHER_TASKS`], one for
 //!   each project and ticket, and carries `"cut": true`; its tasks still add up, and
-//!   `by_activity` stays whole.
+//!   `by_activity` stays whole. Each `tracker` item is followed by a `tracker-sessions` item of
+//!   the same `period` and `start`: the `sessions` behind it (each `[tool, id, project, ticket]`,
+//!   the id cut to 8 characters), and the `groups` by `project`, `activity`, `ticket` and `task`
+//!   (a task named by its `name`, `product`, `activity`, `ticket` and `project` joined by
+//!   `U+001F`), each `[name, spans]` with a span `[session, first, last, minutes]`: the first and
+//!   last minute counted from `base`, the period's first minute, and the session's share of the
+//!   group. One over [`ITEM_MAX`] leaves out the tasks with the least time first and carries
+//!   `"cut": true`.
 //!
 //! Every command that lists takes `after`, the `next` of the page before,
 //! and answers a page of about [`BUDGET`] bytes (and at least one item). `next` is a position in
@@ -1318,6 +1325,88 @@ impl Engine {
         })
     }
 
+    /// The sessions behind a period of the Time tracker, by project, activity, ticket and task, for
+    /// the phone to list when a row is opened. The minutes are counted from `base`, the first
+    /// minute of the period. An item over [`ITEM_MAX`] leaves out the tasks with the least time
+    /// first, then the activities, and carries `"cut": true`.
+    fn sessions_item(dash: &Dash, entry: &Entry) -> Value {
+        let head = json!({
+            "kind": "tracker-sessions",
+            "period": if entry.week { "week" } else { "day" },
+            "start": entry.start.format("%Y-%m-%d").to_string(),
+        });
+        let Some((_, data)) = dash.data.iter().find(|(s, _)| *s == Source::AiSessions) else {
+            return head;
+        };
+        let Some(days) = dashboard_numbers::days_of(&Value::Array(entry.days.clone())).ok() else {
+            return head;
+        };
+        let base = days.iter().map(|d| d.start).min().unwrap_or(0);
+        let Ok((sessions, groups)) =
+            dashboard_numbers::tracker_sessions(&data.sessions, &days, &dash.hidden, &dash.names)
+        else {
+            return head;
+        };
+        let mut groups: Vec<(&str, dashboard_numbers::TrackerGroups)> =
+            groups.into_iter().collect();
+        for (_, rows) in &mut groups {
+            rows.sort_by_key(|(name, spans)| {
+                (
+                    std::cmp::Reverse(spans.iter().map(|s| s.3).sum::<u64>()),
+                    name.clone(),
+                )
+            });
+        }
+        let build = |groups: &[(&str, dashboard_numbers::TrackerGroups)], cut: bool| {
+            let mut item = head.clone();
+            item["base"] = json!(base);
+            item["sessions"] = json!(
+                sessions
+                    .iter()
+                    .map(|s| json!([s.tool, s.id, s.project, s.ticket]))
+                    .collect::<Vec<_>>()
+            );
+            item["groups"] = Value::Object(
+                groups
+                    .iter()
+                    .map(|(kind, rows)| {
+                        let rows: Vec<Value> = rows
+                            .iter()
+                            .map(|(name, spans)| {
+                                let spans: Vec<Value> = spans
+                                    .iter()
+                                    .map(|(i, first, last, minutes)| {
+                                        json!([i, first - base, last - base, minutes])
+                                    })
+                                    .collect();
+                                json!([name, spans])
+                            })
+                            .collect();
+                        ((*kind).to_owned(), Value::Array(rows))
+                    })
+                    .collect(),
+            );
+            if cut {
+                item["cut"] = json!(true);
+            }
+            item
+        };
+        let mut item = build(&groups, false);
+        for kind in ["task", "activity", "ticket", "project"] {
+            while item.to_string().len() > ITEM_MAX {
+                let Some((_, rows)) = groups
+                    .iter_mut()
+                    .find(|(k, rows)| *k == kind && !rows.is_empty())
+                else {
+                    break;
+                };
+                rows.pop();
+                item = build(&groups, true);
+            }
+        }
+        item
+    }
+
     fn numbers_item(&self, dash: &Dash, entry: &Entry) -> Value {
         let input = json!({ "widget": entry.widget, "days": entry.days });
         let key = format!(
@@ -1410,12 +1499,24 @@ impl Engine {
         let began = Instant::now();
         let mut items = Vec::new();
         let mut size = 0;
+        // Each entry is two steps: its item, then, for the Time tracker, the sessions behind it.
+        let steps = dash.entries.len() * 2;
+        let skipped = |at: usize| at % 2 == 1 && !dash.entries[at / 2].tracker;
         let mut at = ask.after;
-        while let Some(entry) = dash.entries.get(at) {
+        while at < steps {
+            if skipped(at) {
+                at += 1;
+                continue;
+            }
             if !items.is_empty() && began.elapsed() >= self.page_time {
                 break;
             }
-            let item = limited(self.numbers_item(&dash, entry));
+            let entry = &dash.entries[at / 2];
+            let item = if at.is_multiple_of(2) {
+                limited(self.numbers_item(&dash, entry))
+            } else {
+                Self::sessions_item(&dash, entry)
+            };
             let length = item.to_string().len();
             if !items.is_empty() && size + length > BUDGET {
                 break;
@@ -1424,7 +1525,10 @@ impl Engine {
             items.push(item);
             at += 1;
         }
-        let next = (at < dash.entries.len()).then_some(at);
+        while at < steps && skipped(at) {
+            at += 1;
+        }
+        let next = (at < steps).then_some(at);
         answer(&dash.token, &items, next)
     }
 }

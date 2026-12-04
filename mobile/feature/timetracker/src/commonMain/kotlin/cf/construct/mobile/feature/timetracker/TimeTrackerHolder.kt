@@ -5,8 +5,11 @@ import cf.construct.mobile.core.database.DatabaseConstruct
 import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.ActivityTotal
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.SessionGroup
+import cf.construct.mobile.core.model.SessionSpan
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerActivity
+import cf.construct.mobile.core.model.TrackerSessions
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.CancellationException
@@ -69,13 +72,16 @@ class TimeTrackerHolder(
         val span: TrackerSpan = TrackerSpan.DAY,
         val day: LocalDate? = null,
         val by: SpentBy = SpentBy.PROJECT,
-        val only: String? = null,
     )
 
     private val choice = MutableStateFlow(Choice())
     private val mutableState = MutableStateFlow(TimeTrackerState())
     val state: StateFlow<TimeTrackerState> = mutableState.asStateFlow()
     private var watching: Job? = null
+
+    /** The period on screen, whose sessions a row opens, and the computer's zone they are shown in. */
+    private var shown: TimeTrackerPeriod? = null
+    private var zone: TimeZone = TimeZone.currentSystemDefault()
 
     init {
         refresh()
@@ -93,10 +99,107 @@ class TimeTrackerHolder(
 
     fun showSpan(span: TrackerSpan) = choice.update { it.copy(span = span) }
 
-    fun showBy(by: SpentBy) = choice.update { it.copy(by = by, only = null) }
+    fun showBy(by: SpentBy) = choice.update { it.copy(by = by) }
 
-    /** Lists only the tasks of the row [name] of the time spent; the same row again, or null, lists them all. */
-    fun showOnly(name: String?) = choice.update { it.copy(only = if (it.only == name) null else name) }
+    /** Opens the sessions of the row [name] of the time spent, as it is added up now. */
+    fun openRow(name: String) {
+        val kind =
+            when (mutableState.value.by) {
+                SpentBy.PROJECT -> "project"
+                SpentBy.ACTIVITY -> "activity"
+                SpentBy.TICKET -> "ticket"
+            }
+        open(name, kind, name)
+    }
+
+    /**
+     * Opens the sessions of [task]. The row of the tasks the computer folded opens those of the tasks of its
+     * project and ticket that are not listed.
+     */
+    fun openTask(task: TrackerTask) {
+        if (task.name != OTHER_TASKS) {
+            open(task.name, "task", keyOf(task))
+            return
+        }
+        val listed =
+            mutableState.value.tasks
+                .map(::keyOf)
+                .toSet()
+        val folded =
+            shown
+                ?.sessions
+                ?.groups
+                ?.get("task")
+                .orEmpty()
+                .filter { group ->
+                    val parts = group.name.split(SEP)
+                    group.name !in listed &&
+                        parts.getOrNull(PROJECT_PART) == task.project &&
+                        parts.getOrNull(TICKET_PART).orEmpty().ifEmpty { NO_TICKET } ==
+                        task.ticket.ifEmpty { NO_TICKET }
+                }
+        val spans =
+            folded
+                .flatMap { it.spans }
+                .groupBy { it.session }
+                .map { (session, list) ->
+                    SessionSpan(session, list.minOf { it.first }, list.maxOf { it.last }, list.sumOf { it.minutes })
+                }
+        show(task.name, shown?.sessions, SessionGroup(task.name, spans).takeIf { folded.isNotEmpty() })
+    }
+
+    private fun keyOf(task: TrackerTask) =
+        listOf(task.name, task.product, task.activity, task.ticket, task.project).joinToString(SEP)
+
+    /** Closes the sessions that are open. */
+    fun closeSessions() = mutableState.update { it.copy(sessions = null) }
+
+    private fun open(
+        title: String,
+        kind: String,
+        key: String,
+    ) {
+        val behind = shown?.sessions
+        show(title, behind, behind?.groups?.get(kind)?.firstOrNull { it.name == key })
+    }
+
+    private fun show(
+        title: String,
+        behind: TrackerSessions?,
+        group: SessionGroup?,
+    ) {
+        val lines =
+            if (behind == null || group == null) {
+                emptyList()
+            } else {
+                group.spans.sortedBy { it.first }.map { span ->
+                    val session = behind.sessions[span.session]
+                    SessionLine(
+                        start = clockOf(behind.base + span.first),
+                        end = clockOf(behind.base + span.last + 1),
+                        minutes = span.minutes,
+                        tool = session.tool,
+                        project = session.project,
+                        ticket = session.ticket,
+                        session = session.id,
+                    )
+                }
+            }
+        mutableState.update { it.copy(sessions = OpenSessions(title, lines, sent = group != null)) }
+    }
+
+    /** A minute since the epoch as the computer's clock shows it: the time, and the day before it in a week. */
+    private fun clockOf(minute: Long): String {
+        val at = Instant.fromEpochSeconds(minute * SECONDS_PER_MINUTE).toLocalDateTime(zone)
+        val time = "${at.hour.toString().padStart(2, '0')}:${at.minute.toString().padStart(2, '0')}"
+        return if (mutableState.value.span ==
+            TrackerSpan.WEEK
+        ) {
+            "${at.day} ${MONTHS[at.month.number - 1]} $time"
+        } else {
+            time
+        }
+    }
 
     /** One day back, or one week back when the page counts weeks. No limit: the copy may hold nothing there. */
     fun previous() = move(-1)
@@ -129,7 +232,7 @@ class TimeTrackerHolder(
             mutableState.update { it.copy(loading = false, failure = UNREADABLE) }
             return
         }
-        val zone = zoneOf(remembered.zone)
+        zone = zoneOf(remembered.zone)
         val today = now().toLocalDateTime(zone).date
         val day = chosen.day?.let { minOf(it, today) } ?: today
         val first = first(chosen.span, day)
@@ -155,7 +258,8 @@ class TimeTrackerHolder(
         }
         when (val read = construct.getTimeTracker(chosen.span, first.toString())) {
             is Outcome.Ok -> {
-                mutableState.value = base.withPeriod(read.value, chosen.only)
+                shown = read.value
+                mutableState.value = base.withPeriod(read.value)
             }
 
             is Outcome.Failed -> {
@@ -169,21 +273,14 @@ class TimeTrackerHolder(
         }
     }
 
-    private fun TimeTrackerState.withPeriod(
-        period: TimeTrackerPeriod,
-        only: String?,
-    ): TimeTrackerState {
+    private fun TimeTrackerState.withPeriod(period: TimeTrackerPeriod): TimeTrackerState {
         val tasks = period.tasks.sortedWith(compareBy({ -it.minutes }, { it.name }))
-        val spent = spentRows(tasks, by, period.totalMinutes, period.byActivity)
-        // A row the period does not have lists all the tasks.
-        val picked = only?.takeIf { name -> spent.any { it.name == name } }
         return copy(
             sent = true,
             totalMinutes = period.totalMinutes,
             sessionCount = period.sessionCount,
-            spent = spent,
-            tasks = if (picked == null) tasks else tasks.filter { nameOf(it, by) == picked },
-            only = picked,
+            spent = spentRows(tasks, by, period.totalMinutes, period.byActivity),
+            tasks = tasks,
             activities = activityGroups(tasks, period.activities, period.byActivity),
         )
     }
@@ -192,6 +289,12 @@ class TimeTrackerHolder(
         const val UNREADABLE = "the copy could not be read"
         const val DAYS_PER_WEEK = 7
         const val NO_TICKET = "No ticket"
+        const val SEP = "\u001f"
+        const val OTHER_TASKS = "Other tasks"
+        const val TICKET_PART = 3
+        const val PROJECT_PART = 4
+        const val SECONDS_PER_MINUTE = 60L
+        val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
         fun length(span: TrackerSpan) = if (span == TrackerSpan.WEEK) DAYS_PER_WEEK else 1
 
