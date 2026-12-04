@@ -71,7 +71,7 @@ import type {
   ProfileResult,
   VersionResult,
 } from './memory-protocol';
-import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL } from './agent-status';
+import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import type { AgentStatus, ConstructAgentApi } from './agent-status';
 import {
   PHONE_OPEN_CHANNEL,
@@ -106,6 +106,7 @@ const api: ConstructAgentApi = {
   unpairPhone: (id) => ipcRenderer.invoke(PHONE_UNPAIR_CHANNEL, id) as Promise<PhoneActionResult>,
   getStatus: () => ipcRenderer.invoke(STATUS_CHANNEL) as Promise<AgentStatus>,
   getNeedsMove: () => ipcRenderer.invoke(NEEDS_MOVE_CHANNEL) as Promise<boolean>,
+  getUserName: () => ipcRenderer.invoke(USER_NAME_CHANNEL) as Promise<string>,
   getSettings: () => ipcRenderer.invoke(SETTINGS_GET_CHANNEL) as Promise<SettingsResult>,
   saveModel: (input) => ipcRenderer.invoke(SETTINGS_SAVE_CHANNEL, input) as Promise<SettingsResult>,
   testModel: (input) =>

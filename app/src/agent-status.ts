@@ -119,10 +119,13 @@ export type ConstructAgentApi = ModelSettingsApi &
     readonly getStatus: () => Promise<AgentStatus>;
     /** `true` when the app runs from a place macOS will remove, so no login service was set up. */
     readonly getNeedsMove: () => Promise<boolean>;
+    /** The person's first name, for the greeting; empty when the system does not tell it. */
+    readonly getUserName: () => Promise<string>;
   };
 
 export const STATUS_CHANNEL = 'agent:status';
 export const NEEDS_MOVE_CHANNEL = 'agent:needs-move';
+export const USER_NAME_CHANNEL = 'agent:user-name';
 
 /** Turns the agent's JSON reply line into a status; anything else is an error. */
 export function parseStatusReply(line: string): AgentStatus {

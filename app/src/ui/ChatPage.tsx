@@ -25,6 +25,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
   Spinner,
+  Text,
   useMessageScroller,
   useMessageScrollerScrollable,
 } from '@gears-frontx/ui-kit';
@@ -37,6 +38,7 @@ import { reasonText } from './chat-reasons';
 import { activeThread, isAnswering, isMoving, isWaiting, threadRows } from './chat-state';
 import type { Failed } from './chat-state';
 import { useDelayedLoader } from './components/useDelayedLoader';
+import { greeting } from './greeting';
 import { Markdown } from './markdown';
 import type { Chat } from './useChat';
 
@@ -82,8 +84,14 @@ export function ChatPage({
   profileAvailable,
   onOpenSettings,
   positions,
+  userName,
+  focusToken,
 }: {
   readonly chat: Chat;
+  /** The person's first name for the greeting of the empty chat; empty when it is not known. */
+  readonly userName: string;
+  /** Changes whenever the composer should take the focus, such as when the chat is opened. */
+  readonly focusToken: number;
   readonly positions: ThreadPositions;
   /** Whether the agent has a model; `false` only when it says so. */
   readonly modelSet: boolean;
@@ -252,7 +260,7 @@ export function ChatPage({
                   {item.node}
                 </MessageScrollerItem>
               ))}
-              {empty ? <EmptyChat onExample={chat.send} /> : null}
+              {empty ? <EmptyChat onExample={chat.send} userName={userName} /> : null}
             </MessageScrollerContent>
           </MessageScrollerViewport>
           <JumpToEnd />
@@ -281,7 +289,7 @@ export function ChatPage({
             </span>
           </Alert>
         ) : null}
-        <Composer chat={chat} />
+        <Composer chat={chat} focusToken={focusToken} />
       </div>
     </div>
   );
@@ -393,11 +401,18 @@ function FollowNewest({
   return null;
 }
 
-function EmptyChat({ onExample }: { readonly onExample: (message: string) => void }): ReactNode {
+function EmptyChat({
+  onExample,
+  userName,
+}: {
+  readonly onExample: (message: string) => void;
+  readonly userName: string;
+}): ReactNode {
   return (
     <Empty id="chat-empty" className={styles.empty}>
       <EmptyHeader>
-        <EmptyTitle render={<h1 />}>{t('EmptyChat.Title')}</EmptyTitle>
+        <EmptyTitle render={<h1 />}>{greeting(new Date().getHours(), userName)}</EmptyTitle>
+        {userName === '' ? null : <Text tone="muted">{t('EmptyChat.Sub')}</Text>}
       </EmptyHeader>
       <EmptyActions>
         {exampleKeys.map((key) => (
@@ -473,7 +488,13 @@ function FailureMessage({
   );
 }
 
-function Composer({ chat }: { readonly chat: Chat }): ReactNode {
+function Composer({
+  chat,
+  focusToken,
+}: {
+  readonly chat: Chat;
+  readonly focusToken: number;
+}): ReactNode {
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const thread = activeThread(chat.state);
@@ -483,7 +504,7 @@ function Composer({ chat }: { readonly chat: Chat }): ReactNode {
   // shut while an answer runs, since the person may send another message at any time.
   useEffect(() => {
     input.current?.focus();
-  }, [thread.key]);
+  }, [thread.key, focusToken]);
 
   const send = (): void => {
     // The draft stays when the chat refuses it (a conversation is still being read, or a new chat

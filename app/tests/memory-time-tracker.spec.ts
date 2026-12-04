@@ -75,7 +75,7 @@ test('Memory lists the projects and activities the Time tracker counted, under i
             : JSON.stringify({ status: 'running', version: '0.1.0', pid: 42 }),
     async (page) => {
       host.announce();
-      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Time tracker', level: 1 })).toBeVisible();
       const rows = page.locator('#spent-time-spent li');
       await expect(rows).toHaveCount(2);
@@ -142,7 +142,7 @@ test('forgetting an activity in Memory leaves the Time tracker, keeps its time, 
     },
     async (page) => {
       host.announce();
-      const tracker = page.getByRole('button', { name: 'Dashboard', exact: true });
+      const tracker = page.getByRole('button', { name: 'My tracker', exact: true });
       await tracker.click();
       const activities = page.getByRole('region', { name: 'Activities' });
       await expect(activities).toContainText('Market analysis');

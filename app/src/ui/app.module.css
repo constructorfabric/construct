@@ -11,6 +11,48 @@
   max-height: 100vh;
 }
 
+/* The chat and the page side by side, right of the sidebar. */
+.workspace {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.workspace > main {
+  flex: 1;
+  min-width: 0;
+}
+
+.user {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.avatar {
+  align-items: center;
+  background: var(--primary);
+  border-radius: 50%;
+  color: var(--primary-foreground);
+  display: grid;
+  flex: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  height: 1.75rem;
+  justify-content: center;
+  place-items: center;
+  width: 1.75rem;
+}
+
+.userName {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The toggle stands over the icons' column, so it does not move when the sidebar narrows. */
 .sidebarHeader {
   align-items: flex-start;

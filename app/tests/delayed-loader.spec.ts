@@ -275,7 +275,7 @@ test('moving through the pages with an agent that answers at once shows no loade
       await page.getByRole('button', { name: 'An earlier talk', exact: true }).click();
       await expect(page.getByText('An answer from before')).toBeVisible();
 
-      await go(page, 'Dashboard');
+      await go(page, 'My tracker');
       await expect(page.locator('#dashboard-none')).toBeVisible();
 
       await go(page, 'Memory');
@@ -299,7 +299,7 @@ test('with an agent that answers late each page shows its loader under its headi
     await expect(page.locator('#status-checking')).toBeVisible();
     await expect(page.locator('#agent-status')).toHaveText('running');
 
-    await go(page, 'Dashboard');
+    await go(page, 'My tracker');
     await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
     await expect(page.locator('#dashboard-reading')).toBeVisible();
     await expect(page.locator('#dashboard-none')).toBeVisible();
@@ -370,7 +370,7 @@ test('the loader of the Dashboard stays for half a second, measured in the page'
 }) => {
   await withSlowAgent(session, 400, async (page) => {
     const shownFor = timeLoader(page, '#dashboard-reading');
-    await go(page, 'Dashboard');
+    await go(page, 'My tracker');
     expectHeldForHalfASecond(await shownFor);
   });
 });

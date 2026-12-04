@@ -209,7 +209,7 @@ async function withAgent(
       } else {
         await page.reload();
       }
-      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
       await check(page, app);
       await expectNoStyleElements(page);
     },
@@ -790,7 +790,7 @@ test('the page reads the numbers of the real agent: an empty week says nothing t
 }) => {
   // The first start of the agent unpacks its database, which is longer than the default timeout.
   test.setTimeout(150_000);
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'My tracker', exact: true }).click();
   await expect(page.locator('#dashboard-empty')).toContainText('Nothing to show', {
     timeout: 120_000,
   });

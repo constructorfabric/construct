@@ -257,7 +257,7 @@ async function withAgent(
     async (page, app) => {
       await page.clock.install({ time: now });
       await page.reload();
-      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
       await check(page, app);
     },
   );

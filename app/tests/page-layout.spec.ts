@@ -56,8 +56,12 @@ test('every page keeps its content the same distance from the edge of the window
   await resize(app, page, 720, 480);
 
   const starts: Record<string, { left: number; top?: number }> = {};
-  for (const name of ['Dashboard', 'Memory', 'Status', 'Settings']) {
+  for (const name of ['My tracker', 'Memory', 'Status', 'Settings']) {
     await openPage(page, name);
+    // The chat stands beside a page as a column; the pages are measured without it.
+    if (await page.locator('#chat-close').isVisible()) {
+      await page.locator('#chat-close').click();
+    }
     const heading = page.locator('main h1');
     await expect(heading).toBeVisible();
     starts[name] = await offset(page, heading);
@@ -272,7 +276,7 @@ for (const state of dashboardStates) {
     await withStandIn(session, dashboardAgent([...state.widgets], state.problem), async (page) => {
       await page.clock.install({ time: now });
       await page.reload();
-      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
       for (const selector of state.loaded) {
         await expect(page.locator(selector)).toBeVisible();
       }

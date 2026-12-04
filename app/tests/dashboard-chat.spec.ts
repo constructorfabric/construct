@@ -49,7 +49,7 @@ function widgetOf(document: Document, id: string): Widget {
 const written = (document: Document): string => `${JSON.stringify(document, null, 2)}\n`;
 
 async function openDashboard(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'My tracker', exact: true }).click();
 }
 
 async function openChat(page: Page): Promise<void> {

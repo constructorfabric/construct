@@ -332,7 +332,7 @@ test('a running answer goes on while the person is on another page', async ({ pa
   await ask(page, 'long answer please');
   await expect(assistant(page)).toContainText('Part');
 
-  await goTo(page, 'Dashboard');
+  await goTo(page, 'My tracker');
   await expect(page.locator('#chat-thread')).toHaveCount(0);
   // Nothing happens when an answer is left alone, so there is nothing to wait for: the wait is the
   // time that leaving a page took to abort the provider before, with some to spare.
@@ -408,7 +408,7 @@ test('a thread scrolled up stays where it was after another page', async ({ page
     element.scrollTop = 0;
   });
   await expect.poll(() => atBottom(page)).toBe(false);
-  await goTo(page, 'Dashboard');
+  await goTo(page, 'My tracker');
   provider.release();
   await expect.poll(() => provider.sent()).toBe(60);
   await goTo(page, 'Chat');
@@ -421,7 +421,7 @@ test('a thread scrolled up stays where it was after another page', async ({ page
     element.scrollTop = element.scrollHeight;
   });
   await expect.poll(() => atBottom(page)).toBe(true);
-  await goTo(page, 'Dashboard');
+  await goTo(page, 'My tracker');
   await goTo(page, 'Chat');
   await expect.poll(() => atBottom(page)).toBe(true);
 });
