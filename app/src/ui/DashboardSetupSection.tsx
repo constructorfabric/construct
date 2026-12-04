@@ -146,9 +146,13 @@ function Report({
   );
 }
 
-/** What stops a run before it starts: no model, or collection off. */
-function blocker(modelSet: boolean, collecting: boolean): 'no-model' | 'collection-off' | null {
-  if (!modelSet) {
+/** What stops a run before it starts: no model when one is needed, or collection off. */
+function blocker(
+  modelSet: boolean,
+  claudeCode: boolean,
+  collecting: boolean,
+): 'no-model' | 'collection-off' | null {
+  if (!modelSet && !claudeCode) {
     return 'no-model';
   }
   return collecting ? null : 'collection-off';
@@ -163,13 +167,13 @@ function Starter({
 }: {
   readonly view: ReadyView;
   readonly modelSet: boolean;
-  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  /** Claude Code is the chosen answerer: the dashboard is built on it, and no model is needed. */
   readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onStart: () => void;
 }): ReactNode {
   const { status } = view;
-  const stopped = blocker(modelSet, collecting);
+  const stopped = blocker(modelSet, claudeCode, collecting);
   const failed = status.state === 'failed' || view.refused !== null;
   const label =
     failed && stopped === null
@@ -181,15 +185,10 @@ function Starter({
     <>
       {stopped === 'no-model' && (
         <Alert id="setup-no-model" role="status" className={styles.outcome}>
-          <span>
-            {t(claudeCode ? 'DashboardSetup.NoModelClaudeCode' : 'DashboardSetup.NoModel')}
-          </span>{' '}
-          {/* With Claude Code chosen the form of My model is not on the page to go to. */}
-          {!claudeCode && (
-            <Button id="setup-go-to-model" type="button" variant="link" onClick={goToModel}>
-              {t('DashboardSetup.GoToModel')}
-            </Button>
-          )}
+          <span>{t('DashboardSetup.NoModel')}</span>{' '}
+          <Button id="setup-go-to-model" type="button" variant="link" onClick={goToModel}>
+            {t('DashboardSetup.GoToModel')}
+          </Button>
         </Alert>
       )}
       {stopped === 'collection-off' && (
@@ -230,7 +229,7 @@ function Body({
 }: {
   readonly view: SetupView;
   readonly modelSet: boolean;
-  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  /** Claude Code is the chosen answerer: the dashboard is built on it, and no model is needed. */
   readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onStart: () => void;
@@ -273,7 +272,7 @@ function ReadyBody({
 }: {
   readonly view: ReadyView;
   readonly modelSet: boolean;
-  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  /** Claude Code is the chosen answerer: the dashboard is built on it, and no model is needed. */
   readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onStart: () => void;
@@ -348,7 +347,7 @@ export function DashboardSetupSection({
 }: {
   readonly setup: DashboardSetup;
   readonly modelSet: boolean;
-  /** Claude Code is the chosen answerer: the labels work with it, the dashboard build does not. */
+  /** Claude Code is the chosen answerer: the dashboard is built on it, and no model is needed. */
   readonly claudeCode: boolean;
   readonly collecting: boolean;
   readonly onOpenDashboard: () => void;

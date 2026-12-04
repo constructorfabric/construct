@@ -394,6 +394,8 @@ test('with no model the button explains why and the link goes to the model secti
   await withAgent(session, agent, async (page) => {
     await expect(start(page)).toBeDisabled();
     await expect(page.locator('#setup-no-model')).toContainText('No model is set');
+    // Claude Code builds it too, so the hint offers it.
+    await expect(page.locator('#setup-no-model')).toContainText('Choose Claude Code above');
     await expect(start(page)).toHaveAttribute('aria-describedby', 'setup-no-model');
     await shoot(page, 'setup-no-model');
     await shootChoice(page, 'choice-my-model');
@@ -404,7 +406,7 @@ test('with no model the button explains why and the link goes to the model secti
   });
 });
 
-test('with Claude Code chosen and no model saved the labels work and the dashboard build asks for My model', async ({
+test('with Claude Code chosen and no model saved the dashboard is built on Claude Code', async ({
   session,
 }) => {
   const agent = newAgent({ modelSet: false, harness: 'claude-code' });
@@ -412,15 +414,16 @@ test('with Claude Code chosen and no model saved the labels work and the dashboa
     await expect(page.locator('#harness-section-title').locator('xpath=..')).toContainText(
       'writes the labels of your tasks and activities in the Time tracker',
     );
-    await expect(page.locator('#setup-no-model')).toContainText(
-      'The task and activity labels work with Claude Code. Building the dashboard needs My model',
-    );
-    await expect(start(page)).toBeDisabled();
+    // No model is asked for: the run is offered as with a model.
+    await expect(page.locator('#setup-no-model')).toHaveCount(0);
+    await expect(start(page)).toHaveText('Enable my dashboard');
+    await expect(start(page)).toBeEnabled();
     await shoot(page, 'setup-claude-code');
     await shootChoice(page, 'choice-claude-code');
-    // The form of My model is not on the page, so there is no link to it.
-    await expect(page.locator('#setup-go-to-model')).toHaveCount(0);
-    expect(agent.lines).not.toContain('dashboard-setup-start');
+
+    await start(page).click();
+    await expect(steps(page)).toBeVisible();
+    expect(agent.lines).toContain('dashboard-setup-start');
   });
 });
 
