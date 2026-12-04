@@ -126,6 +126,8 @@ pub struct Chat {
     /// The tools of the setup session, and of a sub-agent of it.
     setup_tools: ChatTools,
     setup_sub_tools: ChatTools,
+    /// The setup session while the person has chosen Claude Code.
+    claude_setup: Option<Arc<crate::claude_setup::ClaudeSetup>>,
 }
 
 impl Chat {
@@ -157,6 +159,7 @@ impl Chat {
             sink,
             setup_tools: ChatTools::default(),
             setup_sub_tools: ChatTools::default(),
+            claude_setup: None,
         })
     }
 
@@ -223,6 +226,14 @@ impl Chat {
     #[must_use]
     pub fn with_claude_chat(mut self, harness: crate::claude_chat::ClaudeChat) -> Self {
         self.core = self.core.with_external(Arc::new(harness));
+        self
+    }
+
+    /// Run the setup session on `setup` while the person has chosen Claude Code, with or without
+    /// a model set. Call it before the chat is cloned.
+    #[must_use]
+    pub fn with_claude_setup(mut self, setup: crate::claude_setup::ClaudeSetup) -> Self {
+        self.claude_setup = Some(Arc::new(setup));
         self
     }
 

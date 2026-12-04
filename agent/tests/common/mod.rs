@@ -17,6 +17,8 @@ use std::time::Duration;
 #[cfg(unix)]
 pub mod bodies;
 #[cfg(unix)]
+pub mod claude;
+#[cfg(unix)]
 pub mod fake_host;
 #[cfg(unix)]
 pub mod hold;

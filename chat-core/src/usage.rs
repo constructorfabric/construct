@@ -22,11 +22,13 @@ pub struct Counter {
 }
 
 impl Counter {
-    pub(super) fn sent(&self, bytes: usize) {
+    /// Count `bytes` sent to the model; a harness outside the chat counts its own here.
+    pub fn sent(&self, bytes: usize) {
         self.sent.fetch_add(bytes as u64, Ordering::Relaxed);
     }
 
-    pub(super) fn received(&self, bytes: usize) {
+    /// Count `bytes` received from the model.
+    pub fn received(&self, bytes: usize) {
         self.received.fetch_add(bytes as u64, Ordering::Relaxed);
     }
 

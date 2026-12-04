@@ -81,6 +81,23 @@ pub(crate) struct Ready {
     root: PathBuf,
 }
 
+impl Ready {
+    /// `path`, as a tool of `claude` names it (from the root or in the folder), as a path in the
+    /// folder; `None` for one outside it.
+    pub(crate) fn inside(&self, path: &str) -> Option<String> {
+        let path = Path::new(path);
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.root.join(path)
+        };
+        full.strip_prefix(&self.root)
+            .ok()
+            .map(|inside| inside.to_string_lossy().into_owned())
+            .filter(|inside| !inside.is_empty())
+    }
+}
+
 /// One turn of a session.
 pub(crate) struct SessionTurn<'a> {
     /// Continue the session `id`, or start it.
@@ -100,6 +117,21 @@ impl ClaudeSession {
             search: None,
             idle: IDLE_LIMIT,
         }
+    }
+
+    pub(crate) fn with_program(mut self, path: PathBuf) -> Self {
+        self.program = Some(path);
+        self
+    }
+
+    pub(crate) fn with_search(mut self, search: Search) -> Self {
+        self.search = Some(search);
+        self
+    }
+
+    pub(crate) fn with_idle(mut self, idle: Duration) -> Self {
+        self.idle = idle;
+        self
     }
 
     fn find(&self, search: &Search) -> Option<PathBuf> {
@@ -315,21 +347,21 @@ impl ClaudeChat {
     /// Use the program at `path` instead of searching for `claude`.
     #[must_use]
     pub fn with_program(mut self, path: PathBuf) -> Self {
-        self.session.program = Some(path);
+        self.session = self.session.with_program(path);
         self
     }
 
     /// Search `search` for `claude`, not this process's own `PATH` and home.
     #[must_use]
     pub fn with_search(mut self, search: Search) -> Self {
-        self.session.search = Some(search);
+        self.session = self.session.with_search(search);
         self
     }
 
     /// Give a turn up after `idle` of silence.
     #[must_use]
     pub fn with_idle(mut self, idle: Duration) -> Self {
-        self.session.idle = idle;
+        self.session = self.session.with_idle(idle);
         self
     }
 
@@ -690,6 +722,32 @@ mod tests {
             cancel: &cancel,
         };
         content(&turn, false)
+    }
+
+    #[test]
+    fn a_path_a_tool_names_is_taken_as_one_in_the_folder_only_when_it_is_inside() {
+        let ready = Ready {
+            program: PathBuf::from("/bin/claude"),
+            search: Search {
+                path: None,
+                home: None,
+                system: false,
+                env: Vec::new(),
+            },
+            root: PathBuf::from("/w/space"),
+        };
+        for (path, inside) in [
+            (
+                "/w/space/dashboards/activity.json",
+                Some("dashboards/activity.json"),
+            ),
+            ("findings.json", Some("findings.json")),
+            ("/w/spaces/findings.json", None),
+            ("/elsewhere/findings.json", None),
+            ("/w/space", None),
+        ] {
+            assert_eq!(ready.inside(path).as_deref(), inside, "{path}");
+        }
     }
 
     /// Every argument of a chat turn, in order: the rules are the chat's security boundary.

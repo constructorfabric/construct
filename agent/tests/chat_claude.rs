@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 mod common;
 
+use common::claude::{after, call, delta, echo, success};
 use common::scripted::{Turn, provider};
 
 struct Rig {
@@ -163,41 +164,11 @@ impl Drop for Rig {
     }
 }
 
-/// The value after `flag` in `args`.
-fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
-    let at = args.iter().position(|a| a == flag).unwrap();
-    &args[at + 1]
-}
-
 fn conversation_of(events: &[Value]) -> String {
     events.iter().find(|e| e["event"] == "start").unwrap()["conversation"]
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-fn delta(text: &str) -> String {
-    json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,
-        "delta":{"type":"text_delta","text":text}}})
-    .to_string()
-}
-
-fn echo(lines: &[String]) -> String {
-    let mut script = String::new();
-    for l in lines {
-        let _ = writeln!(script, "printf '%s\\n' '{}'", l.replace('\'', "'\\''"));
-    }
-    script
-}
-
-fn success() -> String {
-    json!({"type":"result","subtype":"success","is_error":false,"result":"ok"}).to_string()
-}
-
-fn call(id: &str, name: &str, input: &Value) -> String {
-    json!({"type":"assistant","message":{"content":[
-        {"type":"tool_use","id":id,"name":name,"input":input}]}})
-    .to_string()
 }
 
 const MESSAGE: &str = "my secret plan is the blue door";

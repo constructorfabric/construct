@@ -17,6 +17,8 @@ pub mod claude_code;
 #[cfg(unix)]
 pub mod claude_model;
 #[cfg(unix)]
+pub mod claude_setup;
+#[cfg(unix)]
 pub mod claude_stream;
 #[cfg(unix)]
 pub mod dashboard;

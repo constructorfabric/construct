@@ -121,6 +121,9 @@ pub enum Step<'a> {
         name: &'a str,
         arguments: &'a str,
     },
+    /// A piece of the arguments of a call still being written; the whole call follows as
+    /// [`Step::Call`].
+    Arguments(&'a str),
     /// The result of the call `id`.
     Result { id: &'a str, text: &'a str },
     /// The harness's session that answers the turn: the chat notes it as the one that has seen the
@@ -771,6 +774,7 @@ impl Chat {
                 }
                 match step {
                     Step::Session(id) => session = Some(id.to_owned()),
+                    Step::Arguments(_) => {}
                     Step::Text(piece) => {
                         text.push_str(piece);
                         gone = !out(&Piece::Text(piece).event());
