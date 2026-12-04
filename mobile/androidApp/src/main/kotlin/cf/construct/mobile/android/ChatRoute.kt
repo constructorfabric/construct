@@ -65,6 +65,7 @@ internal fun ChatRoute(
                 fromChat = false
                 selected = it
             },
+            hasActions = selected == Page.Chat,
             pageActions = {
                 if (selected == Page.Chat) ChatListMenu(state, chat.holder::delete)
             },

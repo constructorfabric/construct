@@ -3,6 +3,7 @@ package cf.construct.mobile.android
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -98,6 +99,9 @@ class ModelSetupTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         rule.onNodeWithText("Settings").performClick()
         rule.waitUntil(WAIT_MS) { rule.onAllNodesWithText("Model").fetchSemanticsNodes().isNotEmpty() }
+        // The model setup is a page one step below the Settings list.
+        rule.onNodeWithText("Model").performClick()
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag("settings-address").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun fill(address: String) {

@@ -15,10 +15,12 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
@@ -32,6 +34,7 @@ import cf.construct.mobile.core.model.TrackerTask
 import cf.construct.mobile.feature.timetracker.TimeTrackerActions
 import cf.construct.mobile.feature.timetracker.TimeTrackerHolder
 import cf.construct.mobile.feature.timetracker.TimeTrackerScreen
+import cf.construct.mobile.feature.timetracker.TrackerExtras
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -115,6 +118,7 @@ class TimeTrackerPageTest {
     private fun show(
         copy: Construct,
         record: SyncRecord = SyncRecord(dashboardToken = "t", zone = "UTC", syncedAt = "2026-12-01T10:30:00Z"),
+        extras: TrackerExtras? = null,
     ) {
         lateinit var holder: TimeTrackerHolder
         compose.runOnUiThread {
@@ -141,6 +145,7 @@ class TimeTrackerPageTest {
                             onToday = holder::showToday,
                             onPick = holder::pick,
                         ),
+                        extras = extras,
                     )
                 }
             }
@@ -155,8 +160,22 @@ class TimeTrackerPageTest {
                 checkNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null)),
                 "tracker-shots",
             ).apply { mkdirs() }
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val bitmap = capture().asAndroidBitmap()
         File(folder, "$theme-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** A slow emulator can miss the capture's redraw deadline; the picture is taken again a few times. */
+    private fun capture(): androidx.compose.ui.graphics.ImageBitmap {
+        var last: Throwable? = null
+        repeat(CAPTURE_TRIES) {
+            try {
+                return compose.onRoot().captureToImage()
+            } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                last = failure
+                Thread.sleep(CAPTURE_PAUSE_MS)
+            }
+        }
+        throw checkNotNull(last)
     }
 
     private fun waitFor(tag: String) =
@@ -166,6 +185,34 @@ class TimeTrackerPageTest {
 
     @After
     fun stop() = scope.cancel()
+
+    @Test
+    fun thePlanTheTimePerAppAndATicketShowFromTheSampleData() {
+        // A debug build has the sample data; a release build has none, and hides these parts.
+        val extras = checkNotNull(trackerExtras())
+        show(copy(), extras = extras)
+        waitFor("tracker-total")
+        shot("day-with-extras")
+        compose.onNodeWithText("Websites").performScrollTo()
+        shot("unread")
+        compose.onNodeWithText("My tracker").performScrollTo()
+
+        compose.onNodeWithText("Plan").performClick()
+        compose.waitUntil(WAIT_MS) {
+            compose.onAllNodesWithText("Goals for today").fetchSemanticsNodes().isNotEmpty()
+        }
+        shot("plan")
+        compose.onNodeWithText("Delegate").performScrollTo()
+        shot("plan-matrix")
+
+        compose.onNodeWithText("My tracker").performScrollTo().performClick()
+        compose.onNodeWithTag("tracker-ticket-0").performScrollTo().performClick()
+        waitForText("Description")
+        shot("ticket")
+    }
+
+    private fun waitForText(text: String) =
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
     fun anEmptyCopyShowsTheEmptyState() {
@@ -253,3 +300,6 @@ class TimeTrackerPageTest {
         const val WAIT_MS = 10_000L
     }
 }
+
+private const val CAPTURE_TRIES = 8
+private const val CAPTURE_PAUSE_MS = 1500L

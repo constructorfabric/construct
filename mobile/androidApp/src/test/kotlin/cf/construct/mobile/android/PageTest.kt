@@ -8,7 +8,7 @@ class PageTest {
     @Test
     fun theNavigationBarHasTheFivePagesInOrder() {
         assertEquals(
-            listOf("Chat", "Memory", "Dashboard", "Glasshouse", "Settings"),
+            listOf("Chat", "Glasshouse", "Tracker", "Memory", "Settings"),
             Page.entries.map { it.name },
         )
     }

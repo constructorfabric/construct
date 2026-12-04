@@ -3,7 +3,7 @@
     <string name="app_name">Construct</string>
     <string name="page_chat">Chat</string>
     <string name="page_memory">Memory</string>
-    <string name="page_dashboard">Dashboard</string>
+    <string name="page_tracker">Tracker</string>
     <string name="page_glasshouse">Glasshouse</string>
     <string name="page_settings">Settings</string>
 </resources>

@@ -16,6 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.ViewModel
@@ -26,12 +29,15 @@ import cf.construct.mobile.core.chat.ChatCore
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.keys.ModelSettingsStore
+import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.feature.glasshouse.GlasshouseScreen
 import cf.construct.mobile.feature.memory.MemoryHolder
 import cf.construct.mobile.feature.memory.MemoryScreen
 import cf.construct.mobile.feature.settings.SettingsActions
 import cf.construct.mobile.feature.settings.SettingsHolder
+import cf.construct.mobile.feature.settings.SettingsOptions
 import cf.construct.mobile.feature.settings.SettingsScreen
+import cf.construct.mobile.feature.settings.ThemeChoice
 import cf.construct.mobile.feature.status.ComputerOperation
 import cf.construct.mobile.feature.status.ConnectionStatus
 import cf.construct.mobile.feature.status.ConnectionStatusKind
@@ -115,11 +121,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { ConstructTheme { AppContent() } }
+        val appearance = Appearance(this)
+        setContent {
+            var theme by remember { mutableStateOf(appearance.load()) }
+            ConstructTheme(theme) {
+                AppContent(theme) {
+                    theme = it
+                    appearance.save(it)
+                }
+            }
+        }
     }
 
+    @Suppress("LongMethod")
     @Composable
-    private fun AppContent() {
+    private fun AppContent(
+        theme: ThemeChoice,
+        onTheme: (ThemeChoice) -> Unit,
+    ) {
         val state by memory.holder.state.collectAsState()
         val settingsState by settings.holder.state.collectAsState()
         val trackerState by timeTracker.holder.state.collectAsState()
@@ -159,15 +178,26 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            Page.Dashboard -> {
+                            Page.Tracker -> {
                                 // The computer's Time tracker from the copy. A sync that only brings the copy up to
                                 // date changes the time of the last update, which the holder reads again.
                                 LaunchedEffect(syncState.lastSyncedAt) { timeTracker.holder.refresh() }
-                                TimeTrackerScreen(trackerState, timeTracker.actions)
+                                TimeTrackerScreen(trackerState, timeTracker.actions, extras = trackerExtras())
                             }
 
                             Page.Settings -> {
-                                SettingsScreen(settingsState, settings.actions) {
+                                SettingsScreen(
+                                    settingsState,
+                                    settings.actions,
+                                    options =
+                                        SettingsOptions(
+                                            extras = settingsExtras(),
+                                            theme = theme,
+                                            onTheme = onTheme,
+                                            onDeleteChats = { chat.holder.delete(DELETE_ALL_CONVERSATIONS) },
+                                            version = (application as ConstructApp).versionName,
+                                        ),
+                                ) {
                                     ComputerSettingsRow(connectionState, openComputer)
                                 }
                             }

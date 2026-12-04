@@ -3,29 +3,41 @@ package cf.construct.mobile.feature.memory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import cf.construct.mobile.core.designsystem.Badge
+import cf.construct.mobile.core.designsystem.Chevron
+import cf.construct.mobile.core.designsystem.DesignRow
+import cf.construct.mobile.core.designsystem.DesignTopBar
+import cf.construct.mobile.core.designsystem.RowDivider
 import cf.construct.mobile.core.designsystem.Spacing
+import cf.construct.mobile.core.designsystem.TitledCard
+import cf.construct.mobile.core.designsystem.Tone
+import cf.construct.mobile.core.designsystem.TrailText
 
-private const val LABEL_SHARE = 0.35f
+private const val OPEN_SHOWN = 4
+private const val DONE_SHOWN = 2
 
 /**
- * The page of one thing, read-only: its summary, open items with due marks (done ones crossed out), decisions,
- * questions, metrics, the people who work on it, related things and where it was learned. A linked thing calls
- * [onOpen]; [onBack] goes back.
+ * The page of one thing, read-only: its summary and details, the latest decisions, the next actions, promises and
+ * follow-ups with due marks (done ones crossed out), metrics, questions, the people who work on it, related things
+ * and where it was learned. A linked thing calls [onOpen]; [onBack] goes back.
  */
 @Composable
 fun ThingPageScreen(
@@ -37,47 +49,153 @@ fun ThingPageScreen(
     // Each page has a list state of its own: a page opened from another starts at its top, and back to a page
     // shows it from its top too, as the list state is dropped when the page is left.
     key(page.id) {
-        LazyColumn(modifier.fillMaxSize()) {
-            item { TextButton(onClick = onBack, Modifier.padding(horizontal = Spacing.S.dp)) { Text("‹ Back") } }
-            item { Header(page) }
-            itemSections(page)
-            notesSections(page)
-            peopleSections(page, onOpen)
+        Column(modifier.fillMaxSize()) {
+            DesignTopBar(title = kindLabel(page.kind, page.space), onBack = onBack)
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(Spacing.L.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.L.dp),
+            ) {
+                item { Hero(page) }
+                summary(page)
+                commitments(page)
+                notes(page)
+                people(page, onOpen)
+            }
         }
     }
 }
 
-/** The details and the three kinds of item. */
-private fun LazyListScope.itemSections(page: ThingPage) {
-    if (page.rows.isNotEmpty()) {
-        item { Section("Details") { page.rows.forEach { Line(it.label, it.value) } } }
+@Composable
+private fun Hero(page: ThingPage) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+    ) {
+        ThingLead(page.kind, page.name)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
+            Text(
+                page.name,
+                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
+            ) {
+                if (page.status.isNotEmpty()) Badge(page.status, tone = statusTone(page.status), dot = true)
+                page.changed?.let { MetaText(agoText(it)) }
+            }
+            dueCountsText(page.overdue, page.dueSoon)?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
-    commitments("Actions", page.actions, page.todayYear)
-    commitments("Promises", page.promises, page.todayYear)
-    commitments("Follow-ups", page.followUps, page.todayYear)
 }
 
-/** Decisions, questions and metrics. */
-private fun LazyListScope.notesSections(page: ThingPage) {
-    if (page.decisions.isNotEmpty()) {
-        item { Section("Decisions") { page.decisions.forEach { Line(dayText(it.date), it.text) } } }
+private fun LazyListScope.summary(page: ThingPage) {
+    if (page.summary.isEmpty() && page.rows.isEmpty()) return
+    item {
+        TitledCard("Summary") {
+            if (page.summary.isNotEmpty()) {
+                Text(
+                    page.summary,
+                    Modifier.padding(
+                        start = Spacing.L.dp,
+                        end = Spacing.L.dp,
+                        top = Spacing.S.dp,
+                        bottom = Spacing.M.dp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (page.rows.isNotEmpty()) {
+                RowDivider(0)
+                KeyValues(page.rows)
+            }
+        }
     }
-    if (page.questions.isNotEmpty()) {
+}
+
+/** The next actions, the promises and the follow-ups. */
+private fun LazyListScope.commitments(page: ThingPage) {
+    commitmentCard("Next actions", page.actions, page.todayYear, key = page.id + "actions")
+    commitmentCard("Promises", page.promises, page.todayYear, key = page.id + "promises")
+    commitmentCard("Follow-ups", page.followUps, page.todayYear, key = page.id + "followups")
+}
+
+private fun LazyListScope.commitmentCard(
+    title: String,
+    items: List<PageCommitment>,
+    todayYear: Int,
+    key: String,
+) {
+    if (items.isEmpty()) return
+    item(key = key) {
+        var full by rememberSaveable(key) { mutableStateOf(false) }
+        // The open ones first, then the latest done ones; the rest behind "Show full history".
+        var open = 0
+        var done = 0
+        val shown = if (full) items else items.filter { if (it.done) done++ < DONE_SHOWN else open++ < OPEN_SHOWN }
+        val hidden = items.size - shown.size
+        TitledCard(title) {
+            shown.forEachIndexed { index, item ->
+                if (index > 0) RowDivider()
+                val mark = commitmentMark(item, todayYear)
+                Entry(
+                    main = item.text,
+                    done = item.done,
+                    meta = listOfNotNull(mark?.let { { DueBadge(it, item.tone, item.done) } }),
+                )
+            }
+            if (hidden > 0 || full) {
+                RowDivider()
+                DesignRow(
+                    if (full) "Show less" else "Show full history ($hidden more)",
+                    titleColor = MaterialTheme.colorScheme.primary,
+                    onClick = { full = !full },
+                )
+            }
+        }
+    }
+}
+
+/** The decisions, the questions and the metrics. */
+private fun LazyListScope.notes(page: ThingPage) {
+    if (page.decisions.isNotEmpty()) {
         item {
-            Section("Questions") {
-                page.questions.forEach {
-                    Line(if (it.answer.isEmpty()) "Open" else "Answered", it.text)
-                    if (it.answer.isNotEmpty()) Body(it.answer)
+            TitledCard("Latest decisions") {
+                page.decisions.forEachIndexed { index, decision ->
+                    if (index > 0) RowDivider()
+                    Entry(decision.text, meta = listOf({ MetaText(dayText(decision.date)) }))
                 }
             }
         }
     }
     if (page.metrics.isNotEmpty()) {
         item {
-            Section("Metrics") {
-                page.metrics.forEach { metric ->
-                    Line(metric.label, metric.value)
-                    if (metric.note.isNotEmpty()) Body(metric.note)
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
+                page.metrics.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
+                        pair.forEach { MetricCard(it, Modifier.weight(1f)) }
+                        if (pair.size == 1) Column(Modifier.weight(1f)) {}
+                    }
+                }
+            }
+        }
+    }
+    if (page.questions.isNotEmpty()) {
+        item {
+            TitledCard("Open questions") {
+                page.questions.forEachIndexed { index, question ->
+                    if (index > 0) RowDivider()
+                    Entry(
+                        main = question.text,
+                        done = question.answer.isNotEmpty(),
+                        extra = question.answer.takeIf { it.isNotEmpty() }?.let { "Answered: $it" },
+                        meta = listOf({ MetaText("asked ${dayText(question.askedAt)}") }),
+                    )
                 }
             }
         }
@@ -85,139 +203,52 @@ private fun LazyListScope.notesSections(page: ThingPage) {
 }
 
 /** The people, the related things and where it was learned. */
-private fun LazyListScope.peopleSections(
+private fun LazyListScope.people(
     page: ThingPage,
     onOpen: (String) -> Unit,
 ) {
     if (page.working.isNotEmpty()) {
-        item { Section("Who is working on what") { page.working.forEach { Link(it.name, it.what, it.id, onOpen) } } }
-    }
-    if (page.related.isNotEmpty()) {
         item {
-            Section("Related") {
-                page.related.forEach { Link(it.name, kindLabel(it.kind, it.space), it.id, onOpen) }
-            }
-        }
-    }
-    if (page.learnedFrom.isNotEmpty()) {
-        item { Section("Learned from") { page.learnedFrom.forEach { Body(learnedText(it)) } } }
-    }
-}
-
-private fun LazyListScope.commitments(
-    title: String,
-    items: List<PageCommitment>,
-    todayYear: Int,
-) {
-    if (items.isEmpty()) return
-    item {
-        Section(title) {
-            items.forEach { item ->
-                Column(Modifier.fillMaxWidth().padding(vertical = Spacing.XS.dp)) {
-                    Text(
-                        item.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color =
-                            if (item.done) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onBackground
-                            },
-                        textDecoration = if (item.done) TextDecoration.LineThrough else null,
+            TitledCard("Who is working on what") {
+                page.working.forEachIndexed { index, person ->
+                    if (index > 0) RowDivider()
+                    DesignRow(
+                        person.name,
+                        sub = person.what.takeIf { it.isNotEmpty() },
+                        lead = { ThingLead("person", person.name, small = true) },
+                        trail = { Chevron() },
+                        onClick = { onOpen(person.id) },
                     )
-                    commitmentMark(item, todayYear)?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color =
-                                if (item.tone == DueTone.OVERDUE) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                        )
-                    }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun Header(page: ThingPage) {
-    Column(Modifier.fillMaxWidth().padding(Spacing.L.dp), verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
-        Text(
-            kindLabel(page.kind, page.space),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(page.name, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
-        if (page.status.isNotEmpty()) Body(page.status)
-        if (page.summary.isNotEmpty()) {
-            Text(
-                page.summary,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
+    if (page.related.isNotEmpty()) {
+        item {
+            TitledCard("Related") {
+                page.related.forEachIndexed { index, related ->
+                    if (index > 0) RowDivider()
+                    DesignRow(
+                        related.name,
+                        lead = { ThingLead(related.kind, related.name, small = true) },
+                        trail = {
+                            Badge(kindLabel(related.kind, related.space), tone = Tone.Neutral)
+                            Chevron()
+                        },
+                        modifier = Modifier.clickable { onOpen(related.id) },
+                    )
+                }
+            }
         }
-        dueCountsText(page.overdue, page.dueSoon)?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    }
+    if (page.learnedFrom.isNotEmpty()) {
+        item {
+            TitledCard("Learned from") {
+                page.learnedFrom.forEachIndexed { index, learned ->
+                    if (index > 0) RowDivider()
+                    DesignRow(learned.tool, trail = { TrailText(learnedCount(learned)) })
+                }
+            }
         }
-        page.changed?.let { Body("Changed ${agoText(it)}") }
-    }
-    HorizontalDivider()
-}
-
-@Composable
-private fun Section(
-    title: String,
-    content: @Composable () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.L.dp, vertical = Spacing.M.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
-        content()
-    }
-    HorizontalDivider()
-}
-
-@Composable
-private fun Line(
-    label: String,
-    value: String,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = Spacing.XS.dp),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
-    ) {
-        Text(
-            label,
-            Modifier.weight(LABEL_SHARE),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            value,
-            Modifier.weight(1f - LABEL_SHARE),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-    }
-}
-
-@Composable
-private fun Body(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-private fun Link(
-    name: String,
-    detail: String,
-    id: String,
-    onOpen: (String) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().clickable { onOpen(id) }.padding(vertical = Spacing.S.dp)) {
-        Text(name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
-        if (detail.isNotEmpty()) Body(detail)
     }
 }

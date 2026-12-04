@@ -9,8 +9,8 @@ enum class Page(
     val icon: ImageVector,
 ) {
     Chat(R.string.page_chat, PageIcons.chat),
-    Memory(R.string.page_memory, PageIcons.memory),
-    Dashboard(R.string.page_dashboard, PageIcons.dashboard),
     Glasshouse(R.string.page_glasshouse, PageIcons.glasshouse),
+    Tracker(R.string.page_tracker, PageIcons.dashboard),
+    Memory(R.string.page_memory, PageIcons.memory),
     Settings(R.string.page_settings, PageIcons.settings),
 }

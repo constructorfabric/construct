@@ -24,8 +24,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cf.construct.mobile.core.designsystem.DesignTopBar
 import cf.construct.mobile.core.designsystem.SmallControls
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.model.ChatMessage
@@ -95,13 +94,10 @@ private fun ThreadBar(
     thread: ChatThread,
     actions: ChatThreadActions,
 ) {
-    TopAppBar(
-        title = {
-            Text(thread.title.ifBlank { "New chat" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        navigationIcon = {
-            IconButton(onClick = actions.onBack) { Icon(ChatIcons.back, contentDescription = "Back to chats") }
-        },
+    DesignTopBar(
+        title = thread.title.ifBlank { "New chat" },
+        onBack = actions.onBack,
+        statusBarInset = true,
         actions = {
             if (!thread.readOnly && thread.id.isNotEmpty() && !thread.loadFailed) {
                 ChatMenu(
@@ -111,7 +107,6 @@ private fun ThreadBar(
                 )
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
     )
 }
 
@@ -250,9 +245,9 @@ private fun ThreadMessage(
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 Text(
                     message.text,
-                    modifier = Modifier.widthIn(max = maxWidth * USER_BUBBLE_FRACTION).wrapUserBubble(),
+                    modifier = Modifier.widthIn(max = maxWidth * USER_BUBBLE_FRACTION).userBubble(),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = scheme.onBackground,
+                    color = scheme.onPrimary,
                 )
             }
         }
@@ -298,9 +293,3 @@ private fun ToolRun(
 }
 
 private const val USER_BUBBLE_FRACTION = 0.82f
-
-@Composable
-private fun Modifier.wrapUserBubble(): Modifier =
-    this
-        .border(chatStroke, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.large)
-        .padding(horizontal = Spacing.L.dp, vertical = Spacing.M.dp)
