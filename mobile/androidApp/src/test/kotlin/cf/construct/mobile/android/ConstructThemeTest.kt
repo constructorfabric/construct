@@ -9,12 +9,12 @@ import kotlin.test.assertEquals
 class ConstructThemeTest {
     @Test
     fun theLightSchemeTakesEverySlotFromTheLightTokens() {
-        assertEquals(expected(Colors.light), slots(colorSchemeOf(dark = false)))
+        assertEquals(expected(Colors.light, dark = false), slots(colorSchemeOf(dark = false)))
     }
 
     @Test
     fun theDarkSchemeTakesEverySlotFromTheDarkTokens() {
-        assertEquals(expected(Colors.dark), slots(colorSchemeOf(dark = true)))
+        assertEquals(expected(Colors.dark, dark = true), slots(colorSchemeOf(dark = true)))
     }
 
     private fun slots(scheme: androidx.compose.material3.ColorScheme) =
@@ -37,7 +37,32 @@ class ConstructThemeTest {
             "outlineVariant" to scheme.outlineVariant,
         )
 
-    private fun expected(roles: Map<ColorRole, Long>): Map<String, Color> {
+    // The design of the phone apps sets five slots by itself: the cards are a step lighter than the page in the dark
+    // theme, the quiet text and the lines have their own greys, and the picked part is a soft blue.
+    private fun expected(
+        roles: Map<ColorRole, Long>,
+        dark: Boolean,
+    ): Map<String, Color> {
+        fun role(role: ColorRole) = Color(roles.getValue(role))
+        return kit(roles) +
+            if (dark) {
+                mapOf(
+                    "secondaryContainer" to Color(0xFF123B73),
+                    "surface" to Color(0xFF172135),
+                    "onSurface" to Color(0xFFCBD5E1),
+                    "onSurfaceVariant" to Color(0xFF94A3B8),
+                    "outlineVariant" to Color(0xFF2A3850),
+                )
+            } else {
+                mapOf(
+                    "secondaryContainer" to Color(0xFFDFEBFB),
+                    "onSurface" to Color(0xFF334155),
+                    "onSurfaceVariant" to Color(0xFF64748B),
+                )
+            }
+    }
+
+    private fun kit(roles: Map<ColorRole, Long>): Map<String, Color> {
         fun role(role: ColorRole) = Color(roles.getValue(role))
         return mapOf(
             "primary" to role(ColorRole.PRIMARY),
