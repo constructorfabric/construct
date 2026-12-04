@@ -327,7 +327,8 @@ private fun SpentRowView(
         }
         LinearProgressIndicator(progress = { row.percent / PERCENT_FULL }, modifier = Modifier.fillMaxWidth())
         Text(
-            "${row.percent}% · ${TrackerText.tasks(row.tasks)}" + if (by == SpentBy.TICKET) " · ${row.project}" else "",
+            "${row.percent}% · ${TrackerText.tasks(row.tasks)}" +
+                if (by == SpentBy.TICKET && row.project.isNotEmpty()) " · ${row.project}" else "",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )

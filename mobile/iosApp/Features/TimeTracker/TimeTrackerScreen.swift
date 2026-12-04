@@ -296,7 +296,7 @@ private struct SpentRowView: View {
 
     private var detail: String {
         let base = "\(row.percent)% · \(TimeTrackerText.tasks(row.tasks))"
-        return grouping == .ticket ? "\(base) · \(row.project)" : base
+        return grouping == .ticket && !row.project.isEmpty ? "\(base) · \(row.project)" : base
     }
 
     var body: some View {

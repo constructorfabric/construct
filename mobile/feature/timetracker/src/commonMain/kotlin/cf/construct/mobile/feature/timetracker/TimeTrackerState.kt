@@ -21,7 +21,7 @@ data class SpentRow(
     val tasks: Int,
     /** The share of the period's time, in whole percent. */
     val percent: Int,
-    /** The project of the row's first task, which a ticket row names under it. */
+    /** The project of the row's tasks when they all have one, which a ticket row names under it; else empty. */
     val project: String,
 )
 

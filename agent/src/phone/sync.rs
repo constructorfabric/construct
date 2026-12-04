@@ -70,7 +70,7 @@
 //!   session wrote; the agent strips the control characters and cuts them, and that they name the
 //!   work and quote no message is what the setup instruction asks, not something the agent can
 //!   check. An item over [`ITEM_MAX`] folds its last tasks into rows called [`OTHER_TASKS`], one for
-//!   each project, and
+//!   each project and ticket, and
 //!   carries `"cut": true`; its tasks still add up.
 //!
 //! Every command that lists takes `after`, the `next` of the page before,
@@ -480,9 +480,9 @@ fn limited(mut item: Value) -> Value {
 /// its tasks still add up to its total.
 pub const OTHER_TASKS: &str = "Other tasks";
 
-/// Drops the last task of a list of tasks into the row [`OTHER_TASKS`] of its project at the
-/// list's end, which it makes when there is none yet, so the time by project stays right. When
-/// every row is folded already, the last two become one of no project.
+/// Drops the last task of a list of tasks into the row [`OTHER_TASKS`] of its project and ticket
+/// at the list's end, which it makes when there is none yet, so the time by project and by ticket
+/// stays right. When every row is folded already, the last two become one of no project.
 fn fold_into_other(list: &mut Vec<Value>) {
     let share = |task: &Value| {
         (
@@ -491,7 +491,12 @@ fn fold_into_other(list: &mut Vec<Value>) {
         )
     };
     let is_other = |task: &Value| task["name"] == OTHER_TASKS;
-    let project = |task: &Value| task["project"].as_str().unwrap_or("Other").to_owned();
+    let group = |task: &Value| {
+        (
+            task["project"].as_str().unwrap_or("Other").to_owned(),
+            task["ticket"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
     let tail = if let Some(index) = list.iter().rposition(|task| !is_other(task)) {
         list.remove(index)
     } else {
@@ -502,22 +507,23 @@ fn fold_into_other(list: &mut Vec<Value>) {
         json!({ "project": "Other", "minutes": minutes + more, "session_count": sessions + count })
     };
     let (minutes, sessions) = share(&tail);
-    let of = project(&tail);
+    let of = group(&tail);
     if let Some(row) = list
         .iter_mut()
-        .find(|task| is_other(task) && project(task) == of)
+        .find(|task| is_other(task) && group(task) == of)
     {
         let (had, count) = share(row);
         row["minutes"] = json!(had + minutes);
         row["session_count"] = json!(count + sessions);
         return;
     }
+    let (project, ticket) = of;
     list.push(json!({
         "name": OTHER_TASKS,
         "product": "",
         "activity": "Other",
-        "ticket": "",
-        "project": of,
+        "ticket": ticket,
+        "project": project,
         "minutes": minutes,
         "session_count": sessions,
     }));

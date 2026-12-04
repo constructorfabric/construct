@@ -2471,6 +2471,9 @@ mod sync {
                 .map(|i| {
                     let mut s = session(&format!("s{i}"), &[]);
                     s.project = if i % 2 == 0 { "/w/atlas" } else { "/w/orbit" }.into();
+                    if i % 50 == 7 {
+                        s.ticket = "AT-1".into();
+                    }
                     s.minutes = vec![minute_number("2026-11-02T08:00:00Z").unwrap() + i];
                     s.tasks = vec![construct_agent::activity::tasks::Task {
                         name: format!("{i:03} {}", "n".repeat(70)),
@@ -2495,7 +2498,14 @@ mod sync {
         // The folded rows keep their project, so the time by project stays right.
         let others: Vec<&serde_json::Value> =
             tasks.iter().filter(|t| t["name"] == OTHER_TASKS).collect();
-        assert_eq!(others.len(), 2);
+        assert!(others.iter().all(|t| t["project"] != "Other"));
+        // The tickets of the folded tasks stay too.
+        let ticketed: f64 = tasks
+            .iter()
+            .filter(|t| t["ticket"] == "AT-1")
+            .map(|t| t["minutes"].as_f64().unwrap())
+            .sum();
+        assert!((ticketed - 4.0).abs() < 1e-6, "{ticketed}");
         for other in others {
             let of: f64 = tasks
                 .iter()

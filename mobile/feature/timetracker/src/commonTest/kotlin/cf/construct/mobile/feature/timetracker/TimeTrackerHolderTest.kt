@@ -179,6 +179,25 @@ class TimeTrackerHolderTest {
         }
 
     @Test
+    fun aTicketRowNamesItsProjectOnlyWhenAllItsTasksShareIt() =
+        runTest {
+            val copy = copy()
+            val more = tasks + task("Call the client", "bravo", "Planning", "", 30)
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                TimeTrackerPeriod(TrackerSpan.DAY, "2026-11-18", 150, 5, listOf(DayMinutes("2026-11-18", 150)), more)
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.TICKET)
+            runCurrent()
+            assertEquals(
+                listOf("ATL-1" to "atlas", "BRV-7" to "bravo", "No ticket" to ""),
+                holder.state.value.spent
+                    .map { it.name to it.project },
+            )
+        }
+
+    @Test
     fun asksForTheWeekByItsMondayAndMovesByDaysAndWeeksUpToToday() =
         runTest {
             val copy = copy()

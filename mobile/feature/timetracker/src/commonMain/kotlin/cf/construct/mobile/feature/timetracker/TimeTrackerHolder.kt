@@ -217,7 +217,17 @@ class TimeTrackerHolder(
             val shares = wholePercents(groups.map { (_, group) -> group.sumOf { it.minutes } }, total)
             return groups
                 .mapIndexed { index, (name, group) ->
-                    SpentRow(name, group.sumOf { it.minutes }, group.size, shares[index], group.first().project)
+                    SpentRow(
+                        name,
+                        group.sumOf { it.minutes },
+                        group.size,
+                        shares[index],
+                        group
+                            .map { it.project }
+                            .distinct()
+                            .singleOrNull()
+                            .orEmpty(),
+                    )
                 }.sortedWith(compareBy({ it.name == NO_TICKET }, { -it.minutes }, { it.name }))
         }
 
