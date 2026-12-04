@@ -28,4 +28,4 @@ pub mod tool;
 mod usage;
 pub mod wire;
 
-pub use chat::{Chat, Deadlines, Failure, Piece, Run, ToolCount};
+pub use chat::{Chat, Deadlines, Failure, Piece, Provider, Run, ToolCount};

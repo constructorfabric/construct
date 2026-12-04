@@ -79,7 +79,7 @@ impl From<End> for Halt {
     fn from(end: End) -> Self {
         match end {
             End::Failed(failure) => Self::Failed(failure),
-            // `stream_answer` ends `Done` only when the answer is whole, which callers handle first.
+            // `ask` ends `Done` only when the answer is whole, which callers handle first.
             End::Done | End::Stopped => Self::Stopped,
         }
     }
@@ -137,20 +137,26 @@ impl Chat {
         emit: &mut dyn FnMut(Piece<'_>) -> bool,
     ) -> Result<String, Halt> {
         let Run {
-            target,
+            provider,
             cancel,
             usage,
             ..
         } = *run;
         let mut records = vec![record_turn(Role::User, start)];
         loop {
-            let body = request_body_with(instruction, &target.model, &records, tools.listing())
-                .map_err(|_| Halt::Failed(Failure::Internal))?;
+            let body = request_body_with(
+                instruction,
+                provider.name(),
+                &records,
+                tools.listing(),
+                provider.streams(),
+            )
+            .map_err(|_| Halt::Failed(Failure::Internal))?;
             usage.sent(body.len());
             let mut text = String::new();
             let mut calls = Calls::default();
             let end = self
-                .stream_answer(target, body, cancel, &mut text, &mut calls, &mut |_| true)
+                .ask(provider, body, cancel, &mut text, &mut calls, &mut |_| true)
                 .await;
             usage.received(text.len());
             if end != End::Done {

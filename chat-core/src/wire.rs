@@ -1,5 +1,5 @@
-//! The provider's wire format: the request body written from the stored records, and the chunk
-//! of a streamed answer.
+//! The provider's wire format: the request body written from the stored records, the chunk of a
+//! streamed answer, and a whole answer.
 
 use connectors::{Record, Role, ToolCall, ToolResult, Turn};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,43 @@ pub(super) struct Delta {
     pub(super) content: Option<String>,
     #[serde(default, deserialize_with = "list_or_null")]
     pub(super) tool_calls: Vec<Fragment>,
+}
+
+/// A whole answer, not streamed.
+#[derive(Deserialize)]
+pub(super) struct Whole {
+    #[serde(default, deserialize_with = "list_or_null")]
+    pub(super) choices: Vec<WholeChoice>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct WholeChoice {
+    #[serde(default)]
+    pub(super) message: WholeMessage,
+    #[serde(default)]
+    pub(super) finish_reason: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+pub(super) struct WholeMessage {
+    #[serde(default)]
+    pub(super) content: Option<String>,
+    #[serde(default, deserialize_with = "list_or_null")]
+    tool_calls: Vec<Fragment>,
+}
+
+impl WholeMessage {
+    /// The calls as fragments, each whole and numbered by its place in the list, whatever `index`
+    /// the model wrote: two calls with no `id` stay apart, and the calls keep their order.
+    pub(super) fn calls(self) -> impl Iterator<Item = Fragment> {
+        self.tool_calls
+            .into_iter()
+            .enumerate()
+            .map(|(at, fragment)| Fragment {
+                index: Some(at),
+                ..fragment
+            })
+    }
 }
 
 /// One piece of a tool call. The first piece of a call has its `id` and the function's name; the
@@ -209,7 +246,7 @@ pub fn request_body(
     records: &[Record],
     tools: Option<&RawValue>,
 ) -> Result<String, serde_json::Error> {
-    request_body_with(INSTRUCTION, model, records, tools)
+    request_body_with(INSTRUCTION, model, records, tools, true)
 }
 
 /// The order the records are sent in: the stored order, except that a result stored after a
@@ -254,12 +291,14 @@ fn provider_order(records: &[Record]) -> Vec<usize> {
     order
 }
 
-/// The same as [`request_body`], with `instruction` as the system message.
+/// The same as [`request_body`], with `instruction` as the system message, asking for a streamed
+/// answer when `stream` is set and for a whole one otherwise.
 pub(crate) fn request_body_with(
     instruction: &str,
     model: &str,
     records: &[Record],
     tools: Option<&RawValue>,
+    stream: bool,
 ) -> Result<String, serde_json::Error> {
     let mut messages = vec![plain("system", instruction)];
     for at in provider_order(records) {
@@ -315,7 +354,7 @@ pub(crate) fn request_body_with(
     serde_json::to_string(&RequestBody {
         model,
         messages,
-        stream: true,
+        stream,
         tools,
     })
 }

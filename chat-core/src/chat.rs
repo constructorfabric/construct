@@ -54,7 +54,7 @@ use crate::subagent;
 use crate::sync::lock;
 use crate::tool::{ChatTools, limited};
 pub use crate::usage::{Counter, Usage};
-use crate::wire::{Calls, Chunk, PendingCall, request_body};
+use crate::wire::{Calls, Chunk, PendingCall, Whole, request_body_with};
 
 /// The source the conversations belong to.
 pub const SOURCE: &str = "chat";
@@ -172,10 +172,47 @@ pub trait External: Send + Sync {
     fn run<'a>(&'a self, turn: ExternalTurn<'a>, step: StepFn<'a>) -> ExternalRun<'a>;
 }
 
+/// The answer of [`WholeModel::complete`].
+pub type WholeReply<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, Failure>> + 'a>>;
+
+/// A model that answers a whole chat-completions request at once, with no stream.
+pub trait WholeModel: Send + Sync {
+    /// The model name the request carries.
+    fn name(&self) -> &str;
+
+    /// The chat-completions object that answers the request `body`, or why there is none. The
+    /// answer does nothing until it is awaited, and dropping it ends what it started: a stop
+    /// drops it. The chat sets no deadline on it, so the model bounds its own wait.
+    fn complete(&self, body: Vec<u8>) -> WholeReply<'_>;
+}
+
+/// Where the model turns of an answer come from.
+#[derive(Clone, Copy)]
+pub enum Provider<'a> {
+    /// The person's model, streamed.
+    Stream(&'a Target),
+    /// A model the host gives, answered whole.
+    Whole(&'a dyn WholeModel),
+}
+
+impl Provider<'_> {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Stream(target) => &target.model,
+            Self::Whole(model) => model.name(),
+        }
+    }
+
+    pub(crate) fn streams(&self) -> bool {
+        matches!(self, Self::Stream(_))
+    }
+}
+
 /// What the requests of one answer share: the model, the stop and the count of bytes.
 #[derive(Clone, Copy)]
 pub struct Run<'a> {
-    pub target: &'a Target,
+    pub provider: Provider<'a>,
     pub cancel: &'a CancellationToken,
     pub usage: &'a Counter,
     /// The tool calls of this model call that run on threads of their own.
@@ -206,7 +243,7 @@ pub(crate) fn tool_calls(calls: Vec<PendingCall>, session: &str) -> Vec<ToolCall
         .collect()
 }
 
-/// The limits on the wait for the provider.
+/// The limits on the wait for the person's model. A [`WholeModel`] bounds its own wait.
 #[derive(Clone, Copy, Debug)]
 pub struct Deadlines {
     pub connect: Duration,
@@ -714,7 +751,7 @@ impl Chat {
         let end = self
             .answer(
                 Run {
-                    target: &target,
+                    provider: Provider::Stream(&target),
                     cancel: &cancel,
                     usage: &usage,
                     tools: &tools,
@@ -1070,20 +1107,26 @@ impl Chat {
         emit: &mut dyn FnMut(Piece<'_>) -> bool,
     ) -> End {
         let Run {
-            target,
+            provider,
             cancel,
             usage,
             ..
         } = run;
         loop {
-            let Ok(body) = request_body(&target.model, &records, self.inner.tools.listing()) else {
+            let Ok(body) = request_body_with(
+                INSTRUCTION,
+                provider.name(),
+                &records,
+                self.inner.tools.listing(),
+                provider.streams(),
+            ) else {
                 return End::Failed(Failure::Internal);
             };
             usage.sent(body.len());
             let mut text = String::new();
             let mut calls = Calls::default();
             let end = self
-                .stream_answer(target, body, cancel, &mut text, &mut calls, emit)
+                .ask(provider, body, cancel, &mut text, &mut calls, emit)
                 .await;
             usage.received(text.len());
             if !text.is_empty() && self.store_text(conversation, last, text).is_err() {
@@ -1241,13 +1284,87 @@ impl Chat {
             .unwrap_or_else(|_| Err("the tool failed".into()))
     }
 
+    /// One model turn from `provider`, as [`Chat::stream_answer`] gives it.
+    pub(crate) async fn ask(
+        &self,
+        provider: Provider<'_>,
+        body: String,
+        cancel: &CancellationToken,
+        text: &mut String,
+        calls: &mut Calls,
+        emit: &mut dyn FnMut(Piece<'_>) -> bool,
+    ) -> End {
+        match provider {
+            Provider::Stream(target) => {
+                self.stream_answer(target, body, cancel, text, calls, emit)
+                    .await
+            }
+            Provider::Whole(model) => {
+                self.whole_answer(model, body, cancel, text, calls, emit)
+                    .await
+            }
+        }
+    }
+
+    /// One model turn of `model`, asked with no stream: the text and the calls arrive at once and
+    /// go through the limits and the end rule of a streamed answer.
+    async fn whole_answer(
+        &self,
+        model: &dyn WholeModel,
+        body: String,
+        cancel: &CancellationToken,
+        text: &mut String,
+        calls: &mut Calls,
+        emit: &mut dyn FnMut(Piece<'_>) -> bool,
+    ) -> End {
+        let reply = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return End::Stopped,
+            reply = model.complete(body.into_bytes()) => reply,
+        };
+        let answer = match reply {
+            Ok(answer) if answer.len() > self.inner.wire_limit => return End::Failed(Failure::Cut),
+            Ok(answer) => answer,
+            Err(failure) => return End::Failed(failure),
+        };
+        let Some(choice) = serde_json::from_slice::<Whole>(&answer)
+            .ok()
+            .and_then(|whole| whole.choices.into_iter().next())
+        else {
+            return End::Failed(Failure::Status(StatusCode::OK.as_u16()));
+        };
+        let finish = choice.finish_reason;
+        let mut message = choice.message;
+        let content = message.content.take();
+        for fragment in message.calls() {
+            if calls.push(fragment, TEXT_LIMIT).is_err() {
+                return End::Failed(Failure::Cut);
+            }
+        }
+        if let Some(piece) = content.filter(|p| !p.is_empty()) {
+            if piece.len() > TEXT_LIMIT {
+                return End::Failed(Failure::Cut);
+            }
+            text.push_str(&piece);
+            if !emit(Piece::Text(&piece)) {
+                return End::Stopped;
+            }
+        }
+        match finish.filter(|r| !r.is_empty()) {
+            Some(reason) if !is_whole_turn(&reason) && !calls.is_empty() => {
+                End::Failed(Failure::Cut)
+            }
+            _ => End::Done,
+        }
+    }
+
     /// One request to the provider and its answer, until it ends. The text so far is in `text`
     /// whatever the end, and the tool calls the model asked for in `calls`. `emit` gets each piece
     /// of text and returns `false` when the client is gone.
     ///
     /// A model the API refuses function tools for next to a reasoning effort gets the request
     /// again with `reasoning_effort: "none"`, and every later request of its own with it.
-    pub(crate) async fn stream_answer(
+    async fn stream_answer(
         &self,
         target: &Target,
         body: String,
@@ -1369,12 +1486,9 @@ impl Chat {
                 }
             }
             // A `finish_reason` ends the model turn: the usage chunk and `[DONE]` that may follow
-            // are not waited for, so a server that holds the connection open is no matter. Only
-            // `stop` and `tool_calls` say the turn was whole; for any other reason (`length`,
-            // `content_filter`, a vendor's own) the arguments of its calls may not be, so none is kept.
+            // are not waited for, so a server that holds the connection open is no matter.
             if let Some(reason) = choice.finish_reason.filter(|r| !r.is_empty()) {
-                let whole = matches!(reason.as_str(), "stop" | "tool_calls" | "function_call");
-                return if !whole && !calls.is_empty() {
+                return if !is_whole_turn(&reason) && !calls.is_empty() {
                     End::Failed(Failure::Cut)
                 } else {
                     End::Done
@@ -1636,6 +1750,12 @@ async fn refusal(status: StatusCode, response: reqwest::Response) -> Failure {
         }
         _ => Failure::Status(status.as_u16()),
     }
+}
+
+/// Whether a model turn that ended for `reason` is whole. For any other reason (`length`,
+/// `content_filter`, a vendor's own) the arguments of its calls may not be, so none is kept.
+fn is_whole_turn(reason: &str) -> bool {
+    matches!(reason, "stop" | "tool_calls" | "function_call")
 }
 
 /// The last line of an answer, from how it ended.

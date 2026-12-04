@@ -13,41 +13,7 @@ use serde_json::{Value, json};
 
 mod common;
 
-use common::{Fake, Fixed, Memory, Reply, model_at};
-
-/// A handler that answers every call with `answer`, and keeps the arguments it was given.
-struct Answering {
-    name: &'static str,
-    answer: &'static str,
-    calls: Arc<Mutex<Vec<String>>>,
-}
-
-impl ToolHandler for Answering {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn line(&self, arguments: &str) -> String {
-        let city = serde_json::from_str::<Value>(arguments)
-            .ok()
-            .and_then(|v| v["city"].as_str().map(str::to_owned));
-        city.map_or_else(|| self.name.to_string(), |city| format!("Looked up {city}"))
-    }
-
-    fn run(&self, arguments: &str) -> Result<String, String> {
-        self.calls.lock().unwrap().push(arguments.to_string());
-        Ok(self.answer.to_string())
-    }
-}
-
-/// A file with one tool the crate has never heard of: written only here.
-const WEATHER_FILE: &str = r#"[
-  {
-    "name": "weather",
-    "description": "The weather in a city, in a few words.",
-    "schema": {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}
-  }
-]"#;
+use common::{Answering, Fake, Fixed, Memory, Reply, WEATHER_FILE, model_at};
 
 fn chunk(delta: &Value, finish: Option<&str>) -> String {
     json!({ "choices": [{ "delta": delta, "finish_reason": finish }] }).to_string()

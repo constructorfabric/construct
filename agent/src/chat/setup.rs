@@ -20,7 +20,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use chat_core::subagent::Halt;
-use chat_core::{Piece, Run};
+use chat_core::{Piece, Provider, Run};
 
 use super::tool::{ChatTool, ChatTools};
 use super::{Chat, Counter, ToolCount, machine, subagent};
@@ -188,7 +188,7 @@ impl Chat {
         }
         let usage = meter.clone();
         let run = Run {
-            target: &target,
+            provider: Provider::Stream(&target),
             cancel: &cancel,
             usage: &usage,
             tools,

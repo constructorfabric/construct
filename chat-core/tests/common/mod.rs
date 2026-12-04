@@ -10,7 +10,43 @@ use std::time::Duration;
 
 use chat_core::model::{Model, ModelSource};
 use chat_core::records::{Records, SessionInfo};
+use chat_core::tool::ToolHandler;
 use connectors::Record;
+use serde_json::Value;
+
+/// A handler that answers every call with `answer`, and keeps the arguments it was given.
+pub struct Answering {
+    pub name: &'static str,
+    pub answer: &'static str,
+    pub calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl ToolHandler for Answering {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn line(&self, arguments: &str) -> String {
+        let city = serde_json::from_str::<Value>(arguments)
+            .ok()
+            .and_then(|v| v["city"].as_str().map(str::to_owned));
+        city.map_or_else(|| self.name.to_string(), |city| format!("Looked up {city}"))
+    }
+
+    fn run(&self, arguments: &str) -> Result<String, String> {
+        self.calls.lock().unwrap().push(arguments.to_string());
+        Ok(self.answer.to_string())
+    }
+}
+
+/// A file with one tool the crate has never heard of: written only here.
+pub const WEATHER_FILE: &str = r#"[
+  {
+    "name": "weather",
+    "description": "The weather in a city, in a few words.",
+    "schema": {"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}
+  }
+]"#;
 
 /// What the fake provider does with one connection.
 pub enum Reply {
