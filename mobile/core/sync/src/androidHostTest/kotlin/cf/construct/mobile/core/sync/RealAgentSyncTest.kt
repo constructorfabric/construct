@@ -15,6 +15,7 @@ import cf.construct.mobile.core.database.sql.ConstructDatabase
 import cf.construct.mobile.core.keys.fakePairingSecret
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
+import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.GroupMinutes
@@ -26,6 +27,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.After
@@ -40,6 +43,18 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private const val INSERT_PHONE_CHAT =
+    "INSERT INTO conversation(id, title, time, origin) " +
+        "VALUES ('phone', 'Mine', '2026-11-04T10:00:00Z', 'phone')"
+private const val PHONE_CHAT = "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10"
+private const val COMPUTER_CHAT = "c1b2f6a4-1c61-4d6e-8f0a-5a1e5f0b9c01"
+private const val FIRST_LINE = "2026-11-01T10:00:00Z"
+private const val SECOND_LINE = "2026-11-01T10:00:02Z"
+private const val FIRST_TURN = "2026-11-04T10:00:01Z"
+private const val SECOND_TURN = "2026-11-04T10:00:02Z"
+private const val THIRD_TURN = "2026-11-04T10:00:03Z"
+private const val COMPUTER_LATER = "2026-11-02T09:00:00Z"
 
 /**
  * The sync against the agent's own test program, a real process that speaks the real protocol over real TLS: what the
@@ -261,8 +276,8 @@ class RealAgentSyncTest {
         val agent = start("a", data)
         pair(agent)
         sync()
-        driver.execute(null, "INSERT INTO conversation VALUES ('phone', 'Mine', '2026-11-04T10:00:00Z', 'phone')", 0)
-        driver.execute(null, "INSERT INTO message VALUES ('phone', 0, 'USER', 'Mine')", 0)
+        driver.execute(null, INSERT_PHONE_CHAT, 0)
+        driver.execute(null, "INSERT INTO message VALUES ('phone', 0, 'USER', 'Mine', '2026-11-04T10:00:00Z')", 0)
 
         data.facts = emptyList()
         data.chats = emptyList()
@@ -275,7 +290,12 @@ class RealAgentSyncTest {
         assertEquals(emptyList(), copy.conversations())
         assertEquals(emptyList(), storedNumbers())
 
-        driver.execute(null, "INSERT INTO conversation VALUES ('phone2', 'After', '2026-11-05T10:00:00Z', 'phone')", 0)
+        driver.execute(
+            null,
+            "INSERT INTO conversation(id, title, time, origin) " +
+                "VALUES ('phone2', 'After', '2026-11-05T10:00:00Z', 'phone')",
+            0,
+        )
         sync()
         assertEquals(listOf("phone2"), copy.conversations().map { it.id })
     }
@@ -330,7 +350,7 @@ class RealAgentSyncTest {
         val first = start("a", a, dir = dirA)
         assertEquals(PairResult.Paired, pair(first))
         sync()
-        driver.execute(null, "INSERT INTO conversation VALUES ('phone', 'Mine', '2026-11-04T10:00:00Z', 'phone')", 0)
+        driver.execute(null, INSERT_PHONE_CHAT, 0)
         first.stop()
 
         // The same computer, restarted on another port: pairing again keeps the copy, and shows no loading screen.
@@ -376,8 +396,8 @@ class RealAgentSyncTest {
         sync()
         val marker = copy.syncRecord().resetMarker
         assertNotNull(marker)
-        driver.execute(null, "INSERT INTO conversation VALUES ('phone', 'Mine', '2026-11-04T10:00:00Z', 'phone')", 0)
-        driver.execute(null, "INSERT INTO message VALUES ('phone', 0, 'USER', 'Mine')", 0)
+        driver.execute(null, INSERT_PHONE_CHAT, 0)
+        driver.execute(null, "INSERT INTO message VALUES ('phone', 0, 'USER', 'Mine', '2026-11-04T10:00:00Z')", 0)
         assertEquals("unpaired", first.control("unpair"))
         first.stop()
 
@@ -432,6 +452,208 @@ class RealAgentSyncTest {
         assertEquals(SyncResult.Done, sync())
 
         assertEquals(listOf("Look", UNKNOWN_ITEM_LINE), copy.messages("c1")?.map { it.text })
+    }
+
+    /** A chat of the computer that has a real chat id, so that the agent takes the phone's turns into it. */
+    private fun chatData(name: String) =
+        data(name).apply {
+            chats = listOf(MadeUpData.chatOf(COMPUTER_CHAT, "Plan", computerLines()))
+            write()
+        }
+
+    private fun computerLines() =
+        listOf(message("user", "Plan my week", FIRST_LINE), message("assistant", "Start on Monday.", SECOND_LINE))
+
+    private fun said(
+        id: String,
+        role: ChatRole,
+        text: String,
+        time: String,
+        origin: String = "phone",
+    ) = driver.phoneSays(id, role, text, time, origin)
+
+    private fun JsonObject.texts() =
+        getValue("items").jsonArray.map {
+            it.jsonObject
+                .getValue("text")
+                .jsonPrimitive.content
+        }
+
+    private fun JsonObject.field(name: String) = get(name)?.jsonPrimitive?.content
+
+    private fun times(command: String) = asked.count { it == command }
+
+    private fun onPhone(id: String) = copy.messages(id)?.map { it.text }
+
+    @Test
+    fun aChatStartedOnThePhoneReachesTheAgentOnceBeforeTheCopyIsRead() {
+        val data = chatData("a")
+        pair(start("a", data))
+        sync()
+        said(PHONE_CHAT, ChatRole.USER, "Hello", FIRST_TURN)
+        said(PHONE_CHAT, ChatRole.ASSISTANT, "Hi there", SECOND_TURN)
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        assertEquals(1, times("sync-push-chat"))
+        assertTrue(asked.indexOf("sync-push-chat") < asked.indexOf("sync-chats"), "the push comes before the copy")
+        val held = checkNotNull(data.held(PHONE_CHAT))
+        assertEquals(listOf("Hello", "Hi there"), held.texts())
+        assertEquals("phone", held.field("origin"))
+        assertEquals(listOf("Hello", "Hi there"), onPhone(PHONE_CHAT))
+        assertEquals(ConversationOrigin.PHONE, copy.conversations().single { it.id == PHONE_CHAT }.origin)
+        assertEquals(emptyList(), copy.chatsToSend())
+
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+        assertEquals(listOf("Hello", "Hi there"), checkNotNull(data.held(PHONE_CHAT)).texts())
+    }
+
+    @Test
+    fun aTurnInAChatOfTheComputerFollowsItsLastLineAndLeavesOneChat() {
+        val data = chatData("a")
+        pair(start("a", data))
+        sync()
+        said(COMPUTER_CHAT, ChatRole.USER, "And Tuesday?", FIRST_TURN, origin = "computer")
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        assertEquals(1, times("sync-push-chat"))
+        val expected = listOf("Plan my week", "Start on Monday.", "And Tuesday?")
+        assertEquals(expected, checkNotNull(data.held(COMPUTER_CHAT)).texts())
+        assertEquals(1, data.chats.size)
+        assertEquals(expected, onPhone(COMPUTER_CHAT))
+        assertEquals(listOf(COMPUTER_CHAT), copy.conversations().map { it.id })
+
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+        assertEquals(expected, checkNotNull(data.held(COMPUTER_CHAT)).texts())
+    }
+
+    @Test
+    fun aChatBothSidesWroteInLeavesBothChatsOnThePhone() {
+        val data = chatData("a")
+        pair(start("a", data))
+        sync()
+        said(COMPUTER_CHAT, ChatRole.USER, "From the phone", FIRST_TURN, origin = "computer")
+        // Meanwhile the computer wrote in the same chat.
+        val later = computerLines() + message("user", "From the computer", COMPUTER_LATER)
+        data.chats = listOf(MadeUpData.chatOf(COMPUTER_CHAT, "Plan", later))
+        data.write()
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        assertEquals(1, times("sync-push-chat"))
+        val held = data.reload().chats
+        assertEquals(2, held.size)
+        val fork = held.single { it.field("id") != COMPUTER_CHAT }
+        val forkId = checkNotNull(fork.field("id"))
+        assertEquals("continued", fork.field("origin"))
+        assertEquals(listOf("Plan my week", "Start on Monday.", "From the phone"), fork.texts())
+        assertEquals(
+            listOf("Plan my week", "Start on Monday.", "From the computer"),
+            checkNotNull(data.held(COMPUTER_CHAT)).texts(),
+        )
+        assertEquals(setOf(COMPUTER_CHAT, forkId), copy.conversations().map { it.id }.toSet())
+        assertEquals(listOf("Plan my week", "Start on Monday.", "From the phone"), onPhone(forkId))
+        assertEquals(ConversationOrigin.CONTINUED, copy.conversations().single { it.id == forkId }.origin)
+        assertEquals(listOf("Plan my week", "Start on Monday.", "From the computer"), onPhone(COMPUTER_CHAT))
+
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+        assertEquals(2, data.reload().chats.size)
+    }
+
+    @Test
+    fun aDeleteReachesTheAgentOnceAndTheChatStaysGone() {
+        val data = chatData("a")
+        pair(start("a", data))
+        sync()
+        copy.deletePhoneConversations(COMPUTER_CHAT)
+        assertEquals(emptyList(), copy.conversations())
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        assertEquals(1, times("sync-delete-chat"))
+        assertNotNull(checkNotNull(data.held(COMPUTER_CHAT)).field("deleted_at"))
+        assertEquals(emptyList(), copy.conversations())
+
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+        assertEquals(emptyList(), copy.conversations())
+    }
+
+    @Test
+    fun aChatTheComputerDeletedIsHiddenAndTakesNoTurnsFromThePhone() {
+        val data = chatData("a")
+        pair(start("a", data))
+        sync()
+        said(COMPUTER_CHAT, ChatRole.USER, "Too late", FIRST_TURN, origin = "computer")
+        data.chats = listOf(MadeUpData.chatOf(COMPUTER_CHAT, "Plan", computerLines(), deletedAt = COMPUTER_LATER))
+        data.write()
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        assertEquals(1, times("sync-push-chat"))
+        assertEquals(emptyList(), copy.conversations())
+        assertEquals(listOf("Plan my week", "Start on Monday."), checkNotNull(data.held(COMPUTER_CHAT)).texts())
+
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+    }
+
+    @Test
+    fun deleteEverythingStillEmptiesThePhoneAndTheAgentHearsOfTheChatItHeldOnce() {
+        val data = chatData("a")
+        pair(start("a", data))
+        said(PHONE_CHAT, ChatRole.USER, "Hello", FIRST_TURN)
+        sync()
+        assertEquals(listOf("Hello"), checkNotNull(data.held(PHONE_CHAT)).texts())
+
+        copy.deletePhoneConversations(DELETE_ALL_CONVERSATIONS)
+        assertEquals(listOf(COMPUTER_CHAT), copy.conversations().map { it.id })
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        assertEquals(1, times("sync-delete-chat"))
+        assertNotNull(checkNotNull(data.held(PHONE_CHAT)).field("deleted_at"))
+        assertEquals(listOf(COMPUTER_CHAT), copy.conversations().map { it.id })
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
+    }
+
+    @Test
+    fun aChatThePhoneStartedAndTheAgentForgotIsSentAgainFromItsStart() {
+        val data = chatData("a")
+        pair(start("a", data))
+        said(PHONE_CHAT, ChatRole.USER, "Hello", FIRST_TURN)
+        said(PHONE_CHAT, ChatRole.ASSISTANT, "Hi there", SECOND_TURN)
+        sync()
+        assertEquals(listOf("Hello", "Hi there"), checkNotNull(data.held(PHONE_CHAT)).texts())
+        data.chats = data.reload().chats.filter { it.field("id") != PHONE_CHAT }
+        data.write()
+        said(PHONE_CHAT, ChatRole.USER, "Again", THIRD_TURN)
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        // The agent does not know the place the first push follows, and the whole chat goes again from its start.
+        assertEquals(2, times("sync-push-chat"))
+        assertEquals(listOf("Hello", "Hi there", "Again"), checkNotNull(data.held(PHONE_CHAT)).texts())
+        assertEquals(listOf("Hello", "Hi there", "Again"), onPhone(PHONE_CHAT))
+        assertEquals(emptyList(), copy.chatsToSend())
     }
 
     @Test

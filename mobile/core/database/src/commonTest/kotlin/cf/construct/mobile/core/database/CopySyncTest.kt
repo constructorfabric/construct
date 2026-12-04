@@ -59,7 +59,7 @@ class CopySyncTest {
         vararg lines: String,
         from: Int = 0,
         time: String? = "2026-11-01T10:00:00Z",
-    ) = ChatUpdate(id, "Chat $id", time, from, lines.map { ChatMessage(ChatRole.USER, it) })
+    ) = ChatUpdate(id, "Chat $id", time, from, lines.map { CopiedLine(ChatMessage(ChatRole.USER, it), "") })
 
     private fun update(
         marker: String? = "m1",
@@ -219,7 +219,7 @@ class CopySyncTest {
 
         store.applySync(update(chats = ChatsUpdate("tc3", listOf(chat("c1", from = 3, time = null)))))
         assertEquals("2026-11-05T10:00:00Z", store.conversations().single().time)
-        assertEquals(3, store.computerChats().single().items)
+        assertEquals(3, store.heldChats().single().items)
     }
 
     @Test

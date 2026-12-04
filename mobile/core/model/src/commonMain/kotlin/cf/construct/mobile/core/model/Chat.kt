@@ -10,7 +10,11 @@ data class ConversationSummary(
     val preview: String = "",
 )
 
-enum class ConversationOrigin { PHONE, COMPUTER }
+/**
+ * How a conversation began: on the [PHONE], on the [COMPUTER], or on the phone after the person continued a chat of
+ * the computer in which both sides had written ([CONTINUED]: the computer made a new chat of it).
+ */
+enum class ConversationOrigin { PHONE, COMPUTER, CONTINUED }
 
 enum class ChatRole { USER, ASSISTANT, TOOL }
 

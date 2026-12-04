@@ -60,8 +60,11 @@ code calls that through `core/chat`:
   no log and in no returned text.
 - `PhoneConstruct` takes the model setting from the phone's settings store and passes a snapshot of
   the saved history and the linked profile to Rust. The native answer sends desktop chat events and commits
-  records to SQLite as the answer runs. Only `recall_facts` is offered on the phone. Chats copied
-  from a computer are read-only, and deleting all chats leaves them in place.
+  records to SQLite as the answer runs. Only `recall_facts` is offered on the phone. A chat copied
+  from a computer is continued from its copied lines, with the phone's model and key and no tools
+  (the copied lines have the time the computer gave them, and a chat whose lines have none yet is
+  continued after the next copy). Deleting all chats removes the ones started on the phone and
+  leaves the chats of the computer in place.
 
 Why a C interface: Kotlin/Native cannot load the Kotlin bindings that Rust bridge generators write,
 and a C header is read by cinterop as it is. Android calls the same functions by name through JNA
@@ -629,7 +632,24 @@ first pairing takes the computer's marker and wipes nothing, for the same reason
 while the phone was unpaired, or between a pairing and the first sync that is applied, is not seen as an erase:
 the sync still removes what the computer no longer has, but the chats started on the phone stay. The chats
 started on the phone are removed only when a paired computer tells the phone, after that first sync, that
-everything about the person was erased. Nothing goes to the computer.
+everything about the person was erased.
+
+**What goes to the computer.** Before it reads, each sync sends what the person did on the phone since the last
+one (`SyncPush`), to a computer that takes it (the `format` of its check says so: 2 takes chats and turns, 3 takes
+deletes too; to an older one nothing is sent). First the deletes of chats, each once. Then, for each chat that has
+turns the computer does not hold, a push with the turns in order and the time of the last item the phone knows the
+computer has (`seen`): a chat started on the phone goes whole, and a turn in a chat copied from the computer
+follows the last line copied. A push holds at most 200 turns and 15 KiB as it is written (the computer's line holds 16 KiB),
+so a long chat goes in several pushes, each following the last turn of the one before, and a turn that is too long
+alone is split in the copy into turns of the same role a millisecond apart, never inside a character. What was sent is written down after each answer, one push at a time, so a sync that is
+cut sends no turn twice and loses none, and a push whose answer was lost is sent again and the computer adds nothing.
+When the computer wrote in the chat meanwhile, it keeps its chat as it is and puts the earlier part and the phone's
+turns in a new chat (a fork); the phone moves its turns there, so both chats are on the phone and the rest of the
+conversation goes on in the fork. A chat the computer deleted is hidden on the phone, and what the phone wrote in it
+is dropped. A chat the person deletes on the phone stays as a hidden row until the computer has the delete, and the
+computer is told of every chat the person deletes (a push whose answer was lost may have put even a chat that
+seems never sent on the computer); a chat started on the phone is removed only by the person
+or by "Delete everything".
 
 `SyncHolder` in `feature/status` is the state the pages show. The iPhone app builds it (`App/SyncModel.swift`) and
 shows it in three places. The loading screen of the first copy (`Features/Status/FirstCopyScreen.swift`) lies over
@@ -653,7 +673,9 @@ cannot be opened, an app or a computer to update) are the Computer page's to sho
 The tests against the fake computer run with `./gradlew check`. `RealAgentSyncTest` runs the same
 engine against the test program of the computer's endpoint, over real TLS. It is skipped unless the
 program's path is given, and the pull request workflow does not build that program yet, so it runs where
-someone builds it:
+someone builds it. The test program also takes the chats and the deletes a phone sends and writes them into its
+data file (the header of the example says how), so the same tests show that a chat, a turn and a delete reach the
+computer once and that a fork leaves both chats on the phone.
 
 ```sh
 cargo build --locked -p construct-agent --example phone_pairing

@@ -29,24 +29,40 @@ data class SyncRecord(
     val syncedAt: String? = null,
 )
 
-/** A chat of the computer as the copy holds it: how many lines it has decides what is still to be fetched. */
+/**
+ * A chat as the copy holds it, for reading the computer's list against it. [items] is how many lines of it the
+ * computer holds, which decides what is still to be fetched. [timed] is false for a chat copied before the lines had
+ * times: it is fetched again whole, because the computer finds a line by its time. A [kept] chat is not read: it began
+ * on the phone, the person deleted it, or the phone has lines in it the computer does not hold yet.
+ */
 data class ChatOnCopy(
     val id: String,
     val title: String,
     val items: Int,
+    val timed: Boolean = true,
+    val kept: Boolean = false,
+)
+
+/** One line of a chat of the computer, with its time as the computer gave it (empty when it gave none). */
+class CopiedLine(
+    val message: ChatMessage,
+    val time: String,
 )
 
 /**
- * A chat of the computer. [messages] are the lines from position [from] on: with 0, they are the whole chat and
+ * A chat of the computer. [lines] are the lines from position [from] on: with 0, they are the whole chat and
  * replace what the copy holds; with more, they continue what the copy holds, which must be exactly [from] lines.
- * A null [time] keeps the time the copy holds.
+ * A null [time] keeps the time the copy holds. [origin] is how the computer says the chat began (`computer` or
+ * `continued`). A chat the computer deleted has a [deletedAt] and no lines.
  */
 class ChatUpdate(
     val id: String,
     val title: String,
     val time: String?,
     val from: Int,
-    val messages: List<ChatMessage>,
+    val lines: List<CopiedLine>,
+    val origin: String = COMPUTER_ORIGIN,
+    val deletedAt: String? = null,
 )
 
 /** The linked profile of the computer, whole: it replaces what the copy holds when it differs. */
@@ -57,7 +73,11 @@ class FactsUpdate(
     constructor(token: String, facts: List<MemoryFact>) : this(token, MemoryFacts(facts, null))
 }
 
-/** Every chat of the computer, in the order it lists them: a chat of the copy that is not in it is removed. */
+/**
+ * Every chat of the computer, in the order it lists them: a chat of the copy that is not in it is removed, unless it
+ * began on the phone and the computer has not taken it, or it was deleted on the phone and the computer has not taken
+ * that.
+ */
 class ChatsUpdate(
     val token: String,
     val chats: List<ChatUpdate>,

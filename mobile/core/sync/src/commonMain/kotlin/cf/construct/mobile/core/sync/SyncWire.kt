@@ -1,6 +1,7 @@
 package cf.construct.mobile.core.sync
 
 import cf.construct.mobile.core.connection.ComputerChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -18,7 +19,22 @@ internal class PartUnavailable : Exception("The computer cannot give this part n
 /** The part changed while its pages were read: the pages do not fit together, and the part is read again. */
 internal class PartChanged : Exception("The part changed while it was read.")
 
-private const val ERASING = "erasing"
+internal const val ERASING = "erasing"
+
+/**
+ * A call to the copy. A copy that cannot be read or written (a full disk, a damaged file) is not the computer's
+ * fault and no reason to stop the checks: the sync is cut, the copy is as it was, and the next check tries
+ * again. What the store says is dropped, because it can name what the copy holds.
+ */
+@Suppress("TooGenericExceptionCaught")
+internal inline fun <T> stored(call: () -> T): T =
+    try {
+        call()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        throw Cut()
+    }
 
 /** What the computer answered to a command that lists: a page of items, and where the next one starts. */
 internal class Page(
@@ -34,12 +50,17 @@ internal class Pages(
     val items: List<JsonObject>,
 )
 
-/** The answer of `sync-check`: a token for each part, and the marker of the computer's last erasure. */
+/**
+ * The answer of `sync-check`: a token for each part, and the marker of the computer's last erasure. [format] is the
+ * version of the computer's sync format: a computer of format 1 has no deleted chats and takes nothing from the
+ * phone, one of format 2 takes the phone's chats and turns, and one of format 3 takes its deletes too.
+ */
 internal class Check(
     val facts: String?,
     val chats: String?,
     val dashboard: String?,
     val reset: String?,
+    val format: Int,
 )
 
 private fun JsonObject.failure() {
@@ -58,6 +79,7 @@ internal fun ComputerChannel.check(): Check {
         chats = tokens.text("chats"),
         dashboard = tokens.text("dashboard"),
         reset = reply.text("reset"),
+        format = reply.number("format") ?: 1,
     )
 }
 

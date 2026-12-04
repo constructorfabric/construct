@@ -31,7 +31,16 @@
 //! ```
 //!
 //! A `null` or missing `document` is the default dashboard; `minutes` are UTC times of minutes
-//! with activity. How to stop and start it again is in the README.
+//! with activity. A chat may also say where it was started (`"origin"`: `computer`, `phone` or
+//! `continued`; `computer` by default) and when it was deleted (`"deleted_at"`, a UTC RFC 3339
+//! time; it then shows no title and no items). How to stop and start it again is in the README.
+//!
+//! The endpoint also takes what a phone sends: the turns of a chat (`sync-push-chat`) and the
+//! delete of a chat (`sync-delete-chat`). It writes them into the same file, with the rules of the
+//! agent: turns after the last item the phone had seen are added to the chat, or to a new chat (a
+//! fork, origin `continued`, with a made id) when the file holds items after it; a place the file
+//! does not hold is refused as `unknown seen`; a chat that was deleted takes nothing and says so;
+//! a push or a delete that is sent again changes nothing.
 //!
 //! The output is one `name: value` line each, `payload`, `address`, `code`, `fingerprint` and
 //! `dir`, then `ready`, flushed, as the last line before the program waits.
@@ -45,14 +54,19 @@ mod unix {
 
     use std::sync::Arc;
 
+    use chat_core::chat::valid_id;
+    use connectors::Role;
     use construct_agent::activity::rules::{SessionMinutes, minute_number};
+    use construct_agent::chat::from_phone::{
+        COMPUTER, CONTINUED, PHONE, PhoneTurn, Push, Taken, fork_id,
+    };
     use construct_agent::dashboard::Source;
     use construct_agent::dashboard_numbers::Data as Activity;
     use construct_agent::phone::sync::{
         ChatRead, Data, Engine, FactsRead, Reason, Zone, local_calendar,
     };
     use construct_agent::phone::{Service, lan_address};
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     /// Made-up data, read from the file again at every call.
     struct FileData(PathBuf);
@@ -62,6 +76,71 @@ mod unix {
             let text =
                 std::fs::read_to_string(&self.0).map_err(|_| "the data file is unreadable")?;
             serde_json::from_str(&text).map_err(|_| "the data file is not JSON")
+        }
+
+        /// Writes the file whole at once, so that a reader never sees half of it.
+        fn write(&self, file: &Value) -> Result<(), Reason> {
+            let mut part = self.0.clone().into_os_string();
+            part.push(".part");
+            let part = PathBuf::from(part);
+            std::fs::write(&part, file.to_string()).map_err(|_| "cannot save")?;
+            std::fs::rename(&part, &self.0).map_err(|_| "cannot save")
+        }
+    }
+
+    /// The chat of the file with this id, as it stands in `file["chats"]`.
+    fn position(file: &Value, id: &str) -> Option<usize> {
+        file["chats"]
+            .as_array()?
+            .iter()
+            .position(|chat| chat["id"] == id)
+    }
+
+    fn deleted(chat: &Value) -> bool {
+        chat["deleted_at"].is_string()
+    }
+
+    /// Where the turns of a push start among the `items` of the chat: after the last item of the time `seen`. A
+    /// `seen` that no item has (the computer forgot the chat, or never had it) is refused, like the agent does, so
+    /// that the phone sends the chat again.
+    fn after_seen(items: &[Value], seen: Option<&str>) -> Result<usize, Reason> {
+        let Some(time) = seen else { return Ok(0) };
+        let at = items.iter().rposition(|item| item["time"] == time);
+        at.map(|at| at + 1).ok_or("unknown seen")
+    }
+
+    fn message(turn: &PhoneTurn) -> Value {
+        json!({
+            "kind": "message",
+            "role": if turn.role == Role::User { "user" } else { "assistant" },
+            "time": turn.time,
+            "text": turn.text,
+        })
+    }
+
+    /// The same turn, as the computer holds it: the phone's turns are told apart by their time, role and text.
+    fn same(item: &Value, turn: &Value) -> bool {
+        ["kind", "role", "time", "text"]
+            .iter()
+            .all(|key| item[*key] == turn[*key])
+    }
+
+    /// The title of a chat that is made of turns of the phone: the start of its first message of the person.
+    fn title_of(turns: &[Value]) -> String {
+        turns
+            .iter()
+            .find(|turn| turn["role"] == "user")
+            .and_then(|turn| turn["text"].as_str())
+            .map(|text| text.chars().take(chat_core::chat::TITLE_CHARS).collect())
+            .unwrap_or_default()
+    }
+
+    /// Where a chat of the file was started, as the sync tells it.
+    fn origin_of(chat: &Value) -> &'static str {
+        match chat["origin"].as_str() {
+            Some(PHONE) => PHONE,
+            Some(CONTINUED) => CONTINUED,
+            _ => COMPUTER,
         }
     }
 
@@ -99,13 +178,140 @@ mod unix {
                             id: text(c, "id"),
                             title: text(c, "title"),
                             started: text(c, "started"),
-                            origin: "computer",
+                            origin: origin_of(c),
                             deleted: c["deleted_at"].as_str().map(str::to_owned),
                             items: c["items"].as_array().cloned().unwrap_or_default(),
                         })
                         .collect()
                 })
                 .unwrap_or_default())
+        }
+
+        /// Stores the turns of a push in the file with the rules of the agent: after the last item the phone
+        /// had seen, or in a fork when the computer holds items after it; nothing for a chat that was deleted.
+        fn take_chat(&self, push: &Push, _erased: &dyn Fn() -> bool) -> Result<Taken, Reason> {
+            if !valid_id(&push.id) || push.turns.is_empty() {
+                return Err("invalid chat");
+            }
+            let mut file = self.read()?;
+            let held = position(&file, &push.id).map(|at| file["chats"][at].clone());
+            if held.as_ref().is_some_and(deleted) {
+                return Ok(Taken {
+                    id: push.id.clone(),
+                    forked: false,
+                    added: 0,
+                    deleted: true,
+                });
+            }
+            let stored = held
+                .as_ref()
+                .and_then(|chat| chat["items"].as_array().cloned())
+                .unwrap_or_default();
+            let from = after_seen(&stored, push.seen.as_deref())?;
+            let turns: Vec<Value> = push.turns.iter().map(message).collect();
+            let unseen = stored.get(from..).unwrap_or_default();
+            let matched = unseen
+                .iter()
+                .zip(&turns)
+                .take_while(|(item, turn)| same(item, turn))
+                .count();
+            if matched == turns.len() {
+                return Ok(Taken {
+                    id: push.id.clone(),
+                    forked: false,
+                    added: 0,
+                    deleted: false,
+                });
+            }
+            if file["chats"].is_null() {
+                file["chats"] = json!([]);
+            }
+            let chats = file["chats"].as_array_mut().ok_or("chats unavailable")?;
+            let forked = unseen.len() > matched;
+            let (id, chat) = if forked {
+                let id = fork_id(push).ok_or("invalid chat")?;
+                // A push that is sent again finds its fork made (or deleted), and makes no second one.
+                if let Some(made) = chats.iter().find(|chat| chat["id"] == id) {
+                    return Ok(Taken {
+                        deleted: deleted(made),
+                        id,
+                        forked,
+                        added: 0,
+                    });
+                }
+                let earlier = stored.get(..from).unwrap_or_default();
+                let started = earlier.first().map_or(push.turns[0].time.as_str(), |item| {
+                    item["time"].as_str().unwrap_or_default()
+                });
+                let mut items = earlier.to_vec();
+                items.extend(turns.iter().cloned());
+                let chat = json!({
+                    "id": id,
+                    "title": held.as_ref().and_then(|c| c["title"].as_str()).unwrap_or_default(),
+                    "started": started,
+                    "origin": CONTINUED,
+                    "items": items,
+                });
+                (id, chat)
+            } else {
+                let mut items = stored;
+                items.extend(turns.iter().skip(matched).cloned());
+                let chat = match held {
+                    Some(mut chat) => {
+                        chat["items"] = Value::Array(items);
+                        chat
+                    }
+                    None => json!({
+                        "id": push.id,
+                        "title": title_of(&turns),
+                        "started": push.turns[0].time,
+                        "origin": PHONE,
+                        "items": items,
+                    }),
+                };
+                (push.id.clone(), chat)
+            };
+            let added = turns.len() - if forked { 0 } else { matched };
+            match chats.iter().position(|c| c["id"] == id) {
+                Some(at) => chats[at] = chat,
+                None => chats.insert(0, chat),
+            }
+            self.write(&file)?;
+            Ok(Taken {
+                id,
+                forked,
+                added,
+                deleted: false,
+            })
+        }
+
+        /// Marks the chat deleted at the time the phone gave; a chat that is not in the file gets a mark of its own,
+        /// and a chat that is marked already is left as it is.
+        fn delete_chat(
+            &self,
+            id: &str,
+            time: &str,
+            _erased: &dyn Fn() -> bool,
+        ) -> Result<(), Reason> {
+            if !valid_id(id) {
+                return Err("invalid chat");
+            }
+            let mut file = self.read()?;
+            match position(&file, id) {
+                Some(at) if deleted(&file["chats"][at]) => return Ok(()),
+                Some(at) => file["chats"][at]["deleted_at"] = Value::String(time.to_owned()),
+                None => {
+                    if file["chats"].is_null() {
+                        file["chats"] = json!([]);
+                    }
+                    let chats = file["chats"].as_array_mut().ok_or("chats unavailable")?;
+                    chats.insert(
+                        0,
+                        json!({ "id": id, "title": "", "started": time, "deleted_at": time, "items": [] }),
+                    );
+                }
+            }
+            self.write(&file)
         }
 
         fn document(&self) -> Result<Option<Value>, Reason> {

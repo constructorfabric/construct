@@ -17,8 +17,13 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
+/** Where a chat began, as the computer's list says it: on the phone, on the computer, or continued on the phone. */
 internal const val PHONE_ORIGIN = "phone"
-internal const val COMPUTER_READ_ONLY = "this conversation was started on the computer and is read-only"
+const val COMPUTER_ORIGIN = "computer"
+internal const val CONTINUED_ORIGIN = "continued"
+
+/** A chat of the computer whose lines the copy has not read with their times yet: the computer cannot find its end. */
+internal const val NOT_COPIED_YET = "this conversation is still being copied from the computer"
 
 internal class PhoneRecord(
     val session: String,
@@ -38,6 +43,27 @@ internal class PhoneRecord(
         }
     }
 }
+
+/**
+ * The turns of a chat the computer holds, as the chat core reads them from a history: the lines of the copy that
+ * the people said, in order. The core takes the next time after the latest it finds, and ignores one that does
+ * not parse.
+ */
+internal fun turnRecords(
+    conversation: String,
+    lines: List<StoredLine>,
+): List<String> =
+    lines.filter { it.role != ChatRole.TOOL }.map {
+        buildJsonObject {
+            put("kind", "turn")
+            put("tool", "chat")
+            put("session", conversation)
+            put("time", it.time.orEmpty())
+            put("folder", "")
+            put("role", it.role.name.lowercase())
+            put("text", it.text)
+        }.toString()
+    }
 
 internal fun answerRequest(
     input: ChatInput,

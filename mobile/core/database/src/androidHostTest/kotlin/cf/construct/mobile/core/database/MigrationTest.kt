@@ -141,14 +141,77 @@ class MigrationTest {
         assertFalse("fact" in tables, tables.toString())
         // None of the old facts is there, and the profile has no things, links or sources yet.
         assertEquals(MemoryFacts(emptyList(), null), store.facts())
-        // The copy forgot the token of the facts, so the next sync copies the profile whole; the rest stays.
+        // The copy forgot the token of the facts, so the next sync copies the profile whole; the rest stays. The
+        // token of the chats goes with the next version, which reads every chat again (the test below).
         val record = store.syncRecord()
         assertNull(record.factsToken)
-        assertEquals("tc1", record.chatsToken)
+        assertNull(record.chatsToken)
         assertEquals("A", record.computer)
         assertTrue(record.firstCopyDone)
         assertEquals(listOf("p1", "c1"), store.conversations().map { it.id })
         assertEquals(listOf("a record of the phone"), store.chatRecords("p1"))
+        driver.close()
+    }
+
+    /**
+     * A file as the sixth version made it: the chats of version four and another chat of the phone, with a real
+     * record, and the tokens the sync keeps.
+     */
+    private fun versionSixFile(): File {
+        val file = versionFourFile()
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${file.path}")
+        ConstructDatabase.Schema.migrate(driver, 4, 6)
+        val record =
+            """{"kind":"turn","tool":"chat","session":"p2","time":"2026-01-04T09:00:00Z","folder":"","role":"user",""" +
+                """"text":"Also mine"}"""
+        listOf(
+            "INSERT INTO conversation(id, title, time, origin) " +
+                "VALUES ('p2', 'Also mine', '2026-01-04T09:00:00Z', 'phone')",
+            "INSERT INTO message VALUES ('p2', 0, 'USER', 'Also mine')",
+            "INSERT INTO chat_record VALUES ('p2', 0, '$record')",
+            "UPDATE sync SET facts_token = 'facts-before', chats_token = 'chats-before'",
+            "PRAGMA user_version = 6",
+        ).forEach { driver.execute(null, it, 0) }
+        driver.close()
+        return file
+    }
+
+    @Test
+    fun theSeventhVersionKeepsEveryLineAndTakesTheLinesOfTheComputerAsSent() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${versionSixFile().path}", Properties(), ConstructDatabase.Schema)
+        val store = CopyStore(driver)
+
+        // Nothing that was there is lost, and the chats of the phone are still the phone's.
+        assertEquals(listOf("p2", "p1", "c1"), store.conversations().map { it.id })
+        assertEquals(listOf(ChatMessage(ChatRole.USER, "Also mine")), store.messages("p2"))
+        assertEquals(listOf("a record of the phone"), store.chatRecords("p1"))
+        assertEquals("phone", store.conversationOrigin("p2"))
+        assertEquals(
+            listOf(ChatMessage(ChatRole.USER, "Plan my week"), ChatMessage(ChatRole.ASSISTANT, "Start on Monday.")),
+            store.messages("c1"),
+        )
+
+        // The two lines of the chat of the computer are the computer's; they have no time, so the sync reads the chat
+        // again whole, and it does so even if the computer has changed nothing: the chats token is gone, and the
+        // others stay. The chats of the phone have sent nothing.
+        assertNull(store.syncRecord().chatsToken)
+        assertEquals("facts-before", store.syncRecord().factsToken)
+        val held = store.heldChats().associateBy { it.id }
+        assertEquals(2, held.getValue("c1").items)
+        assertFalse(held.getValue("c1").timed)
+        assertFalse(held.getValue("c1").kept)
+        assertEquals(0, held.getValue("p2").items)
+        assertTrue(held.getValue("p2").kept)
+        assertFalse(store.hasTimes("c1"))
+
+        // A line of the phone takes the time of its record. A record that is not a turn gives none, and then the line
+        // is not sent: nothing is parsed out of the record that is not meant to be.
+        val pending = checkNotNull(store.pendingChat("p2"))
+        assertNull(pending.seen)
+        assertEquals(listOf("2026-01-04T09:00:00Z"), pending.turns.map { it.time })
+        assertEquals(listOf("Also mine"), pending.turns.map { it.text })
+        assertNull(store.pendingChat("p1"))
+        assertNull(store.pendingChat("c1"))
         driver.close()
     }
 }

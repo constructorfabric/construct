@@ -1,11 +1,15 @@
 package cf.construct.mobile.core.sync
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.BufferedReader
 import java.io.File
@@ -79,7 +83,10 @@ class RealAgent(
     }
 }
 
-/** The data file of the test program: the shape is in the header of the example. */
+/**
+ * The data file of the test program: the shape is in the header of the example. The program writes the chats the phone
+ * sends into the same file, so [reload] reads what it holds of them.
+ */
 class MadeUpData(
     val file: File,
 ) {
@@ -107,6 +114,21 @@ class MadeUpData(
         return this
     }
 
+    /** Takes the chats the program holds now, as it wrote them into the file. */
+    fun reload(): MadeUpData {
+        chats =
+            Json
+                .parseToJsonElement(file.readText())
+                .jsonObject
+                .getValue("chats")
+                .jsonArray
+                .map { it.jsonObject }
+        return this
+    }
+
+    /** The chat of this id as the program holds it now, none when it holds no such chat. */
+    fun held(id: String): JsonObject? = reload().chats.firstOrNull { it["id"]?.jsonPrimitive?.content == id }
+
     companion object {
         fun fact(
             id: String,
@@ -129,10 +151,14 @@ class MadeUpData(
             id: String,
             title: String,
             items: List<JsonObject>,
+            origin: String? = null,
+            deletedAt: String? = null,
         ) = buildJsonObject {
             put("id", id)
             put("title", title)
             put("started", "2026-11-01T10:00:00Z")
+            origin?.let { put("origin", it) }
+            deletedAt?.let { put("deleted_at", it) }
             put("items", JsonArray(items))
         }
 

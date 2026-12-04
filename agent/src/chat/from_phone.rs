@@ -153,7 +153,8 @@ fn stored_prefix(unseen: &[&Record], turns: &[Turn]) -> usize {
 
 /// The id of the fork a push makes: a UUID made from the phone's id, `seen` and the first turn of
 /// the push, so that a push sent again, and a later one that starts the same way, share a fork.
-fn fork_id(push: &Push) -> Option<String> {
+#[must_use]
+pub fn fork_id(push: &Push) -> Option<String> {
     let first = push.turns.first()?;
     let role = match first.role {
         Role::User => "user",
