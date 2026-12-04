@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::label::{
-    Answer, Ask, LABELS_FILE, LIST_VERSION, Labeller, MAX_FAILURES, MAX_SESSION, Outcome, PER_PASS,
-    Projects, profile_projects, read_answer,
+    Answer, Ask, Known, LABELS_FILE, LIST_VERSION, Labeller, MAX_FAILURES, MAX_SESSION, Outcome,
+    PER_PASS, Profile, profile_known, read_answer,
 };
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
@@ -687,7 +687,10 @@ async fn a_secret_in_the_branch_is_hidden_and_a_long_header_does_not_pass_the_ca
     let model = Arc::new(Fake::default());
     rig.labeller(model.clone()).pass(now()).await;
     let users = model.users();
-    let excerpt = users[0].split("\n\nThe profile has no projects").next().unwrap();
+    let excerpt = users[0]
+        .split("\n\nThe profile has no projects")
+        .next()
+        .unwrap();
     assert!(
         !excerpt.contains("abcdef0123456789"),
         "the branch is masked"
@@ -1107,20 +1110,38 @@ async fn a_session_labelled_again_asks_only_the_parts_that_had_not_ended() {
     assert!(names.contains(&"Plan the weekly review".to_owned()));
 }
 
-/// The projects of a profile, or none while it cannot be read.
-struct Profile(Option<Vec<String>>);
+/// A profile, or none while it cannot be read; it can change between passes.
+struct Fixed(Mutex<Option<Known>>);
+
+impl Fixed {
+    fn new(known: Option<Known>) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(known)))
+    }
+}
 
 #[async_trait]
-impl Projects for Profile {
-    async fn names(&self) -> Option<Vec<String>> {
-        self.0.clone()
+impl Profile for Fixed {
+    async fn read(&self) -> Option<Known> {
+        self.0.lock().unwrap().clone()
     }
+}
+
+/// The tasks of `labels.json`, as JSON.
+fn label_tasks(rig: &Rig) -> Vec<serde_json::Value> {
+    let text = rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap();
+    let root: serde_json::Value = serde_json::from_str(&text).unwrap();
+    root["tasks"].as_array().unwrap().clone()
 }
 
 #[tokio::test]
 async fn the_profiles_projects_reach_the_model_and_a_task_keeps_only_one_of_them() {
     let mut rig = Rig::new();
-    rig.say("a", "2026-11-10T09:00:00Z", Author::Person, "the weekly review");
+    rig.say(
+        "a",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
     let model = Arc::new(Fake::default());
     model.answers(Answer::Text(
         r#"[{"name":"Plan the review","activity":"Roadmap planning","project":"client onboarding"},
@@ -1128,51 +1149,128 @@ async fn the_profiles_projects_reach_the_model_and_a_task_keeps_only_one_of_them
             {"name":"Check the numbers","activity":"Roadmap planning"}]"#
             .to_owned(),
     ));
-    let profile = Arc::new(Profile(Some(vec![
-        "Client onboarding".to_owned(),
-        "Pricing".to_owned(),
-    ])));
+    let profile = Fixed::new(Some(Known {
+        projects: vec!["Client onboarding".to_owned(), "Pricing".to_owned()],
+        products: Vec::new(),
+    }));
     let outcome = rig
         .labeller(model.clone())
-        .with_projects(profile)
+        .with_profile(profile)
         .pass(now())
         .await;
     assert_eq!(outcome.labelled, 1);
     let asked = model.asked.lock().unwrap().clone();
     assert!(asked[0].0.contains("`project`"));
     assert!(asked[0].1.contains(r#"["Client onboarding","Pricing"]"#));
-    let text = rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap();
-    let root: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let projects: Vec<Option<&str>> = root["tasks"]
-        .as_array()
-        .unwrap()
+    let projects: Vec<Option<String>> = label_tasks(&rig)
         .iter()
-        .map(|t| t["project"].as_str())
+        .map(|t| t["project"].as_str().map(str::to_owned))
         .collect();
     // As the profile spells it; a project the profile does not have is none.
-    assert_eq!(projects, [Some("Client onboarding"), None, None]);
+    assert_eq!(projects, [Some("Client onboarding".to_owned()), None, None]);
 }
 
 #[tokio::test]
-async fn a_pass_waits_for_the_profile_a_few_times_and_then_labels_without_it() {
+async fn a_product_is_written_as_the_profile_or_an_earlier_label_has_it_and_a_link_is_none() {
     let mut rig = Rig::new();
-    rig.say("a", "2026-11-10T09:00:00Z", Author::Person, "the weekly review");
+    rig.say(
+        "a",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
     let model = Arc::new(Fake::default());
-    let mut labeller = rig
-        .labeller(model.clone())
-        .with_projects(Arc::new(Profile(None)));
+    model.answers(Answer::Text(
+        r#"[{"name":"Plan the review","activity":"Roadmap planning","product":"Atlas"}]"#
+            .to_owned(),
+    ));
+    let profile = Fixed::new(Some(Known {
+        projects: Vec::new(),
+        products: vec!["Glasshouse".to_owned()],
+    }));
+    let mut labeller = rig.labeller(model.clone()).with_profile(profile);
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    assert!(model.users()[0].contains(r#"The known products, as a JSON list: ["Glasshouse"]"#));
+
+    // The next session sees the product the first one was labelled with, and its answer takes
+    // the known spellings; a link is no product.
+    rig.say(
+        "b",
+        "2026-11-11T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    model.answers(Answer::Text(
+        r#"[{"name":"One","activity":"Roadmap planning","product":"ATLAS"},
+            {"name":"Two","activity":"Roadmap planning","product":"glasshouse"},
+            {"name":"Three","activity":"Roadmap planning","product":"https://example.com/pull/7"},
+            {"name":"Four","activity":"Roadmap planning","product":"Orbit"}]"#
+            .to_owned(),
+    ));
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    assert!(model.users()[1].contains(r#"["Glasshouse","Atlas"]"#));
+    let products: Vec<(String, String)> = label_tasks(&rig)
+        .iter()
+        .filter(|t| t["session"] == "b")
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap().to_owned(),
+                t["product"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        products,
+        [
+            ("One".to_owned(), "Atlas".to_owned()),
+            ("Two".to_owned(), "Glasshouse".to_owned()),
+            ("Three".to_owned(), String::new()),
+            ("Four".to_owned(), "Orbit".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_pass_waits_for_the_profile_then_labels_without_it_and_asks_again_once_it_reads() {
+    let mut rig = Rig::new();
+    rig.say(
+        "a",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    let model = Arc::new(Fake::default());
+    let profile = Fixed::new(None);
+    let mut labeller = rig.labeller(model.clone()).with_profile(profile.clone());
     for _ in 0..3 {
         assert_eq!(labeller.pass(now()).await, Outcome::default());
     }
     assert!(model.users().is_empty());
     assert_eq!(labeller.pass(now()).await.labelled, 1);
     assert!(model.users()[0].contains("The profile has no projects"));
+    // Not asked again while the profile still cannot be read.
+    labeller.pass(now()).await;
+    assert_eq!(model.users().len(), 1);
+
+    // Once it reads, the session is asked again with it, also by a labeller that starts anew.
+    *profile.0.lock().unwrap() = Some(Known {
+        projects: vec!["Pricing".to_owned()],
+        products: Vec::new(),
+    });
+    let mut fresh = rig.labeller(model.clone()).with_profile(profile);
+    assert_eq!(fresh.pass(now()).await.labelled, 1);
+    assert_eq!(model.users().len(), 2);
+    assert!(model.users()[1].contains(r#"["Pricing"]"#));
+    // And then it stands.
+    fresh.pass(now()).await;
+    assert_eq!(model.users().len(), 2);
 }
 
 #[test]
-fn the_work_projects_of_a_profile_are_read_each_once() {
+fn the_work_projects_and_products_of_a_profile_are_read_each_once() {
     let body = br#"{"categories":[
-        {"entity_kind":"product","facts":[{"value":{"name":"Atlas"}}]},
+        {"entity_kind":"product","facts":[{"value":{"name":"Atlas"}},{"value":{"name":"atlas"}}]},
+        {"entity_kind":"skill","facts":[{"value":{"name":"Rust"}}]},
         {"entity_kind":"project","facts":[
             {"value":{"name":"Pricing","space":"work"}},
             {"value":{"name":"Garden","space":"personal"}},
@@ -1180,8 +1278,11 @@ fn the_work_projects_of_a_profile_are_read_each_once() {
             {"value":{"name":"Launch\nplan"}},
             {"value":{"summary":"no name"}}]}]}"#;
     assert_eq!(
-        profile_projects(body).unwrap(),
-        ["Pricing".to_owned(), "Launch plan".to_owned()]
+        profile_known(body).unwrap(),
+        Known {
+            projects: vec!["Pricing".to_owned(), "Launch plan".to_owned()],
+            products: vec!["Atlas".to_owned()],
+        }
     );
-    assert!(profile_projects(b"nope").is_none());
+    assert!(profile_known(b"nope").is_none());
 }

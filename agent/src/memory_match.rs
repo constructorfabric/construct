@@ -10,8 +10,9 @@
 //!
 //! The command never waits for the model: it answers at once with what it keeps (`done`), or
 //! starts the call on a thread of its own and answers `working`; Memory asks again at its next
-//! look. One call runs at a time. A call that fails is not tried again for [`RETRY_AFTER`]
-//! (`unavailable`). With collection off nothing is asked (`off`).
+//! look. One call runs at a time. A call that fails, or whose answer holds no matches to read, is
+//! tried again after a wait that grows with each failure in a row ([`retry_after`]); until then
+//! the request is `unavailable`, and Memory says so. With collection off nothing is asked (`off`).
 //!
 //! The model's answer is never trusted: a match counts only when its name is one of the request's
 //! names and its entry one of the request's entries of the same kind, each name and each entry
@@ -38,8 +39,16 @@ pub const MAX_ITEMS: usize = 200;
 pub const MAX_TEXT: usize = 200;
 /// The longest summary of an entry sent to the model, in characters; a longer one is cut.
 pub const MAX_SUMMARY: usize = 300;
-/// How long a request whose call failed is not asked again.
-pub const RETRY_AFTER: Duration = Duration::from_mins(5);
+/// How long a request is not asked again after `failures` failed calls in a row: half a minute,
+/// then two, then five.
+#[must_use]
+pub fn retry_after(failures: u32) -> Duration {
+    match failures {
+        0 | 1 => Duration::from_secs(30),
+        2 => Duration::from_mins(2),
+        _ => Duration::from_mins(5),
+    }
+}
 /// How many answers are kept, the oldest forgotten first.
 const KEEP: usize = 16;
 
@@ -179,13 +188,13 @@ pub fn user_text(request: &Request) -> String {
 /// The matches in the model's answer that the request allows: a name of the request matched to an
 /// entry of the request of the same kind, each name and each entry once, the first one kept.
 #[must_use]
-pub fn read_answer(text: &str, request: &Request) -> Vec<Match> {
+pub fn read_answer(text: &str, request: &Request) -> Option<Vec<Match>> {
     let parsed = text.find('{').and_then(|start| {
         let end = text.rfind('}')? + 1;
         serde_json::from_str::<Value>(text.get(start..end)?).ok()
     });
     let Some(Value::Array(found)) = parsed.as_ref().and_then(|root| root.get("matches")) else {
-        return Vec::new();
+        return None;
     };
     let mut names = HashSet::new();
     let mut ids = HashSet::new();
@@ -213,7 +222,7 @@ pub fn read_answer(text: &str, request: &Request) -> Vec<Match> {
             });
         }
     }
-    matches
+    Some(matches)
 }
 
 fn key_of(request: &Request) -> u64 {
@@ -241,8 +250,8 @@ struct State {
     answers: VecDeque<(u64, Vec<Match>)>,
     /// The request whose call runs.
     running: Option<u64>,
-    /// The last request whose call failed, and when.
-    failed: Option<(u64, Instant)>,
+    /// The last request whose call failed, when, and how many times in a row.
+    failed: Option<(u64, Instant, u32)>,
     /// Counts the erasures, so that a call that began before one keeps nothing.
     erasures: u64,
 }
@@ -302,9 +311,9 @@ impl Matcher {
         if state.running.is_some() {
             return reply("working", &[]);
         }
-        if let Some((failed, at)) = state.failed
+        if let Some((failed, at, failures)) = state.failed
             && failed == key
-            && at.elapsed() < RETRY_AFTER
+            && at.elapsed() < retry_after(failures)
         {
             return reply("unavailable", &[]);
         }
@@ -326,15 +335,31 @@ impl Matcher {
         if state.erasures != erasures {
             return;
         }
-        match answer {
-            Answer::Text(text) => {
+        let read = match answer {
+            Answer::Text(text) => read_answer(&text, request).ok_or("an unreadable answer"),
+            Answer::Refused => Err("a refusal"),
+            Answer::Unavailable => Err("no answer"),
+        };
+        match read {
+            Ok(matches) => {
                 state.failed = None;
-                state.answers.push_back((key, read_answer(&text, request)));
+                state.answers.push_back((key, matches));
                 while state.answers.len() > KEEP {
                     state.answers.pop_front();
                 }
             }
-            Answer::Refused | Answer::Unavailable => state.failed = Some((key, Instant::now())),
+            Err(what) => {
+                let failures = match state.failed {
+                    Some((failed, _, failures)) if failed == key => failures + 1,
+                    _ => 1,
+                };
+                state.failed = Some((key, Instant::now(), failures));
+                // Counts only: the names are the person's.
+                eprintln!(
+                    "memory match: {what} from the model ({failures} in a row), asked again in {}s",
+                    retry_after(failures).as_secs()
+                );
+            }
         }
     }
 }
@@ -408,14 +433,19 @@ mod tests {
                 {"kind": "product", "name": "Browser", "id": "p2"}
             ]}```"#;
         assert_eq!(
-            read_answer(answer, &request),
+            read_answer(answer, &request).unwrap(),
             [Match {
                 kind: "project".into(),
                 name: "construct".into(),
                 id: "p1".into(),
             }]
         );
-        assert!(read_answer("no idea", &request).is_empty());
+        assert!(read_answer("no idea", &request).is_none());
+        assert!(
+            read_answer(r#"{"matches": []}"#, &request)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     struct Model {
@@ -481,12 +511,43 @@ mod tests {
         assert_eq!(model.asked.load(Ordering::SeqCst), 2);
     }
 
+    /// Makes the last failure older by `by`, as if that time had passed.
+    fn age_failure(matcher: &Matcher, by: Duration) {
+        let mut state = matcher.state();
+        let (key, at, failures) = state.failed.unwrap();
+        state.failed = Some((key, at.checked_sub(by).unwrap(), failures));
+    }
+
     #[test]
-    fn a_failed_call_is_not_tried_again_at_once() {
+    fn a_failed_call_is_tried_again_after_a_wait_that_grows() {
         let (matcher, model, _runtime) = matcher("failed", Answer::Unavailable, true);
         let _ = matcher.answer(REQUEST);
         assert_eq!(settled(&matcher)["state"], "unavailable");
         assert_eq!(model.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(settled(&matcher)["state"], "unavailable");
+        assert_eq!(model.asked.load(Ordering::SeqCst), 1);
+        // After half a minute it is asked again; after its second failure it waits longer.
+        age_failure(&matcher, Duration::from_secs(31));
+        assert_eq!(settled(&matcher)["state"], "unavailable");
+        assert_eq!(model.asked.load(Ordering::SeqCst), 2);
+        age_failure(&matcher, Duration::from_secs(31));
+        assert_eq!(settled(&matcher)["state"], "unavailable");
+        assert_eq!(model.asked.load(Ordering::SeqCst), 2);
+        age_failure(&matcher, Duration::from_mins(2));
+        let _ = settled(&matcher);
+        assert_eq!(model.asked.load(Ordering::SeqCst), 3);
+        assert_eq!(retry_after(3), Duration::from_mins(5));
+    }
+
+    #[test]
+    fn an_unreadable_answer_is_a_failure_not_an_answer_of_no_matches() {
+        let (matcher, model, _runtime) =
+            matcher("unreadable", Answer::Text("I am not sure.".into()), true);
+        let _ = matcher.answer(REQUEST);
+        assert_eq!(settled(&matcher)["state"], "unavailable");
+        age_failure(&matcher, Duration::from_secs(31));
+        let _ = settled(&matcher);
+        assert_eq!(model.asked.load(Ordering::SeqCst), 2);
     }
 
     #[test]

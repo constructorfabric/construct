@@ -867,8 +867,8 @@ async fn start_activity(
                                 std::sync::Arc::new(gateway),
                             )
                             .with_feed(feed.clone())
-                            .with_projects(std::sync::Arc::new(
-                                construct_agent::activity::label::HostProjects::new(link),
+                            .with_profile(std::sync::Arc::new(
+                                construct_agent::activity::label::HostProfile::new(link),
                             )),
                         )
                     });

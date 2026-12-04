@@ -283,10 +283,10 @@ test('a name the Time tracker writes another way takes the profile entry the age
     (line) => {
       if (line.startsWith('memory-match ')) {
         asked.push(line.slice('memory-match '.length));
-        // The first ask starts the model; the next one has its answer.
+        // The model fails at the first ask; the next one has its answer.
         return JSON.stringify(
           asked.length === 1
-            ? { ok: true, state: 'working', matches: [] }
+            ? { ok: true, state: 'unavailable', matches: [] }
             : {
                 ok: true,
                 state: 'done',
@@ -306,14 +306,17 @@ test('a name the Time tracker writes another way takes the profile entry the age
       host.announce();
       await openMemory(page).click();
       const cards = page.locator('#memory-cards');
-      // Until the agent answers, the name stands alone and the profile entry is hidden.
+      // Until the agent answers, the name stands alone and the profile entry is hidden, and the
+      // page says the matching failed for now.
       await expect(names(page)).toHaveText(['construct']);
       await expect(cards.locator('[data-source="time-tracker"]')).toHaveCount(1);
+      await expect(page.locator('#memory-matching')).toContainText('tries again shortly');
       // The next look has the match: the card is the profile's, under the Time tracker's name.
       await expect(cards.locator('[data-source="time-tracker"]')).toHaveCount(0, {
         timeout: 30_000,
       });
       await expect(names(page)).toHaveText(['construct']);
+      await expect(page.locator('#memory-matching')).toHaveCount(0);
       expect(JSON.parse(asked[0] ?? '{}')).toEqual({
         kinds: [
           {
