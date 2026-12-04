@@ -323,8 +323,9 @@ fn the_tools_are_confined_by_rules() {
         assert!(args.iter().any(|a| a == flag), "{flag}");
     }
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
-    // Only the person's own settings: a file in the workspace cannot widen the rules.
-    assert_eq!(after(&args, "--setting-sources"), "user");
+    // No settings file: the person's own allow rules, or a `.claude` written into the workspace,
+    // would open folders outside it.
+    assert_eq!(after(&args, "--setting-sources"), "");
     let root = fs::canonicalize(rig.base.join("data/workspace")).unwrap();
     let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
     let allowed = after(&args, "--allowedTools");
