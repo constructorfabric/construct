@@ -134,8 +134,17 @@ fn group_keys(
     } else {
         in_part
     };
+    // A task's project is the one of the profile the labeller chose; the folder stands for it when
+    // it chose none.
+    let project_of = |task: &super::tasks::Task| {
+        if task.project.is_empty() {
+            project()
+        } else {
+            task.project.clone()
+        }
+    };
     match grouping {
-        Grouping::Project => vec![project()],
+        Grouping::Project => tasks.iter().map(|t| project_of(t)).collect(),
         Grouping::TicketOrProject if session.ticket.is_empty() => {
             vec![format!("{} ({})", assign::NO_TICKET, project())]
         }
@@ -166,7 +175,7 @@ fn group_keys(
                         task.product_key(),
                         task.activity_key(),
                         &line_part(ticket),
-                        &line_part(&project()),
+                        &line_part(&project_of(task)),
                         &line_part(&task.epic),
                         &line_part(&task.story),
                         if task.unclear { "1" } else { "" },
@@ -185,7 +194,8 @@ fn group_keys(
 pub struct SessionMinutes {
     pub tool: String,
     pub session: String,
-    /// The project kept in the store: the working folder without a worktree ending.
+    /// The project kept in the store: the working folder without a worktree ending. A task with a
+    /// project of its own counts under that one instead.
     pub project: String,
     /// The ticket kept in the store, empty when the session has none.
     pub ticket: String,

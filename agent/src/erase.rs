@@ -68,6 +68,7 @@ pub fn own_stores(
     setup: Option<&crate::dashboard_setup::SetupJob>,
     screen: Option<&crate::screen::Screen>,
     looks: Option<&crate::looks::LookTimes>,
+    matcher: Option<&crate::memory_match::Matcher>,
     runtime: &tokio::runtime::Handle,
 ) -> OwnStores {
     let mut stores: Vec<Arc<dyn OwnStore>> =
@@ -83,6 +84,9 @@ pub fn own_stores(
     }
     if let Some(looks) = looks {
         stores.push(Arc::new(looks.clone()));
+    }
+    if let Some(matcher) = matcher {
+        stores.push(Arc::new(matcher.clone()));
     }
     // The words of the chats the looks name a chat by come from the record files, and go with them.
     if let Some(chats) = activity.chats() {

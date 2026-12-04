@@ -135,6 +135,19 @@ fn run() -> std::io::Result<()> {
         Some(phones) => server.with_phones(phones.clone()),
         None => server,
     };
+    // Memory asks which profile entry a name of the Time tracker stands for, of the model.
+    let matcher = settings.as_ref().and_then(|settings| {
+        let gateway = construct_agent::activity::label::gateway(settings, &model_state)?;
+        Some(construct_agent::memory_match::Matcher::new(
+            std::sync::Arc::new(gateway),
+            settings.clone(),
+            rt.handle().clone(),
+        ))
+    });
+    let server = match &matcher {
+        Some(matcher) => server.with_matcher(matcher.clone()),
+        None => server,
+    };
     let sync_dashboard = dashboard.clone();
     let mut sync_numbers = None;
     let (server, render_tool) = match dashboard {
@@ -255,6 +268,7 @@ fn run() -> std::io::Result<()> {
             setup.as_ref(),
             screen.as_ref(),
             look_times.as_ref(),
+            matcher.as_ref(),
             rt.handle(),
         ));
     }
@@ -335,7 +349,13 @@ fn run() -> std::io::Result<()> {
         // The activity store is a copy of the records, made in a task of its own: the host does
         // not wait for it and a stop signal cancels it. Without it the agent still runs.
         let activity_task = if let Some(db) = database.as_ref() {
-            start_activity(db, &activity, settings.as_ref().map(|s| (s, &model_state))).await
+            start_activity(
+                db,
+                &activity,
+                settings.as_ref().map(|s| (s, &model_state)),
+                &link,
+            )
+            .await
         } else {
             activity.off("the database is not running");
             None
@@ -807,6 +827,7 @@ async fn start_activity(
         &construct_agent::settings::Settings,
         &construct_agent::model::ModelState,
     )>,
+    link: &construct_agent::chat::Link,
 ) -> Option<tokio::task::JoinHandle<()>> {
     use construct_agent::activity::{DBNAME, Store};
     use construct_agent::records::{self, FileSink};
@@ -819,6 +840,7 @@ async fn start_activity(
     let socket_dir = db.paths().socket_dir.clone();
     let feed = feed.clone();
     let model = model.map(|(settings, state)| (settings.clone(), state.clone()));
+    let link = link.clone();
     Some(tokio::spawn(async move {
         let opened = async {
             let store = Store::open(&socket_dir).await.map_err(|e| e.to_string())?;
@@ -844,7 +866,10 @@ async fn start_activity(
                                 settings.clone(),
                                 std::sync::Arc::new(gateway),
                             )
-                            .with_feed(feed.clone()),
+                            .with_feed(feed.clone())
+                            .with_projects(std::sync::Arc::new(
+                                construct_agent::activity::label::HostProjects::new(link),
+                            )),
                         )
                     });
                     tokio::select! {

@@ -74,6 +74,7 @@ import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
+  MEMORY_MATCH_CHANNEL,
   MEMORY_NODE_CHANNEL,
   MEMORY_PROFILE_CHANNEL,
   MEMORY_VERSION_CHANNEL,
@@ -326,6 +327,7 @@ function startApp(): void {
     ipcMain.handle(MEMORY_DELETE_CHANNEL, (_event, factId: unknown) => memory.remove(factId));
     ipcMain.handle(MEMORY_ERASE_CHANNEL, () => memory.erase());
     ipcMain.handle(MEMORY_ERASING_CHANNEL, () => memory.erasing());
+    ipcMain.handle(MEMORY_MATCH_CHANNEL, (_event, request: unknown) => memory.match(request));
     const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
     ipcMain.handle(SETUP_START_CHANNEL, () => setup.start());
     ipcMain.handle(SETUP_STATUS_CHANNEL, () => setup.status());

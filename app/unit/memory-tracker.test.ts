@@ -1,13 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskRow } from '../src/dashboard-protocol';
 import type { ProfileCategory } from '../src/memory-protocol';
-import { buildBook, tabsOf, thingsOf } from '../src/ui/memory-model';
+import {
+  buildBook,
+  matchRequestOf,
+  recentMinutes,
+  tabsOf,
+  thingsOf,
+  trackedPageOf,
+  trackedPartOf,
+} from '../src/ui/memory-model';
 import { readTracked, trackedOf } from '../src/ui/memory-tracker';
 
-function task(project: string, activity: string): TaskRow {
+function task(
+  project: string,
+  activity: string,
+  minutes = 0,
+  product = '',
+): TaskRow & { minutes: number } {
   return {
+    minutes,
     name: `${project} ${activity}`,
-    product: '',
+    product,
     project,
     activity,
     epic: '',
@@ -43,9 +57,9 @@ const categories: ProfileCategory[] = [
 ];
 
 const week = trackedOf([
-  task('rolos', 'Code review'),
-  task('Billing', 'Planning'),
-  task('Billing', 'Code review'),
+  task('rolos', 'Code review', 30),
+  task('Billing', 'Planning', 90),
+  task('Billing', 'Code review', 45),
   task('', ''),
 ]);
 
@@ -54,18 +68,26 @@ function names(kind: string, space: 'work' | 'personal' = 'work'): string[] {
 }
 
 describe('Memory in line with the Time tracker', () => {
-  it('lists each project and activity of the week once, under the tracker name', () => {
+  it('lists only the projects and activities the Time tracker counted, under its names', () => {
     expect(names('project')).toEqual(['Billing', 'rolos']);
     expect(names('activity')).toEqual(['Code review', 'Planning']);
   });
 
-  it('lists no project the week did not count', () => {
-    expect(names('project')).not.toContain('Old idea');
+  it('hides a profile project the Time tracker did not count, and keeps it for its page', () => {
+    const book = buildBook(categories, week);
+    expect(tabsOf(book, 'work')).toContainEqual({ kind: 'project', count: 2 });
+    const old = book.things.find((thing) => thing.name === 'Old idea');
+    expect(old?.id).toBe('p2');
+    expect(old?.hidden).toBe(true);
+    expect(old?.counted).toBeUndefined();
   });
 
-  it('marks the ones the profile lacks as counted, with no page', () => {
+  it('marks the ones the week counted, and the ones the profile lacks as from the Time tracker', () => {
     const things = thingsOf(buildBook(categories, week), 'work', 'project', '');
-    expect(things.map((thing) => thing.unstored === true)).toEqual([true, false]);
+    expect(things.map((thing) => [thing.counted === true, thing.unstored === true])).toEqual([
+      [true, true],
+      [true, false],
+    ]);
   });
 
   it('lists the names of the Time tracker as it writes them, "No project" too but not "Not classified"', () => {
@@ -104,6 +126,25 @@ describe('Memory in line with the Time tracker', () => {
     ]);
   });
 
+  it('lists the products the Time tracker counted, under its names, and hides the others', () => {
+    const book = buildBook(
+      [
+        {
+          entity_kind: 'product',
+          facts: [node('d1', 'product', 'construct'), node('d2', 'product', 'TestFlight')],
+        },
+      ],
+      trackedOf([task('rolos', 'x', 30, 'Construct'), task('rolos', 'y', 10, 'Browser')]),
+    );
+    const things = thingsOf(book, 'work', 'product', '');
+    expect(things.map((thing) => [thing.name, thing.id])).toEqual([
+      ['Browser', 'time-tracker:product:Browser'],
+      ['Construct', 'd1'],
+    ]);
+    const [, construct] = things;
+    expect(construct === undefined ? null : recentMinutes(book, construct)).toBe(30);
+  });
+
   it('leaves the personal space and the other kinds alone', () => {
     expect(names('project', 'personal')).toEqual(['Garden']);
     expect(names('person')).toEqual(['Ana']);
@@ -117,9 +158,182 @@ describe('Memory in line with the Time tracker', () => {
     ]);
   });
 
-  it('empties the work projects when the week counted none', () => {
+  it('lists no work projects or activities when the Time tracker counted none', () => {
     const book = buildBook(categories, trackedOf([]));
     expect(tabsOf(book, 'work').map((tab) => tab.kind)).toEqual(['person']);
+  });
+
+  it('gives a counted thing its time of the week', () => {
+    const book = buildBook(categories, week);
+    const time = (name: string): number | null => {
+      const thing = book.things.find((one) => one.name === name && one.kind === 'project');
+      return thing === undefined ? null : recentMinutes(book, thing);
+    };
+    expect(time('Billing')).toBe(135);
+    expect(time('rolos')).toBe(30);
+    expect(time('Old idea')).toBeNull();
+  });
+});
+
+describe('the names the agent matches', () => {
+  const tracked = trackedOf([task('construct', 'Code review', 60), task('Billing', 'x', 10)]);
+  const profile: ProfileCategory[] = [
+    {
+      entity_kind: 'project',
+      facts: [
+        node('p1', 'project', 'Construct Browser onboarding'),
+        node('p2', 'project', 'Billing'),
+      ],
+    },
+  ];
+
+  it('asks only for the names and entries left by their letters', () => {
+    expect(matchRequestOf(buildBook(profile, tracked))).toEqual({
+      kinds: [
+        {
+          kind: 'project',
+          names: ['construct'],
+          candidates: [{ id: 'p1', name: 'Construct Browser onboarding', summary: '' }],
+        },
+      ],
+    });
+    // Nothing left on one side: nothing to ask.
+    expect(matchRequestOf(buildBook([], tracked)).kinds).toEqual([]);
+  });
+
+  it('gives a matched name the profile entry, under the Time tracker name', () => {
+    const book = buildBook(profile, tracked, [{ kind: 'project', name: 'construct', id: 'p1' }]);
+    expect(thingsOf(book, 'work', 'project', '').map((thing) => [thing.name, thing.id])).toEqual([
+      ['Billing', 'p2'],
+      ['construct', 'p1'],
+    ]);
+    expect(trackedPartOf(book, 'p1')?.minutes).toBe(60);
+  });
+
+  it('never lets a match take an entry a name has by its letters, nor one of another kind', () => {
+    const book = buildBook(profile, tracked, [
+      { kind: 'project', name: 'construct', id: 'p2' },
+      { kind: 'product', name: 'construct', id: 'p1' },
+    ]);
+    expect(thingsOf(book, 'work', 'project', '').map((thing) => [thing.name, thing.id])).toEqual([
+      ['Billing', 'p2'],
+      ['construct', 'time-tracker:project:construct'],
+    ]);
+  });
+});
+
+describe('the page of a thing only the Time tracker counted', () => {
+  it('lists the tasks and the activities of a project, the longest first', () => {
+    const book = buildBook(categories, week);
+    const page = trackedPageOf(book, 'time-tracker:project:Billing');
+    expect(page?.minutes).toBe(135);
+    expect(page?.tasks.map((task) => task.name)).toEqual([
+      'Billing Planning',
+      'Billing Code review',
+    ]);
+    expect(page?.linked).toEqual([
+      {
+        kind: 'activity',
+        links: [
+          { name: 'Planning', minutes: 90, id: 'time-tracker:activity:Planning' },
+          { name: 'Code review', minutes: 45, id: 'a1' },
+        ],
+      },
+    ]);
+  });
+
+  it('lists the projects of an activity, and names unclassified work', () => {
+    const tracked = trackedOf([
+      task('Billing', 'Planning', 20),
+      task('Mobile', 'Planning', 50),
+      task('Mobile', 'Not classified', 10),
+    ]);
+    const book = buildBook([], tracked);
+    expect(trackedPageOf(book, 'time-tracker:activity:Planning')?.linked).toEqual([
+      {
+        kind: 'project',
+        links: [
+          { name: 'Mobile', minutes: 50, id: 'time-tracker:project:Mobile' },
+          { name: 'Billing', minutes: 20, id: 'time-tracker:project:Billing' },
+        ],
+      },
+    ]);
+    expect(trackedPageOf(book, 'time-tracker:project:Mobile')?.linked).toEqual([
+      {
+        kind: 'activity',
+        links: [
+          { name: 'Planning', minutes: 50, id: 'time-tracker:activity:Planning' },
+          { name: 'Not classified', minutes: 10, id: null },
+        ],
+      },
+    ]);
+  });
+
+  it('links a product to its projects and a project to its products, never a product to an activity', () => {
+    const tracked = trackedOf([
+      task('Billing', 'Planning', 20, 'Construct'),
+      task('Mobile', 'Development', 50, 'Construct'),
+      task('Mobile', 'Planning', 10),
+    ]);
+    const book = buildBook(
+      [{ entity_kind: 'product', facts: [node('d1', 'product', 'construct')] }],
+      tracked,
+    );
+    expect(trackedPageOf(book, 'time-tracker:project:Mobile')?.linked).toEqual([
+      {
+        kind: 'activity',
+        links: [
+          { name: 'Development', minutes: 50, id: 'time-tracker:activity:Development' },
+          { name: 'Planning', minutes: 10, id: 'time-tracker:activity:Planning' },
+        ],
+      },
+      { kind: 'product', links: [{ name: 'Construct', minutes: 50, id: 'd1' }] },
+    ]);
+    expect(
+      trackedPageOf(book, 'time-tracker:activity:Planning')?.linked.map((group) => group.kind),
+    ).toEqual(['project']);
+    // The profile holds the product: its own page opens, not one of the Time tracker.
+    expect(trackedPageOf(book, 'd1')).toBeNull();
+  });
+
+  it('gives a product only the Time tracker knows a page of its projects', () => {
+    const book = buildBook(
+      [],
+      trackedOf([
+        task('Billing', 'Planning', 20, 'Atlas'),
+        task('Mobile', 'Planning', 40, 'Atlas'),
+      ]),
+    );
+    const page = trackedPageOf(book, 'time-tracker:product:Atlas');
+    expect(page?.minutes).toBe(60);
+    expect(page?.linked).toEqual([
+      {
+        kind: 'project',
+        links: [
+          { name: 'Mobile', minutes: 40, id: 'time-tracker:project:Mobile' },
+          { name: 'Billing', minutes: 20, id: 'time-tracker:project:Billing' },
+        ],
+      },
+    ]);
+  });
+
+  it('gives a counted profile thing the time, tasks and links of the Time tracker', () => {
+    const book = buildBook(categories, week);
+    const part = trackedPartOf(book, 'p1');
+    expect(part?.minutes).toBe(30);
+    expect(part?.tasks.map((task) => task.name)).toEqual(['rolos Code review']);
+    expect(part?.linked).toEqual([
+      { kind: 'activity', links: [{ name: 'Code review', minutes: 30, id: 'a1' }] },
+    ]);
+    // Not counted, or only the Time tracker's: no part for a profile page.
+    expect(trackedPartOf(book, 'p2')).toBeNull();
+    expect(trackedPartOf(book, 'time-tracker:project:Billing')).toBeNull();
+  });
+
+  it('is no page for a profile thing or one the week no longer counts', () => {
+    const book = buildBook(categories, week);
+    expect(trackedPageOf(book, 'p1')).toBeNull();
+    expect(trackedPageOf(book, 'time-tracker:project:Gone')).toBeNull();
   });
 });
 
@@ -149,7 +363,7 @@ describe('reading what the Time tracker counted', () => {
     vi.unstubAllGlobals();
   });
 
-  it('asks the block of tasks for the seven days of the current week', async () => {
+  it('asks the block of tasks for the last fourteen days, today the last', async () => {
     const asked = agent({
       document: { ok: true, document },
       numbers: {
@@ -166,25 +380,36 @@ describe('reading what the Time tracker counted', () => {
         ],
       },
     });
-    // Wednesday 26 Nov 2026: the week is Monday 23 to Sunday 29.
+    // Wednesday 26 Nov 2026: the days are Thursday 13 to Wednesday 26.
     const read = await readTracked(new Date(2026, 10, 26, 12));
     expect(read).toEqual({
       kind: 'tracked',
-      tracked: { projects: ['Billing'], activities: ['Planning'] },
+      tracked: {
+        projects: ['Billing'],
+        activities: ['Planning'],
+        products: [],
+        tasks: [
+          {
+            name: 'Billing Planning',
+            project: 'Billing',
+            activity: 'Planning',
+            product: '',
+            ticket: '',
+            ticketUrl: '',
+            minutes: 30,
+            unclear: false,
+          },
+        ],
+      },
     });
     const [[input]] = asked.mock.calls as unknown as [
       [{ widget: string; days: { label: string }[] }],
     ];
     expect(input.widget).toBe('tasks');
-    expect(input.days.map((day) => day.label)).toEqual([
-      '2026-11-23',
-      '2026-11-24',
-      '2026-11-25',
-      '2026-11-26',
-      '2026-11-27',
-      '2026-11-28',
-      '2026-11-29',
-    ]);
+    const labels = input.days.map((day) => day.label);
+    expect(labels).toHaveLength(14);
+    expect(labels[0]).toBe('2026-11-13');
+    expect(labels.at(-1)).toBe('2026-11-26');
   });
 
   it('says there is nothing to count when the page has no block of tasks', async () => {

@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::label::{
     Answer, Ask, LABELS_FILE, LIST_VERSION, Labeller, MAX_FAILURES, MAX_SESSION, Outcome, PER_PASS,
-    read_answer,
+    Projects, profile_projects, read_answer,
 };
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
@@ -687,7 +687,7 @@ async fn a_secret_in_the_branch_is_hidden_and_a_long_header_does_not_pass_the_ca
     let model = Arc::new(Fake::default());
     rig.labeller(model.clone()).pass(now()).await;
     let users = model.users();
-    let excerpt = users[0].split("\n\nAnswer with only").next().unwrap();
+    let excerpt = users[0].split("\n\nThe profile has no projects").next().unwrap();
     assert!(
         !excerpt.contains("abcdef0123456789"),
         "the branch is masked"
@@ -1105,4 +1105,83 @@ async fn a_session_labelled_again_asks_only_the_parts_that_had_not_ended() {
         .collect();
     assert!(names.contains(&"Compare the rivals".to_owned()));
     assert!(names.contains(&"Plan the weekly review".to_owned()));
+}
+
+/// The projects of a profile, or none while it cannot be read.
+struct Profile(Option<Vec<String>>);
+
+#[async_trait]
+impl Projects for Profile {
+    async fn names(&self) -> Option<Vec<String>> {
+        self.0.clone()
+    }
+}
+
+#[tokio::test]
+async fn the_profiles_projects_reach_the_model_and_a_task_keeps_only_one_of_them() {
+    let mut rig = Rig::new();
+    rig.say("a", "2026-11-10T09:00:00Z", Author::Person, "the weekly review");
+    let model = Arc::new(Fake::default());
+    model.answers(Answer::Text(
+        r#"[{"name":"Plan the review","activity":"Roadmap planning","project":"client onboarding"},
+            {"name":"Write the notes","activity":"Roadmap planning","project":"Made up"},
+            {"name":"Check the numbers","activity":"Roadmap planning"}]"#
+            .to_owned(),
+    ));
+    let profile = Arc::new(Profile(Some(vec![
+        "Client onboarding".to_owned(),
+        "Pricing".to_owned(),
+    ])));
+    let outcome = rig
+        .labeller(model.clone())
+        .with_projects(profile)
+        .pass(now())
+        .await;
+    assert_eq!(outcome.labelled, 1);
+    let asked = model.asked.lock().unwrap().clone();
+    assert!(asked[0].0.contains("`project`"));
+    assert!(asked[0].1.contains(r#"["Client onboarding","Pricing"]"#));
+    let text = rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap();
+    let root: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let projects: Vec<Option<&str>> = root["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["project"].as_str())
+        .collect();
+    // As the profile spells it; a project the profile does not have is none.
+    assert_eq!(projects, [Some("Client onboarding"), None, None]);
+}
+
+#[tokio::test]
+async fn a_pass_waits_for_the_profile_a_few_times_and_then_labels_without_it() {
+    let mut rig = Rig::new();
+    rig.say("a", "2026-11-10T09:00:00Z", Author::Person, "the weekly review");
+    let model = Arc::new(Fake::default());
+    let mut labeller = rig
+        .labeller(model.clone())
+        .with_projects(Arc::new(Profile(None)));
+    for _ in 0..3 {
+        assert_eq!(labeller.pass(now()).await, Outcome::default());
+    }
+    assert!(model.users().is_empty());
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    assert!(model.users()[0].contains("The profile has no projects"));
+}
+
+#[test]
+fn the_work_projects_of_a_profile_are_read_each_once() {
+    let body = br#"{"categories":[
+        {"entity_kind":"product","facts":[{"value":{"name":"Atlas"}}]},
+        {"entity_kind":"project","facts":[
+            {"value":{"name":"Pricing","space":"work"}},
+            {"value":{"name":"Garden","space":"personal"}},
+            {"value":{"name":" Pricing "}},
+            {"value":{"name":"Launch\nplan"}},
+            {"value":{"summary":"no name"}}]}]}"#;
+    assert_eq!(
+        profile_projects(body).unwrap(),
+        ["Pricing".to_owned(), "Launch plan".to_owned()]
+    );
+    assert!(profile_projects(b"nope").is_none());
 }

@@ -96,6 +96,136 @@ export function parseEraseReply(line: string): EraseResult {
   return { ok: true, running: reply.erasure === 'running' };
 }
 
+/** The kinds whose names the Time tracker gives, which `memory-match` takes. */
+export const matchKinds = ['project', 'activity', 'product'] as const;
+export type MatchKind = (typeof matchKinds)[number];
+
+/** An entry of the profile a name of the Time tracker may stand for. */
+export interface MatchCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly summary: string;
+}
+
+/** The names of one kind Memory could not match itself, and the profile's entries no name took. */
+export interface MatchKindRequest {
+  readonly kind: MatchKind;
+  readonly names: readonly string[];
+  readonly candidates: readonly MatchCandidate[];
+}
+
+export interface MatchRequest {
+  readonly kinds: readonly MatchKindRequest[];
+}
+
+/** A name of the Time tracker the model matched to an entry of the profile. */
+export interface NameMatch {
+  readonly kind: MatchKind;
+  readonly name: string;
+  readonly id: string;
+}
+
+/**
+ * What the agent answers: the matches it keeps for the request (`done`), or none yet while it asks
+ * the model (`working`), when the model failed (`unavailable`) or with collection off (`off`).
+ */
+export type MatchResult =
+  | {
+      readonly ok: true;
+      readonly state: 'done' | 'working' | 'unavailable' | 'off';
+      readonly matches: readonly NameMatch[];
+    }
+  | { readonly ok: false; readonly error: string };
+
+/** The most names, and the most entries, of one kind a request takes. */
+export const maxMatchItems = 200;
+const maxMatchText = 200;
+const maxMatchSummary = 300;
+
+function isMatchText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= maxMatchText;
+}
+
+function isMatchKind(value: unknown): value is MatchKind {
+  return matchKinds.some((kind) => kind === value);
+}
+
+/** A request of the window, which is not trusted: `null` unless every part has its shape. */
+export function parseMatchRequest(value: unknown): MatchRequest | null {
+  if (!isRecord(value) || !Array.isArray(value.kinds) || value.kinds.length > matchKinds.length) {
+    return null;
+  }
+  const kinds: MatchKindRequest[] = [];
+  for (const entry of value.kinds as unknown[]) {
+    if (
+      !isRecord(entry) ||
+      !isMatchKind(entry.kind) ||
+      kinds.some((one) => one.kind === entry.kind) ||
+      !Array.isArray(entry.names) ||
+      !Array.isArray(entry.candidates) ||
+      entry.names.length > maxMatchItems ||
+      entry.candidates.length > maxMatchItems
+    ) {
+      return null;
+    }
+    const names = entry.names as unknown[];
+    const candidates = entry.candidates as unknown[];
+    if (
+      !names.every(isMatchText) ||
+      !candidates.every(
+        (candidate) =>
+          isRecord(candidate) &&
+          isMatchText(candidate.id) &&
+          isMatchText(candidate.name) &&
+          typeof candidate.summary === 'string',
+      )
+    ) {
+      return null;
+    }
+    kinds.push({
+      kind: entry.kind,
+      names: names as string[],
+      candidates: (candidates as MatchCandidate[]).map((candidate) => ({
+        id: candidate.id,
+        name: candidate.name,
+        summary: candidate.summary.slice(0, maxMatchSummary),
+      })),
+    });
+  }
+  return { kinds };
+}
+
+/** `memory-match {...}`. */
+export function matchLine(request: MatchRequest): string {
+  return `memory-match ${JSON.stringify(request)}`;
+}
+
+/** Turns the reply to `memory-match` into a result. */
+export function parseMatchReply(line: string): MatchResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  const { state, matches } = reply;
+  if (
+    reply.ok !== true ||
+    (state !== 'done' && state !== 'working' && state !== 'unavailable' && state !== 'off') ||
+    !Array.isArray(matches) ||
+    !(matches as unknown[]).every(
+      (one) =>
+        isRecord(one) && isMatchKind(one.kind) && isMatchText(one.name) && isMatchText(one.id),
+    )
+  ) {
+    throw new Error('the agent reply is not the matches of the names');
+  }
+  return {
+    ok: true,
+    state,
+    matches: (matches as NameMatch[]).map(({ kind, name, id }) => ({ kind, name, id })),
+  };
+}
+
 /** The gear's settings of the person, as far as the page needs them. */
 export function parseErasing(body: unknown): boolean | null {
   return isRecord(body) && typeof body.erasure_in_progress === 'boolean'
@@ -147,6 +277,11 @@ export interface MemoryApi {
   readonly eraseEverything: () => Promise<EraseResult>;
   /** Whether the gear still reports an erasure that runs. */
   readonly getErasing: () => Promise<ErasingResult>;
+  /**
+   * Asks the agent which profile entry each name of the Time tracker Memory could not match itself
+   * stands for; it never waits for the model.
+   */
+  readonly matchMemoryNames: (request: MatchRequest) => Promise<MatchResult>;
 }
 
 export const MEMORY_PROFILE_CHANNEL = 'memory:profile';
@@ -155,6 +290,7 @@ export const MEMORY_VERSION_CHANNEL = 'memory:version';
 export const MEMORY_DELETE_CHANNEL = 'memory:delete';
 export const MEMORY_ERASE_CHANNEL = 'memory:erase';
 export const MEMORY_ERASING_CHANNEL = 'memory:erasing';
+export const MEMORY_MATCH_CHANNEL = 'memory:match';
 
 /** What the app says when it cannot reach the gear; fixed texts that never hold an answer. */
 export const reasonAgentNotRunning = 'the agent is not running';

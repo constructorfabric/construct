@@ -11,7 +11,10 @@
 //! activity the list no longer holds; the new answer replaces the old label.
 //!
 //! The instruction is the one the setup gives for the labels; the session is an excerpt of the
-//! person's own turns ([`crate::session_files::excerpt`]). A session that ran unattended, with no
+//! person's own turns ([`crate::session_files::excerpt`]), with the projects of the person's
+//! profile ([`Projects`]): the model gives each task the one it is for, so the Time tracker counts
+//! the work under the profile's project rather than the working folder, which work in a chat app
+//! does not have. A session that ran unattended, with no
 //! turn a person wrote, is never sent, nor one that is still being written. The collection
 //! switches of Settings are the off switch: a source that is off is not read. The text of a
 //! session is in no log line.
@@ -50,7 +53,7 @@ pub const DAYS: i64 = 30;
 /// The version of the list of activities and the rules the labels follow, kept with each answer.
 /// Change it when they change: the sessions of the last [`DAYS`] days answered for under an
 /// earlier one are then asked again. An answer with no version was made under the first.
-pub const LIST_VERSION: u64 = 2;
+pub const LIST_VERSION: u64 = 3;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How long a session goes on before it is labelled without waiting for the quiet.
@@ -61,6 +64,10 @@ const GROWN_MINUTES: i64 = 60;
 const GAP_MINUTES: i64 = 60;
 /// How often a pass runs.
 const EVERY: Duration = Duration::from_mins(5);
+/// The passes that wait for the profile before the sessions are labelled without its projects.
+const PROFILE_WAITS: u32 = 3;
+/// The most projects of the profile given to the model.
+pub const MAX_PROJECTS: usize = 200;
 
 /// What came of a call for a label.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +80,83 @@ pub enum Answer {
     /// There is no answer for any session now: the model is not set up, rejects the key, is
     /// unreachable or is overloaded.
     Unavailable,
+}
+
+/// The names of the projects of the person's profile, in the work space: what the model picks the
+/// project of a task from.
+#[async_trait]
+pub trait Projects: Send + Sync {
+    /// `None` while the profile cannot be read.
+    async fn names(&self) -> Option<Vec<String>>;
+}
+
+/// The work projects of a profile body as the Construct host answers it, each once, at most
+/// [`MAX_PROJECTS`]; `None` when the body is no profile.
+#[must_use]
+pub fn profile_projects(body: &[u8]) -> Option<Vec<String>> {
+    let root: Value = serde_json::from_slice(body).ok()?;
+    let mut names: Vec<String> = Vec::new();
+    for category in root.get("categories")?.as_array()? {
+        if category.get("entity_kind").and_then(Value::as_str) != Some("project") {
+            continue;
+        }
+        for fact in category
+            .get("facts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let value = fact.get("value");
+            if value.and_then(|v| v.get("space")).and_then(Value::as_str) == Some("personal") {
+                continue;
+            }
+            let name = tasks::short(
+                value
+                    .and_then(|v| v.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            );
+            if !name.is_empty() && !names.contains(&name) && names.len() < MAX_PROJECTS {
+                names.push(name);
+            }
+        }
+    }
+    Some(names)
+}
+
+/// The projects of the profile the Construct host keeps, read on each pass.
+pub struct HostProjects {
+    link: crate::chat::Link,
+    client: reqwest::Client,
+}
+
+impl HostProjects {
+    #[must_use]
+    pub fn new(link: crate::chat::Link) -> Self {
+        Self {
+            link,
+            client: reqwest::Client::new(),
+        }
+    }
+}
+
+#[async_trait]
+impl Projects for HostProjects {
+    async fn names(&self) -> Option<Vec<String>> {
+        let connection = self.link.get()?;
+        let read = self
+            .client
+            .get(connection.profile_url())
+            .bearer_auth(&connection.token)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .ok()?;
+        if read.status() != reqwest::StatusCode::OK {
+            return None;
+        }
+        profile_projects(&read.bytes().await.ok()?)
+    }
 }
 
 /// What answers a plain chat completion: the model of the person, whatever the harness.
@@ -217,6 +301,9 @@ pub fn gateway(
 pub fn system_text() -> String {
     format!(
         "You label the sessions of a person's work. {LABELLING}\nThe file `activities.json` is:\n{}\n\
+         Each task has also `project`: the project of the person's profile the work is for, written \
+         exactly as the list of the profile's projects after the session gives it, and only when the \
+         session shows the work is for it; when none of them fits, leave it out, never make one up.\n\
          The session below is what the history file holds, in short. Give the `tasks` for it.",
         super::common::TEXT
     )
@@ -225,9 +312,23 @@ pub fn system_text() -> String {
 /// The user text: the session and the way to answer.
 #[must_use]
 pub fn user_text(session: &str) -> String {
+    user_text_with(session, &[])
+}
+
+/// The user text with the projects of the person's profile, which the model picks from.
+#[must_use]
+pub fn user_text_with(session: &str, projects: &[String]) -> String {
+    let projects = if projects.is_empty() {
+        "The profile has no projects: leave `project` out.".to_owned()
+    } else {
+        format!(
+            "The projects of the profile, as a JSON list: {}",
+            Value::from(projects.to_vec())
+        )
+    };
     format!(
-        "{session}\n\nAnswer with only the JSON array that is the `tasks` of this session, and \
-         nothing else."
+        "{session}\n\n{projects}\n\nAnswer with only the JSON array that is the `tasks` of this \
+         session, and nothing else."
     )
 }
 
@@ -236,6 +337,18 @@ pub fn user_text(session: &str) -> String {
 /// session are set here, never read from the answer.
 #[must_use]
 pub fn read_answer(text: &str, tool: &str, id: &str) -> Option<Vec<Task>> {
+    read_answer_with(text, tool, id, &[])
+}
+
+/// [`read_answer`] where a task's project is kept only when it is one of `projects`, spelled as
+/// the list does; any other is left empty.
+#[must_use]
+pub fn read_answer_with(
+    text: &str,
+    tool: &str,
+    id: &str,
+    projects: &[String],
+) -> Option<Vec<Task>> {
     let start = text.find('[')?;
     let end = text.rfind(']')? + 1;
     let Value::Array(entries) = serde_json::from_str::<Value>(text.get(start..end)?).ok()? else {
@@ -255,6 +368,14 @@ pub fn read_answer(text: &str, tool: &str, id: &str) -> Option<Vec<Task>> {
     let found: Vec<Task> = tasks::parse(&json!({ "tasks": entries }))
         .into_values()
         .flatten()
+        .map(|mut task| {
+            task.project = projects
+                .iter()
+                .find(|p| p.eq_ignore_ascii_case(task.project.trim()))
+                .cloned()
+                .unwrap_or_default();
+            task
+        })
         .collect();
     Some(found)
 }
@@ -476,6 +597,9 @@ impl State {
                         let mut entry = json!({ "tool": tool, "session": session, "name": t.name,
                                 "product": t.product, "activity": t.activity,
                                 "unclear": t.unclear });
+                        if !t.project.is_empty() {
+                            entry["project"] = json!(t.project);
+                        }
                         if t.from != 0 || t.to != 0 {
                             entry["from"] = json!(t.from);
                             entry["to"] = json!(t.to);
@@ -528,6 +652,10 @@ pub struct Labeller {
     settings: Settings,
     model: Arc<dyn Ask>,
     feed: Option<Feed>,
+    /// Where the projects of the profile come from; none gives the model no project to pick.
+    projects: Option<Arc<dyn Projects>>,
+    /// The passes in a row the profile could not be read.
+    profile_waits: u32,
     /// The most bytes the file of the labels may hold.
     max_bytes: usize,
     /// Sessions left alone until the agent starts again: unattended, or refused or answered with
@@ -553,6 +681,8 @@ impl Labeller {
             settings,
             model,
             feed: None,
+            projects: None,
+            profile_waits: 0,
             max_bytes: usize::try_from(MAX_BYTES).unwrap_or(usize::MAX),
             left: BTreeSet::new(),
             failures: BTreeMap::new(),
@@ -565,6 +695,28 @@ impl Labeller {
     pub fn with_feed(mut self, feed: Feed) -> Self {
         self.feed = Some(feed);
         self
+    }
+
+    /// Gives the model the projects of the profile `projects` reads, to pick the project of each
+    /// task from.
+    #[must_use]
+    pub fn with_projects(mut self, projects: Arc<dyn Projects>) -> Self {
+        self.projects = Some(projects);
+        self
+    }
+
+    /// The projects of the profile for this pass: `None` when the pass waits for the profile,
+    /// which it does for [`PROFILE_WAITS`] passes in a row before it labels without it.
+    async fn profile_projects(&mut self) -> Option<Vec<String>> {
+        let Some(source) = &self.projects else {
+            return Some(Vec::new());
+        };
+        if let Some(names) = source.names().await {
+            self.profile_waits = 0;
+            return Some(names);
+        }
+        self.profile_waits += 1;
+        (self.profile_waits > PROFILE_WAITS).then(Vec::new)
     }
 
     /// Holds the file of the labels to `bytes`; the default is what the feed reads.
@@ -694,9 +846,10 @@ impl Labeller {
     /// behind it.
     pub async fn pass(&mut self, now: OffsetDateTime) -> Outcome {
         let mut outcome = Outcome::default();
-        let (Some(cutoff), Some(quiet)) = (
+        let (Some(cutoff), Some(quiet), Some(projects)) = (
             before(now, time::Duration::days(DAYS)),
             before(now, time::Duration::minutes(QUIET_MINUTES)),
+            self.profile_projects().await,
         ) else {
             return outcome;
         };
@@ -762,6 +915,7 @@ impl Labeller {
                 let found = match self
                     .ask_parts(
                         &system,
+                        &projects,
                         source,
                         &key,
                         &info.session,
@@ -804,6 +958,7 @@ impl Labeller {
     async fn ask_parts(
         &mut self,
         system: &str,
+        projects: &[String],
         source: &str,
         key: &Key,
         session: &str,
@@ -832,7 +987,9 @@ impl Labeller {
                 continue;
             };
             *sent += 1;
-            let answer = match self.model.ask(system, &user_text(&excerpt)).await {
+            let answer = match self
+                .model
+                .ask(system, &user_text_with(&excerpt, projects)).await {
                 Answer::Text(answer) => {
                     refused.clear();
                     if let Some(earlier) = unavailable.take() {
@@ -857,7 +1014,7 @@ impl Labeller {
                     return Parts::Skip;
                 }
             };
-            let Some(found) = read_answer(&answer, source, session) else {
+            let Some(found) = read_answer_with(&answer, source, session, projects) else {
                 outcome.unreadable += 1;
                 self.failed(key.clone());
                 return Parts::Skip;

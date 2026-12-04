@@ -59,6 +59,7 @@ import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
+  MEMORY_MATCH_CHANNEL,
   MEMORY_NODE_CHANNEL,
   MEMORY_PROFILE_CHANNEL,
   MEMORY_VERSION_CHANNEL,
@@ -66,6 +67,7 @@ import {
 import type {
   EraseResult,
   ErasingResult,
+  MatchResult,
   FactDeleteResult,
   NodeResult,
   ProfileResult,
@@ -152,6 +154,8 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(MEMORY_DELETE_CHANNEL, factId) as Promise<FactDeleteResult>,
   eraseEverything: () => ipcRenderer.invoke(MEMORY_ERASE_CHANNEL) as Promise<EraseResult>,
   getErasing: () => ipcRenderer.invoke(MEMORY_ERASING_CHANNEL) as Promise<ErasingResult>,
+  matchMemoryNames: (request) =>
+    ipcRenderer.invoke(MEMORY_MATCH_CHANNEL, request) as Promise<MatchResult>,
   startDashboardSetup: () => ipcRenderer.invoke(SETUP_START_CHANNEL) as Promise<SetupResult>,
   getDashboardSetup: () => ipcRenderer.invoke(SETUP_STATUS_CHANNEL) as Promise<SetupResult>,
   cancelDashboardSetup: () => ipcRenderer.invoke(SETUP_CANCEL_CHANNEL) as Promise<SetupResult>,
