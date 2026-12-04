@@ -316,18 +316,18 @@ extension DashboardTests {
         XCTAssertFalse(element("tracker-not-sent").exists)
         XCTAssertFalse(element("tracker-next").isEnabled, "the page can go into the future")
         shot("tracker-day")
-        app.segmentedControls["tracker-by"].buttons["Activity types"].tap()
+        app.descendants(matching: .any)["tracker-by"].firstMatch.buttons["Activity types"].tap()
         let planning = element("tracker-spent-Planning")
         let anyRow = !elements(startingWith: "tracker-spent-").isEmpty
         XCTAssertTrue(planning.waitForExistence(timeout: 10) || anyRow, "no activity row")
         shot("tracker-activity")
-        app.segmentedControls["tracker-by"].buttons["Tickets"].tap()
+        app.descendants(matching: .any)["tracker-by"].firstMatch.buttons["Tickets"].tap()
         XCTAssertTrue(elements(startingWith: "tracker-spent-").count >= 2, "no ticket rows")
         shot("tracker-ticket")
 
         element("tracker-previous").tap()
         expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.minutes")), "the Time tracker of yesterday")
-        app.segmentedControls["tracker-span"].buttons["Week"].tap()
+        app.descendants(matching: .any)["tracker-span"].firstMatch.buttons["Week"].tap()
         expectLabel(app.staticTexts["tracker-total"], time(int("yesterday.week.minutes")), "the Time tracker's week")
         shot("tracker-week")
         for _ in 0..<3 { element("tracker-previous").tap() }

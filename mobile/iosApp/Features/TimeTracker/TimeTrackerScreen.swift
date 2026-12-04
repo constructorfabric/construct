@@ -12,8 +12,6 @@ struct TimeTrackerScreen: View {
         TimeTrackerContent(state: state.value, actions: actions, extras: extras)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ConstructTheme.color(.background))
-            .navigationTitle(TimeTrackerText.title)
-            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -138,11 +136,10 @@ private struct TrackerHeader: View {
                 .font(.system(size: ConstructTheme.TextSize.secondary))
                 .foregroundColor(ConstructTheme.color(.mutedForeground))
                 .accessibilityIdentifier("tracker-updated")
-            Picker("Show", selection: Binding(get: { state.span }, set: { actions.showSpan($0) })) {
-                Text("Day").tag(TrackerSpan.day)
-                Text("Week").tag(TrackerSpan.week)
-            }
-            .pickerStyle(.segmented)
+            DesignSegmented(
+                options: [(TrackerSpan.day, "Day"), (TrackerSpan.week, "Week")],
+                selection: Binding(get: { state.span }, set: { actions.showSpan($0) })
+            )
             .accessibilityIdentifier("tracker-span")
             HStack(spacing: ConstructTheme.Space.small) {
                 step("chevron.left", label: weeks ? "Previous week" : "Previous day", id: "tracker-previous") {
@@ -242,12 +239,10 @@ private struct TrackerNumbers: View {
                 }
                 .font(.system(size: ConstructTheme.TextSize.section, weight: .semibold))
                 .foregroundColor(ConstructTheme.color(.foreground))
-                Picker("View time by", selection: Binding(get: { state.by }, set: { actions.showBy($0) })) {
-                    ForEach([SpentBy.project, .activity, .ticket], id: \.self) { grouping in
-                        Text(TimeTrackerText.name(grouping)).tag(grouping)
-                    }
-                }
-                .pickerStyle(.segmented)
+                DesignSegmented(
+                    options: [SpentBy.project, .activity, .ticket].map { ($0, TimeTrackerText.name($0)) },
+                    selection: Binding(get: { state.by }, set: { actions.showBy($0) })
+                )
                 .accessibilityIdentifier("tracker-by")
                 ForEach(state.spent, id: \.name) { row in
                     Button { actions.openRow(row.name) } label: {

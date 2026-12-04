@@ -86,7 +86,7 @@ struct RootView: View {
                 // The computer's Time tracker from the copy, as on Android.
                 TimeTrackerPage(
                     construct: composition.construct,
-                    copy: composition.copy,
+                    record: composition.syncRecord,
                     lastSynced: sync.state.value.lastSyncedAt,
                     extras: DesignExtras.tracker
                 )

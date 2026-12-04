@@ -1,0 +1,79 @@
+import XCTest
+
+/// A screenshot of each page of the new design in the light and the dark theme, for the pull request. Only the
+/// screenshot run sets the folder (`TEST_RUNNER_DESIGN_SHOTS_DIR`). The tour runs light first, then picks Dark on the
+/// Appearance page and runs again, so one launch gives both themes. The Glasshouse page is a secure window, so it
+/// cannot be captured.
+final class DesignShotsTests: XCTestCase {
+    private let app = XCUIApplication()
+    private var folder = ""
+
+    func testEveryPageForTheScreenshots() throws {
+        folder = try XCTUnwrap(ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"], "Only the screenshot run.")
+        app.launchArguments = ["--design-shots"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        open("open-appearance")
+        open("appearance-light")
+        tour("light")
+        open("appearance-dark")
+        tour("dark")
+    }
+
+    private func shot(_ theme: String, _ name: String) {
+        Thread.sleep(forTimeInterval: 1.5)
+        let data = XCUIScreen.main.screenshot().pngRepresentation
+        try? data.write(to: URL(fileURLWithPath: "\(folder)/\(theme)-\(name).png"))
+    }
+
+    private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+
+    private func open(_ id: String) {
+        let row = app.descendants(matching: .any)[id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), id)
+        row.tap()
+    }
+
+    private func tour(_ theme: String) {
+        app.tabBars.buttons["Chat"].tap()
+        shot(theme, "1-chat")
+
+        app.tabBars.buttons["Tracker"].tap()
+        XCTAssertTrue(app.staticTexts["Time spent"].waitForExistence(timeout: 20))
+        shot(theme, "2-tracker")
+        app.swipeUp()
+        app.swipeUp()
+        shot(theme, "2-tracker-more")
+        let ticket = app.buttons["tracker-ticket-0"]
+        if ticket.waitForExistence(timeout: 5) {
+            ticket.tap()
+            shot(theme, "2-tracker-ticket")
+            back()
+        }
+        app.swipeDown()
+        app.swipeDown()
+        app.buttons["Plan"].firstMatch.tap()
+        shot(theme, "3-plan")
+        app.buttons["My tracker"].firstMatch.tap()
+
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(app.textFields["memory-search"].waitForExistence(timeout: 20))
+        shot(theme, "4-memory")
+
+        app.tabBars.buttons["Settings"].tap()
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["open-model"].waitForExistence(timeout: 20))
+        shot(theme, "5-settings")
+        open("open-collection")
+        shot(theme, "5-settings-collection")
+        back()
+        open("open-model")
+        shot(theme, "5-settings-model")
+        back()
+        open("open-setup")
+        shot(theme, "5-settings-dashboard")
+        back()
+        open("open-appearance")
+        shot(theme, "5-settings-appearance")
+    }
+}

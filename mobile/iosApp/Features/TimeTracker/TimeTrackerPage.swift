@@ -9,8 +9,8 @@ struct TimeTrackerPage: View {
     private let lastSynced: String?
     private let extras: TrackerExtras?
 
-    init(construct: Construct, copy: CopyStore, lastSynced: String?, extras: TrackerExtras?) {
-        _model = StateObject(wrappedValue: TimeTrackerModel(construct: construct, copy: copy))
+    init(construct: Construct, record: @escaping () -> SyncRecord, lastSynced: String?, extras: TrackerExtras?) {
+        _model = StateObject(wrappedValue: TimeTrackerModel(construct: construct, record: record))
         self.lastSynced = lastSynced
         self.extras = extras
     }
@@ -42,8 +42,8 @@ final class TimeTrackerModel: ObservableObject {
     private let holder: TimeTrackerHolder
     private let scope = UiScope()
 
-    init(construct: Construct, copy: CopyStore) {
-        holder = TimeTrackerHolder(construct: construct, record: { copy.syncRecord() }, scope: scope)
+    init(construct: Construct, record: @escaping () -> SyncRecord) {
+        holder = TimeTrackerHolder(construct: construct, record: record, scope: scope)
         state = FlowState(holder.state)
     }
 

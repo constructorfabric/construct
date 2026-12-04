@@ -1,3 +1,4 @@
+import ConstructShared
 import SwiftUI
 
 /// The parts of the Construct Mobile design, drawn with the iPhone's own text and bars: cards, rows, badges, chips,
@@ -276,6 +277,7 @@ struct DesignSegmented<Value: Hashable>: View {
         }
         .padding(ConstructTheme.ControlSize.rowGap)
         .background(ConstructTheme.design(.track), in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium))
+        .accessibilityElement(children: .contain)
     }
 }
 
