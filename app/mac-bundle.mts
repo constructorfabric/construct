@@ -4,6 +4,12 @@
 export const agentIdentifier = 'cf.construct.agent';
 
 /**
+ * How the system's privacy lists (Accessibility, Automation) recognise the agent. The default of an ad hoc signature
+ * is the hash of that one build, so each update would lose the grant; the identifier stays the same between builds.
+ */
+export const agentRequirement = `designated => identifier "${agentIdentifier}"`;
+
+/**
  * Added to the app's Info.plist. Without the description, macOS refuses the Apple Events that read browser tabs
  * and shows no prompt.
  */

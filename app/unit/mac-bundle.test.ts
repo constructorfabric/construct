@@ -1,11 +1,19 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plist from 'plist';
 import { describe, expect, it } from 'vitest';
 import config from '../forge.config.mjs';
-import { agentIdentifier, entitlementsFile, macInfoPlist } from '../mac-bundle.mjs';
+import {
+  agentIdentifier,
+  agentRequirement,
+  entitlementsFile,
+  macInfoPlist,
+} from '../mac-bundle.mjs';
+import { agentName } from '../src/agent-service';
 
 const appDir = join(__dirname, '..');
+const adHocOnMac = process.platform === 'darwin' && !process.env.MAC_SIGN_IDENTITY;
 
 function readPlist(path: string): Record<string, unknown> {
   return plist.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
@@ -55,6 +63,38 @@ describe('what macOS needs from the app', () => {
         expect(readPlist(path)['NSAppleEventsUsageDescription']).toBe(
           macInfoPlist.NSAppleEventsUsageDescription,
         );
+      }
+    },
+  );
+
+  it.skipIf(!adHocOnMac)(
+    'gives the agent of an ad hoc build the requirement that keeps its grants',
+    () => {
+      const sign = config.packagerConfig?.osxSign;
+      if (typeof sign !== 'object' || !sign.optionsForFile)
+        throw new Error('the app is not signed by the packager');
+      expect(
+        sign.optionsForFile(`/App/Contents/Resources/${agentName}`, { platform: 'darwin' }),
+      ).toMatchObject({
+        requirements: `=${agentRequirement}`,
+        additionalArguments: ['--identifier', agentIdentifier],
+      });
+      expect(
+        sign.optionsForFile('/App/Contents/MacOS/construct-browser', { platform: 'darwin' }),
+      ).not.toHaveProperty('requirements');
+    },
+  );
+
+  it.skipIf(!adHocOnMac || packagedInfoPlists().length === 0)(
+    'signs the agent of a packaged bundle with that requirement',
+    () => {
+      for (const infoPlist of packagedInfoPlists()) {
+        const agent = join(infoPlist, '..', 'Resources', agentName);
+        const requirement = execFileSync('codesign', ['-d', '-r-', agent], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        expect(requirement).toContain(agentRequirement);
       }
     },
   );
