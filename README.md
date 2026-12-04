@@ -246,7 +246,23 @@ before it asks you to let the agent read the tab of your browser.
 
 To grant Accessibility access, open **System Settings > Privacy & Security > Accessibility**, click **+**,
 choose `/Applications/Construct Browser.app/Contents/Resources/construct-agent` and turn it on.
-If macOS stops recognizing that grant after an update, remove the old entry and add the new agent.
+The build signs the agent with the requirement `designated => identifier "cf.construct.agent"`, so macOS keeps
+the grants of Accessibility and Automation across updates. An ad hoc signature without it holds the hash of
+that one build: after an update from a disk image built without the requirement, the switch in System Settings
+stays on but the grant no longer applies, and the Status page shows the permission as missing. Sign the
+installed agent and the app again to get the grant back. There is no need to remove or add the entry.
+
+```sh
+osascript -e 'tell application "Construct Browser" to quit'
+launchctl bootout "gui/$(id -u)/cf.construct.agent"
+pkill -f "Construct Browser.app/Contents/Resources/construct-agent"
+codesign --force --identifier cf.construct.agent -r='designated => identifier "cf.construct.agent"' \
+  --sign - "/Applications/Construct Browser.app/Contents/Resources/construct-agent"
+codesign --force --deep --sign - "/Applications/Construct Browser.app"
+open "/Applications/Construct Browser.app"
+```
+
+A Developer ID signature needs no such step, as its requirement names the team.
 
 ### Windows
 

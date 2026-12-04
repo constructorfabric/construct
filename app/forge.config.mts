@@ -6,7 +6,7 @@ import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import path from 'node:path';
 import type { ForgeConfig } from '@electron-forge/shared-types';
-import { entitlementsFile, macInfoPlist } from './mac-bundle.mjs';
+import { agentIdentifier, agentRequirement, entitlementsFile, macInfoPlist } from './mac-bundle.mjs';
 import { agentName } from './src/agent-service';
 
 type OsxSignOptions = Exclude<NonNullable<NonNullable<ForgeConfig['packagerConfig']>['osxSign']>, boolean>;
@@ -36,10 +36,20 @@ const developerIdSign: OsxSignOptions = {
 // and the packager's own signature does not survive the fuses. It has no hardened runtime: the library
 // validation of that needs a Team ID, which an ad hoc signature lacks, so dyld would refuse Electron Framework.
 // A Developer ID has a Team ID, so the signed build has the hardened runtime.
+// The agent gets a requirement of its own: without it the grants of Accessibility and Automation hold for one build
+// only. A Developer ID signature needs none, as its requirement names the team.
 const adHocSign: OsxSignOptions = {
   identity: '-',
   identityValidation: false,
-  optionsForFile: () => ({ hardenedRuntime: false }),
+  optionsForFile: (file) => ({
+    hardenedRuntime: false,
+    ...(path.basename(file) === agentName
+      ? {
+          requirements: `=${agentRequirement}`,
+          additionalArguments: ['--identifier', agentIdentifier],
+        }
+      : {}),
+  }),
 };
 
 // Notarization (and stapling of the ticket to the app) only for a signed build, with the login of the release
