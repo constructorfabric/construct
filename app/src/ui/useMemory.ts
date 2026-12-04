@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { NameMatch, NodeResult, ProfileCategory } from '../memory-protocol';
+import type { MatchState, NameMatch, NodeResult, ProfileCategory } from '../memory-protocol';
 import { lostAgent as message } from './lost-agent';
 import { buildBook, matchRequestOf, withOwned } from './memory-model';
 import { NOT_CLASSIFIED, readTracked, sameName } from './memory-tracker';
@@ -64,6 +64,11 @@ export type MemoryState =
        * none while it has not answered.
        */
       readonly matches: readonly NameMatch[];
+      /**
+       * How the agent's matching stands: `unavailable` while its model failed and it waits to try
+       * again, which the page tells.
+       */
+      readonly matching: MatchState;
     };
 
 /** What the last forget came to; it stays until the next one. */
@@ -229,21 +234,27 @@ export function useMemory(): Memory {
     let categories: readonly ProfileCategory[] = [];
     /** The agent's matches, the request they answer, and whether to ask again for it. */
     let matches: readonly NameMatch[] = [];
+    let matching: MatchState = 'done';
     let matchKey = '';
     let matchAgain = false;
     /**
      * Asks the agent to match the names left, when they or the entries changed, or when it did not
-     * answer them yet; answers whether the matches changed. A failure keeps what was known.
+     * answer them yet; answers whether the matches or how matching stands changed. A failure keeps
+     * the matches known, which count only where they still fit, and the next look asks again.
      */
     const askMatches = async (): Promise<boolean> => {
+      const before = JSON.stringify([matches, matching]);
+      const settle = (next: readonly NameMatch[], state: MatchState): boolean => {
+        matches = next;
+        matching = state;
+        return JSON.stringify([matches, matching]) !== before;
+      };
       const request = tracked === null ? null : matchRequestOf(buildBook(categories, tracked));
       const key = request === null ? '' : JSON.stringify(request);
       if (request === null || request.kinds.length === 0) {
-        const changed = matches.length > 0;
-        matches = [];
         matchKey = key;
         matchAgain = false;
-        return changed;
+        return settle([], 'done');
       }
       if (key === matchKey && !matchAgain) {
         return false;
@@ -252,21 +263,25 @@ export function useMemory(): Memory {
       try {
         reply = await window.constructAgent.matchMemoryNames(request);
       } catch {
-        return false;
+        reply = null;
       }
-      if (!reply.ok) {
-        return false;
+      if (reply === null || !reply.ok) {
+        matchAgain = true;
+        return settle(matches, 'unavailable');
       }
       matchKey = key;
       // While the agent asks the model, or after the model failed, the next look asks again.
       matchAgain = reply.state === 'working' || reply.state === 'unavailable';
-      if (reply.state === 'working') {
-        return false;
+      switch (reply.state) {
+        case 'working':
+          return settle(matches, matching === 'unavailable' ? 'unavailable' : 'working');
+        case 'unavailable':
+          return settle(matches, 'unavailable');
+        case 'done':
+          return settle(reply.matches, 'done');
+        default:
+          return settle([], reply.state);
       }
-      const next = reply.state === 'done' ? reply.matches : [];
-      const changed = JSON.stringify(next) !== JSON.stringify(matches);
-      matches = next;
-      return changed;
     };
     /** Asks the Time tracker again; answers whether what it counted is not what was known. */
     const readTracker = async (): Promise<boolean> => {
@@ -329,6 +344,7 @@ export function useMemory(): Memory {
         collecting: settings.ok ? settings.collection.enabled : null,
         tracked,
         matches,
+        matching,
       });
     };
     const look = async (): Promise<void> => {
@@ -362,9 +378,11 @@ export function useMemory(): Memory {
           const counted = await readTracker();
           const matched = await askMatches();
           if ((counted || matched) && !cancelled) {
-            const [now, found] = [tracked, matches];
+            const [now, found, standing] = [tracked, matches, matching];
             setState((current) =>
-              current.kind === 'ready' ? { ...current, tracked: now, matches: found } : current,
+              current.kind === 'ready'
+                ? { ...current, tracked: now, matches: found, matching: standing }
+                : current,
             );
           }
         }

@@ -1178,6 +1178,9 @@ fn a_task_with_a_project_of_the_profile_counts_under_it_and_one_without_under_it
     projects.sort_unstable();
     assert_eq!(
         projects,
-        [("Fix the cart", "shop"), ("Plan the kickoff", "Client onboarding")]
+        [
+            ("Fix the cart", "shop"),
+            ("Plan the kickoff", "Client onboarding")
+        ]
     );
 }

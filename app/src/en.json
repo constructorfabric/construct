@@ -634,6 +634,7 @@
   "MemoryPage.Tracked.Activities": "Activities",
   "MemoryPage.Tracked.Projects": "Projects",
   "MemoryPage.Tracked.Products": "Products",
+  "MemoryPage.Tracked.Unmatched": "Some names from the Time tracker could not be matched with your memory yet, as your model did not answer. Memory tries again shortly.",
   "MemoryPage.Tracked.Gone": "The Time tracker counted nothing for this one in the last 2 weeks.",
   "MemoryPage.Due.Overdue": "Overdue · was due {{date}}",
   "MemoryPage.Due.Today": "Due today",

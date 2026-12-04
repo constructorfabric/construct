@@ -552,6 +552,11 @@ export function MemoryPage({
     state.kind === 'ready' ? (
       <>
         <CollectionLine collecting={state.collecting} onOpenSettings={onOpenSettings} />
+        {state.matching === 'unavailable' && (
+          <Alert id="memory-matching" role="status">
+            {t('MemoryPage.Tracked.Unmatched')}
+          </Alert>
+        )}
         {notice?.kind === 'deleted' && <ForgottenLine name={notice.name} />}
       </>
     ) : null;

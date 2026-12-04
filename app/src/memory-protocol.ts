@@ -129,10 +129,13 @@ export interface NameMatch {
  * What the agent answers: the matches it keeps for the request (`done`), or none yet while it asks
  * the model (`working`), when the model failed (`unavailable`) or with collection off (`off`).
  */
+/** How the agent's matching of a request stands. */
+export type MatchState = 'done' | 'working' | 'unavailable' | 'off';
+
 export type MatchResult =
   | {
       readonly ok: true;
-      readonly state: 'done' | 'working' | 'unavailable' | 'off';
+      readonly state: MatchState;
       readonly matches: readonly NameMatch[];
     }
   | { readonly ok: false; readonly error: string };
