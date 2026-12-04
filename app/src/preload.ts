@@ -38,9 +38,11 @@ import { COPY_TEXT_CHANNEL, OPEN_LINK_CHANNEL, OPEN_PANE_CHANNEL } from './exter
 import {
   GLASSHOUSE_GO_CHANNEL,
   GLASSHOUSE_HIDE_CHANNEL,
+  GLASSHOUSE_REQUESTED_CHANNEL,
   GLASSHOUSE_SHOW_CHANNEL,
   GLASSHOUSE_STATE_CHANNEL,
   GLASSHOUSE_STEP_CHANNEL,
+  GLASSHOUSE_TAKE_REQUEST_CHANNEL,
 } from './glasshouse';
 import type { Bounds, GlasshouseState, GoResult } from './glasshouse';
 import {
@@ -170,6 +172,23 @@ const api: ConstructAgentApi = {
     ipcRenderer.on(GLASSHOUSE_STATE_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(GLASSHOUSE_STATE_CHANNEL, handler);
+    };
+  },
+  onGlasshouseRequested: (listener) => {
+    const handler = (): void => {
+      listener();
+    };
+    ipcRenderer.on(GLASSHOUSE_REQUESTED_CHANNEL, handler);
+    // A link that started the app came before this window could hear: ask once for it.
+    void (ipcRenderer.invoke(GLASSHOUSE_TAKE_REQUEST_CHANNEL) as Promise<boolean>).then(
+      (pending) => {
+        if (pending) {
+          handler();
+        }
+      },
+    );
+    return () => {
+      ipcRenderer.removeListener(GLASSHOUSE_REQUESTED_CHANNEL, handler);
     };
   },
   openInPanel: (url) => ipcRenderer.invoke(LINK_PANEL_OPEN_CHANNEL, url) as Promise<boolean>,

@@ -8,13 +8,19 @@ const { GLASSHOUSE_STATE_CHANNEL } = await import('../src/glasshouse');
 
 const bounds = { x: 0, y: 0, width: 100, height: 100 };
 
-const make = (platform: NodeJS.Platform, captureAllowed = false) => {
+const make = (
+  platform: NodeJS.Platform,
+  env: Record<string, string> = {},
+  packaged = '',
+  captureAllowed = false,
+) => {
   const stand = standInWindow(GLASSHOUSE_STATE_CHANNEL);
   const glasshouse = new Glasshouse(
     () => stand.window as never,
-    { CONSTRUCT_GLASSHOUSE_URL: 'https://example.com/' },
+    { CONSTRUCT_GLASSHOUSE_URL: 'https://example.com/', ...env },
     platform,
     captureAllowed,
+    packaged,
   );
   return { ...stand, glasshouse };
 };
@@ -37,7 +43,7 @@ describe('the Glasshouse page, on a window stand-in', () => {
   });
 
   it('on macOS with captures allowed, leaves the window open to them and opens the start address at once', () => {
-    const { glasshouse, protection } = make('darwin', true);
+    const { glasshouse, protection } = make('darwin', {}, '', true);
     const state = glasshouse.show(bounds);
     glasshouse.hide();
     expect(protection).toEqual([]);
@@ -123,5 +129,118 @@ describe('the Glasshouse page, on a window stand-in', () => {
     for (const permission of ['clipboard-sanitized-write', 'fullscreen', 'notifications']) {
       expect(ses?.ask(permission), permission).toBe(false);
     }
+  });
+});
+
+describe('a trusted origin of the Glasshouse page', () => {
+  const exam = 'https://exam.example';
+  const trusted = { CONSTRUCT_GLASSHOUSE_TRUSTED: exam };
+  const session = () => made.sessions.get('persist:glasshouse');
+
+  it('gives the camera, the microphone and the screen to a trusted page and nothing else', () => {
+    const { glasshouse } = make('darwin', trusted);
+    glasshouse.show(bounds);
+    const from = (requestingUrl: string, mediaTypes?: string[]) => ({ requestingUrl, mediaTypes });
+    expect(session()?.ask('media', from(`${exam}/s`, ['video', 'audio']))).toBe(true);
+    expect(session()?.ask('display-capture', from(`${exam}/s`))).toBe(true);
+    expect(session()?.ask('media', from('https://other.example/', ['video']))).toBe(false);
+    expect(session()?.ask('geolocation', from(`${exam}/s`))).toBe(false);
+    expect(session()?.ask('midi', from(`${exam}/s`))).toBe(false);
+    expect(session()?.ask('clipboard-sanitized-write', from(`${exam}/s`))).toBe(true);
+    expect(session()?.check('media', exam, { mediaType: 'video' })).toBe(true);
+    expect(session()?.check('media', 'https://other.example', { mediaType: 'video' })).toBe(false);
+  });
+
+  it('refuses the camera everywhere when no origin is trusted', () => {
+    const { glasshouse } = make('darwin');
+    glasshouse.show(bounds);
+    expect(session()?.ask('media', { requestingUrl: `${exam}/s`, mediaTypes: ['video'] })).toBe(
+      false,
+    );
+  });
+
+  it('takes the packaged list too', () => {
+    const { glasshouse } = make('darwin', {}, exam);
+    glasshouse.show(bounds);
+    expect(session()?.ask('media', { requestingUrl: `${exam}/s`, mediaTypes: ['audio'] })).toBe(
+      true,
+    );
+  });
+
+  it('shares the first screen with a trusted page and an empty answer with any other', async () => {
+    const { glasshouse } = make('darwin', trusted);
+    glasshouse.show(bounds);
+    expect(await session()?.share(exam)).toEqual({ video: { id: 'screen:1:0' } });
+    expect(await session()?.share('https://other.example')).toEqual({});
+  });
+
+  it('leaves the window capturable on a trusted page and protects it again on any other', () => {
+    const { glasshouse, protection } = make('darwin', {
+      ...trusted,
+      CONSTRUCT_GLASSHOUSE_URL: `${exam}/s`,
+    });
+    glasshouse.show(bounds);
+    expect(protection).toEqual([]);
+    const contents = made.views[0]?.webContents;
+    contents?.navigate('https://other.example/');
+    expect(protection).toEqual([true]);
+    contents?.navigate(`${exam}/again`);
+    expect(protection).toEqual([true, false]);
+    glasshouse.hide();
+    expect(protection).toEqual([true, false]);
+  });
+
+  it('keeps the window protected on a page that is not trusted, as before', () => {
+    const { glasshouse, protection } = make('darwin', trusted);
+    glasshouse.show(bounds);
+    expect(protection).toEqual([true]);
+  });
+
+  it('on Linux, opens a trusted start address at once, with no notice about screenshots', () => {
+    const { glasshouse } = make('linux', { ...trusted, CONSTRUCT_GLASSHOUSE_URL: `${exam}/s` });
+    const state = glasshouse.show(bounds);
+    expect(state.waiting).toBe(false);
+    expect(made.views[0]?.webContents.loaded).toEqual([`${exam}/s`]);
+  });
+});
+
+describe('a deep link to the Glasshouse page', () => {
+  const exam = 'https://exam.example';
+  const link = (address: string): string =>
+    `construct://glasshouse?url=${encodeURIComponent(address)}`;
+  const trusted = { CONSTRUCT_GLASSHOUSE_TRUSTED: exam };
+
+  it('replaces the start address when the page is not made yet', () => {
+    const { glasshouse } = make('darwin', trusted);
+    expect(glasshouse.openLink(link(`${exam}/s/42`))).toBe('opened');
+    glasshouse.show(bounds);
+    expect(made.views[0]?.webContents.loaded).toEqual([`${exam}/s/42`]);
+  });
+
+  it('opens in the page that is already there', () => {
+    const { glasshouse } = make('darwin', trusted);
+    glasshouse.show(bounds);
+    expect(glasshouse.openLink(link(`${exam}/s/43`))).toBe('opened');
+    expect(made.views[0]?.webContents.loaded).toEqual(['https://example.com/', `${exam}/s/43`]);
+  });
+
+  it('refuses an address that is not trusted, and every address when none is', () => {
+    const { glasshouse } = make('darwin', trusted);
+    expect(glasshouse.openLink(link('https://other.example/'))).toBe('refused');
+    expect(make('darwin').glasshouse.openLink(link(`${exam}/s`))).toBe('refused');
+    glasshouse.show(bounds);
+    expect(made.views[0]?.webContents.loaded).toEqual(['https://example.com/']);
+  });
+
+  it('tells the window once, or lets a window that came later ask once', () => {
+    const { glasshouse, sent } = make('darwin', trusted);
+    glasshouse.openLink(link(`${exam}/s`));
+    expect(glasshouse.takeRequest()).toBe(true);
+    expect(glasshouse.takeRequest()).toBe(false);
+    glasshouse.openLink(link(`${exam}/s`));
+    glasshouse.announce();
+    glasshouse.announce();
+    expect(glasshouse.takeRequest()).toBe(false);
+    expect(sent).toEqual([]);
   });
 });

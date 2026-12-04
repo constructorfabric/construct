@@ -2,6 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, systemPreferences } from 'electron';
 import started from 'electron-squirrel-startup';
+import { DEEP_LINK_SCHEME, deepLinkInArguments } from './deep-link';
 import {
   agentBinaryPath,
   ensureAgentService,
@@ -56,6 +57,8 @@ import {
   GLASSHOUSE_HIDE_CHANNEL,
   GLASSHOUSE_SHOW_CHANNEL,
   GLASSHOUSE_STEP_CHANNEL,
+  GLASSHOUSE_TAKE_REQUEST_CHANNEL,
+  builtInTrustedOrigins,
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
 import {
@@ -115,6 +118,16 @@ function retirePhoneRenderer(): void {
 let needsMove = false;
 // A second launch has nothing to open until the first one has finished starting.
 let startupDone = false;
+// A `construct://glasshouse?url=…` link waits here until the page that opens it exists.
+let openDeepLink: ((link: string) => void) | null = null;
+let waitingDeepLink: string | null = deepLinkInArguments(process.argv);
+const deliverDeepLink = (link: string): void => {
+  if (openDeepLink === null) {
+    waitingDeepLink = link;
+  } else {
+    openDeepLink(link);
+  }
+};
 
 const moveDeclinedMarker = () => path.join(app.getPath('userData'), 'move-declined');
 
@@ -233,7 +246,17 @@ const createWindow = () => {
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
 // can stay alive without a window) and quits.
 function startApp(): void {
-  app.on('second-instance', () => {
+  // macOS hands a link over with this event, before the app is ready on a first launch.
+  app.on('open-url', (event, link) => {
+    event.preventDefault();
+    deliverDeepLink(link);
+  });
+  app.on('second-instance', (_event, argv) => {
+    const link = deepLinkInArguments(argv);
+    if (link !== null && !quitting) {
+      deliverDeepLink(link);
+      return;
+    }
     if (!startupDone || quitting) {
       return;
     }
@@ -355,7 +378,29 @@ function startApp(): void {
       process.platform,
       process.platform === 'darwin' &&
         systemPreferences.getUserDefault(CAPTURE_USER_DEFAULT, 'boolean'),
+      builtInTrustedOrigins,
     );
+    ipcMain.handle(GLASSHOUSE_TAKE_REQUEST_CHANNEL, () => glasshouse.takeRequest());
+    // A link may come while the window is closed (macOS keeps the app alive) or still loading.
+    openDeepLink = (link) => {
+      const fresh = mainWindow === null;
+      if (fresh) {
+        createWindow();
+      }
+      if (glasshouse.openLink(link) === 'refused' || mainWindow === null) {
+        return;
+      }
+      const window = mainWindow;
+      if (window.isMinimized()) {
+        window.restore();
+      }
+      window.show();
+      window.focus();
+      // A window that is new, or still loading, has no listener yet: it asks for the request itself.
+      if (!fresh && !window.webContents.isLoading()) {
+        glasshouse.announce();
+      }
+    };
     ipcMain.handle(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => glasshouse.show(bounds));
     ipcMain.handle(GLASSHOUSE_HIDE_CHANNEL, () => {
       glasshouse.hide();
@@ -386,6 +431,14 @@ function startApp(): void {
     void registerAgent();
     createWindow();
     startupDone = true;
+    if (app.isPackaged) {
+      app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+    }
+    if (waitingDeepLink !== null) {
+      const link = waitingDeepLink;
+      waitingDeepLink = null;
+      deliverDeepLink(link);
+    }
 
     app.on('activate', () => {
       if (!quitting && BrowserWindow.getAllWindows().length === 0) {

@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { ForgeConfig } from '@electron-forge/shared-types';
 import { entitlementsFile, macInfoPlist } from './mac-bundle.mjs';
 import { agentName } from './src/agent-service';
+import { DEEP_LINK_SCHEME } from './src/deep-link';
 
 type OsxSignOptions = Exclude<NonNullable<NonNullable<ForgeConfig['packagerConfig']>['osxSign']>, boolean>;
 
@@ -61,6 +62,8 @@ const config: ForgeConfig = {
     executableName: 'construct-browser',
     // Only macOS reads these keys; the other systems ignore them.
     extendInfo: macInfoPlist,
+    // `construct://glasshouse?url=…` starts the app (macOS: CFBundleURLTypes in the Info.plist).
+    protocols: [{ name: 'Construct Browser', schemes: [DEEP_LINK_SCHEME] }],
     // The agent is its own program: it goes next to the app, outside the asar archive,
     // and the app finds it in `process.resourcesPath`.
     extraResource: [`../target/release/${agentName}`],
@@ -74,7 +77,13 @@ const config: ForgeConfig = {
     }),
     new MakerDMG({ icon: 'assets/icon.icns' }),
     new MakerDeb({
-      options: { name: 'construct-browser', bin: 'construct-browser', icon: 'assets/icon.png' },
+      options: {
+        name: 'construct-browser',
+        bin: 'construct-browser',
+        icon: 'assets/icon.png',
+        // Registers the deep link scheme with the desktop on Linux.
+        mimeType: [`x-scheme-handler/${DEEP_LINK_SCHEME}`],
+      },
     }),
   ],
   plugins: [

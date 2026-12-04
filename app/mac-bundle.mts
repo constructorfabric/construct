@@ -8,6 +8,12 @@ export const agentIdentifier = 'cf.construct.agent';
  * and shows no prompt.
  */
 export const macInfoPlist = {
+  // A page on a trusted origin of the Glasshouse page may use the camera and the microphone; without these keys
+  // macOS refuses them without asking.
+  NSCameraUsageDescription:
+    'A site you trust in the Glasshouse page can ask to use the camera. Nothing is recorded by Construct Browser itself.',
+  NSMicrophoneUsageDescription:
+    'A site you trust in the Glasshouse page can ask to use the microphone. Nothing is recorded by Construct Browser itself.',
   NSAppleEventsUsageDescription:
     'Construct Browser reads the title and the address of your browser tab to count the time you spend on each website. They stay on this computer.',
 };

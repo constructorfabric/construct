@@ -53,6 +53,8 @@ export interface GlasshouseApi {
   readonly stepGlasshouse: (step: 'back' | 'forward' | 'reload' | 'continue') => Promise<void>;
   /** The listener gets every change of the state; the result stops it. */
   readonly onGlasshouseState: (listener: (state: GlasshouseState) => void) => () => void;
+  /** The listener is told when a deep link opened an address, so the window can show the page. */
+  readonly onGlasshouseRequested: (listener: () => void) => () => void;
 }
 
 export const GLASSHOUSE_SHOW_CHANNEL = 'glasshouse:show';
@@ -60,6 +62,8 @@ export const GLASSHOUSE_HIDE_CHANNEL = 'glasshouse:hide';
 export const GLASSHOUSE_GO_CHANNEL = 'glasshouse:go';
 export const GLASSHOUSE_STEP_CHANNEL = 'glasshouse:step';
 export const GLASSHOUSE_STATE_CHANNEL = 'glasshouse:state';
+export const GLASSHOUSE_REQUESTED_CHANNEL = 'glasshouse:requested';
+export const GLASSHOUSE_TAKE_REQUEST_CHANNEL = 'glasshouse:take-request';
 
 /** The environment variable that replaces the built-in start address. */
 export const START_ADDRESS_VARIABLE = 'CONSTRUCT_GLASSHOUSE_URL';
@@ -110,6 +114,13 @@ export function packagedStartAddress(packaged: unknown): string {
 // Put in by `vite.main.config.mts` from `CONSTRUCT_GLASSHOUSE_URL` in the environment of the build.
 // It is not defined in the unit tests, nor in the bundles that do not use the address.
 declare const __GLASSHOUSE_PACKAGED_START_ADDRESS__: string | undefined;
+
+// Put in by `vite.main.config.mts` from `CONSTRUCT_GLASSHOUSE_TRUSTED` in the environment of the build.
+declare const __GLASSHOUSE_PACKAGED_TRUSTED__: string | undefined;
+
+/** The trusted origins given when the app was packaged, comma separated; empty when none. */
+export const builtInTrustedOrigins: string =
+  typeof __GLASSHOUSE_PACKAGED_TRUSTED__ === 'undefined' ? '' : __GLASSHOUSE_PACKAGED_TRUSTED__;
 
 /** The address the page opens when the environment says nothing. */
 export const builtInStartAddress: string = packagedStartAddress(
