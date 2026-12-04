@@ -106,6 +106,15 @@ impl Reader {
                     return self.text(text, step);
                 }
             }
+            Some("content_block_delta") if event["delta"]["type"] == "input_json_delta" => {
+                if let Some(piece) = event["delta"]["partial_json"]
+                    .as_str()
+                    .filter(|p| !p.is_empty())
+                    && !step(Step::Arguments(piece))
+                {
+                    return Event::ClientGone;
+                }
+            }
             _ => {}
         }
         Event::Continue
@@ -258,6 +267,7 @@ mod tests {
                 seen.push(match s {
                     Step::Text(t) => format!("text {t}"),
                     Step::Call { id, name, .. } => format!("call {id} {name}"),
+                    Step::Arguments(piece) => format!("arguments {piece}"),
                     Step::Result { id, text } => format!("result {id} {text}"),
                     Step::Session(id) => format!("session {id}"),
                 });
@@ -285,6 +295,26 @@ mod tests {
         assert_eq!(
             run(&[call, call, result]).0,
             ["call t1 Read", "result t1 x"]
+        );
+    }
+
+    #[test]
+    fn the_arguments_of_a_call_are_told_as_they_are_written_and_the_call_once_whole() {
+        let piece = |json: &str| {
+            format!(
+                r#"{{"type":"stream_event","event":{{"type":"content_block_delta","delta":{{"type":"input_json_delta","partial_json":{}}}}}}}"#,
+                serde_json::to_string(json).unwrap()
+            )
+        };
+        let (first, empty, second) = (piece(r#"{"file_path":"#), piece(""), piece(r#""a"}"#));
+        let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"a"}}]}}"#;
+        assert_eq!(
+            run(&[&first, &empty, &second, call]).0,
+            [
+                r#"arguments {"file_path":"#,
+                r#"arguments "a"}"#,
+                "call t1 Write"
+            ]
         );
     }
 

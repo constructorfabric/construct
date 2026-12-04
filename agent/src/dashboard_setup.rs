@@ -38,9 +38,9 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::activity::Feed;
-use crate::chat::setup::{CONVERSATION, Outcome};
+use crate::chat::setup::{CONVERSATION, Outcome, SetupFiles};
 use crate::chat::{Chat, Counter, ToolCount};
-use crate::dashboard::{ACTIVITY_FILE, validate_activity};
+use crate::dashboard::{ACTIVITY_FILE, Violation, validate_activity};
 use crate::dashboard_document::MAX_BYTES;
 use crate::erase::OwnStore;
 use crate::host::write_private;
@@ -49,7 +49,7 @@ use crate::manage::Manager;
 use crate::model::Target;
 use crate::records::FileSink;
 use crate::session_files::{self, SessionFiles};
-use crate::settings::{Settings, TOOLS};
+use crate::settings::{Harness, Settings, TOOLS};
 use crate::sync::lock;
 use crate::workspace::{Error as WorkspaceError, Workspace};
 
@@ -424,7 +424,10 @@ impl Inner {
         if !self.settings.collects(crate::chat::SOURCE) {
             return Err("collection is off, so the setup does not run");
         }
-        if Target::from_settings(&self.settings.model()).is_none() {
+        // With Claude Code chosen the session runs on it, and no model needs to be set.
+        if self.settings.harness() != Harness::ClaudeCode
+            && Target::from_settings(&self.settings.model()).is_none()
+        {
             return Err("no model is set: save its address, name and key in the settings");
         }
         let started = {
@@ -684,34 +687,113 @@ impl Inner {
                 }
             });
             self.chat
-                .setup_with(again, &meter, &self.tools, &|| self.stopped())
+                .setup_with(again, &meter, &self.tools, &|| self.stopped(), self)
         })
+    }
+}
+
+impl SetupFiles for Inner {
+    /// What [`Inner::check_files`] finds wrong, said to the session; `None` when nothing is.
+    fn problems(&self) -> Option<String> {
+        let (first, rest) = self.check_files().err()?;
+        Some(
+            std::iter::once(&first)
+                .chain(&rest)
+                .map(Problem::told)
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    }
+
+    fn wrote(&self, path: &str) {
+        self.workspace.note_left(path);
+    }
+}
+
+/// What is wrong in a file the session wrote.
+enum Problem {
+    NoFindings,
+    FindingsNotObject,
+    /// The status reads the report with the limit of `MAX_REPORT`: one it could not read is
+    /// refused, so that it is not left in the workspace.
+    ReportUnreadable,
+    NoDashboard,
+    DashboardNotJson,
+    DashboardInvalid(Violation),
+}
+
+impl Problem {
+    /// The reason a run that leaves it fails with.
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::NoFindings => "the session wrote no findings",
+            Self::FindingsNotObject => "the findings the session wrote are not a JSON object",
+            Self::ReportUnreadable => "the report the session wrote is too long, or not text",
+            Self::NoDashboard => "the session left no dashboard",
+            Self::DashboardNotJson | Self::DashboardInvalid(_) => {
+                "the dashboard the session wrote does not pass its type"
+            }
+        }
+    }
+
+    /// What the session is told, so that it fixes it.
+    fn told(&self) -> String {
+        match self {
+            Self::NoFindings => format!("`{FINDINGS_FILE}` is missing or cannot be read."),
+            Self::FindingsNotObject => format!("`{FINDINGS_FILE}` is not a JSON object."),
+            Self::ReportUnreadable => format!("`{REPORT_FILE}` is too long, or not text."),
+            Self::NoDashboard => format!("`{ACTIVITY_FILE}` is missing or cannot be read."),
+            Self::DashboardNotJson => format!("`{ACTIVITY_FILE}` is not JSON."),
+            Self::DashboardInvalid(violation) => {
+                format!("`{ACTIVITY_FILE}` does not pass its type: {violation}.")
+            }
+        }
+    }
+}
+
+impl Inner {
+    /// Checks the files the session wrote: the text and the document of the dashboard, or every
+    /// problem found, in the order of the files: the first, and the rest.
+    fn check_files(&self) -> Result<(String, Value), (Problem, Vec<Problem>)> {
+        let mut problems = Vec::new();
+        match self.workspace.read_whole(FINDINGS_FILE, MAX_FINDINGS) {
+            Ok(findings) => {
+                if !serde_json::from_str::<Value>(&findings).is_ok_and(|value| value.is_object()) {
+                    problems.push(Problem::FindingsNotObject);
+                }
+            }
+            Err(_) => problems.push(Problem::NoFindings),
+        }
+        match self.workspace.read_whole(REPORT_FILE, MAX_REPORT) {
+            Ok(_) | Err(WorkspaceError::NotFound) => {}
+            Err(_) => problems.push(Problem::ReportUnreadable),
+        }
+        match self.dashboard_written() {
+            Ok(dashboard) if problems.is_empty() => Ok(dashboard),
+            Ok(_) => Err((problems.remove(0), problems)),
+            Err(problem) => {
+                problems.push(problem);
+                Err((problems.remove(0), problems))
+            }
+        }
+    }
+
+    /// The text and the document of the dashboard the session wrote.
+    fn dashboard_written(&self) -> Result<(String, Value), Problem> {
+        let text = self
+            .workspace
+            .read_whole(ACTIVITY_FILE, MAX_BYTES)
+            .map_err(|_| Problem::NoDashboard)?;
+        let document =
+            serde_json::from_str::<Value>(&text).map_err(|_| Problem::DashboardNotJson)?;
+        validate_activity(&document).map_err(Problem::DashboardInvalid)?;
+        Ok((text, document))
     }
 
     /// Checks what the session wrote, and puts the person's changes of the dashboard into it.
     /// Answers the text of the dashboard that is left.
     fn check_and_keep(&self, before: &Before) -> Result<String, &'static str> {
-        let findings = self
-            .workspace
-            .read_whole(FINDINGS_FILE, MAX_FINDINGS)
-            .map_err(|_| "the session wrote no findings")?;
-        if !serde_json::from_str::<Value>(&findings).is_ok_and(|value| value.is_object()) {
-            return Err("the findings the session wrote are not a JSON object");
-        }
-        // The status reads the report with the limit of `MAX_REPORT`: one the status could not read
-        // is refused here, so that it is not left in the workspace.
-        match self.workspace.read_whole(REPORT_FILE, MAX_REPORT) {
-            Ok(_) | Err(WorkspaceError::NotFound) => {}
-            Err(_) => return Err("the report the session wrote is too long, or not text"),
-        }
-        let dashboard = self
-            .workspace
-            .read_whole(ACTIVITY_FILE, MAX_BYTES)
-            .map_err(|_| "the session left no dashboard")?;
-        let document = serde_json::from_str::<Value>(&dashboard)
-            .ok()
-            .filter(|document| validate_activity(document).is_ok())
-            .ok_or("the dashboard the session wrote does not pass its type")?;
+        let (dashboard, document) = self.check_files().map_err(|(first, _)| first.reason())?;
         let baseline = fs::read_to_string(self.data_dir.join(BASELINE_FILE)).ok();
         let kept = before.dashboard.as_deref().and_then(|now| {
             // The widgets the person changed may not fit the page the session built: then they

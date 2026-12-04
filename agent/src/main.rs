@@ -516,7 +516,13 @@ fn with_chat(
                     chat.with_link(link.clone())
                         .with_recorder(activity.recorder())
                 })
-                .map(|chat| chat.with_claude_code(dir.join(construct_agent::workspace::DIR_NAME)))
+                .map(|chat| {
+                    let workspace = dir.join(construct_agent::workspace::DIR_NAME);
+                    chat.with_claude_setup(construct_agent::claude_setup::ClaudeSetup::new(
+                        workspace.clone(),
+                    ))
+                    .with_claude_code(workspace)
+                })
                 .map(|chat| {
                     let pm = activity.urgent().map_or_else(Vec::new, |urgent| {
                         construct_agent::chat::pm::tools(

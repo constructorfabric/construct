@@ -8,12 +8,17 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 
+use std::fmt::Write as _;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use construct_agent::chat::setup::CLAUDE_INSTRUCTION;
 use construct_agent::chat::tool::ChatTool;
+use construct_agent::claude_code::Search;
+use construct_agent::claude_setup::{ClaudeSetup, FIXES};
 use construct_agent::dashboard::ACTIVITY_FILE;
 use construct_agent::dashboard_document::Dashboard;
 use construct_agent::dashboard_projects::Edit;
@@ -22,11 +27,13 @@ use construct_agent::erase::OwnStore;
 use construct_agent::host::Connection;
 use construct_agent::ipc::{Server, request};
 use construct_agent::records::FileSink;
+use construct_agent::settings::Update;
 use construct_agent::workspace::Workspace;
 use serde_json::{Value, json};
 
 mod common;
 
+use common::claude::{after, arguments, call, delta, echo, success};
 use common::fake_host::{STORED, TOKEN};
 use common::scripted::Turn;
 use common::setup_rig::{REPORT, Rig, SECRET, dashboard, findings, run_of, write};
@@ -58,6 +65,17 @@ impl Stand {
         extra: impl FnOnce(&Arc<Workspace>) -> Option<Arc<dyn ChatTool>>,
         tool_wait: Option<Duration>,
     ) -> Self {
+        Self::build_on(turns, before, extra, tool_wait, None)
+    }
+
+    /// A stand whose session may also run on a fake `claude` (see [`FakeClaude`]).
+    fn build_on(
+        turns: Vec<Turn>,
+        before: impl FnOnce(&Path),
+        extra: impl FnOnce(&Arc<Workspace>) -> Option<Arc<dyn ChatTool>>,
+        tool_wait: Option<Duration>,
+        claude: Option<&FakeClaude>,
+    ) -> Self {
         let base = std::env::temp_dir().join(format!(
             "cb-setup-job-{}-{}",
             std::process::id(),
@@ -68,7 +86,7 @@ impl Stand {
             .enable_all()
             .build()
             .unwrap();
-        let rig = Rig::new(
+        let rig = Rig::build(
             &base,
             rt.handle().clone(),
             turns,
@@ -76,6 +94,7 @@ impl Stand {
             before,
             extra,
             tool_wait,
+            claude.map(|claude| claude.install(&base.join("bin"), &base.join("data/workspace"))),
         );
         let server = Server::bind(&base.join("agent.sock"))
             .unwrap()
@@ -124,6 +143,478 @@ impl Drop for Stand {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.base);
     }
+}
+
+/// A fake `claude` for the setup on Claude Code: a shell script that keeps, for its run `n`, its
+/// process id, its arguments (`args<n>.txt`) and the message it read (`message<n>.txt`), then runs
+/// `run<n>.sh` in the workspace folder, or the last of `runs` when there are fewer. `files` are put
+/// next to it for the runs to copy. One that is not `found` is not installed.
+struct FakeClaude {
+    runs: Vec<String>,
+    files: Vec<(&'static str, String)>,
+    found: bool,
+}
+
+impl FakeClaude {
+    fn running(runs: Vec<String>) -> Self {
+        Self {
+            runs,
+            files: Vec::new(),
+            found: true,
+        }
+    }
+
+    fn missing() -> Self {
+        Self {
+            found: false,
+            ..Self::running(Vec::new())
+        }
+    }
+
+    /// The script in `bin`, and the setup that runs it in the folder `workspace`.
+    fn install(&self, bin: &Path, workspace: &Path) -> ClaudeSetup {
+        let setup = ClaudeSetup::new(workspace.to_path_buf()).with_idle(Duration::from_secs(10));
+        std::fs::create_dir_all(bin).unwrap();
+        if !self.found {
+            return setup.with_search(Search {
+                path: Some(bin.into()),
+                home: None,
+                system: false,
+                env: Vec::new(),
+            });
+        }
+        for (name, content) in &self.files {
+            std::fs::write(bin.join(name), content).unwrap();
+        }
+        for (n, run) in self.runs.iter().enumerate() {
+            std::fs::write(bin.join(format!("run{}.sh", n + 1)), run).unwrap();
+        }
+        let last = self.runs.len();
+        let program = bin.join("claude");
+        let body = format!(
+            "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho $$ >> \"$d/pids.txt\"\n\
+             n=$(wc -l < \"$d/pids.txt\" | tr -d ' ')\nprintf '%s\\n' \"$@\" > \"$d/args$n.txt\"\n\
+             read -r message\nprintf '%s\\n' \"$message\" > \"$d/message$n.txt\"\n\
+             f=\"$d/run$n.sh\"\n[ -f \"$f\" ] || f=\"$d/run{last}.sh\"\n. \"$f\"\n"
+        );
+        std::fs::write(&program, body).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        setup.with_program(program)
+    }
+}
+
+/// A run of the fake `claude` that copies the files `names` of its folder into the workspace and
+/// ends its turn well.
+fn writes(names: &[(&str, &str)]) -> String {
+    let mut run = copies(names);
+    run.push_str(&echo(&[delta("The dashboard is set up."), success()]));
+    run
+}
+
+/// The part of a run of the fake `claude` that copies the files `names` of its folder into the
+/// workspace, with a call for each.
+fn copies(names: &[(&str, &str)]) -> String {
+    let mut run = String::new();
+    for (from, to) in names {
+        if let Some((folder, _)) = to.rsplit_once('/') {
+            let _ = writeln!(run, "mkdir -p '{folder}'");
+        }
+        let _ = writeln!(run, "cp \"$d/{from}\" '{to}'");
+    }
+    // One call for each file, as Claude Code makes them.
+    let lines: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(n, (_, to))| {
+            call(
+                &format!("toolu_{n}"),
+                "Write",
+                &json!({ "file_path": to, "content": "…" }),
+            )
+        })
+        .collect();
+    run.push_str(&echo(&lines));
+    run
+}
+
+impl Stand {
+    /// A stand whose session runs on `claude`, with Claude Code chosen and no model set; the
+    /// model of the settings would answer `turns`.
+    fn on_claude(claude: &FakeClaude, turns: Vec<Turn>) -> Self {
+        let stand = Self::on_claude_with_model(claude, turns);
+        stand.apply(r#"{"model":{"remove_key":true}}"#);
+        stand
+    }
+
+    /// As [`Stand::on_claude`], with the model of the settings still set.
+    fn on_claude_with_model(claude: &FakeClaude, turns: Vec<Turn>) -> Self {
+        let stand = Self::build_on(turns, |_| {}, |_| None, None, Some(claude));
+        stand.apply(r#"{"chat":{"harness":"claude-code"}}"#);
+        stand
+    }
+
+    fn apply(&self, update: &str) {
+        self.rig
+            .settings
+            .apply(Update::parse(update).unwrap())
+            .unwrap();
+    }
+
+    fn bin(&self, name: &str) -> String {
+        std::fs::read_to_string(self.base.join("bin").join(name)).unwrap_or_default()
+    }
+
+    /// The process ids of the fake `claude`'s runs.
+    fn claude_runs(&self) -> Vec<String> {
+        self.bin("pids.txt").lines().map(str::to_owned).collect()
+    }
+
+    fn claude_args(&self, run: usize) -> Vec<String> {
+        self.bin(&format!("args{run}.txt"))
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// The files of a whole run: the findings, the report and `document` as the dashboard.
+fn run_files(document: &Value) -> Vec<(&'static str, String)> {
+    vec![
+        ("findings.json", findings().to_string()),
+        ("report.md", REPORT.to_string()),
+        ("dashboard.json", document.to_string()),
+    ]
+}
+
+const ALL_FILES: [(&str, &str); 3] = [
+    ("dashboard.json", ACTIVITY_FILE),
+    ("findings.json", "findings.json"),
+    ("report.md", "setup-report.md"),
+];
+
+#[test]
+fn with_claude_code_chosen_the_run_is_done_on_claude_code_with_or_without_a_model() {
+    for model_kept in [false, true] {
+        run_on_claude_code(model_kept);
+    }
+}
+
+fn run_on_claude_code(model_kept: bool) {
+    let document = dashboard(&["lab"], &json!({ "shop": "PLAT" }));
+    let claude = FakeClaude {
+        files: run_files(&document),
+        ..FakeClaude::running(vec![writes(&ALL_FILES)])
+    };
+    // The model of the settings would answer too: it must not be asked.
+    let stand = if model_kept {
+        Stand::on_claude_with_model(&claude, run_of(&document))
+    } else {
+        Stand::on_claude(&claude, run_of(&document))
+    };
+
+    let started = stand.ask("dashboard-setup-start");
+    assert_eq!(started["state"], "writing_files", "{started}");
+    let done = stand.wait_for_state("done");
+    assert_eq!(done["report"], REPORT);
+    assert!(done["sent"].as_u64().unwrap() > 0, "{done}");
+    assert!(done["received"].as_u64().unwrap() > 0, "{done}");
+    assert_no_session_text(&done);
+    let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+    assert_eq!(page["payload"]["hidden_projects"], json!(["lab"]));
+    // One turn of Claude Code, and no request to a model address.
+    assert_eq!(stand.claude_runs().len(), 1);
+    assert!(stand.rig.bodies().is_empty());
+    // It was told the setup and its start, in its first message.
+    let message: Value = serde_json::from_str(&stand.bin("message1.txt")).unwrap();
+    let blocks = message["message"]["content"].as_array().unwrap();
+    assert_eq!(blocks[0]["text"], CLAUDE_INSTRUCTION);
+    assert_eq!(blocks[1]["text"], "Set up my dashboard.");
+    // Its rules: the file tools in the workspace folder only, `history` closed to writes and its
+    // own `.claude` to every tool, no shell, no sub-agents, and no settings file of the person.
+    let args = stand.claude_args(1);
+    let root = std::fs::canonicalize(stand.base.join("data/workspace")).unwrap();
+    let root = root.to_string_lossy();
+    let root = root.trim_start_matches('/');
+    assert_eq!(
+        after(&args, "--allowedTools"),
+        ["Read", "Glob", "Grep", "Edit", "Write"]
+            .map(|tool| format!("{tool}(//{root}/**)"))
+            .join(",")
+    );
+    let denied: Vec<&str> = after(&args, "--disallowedTools").split(',').collect();
+    for rule in [
+        "Bash".to_string(),
+        "Task".to_string(),
+        "Agent".to_string(),
+        format!("Write(//{root}/history/**)"),
+        format!("Edit(//{root}/history/**)"),
+        format!("Read(//{root}/.claude/**)"),
+        format!("Glob(//{root}/.claude/**)"),
+        format!("Grep(//{root}/.claude/**)"),
+        format!("Edit(//{root}/.claude/**)"),
+        format!("Write(//{root}/.claude/**)"),
+    ] {
+        assert!(denied.contains(&rule.as_str()), "{rule} in {denied:?}");
+    }
+    assert_eq!(after(&args, "--setting-sources"), "");
+    assert_eq!(after(&args, "--permission-mode"), "dontAsk");
+    assert!(args.iter().any(|a| a == "--session-id"), "{args:?}");
+}
+
+#[test]
+fn what_the_check_finds_is_told_to_the_same_session_and_the_files_are_kept_once_they_pass() {
+    let good = dashboard(&["lab"], &json!({}));
+    let not_a_dashboard = json!({ "type": "not a dashboard" }).to_string();
+    // The first turn writes files wrong, or leaves the findings out (`None`); the session is told
+    // every problem, in the order of the files.
+    for (wrong, told) in [
+        (
+            vec![("dashboard.json", Some(not_a_dashboard))],
+            vec!["`dashboards/activity.json` does not pass its type"],
+        ),
+        (
+            vec![("dashboard.json", Some("{".to_owned()))],
+            vec!["`dashboards/activity.json` is not JSON."],
+        ),
+        (
+            vec![("findings.json", Some("[]".to_owned()))],
+            vec!["`findings.json` is not a JSON object."],
+        ),
+        (
+            vec![("report.md", Some("x".repeat(70_000)))],
+            vec!["`setup-report.md` is too long, or not text."],
+        ),
+        (
+            vec![("findings.json", None)],
+            vec!["`findings.json` is missing or cannot be read."],
+        ),
+        (
+            vec![
+                ("dashboard.json", Some("{".to_owned())),
+                ("findings.json", Some("[]".to_owned())),
+            ],
+            vec![
+                "`findings.json` is not a JSON object.",
+                "`dashboards/activity.json` is not JSON.",
+            ],
+        ),
+    ] {
+        let mut files = run_files(&good);
+        let mut first = ALL_FILES.to_vec();
+        for (name, text) in &wrong {
+            match text {
+                Some(text) => {
+                    for file in &mut files {
+                        if file.0 == *name {
+                            file.1.clone_from(text);
+                        }
+                    }
+                }
+                None => first.retain(|(from, _)| from != name),
+            }
+        }
+        let told = told.join(" ");
+        for (name, text) in run_files(&good) {
+            files.push((fixed(name), text));
+        }
+        let second: Vec<(&str, &str)> = ALL_FILES
+            .iter()
+            .map(|(name, to)| (fixed(name), *to))
+            .collect();
+        let claude = FakeClaude {
+            files,
+            ..FakeClaude::running(vec![writes(&first), writes(&second)])
+        };
+        let stand = Stand::on_claude(&claude, Vec::new());
+        stand.ask("dashboard-setup-start");
+        let done = stand.wait_for_state("done");
+        assert_eq!(done["report"], REPORT, "{told}");
+
+        assert_eq!(stand.claude_runs().len(), 2, "{told}");
+        // The second turn continued the first session, and was told what the check found.
+        let id = after(&stand.claude_args(1), "--session-id").to_owned();
+        assert_eq!(after(&stand.claude_args(2), "--resume"), id);
+        let message: Value = serde_json::from_str(&stand.bin("message2.txt")).unwrap();
+        let text = message["message"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(&told), "{told} in {text}");
+        let page: Value = serde_json::from_str(&stand.read(ACTIVITY_FILE).unwrap()).unwrap();
+        assert_eq!(page["payload"]["hidden_projects"], json!(["lab"]));
+    }
+}
+
+/// The name under which a run of the fake `claude` finds the fixed copy of the file `name`.
+fn fixed(name: &str) -> &'static str {
+    match name {
+        "dashboard.json" => "fixed-dashboard.json",
+        "findings.json" => "fixed-findings.json",
+        _ => "fixed-report.md",
+    }
+}
+
+#[test]
+fn a_rerun_on_claude_code_is_told_to_start_from_the_files_there() {
+    let document = dashboard(&[], &json!({}));
+    let claude = FakeClaude {
+        files: run_files(&document),
+        ..FakeClaude::running(vec![writes(&ALL_FILES)])
+    };
+    let stand = Stand::on_claude(&claude, Vec::new());
+    for _ in 0..2 {
+        stand.ask("dashboard-setup-start");
+        stand.wait_for_state("done");
+    }
+    let start = |run: usize| {
+        let message: Value =
+            serde_json::from_str(&stand.bin(&format!("message{run}.txt"))).unwrap();
+        message["message"]["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(start(1), "Set up my dashboard.");
+    assert!(
+        start(2).starts_with("Set up my dashboard again."),
+        "{}",
+        start(2)
+    );
+}
+
+#[test]
+fn a_dashboard_still_refused_after_the_fixes_fails_the_run_and_the_old_one_stays() {
+    let claude = FakeClaude {
+        files: run_files(&json!({ "type": "not a dashboard" })),
+        ..FakeClaude::running(vec![writes(&ALL_FILES)])
+    };
+    let stand = Stand::on_claude(&claude, Vec::new());
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    stand.ask("dashboard-setup-start");
+    let failed = stand.wait_for_state("failed");
+    assert!(
+        failed["error"]
+            .as_str()
+            .unwrap()
+            .contains("does not pass its type"),
+        "{failed}"
+    );
+    // The first turn and one for each fix.
+    assert_eq!(stand.claude_runs().len(), 1 + FIXES);
+    assert_untouched(&stand, &before);
+}
+
+#[test]
+fn with_my_model_chosen_the_session_stays_on_it_though_claude_code_is_there() {
+    let document = dashboard(&[], &json!({}));
+    let claude = FakeClaude::running(vec![writes(&ALL_FILES)]);
+    let stand = Stand::build_on(run_of(&document), |_| {}, |_| None, None, Some(&claude));
+    stand.ask("dashboard-setup-start");
+    stand.wait_for_state("done");
+    assert!(stand.claude_runs().is_empty());
+    assert_eq!(stand.rig.bodies().len(), 2);
+}
+
+#[test]
+fn a_claude_code_that_cannot_run_the_session_fails_the_run_in_plain_words() {
+    let limit = json!({ "type": "result", "subtype": "success", "is_error": true,
+        "result": "Claude AI usage limit reached|1900000000" });
+    for (claude, reason) in [
+        (FakeClaude::missing(), "Claude Code is not installed"),
+        (
+            FakeClaude::running(vec![
+                "echo 'Not logged in · Please run /login' >&2\nexit 1".into(),
+            ]),
+            construct_agent::claude_code::SIGN_IN_HINT,
+        ),
+        (
+            FakeClaude::running(vec![echo(&[limit.to_string()])]),
+            "usage limit",
+        ),
+        (
+            FakeClaude::running(vec!["exit 3".into()]),
+            "Claude Code stopped unexpectedly",
+        ),
+        // It wrote every file before it hit the limit: they are put back.
+        (
+            FakeClaude {
+                files: run_files(&dashboard(&["lab"], &json!({}))),
+                ..FakeClaude::running(vec![format!(
+                    "{}{}",
+                    copies(&ALL_FILES),
+                    echo(&[limit.to_string()])
+                )])
+            },
+            "usage limit",
+        ),
+    ] {
+        let stand = Stand::on_claude(&claude, Vec::new());
+        let before = stand.read(ACTIVITY_FILE).unwrap();
+        stand.ask("dashboard-setup-start");
+        let failed = stand.wait_for_state("failed");
+        let error = failed["error"].as_str().unwrap();
+        assert!(error.contains(reason), "{reason}: {error}");
+        assert_untouched(&stand, &before);
+    }
+}
+
+#[test]
+fn a_call_claude_code_is_still_writing_counts_as_received_and_once_whole_counts_once() {
+    let document = dashboard(&[], &json!({}));
+    // The first call of `writes`, written in two pieces before it is whole; then the turn waits
+    // for `go`.
+    let input = json!({ "file_path": ACTIVITY_FILE, "content": "…" }).to_string();
+    let (first, second) = input.split_at(10);
+    let mut run = echo(&[arguments(first), arguments(second)]);
+    run.push_str("while [ ! -f \"$d/go\" ]; do sleep 0.05; done\n");
+    run.push_str(&writes(&ALL_FILES));
+    let claude = FakeClaude {
+        files: run_files(&document),
+        ..FakeClaude::running(vec![run])
+    };
+    let stand = Stand::on_claude(&claude, Vec::new());
+    stand.ask("dashboard-setup-start");
+
+    wait_for("the pieces to be counted", || {
+        stand.status()["received"].as_u64().unwrap() > 0
+    });
+    assert_eq!(stand.status()["received"], input.len());
+    std::fs::write(stand.base.join("bin").join("go"), "").unwrap();
+    let done = stand.wait_for_state("done");
+    let calls: usize = ALL_FILES
+        .iter()
+        .map(|(_, to)| "Write".len() + json!({ "file_path": to, "content": "…" }).to_string().len())
+        .sum();
+    assert_eq!(
+        done["received"],
+        calls + "The dashboard is set up.".len(),
+        "{done}"
+    );
+}
+
+#[test]
+fn a_cancel_ends_a_session_on_claude_code_within_two_seconds_and_leaves_no_claude() {
+    let claude = FakeClaude::running(vec!["sleep 30".into()]);
+    let stand = Stand::on_claude(&claude, Vec::new());
+    let before = stand.read(ACTIVITY_FILE).unwrap();
+    stand.ask("dashboard-setup-start");
+    wait_for("claude to start", || !stand.claude_runs().is_empty());
+
+    let asked = Instant::now();
+    stand.ask("dashboard-setup-cancel");
+    stand.wait_for_state("cancelled");
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_untouched(&stand, &before);
+    let pid = stand.claude_runs().remove(0);
+    wait_for("claude to end", || {
+        !std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    });
 }
 
 /// The baseline the last finished run left, as text.

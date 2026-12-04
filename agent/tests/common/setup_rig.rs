@@ -10,6 +10,7 @@ use connectors::{Author, Record, Role, Turn as Prompt};
 use construct_agent::activity::Feed;
 use construct_agent::chat::tool::{ChatTool, ChatTools, setup_tools, standard_tools};
 use construct_agent::chat::{Chat, Link};
+use construct_agent::claude_setup::ClaudeSetup;
 use construct_agent::dashboard::{ACTIVITY_FILE, ensure_default};
 use construct_agent::dashboard_setup::SetupJob;
 use construct_agent::manage::Manager;
@@ -212,6 +213,22 @@ impl Rig {
         extra: impl FnOnce(&Arc<Workspace>) -> Option<Arc<dyn ChatTool>>,
         tool_wait: Option<std::time::Duration>,
     ) -> Self {
+        Self::build(base, handle, turns, feed, before, extra, tool_wait, None)
+    }
+
+    /// As [`Rig::new`], with the setup session on `claude` while the harness is Claude Code.
+    // One argument for each part of the rig; a struct would only move the list.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        base: &Path,
+        handle: tokio::runtime::Handle,
+        turns: Vec<Turn>,
+        feed: Option<Feed>,
+        before: impl FnOnce(&Path),
+        extra: impl FnOnce(&Arc<Workspace>) -> Option<Arc<dyn ChatTool>>,
+        tool_wait: Option<std::time::Duration>,
+        claude: Option<ClaudeSetup>,
+    ) -> Self {
         let data = base.join("data");
         std::fs::create_dir_all(&data).unwrap();
         let repos = repositories(base);
@@ -238,6 +255,10 @@ impl Rig {
                 tools.splice(tools.len() - 1..tools.len() - 1, extra(&workspace));
                 ChatTools::new(tools).unwrap()
             });
+        let chat = match claude {
+            Some(claude) => chat.with_claude_setup(claude),
+            None => chat,
+        };
         let hold = Arc::new(Hold::default());
         Self {
             job: job_over(
