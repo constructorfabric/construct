@@ -18,6 +18,15 @@ data class TrackerTask(
     val project: String,
     val minutes: Int,
     val sessions: Int,
+    /** True when the computer's model could not tell which activity the work is: the page marks it for review. */
+    val unclear: Boolean = false,
+)
+
+/** An activity of the common list the computer counts with, and the group it is in. */
+@Serializable
+data class TrackerActivity(
+    val name: String,
+    val group: String,
 )
 
 /**
@@ -33,4 +42,6 @@ data class TimeTrackerPeriod(
     val sessionCount: Int,
     val days: List<DayMinutes>,
     val tasks: List<TrackerTask>,
+    /** The common list of activities, in its order; empty when the computer sent none. */
+    val activities: List<TrackerActivity> = emptyList(),
 )

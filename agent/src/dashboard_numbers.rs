@@ -642,6 +642,8 @@ pub struct TrackerLine {
     pub project: String,
     pub minutes: f64,
     pub sessions: usize,
+    /// True when the model could not tell which activity the work is.
+    pub unclear: bool,
 }
 
 /// The Time tracker over `days`: the tasks of the person's own sessions, each with its time, and the
@@ -668,7 +670,8 @@ pub fn tracker(
         .groups
         .iter()
         .filter_map(|group| {
-            let [name, product, activity, ticket, project, _, _, _, _] = line_parts(&group.key)?;
+            let [name, product, activity, ticket, project, _, _, unclear, _] =
+                line_parts(&group.key)?;
             Some(TrackerLine {
                 name: name.to_owned(),
                 product: product.to_owned(),
@@ -677,6 +680,7 @@ pub fn tracker(
                 project: project.to_owned(),
                 minutes: group.minutes,
                 sessions: group.sessions,
+                unclear: unclear == "1",
             })
         })
         .collect();

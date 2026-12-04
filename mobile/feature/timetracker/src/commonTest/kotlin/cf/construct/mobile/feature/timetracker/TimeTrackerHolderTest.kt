@@ -7,6 +7,7 @@ import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.DayMinutes
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerActivity
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -96,6 +97,60 @@ class TimeTrackerHolderTest {
             assertEquals(listOf(60, 30, 30), state.tasks.map { it.minutes })
             assertFalse(state.notSent)
             assertFalse(state.isEmpty)
+        }
+
+    @Test
+    fun groupsTheTasksByTheActivitiesOfTheCommonListWithOnlyThoseWithTime() =
+        runTest {
+            val copy = copy()
+            val catalog =
+                listOf(
+                    TrackerActivity("Market research", "Identify the opportunity"),
+                    TrackerActivity("Trend identification", "Identify the opportunity"),
+                    TrackerActivity("Customer interviews", "Understand the problem"),
+                    TrackerActivity("Planning", "Outside PM work"),
+                )
+            val unclear = tasks.map { if (it.name == "Size the market") it.copy(unclear = true) else it }
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                TimeTrackerPeriod(
+                    TrackerSpan.DAY,
+                    "2026-11-18",
+                    120,
+                    4,
+                    listOf(DayMinutes("2026-11-18", 120)),
+                    unclear,
+                    catalog,
+                )
+            val holder = holder(copy)
+            runCurrent()
+
+            val groups = holder.state.value.activities
+            assertEquals(listOf("Identify the opportunity", "Outside PM work"), groups.map { it.name })
+            val research = groups.first().rows.single()
+            assertEquals("Market research", research.name)
+            assertEquals(30, research.minutes)
+            assertEquals(1, research.occurrences)
+            assertEquals(listOf("Size the market"), research.work)
+            assertTrue(research.review)
+            val planning = groups.last().rows.single()
+            assertEquals(90, planning.minutes)
+            assertEquals(2, planning.occurrences)
+            assertEquals(listOf("Plan the release", "Fix the login"), planning.work)
+            assertFalse(planning.review)
+        }
+
+    @Test
+    fun showsNoActivitiesWhenTheComputerSentNoList() =
+        runTest {
+            val copy = copy()
+            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18")
+            val holder = holder(copy)
+            runCurrent()
+
+            assertTrue(
+                holder.state.value.activities
+                    .isEmpty(),
+            )
         }
 
     @Test

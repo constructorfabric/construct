@@ -25,6 +25,24 @@ data class SpentRow(
     val project: String,
 )
 
+/** An activity of the common list with time in the period: its time, its occurrences and the work behind it. */
+data class ActivityRow(
+    val name: String,
+    val minutes: Int,
+    /** How many sessions the activity was found in. */
+    val occurrences: Int,
+    /** The names of the tasks behind it, each once. */
+    val work: List<String>,
+    /** Whether one of its tasks is unclear: the page marks it for review. */
+    val review: Boolean,
+)
+
+/** A group of the common list with only its activities that have time in the period. */
+data class ActivityGroup(
+    val name: String,
+    val rows: List<ActivityRow>,
+)
+
 /** Everything the Time tracker page shows, in one immutable value. */
 data class TimeTrackerState(
     val loading: Boolean = true,
@@ -56,6 +74,8 @@ data class TimeTrackerState(
     val spent: List<SpentRow> = emptyList(),
     /** The tasks of the period, the longest first. */
     val tasks: List<TrackerTask> = emptyList(),
+    /** The groups of the common list with the activities that have time, in the list's order. */
+    val activities: List<ActivityGroup> = emptyList(),
 ) {
     /** Nothing in the copy: the page tells the person to connect a computer. */
     val isEmpty: Boolean get() = !loading && failure == null && !hasCopy

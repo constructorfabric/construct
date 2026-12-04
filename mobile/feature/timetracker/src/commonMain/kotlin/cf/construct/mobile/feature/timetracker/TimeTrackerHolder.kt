@@ -5,6 +5,7 @@ import cf.construct.mobile.core.database.DatabaseConstruct
 import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerActivity
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import kotlinx.coroutines.CancellationException
@@ -171,6 +172,7 @@ class TimeTrackerHolder(
             sessionCount = period.sessionCount,
             spent = spentRows(tasks, by, period.totalMinutes),
             tasks = tasks,
+            activities = activityGroups(tasks, period.activities),
         )
     }
 
@@ -220,6 +222,36 @@ class TimeTrackerHolder(
                     val share = if (total == 0) 0 else (minutes * PERCENT / total).roundToInt()
                     SpentRow(name, minutes, group.size, share, group.first().project)
                 }.sortedWith(compareBy({ it.name == NO_TICKET }, { -it.minutes }, { it.name }))
+
+        /**
+         * The tasks by the activities of the common list, as the computer's page does: each group and activity in the
+         * list's order, with only the activities that have time and only the groups that have one.
+         */
+        fun activityGroups(
+            tasks: List<TrackerTask>,
+            catalog: List<TrackerActivity>,
+        ): List<ActivityGroup> =
+            catalog
+                .groupBy { it.group }
+                .map { (group, activities) ->
+                    ActivityGroup(
+                        group,
+                        activities.mapNotNull { activity ->
+                            val own = tasks.filter { it.activity == activity.name }
+                            if (own.isEmpty()) {
+                                null
+                            } else {
+                                ActivityRow(
+                                    name = activity.name,
+                                    minutes = own.sumOf { it.minutes },
+                                    occurrences = own.sumOf { it.sessions },
+                                    work = own.map { it.name }.distinct(),
+                                    review = own.any { it.unclear },
+                                )
+                            }
+                        },
+                    )
+                }.filter { it.rows.isNotEmpty() }
 
         fun LocalDate.toTrackerDay() = TrackerDay(year, month.number, day)
     }
