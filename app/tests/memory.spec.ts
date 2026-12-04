@@ -375,6 +375,48 @@ test('a profile read that began before a forget does not bring the thing back', 
   });
 });
 
+test('a kind a read added, such as preference, has a tab with its nodes, in Work and in Personal', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  host.nodes = [
+    { id: 'construct:t:project-a', kind: 'project', value: { name: 'Atlas' } },
+    {
+      id: 'construct:t:pref-1',
+      kind: 'preference',
+      value: { name: 'Small pull requests', summary: 'Keep each one reviewable in one sitting.' },
+    },
+    {
+      id: 'construct:t:pref-2',
+      kind: 'preference',
+      value: { name: 'Tests before code', status: 'Strong' },
+    },
+    {
+      id: 'construct:t:pref-3',
+      kind: 'preference',
+      value: { name: 'Quiet mornings', space: 'personal', summary: 'No meetings before 11.' },
+    },
+  ];
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await expect(tab(page, /^Projects/)).toContainText('1');
+    // The known kinds come first; the added kind follows, named from its kind.
+    await expect(page.getByRole('tab')).toHaveText([/^Projects/, /^Preferences/]);
+    await expect(tab(page, /^Preferences/)).toContainText('2');
+    await tab(page, /^Preferences/).click();
+    await expect(page.locator('#memory-found')).toHaveText('Construct found 2 preferences');
+    await expect(card(page, 'Small pull requests')).toContainText('Keep each one reviewable');
+    await expect(card(page, 'Tests before code')).toContainText('Strong');
+    await expect(page.locator('#memory-cards')).not.toContainText('Quiet mornings');
+    await screenshotBothThemes(page, 'memory-added-kind');
+    await page.getByRole('button', { name: 'Personal', exact: true }).click();
+    await expect(page.getByRole('tab')).toHaveCount(1);
+    await expect(card(page, 'Quiet mornings')).toContainText('No meetings before 11.');
+    await screenshotBothThemes(page, 'memory-added-kind-personal');
+  });
+});
+
 test('only the cards that come into view read their node', async ({ session }) => {
   const host = newHost(session);
   host.nodes = Array.from({ length: 40 }, (_, index) => ({

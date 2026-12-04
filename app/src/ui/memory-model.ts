@@ -17,17 +17,28 @@ function sorted<T>(items: readonly T[], compare: (first: T, second: T) => number
 
 export type Space = 'work' | 'personal';
 
-/** The tabs of a space, in the order the page shows them, by the kind each one lists. */
+/** The kinds the page knows, in the order it shows their tabs; a kind a read adds comes after. */
 export const tabKinds: Readonly<Record<Space, readonly string[]>> = {
   work: ['project', 'product', 'activity', 'team', 'competitor', 'person', 'customer', 'partner'],
   personal: ['person', 'project', 'activity'],
 };
 
-const thingKinds: ReadonlySet<string> = new Set(tabKinds.work);
+/** The kinds of the entries a thing owns, which show on its page, not as things. */
+const entryKinds: ReadonlySet<string> = new Set(['commitment', 'decision', 'question', 'metric']);
 
-/** The kinds of the things the person works with, which a page of their own opens. */
+/** The kinds of the things the person works with, which a page of their own opens: every kind but the entries and the person themself. */
 export function isThingKind(kind: string): boolean {
-  return thingKinds.has(kind);
+  return kind !== 'me' && !entryKinds.has(kind);
+}
+
+const knownKinds: ReadonlySet<string> = new Set([...tabKinds.work, ...tabKinds.personal]);
+
+/** A node of a kind the page does not know lists as a thing only when it has a name to show. */
+function isListed(fact: ProfileNodeFact): boolean {
+  return (
+    isThingKind(fact.entity_kind) &&
+    (knownKinds.has(fact.entity_kind) || textOf(fact.value, 'name') !== '')
+  );
 }
 
 /** What the text of a field says: its text, or `''` when it holds no text or number. */
@@ -333,9 +344,9 @@ export function buildBook(
   const entries = new Map<string, ProfileNodeFact[]>();
   for (const category of categories) {
     for (const fact of category.facts) {
-      if (thingKinds.has(fact.entity_kind)) {
+      if (isListed(fact)) {
         things.push(thingOf(fact));
-      } else if (fact.owner !== undefined) {
+      } else if (fact.owner !== undefined && !isThingKind(fact.entity_kind)) {
         const list = entries.get(fact.owner) ?? [];
         list.push(fact);
         entries.set(fact.owner, list);
@@ -345,17 +356,25 @@ export function buildBook(
   return { things: tracked === null ? things : inLineWith(things, tracked), entries };
 }
 
-/** The tabs of a space: the kinds it has things of, with their counts. */
+/** The tabs of a space: the kinds it has things of, with their counts. The known kinds come first, in the page's order, then the others by name. */
 export function tabsOf(
   book: Book,
   space: Space,
 ): { readonly kind: string; readonly count: number }[] {
-  return tabKinds[space].flatMap((kind) => {
-    const count = book.things.filter(
-      (thing) => thing.kind === kind && thing.space === space,
-    ).length;
-    return count === 0 ? [] : [{ kind, count }];
-  });
+  const counts = new Map<string, number>();
+  for (const thing of book.things) {
+    if (thing.space === space) {
+      counts.set(thing.kind, (counts.get(thing.kind) ?? 0) + 1);
+    }
+  }
+  const known = tabKinds[space];
+  const kinds = [
+    ...known.filter((kind) => counts.has(kind)),
+    ...[...counts.keys()]
+      .filter((kind) => !known.includes(kind))
+      .sort((a, b) => a.localeCompare(b)),
+  ];
+  return kinds.map((kind) => ({ kind, count: counts.get(kind) ?? 0 }));
 }
 
 /** The things of one tab whose name holds the search text, in the order of their names. */
@@ -527,7 +546,7 @@ export function pageOf(node: ProfileNode, now: Date): ThingPage {
           what: scalarText(neighbour.fields.task) || scalarText(neighbour.fields.role),
           since: parseDay(scalarText(neighbour.fields.since)),
         });
-      } else if (isThingKind(other.entity_kind) || other.entity_kind === 'me') {
+      } else if (isListed(other) || other.entity_kind === 'me') {
         related.set(other.fact_id, {
           id: other.fact_id,
           kind: other.entity_kind,

@@ -7,6 +7,7 @@ import {
   countDue,
   commitmentOf,
   dueMark,
+  isThingKind,
   parseDay,
   pageOf,
   tabsOf,
@@ -44,6 +45,38 @@ function categories(...facts: ProfileNodeFact[]): ProfileCategory[] {
 
 const project = fact('p', 'project', { name: 'Construct Browser onboarding', status: 'Active' });
 const priya = fact('priya', 'person', { name: 'Priya Shah', space: 'work' });
+
+describe('a kind a read added', () => {
+  const book = buildBook(
+    categories(
+      project,
+      fact('b', 'preference', { name: 'Small pull requests', summary: 'Keep each one reviewable' }),
+      fact('a', 'habit', { name: 'Morning review', space: 'personal' }),
+      fact('z', 'ritual', { name: 'Friday demo' }),
+      fact('n', 'note', { text: 'No name, so nothing to list' }),
+      fact('c', 'commitment', { text: 'Send it' }, 'p'),
+    ),
+  );
+
+  it('gets a tab after the known kinds, the added kinds by name', () => {
+    expect(tabsOf(book, 'work')).toEqual([
+      { kind: 'project', count: 1 },
+      { kind: 'preference', count: 1 },
+      { kind: 'ritual', count: 1 },
+    ]);
+    expect(tabsOf(book, 'personal')).toEqual([{ kind: 'habit', count: 1 }]);
+    expect(thingsOf(book, 'work', 'preference', '').map((thing) => thing.name)).toEqual([
+      'Small pull requests',
+    ]);
+  });
+
+  it('never lists an entry or a node with no name as a thing', () => {
+    expect(isThingKind('preference')).toBe(true);
+    expect(isThingKind('commitment')).toBe(false);
+    expect(isThingKind('me')).toBe(false);
+    expect(book.things).toHaveLength(4);
+  });
+});
 
 describe('the tabs and the things', () => {
   const book = buildBook(
