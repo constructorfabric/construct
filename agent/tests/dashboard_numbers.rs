@@ -751,6 +751,8 @@ fn the_time_trackers_widgets_are_counted_by_task_with_what_the_page_adds_up() {
         name: name.to_owned(),
         product: String::new(),
         activity: activity.to_owned(),
+        ticket: String::new(),
+        ticket_url: String::new(),
         epic: String::new(),
         story: String::new(),
         unclear: false,
