@@ -37,7 +37,7 @@ pub const UNASSIGNED: &str = "Unassigned";
 /// The longest name or product kept, in characters.
 pub const MAX_NAME: usize = 80;
 /// The most tasks kept for one session.
-pub const MAX_TASKS: usize = 8;
+pub const MAX_TASKS: usize = 128;
 
 /// What the model says of a session, once checked. Empty text means it said nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,6 +51,10 @@ pub struct Task {
     pub story: String,
     /// True when the model could not tell which activity the work is: the page marks it for review.
     pub unclear: bool,
+    /// The minutes (as [`super::rules::minute_number`] counts them) of the part of the session the
+    /// task is for, from the first to before the second; both 0 for a task of the whole session.
+    pub from: i64,
+    pub to: i64,
 }
 
 /// The tasks of the sessions, by tool and session: one for each activity of a session.
@@ -146,6 +150,8 @@ pub fn parse(root: &Value) -> Tasks {
             unclear: entry.get("unclear").and_then(Value::as_bool) == Some(true)
                 || (activity.is_empty() && !label.is_empty()),
             activity,
+            from: entry.get("from").and_then(Value::as_i64).unwrap_or(0),
+            to: entry.get("to").and_then(Value::as_i64).unwrap_or(0),
         };
         let list = tasks.entry((tool, session)).or_default();
         if list.len() < MAX_TASKS && !list.contains(&task) {
@@ -266,7 +272,7 @@ mod tests {
         let same = parse(&json!({ "tasks": [entry("a"), entry("a"), entry("b")] }));
         let key = ("t".to_owned(), "s".to_owned());
         assert_eq!(same[&key].len(), 2);
-        let many: Vec<Value> = (0..20).map(|i| entry(&format!("task {i}"))).collect();
+        let many: Vec<Value> = (0..150).map(|i| entry(&format!("task {i}"))).collect();
         let capped = parse(&json!({ "tasks": many }));
         assert_eq!(capped[&key].len(), MAX_TASKS);
         assert_eq!(capped[&key][0].name, "task 0");

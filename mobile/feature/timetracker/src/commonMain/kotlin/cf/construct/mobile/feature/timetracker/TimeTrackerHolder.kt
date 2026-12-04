@@ -28,7 +28,6 @@ import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.number
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
-import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -180,7 +179,6 @@ class TimeTrackerHolder(
         const val UNREADABLE = "the copy could not be read"
         const val DAYS_PER_WEEK = 7
         const val NO_TICKET = "No ticket"
-        const val PERCENT = 100.0
 
         fun length(span: TrackerSpan) = if (span == TrackerSpan.WEEK) DAYS_PER_WEEK else 1
 
@@ -214,14 +212,14 @@ class TimeTrackerHolder(
             tasks: List<TrackerTask>,
             by: SpentBy,
             total: Int,
-        ): List<SpentRow> =
-            tasks
-                .groupBy { nameOf(it, by) }
-                .map { (name, group) ->
-                    val minutes = group.sumOf { it.minutes }
-                    val share = if (total == 0) 0 else (minutes * PERCENT / total).roundToInt()
-                    SpentRow(name, minutes, group.size, share, group.first().project)
+        ): List<SpentRow> {
+            val groups = tasks.groupBy { nameOf(it, by) }.toList()
+            val shares = wholePercents(groups.map { (_, group) -> group.sumOf { it.minutes } }, total)
+            return groups
+                .mapIndexed { index, (name, group) ->
+                    SpentRow(name, group.sumOf { it.minutes }, group.size, shares[index], group.first().project)
                 }.sortedWith(compareBy({ it.name == NO_TICKET }, { -it.minutes }, { it.name }))
+        }
 
         /**
          * The tasks by the activities of the common list, as the computer's page does: each group and activity in the

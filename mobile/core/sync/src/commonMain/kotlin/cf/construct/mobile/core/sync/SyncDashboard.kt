@@ -117,7 +117,11 @@ internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
             totalMinutes = answer.minutes("total_minutes").required(),
             sessionCount = answer.number("session_count").required(),
             days = answer.items("days").map(::dayMinutes),
-            tasks = answer.items("tasks").map(::trackerTask),
+            tasks =
+                answer.items("tasks").let { raw ->
+                    val whole = wholeMinutes(raw.map { it.decimal("minutes") ?: 0.0 }, answer.minutes("total_minutes"))
+                    raw.map(::trackerTask).mapIndexed { index, task -> task.copy(minutes = whole[index]) }
+                },
             // An entry of the common list without a name or a group is left out.
             activities =
                 answer.items("activities").mapNotNull { activity ->

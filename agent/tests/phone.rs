@@ -2470,6 +2470,7 @@ mod sync {
             d.sessions = (0..200)
                 .map(|i| {
                     let mut s = session(&format!("s{i}"), &[]);
+                    s.project = if i % 2 == 0 { "/w/atlas" } else { "/w/orbit" }.into();
                     s.minutes = vec![minute_number("2026-11-02T08:00:00Z").unwrap() + i];
                     s.tasks = vec![construct_agent::activity::tasks::Task {
                         name: format!("{i:03} {}", "n".repeat(70)),
@@ -2491,6 +2492,18 @@ mod sync {
         assert!(day.to_string().len() <= ITEM_MAX + 11);
         let tasks = day["answer"]["tasks"].as_array().unwrap();
         assert_eq!(tasks.last().unwrap()["name"], OTHER_TASKS);
+        // The folded rows keep their project, so the time by project stays right.
+        let others: Vec<&serde_json::Value> =
+            tasks.iter().filter(|t| t["name"] == OTHER_TASKS).collect();
+        assert_eq!(others.len(), 2);
+        for other in others {
+            let of: f64 = tasks
+                .iter()
+                .filter(|t| t["project"] == other["project"])
+                .map(|t| t["minutes"].as_f64().unwrap())
+                .sum();
+            assert!((of - 100.0).abs() < 1e-6, "{} {of}", other["project"]);
+        }
         let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
         let total = day["answer"]["total_minutes"].as_f64().unwrap();
         assert!((sum - total).abs() < 1e-6, "{sum} {total}");

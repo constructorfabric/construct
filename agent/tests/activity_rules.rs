@@ -415,3 +415,56 @@ fn tickets_group_by_the_stored_value_and_sessions_without_one_are_called_so() {
         .collect();
     assert_eq!(groups, [("AB-1", whole(6), 2), ("No ticket", whole(3), 1)]);
 }
+
+#[test]
+fn a_session_labelled_day_by_day_gives_each_days_minutes_to_that_days_tasks() {
+    use construct_agent::activity::tasks::Task;
+    let task = |activity: &str, from: &str, to: &str| Task {
+        name: activity.into(),
+        activity: activity.into(),
+        from: at(from),
+        to: at(to),
+        ..Task::default()
+    };
+    let mut both = session("long", "/w/app", false, run("2026-11-11T09:00", 60));
+    both.minutes.extend(run("2026-11-12T09:00", 30));
+    both.tasks = vec![
+        task("Market analysis", "2026-11-11T00:00", "2026-11-12T00:00"),
+        task("Pricing", "2026-11-12T00:00", "2026-11-13T00:00"),
+    ];
+    let days = vec![
+        utc_day("2026-11-11", "2026-11-12"),
+        utc_day("2026-11-12", "2026-11-13"),
+    ];
+    let report = calculate(&[both], &days, Kind::Person, Grouping::Activity).unwrap();
+    assert_adds_up(&report);
+    let parts = |key: &str| report.groups.iter().find(|g| g.key == key).unwrap().parts;
+    // Each day's minutes go to its own task, not half to each.
+    assert_eq!(parts("Market analysis"), whole(60));
+    assert_eq!(parts("Pricing"), whole(30));
+}
+
+#[test]
+fn a_task_of_the_whole_session_takes_every_minute_beside_a_days_task() {
+    use construct_agent::activity::tasks::Task;
+    let mut s = session("mixed", "/w/app", false, run("2026-11-11T09:00", 40));
+    s.tasks = vec![
+        Task {
+            name: "All".into(),
+            activity: "Planning".into(),
+            ..Task::default()
+        },
+        Task {
+            name: "Day".into(),
+            activity: "Development".into(),
+            from: at("2026-11-11T00:00"),
+            to: at("2026-11-12T00:00"),
+            ..Task::default()
+        },
+    ];
+    let report = calculate(&[s], &nov_11(), Kind::Person, Grouping::Activity).unwrap();
+    assert_adds_up(&report);
+    let parts = |key: &str| report.groups.iter().find(|g| g.key == key).unwrap().parts;
+    assert_eq!(parts("Planning"), whole(20));
+    assert_eq!(parts("Development"), whole(20));
+}
