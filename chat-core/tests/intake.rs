@@ -68,10 +68,6 @@ impl Records for Looking {
         self.inner.flush_session(source, session)
     }
 
-    fn delete_session(&mut self, source: &str, session: &str) -> io::Result<()> {
-        self.inner.delete_session(source, session)
-    }
-
     fn delete_source(&mut self, source: &str) -> io::Result<()> {
         self.inner.delete_source(source)
     }

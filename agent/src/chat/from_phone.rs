@@ -10,8 +10,8 @@
 //! **What the phone had seen.** A push says `seen`: the time of the last item of the conversation
 //! that the phone knows the computer has (one it copied from the computer, or one it pushed before),
 //! or nothing, for a conversation of which it has seen nothing. A `seen` that no item of the stored
-//! conversation has (it was deleted, say) is refused as `unknown seen`, and nothing is stored: the
-//! phone sends the conversation again from its start. Several items with the time `seen` are the
+//! conversation has (the computer was erased, say) is refused as `unknown seen`, and nothing is
+//! stored: the phone sends the conversation again from its start. Several items with the time `seen` are the
 //! last of them. The records the computer holds after that item are what the phone has not seen.
 //! When there are none, the turns are stored after the last record. When there are some, both sides
 //! wrote after `seen`, and the phone's turns do not go into the computer's conversation, which is
@@ -34,6 +34,10 @@
 //! of a session is never written after a phone turn it did not see. A phone turn of either role
 //! that lands while a Claude Code answer runs gives that answer no marker: the next turn starts a
 //! session from the records.
+//!
+//! **Deleted conversations** (see [`chat_core::handoff::DELETED`]). A push for a conversation that
+//! was deleted stores nothing and says so, so its turns are not counted or learned from a second
+//! time. A push whose fork was deleted does not make the fork again.
 
 use std::collections::HashSet;
 use std::io;
@@ -89,6 +93,9 @@ pub struct Taken {
     pub forked: bool,
     /// How many turns were stored now; turns that were stored before are not counted.
     pub added: usize,
+    /// The conversation `id` was deleted on the computer: nothing was stored, and the phone is to
+    /// drop it.
+    pub deleted: bool,
 }
 
 /// Where the conversation in `records` was started: [`PHONE`], [`CONTINUED`] or [`COMPUTER`].
@@ -290,6 +297,16 @@ impl Chat {
         let stored = sink
             .read_session(SOURCE, &push.id)
             .map_err(|_| "cannot read")?;
+        // A deleted conversation takes nothing, so that no turn of it is counted or learned
+        // from a second time and the conversation does not come back.
+        if handoff::deleted_at(&stored).is_some() {
+            return Ok(Taken {
+                id: push.id.clone(),
+                forked: false,
+                added: 0,
+                deleted: true,
+            });
+        }
         let from = match push.seen.as_deref() {
             None => 0,
             // The last item with that time: two items of one time are both known to the phone
@@ -309,14 +326,30 @@ impl Chat {
                 id: push.id.clone(),
                 forked: false,
                 added: 0,
+                deleted: false,
             });
         }
         let forked = unseen.len() > matched;
         let taken = if forked {
             let id = fork_id(push).ok_or("invalid chat")?;
+            // A push that is sent again after its fork was deleted does not make the fork again.
+            let fork = sink.read_session(SOURCE, &id).map_err(|_| "cannot read")?;
+            if handoff::deleted_at(&fork).is_some() {
+                return Ok(Taken {
+                    id,
+                    forked,
+                    added: 0,
+                    deleted: true,
+                });
+            }
             let earlier = earlier_part(&stored[..from]);
             let added = write_all(&mut sink, &id, Some(CONTINUED), &earlier, &turns);
-            added.map(|added| Taken { id, forked, added })
+            added.map(|added| Taken {
+                id,
+                forked,
+                added,
+                deleted: false,
+            })
         } else {
             let started = stored.iter().all(|r| !visible(r)).then_some(PHONE);
             let added = write_all(&mut sink, &push.id, started, &[], &turns);
@@ -324,8 +357,30 @@ impl Chat {
                 id: push.id.clone(),
                 forked,
                 added,
+                deleted: false,
             })
         };
         taken.map_err(|_| "cannot save")
+    }
+
+    /// Deletes the conversation `id` as the person did on the phone at `time` (UTC RFC 3339 with a
+    /// `Z`; see [`handoff::DELETED`] for what that is). `Ok(false)` when it was deleted already.
+    /// `erased` is asked once the conversations are held, and nothing is written when it says yes
+    /// (see `manage::Manager::erasures`).
+    ///
+    /// # Errors
+    /// With a fixed reason: `invalid chat` for an id that is none, `busy` while an answer of the
+    /// conversation runs, `erasing` when an erasure began, `cannot delete` when the mark cannot be
+    /// stored.
+    pub fn delete_from_phone(
+        &self,
+        id: &str,
+        time: &str,
+        erased: &dyn Fn() -> bool,
+    ) -> Result<bool, &'static str> {
+        if !valid_id(id) {
+            return Err("invalid chat");
+        }
+        self.core.soft_delete(id, time, erased)
     }
 }

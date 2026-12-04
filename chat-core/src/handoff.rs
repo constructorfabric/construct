@@ -29,25 +29,66 @@ pub(super) const SEEN_RESULT: &str = "seen";
 pub const ORIGIN: &str = "chat_origin";
 /// The result of that call.
 pub const ORIGIN_RESULT: &str = "noted";
+/// The name of the hidden call that says a conversation was deleted, whichever side deleted it. This
+/// is the one place that tells what a delete is, and the docs of the delete elsewhere point here.
+///
+/// Its arguments hold the `time` of the delete (UTC, with a `Z`); the earliest mark counts, so a
+/// delete that comes again changes nothing. The records of the conversation stay, so what was
+/// counted or learned from them is kept. The mark takes the conversation out of the list and out of
+/// every read and send, and no later sync from either side brings it back: a push for it stores
+/// nothing. A conversation the computer does not have is marked too, so what a phone sends of it
+/// later is refused. Only the erasure of every conversation removes the mark, with the files.
+pub const DELETED: &str = "chat_deleted";
+/// The result of that call.
+pub const DELETED_RESULT: &str = "noted";
 /// Most bytes of the earlier conversation handed to a new session; the oldest part is left out.
 const EARLIER_LIMIT: usize = 200 * 1024;
 /// Most bytes of one tool result handed over.
 const RESULT_LIMIT: usize = 2000;
 
 /// Whether a call of this name is stored for the chat's own use, and shown to no one: the facts,
-/// the marker of a session and the origin of the conversation. A reader of the records that shows
-/// tool calls leaves these out.
+/// the marker of a session, the origin of the conversation and its delete. A reader of the records
+/// that shows tool calls leaves these out.
 #[must_use]
 pub fn hidden(name: &str) -> bool {
-    name == recall::NAME || name == SEEN || name == ORIGIN
+    name == recall::NAME || name == SEEN || name == ORIGIN || name == DELETED
 }
 
 /// Whether a call of this name is one the chat stored for itself and no model was offered: the
-/// marker of a session ([`SEEN`]) and the note of where the conversation was started
-/// ([`ORIGIN`]). They are left out of what a model is shown. Only [`SEEN`] says what a session has
-/// seen; the origin is a note and never counts for a session.
+/// marker of a session ([`SEEN`]), the note of where the conversation was started ([`ORIGIN`]) and
+/// the mark of its delete ([`DELETED`]). They are left out of what a model is shown. Only [`SEEN`]
+/// says what a session has seen; the origin and the delete are notes and never count for a session.
 fn is_own_call(name: &str) -> bool {
-    name == SEEN || name == ORIGIN
+    name == SEEN || name == ORIGIN || name == DELETED
+}
+
+/// The arguments of the delete marker: the time of the delete, UTC with a `Z`.
+#[must_use]
+pub fn deleted_arguments(time: &str) -> String {
+    serde_json::json!({ "time": time }).to_string()
+}
+
+/// The time a conversation was deleted at, when `records` hold the delete marker with its result
+/// (a marker with none, a crash between the two writes, does not count, as a session marker with
+/// none does not). The earliest delete counts when there are several.
+#[must_use]
+pub fn deleted_at(records: &[Record]) -> Option<String> {
+    records.iter().find_map(|r| {
+        let Record::ToolCall(call) = r else {
+            return None;
+        };
+        if call.name != DELETED {
+            return None;
+        }
+        let answered = records
+            .iter()
+            .any(|r| matches!(r, Record::ToolResult(t) if t.call_id == call.call_id));
+        if !answered {
+            return None;
+        }
+        let value: Value = serde_json::from_str(&call.arguments).ok()?;
+        Some(value.get("time")?.as_str()?.to_owned())
+    })
 }
 
 /// The arguments of the marker for `session`.
@@ -329,6 +370,51 @@ mod tests {
             kept.iter()
                 .all(|r| !matches!(r, Record::ToolCall(c) if c.name == SEEN || c.name == ORIGIN))
         );
+    }
+
+    const DELETED_AT: &str = "2026-12-03T12:00:00Z";
+
+    fn deleted_pair(id: &str, time: &str) -> [Record; 2] {
+        pair(id, DELETED, &deleted_arguments(time), DELETED_RESULT)
+    }
+
+    #[test]
+    fn a_conversation_is_deleted_when_it_holds_the_marker_and_its_result() {
+        let mut records = vec![turn(Role::User, "hi"), turn(Role::Assistant, "hello")];
+        assert_eq!(deleted_at(&records), None);
+        records.extend(deleted_pair("a", DELETED_AT));
+        assert_eq!(deleted_at(&records).as_deref(), Some(DELETED_AT));
+        // The earliest delete counts, so a second mark never moves the time.
+        records.extend(deleted_pair("b", "2026-12-04T12:00:00Z"));
+        assert_eq!(deleted_at(&records).as_deref(), Some(DELETED_AT));
+    }
+
+    #[test]
+    fn a_delete_marker_with_no_result_or_no_time_counts_for_nothing() {
+        let [call, _] = deleted_pair("a", DELETED_AT);
+        assert_eq!(deleted_at(&[turn(Role::User, "hi"), call]), None);
+        // A result of another call does not answer it.
+        let [call, _] = deleted_pair("a", DELETED_AT);
+        let [_, other] = pair("b", "read_file", "{}", "x");
+        assert_eq!(deleted_at(&[call, other]), None);
+        for arguments in ["{}", "not json", r#"{"time":7}"#] {
+            let records = pair("a", DELETED, arguments, DELETED_RESULT);
+            assert_eq!(deleted_at(&records), None, "{arguments}");
+        }
+    }
+
+    #[test]
+    fn the_delete_marker_is_hidden_from_a_model_and_from_the_earlier_conversation() {
+        assert!(hidden(DELETED));
+        let mut records = vec![turn(Role::User, "hi")];
+        records.extend(deleted_pair("a", DELETED_AT));
+        assert_eq!(without_own_calls(records.clone()).len(), 1);
+        assert_eq!(earlier(&records), "User: hi");
+        // It does not make a session stale either.
+        let mut records = vec![turn(Role::User, "hi")];
+        records.extend(pair("a", SEEN, &marker_arguments(S1), SEEN_RESULT));
+        records.extend(deleted_pair("b", DELETED_AT));
+        assert_eq!(session(&records).as_deref(), Some(S1));
     }
 
     #[test]

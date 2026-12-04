@@ -26,9 +26,14 @@
 //! each a millisecond after the one before: nothing is cut or left out, and the computer's chat
 //! holds the parts one after the other.
 //!
-//! **Answer.** `{"ok": true, "format": 2, "id", "forked", "added"}`: `id` is the chat the turns are
+//! **Answer.** `{"ok": true, "format": 3, "id", "forked", "added"}`: `id` is the chat the turns are
 //! in (the phone's own, or the fork's), `forked` says it is a fork, and `added` is how many turns
 //! were stored now.
+//!
+//! A push for a chat that was deleted (see [`chat_core::handoff::DELETED`]) is answered with
+//! `"added": 0` and `"deleted": true` (`id` is the chat's, or the fork's when it was the fork that
+//! was deleted), and the phone drops the chat. The answer for a chat that is not deleted has no
+//! `deleted`.
 //!
 //! **Errors**, each `{"error": "<reason>"}`, and nothing stored for any:
 //!
@@ -36,8 +41,8 @@
 //! * `time too far ahead`: the shape is right, but a `time` is more than [`MAX_AHEAD`] after the
 //!   computer's clock: the phone's clock is wrong.
 //! * `invalid chat`: `id` is not a lower case, hyphenated UUID.
-//! * `unknown seen`: the chat holds no item with the time `seen` (it was deleted on the
-//!   computer, say). The phone sends the chat again from its start, with `seen` `null`.
+//! * `unknown seen`: the chat holds no item with the time `seen` (the computer was erased, say).
+//!   The phone sends the chat again from its start, with `seen` `null`.
 //! * `erasing`: everything about the person is being erased on the computer; the phone asks again
 //!   later, and then empties itself if the computer was reset.
 //! * `chats unavailable`, `cannot read`, `cannot save`: the chat records cannot be used now.
@@ -48,7 +53,7 @@ use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use connectors::Role;
 use serde_json::{Value, json};
 
-use super::sync::{Data, FORMAT, failure};
+use super::sync::{Data, FORMAT, begin_write, failure};
 use crate::chat::from_phone::{self, PhoneTurn, Push, Taken};
 
 /// How far after the computer's clock a turn of a phone may be, in seconds: a day, for a clock
@@ -59,7 +64,7 @@ const INVALID: &str = "invalid sync request";
 const TOO_FAR_AHEAD: &str = "time too far ahead";
 
 /// Answers a `sync-push-chat`: stores the turns through `data`, unless everything is being erased
-/// (see `manage::Manager::erasures` for how the command is kept from writing into an erasure).
+/// (see [`begin_write`]).
 pub(super) fn answer(
     data: &dyn Data,
     erasing: &dyn Fn() -> bool,
@@ -70,19 +75,30 @@ pub(super) fn answer(
         Ok(push) => push,
         Err(reason) => return failure(reason),
     };
-    // Read before `erasing` is asked, so that an erasure from here on is seen.
-    let started = erasures();
-    if erasing() {
-        return failure("erasing");
-    }
-    match data.take_chat(&push, &|| erasures() != started) {
-        Ok(Taken { id, forked, added }) => json!({
-            "ok": true,
-            "format": FORMAT,
-            "id": id,
-            "forked": forked,
-            "added": added,
-        }),
+    let erased = match begin_write(erasing, erasures) {
+        Ok(erased) => erased,
+        Err(reason) => return failure(reason),
+    };
+    match data.take_chat(&push, &erased) {
+        Ok(Taken {
+            id,
+            forked,
+            added,
+            deleted,
+        }) => {
+            let mut reply = json!({
+                "ok": true,
+                "format": FORMAT,
+                "id": id,
+                "forked": forked,
+                "added": added,
+            });
+            // Only said when it is so: an answer for a chat that is not deleted is as before.
+            if deleted {
+                reply["deleted"] = Value::Bool(true);
+            }
+            reply
+        }
         Err(reason) => failure(reason),
     }
 }
@@ -90,7 +106,7 @@ pub(super) fn answer(
 /// A time as the phone writes it: RFC 3339, in UTC, with the `T` and the `Z`. One spelling only,
 /// because the agent finds `seen` by comparing the text of the times (the parser also reads a
 /// space, or a `t`, for the `T`).
-fn utc_time(text: &str) -> Option<DateTime<FixedOffset>> {
+pub(super) fn utc_time(text: &str) -> Option<DateTime<FixedOffset>> {
     if text.len() > 40 || !text.ends_with('Z') || text.as_bytes().get(10) != Some(&b'T') {
         return None;
     }

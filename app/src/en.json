@@ -129,7 +129,7 @@
   "YourData.Title": "Your data",
   "YourData.Hint": "Delete what Construct keeps about you. A deletion cannot be undone.",
   "YourData.Chats": "Delete all chats",
-  "YourData.ChatsHint": "Removes every conversation. Your facts, sessions and activity time stay.",
+  "YourData.ChatsHint": "Removes every conversation from the list. The messages, your facts, sessions and activity time stay until you delete everything.",
   "YourData.ChatsConfirmTitle": "Delete all conversations?",
   "YourData.ChatsConfirmYes": "Yes, delete all",
   "YourData.Everything": "Delete everything",

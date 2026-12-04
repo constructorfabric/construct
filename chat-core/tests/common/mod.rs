@@ -172,11 +172,6 @@ impl Records for Memory {
         Ok(())
     }
 
-    fn delete_session(&mut self, _: &str, session: &str) -> std::io::Result<()> {
-        self.0.lock().unwrap().retain(|r| r.session() != session);
-        Ok(())
-    }
-
     fn delete_source(&mut self, _: &str) -> std::io::Result<()> {
         self.0.lock().unwrap().clear();
         Ok(())
