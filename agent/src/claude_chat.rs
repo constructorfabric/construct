@@ -3,7 +3,7 @@
 //! The turn runs `claude -p` with stream-json in and out, as a process group of its own with the
 //! workspace folder as its working directory; Stop sends an `interrupt` request, then kills the
 //! group. Claude Code's tools are not confined by the folder's handle, so they are by its rules:
-//! `dontAsk`, writes scoped to the folder, a deny list, only the person's own settings. Its
+//! `dontAsk`, reads and writes scoped to the folder, a deny list, no settings file. Its
 //! sign-in is its own: no key or inherited Claude Code variable is passed, never `--bare`, no
 //! credential file is opened. stderr is kept in memory to tell a failure and never logged.
 
@@ -42,7 +42,7 @@ const LINE_LIMIT: usize = 4 * 1024 * 1024;
 const STDOUT_LIMIT: u64 = 256 * 1024 * 1024;
 /// Most entries looked at when the workspace folder is checked for a link that leads out.
 const WALK_LIMIT: usize = 20_000;
-/// What `claude` may not use, whatever the person's own settings allow.
+/// What `claude` may not use, whatever else allows it.
 const DENIED_TOOLS: &str = "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,Agent,NotebookEdit,SlashCommand,Skill,TodoWrite";
 
 /// The chat harness over Claude Code.
@@ -418,9 +418,11 @@ fn arguments(root: &Path, resume: bool, session: &str) -> Vec<String> {
         "--disallowedTools",
         &denied,
         "--strict-mcp-config",
-        // Only the person's own settings: a file the workspace holds cannot widen the rules.
+        // No settings file at all: the allow rules of the person's own settings would add to
+        // these and open folders outside the workspace, and the workspace's `.claude` may be
+        // written by a turn on My model. The sign-in does not come from the settings.
         "--setting-sources",
-        "user",
+        "",
         if resume { "--resume" } else { "--session-id" },
         session,
     ]
