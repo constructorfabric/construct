@@ -13,7 +13,7 @@ const html = (node: ReactNode): string => renderToStaticMarkup(node);
 const noop = (): void => undefined;
 
 describe('PageFrame', () => {
-  it('puts a page in one column inside a main element', () => {
+  it('puts a page in one column inside a frame', () => {
     const out = html(
       <SidebarProvider>
         <PageFrame>
@@ -21,7 +21,7 @@ describe('PageFrame', () => {
         </PageFrame>
       </SidebarProvider>,
     );
-    expect(out).toMatch(/<main[^>]*class="[^"]*frame/);
+    expect(out).toMatch(/<div[^>]*class="[^"]*frame/);
     expect(out).toContain('class="column"');
     expect(out).toContain('<p>Body</p>');
   });
