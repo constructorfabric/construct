@@ -94,6 +94,7 @@ class TimeTrackerHolderTest {
                                 listOf(SessionSpan(1, 600, 629, 30), SessionSpan(0, 540, 599, 60)),
                             ),
                         ),
+                    "ticket" to listOf(SessionGroup("ATL-1", listOf(SessionSpan(0, 540, 599, 60)))),
                     "task" to
                         listOf(
                             SessionGroup(
@@ -280,7 +281,18 @@ class TimeTrackerHolderTest {
     fun aRowOrATaskOpensItsSessionsTheEarliestFirstAndSaysWhenNoneWereSent() =
         runTest {
             val copy = copy()
-            copy.held[TrackerSpan.DAY to "2026-11-18"] = period(TrackerSpan.DAY, "2026-11-18").copy(sessions = behind)
+            val linked =
+                tasks.map {
+                    if (it.ticket ==
+                        "ATL-1"
+                    ) {
+                        it.copy(ticketUrl = "https://track.example/issue/ATL-1")
+                    } else {
+                        it
+                    }
+                }
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                period(TrackerSpan.DAY, "2026-11-18").copy(tasks = linked, sessions = behind)
             val holder = holder(copy)
             runCurrent()
 
@@ -314,6 +326,42 @@ class TimeTrackerHolderTest {
             )
             holder.closeSessions()
             assertEquals(null, holder.state.value.sessions)
+        }
+
+    @Test
+    fun aTicketsRowOpensItsSessionsWithTheLinkOfTheTicket() =
+        runTest {
+            val copy = copy()
+            val linked =
+                tasks.map {
+                    if (it.ticket ==
+                        "ATL-1"
+                    ) {
+                        it.copy(ticketUrl = "https://track.example/issue/ATL-1")
+                    } else {
+                        it
+                    }
+                }
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                period(TrackerSpan.DAY, "2026-11-18").copy(tasks = linked, sessions = behind)
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.TICKET)
+            runCurrent()
+            holder.openRow("ATL-1")
+            assertEquals(
+                "https://track.example/issue/ATL-1",
+                holder.state.value.sessions
+                    ?.ticketUrl,
+            )
+            assertEquals(
+                "https://track.example/issue/ATL-1",
+                holder.state.value.sessions
+                    ?.lines
+                    ?.firstOrNull()
+                    ?.ticketUrl,
+            )
         }
 
     @Test

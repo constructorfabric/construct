@@ -10,6 +10,11 @@ struct TrackerSessionsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let url = URL(string: sessions.ticketUrl), !sessions.ticketUrl.isEmpty {
+                    Link(TimeTrackerText.openTicket, destination: url)
+                        .foregroundColor(ConstructTheme.color(.linkForeground))
+                        .accessibilityIdentifier("tracker-sessions-ticket")
+                }
                 if !sessions.sent {
                     Text(TimeTrackerText.sessionsNotSent)
                         .foregroundColor(ConstructTheme.color(.mutedForeground))
@@ -27,7 +32,7 @@ struct TrackerSessionsSheet: View {
                                 .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
                         }
                         .foregroundColor(ConstructTheme.color(.foreground))
-                        Text("\(line.tool) · \(line.project) · \(line.ticket) · \(line.session)")
+                        Text(meta(line))
                             .font(.system(size: ConstructTheme.TextSize.caption))
                             .foregroundColor(ConstructTheme.color(.mutedForeground))
                     }
@@ -45,5 +50,18 @@ struct TrackerSessionsSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// The tool, the project, the ticket (a link to its tracker when it has one) and the start of the id.
+    private func meta(_ line: SessionLine) -> AttributedString {
+        var text = AttributedString("\(line.tool) · \(line.project) · ")
+        var ticket = AttributedString(line.ticket)
+        if !line.ticketUrl.isEmpty, let url = URL(string: line.ticketUrl) {
+            ticket.link = url
+            ticket.foregroundColor = ConstructTheme.color(.linkForeground)
+        }
+        text.append(ticket)
+        text.append(AttributedString(" · \(line.session)"))
+        return text
     }
 }

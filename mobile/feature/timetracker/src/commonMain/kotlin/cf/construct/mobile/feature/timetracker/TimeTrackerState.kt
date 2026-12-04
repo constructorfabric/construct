@@ -47,6 +47,8 @@ data class SessionLine(
     val ticket: String,
     /** The first characters of the id of the session. */
     val session: String,
+    /** The link of [ticket] in its tracker; empty when it has none. */
+    val ticketUrl: String = "",
 )
 
 /**
@@ -57,6 +59,8 @@ data class OpenSessions(
     val title: String,
     val lines: List<SessionLine>,
     val sent: Boolean,
+    /** The link of the ticket the row or task is of, in its tracker; empty when it has none. */
+    val ticketUrl: String = "",
 )
 
 /** A group of the common list with only its activities that have time in the period. */

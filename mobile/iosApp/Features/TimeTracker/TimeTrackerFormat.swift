@@ -28,6 +28,7 @@ enum TimeTrackerText {
     static let tasksTitle = "Tasks"
     static let noTasks = "No tasks in this period."
     static let done = "Done"
+    static let openTicket = "Open ticket"
     static let noSessions = "No sessions."
     static let sessionsNotSent = "The computer has not sent these sessions yet. Sync again on Wi-Fi with it."
     static let emptyTitle = "Nothing from your computer yet"

@@ -374,6 +374,7 @@ private fun SessionsDialog(
     sessions: OpenSessions,
     close: () -> Unit,
 ) {
+    val links = LocalUriHandler.current
     AlertDialog(
         onDismissRequest = close,
         confirmButton = {
@@ -388,28 +389,49 @@ private fun SessionsDialog(
                 Modifier.verticalScroll(rememberScrollState()).testTag("tracker-sessions"),
                 verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
             ) {
+                if (sessions.ticketUrl.isNotEmpty()) {
+                    Text(
+                        TrackerText.OPEN_TICKET,
+                        Modifier.clickable { links.openUri(sessions.ticketUrl) }.testTag("tracker-sessions-ticket"),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 when {
                     !sessions.sent -> Text(TrackerText.SESSIONS_NOT_SENT)
                     sessions.lines.isEmpty() -> Text(TrackerText.NO_SESSIONS)
                 }
-                sessions.lines.forEachIndexed { index, line ->
-                    Column(Modifier.testTag("tracker-session-$index")) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
-                            Text(
-                                "${line.start} – ${line.end}",
-                                Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            Text(TrackerText.minutes(line.minutes), style = MaterialTheme.typography.bodyLarge)
-                        }
-                        Text(
-                            "${line.tool} · ${line.project} · ${line.ticket} · ${line.session}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
+                sessions.lines.forEachIndexed { index, line -> SessionLineView(index, line) }
             }
         },
     )
+}
+
+@Composable
+private fun SessionLineView(
+    index: Int,
+    line: SessionLine,
+) {
+    val links = LocalUriHandler.current
+    Column(Modifier.testTag("tracker-session-$index")) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+            Text("${line.start} – ${line.end}", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(TrackerText.minutes(line.minutes), style = MaterialTheme.typography.bodyLarge)
+        }
+        Text(
+            "${line.tool} · ${line.project} · ${line.session}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            line.ticket,
+            if (line.ticketUrl.isEmpty()) Modifier else Modifier.clickable { links.openUri(line.ticketUrl) },
+            color =
+                if (line.ticketUrl.isEmpty()) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }

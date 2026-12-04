@@ -16,6 +16,7 @@ internal object TrackerText {
     const val TASKS = "Tasks"
     const val NO_TASKS = "No tasks in this period."
     const val DONE = "Done"
+    const val OPEN_TICKET = "Open ticket"
     const val NO_SESSIONS = "No sessions."
     const val SESSIONS_NOT_SENT = "The computer has not sent these sessions yet. Sync again on Wi-Fi with it."
 

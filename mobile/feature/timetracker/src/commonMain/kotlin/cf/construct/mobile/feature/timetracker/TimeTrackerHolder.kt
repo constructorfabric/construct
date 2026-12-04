@@ -109,7 +109,7 @@ class TimeTrackerHolder(
                 SpentBy.ACTIVITY -> "activity"
                 SpentBy.TICKET -> "ticket"
             }
-        open(name, kind, name)
+        open(name, kind, name, if (kind == "ticket") linkOf(name) else "")
     }
 
     /**
@@ -118,7 +118,7 @@ class TimeTrackerHolder(
      */
     fun openTask(task: TrackerTask) {
         if (task.name != OTHER_TASKS) {
-            open(task.name, "task", keyOf(task))
+            open(task.name, "task", keyOf(task), task.ticketUrl)
             return
         }
         val listed =
@@ -145,7 +145,7 @@ class TimeTrackerHolder(
                 .map { (session, list) ->
                     SessionSpan(session, list.minOf { it.first }, list.maxOf { it.last }, list.sumOf { it.minutes })
                 }
-        show(task.name, shown?.sessions, SessionGroup(task.name, spans).takeIf { folded.isNotEmpty() })
+        show(task.name, shown?.sessions, SessionGroup(task.name, spans).takeIf { folded.isNotEmpty() }, task.ticketUrl)
     }
 
     private fun keyOf(task: TrackerTask) =
@@ -154,19 +154,29 @@ class TimeTrackerHolder(
     /** Closes the sessions that are open. */
     fun closeSessions() = mutableState.update { it.copy(sessions = null) }
 
+    /** The link of [ticket] in its tracker, as a task of it carries it; empty when none does. */
+    private fun linkOf(ticket: String): String =
+        shown
+            ?.tasks
+            ?.firstOrNull { it.ticket == ticket && it.ticketUrl.isNotEmpty() }
+            ?.ticketUrl
+            .orEmpty()
+
     private fun open(
         title: String,
         kind: String,
         key: String,
+        link: String,
     ) {
         val behind = shown?.sessions
-        show(title, behind, behind?.groups?.get(kind)?.firstOrNull { it.name == key })
+        show(title, behind, behind?.groups?.get(kind)?.firstOrNull { it.name == key }, link)
     }
 
     private fun show(
         title: String,
         behind: TrackerSessions?,
         group: SessionGroup?,
+        link: String,
     ) {
         val lines =
             if (behind == null || group == null) {
@@ -182,10 +192,11 @@ class TimeTrackerHolder(
                         project = session.project,
                         ticket = session.ticket,
                         session = session.id,
+                        ticketUrl = linkOf(session.ticket),
                     )
                 }
             }
-        mutableState.update { it.copy(sessions = OpenSessions(title, lines, sent = group != null)) }
+        mutableState.update { it.copy(sessions = OpenSessions(title, lines, sent = group != null, ticketUrl = link)) }
     }
 
     /** A minute since the epoch as the computer's clock shows it: the time, and the day before it in a week. */
