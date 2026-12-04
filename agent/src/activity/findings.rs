@@ -284,7 +284,7 @@ impl Findings {
     /// (as the store keeps it): the tracker of the project's folder, when that tracker has a
     /// project with the key of the ticket, the setup found the tracker's address and its `kind` is
     /// one whose addresses are known (`YouTrack`, Jira, GitHub, GitLab). The name of the tracker
-    /// decides only when it has no kind. `None` when any of that is missing: a link is never
+    /// decides when its kind names none of them. `None` when any of that is missing: a link is never
     /// guessed.
     #[must_use]
     pub fn ticket_link(&self, project: &str, ticket: &str) -> Option<String> {
@@ -299,12 +299,13 @@ impl Findings {
             .iter()
             .find(|t| t.name == *name && !t.url.is_empty())?;
         let url = &tracker.url;
-        let kind = if tracker.kind.is_empty() {
-            &tracker.name
-        } else {
-            &tracker.kind
-        }
-        .to_ascii_lowercase();
+        // The kind names the product; a kind that names none ("issue tracker") leaves it to the name.
+        let known = ["youtrack", "jira", "github", "gitlab"];
+        let kind = [&tracker.kind, &tracker.name]
+            .into_iter()
+            .map(|text| text.to_ascii_lowercase())
+            .find(|text| known.iter().any(|k| text.contains(k)))
+            .unwrap_or_default();
         let number = id
             .rsplit('-')
             .next()
@@ -691,6 +692,7 @@ mod tests {
                 {"name": "dup", "kind": "YouTrack"},
                 {"name": "dup", "kind": "YouTrack", "url": "https://t.example/base/?x=1#top"},
                 {"name": "jira", "url": "https://j.example"},
+                {"name": "YouTrack", "kind": "issue tracker", "url": "https://yt.example"},
                 {"name": "secret", "kind": "GitLab", "url": "https://user:token@gitlab.example/o/r.git"},
                 {"name": "ssh", "kind": "GitLab", "url": "git@gitlab.example:o/r.git"}
             ],
@@ -698,6 +700,7 @@ mod tests {
                 {"tracker": "jira-board", "project": "GH", "folders": ["gh"]},
                 {"tracker": "dup", "project": "DU", "folders": ["dup"]},
                 {"tracker": "jira", "project": "JI", "folders": ["ji"]},
+                {"tracker": "YouTrack", "project": "YT", "folders": ["yt"]},
                 {"tracker": "secret", "project": "SE", "folders": ["se"]},
                 {"tracker": "ssh", "project": "SS", "folders": ["ss"]}
             ]}"#,
@@ -713,10 +716,14 @@ mod tests {
             link("/w/dup", "DU-1").as_deref(),
             Some("https://t.example/base/issue/DU-1")
         );
-        // With no kind the name decides.
+        // With no kind the name decides, and so with a kind that names no tracker.
         assert_eq!(
             link("/w/ji", "JI-2").as_deref(),
             Some("https://j.example/browse/JI-2")
+        );
+        assert_eq!(
+            link("/w/yt", "YT-5").as_deref(),
+            Some("https://yt.example/issue/YT-5")
         );
         // An address with a credential, or one that is not a web address, is not kept.
         assert_eq!(link("/w/se", "SE-3"), None);
