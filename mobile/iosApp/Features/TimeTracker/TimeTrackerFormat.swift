@@ -17,6 +17,12 @@ enum TimeTrackerText {
         task.ticket.isEmpty ? "No ticket" : task.ticket
     }
 
+    static func occurrences(_ count: Int32) -> String {
+        count == 1 ? "1 occurrence" : "\(count) occurrences"
+    }
+
+    static let activitiesTitle = "Activities"
+    static let needsReview = "Needs review"
     static let title = "Time tracker"
     static let spent = "Time spent"
     static let tasksTitle = "Tasks"

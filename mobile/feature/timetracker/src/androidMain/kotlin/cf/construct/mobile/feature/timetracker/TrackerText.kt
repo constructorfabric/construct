@@ -15,6 +15,8 @@ internal object TrackerText {
     const val SPENT = "Time spent"
     const val TASKS = "Tasks"
     const val NO_TASKS = "No tasks in this period."
+    const val ACTIVITIES = "Activities"
+    const val NEEDS_REVIEW = "Needs review"
     const val EMPTY_TITLE = "Nothing from your computer yet"
     const val EMPTY_TEXT = "Pair this phone with your computer on the Settings page, and its Time tracker shows here."
     private const val MINUTES_PER_HOUR = 60
@@ -28,6 +30,8 @@ internal object TrackerText {
         }
 
     fun tasks(count: Int) = if (count == 1) "1 task" else "$count tasks"
+
+    fun occurrences(count: Int) = if (count == 1) "1 occurrence" else "$count occurrences"
 
     fun taskDetail(task: TrackerTask) = "${task.project} · ${task.activity} · ${task.ticket.ifEmpty { "No ticket" }}"
 

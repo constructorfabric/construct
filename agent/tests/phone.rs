@@ -2380,6 +2380,8 @@ mod sync {
                     s
                 },
             ];
+            // The model could not tell the activity of b's task.
+            d.sessions[1].tasks[0].unclear = true;
         });
         let mut phone = rig.phone().await;
         let tracker = pull_tracker(&mut phone).await;
@@ -2399,6 +2401,16 @@ mod sync {
         assert_eq!(task["activity"], "Roadmap planning");
         assert_eq!(task["ticket"], "No ticket");
         assert_eq!(task["project"], "a");
+        assert_eq!(task["unclear"], false);
+        let unclear = tasks.iter().find(|t| t["name"] == "Task b").unwrap();
+        assert_eq!(unclear["unclear"], true);
+        // The common list comes along, each activity with its group, for the phone's Activities.
+        let activities = day["answer"]["activities"].as_array().unwrap();
+        assert!(
+            activities
+                .iter()
+                .any(|a| a["name"] == "Market analysis" && a["group"].is_string())
+        );
         let sum: f64 = tasks.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
         assert!((sum - day["answer"]["total_minutes"].as_f64().unwrap()).abs() < 1e-9);
         let week = find("week", "2026-11-02");

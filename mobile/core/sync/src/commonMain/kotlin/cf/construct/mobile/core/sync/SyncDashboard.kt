@@ -12,6 +12,7 @@ import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Position
 import cf.construct.mobile.core.model.Source
 import cf.construct.mobile.core.model.TimeTrackerPeriod
+import cf.construct.mobile.core.model.TrackerActivity
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
 import cf.construct.mobile.core.model.Whose
@@ -20,6 +21,7 @@ import cf.construct.mobile.core.model.WidgetKind
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /**
  * The document of the computer's dashboard in the types of the phone. A widget the phone cannot hold (a kind,
@@ -116,6 +118,11 @@ internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
             sessionCount = answer.number("session_count").required(),
             days = answer.items("days").map(::dayMinutes),
             tasks = answer.items("tasks").map(::trackerTask),
+            // An entry of the common list without a name or a group is left out.
+            activities =
+                answer.items("activities").mapNotNull { activity ->
+                    activity.text("name")?.let { name -> activity.text("group")?.let { TrackerActivity(name, it) } }
+                },
         )
     }
 
@@ -128,4 +135,5 @@ private fun trackerTask(task: JsonObject) =
         project = task.text("project").required(),
         minutes = task.minutes("minutes").required(),
         sessions = task.number("session_count").required(),
+        unclear = (task["unclear"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true,
     )

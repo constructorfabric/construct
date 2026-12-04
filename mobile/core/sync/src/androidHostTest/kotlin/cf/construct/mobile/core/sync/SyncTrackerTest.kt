@@ -5,12 +5,17 @@ import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.sql.ConstructDatabase
 import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The Time tracker the computer sends with the dashboard, as the copy on the phone keeps and reads it. */
 class SyncTrackerTest {
@@ -62,6 +67,59 @@ class SyncTrackerTest {
             // A day the computer did not send is not a day with no time.
             assertNull(copy.timeTracker(TrackerSpan.DAY, "2026-11-04"))
             assertNull(copy.timeTracker(TrackerSpan.WEEK, "2026-11-09"))
+        }
+
+    @Test
+    fun theUnclearTasksAndTheCommonListOfActivitiesAreKept() =
+        runTest {
+            val unclear =
+                JsonObject(trackerTask("Size the market", 30.0, "Market research") + ("unclear" to JsonPrimitive(true)))
+            val item =
+                trackerItem(
+                    "day",
+                    "2026-11-03",
+                    listOf("2026-11-03" to 90.0),
+                    listOf(trackerTask("Plan", 60.0), unclear),
+                )
+            val activities =
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("name", "Market research")
+                            put("group", "Identify the opportunity")
+                            put("frequency", "Once")
+                        },
+                        // An entry without a group is left out.
+                        buildJsonObject { put("name", "Nameless") },
+                    ),
+                )
+            val answer = item["answer"] as JsonObject
+            computer.numbers =
+                listOf(JsonObject(item + ("answer" to JsonObject(answer + ("activities" to activities)))))
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            val day = assertNotNull(copy.timeTracker(TrackerSpan.DAY, "2026-11-03"))
+            assertEquals(listOf(false, true), day.tasks.map { it.unclear })
+            assertEquals(
+                listOf("Market research" to "Identify the opportunity"),
+                day.activities.map {
+                    it.name to
+                        it.group
+                },
+            )
+        }
+
+    @Test
+    fun aTaskWithoutTheUnclearMemberIsClear() =
+        runTest {
+            computer.numbers =
+                listOf(trackerItem("day", "2026-11-03", listOf("2026-11-03" to 30.0), listOf(trackerTask("One", 30.0))))
+            engine.sync()
+
+            val day = assertNotNull(copy.timeTracker(TrackerSpan.DAY, "2026-11-03"))
+            assertFalse(day.tasks.single().unclear)
+            assertTrue(day.activities.isEmpty())
         }
 
     @Test

@@ -1257,7 +1257,10 @@ impl Engine {
                 "project": line.project,
                 "minutes": line.minutes,
                 "session_count": line.sessions,
+                "unclear": line.unclear,
             })).collect::<Vec<_>>(),
+            // The common list, for the phone to group the tasks by activity as the computer's page does.
+            "activities": crate::activity::common::to_json(),
         })
     }
 

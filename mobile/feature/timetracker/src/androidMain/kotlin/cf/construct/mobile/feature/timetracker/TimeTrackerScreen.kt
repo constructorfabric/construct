@@ -231,6 +231,54 @@ private fun TrackerNumbers(
             fontWeight = FontWeight.SemiBold,
         )
         TaskList(state.tasks)
+        if (state.activities.isNotEmpty()) {
+            HorizontalDivider()
+            ActivityList(state.activities)
+        }
+    }
+}
+
+/**
+ * The activities of the common list with time in the period, by group: each with its time, its occurrences and the
+ * work behind it, marked for review when a task of it is unclear.
+ */
+@Composable
+private fun ActivityList(groups: List<ActivityGroup>) {
+    Column(Modifier.testTag("tracker-activities"), verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
+        Text(
+            TrackerText.ACTIVITIES,
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        groups.forEach { group ->
+            Text(group.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            group.rows.forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().testTag("tracker-activity-${row.name}"),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+                            Text(row.name, style = MaterialTheme.typography.bodyLarge)
+                            if (row.review) {
+                                Text(
+                                    TrackerText.NEEDS_REVIEW,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                        Text(
+                            (listOf(TrackerText.occurrences(row.occurrences)) + row.work).joinToString(" · "),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Text(TrackerText.minutes(row.minutes), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
     }
 }
 
