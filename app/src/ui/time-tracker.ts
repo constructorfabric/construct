@@ -35,6 +35,9 @@ export const spentByValues: readonly SpentBy[] = [
   'story',
 ];
 
+/** The groupings the page offers as tabs, as in the design; another one shows only while the block is grouped by it. */
+export const shownBy: readonly SpentBy[] = ['project', 'activity', 'ticket'];
+
 /** The groupings whose rows hold the time that belongs to none of them as one `Unassigned` row. */
 export const unassignedBy: readonly SpentBy[] = ['incoming', 'meeting', 'epic', 'story'];
 

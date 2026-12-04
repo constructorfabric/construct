@@ -33,9 +33,6 @@ export function ActivityList({
         <div key={group.name} className={styles.activityGroup}>
           <div className={styles.activityGroupHead}>
             <span className={styles.activityGroupName}>{group.name}</span>
-            <span className={styles.activityFrequency}>
-              {t('TimeTracker.Activities.Target', { frequency: group.frequency })}
-            </span>
           </div>
           <ul className={styles.activityRows}>
             {group.rows.map((row) => (

@@ -23,6 +23,7 @@ import {
   filterTasks,
   noTicket,
   percent,
+  shownBy,
   spentByValues,
   spentRows,
   tasksOf,
@@ -165,11 +166,13 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                   }}
                   aria-label={t('TimeTracker.SpentBy')}
                 >
-                  {spentByValues.map((one) => (
-                    <ToggleGroupItem key={one} value={one} id={`spent-by-${one}`}>
-                      {t(`TimeTracker.By.${one}`)}
-                    </ToggleGroupItem>
-                  ))}
+                  {spentByValues
+                    .filter((one) => shownBy.includes(one) || one === by)
+                    .map((one) => (
+                      <ToggleGroupItem key={one} value={one} id={`spent-by-${one}`}>
+                        {t(`TimeTracker.By.${one}`)}
+                      </ToggleGroupItem>
+                    ))}
                 </ToggleGroup>
               </div>
               {rows.length === 0 ? (
