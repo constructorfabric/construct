@@ -87,6 +87,12 @@ enum ConstructTheme {
         static let dot: CGFloat = 8
         /// The bar of the first copy.
         static let bar: CGFloat = 8
+        /// The tile that leads a row of the design.
+        static let tile: CGFloat = 32
+        /// A chip of the kinds of a page.
+        static let chip: CGFloat = 36
+        /// A segment of a segmented control.
+        static let segment: CGFloat = 34
     }
 
     /// The bars of the Dashboard page.
@@ -111,6 +117,8 @@ enum ConstructTheme {
         static let firstShare: CGFloat = 0.1
         static let step: Double = 0.2
         static let dimmed: Double = 0.45
+        /// The opacity of the tint behind an icon.
+        static let soft: Double = 0.16
     }
 
     /// The spacing steps of the shared tokens, in points.

@@ -2,9 +2,9 @@
 /// in the asset catalog; the tab bar tints them.
 enum Page: CaseIterable, Identifiable {
     case chat
-    case memory
-    case dashboard
     case glasshouse
+    case tracker
+    case memory
     case settings
 
     var id: Self { self }
@@ -13,7 +13,7 @@ enum Page: CaseIterable, Identifiable {
         switch self {
         case .chat: "Chat"
         case .memory: "Memory"
-        case .dashboard: "Dashboard"
+        case .tracker: "Tracker"
         case .glasshouse: "Glasshouse"
         case .settings: "Settings"
         }
@@ -28,7 +28,7 @@ enum Page: CaseIterable, Identifiable {
         switch self {
         case .chat: "PageChat"
         case .memory: "PageMemory"
-        case .dashboard: "PageDashboard"
+        case .tracker: "PageDashboard"
         case .glasshouse: "PageGlasshouse"
         case .settings: "PageSettings"
         }

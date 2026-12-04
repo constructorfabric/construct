@@ -6,9 +6,10 @@ import SwiftUI
 struct TimeTrackerScreen: View {
     @ObservedObject var state: FlowState<TimeTrackerState>
     let actions: TimeTrackerActions
+    var extras: TrackerExtras?
 
     var body: some View {
-        TimeTrackerContent(state: state.value, actions: actions)
+        TimeTrackerContent(state: state.value, actions: actions, extras: extras)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ConstructTheme.color(.background))
             .navigationTitle(TimeTrackerText.title)
@@ -20,6 +21,10 @@ struct TimeTrackerScreen: View {
 struct TimeTrackerContent: View {
     let state: TimeTrackerState
     let actions: TimeTrackerActions
+    /// What no copy holds yet (the plan, a ticket's details, the time per app); without it the page hides those parts.
+    var extras: TrackerExtras?
+    @State private var view = TrackerView.mine
+    @State private var ticket: String?
 
     var body: some View {
         if state.loading && !state.hasCopy && state.failure == nil {
@@ -35,11 +40,18 @@ struct TimeTrackerContent: View {
         ScrollView {
             content
         }
+        .navigationDestination(isPresented: Binding(get: { openDetails != nil }, set: { if !$0 { ticket = nil } })) {
+            if let details = openDetails { TicketScreen(ticket: details, span: state.span) }
+        }
         .sheet(isPresented: Binding(get: { state.sessions != nil }, set: { if !$0 { actions.closeSessions() } })) {
             if let sessions = state.sessions {
                 TrackerSessionsSheet(sessions: sessions, close: actions.closeSessions)
             }
         }
+    }
+
+    private var openDetails: TicketDetails? {
+        ticket.flatMap { extras?.tickets[$0] }
     }
 
     private var content: some View {
@@ -52,15 +64,17 @@ struct TimeTrackerContent: View {
                             .font(.system(size: ConstructTheme.TextSize.secondary))
                             .foregroundColor(ConstructTheme.color(.destructive))
                     }
-                    TrackerHeader(state: state, actions: actions)
-                    if state.notSent {
-                        Text(TimeTrackerText.notSent(state.span))
-                            .font(.system(size: ConstructTheme.TextSize.body))
-                            .foregroundColor(ConstructTheme.color(.mutedForeground))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("tracker-not-sent")
-                    } else if state.sent {
-                        TrackerNumbers(state: state, actions: actions)
+                    if extras?.plan != nil {
+                        DesignSegmented(
+                            options: [(TrackerView.mine, "My tracker"), (TrackerView.plan, "Plan")],
+                            selection: $view
+                        )
+                        .accessibilityIdentifier("tracker-view")
+                    }
+                    if view == .plan, let plan = extras?.plan {
+                        PlanBody(plan: plan)
+                    } else {
+                        myTracker
                     }
                 }
                 .padding(.horizontal, ConstructTheme.Space.large)
@@ -68,14 +82,31 @@ struct TimeTrackerContent: View {
             }
         }
     }
+
+    private var myTracker: some View {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
+            TrackerHeader(state: state, actions: actions)
+            if state.notSent {
+                Text(TimeTrackerText.notSent(state.span))
+                    .font(.system(size: ConstructTheme.TextSize.body))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("tracker-not-sent")
+            } else if state.sent {
+                TrackerNumbers(state: state, actions: actions, extras: extras) { ticket = $0 }
+            }
+        }
+    }
 }
+
+private enum TrackerView: Hashable { case mine, plan }
 
 /// What the page says when the copy holds nothing from a computer: before the first copy, and after "Delete everything"
 /// on the computer.
 private struct TrackerEmpty: View {
     var body: some View {
         VStack(spacing: ConstructTheme.Space.medium) {
-            Image(Page.dashboard.icon)
+            Image(Page.tracker.icon)
                 .resizable()
                 .scaledToFit()
                 .frame(width: ConstructTheme.ControlSize.iconLarge, height: ConstructTheme.ControlSize.iconLarge)
@@ -196,6 +227,8 @@ private struct TrackerHeader: View {
 private struct TrackerNumbers: View {
     let state: TimeTrackerState
     let actions: TimeTrackerActions
+    let extras: TrackerExtras?
+    let openTicket: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
@@ -237,69 +270,21 @@ private struct TrackerNumbers: View {
                         .foregroundColor(ConstructTheme.color(.mutedForeground))
                 }
                 ForEach(Array(state.tasks.enumerated()), id: \.offset) { index, task in
-                    TaskRow(task: task, index: index) { actions.openTask(task) }
+                    TaskRow(
+                        task: task,
+                        index: index,
+                        open: { actions.openTask(task) },
+                        details: extras?.tickets[task.ticket] == nil ? nil : { openTicket(task.ticket) }
+                    )
                 }
             }
             if !state.activities.isEmpty {
                 TrackerActivities(groups: state.activities)
             }
-        }
-    }
-}
-
-/// The activities of the common list with time in the period, by group: each with its time, its occurrences and the
-/// work behind it, marked for review when a task of it is unclear.
-private struct TrackerActivities: View {
-    let groups: [ActivityGroup]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
-            Text(TimeTrackerText.activitiesTitle)
-                .font(.system(size: ConstructTheme.TextSize.section, weight: .semibold))
-                .foregroundColor(ConstructTheme.color(.foreground))
-                .accessibilityAddTraits(.isHeader)
-            ForEach(groups, id: \.name) { group in
-                Text(group.name)
-                    .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                ForEach(group.rows, id: \.name) { row in
-                    ActivityRowView(row: row)
-                }
+            if let unread = extras?.unread {
+                UnreadCard(unread: unread, span: state.span)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("tracker-activities")
-    }
-}
-
-private struct ActivityRowView: View {
-    let row: ActivityRow
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
-            VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
-                Text(row.name)
-                    .font(.system(size: ConstructTheme.TextSize.body))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                    .fixedSize(horizontal: false, vertical: true)
-                if row.review {
-                    Text(TimeTrackerText.needsReview)
-                        .font(.system(size: ConstructTheme.TextSize.caption, weight: .semibold))
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
-                }
-                Text(([TimeTrackerText.occurrences(row.occurrences)] + row.work).joined(separator: " · "))
-                    .font(.system(size: ConstructTheme.TextSize.caption))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(TimeTrackerText.minutes(row.minutes))
-                .font(.system(size: ConstructTheme.TextSize.body))
-                .foregroundColor(ConstructTheme.color(.foreground))
-                .fixedSize()
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("tracker-activity-\(row.name)")
     }
 }
 

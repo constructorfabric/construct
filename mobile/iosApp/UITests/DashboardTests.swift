@@ -217,7 +217,7 @@ final class DashboardTests: ComputerTestCase {
     }
 
     private func openDashboard() {
-        app.tabBars.buttons["Dashboard"].tap()
+        app.tabBars.buttons["Tracker"].tap()
         XCTAssertTrue(app.navigationBars["Dashboard"].waitForExistence(timeout: 5))
     }
 

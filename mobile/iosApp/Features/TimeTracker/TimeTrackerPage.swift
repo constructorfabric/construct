@@ -7,14 +7,16 @@ import SwiftUI
 struct TimeTrackerPage: View {
     @StateObject private var model: TimeTrackerModel
     private let lastSynced: String?
+    private let extras: TrackerExtras?
 
-    init(construct: Construct, copy: CopyStore, lastSynced: String?) {
+    init(construct: Construct, copy: CopyStore, lastSynced: String?, extras: TrackerExtras?) {
         _model = StateObject(wrappedValue: TimeTrackerModel(construct: construct, copy: copy))
         self.lastSynced = lastSynced
+        self.extras = extras
     }
 
     var body: some View {
-        TimeTrackerScreen(state: model.state, actions: model.actions)
+        TimeTrackerScreen(state: model.state, actions: model.actions, extras: extras)
             .onAppear(perform: model.refresh)
             .onChange(of: lastSynced) { _ in model.refresh() }
     }
