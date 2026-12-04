@@ -160,7 +160,7 @@ async function withAgent(
   session: Session,
   agent: Agent,
   check: (page: Page, app: ElectronApplication) => Promise<void>,
-  options: { readonly arrange?: boolean } = {},
+  options: { readonly arrange?: boolean; readonly keepChat?: boolean } = {},
 ): Promise<void> {
   await withStandIn(
     session,
@@ -210,7 +210,9 @@ async function withAgent(
         await page.reload();
       }
       await page.getByRole('button', { name: 'My tracker', exact: true }).click();
-      await closeChat(page);
+      if (options.keepChat !== true) {
+        await closeChat(page);
+      }
       await check(page, app);
       await expectNoStyleElements(page);
     },
@@ -710,7 +712,7 @@ test('with dragging and resizing on, a widget moves and another one grows', asyn
       expect(await placeOf(page, 'by-tool')).toEqual([0, 2, 4, 3]);
       await screenshotBothThemes(page, 'dashboard-widgets-arranged');
     },
-    { arrange: true },
+    { arrange: true, keepChat: true },
   );
 });
 

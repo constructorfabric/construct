@@ -138,7 +138,7 @@ test('the fields, buttons and switches of Settings share their edges and widths'
  */
 async function gaps(page: Page): Promise<number[]> {
   return page.evaluate(() => {
-    const column = document.querySelector('main > div:last-child');
+    const column = document.querySelector('main > div:last-child > div:last-child');
     if (column === null) {
       throw new Error('the page has no column');
     }
