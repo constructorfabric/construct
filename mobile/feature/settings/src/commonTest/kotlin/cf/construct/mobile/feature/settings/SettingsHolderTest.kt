@@ -73,6 +73,21 @@ class SettingsHolderTest {
         }
 
     @Test
+    fun theSetupSaysChatsOnThePhoneUseTheOwnKeyBilledApartFromASubscription() =
+        runTest {
+            val holder = holder()
+            val note = holder.state.value.keyNote
+
+            assertTrue("own API key" in note, note)
+            assertTrue("subscription" in note, note)
+            // The same words before anything is typed and after the key is saved, and they hold no key.
+            holder.fill()
+            holder.save()
+            assertEquals(note, holder.state.value.keyNote)
+            assertFalse(FAKE_KEY in holder.state.value.keyNote)
+        }
+
+    @Test
     fun saveKeepsTextAndKeyAndThePageShowsOnlyThatAKeyIsSet() =
         runTest {
             val holder = holder()

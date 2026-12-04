@@ -64,11 +64,26 @@ class PhoneConstruct private constructor(
         onDisk {
             val origin = store.conversationOrigin(input.conversation)
             when {
-                origin != null && origin != PHONE_ORIGIN -> Outcome.Failed(COMPUTER_READ_ONLY)
-                active != null -> Outcome.Failed("an answer is already running")
-                input.conversation.isNotEmpty() && origin == null -> Outcome.Failed(NO_SUCH_CONVERSATION)
-                input.message.isBlank() -> Outcome.Failed("empty message")
-                else -> start(input)
+                active != null -> {
+                    Outcome.Failed("an answer is already running")
+                }
+
+                input.conversation.isNotEmpty() && origin == null -> {
+                    Outcome.Failed(NO_SUCH_CONVERSATION)
+                }
+
+                input.message.isBlank() -> {
+                    Outcome.Failed("empty message")
+                }
+
+                // The computer finds the place the phone continues a chat from by the time of its last line.
+                origin != null && origin != PHONE_ORIGIN && !store.hasTimes(input.conversation) -> {
+                    Outcome.Failed(NOT_COPIED_YET)
+                }
+
+                else -> {
+                    start(input)
+                }
             }
         }
 
@@ -77,7 +92,7 @@ class PhoneConstruct private constructor(
         if (model.address.isBlank() || model.model.isBlank() || model.key.isNullOrBlank()) {
             return Outcome.Failed(NO_CHAT_MODEL)
         }
-        val history = store.chatRecords(input.conversation)
+        val history = store.answerHistory(input.conversation)
         val request = answerRequest(input, model, history, store.facts())
         val native = newChatAnswer()
         // Reserve room for the terminal event before a native callback can fill the queue.
@@ -152,12 +167,7 @@ class PhoneConstruct private constructor(
 
     override suspend fun deleteConversation(which: String): Outcome<Unit> =
         onDisk {
-            val origin = store.conversationOrigin(which)
-            when {
-                origin != null && origin != PHONE_ORIGIN -> Outcome.Failed(COMPUTER_READ_ONLY)
-                active != null -> Outcome.Failed("busy")
-                else -> store.deletePhoneConversations(which)
-            }
+            if (active != null) Outcome.Failed("busy") else store.deletePhoneConversations(which)
         }
 
     override suspend fun eraseEverything(): Outcome<EraseStarted> =

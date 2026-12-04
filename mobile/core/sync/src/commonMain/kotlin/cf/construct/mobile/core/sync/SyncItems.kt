@@ -77,22 +77,31 @@ internal fun learned(item: JsonObject): MemoryLearned? =
         )
     }
 
-/** A chat of the computer as the list gives it: how many lines it has decides what is still to be read. */
+/**
+ * A chat of the computer as the list gives it: how many lines it has decides what is still to be read. [origin] says
+ * where it began (`computer`, `phone` or `continued`). A chat that was deleted has a [deletedAt] and no lines; it is
+ * empty when the computer says the chat was deleted and does not say when.
+ */
 internal class ChatHeader(
     val id: String,
     val title: String,
     val started: String,
     val count: Int,
+    val origin: String?,
+    val deletedAt: String?,
 )
 
 internal fun chatHeader(item: JsonObject): ChatHeader? =
     readOrNull {
         item.text("kind").takeIf { it == "chat" }.required()
+        val deleted = (item["deleted"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
         ChatHeader(
             id = item.text("id").required(),
             title = item.text("title").required(),
             started = item.text("started").required(),
             count = item.number("count")?.takeIf { it >= 0 }.required(),
+            origin = item.text("origin"),
+            deletedAt = item.text("deleted_at") ?: "".takeIf { deleted },
         )
     }
 

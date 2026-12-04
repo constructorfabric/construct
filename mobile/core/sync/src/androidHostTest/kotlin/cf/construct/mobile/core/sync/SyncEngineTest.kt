@@ -44,10 +44,15 @@ class SyncEngineTest {
     private fun phoneChat() {
         driver.execute(
             null,
-            "INSERT OR IGNORE INTO conversation VALUES ('phone', 'Mine', '2026-11-04T10:00:00Z', 'phone')",
+            "INSERT OR IGNORE INTO conversation(id, title, time, origin) " +
+                "VALUES ('phone', 'Mine', '2026-11-04T10:00:00Z', 'phone')",
             0,
         )
-        driver.execute(null, "INSERT OR IGNORE INTO message VALUES ('phone', 0, 'USER', 'Mine')", 0)
+        driver.execute(
+            null,
+            "INSERT OR IGNORE INTO message VALUES ('phone', 0, 'USER', 'Mine', '2026-11-04T10:00:00Z')",
+            0,
+        )
         driver.execute(null, "INSERT OR IGNORE INTO chat_record VALUES ('phone', 0, 'record')", 0)
     }
 
@@ -551,7 +556,7 @@ class SyncEngineTest {
     fun aStoreThatCannotListTheChatsItHoldsCutsTheSyncAndWritesNothing() =
         runTest {
             serveSomething()
-            failing.failWhen = { "AS items" in it }
+            failing.failWhen = { "AS unsent" in it }
 
             assertEquals(SyncResult.Cut, engine.sync())
 

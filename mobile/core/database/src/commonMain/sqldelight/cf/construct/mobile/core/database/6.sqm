@@ -1,0 +1,17 @@
+-- A chat can be continued and deleted on the phone, and what the phone wrote in it is sent to the computer. A chat the
+-- computer lists has all the lines it has in the copy already: they are the ones the computer holds. A chat started on
+-- the phone has none sent yet. No line of a copy made before this has a time, and a chat is sent from the time of its
+-- last line the computer holds: the chats token is dropped, so the next sync reads every chat again, whole, with times,
+-- even when the computer has changed nothing.
+ALTER TABLE conversation ADD COLUMN deleted_at TEXT;
+
+ALTER TABLE conversation ADD COLUMN delete_pending INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE conversation ADD COLUMN sent INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE message ADD COLUMN time TEXT;
+
+UPDATE conversation SET sent = (SELECT COUNT(*) FROM message WHERE conversation_id = conversation.id)
+WHERE origin != 'phone';
+
+UPDATE sync SET chats_token = NULL;

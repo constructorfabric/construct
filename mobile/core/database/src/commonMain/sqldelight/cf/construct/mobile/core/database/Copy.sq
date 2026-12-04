@@ -1,8 +1,17 @@
+-- `origin` is `phone` for a chat started on this phone (its native records are in `chat_record`), and for a chat the
+-- computer lists `computer` or `continued` (a fork made when the phone continued a chat both sides had written in).
+-- `sent` is how many lines of the chat, from the first, the computer holds: the lines it gave and the phone's own lines
+-- it has taken. The lines after them are what the phone has still to send. A chat that was deleted keeps its row, with
+-- the time of the delete in `deleted_at` and no line; `delete_pending` is 1 while a delete the person made on the
+-- phone has not reached the computer.
 CREATE TABLE conversation (
     id TEXT NOT NULL PRIMARY KEY,
     title TEXT NOT NULL,
     time TEXT NOT NULL,
-    origin TEXT NOT NULL DEFAULT 'computer'
+    origin TEXT NOT NULL DEFAULT 'computer',
+    deleted_at TEXT,
+    delete_pending INTEGER NOT NULL DEFAULT 0,
+    sent INTEGER NOT NULL DEFAULT 0
 );
 
 -- Opaque core records include the hidden recall calls and results.
@@ -13,11 +22,14 @@ CREATE TABLE chat_record (
     PRIMARY KEY (conversation_id, position)
 );
 
+-- `time` is the time of the line as the computer or the phone gave it, which the computer finds a line by. It is
+-- NULL for a line copied before the column was there.
 CREATE TABLE message (
     conversation_id TEXT NOT NULL,
     position INTEGER NOT NULL,
     role TEXT NOT NULL,
     text TEXT NOT NULL,
+    time TEXT,
     PRIMARY KEY (conversation_id, position)
 );
 
@@ -93,22 +105,27 @@ listConversations:
 SELECT id, title, time, origin,
     COALESCE((SELECT text FROM message WHERE conversation_id = conversation.id AND role != 'TOOL'
         ORDER BY position DESC LIMIT 1), '') AS preview
-FROM conversation;
+FROM conversation WHERE deleted_at IS NULL;
 
 conversationExists:
-SELECT COUNT(*) FROM conversation WHERE id = ?;
+SELECT COUNT(*) FROM conversation WHERE id = ? AND deleted_at IS NULL;
 
 conversationOrigin:
-SELECT origin FROM conversation WHERE id = ?;
+SELECT origin FROM conversation WHERE id = ? AND deleted_at IS NULL;
 
 setConversationOrigin:
 UPDATE conversation SET origin = ? WHERE id = ?;
 
-phoneConversations:
-SELECT id FROM conversation WHERE origin = 'phone';
+conversationState:
+SELECT origin, deleted_at, sent FROM conversation WHERE id = ?;
 
-computerConversations:
-SELECT id FROM conversation WHERE origin = 'computer';
+phoneConversations:
+SELECT id FROM conversation WHERE origin = 'phone' AND deleted_at IS NULL;
+
+-- The chats the copy takes from the computer, and drops when the computer no longer lists them: not a chat of the phone,
+-- unless it was deleted, and not one whose delete the computer has still to take.
+listedConversations:
+SELECT id FROM conversation WHERE delete_pending = 0 AND (origin != 'phone' OR deleted_at IS NOT NULL);
 
 updateConversationTime:
 UPDATE conversation SET time = ? WHERE id = ?;
@@ -119,6 +136,9 @@ SELECT record_json FROM chat_record WHERE conversation_id = ? ORDER BY position;
 saveRecord:
 INSERT INTO chat_record(conversation_id, position, record_json) VALUES (?, ?, ?);
 
+recordAt:
+SELECT record_json FROM chat_record WHERE conversation_id = ? AND position = ?;
+
 deleteRecordsOf:
 DELETE FROM chat_record WHERE conversation_id = ?;
 
@@ -128,6 +148,9 @@ DELETE FROM chat_record;
 messagesOf:
 SELECT role, text FROM message WHERE conversation_id = ? ORDER BY position;
 
+linesOf:
+SELECT position, role, text, time FROM message WHERE conversation_id = ? ORDER BY position;
+
 saveConversation:
 INSERT OR IGNORE INTO conversation(id, title, time) VALUES (?, ?, ?);
 
@@ -135,10 +158,16 @@ updateConversation:
 UPDATE conversation SET title = ?, time = ? WHERE id = ?;
 
 saveMessage:
-INSERT INTO message(conversation_id, position, role, text) VALUES (?, ?, ?, ?);
+INSERT INTO message(conversation_id, position, role, text, time) VALUES (?, ?, ?, ?, ?);
+
+nextPosition:
+SELECT COALESCE(MAX(position) + 1, 0) FROM message WHERE conversation_id = ?;
 
 deleteMessagesOf:
 DELETE FROM message WHERE conversation_id = ?;
+
+deleteMessagesFrom:
+DELETE FROM message WHERE conversation_id = ? AND position >= ?;
 
 deleteConversation:
 DELETE FROM conversation WHERE id = ?;
@@ -148,6 +177,45 @@ DELETE FROM message;
 
 deleteAllConversations:
 DELETE FROM conversation;
+
+setSent:
+UPDATE conversation SET sent = ? WHERE id = ?;
+
+-- The delete is the computer's now (it listed the chat as deleted, or took the phone's delete), and the chat is not the
+-- phone's any more.
+markDeleted:
+UPDATE conversation SET deleted_at = ?, delete_pending = ?, title = '', sent = 0 WHERE id = ?;
+
+-- The chats that came from the computer, with the ones that were deleted: what goes when another computer is paired.
+chatsOfComputer:
+SELECT id FROM conversation WHERE origin != 'phone' OR deleted_at IS NOT NULL;
+
+-- The chats of the phone were sent to the computer the copy came from; another computer has none of them.
+forgetSent:
+UPDATE conversation SET sent = 0 WHERE origin = 'phone';
+
+-- The chats of the phone and the deletes the computer has not taken: they are told to the computer even after the
+-- person empties the phone. A chat of the phone may be on the computer even when no answer of it came.
+chatsToForget:
+SELECT id FROM conversation WHERE delete_pending = 1 OR (origin = 'phone' AND deleted_at IS NULL);
+
+conversationTitle:
+SELECT title FROM conversation WHERE id = ?;
+
+untimedLines:
+SELECT COUNT(*) FROM message WHERE conversation_id = ? AND time IS NULL;
+
+clearDeletePending:
+UPDATE conversation SET delete_pending = 0 WHERE id = ?;
+
+pendingDeletes:
+SELECT id, deleted_at FROM conversation WHERE delete_pending = 1 ORDER BY deleted_at, id;
+
+-- The chats with a line the computer does not hold yet.
+chatsToSend:
+SELECT id FROM conversation
+WHERE deleted_at IS NULL AND (SELECT COUNT(*) FROM message WHERE conversation_id = conversation.id) > sent
+ORDER BY time, id;
 
 listThings:
 SELECT thing_id, entity_kind, property, value_json, stored_at, space, owner, cut FROM thing ORDER BY rowid;
@@ -250,10 +318,14 @@ UPDATE sync SET first_copy_done = 1 WHERE id = 1;
 forgetResetMarker:
 UPDATE sync SET reset_marker = NULL WHERE id = 1;
 
-computerChats:
-SELECT conversation.id, conversation.title,
-    (SELECT COUNT(*) FROM message WHERE conversation_id = conversation.id) AS items
-FROM conversation WHERE origin = 'computer';
+-- The chats the copy holds, for reading the computer's list against them: how many lines of each the computer holds,
+-- whether every line has a time, and whether the phone has lines in it the computer does not hold yet.
+heldChats:
+SELECT conversation.id, conversation.title, conversation.origin, conversation.sent,
+    conversation.deleted_at IS NOT NULL AS deleted,
+    NOT EXISTS (SELECT 1 FROM message WHERE conversation_id = conversation.id AND time IS NULL) AS timed,
+    (SELECT COUNT(*) FROM message WHERE conversation_id = conversation.id) > conversation.sent AS unsent
+FROM conversation;
 
 messageCount:
 SELECT COUNT(*) FROM message WHERE conversation_id = ?;

@@ -4,9 +4,11 @@ import cf.construct.mobile.core.connection.ComputerAccess
 import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.connection.ComputerLink
 import cf.construct.mobile.core.connection.ComputerReach
+import cf.construct.mobile.core.database.COMPUTER_ORIGIN
 import cf.construct.mobile.core.database.ChatOnCopy
 import cf.construct.mobile.core.database.ChatUpdate
 import cf.construct.mobile.core.database.ChatsUpdate
+import cf.construct.mobile.core.database.CopiedLine
 import cf.construct.mobile.core.database.CopyChanged
 import cf.construct.mobile.core.database.CopyStore
 import cf.construct.mobile.core.database.CopyUpdate
@@ -71,8 +73,11 @@ private const val MAX_READS = 3
  * One run asks the computer which parts changed (a token for each, kept from the last copy), reads whole the
  * parts that did, and then applies everything in one transaction of the copy ([CopyStore.applySync]), so a reader
  * of the copy sees it as it was or as it is, and a sync that is cut (the computer stops, the network is lost, the
- * caller is cancelled) leaves it as it was. Nothing is sent to the computer but the read commands, and no text of
- * a fact or a chat and no number is put into a log or an error.
+ * caller is cancelled) leaves it as it was. No text of a fact or a chat and no number is put into a log or an error.
+ *
+ * Before it reads, it sends what the person did on the phone since the last sync: the turns of the chats and the
+ * deletes of chats (see [SyncPush]). That is all it writes to the computer, and a sync that is cut sends nothing
+ * twice and loses nothing.
  *
  * It also holds the rules of the two things that empty a copy: a computer that erased everything about the person
  * (its reset marker differs from the one the copy kept: the copy is emptied, the chats started on the phone too,
@@ -114,7 +119,7 @@ class SyncEngine(
                 stored { copy.adoptComputer(identity) }
                 record = stored { copy.syncRecord() }
             }
-            val check = channel.check()
+            var check = channel.check()
             val marker = check.reset
             // A copy that has not seen a marker takes the computer's current one and empties nothing: only a marker
             // that differs from one the copy saw means that the computer erased everything.
@@ -122,6 +127,8 @@ class SyncEngine(
                 stored { copy.reset(marker) }
                 record = stored { copy.syncRecord() }
             }
+            // What the computer holds of the chats changes by what it takes, so the tokens are asked again.
+            if (SyncPush(channel, copy, now).run(check.format)) check = channel.check()
             Fetched(
                 CopyUpdate(
                     computer = identity,
@@ -134,21 +141,6 @@ class SyncEngine(
             )
         } catch (_: Cut) {
             null
-        }
-
-    /**
-     * A call to the copy. A copy that cannot be read or written (a full disk, a damaged file) is not the computer's
-     * fault and no reason to stop the checks: the sync is cut, the copy is as it was, and the next check tries
-     * again. What the store says is dropped, because it can name what the copy holds.
-     */
-    @Suppress("TooGenericExceptionCaught")
-    private inline fun <T> stored(call: () -> T): T =
-        try {
-            call()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            throw Cut()
         }
 
     /**
@@ -197,7 +189,7 @@ class SyncEngine(
         progress: (StepProgress) -> Unit,
     ): ChatsUpdate {
         progress(StepProgress(SyncStep.CHATS))
-        val held = stored { copy.computerChats() }.associateBy(ChatOnCopy::id)
+        val held = stored { copy.heldChats() }.associateBy(ChatOnCopy::id)
         val list = channel.pages("sync-chats") { progress(StepProgress(SyncStep.CHATS, copied = it)) }
         val headers = list.items.mapNotNull(::chatHeader)
         val chats =
@@ -212,6 +204,9 @@ class SyncEngine(
     /**
      * A chat that grew is read from the line the copy stops at. A chat the copy holds more lines of than the
      * computer counts is read whole and replaces it, and a chat that has the lines it should is not read at all.
+     * A chat the computer deleted has no lines to read, and a chat the copy keeps for itself (it began on the phone,
+     * the person deleted it, or it has turns the computer does not hold yet) is not read either: what the phone has
+     * is not replaced by what the computer has.
      */
     private fun chat(
         channel: ComputerChannel,
@@ -219,7 +214,23 @@ class SyncEngine(
         held: ChatOnCopy?,
         token: String,
     ): ChatUpdate {
-        val from = held?.items?.takeIf { it <= header.count } ?: 0
+        val origin = header.origin ?: COMPUTER_ORIGIN
+        val deletedAt = header.deletedAt?.ifEmpty { now() }
+        return when {
+            deletedAt != null -> ChatUpdate(header.id, "", null, 0, emptyList(), origin, deletedAt)
+            held?.kept == true -> ChatUpdate(header.id, header.title, null, held.items, emptyList(), origin)
+            else -> readChat(channel, header, held, token)
+        }
+    }
+
+    /** The lines of a chat the copy does not hold yet, read from where the copy stops. */
+    private fun readChat(
+        channel: ComputerChannel,
+        header: ChatHeader,
+        held: ChatOnCopy?,
+        token: String,
+    ): ChatUpdate {
+        val from = held?.takeIf { it.items <= header.count && it.timed }?.items ?: 0
         val lines =
             if (from < header.count) {
                 channel.pages("sync-chat", id = header.id, from = from, token = token).items.map(::chatLine)
@@ -227,7 +238,14 @@ class SyncEngine(
                 emptyList()
             }
         val time = lines.lastOrNull()?.time ?: header.started.takeIf { from == 0 }
-        return ChatUpdate(header.id, header.title, time, from, lines.map { it.message })
+        return ChatUpdate(
+            header.id,
+            header.title,
+            time,
+            from,
+            lines.map { CopiedLine(it.message, it.time.orEmpty()) },
+            header.origin ?: COMPUTER_ORIGIN,
+        )
     }
 
     private fun dashboard(

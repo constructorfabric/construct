@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -38,16 +39,25 @@ import kotlin.time.Instant
  * A row that no longer reads fails the read, and the reads of [DatabaseConstruct] answer it as a
  * failure.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class CopyStore(
     driver: SqlDriver,
+    /** The time of a delete the person makes on the phone (RFC 3339, UTC). */
+    private val now: () -> String,
 ) {
+    constructor(driver: SqlDriver) : this(driver, { Clock.System.now().toString() })
+
     private val queries = ConstructDatabase(driver).copyQueries
 
     fun conversations(): List<ConversationSummary> {
         val query =
             queries.listConversations { id, title, time, origin, preview ->
-                val source = if (origin == PHONE_ORIGIN) ConversationOrigin.PHONE else ConversationOrigin.COMPUTER
+                val source =
+                    when (origin) {
+                        PHONE_ORIGIN -> ConversationOrigin.PHONE
+                        CONTINUED_ORIGIN -> ConversationOrigin.CONTINUED
+                        else -> ConversationOrigin.COMPUTER
+                    }
                 ConversationSummary(id, title, time, source, preview)
             }
         return query
@@ -57,19 +67,73 @@ class CopyStore(
             .map { it.first }
     }
 
+    /** How the chat began, or null when the copy has no such chat (one the person deleted is none). */
     internal fun conversationOrigin(conversation: String): String? =
         queries.conversationOrigin(conversation).executeAsOneOrNull()
 
     internal fun chatRecords(conversation: String): List<String> = queries.recordsOf(conversation).executeAsList()
 
-    /** A native record and its visible message, if any, are committed together. */
+    private fun chatRow(conversation: String): ChatRow? =
+        queries
+            .conversationState(conversation) { origin, deletedAt, sent -> ChatRow(origin, deletedAt, sent.toInt()) }
+            .executeAsOneOrNull()
+
+    private fun storedLines(conversation: String): List<StoredLine> =
+        queries
+            .linesOf(conversation) { position, role, text, time ->
+                StoredLine(position, ChatRole.valueOf(role), text, time)
+            }.executeAsList()
+
+    /**
+     * The lines of the chat with the time each was said at. A line the phone wrote before the copy kept times has its
+     * time in its record, which sits at the position of the line.
+     */
+    private fun timedLines(
+        conversation: String,
+        origin: String,
+    ): List<StoredLine> =
+        storedLines(conversation).map { line ->
+            if (line.time != null || origin != PHONE_ORIGIN) {
+                line
+            } else {
+                val time =
+                    queries
+                        .recordAt(conversation, line.position)
+                        .executeAsOneOrNull()
+                        ?.let { runCatching { PhoneRecord.read(it).time }.getOrNull() }
+                StoredLine(line.position, line.role, line.text, time)
+            }
+        }
+
+    /** Whether every line of the chat has its time, which the computer finds a line by. */
+    internal fun hasTimes(conversation: String): Boolean = queries.untimedLines(conversation).executeAsOne() == 0L
+
+    /**
+     * What the chat core reads as the history of a chat: the records the core wrote for a chat of the phone, and for
+     * a chat the computer holds the turns of its lines.
+     */
+    internal fun answerHistory(conversation: String): List<String> =
+        queries.transactionWithResult {
+            if (conversationOrigin(conversation) == PHONE_ORIGIN) {
+                chatRecords(conversation)
+            } else {
+                turnRecords(conversation, storedLines(conversation))
+            }
+        }
+
+    /**
+     * A native record and its visible message, if any, are committed together. The chat takes the record at
+     * [position] when it began on the phone; a chat the computer holds keeps only the line, which is then the next
+     * one the computer has not taken.
+     */
     internal fun appendPhoneRecord(
         record: PhoneRecord,
         position: Long,
         line: String,
     ) = queries.transaction {
-        when (conversationOrigin(record.session)) {
-            null -> {
+        val row = chatRow(record.session)
+        when {
+            row == null -> {
                 val message = checkNotNull(record.message)
                 check(message.role == ChatRole.USER)
                 val title = conversationTitle(message.text)
@@ -77,39 +141,49 @@ class CopyStore(
                 queries.setConversationOrigin(PHONE_ORIGIN, record.session)
             }
 
-            PHONE_ORIGIN -> {
-                queries.updateConversationTime(record.time, record.session)
+            row.deletedAt != null -> {
+                error(DELETED)
             }
 
             else -> {
-                error(COMPUTER_READ_ONLY)
+                queries.updateConversationTime(record.time, record.session)
             }
         }
-        queries.saveRecord(record.session, position, line)
-        record.message?.let { queries.saveMessage(record.session, position, it.role.name, it.text) }
+        if (row == null || row.origin == PHONE_ORIGIN) queries.saveRecord(record.session, position, line)
+        record.message?.let {
+            val next = queries.nextPosition(record.session).executeAsOne()
+            queries.saveMessage(record.session, next, it.role.name, it.text, record.time)
+        }
     }
 
-    internal fun deletePhoneConversations(which: String): Outcome<Unit> =
+    /**
+     * The person deletes a chat, or every chat they started on the phone ([DELETE_ALL_CONVERSATIONS]). The chat stays
+     * as a row with no lines, to tell the computer at the next sync. A chat of the phone is told too when no answer of
+     * the computer ever came for it: a push whose answer was lost may have made the chat there.
+     */
+    fun deletePhoneConversations(which: String): Outcome<Unit> =
         queries.transactionWithResult {
-            when {
-                which == DELETE_ALL_CONVERSATIONS -> {
-                    queries.phoneConversations().executeAsList().forEach(::removeConversation)
-                }
-
-                conversationOrigin(which) == PHONE_ORIGIN -> {
-                    removeConversation(which)
-                }
-
-                conversationOrigin(which) != null -> {
-                    return@transactionWithResult Outcome.Failed(COMPUTER_READ_ONLY)
-                }
+            if (which == DELETE_ALL_CONVERSATIONS) {
+                queries.phoneConversations().executeAsList().forEach(::deleteChat)
+            } else {
+                deleteChat(which)
             }
             Outcome.Ok(Unit)
         }
 
-    private fun removeConversation(id: String) {
+    private fun deleteChat(id: String) {
+        chatRow(id)?.takeIf { it.deletedAt == null } ?: return
+        removeLinesOf(id)
+        queries.markDeleted(now(), 1, id)
+    }
+
+    private fun removeLinesOf(id: String) {
         queries.deleteRecordsOf(id)
         queries.deleteMessagesOf(id)
+    }
+
+    private fun removeConversation(id: String) {
+        removeLinesOf(id)
         queries.deleteConversation(id)
     }
 
@@ -136,8 +210,9 @@ class CopyStore(
         queries.saveConversation(conversation.id, conversation.title, conversation.time)
         queries.updateConversation(conversation.title, conversation.time, conversation.id)
         messages.forEachIndexed { index, message ->
-            queries.saveMessage(conversation.id, index.toLong(), message.role.name, message.text)
+            queries.saveMessage(conversation.id, index.toLong(), message.role.name, message.text, null)
         }
+        queries.setSent(messages.size.toLong(), conversation.id)
     }
 
     /** One conversation, or [cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS]. */
@@ -233,9 +308,151 @@ class CopyStore(
                 SyncRecord(computer, marker, facts, chats, dashboard, zone, done == 1L, at)
             }.executeAsOneOrNull() ?: SyncRecord()
 
-    /** The chats of the computer that the copy holds, with how many lines each has. */
-    fun computerChats(): List<ChatOnCopy> =
-        queries.computerChats { id, title, items -> ChatOnCopy(id, title, items.toInt()) }.executeAsList()
+    /** The chats the copy holds, as the sync reads the computer's list against them. */
+    fun heldChats(): List<ChatOnCopy> =
+        queries
+            .heldChats { id, title, origin, sent, deleted, timed, unsent ->
+                ChatOnCopy(
+                    id = id,
+                    title = title,
+                    items = sent.toInt(),
+                    timed = timed,
+                    kept = origin == PHONE_ORIGIN || deleted || unsent,
+                )
+            }.executeAsList()
+
+    /** The chats that have turns the computer does not hold yet, the oldest first. */
+    fun chatsToSend(): List<String> = queries.chatsToSend().executeAsList()
+
+    /** What the phone has to send into this chat, or null when there is nothing (or nothing that can be sent). */
+    fun pendingChat(id: String): PendingChat? =
+        queries.transactionWithResult {
+            val row = chatRow(id)?.takeIf { it.deletedAt == null } ?: return@transactionWithResult null
+            val lines = timedLines(id, row.origin)
+            val turns = lines.drop(row.sent)
+            if (turns.isEmpty() || turns.any { it.time == null }) return@transactionWithResult null
+            val seen = if (row.sent == 0) null else lines[row.sent - 1].time ?: return@transactionWithResult null
+            PendingChat(
+                id = id,
+                phone = row.origin == PHONE_ORIGIN,
+                sent = row.sent,
+                seen = seen,
+                turns = turns.map { PendingTurn(it.role, checkNotNull(it.time), it.text) },
+            )
+        }
+
+    /**
+     * Puts [turns] in the place of the [count] turns that follow the first [sent] lines of the chat, which are too long
+     * to send as they are. The lines the person adds meanwhile stay after them.
+     */
+    fun replacePending(
+        id: String,
+        sent: Int,
+        count: Int,
+        turns: List<PendingTurn>,
+    ) = queries.transaction {
+        chatRow(id)?.takeIf { it.deletedAt == null && it.sent == sent } ?: return@transaction
+        val lines = storedLines(id)
+        val first = lines.getOrNull(sent)?.position ?: return@transaction
+        val later = lines.drop(sent + count)
+        queries.deleteMessagesFrom(id, first)
+        val written = turns.map { Triple(it.role, it.text, it.time) } + later.map { Triple(it.role, it.text, it.time) }
+        written.forEachIndexed { index, (role, text, time) ->
+            queries.saveMessage(id, first + index, role.name, text, time)
+        }
+    }
+
+    /**
+     * The computer took the first [through] lines of the chat. A chat the person deleted meanwhile has nothing to
+     * move: its delete is still to be sent, as the person made it.
+     */
+    fun markSent(
+        id: String,
+        through: Int,
+    ) = queries.transaction {
+        val row = chatRow(id)?.takeIf { it.deletedAt == null } ?: return@transaction
+        queries.setSent(maxOf(row.sent, through).toLong(), id)
+    }
+
+    /** The computer does not know the place the phone's chat is in: it is sent again from its first line. */
+    fun resendFromStart(id: String) =
+        queries.transaction {
+            if (chatRow(id)?.origin == PHONE_ORIGIN) queries.setSent(0, id)
+        }
+
+    /**
+     * Both sides wrote in the chat [id] after the line the phone sent from, so the computer put the phone's turns in a
+     * new chat [fork] (none when the person deleted it). The lines after the first `sent` ones of [id] move to the
+     * fork, behind the lines the computer holds of [id]; [pushed] of them are the computer's now. [id] stays as the
+     * computer has it, and follows the computer from now on. A chat the person deleted meanwhile moves nothing: the
+     * fork is deleted too, as the person meant the turns to go.
+     */
+    fun moveToFork(
+        id: String,
+        fork: String?,
+        pushed: Int,
+    ) = queries.transaction {
+        val row = chatRow(id) ?: return@transaction
+        val deletedAt = row.deletedAt
+        if (deletedAt != null) {
+            if (fork != null) deleteFork(fork, deletedAt)
+            return@transaction
+        }
+        val lines = timedLines(id, row.origin)
+        val kept = lines.take(row.sent)
+        val moved = lines.drop(row.sent)
+        if (fork != null && moved.isNotEmpty()) writeFork(id, fork, kept + moved, row.sent + pushed)
+        moved.firstOrNull()?.let { queries.deleteMessagesFrom(id, it.position) }
+        if (row.origin == PHONE_ORIGIN) {
+            queries.deleteRecordsOf(id)
+            queries.setConversationOrigin(COMPUTER_ORIGIN, id)
+        }
+        kept.lastOrNull()?.time?.let { queries.updateConversationTime(it, id) }
+        if (kept.isEmpty()) removeConversation(id)
+    }
+
+    /** The fork the computer made of a chat the person had deleted already is a delete still to be sent. */
+    private fun deleteFork(
+        fork: String,
+        deletedAt: String,
+    ) {
+        removeConversation(fork)
+        queries.saveConversation(fork, "", deletedAt)
+        queries.markDeleted(deletedAt, 1, fork)
+    }
+
+    private fun writeFork(
+        id: String,
+        fork: String,
+        lines: List<StoredLine>,
+        sent: Int,
+    ) {
+        val title = queries.conversationTitle(id).executeAsOne()
+        removeConversation(fork)
+        queries.saveConversation(fork, title, lines.last().time.orEmpty())
+        queries.setConversationOrigin(CONTINUED_ORIGIN, fork)
+        queries.setSent(sent.toLong(), fork)
+        lines.forEachIndexed { index, line ->
+            queries.saveMessage(fork, index.toLong(), line.role.name, line.text, line.time)
+        }
+    }
+
+    /** The computer says it deleted this chat: it goes from the phone, with the lines the phone had not sent. */
+    fun markDeletedByComputer(
+        id: String,
+        time: String,
+    ) = queries.transaction {
+        if (chatRow(id) == null) return@transaction
+        removeLinesOf(id)
+        queries.markDeleted(time, 0, id)
+    }
+
+    /** The deletes the person made on the phone that the computer has not taken, the oldest first. */
+    fun pendingDeletes(): List<PendingDelete> =
+        queries.pendingDeletes { id, deletedAt -> PendingDelete(id, deletedAt.orEmpty()) }.executeAsList()
+
+    /** The computer took the delete of this chat. */
+    fun deleteTaken(id: String) = queries.clearDeletePending(id)
 
     /**
      * The copy now belongs to the computer with this identity, because the phone has just paired with it.
@@ -317,27 +534,61 @@ class CopyStore(
     private fun applyChats(update: ChatsUpdate) {
         val listed = update.chats.map { it.id }.toSet()
         queries
-            .computerConversations()
+            .listedConversations()
             .executeAsList()
             .filter { it !in listed }
             .forEach(::removeConversation)
-        update.chats.forEach { chat ->
-            if (conversationOrigin(chat.id) == PHONE_ORIGIN) return@forEach
-            if (chat.from == 0) {
-                queries.deleteMessagesOf(chat.id)
-            } else if (queries.messageCount(chat.id).executeAsOne() != chat.from.toLong()) {
-                throw CopyChanged()
-            }
-            // The first write makes the chat; a title the computer changed is written on every sync, and the time moves
-            // only when the chat has a new line (a chat that has none keeps the time it had).
-            queries.saveConversation(chat.id, chat.title, chat.time.orEmpty())
-            queries.updateConversationTitle(chat.title, chat.id)
-            chat.time?.let { queries.updateConversationTime(it, chat.id) }
-            chat.messages.forEachIndexed { index, message ->
-                queries.saveMessage(chat.id, (chat.from + index).toLong(), message.role.name, message.text)
-            }
-        }
+        update.chats.forEach(::applyChat)
         queries.saveChatsToken(update.token)
+    }
+
+    private fun applyChat(chat: ChatUpdate) {
+        val row = chatRow(chat.id)
+        val deletedAt = chat.deletedAt
+        if (deletedAt != null) {
+            removeLinesOf(chat.id)
+            if (row == null) queries.saveConversation(chat.id, "", deletedAt)
+            queries.markDeleted(deletedAt, 0, chat.id)
+        } else if (!writtenByThePhone(chat.id, row)) {
+            writeChat(chat)
+        }
+    }
+
+    /**
+     * A chat the person deleted on the phone stays so until the computer takes the delete, and a chat of the phone or
+     * with lines the computer has not taken is written by the phone, not by the list.
+     */
+    private fun writtenByThePhone(
+        id: String,
+        row: ChatRow?,
+    ): Boolean =
+        row != null &&
+            (row.deletedAt != null || row.origin == PHONE_ORIGIN || queries.messageCount(id).executeAsOne() > row.sent)
+
+    private fun writeChat(chat: ChatUpdate) {
+        val held = queries.messageCount(chat.id).executeAsOne()
+        if (chat.from == 0) {
+            queries.deleteMessagesOf(chat.id)
+        } else if (held != chat.from.toLong()) {
+            throw CopyChanged()
+        }
+        // The first write makes the chat; a title the computer changed is written on every sync, and the time moves
+        // only when the chat has a new line (a chat that has none keeps the time it had).
+        queries.saveConversation(chat.id, chat.title, chat.time.orEmpty())
+        queries.updateConversationTitle(chat.title, chat.id)
+        val origin = if (chat.origin == CONTINUED_ORIGIN) CONTINUED_ORIGIN else COMPUTER_ORIGIN
+        queries.setConversationOrigin(origin, chat.id)
+        chat.time?.let { queries.updateConversationTime(it, chat.id) }
+        chat.lines.forEachIndexed { index, line ->
+            queries.saveMessage(
+                chat.id,
+                (chat.from + index).toLong(),
+                line.message.role.name,
+                line.message.text,
+                line.time.ifEmpty { null },
+            )
+        }
+        queries.setSent((chat.from + chat.lines.size).toLong(), chat.id)
     }
 
     private fun applyDashboard(update: DashboardUpdate) {
@@ -353,12 +604,27 @@ class CopyStore(
     fun removeComputerCopy() = queries.transaction { removeCopyOfComputer() }
 
     private fun removeCopyOfComputer() {
-        queries.computerConversations().executeAsList().forEach(::removeConversation)
+        queries.chatsOfComputer().executeAsList().forEach(::removeConversation)
+        // The chats of the phone were sent to that computer, and the next one has none of them.
+        queries.forgetSent()
         removeComputerData()
     }
 
-    /** Empties the conversations, the facts, the dashboard and the record of the sync. */
-    fun deleteEverything() = queries.transaction { emptyCopy() }
+    /**
+     * Empties the conversations, the facts, the dashboard and the record of the sync. A chat of the phone that the
+     * computer holds, or a delete it has not taken, is kept as a delete still to be sent: the chat does not come back
+     * with the next sync.
+     */
+    fun deleteEverything() =
+        queries.transaction {
+            val toForget = queries.chatsToForget().executeAsList()
+            emptyCopy()
+            toForget.forEach {
+                val time = now()
+                queries.saveConversation(it, "", time)
+                queries.markDeleted(time, 1, it)
+            }
+        }
 
     private fun emptyCopy() {
         queries.deleteAllRecords()
@@ -438,6 +704,7 @@ class CopyStore(
 
     private companion object {
         const val TITLE_LENGTH = 60
+        const val DELETED = "the conversation was deleted"
 
         fun conversationTitle(text: String): String {
             var end = 0

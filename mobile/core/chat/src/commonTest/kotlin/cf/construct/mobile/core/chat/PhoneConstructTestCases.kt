@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -33,6 +34,8 @@ import kotlin.test.assertTrue
 /** The phone's Construct, SQLite and the native core against a local fake provider. */
 abstract class PhoneConstructTestCases {
     abstract val fakes: Fakes
+
+    private lateinit var copy: CopyStore
 
     abstract fun openCopy(): SqlDriver
 
@@ -157,14 +160,84 @@ abstract class PhoneConstructTestCases {
         }
 
     @Test
-    fun computerConversationsStayReadOnlyAndSurviveDeleteAll() =
+    fun aChatOfTheComputerAnswersOnThePhoneFromItsCopiedHistory() =
         withCopy { chat, sql, settings ->
-            sql("INSERT INTO conversation(id, title, time) VALUES ('computer', 'Desktop', '2026-01-01T00:00:00Z')")
-            sql("INSERT INTO message VALUES ('computer', 0, 'USER', 'Kept')")
-            sql("INSERT INTO message VALUES ('computer', 1, 'TOOL', 'Looked up a note')")
-            val readOnly = Outcome.Failed("this conversation was started on the computer and is read-only")
-            assertEquals(readOnly, chat.sendMessage(ChatInput("computer", "Hi")))
-            assertEquals(readOnly, chat.deleteConversation("computer"))
+            COMPUTER_CHAT.forEach(sql)
+            fakes.start(listOf(complete, complete)).use { provider ->
+                settings.saveProvider(provider.baseUrl, "local-model", FAKE_API_KEY)
+                chat.events { events ->
+                    assertEquals(COMPUTER_ID, answer(chat, events, COMPUTER_ID, "Hi"))
+
+                    // The model got what the computer's chat said, then the phone's turn, with the phone's own key and
+                    // no tool of the computer's (the lines of tools it ran are not sent). The one tool offered is
+                    // the system's own `recall_facts`.
+                    val body = provider.requests.single().body
+                    val said = setOf("Kept", "Looked up a note", "Hi")
+                    val lines = requestLines(body).filter { it.second in said }
+                    assertEquals(listOf("user" to "Kept", "user" to "Hi"), lines)
+                    assertEquals(listOf("recall_facts"), offeredTools(body))
+                    assertEquals(listOf("Bearer fake-key"), provider.requests.map { it.authorization })
+                    // The chat stays the computer's; the phone's turn and answer follow its lines and are
+                    // still to be sent.
+                    val messages = assertIs<Outcome.Ok<List<ChatMessage>>>(chat.getConversation(COMPUTER_ID)).value
+                    assertEquals(listOf("Kept", "Looked up a note", "Hi", "first second"), messages.map { it.text })
+                    val summary =
+                        assertIs<Outcome.Ok<List<ConversationSummary>>>(chat.listConversations()).value.single()
+                    assertEquals(ConversationOrigin.COMPUTER, summary.origin)
+                    val pending = checkNotNull(copy.pendingChat(COMPUTER_ID))
+                    assertEquals("2026-01-01T00:00:05Z", pending.seen)
+                    assertEquals(listOf(ChatRole.USER, ChatRole.ASSISTANT), pending.turns.map { it.role })
+                    assertEquals(listOf("Hi", "first second"), pending.turns.map { it.text })
+
+                    // The next turn is sent after the first two, and the model has all of them.
+                    assertEquals(COMPUTER_ID, answer(chat, events, COMPUTER_ID, "Again"))
+                    val again = requestLines(provider.requests.last().body)
+                    val turns = listOf("Kept", "Hi", "first second", "Again")
+                    assertEquals(
+                        listOf("user" to "Kept", "user" to "Hi", "assistant" to "first second", "user" to "Again"),
+                        again.filter { it.second in turns },
+                    )
+                    val sent = checkNotNull(copy.pendingChat(COMPUTER_ID))
+                    assertEquals("2026-01-01T00:00:05Z", sent.seen)
+                    assertEquals(listOf("Hi", "first second", "Again", "first second"), sent.turns.map { it.text })
+                }
+            }
+        }
+
+    @Test
+    fun aChatOfTheComputerWhoseLinesHaveNoTimeYetIsContinuedOnlyAfterTheNextCopy() =
+        withCopy { chat, sql, settings ->
+            sql("INSERT INTO conversation(id, title, time, sent) VALUES ('old', 'Desktop', '2026-01-01T00:00:00Z', 1)")
+            sql("INSERT INTO message(conversation_id, position, role, text) VALUES ('old', 0, 'USER', 'Kept')")
+            fakes.start(listOf(complete)).use { provider ->
+                settings.saveProvider(provider.baseUrl, "local-model", FAKE_API_KEY)
+                val refused = chat.sendMessage(ChatInput("old", "Hi"))
+                assertEquals(Outcome.Failed("this conversation is still being copied from the computer"), refused)
+                assertEquals(emptyList(), provider.requests)
+                assertEquals(
+                    listOf("Kept"),
+                    assertIs<Outcome.Ok<List<ChatMessage>>>(chat.getConversation("old")).value.map { it.text },
+                )
+            }
+        }
+
+    @Test
+    fun deletingAChatOfTheComputerHidesItAndKeepsTheDeleteToSend() =
+        withCopy { chat, sql, _ ->
+            COMPUTER_CHAT.forEach(sql)
+
+            assertEquals(Outcome.Ok(Unit), chat.deleteConversation(COMPUTER_ID))
+
+            assertEquals(Outcome.Ok(emptyList()), chat.listConversations())
+            assertIs<Outcome.Failed>(chat.getConversation(COMPUTER_ID))
+            assertEquals(listOf(COMPUTER_ID), copy.pendingDeletes().map { it.id })
+            assertEquals(Outcome.Failed("no such conversation"), chat.sendMessage(ChatInput(COMPUTER_ID, "Hi")))
+        }
+
+    @Test
+    fun deleteAllRemovesTheChatsStartedOnThePhoneAndKeepsTheChatsOfTheComputer() =
+        withCopy { chat, sql, settings ->
+            COMPUTER_CHAT.forEach(sql)
             fakes.start(listOf(complete, complete)).use { provider ->
                 settings.saveProvider(provider.baseUrl, "local-model", FAKE_API_KEY)
                 chat.events { events ->
@@ -181,13 +254,40 @@ abstract class PhoneConstructTestCases {
                     assertEquals(Outcome.Ok(Unit), chat.deleteConversation("all"))
                     assertIs<Outcome.Failed>(chat.getConversation(first))
                     assertIs<Outcome.Failed>(chat.getConversation(second))
+                    // Neither chat is known to be on the computer, and a push whose answer was lost may have put it
+                    // there, so the computer is told of both.
+                    assertEquals(setOf(first, second), copy.pendingDeletes().map { it.id }.toSet())
                 }
             }
             val kept = listOf(ChatMessage(ChatRole.USER, "Kept"), ChatMessage(ChatRole.TOOL, "Looked up a note"))
-            assertEquals(Outcome.Ok(kept), chat.getConversation("computer"))
+            assertEquals(Outcome.Ok(kept), chat.getConversation(COMPUTER_ID))
             val remaining = assertIs<Outcome.Ok<List<ConversationSummary>>>(chat.listConversations()).value
-            assertEquals(listOf("computer"), remaining.map { it.id })
+            assertEquals(listOf(COMPUTER_ID), remaining.map { it.id })
             assertEquals("Kept", remaining.single().preview)
+        }
+
+    @Test
+    fun deletingEverythingEmptiesThePhoneAndKeepsTheDeleteOfEveryChatOfThePhone() =
+        withCopy { chat, sql, settings ->
+            COMPUTER_CHAT.forEach(sql)
+            fakes.start(listOf(complete, complete)).use { provider ->
+                settings.saveProvider(provider.baseUrl, "local-model", FAKE_API_KEY)
+                chat.events { events ->
+                    val sent = answer(chat, events, "", "one")
+                    val unsent = answer(chat, events, "", "two")
+                    // The computer took the first of the phone's chats; no answer came for the second.
+                    copy.markSent(sent, 2)
+
+                    assertIs<Outcome.Ok<*>>(chat.eraseEverything())
+
+                    assertEquals(Outcome.Ok(emptyList()), chat.listConversations())
+                    assertIs<Outcome.Failed>(chat.getConversation(COMPUTER_ID))
+                    assertIs<Outcome.Failed>(chat.getConversation(sent))
+                    assertIs<Outcome.Failed>(chat.getConversation(unsent))
+                    assertEquals(emptyList(), copy.chatsToSend())
+                    assertEquals(setOf(sent, unsent), copy.pendingDeletes().map { it.id }.toSet())
+                }
+            }
         }
 
     @Test
@@ -249,7 +349,8 @@ abstract class PhoneConstructTestCases {
     ) = runBlocking {
         val driver = openCopy()
         val settings = FakeModelSettingsStore()
-        val chat = PhoneConstruct(CopyStore(driver), settings, Dispatchers.Default)
+        copy = CopyStore(driver)
+        val chat = PhoneConstruct(copy, settings, Dispatchers.Default)
         try {
             withTimeout(timeoutMillis) {
                 block(chat, { driver.execute(null, it, 0) }, settings)
@@ -287,11 +388,30 @@ abstract class PhoneConstructTestCases {
         text: String,
     ): String {
         assertEquals(Outcome.Ok(Unit), chat.sendMessage(ChatInput(id, text)))
-        val start = assertIs<ChatEvent.Start>(events.receive())
+        val first = events.receive()
+        val start = assertIs<ChatEvent.Start>(first, "the answer began with $first")
         assertEquals(ChatEvent.Delta("first"), events.receive())
         assertEquals(ChatEvent.Delta(" second"), events.receive())
         assertEquals(ChatEvent.Done(stopped = false), events.receive())
         return start.conversation
+    }
+
+    /** The role and the text of each plain message of a request to the provider, in the order they are sent. */
+    private fun requestLines(body: String): List<Pair<String, String>> =
+        Json.parseToJsonElement(body).jsonObject.getValue("messages").jsonArray.mapNotNull { message ->
+            val line = message.jsonObject
+            val text = (line["content"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            text?.let { line.getValue("role").jsonPrimitive.content to it }
+        }
+
+    /** The names of the tools a request to the provider offers. */
+    private fun offeredTools(body: String): List<String> {
+        val request = Json.parseToJsonElement(body).jsonObject
+        val tools = request["tools"]?.jsonArray.orEmpty()
+        return tools.map { tool ->
+            val function = tool.jsonObject.getValue("function").jsonObject
+            function.getValue("name").jsonPrimitive.content
+        }
     }
 
     private fun recallCount(body: String): Int =
@@ -322,6 +442,18 @@ abstract class PhoneConstructTestCases {
 }
 
 private const val FAKE_API_KEY = "fake-key"
+
+/** The id of a chat of the computer: the chat core answers in an existing chat only by an id like the computer's. */
+private const val COMPUTER_ID = "c1b2f6a4-1c61-4d6e-8f0a-5a1e5f0b9c01"
+
+/** A chat as the computer's copy holds it: two lines with their times, and the computer holds both. */
+private val COMPUTER_CHAT =
+    listOf(
+        "INSERT INTO conversation(id, title, time, sent) " +
+            "VALUES ('$COMPUTER_ID', 'Desktop', '2026-01-01T00:00:05Z', 2)",
+        "INSERT INTO message VALUES ('$COMPUTER_ID', 0, 'USER', 'Kept', '2026-01-01T00:00:00Z')",
+        "INSERT INTO message VALUES ('$COMPUTER_ID', 1, 'TOOL', 'Looked up a note', '2026-01-01T00:00:05Z')",
+    )
 
 private val complete =
     Reply.Stream(

@@ -18,7 +18,9 @@ import kotlinx.serialization.json.put
 /**
  * A computer that answers the sync commands as the agent does (the format is in `agent/src/phone/sync.rs`): a
  * token for each part that changes with the part, pages of [pageSize] items, a `changed` answer for a page asked
- * with the token of an older state, a reset marker, and the error `erasing`.
+ * with the token of an older state, a reset marker, and the error `erasing`. It takes the phone's turns and deletes
+ * as the agent does of [format] 2 and 3: a resend adds nothing, a chat both sides wrote is forked, a deleted chat
+ * stays in the list with no lines.
  */
 class FakeComputer(
     var identity: String = "computer-a",
@@ -31,6 +33,9 @@ class FakeComputer(
     var reset: String? = "marker-1"
     var erasing = false
     var pageSize = 2
+
+    /** The version of the sync format the computer says it has: 2 takes pushes, 3 takes deletes too. */
+    var format = 3
 
     /** Set to make the computer unreachable for the reason; nothing is run then. */
     var missed: ComputerLink? = null
@@ -47,17 +52,31 @@ class FakeComputer(
     /** The channel is lost when this many requests were asked in all; null never. */
     var lostAfter: Int? = null
 
+    /** The error the computer answers to a push, for a test of a push that is refused; null takes it. */
+    var refusePush: (JsonObject) -> String? = { null }
+
+    /** The error the computer answers to a delete, for a test of a delete that is refused; null takes it. */
+    var refuseDelete: (JsonObject) -> String? = { null }
+
+    /** The computer does what a request asks, and then the channel is lost before the phone has the answer. */
+    var dropAnswer: (JsonObject) -> Boolean = { false }
+
     val requests = mutableListOf<JsonObject>()
 
     class FakeChat(
         var title: String,
         val started: String,
         var items: List<JsonObject>,
+        var origin: String = "computer",
+        var deletedAt: String? = null,
     )
 
     fun commands(): List<String> = requests.map { it["cmd"]!!.jsonPrimitive.content }
 
     fun dataCommands(): List<String> = commands().filter { it != "sync-check" }
+
+    /** The requests of one command, in the order they were asked. */
+    fun asked(command: String): List<JsonObject> = requests.filter { it["cmd"]!!.jsonPrimitive.content == command }
 
     override suspend fun <T> reach(block: (ComputerChannel) -> T): ComputerReach<T> {
         missed?.let { return ComputerReach.Missed(it) }
@@ -70,7 +89,10 @@ class FakeComputer(
 
     private fun factsToken() = "facts-${facts.hashCode()}"
 
-    private fun chatsToken() = "chats-${chats.map { it.key to (it.value.title to it.value.items) }.hashCode()}"
+    private fun chatsToken(): String {
+        val held = chats.map { (id, chat) -> id to listOf(chat.title, chat.items, chat.origin, chat.deletedAt) }
+        return "chats-${held.hashCode()}"
+    }
 
     private fun dashboardToken() = "dashboard-${listOf(numbers, document, zone).hashCode()}"
 
@@ -82,11 +104,14 @@ class FakeComputer(
             requests += request
             val command = request["cmd"]!!.jsonPrimitive.content
             beforeAnswer(command)
-            return when {
-                erasing -> failure("erasing")
-                command in failing -> failure("$command $errorText")
-                else -> answer(command, request)
-            }
+            val reply =
+                when {
+                    erasing -> failure("erasing")
+                    command in failing -> failure("$command $errorText")
+                    else -> answer(command, request)
+                }
+            if (dropAnswer(request)) throw ComputerLost()
+            return reply
         }
     }
 
@@ -104,11 +129,20 @@ class FakeComputer(
             }
 
             "sync-chats" -> {
-                part(request, chatsToken(), chats.map { (id, chat) -> header(id, chat) })
+                val listed = chats.filterValues { format >= 3 || it.deletedAt == null }
+                part(request, chatsToken(), listed.map { (id, chat) -> header(id, chat) })
             }
 
             "sync-chat" -> {
                 part(request, chatsToken(), chats[request["id"]!!.jsonPrimitive.content]?.items.orEmpty())
+            }
+
+            "sync-push-chat" -> {
+                push(request)
+            }
+
+            "sync-delete-chat" -> {
+                delete(request)
             }
 
             "sync-document" -> {
@@ -129,7 +163,7 @@ class FakeComputer(
     private fun checkAnswer(): JsonObject =
         buildJsonObject {
             put("ok", true)
-            put("format", 1)
+            put("format", format)
             put(
                 "tokens",
                 buildJsonObject {
@@ -149,13 +183,166 @@ class FakeComputer(
         put("id", id)
         put("title", chat.title)
         put("started", chat.started)
+        put("origin", chat.origin)
         put("count", chat.items.size)
+        chat.deletedAt?.let {
+            put("deleted", true)
+            put("deleted_at", it)
+        }
+    }
+
+    private fun taken(
+        id: String,
+        added: Int,
+        forked: Boolean = false,
+        deleted: Boolean = false,
+    ): JsonObject =
+        buildJsonObject {
+            put("ok", true)
+            put("format", format)
+            put("id", id)
+            put("forked", forked)
+            put("added", added)
+            if (deleted) put("deleted", true)
+        }
+
+    /** What the agent does with the phone's turns; see the module of the agent for the rules. */
+    private fun push(request: JsonObject): JsonObject {
+        val refusal = if (format < 2) "unknown command" else refusePush(request) ?: invalidPush(request)
+        return if (refusal == null) pushTurns(request) else failure(refusal)
+    }
+
+    private fun turnsOf(request: JsonObject): List<JsonObject> =
+        (request["turns"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+
+    /** The error for a push that does not hold one to 200 different turns with text, or that is over the line. */
+    private fun invalidPush(request: JsonObject): String? {
+        val turns = turnsOf(request)
+        val keys = turns.map { Triple(it["time"], it["role"], it["text"]) }
+        val fits =
+            turns.size in 1..MAX_PUSH_TURNS &&
+                request.toString().encodeToByteArray().size <= MAX_LINE_BYTES &&
+                keys.toSet().size == keys.size &&
+                turns.all { hasText(it) }
+        return "invalid sync request".takeUnless { fits }
+    }
+
+    private fun hasText(turn: JsonObject): Boolean = (turn["text"] as? JsonPrimitive)?.content.orEmpty().isNotEmpty()
+
+    private fun pushTurns(request: JsonObject): JsonObject {
+        val id = request["id"]!!.jsonPrimitive.content
+        val seen = (request["seen"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
+        val items =
+            turnsOf(request).map {
+                message(
+                    it["role"]!!.jsonPrimitive.content,
+                    it["text"]!!.jsonPrimitive.content,
+                    it["time"]!!.jsonPrimitive.content,
+                )
+            }
+        val chat = chats[id]
+        return when {
+            chat == null -> startChat(id, seen, items)
+            chat.deletedAt != null -> taken(id, 0, deleted = true)
+            else -> continueChat(id, chat, seen, items)
+        }
+    }
+
+    /** A chat the computer does not hold is made from the turns, and has no place to follow. */
+    private fun startChat(
+        id: String,
+        seen: String?,
+        items: List<JsonObject>,
+    ): JsonObject {
+        if (seen != null) return failure("unknown seen")
+        val first = items.first()
+        val title = first["text"]!!.jsonPrimitive.content.take(TITLE_LENGTH)
+        chats[id] = FakeChat(title, first["time"]!!.jsonPrimitive.content, items, origin = "phone")
+        return taken(id, items.size)
+    }
+
+    private fun continueChat(
+        id: String,
+        chat: FakeChat,
+        seen: String?,
+        items: List<JsonObject>,
+    ): JsonObject {
+        val at = if (seen == null) 0 else chat.items.indexOfLast { it["time"]?.jsonPrimitive?.content == seen } + 1
+        return when {
+            seen != null && at == 0 -> {
+                failure("unknown seen")
+            }
+
+            chat.items.drop(at).take(items.size) == items -> {
+                taken(id, 0)
+            }
+
+            at == chat.items.size -> {
+                chat.items += items
+                taken(id, items.size)
+            }
+
+            else -> {
+                fork(id, chat, at, items)
+            }
+        }
+    }
+
+    /** The computer holds lines after the place the phone continues from: the phone's turns go to a fork. */
+    private fun fork(
+        id: String,
+        chat: FakeChat,
+        at: Int,
+        items: List<JsonObject>,
+    ): JsonObject {
+        val fork = "$id~fork~${items.first()["time"]!!.jsonPrimitive.content}"
+        val held = chats[fork]
+        return when {
+            held == null -> {
+                chats[fork] = FakeChat(chat.title, chat.started, chat.items.take(at) + items, origin = "continued")
+                taken(fork, items.size, forked = true)
+            }
+
+            held.deletedAt != null -> {
+                taken(fork, 0, forked = true, deleted = true)
+            }
+
+            else -> {
+                taken(fork, 0, forked = true)
+            }
+        }
+    }
+
+    /** A delete of the phone: the chat is marked and keeps nothing; a chat the computer lacks is marked as well. */
+    private fun delete(request: JsonObject): JsonObject {
+        val refused = if (format < 3) "unknown command" else refuseDelete(request)
+        if (refused != null) return failure(refused)
+        val id = request["id"]!!.jsonPrimitive.content
+        val time = request["time"]!!.jsonPrimitive.content
+        val chat = chats[id]
+        when {
+            chat == null -> {
+                chats[id] = FakeChat("", time, emptyList(), origin = "phone", deletedAt = time)
+            }
+
+            chat.deletedAt == null -> {
+                chat.deletedAt = time
+                chat.title = ""
+                chat.items = emptyList()
+            }
+        }
+        return buildJsonObject {
+            put("ok", true)
+            put("format", format)
+            put("id", id)
+            put("deleted", true)
+        }
     }
 
     private fun documentAnswer(): JsonObject =
         buildJsonObject {
             put("ok", true)
-            put("format", 1)
+            put("format", format)
             put("token", dashboardToken())
             put("document", document ?: JsonNull)
             put("zone", zone)
@@ -181,13 +368,17 @@ class FakeComputer(
         val next = (after + page.size).takeIf { it < items.size }
         return buildJsonObject {
             put("ok", true)
-            put("format", 1)
+            put("format", format)
             put("token", token)
             put("items", JsonArray(page))
             put("next", next?.let { JsonPrimitive(it) } ?: JsonNull)
         }
     }
 }
+
+private const val MAX_PUSH_TURNS = 200
+private const val MAX_LINE_BYTES = 16 * 1024
+internal const val TITLE_LENGTH = 40
 
 /** A `thing` item of the linked profile. */
 fun fact(

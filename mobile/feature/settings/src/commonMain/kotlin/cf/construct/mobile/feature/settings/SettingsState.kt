@@ -1,5 +1,13 @@
 package cf.construct.mobile.feature.settings
 
+/**
+ * What the model setup tells the person about the key: the chats of the phone are answered with their own API key,
+ * so what they cost is billed by the model's provider, apart from any subscription they have.
+ */
+const val KEY_NOTE =
+    "Chats on the phone use your own API key. " +
+        "They are billed to it, apart from any subscription you have."
+
 /** The three fields of the form. */
 enum class SettingsField { Address, ModelName, Key }
 
@@ -44,6 +52,9 @@ data class SettingsState(
     internal val pendingWrites: Int = 0,
 ) {
     val canTest: Boolean get() = !testing && pendingWrites == 0 && address.isNotBlank() && model.isNotBlank()
+
+    /** The note the setup shows next to the key, the same on both phones. */
+    val keyNote: String get() = KEY_NOTE
 
     override fun toString(): String =
         "SettingsState(address=$address, model=$model, keyIsSet=$keyIsSet, keyTyped=${keyEntry.isNotEmpty()})"
