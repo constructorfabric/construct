@@ -26,6 +26,7 @@ use futures_util::future::join_all;
 use crate::activity::label::{Answer, Ask};
 use crate::chat::Counter;
 use crate::session_files::Listed;
+use crate::session_guesses::{self, Guess, Guessing, Source};
 use crate::workspace::{Error as WorkspaceError, Workspace};
 
 /// The folder of the notes, next to the folder of the session files. Its name is the setup's: the
@@ -106,6 +107,10 @@ impl From<WorkspaceError> for Error {
 /// One piece of text for a call: a session, or a part of a long one.
 struct Unit {
     key: String,
+    /// `tool/session`, or `rule:<copy>` for a rules file.
+    session: String,
+    /// The text is a rules or memory file, not a session.
+    rule: bool,
     /// The time of the first record of its session, for the name of the notes.
     first: String,
     text: String,
@@ -114,6 +119,12 @@ struct Unit {
 /// Reads the sessions of `listed` in rounds and writes their notes; those a notes file of the
 /// folder lists already are left. `stop` is asked before each round and while one runs: a stop
 /// drops the calls that are in flight. `meter` counts the bytes sent and received.
+///
+/// With `guessing` each call also checks the guesses against its sessions (see
+/// [`crate::session_guesses`]): the rules files of the folder are read first, in rounds of their
+/// own, for guesses that are patterns at once; each round then gets the list as the rounds before
+/// it left it, and the answers of its calls are merged into the list when it ends. A unit is done
+/// when its notes and its guess answers are both kept. Without it only notes are written.
 ///
 /// # Errors
 /// [`Error::Unavailable`] when a call got no answer at all (what the other calls of its round
@@ -125,16 +136,17 @@ pub async fn read_in_rounds(
     limits: Limits,
     stop: &(dyn Fn() -> bool + Sync),
     meter: &Counter,
+    guessing: Option<&Guessing>,
 ) -> Result<Report, Error> {
-    let done = done_units(workspace);
+    let mut done = done_units(workspace);
     let mut read_any = !done.is_empty();
     let mut report = Report::default();
+    let mut carried = rules_first(workspace, limits.call, guessing.is_some(), &mut done);
     let mut order: Vec<&Listed> = listed.iter().collect();
     // Oldest first; a stable sort keeps the order of the files for sessions that began together.
     order.sort_by(|a, b| connectors::compare_times(&a.first, &b.first));
 
     let mut sessions = order.into_iter();
-    let mut carried: Vec<Unit> = Vec::new();
     let mut ended = false;
     while !ended {
         if stop() {
@@ -157,7 +169,9 @@ pub async fn read_in_rounds(
                     carried.extend(units.into_iter().rev());
                     continue;
                 };
-                if size + unit.text.len() > limits.call && !batch.is_empty() {
+                // Rules files and sessions are not read by the same call.
+                let apart = batch.first().is_some_and(|first| first.rule != unit.rule);
+                if (size + unit.text.len() > limits.call && !batch.is_empty()) || apart {
                     carried.push(unit);
                     break;
                 }
@@ -172,10 +186,18 @@ pub async fn read_in_rounds(
         if batches.is_empty() {
             break;
         }
+        let check = match guessing {
+            Some(guessing) => Some((guessing, session_guesses::merge(workspace)?)),
+            None => None,
+        };
+        let check = check.as_ref().map(|(g, list)| Check {
+            guessing: g,
+            guesses: list,
+        });
         let round = join_all(
             batches
                 .iter()
-                .map(|batch| read_batch(workspace, batch, ask, meter)),
+                .map(|batch| read_batch(workspace, batch, ask, meter, check.as_ref())),
         );
         let results = tokio::select! {
             biased;
@@ -201,6 +223,9 @@ pub async fn read_in_rounds(
                 Err(error) => return Err(error),
             }
         }
+        if guessing.is_some() {
+            session_guesses::merge(workspace)?;
+        }
         if unavailable {
             return Err(Error::Unavailable);
         }
@@ -225,6 +250,115 @@ async fn until_stopped(stop: &(dyn Fn() -> bool + Sync)) {
     }
 }
 
+/// What a call needs to check the guesses: the profile, and the list as it was at the round's start.
+struct Check<'a> {
+    guessing: &'a Guessing,
+    guesses: &'a [Guess],
+}
+
+/// The units of the rules and memory files of the folder that the guesses were not checked
+/// against yet: what a file says as a rule is a pattern at once.
+fn rule_units(workspace: &Workspace, call: usize, done: &BTreeSet<String>) -> Vec<Unit> {
+    let mut units = Vec::new();
+    for copy in rule_copies(workspace) {
+        let Ok(text) = workspace.read_whole(&copy, MAX_NOTES) else {
+            eprintln!("setup: the rules file {copy} could not be read and is left out");
+            continue;
+        };
+        // The hash of the text, so that a file that changed is read again.
+        let key = format!("rule:{copy}#{:016x}", crate::records::fnv(&[&text]));
+        let parts = parts_of(&key, &text, call);
+        let total = parts.len();
+        for (index, part) in parts.into_iter().enumerate() {
+            let key = format!("{key}.{index}");
+            if done.contains(&key) {
+                continue;
+            }
+            let part_of = if total > 1 {
+                format!("part {} of {total}\n", index + 1)
+            } else {
+                String::new()
+            };
+            units.push(Unit {
+                first: String::new(),
+                session: format!("rule:{copy}"),
+                rule: true,
+                text: format!("{}{part_of}{part}\n", frame(&key)),
+                key,
+            });
+        }
+    }
+    units
+}
+
+/// The copies of rules files that the index of the folder lists.
+fn rule_copies(workspace: &Workspace) -> Vec<String> {
+    let Ok(index) = workspace.read_whole(crate::rules_files::RULES_INDEX, MAX_NOTES) else {
+        return Vec::new();
+    };
+    let Ok(index) = serde_json::from_str::<serde_json::Value>(&index) else {
+        eprintln!("setup: the index of the rules files could not be read, so there are no rules");
+        return Vec::new();
+    };
+    index
+        .get("files")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("copy")?.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// One call that checks the guesses against `units`, and its answers that count kept. Returns
+/// the bytes sent. A refusal, or an answer that is no JSON, keeps nothing and is said in a log line
+/// (without any text): the units are not done and the next run asks again.
+async fn guess_call(
+    workspace: &Workspace,
+    units: &[Unit],
+    ask: &dyn Ask,
+    meter: &Counter,
+    check: &Check<'_>,
+) -> Result<usize, Error> {
+    let sessions = units
+        .iter()
+        .map(|unit| unit.text.as_str())
+        .collect::<String>();
+    let user = session_guesses::prompt(check.guessing, check.guesses, &sessions);
+    let sent = session_guesses::INSTRUCTION.len() + user.len();
+    meter.sent(sent);
+    match ask.ask(session_guesses::INSTRUCTION, &user).await {
+        Answer::Text(answer) => {
+            meter.received(answer.len());
+            let sources: Vec<Source> = units
+                .iter()
+                .map(|unit| {
+                    Source::new(
+                        &unit.key,
+                        unit.session.clone(),
+                        &unit.first,
+                        unit.rule,
+                        &unit.text,
+                    )
+                })
+                .collect();
+            let keys: Vec<&str> = units.iter().map(|unit| unit.key.as_str()).collect();
+            let known = session_guesses::ids(check.guesses);
+            if session_guesses::keep(workspace, &keys, &answer, &known, &sources)?.is_none() {
+                eprintln!(
+                    "setup: a call about the guesses answered no JSON; its units are asked again next run"
+                );
+            }
+        }
+        Answer::Refused => {
+            eprintln!(
+                "setup: the model refused a call about the guesses; its units are asked again next run"
+            );
+        }
+        Answer::Unavailable => return Err(Error::Unavailable),
+    }
+    Ok(sent)
+}
+
 /// What the calls for one batch cost.
 struct Spent {
     calls: usize,
@@ -235,6 +369,25 @@ struct Spent {
     refused: Vec<String>,
 }
 
+/// With guessing: the rules files to read before any session, reversed so that `pop` gives the
+/// first one first, and `done` cut to the units whose guesses are kept too (a unit whose notes
+/// are written and whose guesses are not is read again). Without: nothing, `done` as it is.
+fn rules_first(
+    workspace: &Workspace,
+    call: usize,
+    guessing: bool,
+    done: &mut BTreeSet<String>,
+) -> Vec<Unit> {
+    if !guessing {
+        return Vec::new();
+    }
+    let guessed = session_guesses::done_units(workspace);
+    done.retain(|key| guessed.contains(key));
+    let mut units = rule_units(workspace, call, &guessed);
+    units.reverse();
+    units
+}
+
 /// One call for `batch`, and its notes written. A refusal of several units is asked again unit by
 /// unit; a unit that is refused alone is noted as such and not asked again.
 async fn read_batch(
@@ -242,6 +395,7 @@ async fn read_batch(
     batch: &[Unit],
     ask: &dyn Ask,
     meter: &Counter,
+    check: Option<&Check<'_>>,
 ) -> Result<Spent, Error> {
     let mut spent = Spent {
         calls: 0,
@@ -249,6 +403,14 @@ async fn read_batch(
         noted: 0,
         refused: Vec::new(),
     };
+    if batch.first().is_some_and(|unit| unit.rule) {
+        // A rules file has no notes, only the guesses its text holds.
+        if let Some(check) = check {
+            spent.calls += 1;
+            spent.sent += guess_call(workspace, batch, ask, meter, check).await?;
+        }
+        return Ok(spent);
+    }
     let mut pending: Vec<&[Unit]> = vec![batch];
     while let Some(units) = pending.pop() {
         let user = units
@@ -266,6 +428,12 @@ async fn read_batch(
         match answer {
             Answer::Text(notes) => {
                 meter.received(notes.len());
+                // The checked answers are written before the notes, which are the journal: a
+                // unit that its notes list was checked too.
+                if let Some(check) = check {
+                    spent.calls += 1;
+                    spent.sent += guess_call(workspace, units, ask, meter, check).await?;
+                }
                 write_notes(workspace, units, &notes)?;
                 spent.noted += units.len();
             }
@@ -372,6 +540,8 @@ fn units_of(
         };
         units.push(Unit {
             first: session.first.clone(),
+            session: format!("{}/{}", session.tool, session.session),
+            rule: false,
             text: format!("{}{part_of}{part}\n", frame(&key)),
             key,
         });
@@ -522,6 +692,7 @@ mod tests {
                 limits,
                 &|| false,
                 &Counter::default(),
+                None,
             )
             .await
         }
@@ -780,6 +951,7 @@ mod tests {
             },
             &|| asked.fetch_add(1, Ordering::SeqCst) >= 1 && fake.asked.lock().unwrap().len() >= 2,
             &Counter::default(),
+            None,
         )
         .await
         .unwrap();
@@ -935,5 +1107,347 @@ mod tests {
             .unwrap();
         remove(&stand.workspace).unwrap();
         assert!(stand.notes().is_empty());
+    }
+
+    /// An answerer for the notes (a line) and for the guesses (what `script` says of the user
+    /// message), keeping the user messages of the guess calls.
+    struct Script {
+        script: Box<dyn Fn(&str) -> String + Send + Sync>,
+        guess_calls: Mutex<Vec<String>>,
+    }
+
+    impl Script {
+        fn new(script: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+            Self {
+                script: Box::new(script),
+                guess_calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Ask for Script {
+        async fn ask(&self, system: &str, user: &str) -> Answer {
+            if system == session_guesses::INSTRUCTION {
+                self.guess_calls.lock().unwrap().push(user.to_owned());
+                Answer::Text((self.script)(user))
+            } else {
+                Answer::Text("notes".into())
+            }
+        }
+    }
+
+    /// One session to a call and a call to a round: every session is a round of its own.
+    const ONE_EACH: Limits = Limits {
+        call: 330,
+        round: 1,
+    };
+
+    async fn guess_read(stand: &Stand, listed: &[Listed], ask: &Script) -> Vec<Guess> {
+        guess_read_with(stand, listed, ask, ONE_EACH).await
+    }
+
+    async fn guess_read_with(
+        stand: &Stand,
+        listed: &[Listed],
+        ask: &Script,
+        limits: Limits,
+    ) -> Vec<Guess> {
+        read_in_rounds(
+            &stand.workspace,
+            listed,
+            ask,
+            limits,
+            &|| false,
+            &Counter::default(),
+            Some(&Guessing::default()),
+        )
+        .await
+        .unwrap();
+        session_guesses::merge(&stand.workspace).unwrap()
+    }
+
+    /// The body of a session with one turn the person typed.
+    fn typed(text: &str) -> String {
+        format!("[2026-12-01T10:00:00Z] user (typed by a person):\n{text}\n")
+    }
+
+    fn new_guess(text: &str, quote: &str) -> String {
+        serde_json::json!({"new": [{"text": text, "quote": quote}]}).to_string()
+    }
+
+    fn verdict(text: &str, verdict: &str, quote: &str) -> String {
+        serde_json::json!({"answers": [
+            {"guess": session_guesses::id_of(text), "verdict": verdict, "quote": quote}
+        ]})
+        .to_string()
+    }
+
+    const SHORT: &str = "The person wants short answers.";
+    const DECKS: &str = "The person likes decks with screenshots.";
+
+    #[tokio::test]
+    async fn a_guess_held_in_two_rounds_with_quotes_is_a_pattern() {
+        let stand = Stand::new("pattern");
+        let listed = vec![
+            stand.session("s0", 0, &typed("keep it short please")),
+            stand.session("s1", 1, &typed("shorter again, I said short")),
+        ];
+        let ask = Script::new(|user| {
+            if user.contains("[g") {
+                verdict(SHORT, "holds", "I said short")
+            } else {
+                new_guess(SHORT, "keep it short")
+            }
+        });
+        let guesses = guess_read(&stand, &listed, &ask).await;
+        assert_eq!(guesses.len(), 1, "{guesses:?}");
+        assert_eq!(guesses[0].status, session_guesses::Status::Pattern);
+        assert_eq!(guesses[0].evidence.len(), 2);
+        // The second call was given the guess, with its id.
+        let calls = ask.guess_calls.lock().unwrap();
+        assert!(calls[1].contains(&session_guesses::id_of(SHORT)));
+        assert!(!calls[0].contains("[g"));
+    }
+
+    #[tokio::test]
+    async fn an_answer_with_no_quote_is_not_counted() {
+        let stand = Stand::new("noquote");
+        let listed = vec![
+            stand.session("s0", 0, &typed("keep it short please")),
+            stand.session("s1", 1, &typed("something else")),
+            stand.session("s2", 2, &typed("and another thing")),
+        ];
+        let ask = Script::new(|user| match user.matches("=== ").count() {
+            _ if user.contains("something else") => verdict(SHORT, "holds", ""),
+            // The quote is the guess as it is on the list, not the person's words.
+            _ if user.contains("another thing") => verdict(SHORT, "holds", SHORT),
+            _ => new_guess(SHORT, "keep it short"),
+        });
+        let guesses = guess_read(&stand, &listed, &ask).await;
+        assert_eq!(guesses.len(), 1);
+        assert_eq!(guesses[0].evidence.len(), 1);
+        assert_eq!(guesses[0].status, session_guesses::Status::Seen);
+
+        // A new guess with no quote, or a quote that is not in the text, is not added.
+        let stand = Stand::new("noquote-new");
+        let listed = vec![stand.session("s0", 0, &typed("hello there"))];
+        let ask = Script::new(|_| {
+            serde_json::json!({"new": [
+                {"text": "Likes decks.", "quote": ""},
+                {"text": "Likes tea.", "quote": "I love tea very much"}
+            ]})
+            .to_string()
+        });
+        assert!(guess_read(&stand, &listed, &ask).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_that_says_nothing_leaves_a_guess_as_it_was() {
+        let stand = Stand::new("silent");
+        let listed = vec![
+            stand.session("s0", 0, &typed("add screenshots to the deck")),
+            stand.session("s1", 1, &typed("fix the borrow checker error")),
+        ];
+        let ask = Script::new(|user| {
+            if user.contains("borrow checker") {
+                r#"{"answers": [], "new": []}"#.to_owned()
+            } else {
+                new_guess(DECKS, "add screenshots to the deck")
+            }
+        });
+        let guesses = guess_read(&stand, &listed, &ask).await;
+        assert_eq!(guesses.len(), 1);
+        assert_eq!(guesses[0].status, session_guesses::Status::Seen);
+        assert_eq!(guesses[0].evidence.len(), 1);
+        assert_eq!(guesses[0].text, DECKS);
+    }
+
+    #[tokio::test]
+    async fn a_later_not_anymore_breaks_a_guess_held_before() {
+        let stand = Stand::new("broken");
+        let listed = vec![
+            stand.session("s0", 0, &typed("keep it short please")),
+            stand.session("s1", 1, &typed("short again, I said short")),
+            stand.session("s2", 2, &typed("not anymore, write it long")),
+        ];
+        let ask = Script::new(|user| {
+            if user.contains("not anymore") {
+                verdict(SHORT, "broken", "not anymore")
+            } else if user.contains("[g") {
+                verdict(SHORT, "holds", "I said short")
+            } else {
+                new_guess(SHORT, "keep it short")
+            }
+        });
+        let guesses = guess_read(&stand, &listed, &ask).await;
+        assert_eq!(guesses[0].status, session_guesses::Status::Broken);
+        // A broken guess is not handed to the next calls.
+        let user = session_guesses::prompt(&Guessing::default(), &guesses, "");
+        assert!(!user.contains("[g"));
+    }
+
+    #[tokio::test]
+    async fn a_rule_in_a_rules_file_is_a_pattern_at_once() {
+        let stand = Stand::new("rule");
+        stand
+            .workspace
+            .write("history/rules/user/CLAUDE.md", "Always answer briefly.\n")
+            .unwrap();
+        stand
+            .workspace
+            .write(
+                crate::rules_files::RULES_INDEX,
+                r#"{"truncated": false, "files": [{"copy": "history/rules/user/CLAUDE.md"}]}"#,
+            )
+            .unwrap();
+        let ask = Script::new(|user| {
+            assert!(user.contains("Always answer briefly"));
+            new_guess("The person wants brief answers.", "Always answer briefly.")
+        });
+        let guesses = guess_read(&stand, &[], &ask).await;
+        assert_eq!(guesses.len(), 1);
+        assert_eq!(guesses[0].status, session_guesses::Status::Pattern);
+        assert!(guesses[0].evidence[0].rule);
+        // Read once: a second run asks nothing about the same file.
+        let again = Script::new(|_| panic!("asked again"));
+        assert_eq!(guess_read(&stand, &[], &again).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_run_stopped_between_rounds_keeps_its_answers() {
+        let stand = Stand::new("kept");
+        let listed = vec![
+            stand.session("s0", 0, &typed("keep it short please")),
+            stand.session("s1", 1, &typed("short again, I said short")),
+        ];
+        let first = Script::new(|_| new_guess(SHORT, "keep it short"));
+        let calls = AtomicUsize::new(0);
+        read_in_rounds(
+            &stand.workspace,
+            &listed,
+            &first,
+            ONE_EACH,
+            &|| calls.fetch_add(1, Ordering::SeqCst) >= 3,
+            &Counter::default(),
+            Some(&Guessing::default()),
+        )
+        .await
+        .unwrap();
+        let ask = Script::new(|_| verdict(SHORT, "holds", "I said short"));
+        let guesses = guess_read(&stand, &listed, &ask).await;
+        assert_eq!(guesses.len(), 1);
+        assert_eq!(guesses[0].evidence.len(), 2, "{guesses:?}");
+    }
+
+    #[tokio::test]
+    async fn only_the_words_the_person_typed_count_as_a_quote() {
+        let stand = Stand::new("typed");
+        let body = "[2026-12-01T10:00:00Z] assistant:\nI will keep answers short from now on\n\n\
+                    [2026-12-01T10:01:00Z] user (unattended):\nreport the status of the build\n\n\
+                    [2026-12-01T10:02:00Z] user (typed by a person):\nthanks\n";
+        let listed = vec![stand.session("s0", 0, body)];
+        // The assistant's words, an unattended turn, a label and the header are not the person's.
+        for quote in [
+            "keep answers short from now on",
+            "report the status of the build",
+            "typed by a person",
+            "first: 2026-12-01",
+        ] {
+            let ask = Script::new(move |_| new_guess("The person wants short answers.", quote));
+            assert!(
+                guess_read(&stand, &listed, &ask).await.is_empty(),
+                "{quote} was counted"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_order_of_the_sessions_decides_not_the_order_of_the_list() {
+        let stand = Stand::new("listed-order");
+        // Listed latest first: hold, hold, break, hold by time is still Seen after the last hold.
+        let mut listed = vec![
+            stand.session("s0", 0, &typed("keep it short please")),
+            stand.session("s1", 1, &typed("short again, I said short")),
+            stand.session("s2", 2, &typed("not anymore, write it long")),
+            stand.session("s3", 3, &typed("short once more, truly short")),
+        ];
+        listed.reverse();
+        let ask = Script::new(|prompt| {
+            // Only the sessions part: the list of guesses above it quotes earlier answers.
+            let user = prompt.split("Sessions:").nth(1).unwrap_or_default();
+            if user.contains("not anymore") {
+                verdict(SHORT, "broken", "not anymore")
+            } else if user.contains("once more") {
+                // The broken guess is no longer on the list, so the call proposes it again.
+                new_guess(SHORT, "truly short")
+            } else if user.contains("again") {
+                verdict(SHORT, "holds", "I said short")
+            } else {
+                new_guess(SHORT, "keep it short")
+            }
+        });
+        let guesses = guess_read(&stand, &listed, &ask).await;
+        // One hold after the break is not two.
+        assert_eq!(guesses[0].status, session_guesses::Status::Seen);
+        let sessions: Vec<&str> = guesses[0]
+            .evidence
+            .iter()
+            .map(|e| e.session.as_str())
+            .collect();
+        assert_eq!(
+            sessions,
+            [
+                "claude-code/s0",
+                "claude-code/s1",
+                "claude-code/s2",
+                "claude-code/s3"
+            ]
+        );
+        assert_eq!(
+            guesses[0].evidence[2].verdict,
+            session_guesses::Verdict::Broken
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_that_gave_no_json_is_asked_again_by_the_next_run() {
+        let stand = Stand::new("nojson");
+        let listed = vec![stand.session("s0", 0, &typed("keep it short please"))];
+        let bad = Script::new(|_| "I agree with everything.".to_owned());
+        assert!(guess_read(&stand, &listed, &bad).await.is_empty());
+        let good = Script::new(|_| new_guess(SHORT, "keep it short"));
+        assert_eq!(guess_read(&stand, &listed, &good).await.len(), 1);
+        // Now both are kept: a third run asks nothing.
+        let none = Script::new(|_| panic!("asked again"));
+        assert_eq!(guess_read(&stand, &listed, &none).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_answer_names_its_session_by_the_frame_line_it_was_given() {
+        let stand = Stand::new("frame");
+        let listed = vec![
+            stand.session("s0", 0, &typed("keep it short please")),
+            stand.session("s1", 0, &typed("keep it short please")),
+        ];
+        let ask = Script::new(|user| {
+            let frame = user
+                .lines()
+                .rfind(|line| line.starts_with("=== "))
+                .unwrap()
+                .to_owned();
+            serde_json::json!({"new": [{
+                "text": SHORT, "quote": "keep it short", "session": frame
+            }]})
+            .to_string()
+        });
+        let both = Limits {
+            call: 1000,
+            round: 1,
+        };
+        let guesses = guess_read_with(&stand, &listed, &ask, both).await;
+        // Both sessions hold the same words; the frame line says which one the answer is from.
+        assert_eq!(guesses[0].evidence.len(), 1);
+        assert!(guesses[0].evidence[0].session.ends_with("/s1"));
     }
 }

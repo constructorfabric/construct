@@ -1051,6 +1051,10 @@ struct Notes {
 #[async_trait::async_trait]
 impl construct_agent::activity::label::Ask for Notes {
     async fn ask(&self, _system: &str, user: &str) -> construct_agent::activity::label::Answer {
+        if user.starts_with("Profile so far:") {
+            // The call about the guesses: nothing to confirm or add, and not a notes reading.
+            return construct_agent::activity::label::Answer::Text("{}".into());
+        }
         self.asked.lock().unwrap().push(user.to_owned());
         if self.unavailable {
             construct_agent::activity::label::Answer::Unavailable
