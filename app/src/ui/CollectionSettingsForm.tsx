@@ -95,7 +95,9 @@ export function CollectionSettingsForm({
       </Text>
       {sample && (
         <Text tone="muted" className={styles.detail}>
-          {t('CollectionSettingsForm.Cant', { what: t(`CollectionSettingsForm.Cant.${tool}`) })}
+          {t('CollectionSettingsForm.Sample.Cant', {
+            what: t(`CollectionSettingsForm.Sample.Cant.${tool}`),
+          })}
         </Text>
       )}
     </div>

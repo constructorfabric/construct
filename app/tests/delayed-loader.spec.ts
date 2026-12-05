@@ -473,6 +473,9 @@ test('the Settings page waits for the state of the dashboard setup as well', asy
       setup.release();
       await expect(page.locator('#collection-section-title')).toBeVisible();
       await expect(page.locator('#settings-loading')).toHaveCount(0);
+      // The setup answered: its section is on the Dashboard tab.
+      await page.getByRole('tab', { name: 'Dashboard', exact: true }).click();
+      await expect(page.locator('#setup-section-title')).toBeVisible();
     },
     { gates: { setup: setup.promise } },
   );

@@ -18,6 +18,7 @@ import type { AgentStatus, Connector, Part, ScreenCollection } from '../agent-st
 import { t } from '../translation';
 import styles from './app.module.css';
 import { useDelayedLoader } from './components/useDelayedLoader';
+import { allWorking } from './collection-problems';
 import { connectorName } from './connector-name';
 import { connectorTones, screenTones, tones } from './state-tones';
 
@@ -196,13 +197,7 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
     answer?.state === 'running' &&
     (answer.database?.state === 'failed' || answer.construct?.state === 'failed');
   const status = skeletonShown && answer?.state === 'running' && !failedPart ? null : answer;
-  const allWorking =
-    status?.state === 'running' &&
-    status.database?.state !== 'failed' &&
-    status.construct?.state !== 'failed' &&
-    status.database?.state !== 'starting' &&
-    status.construct?.state !== 'starting' &&
-    (status.connectors ?? []).every((c) => c.state !== 'failed');
+  const working = status !== null && allWorking(status);
   return (
     <>
       <div className={styles.pageHead}>
@@ -210,8 +205,8 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
           {t('StatusPage.Title')}
         </Heading>
         {status !== null && (
-          <Badge id="status-summary" variant={allWorking ? 'success' : 'warning'} dot>
-            {allWorking ? t('StatusPage.AllWorking') : t('StatusPage.NeedsAttention')}
+          <Badge id="status-summary" variant={working ? 'success' : 'warning'} dot>
+            {working ? t('StatusPage.AllWorking') : t('StatusPage.NeedsAttention')}
           </Badge>
         )}
       </div>
