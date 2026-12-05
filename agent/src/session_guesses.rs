@@ -36,7 +36,7 @@ pub const LIST: &str = "setup-notes/guesses.json";
 /// The most of an answers file that is read back.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// The shortest quote that counts, in characters, whitespace squeezed.
-const MIN_QUOTE: usize = 6;
+pub(crate) const MIN_QUOTE: usize = 6;
 /// The longest quote and guess that are kept, in characters.
 const MAX_TEXT: usize = 600;
 /// How many guesses at most a call may add.
@@ -213,7 +213,7 @@ pub(crate) fn squeeze(text: &str) -> String {
         .to_lowercase()
 }
 
-fn cut(text: &str) -> String {
+pub(crate) fn cut(text: &str) -> String {
     text.trim().chars().take(MAX_TEXT).collect()
 }
 
@@ -241,6 +241,23 @@ fn shown(guesses: &[Guess]) -> (Vec<&Guess>, bool) {
         kept.push(guess);
     }
     (kept, false)
+}
+
+/// A quote of an answer as it is kept, and as it is searched for (see [`squeeze`]); none when it is
+/// too short to count.
+pub(crate) fn quote_key(quote: &str) -> Option<(String, String)> {
+    let quote = cut(quote);
+    let wanted = squeeze(&quote);
+    (wanted.chars().count() >= MIN_QUOTE).then_some((quote, wanted))
+}
+
+/// The answers a status is made of, oldest first: those after the last break.
+pub(crate) fn current(evidence: &[Evidence]) -> &[Evidence] {
+    let from = evidence
+        .iter()
+        .rposition(|e| e.verdict == Verdict::Broken)
+        .map_or(0, |at| at + 1);
+    &evidence[from..]
 }
 
 /// The user message of a call: the profile, the guesses, then the sessions.
@@ -278,11 +295,7 @@ fn checked(answer: &str, known: &BTreeSet<String>, sources: &[Source]) -> Option
     let object = json_object(answer)?;
     let mut events = Vec::new();
     let find = |quote: &str, named: &str| -> Option<Evidence> {
-        let quote = cut(quote);
-        let wanted = squeeze(&quote);
-        if wanted.chars().count() < MIN_QUOTE {
-            return None;
-        }
+        let (quote, wanted) = quote_key(quote)?;
         let holds = |s: &&Source| s.quotable.contains(&wanted);
         // The unit the answer names (its `===` line or its key) when it holds the quote, else the
         // first that does.
@@ -567,11 +580,7 @@ fn status_of(evidence: &[Evidence]) -> Status {
     if last.verdict == Verdict::Broken {
         return Status::Broken;
     }
-    let from = evidence
-        .iter()
-        .rposition(|e| e.verdict == Verdict::Broken)
-        .map_or(0, |at| at + 1);
-    let held = &evidence[from..];
+    let held = current(evidence);
     if held.iter().any(|e| e.rule) || held.len() >= PATTERN_SESSIONS {
         Status::Pattern
     } else {

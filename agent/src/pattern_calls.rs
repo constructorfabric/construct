@@ -26,7 +26,9 @@ use serde_json::Value;
 use crate::activity::label::{Answer, Ask};
 use crate::chat::Counter;
 use crate::session_files::Listed;
-use crate::session_guesses::{self, Guess, Guessing, Status, json_object, squeeze};
+use crate::session_guesses::{
+    self, Guess, Guessing, Status, current, cut, json_object, quote_key, squeeze,
+};
 use crate::session_notes::{self, Error, Limits};
 use crate::workspace::{Error as WorkspaceError, Workspace};
 
@@ -34,8 +36,6 @@ use crate::workspace::{Error as WorkspaceError, Workspace};
 pub const FILE: &str = "patterns.json";
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_NOTES_FILE: u64 = 1024 * 1024;
-/// The longest pattern and quote, in characters.
-const MAX_TEXT: usize = 600;
 /// The most quotes a pattern keeps.
 const MAX_QUOTES: usize = 10;
 
@@ -104,10 +104,6 @@ fn key_of(listed: &Listed) -> String {
     format!("{}/{}@{}", listed.tool, listed.session, listed.last)
 }
 
-fn cut(text: &str) -> String {
-    text.trim().chars().take(MAX_TEXT).collect()
-}
-
 /// The notes of the sessions in `sessions` (`tool/session`) that the notes folder holds, each file
 /// once.
 fn notes_of(workspace: &Workspace, sessions: &BTreeSet<&str>) -> String {
@@ -145,7 +141,7 @@ fn notes_of(workspace: &Workspace, sessions: &BTreeSet<&str>) -> String {
 #[must_use]
 pub fn prompt(guess: &Guess, notes: &str) -> String {
     let mut text = format!("Guess: {}\n\nQuotes:\n", guess.text.replace('\n', " "));
-    for evidence in &guess.evidence {
+    for evidence in current(&guess.evidence) {
         let _ = writeln!(
             text,
             "[{}] \"{}\"",
@@ -173,15 +169,8 @@ fn read_answer(
         .map(cut)
         .filter(|text| !text.is_empty() && !text.contains('\n'))
         .unwrap_or_else(|| cut(&guess.text));
-    let own = || {
-        guess.evidence.iter().map(|e| Quote {
-            quote: cut(&e.quote),
-            session: e.session.clone(),
-        })
-    };
     // Where a quote may be found: the quotes of the guess, then the notes of each session.
-    let mut sources: Vec<(String, String)> = guess
-        .evidence
+    let mut sources: Vec<(String, String)> = current(&guess.evidence)
         .iter()
         .map(|e| (e.session.clone(), squeeze(&e.quote)))
         .collect();
@@ -197,14 +186,13 @@ fn read_answer(
         .into_iter()
         .flatten()
     {
-        let quote = cut(item
-            .get("quote")
-            .and_then(Value::as_str)
-            .unwrap_or_default());
-        let wanted = squeeze(&quote);
-        if wanted.chars().count() < 6 {
+        let Some((quote, wanted)) = quote_key(
+            item.get("quote")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        ) else {
             continue;
-        }
+        };
         let named = item
             .get("session")
             .and_then(Value::as_str)
@@ -227,7 +215,7 @@ fn read_answer(
         }
     }
     if quotes.is_empty() {
-        quotes = own().take(MAX_QUOTES).collect();
+        quotes = own_quotes(guess);
     }
     Some(Pattern {
         id: guess.id.clone(),
@@ -236,17 +224,50 @@ fn read_answer(
     })
 }
 
-/// One call that writes the pattern of `guess`, from its own notes and quotes.
-///
-/// # Errors
-/// [`Error::Unavailable`] when the model gave no answer worth reading.
+/// The quotes of `guess` since its last break.
+fn own_quotes(guess: &Guess) -> Vec<Quote> {
+    current(&guess.evidence)
+        .iter()
+        .take(MAX_QUOTES)
+        .map(|e| Quote {
+            quote: cut(&e.quote),
+            session: e.session.clone(),
+        })
+        .collect()
+}
+
+/// The pattern of `guess` as it stands, with no call: its own text and quotes.
+fn fallback(guess: &Guess) -> Pattern {
+    Pattern {
+        id: guess.id.clone(),
+        text: cut(&guess.text),
+        quotes: own_quotes(guess),
+    }
+}
+
+/// `text` cut to at most `max` bytes, on a character boundary.
+fn clip(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// One call that writes the pattern of `guess`, from its own notes and quotes. The notes are cut
+/// so that the call is at most `max` bytes. A call the model refuses, does not answer, or answers
+/// with something that is not a JSON object gives the guess's own text and quotes.
 pub async fn write_pattern(
     workspace: &Workspace,
     guess: &Guess,
     ask: &dyn Ask,
     meter: &Counter,
-) -> Result<Pattern, Error> {
-    let sessions: BTreeSet<&str> = guess.evidence.iter().map(|e| e.session.as_str()).collect();
+    max: usize,
+) -> Pattern {
+    let sessions: BTreeSet<&str> = current(&guess.evidence)
+        .iter()
+        .map(|e| e.session.as_str())
+        .collect();
     let by_session: Vec<(String, String)> = sessions
         .iter()
         .map(|&session| {
@@ -257,14 +278,15 @@ pub async fn write_pattern(
         })
         .collect();
     let notes = notes_of(workspace, &sessions);
-    let user = prompt(guess, &notes);
+    let room = max.saturating_sub(prompt(guess, "").len() + INSTRUCTION.len());
+    let user = prompt(guess, clip(&notes, room));
     meter.sent(INSTRUCTION.len() + user.len());
     match ask.ask(INSTRUCTION, &user).await {
         Answer::Text(answer) => {
             meter.received(answer.len());
-            read_answer(&answer, guess, &by_session).ok_or(Error::Unavailable)
+            read_answer(&answer, guess, &by_session).unwrap_or_else(|| fallback(guess))
         }
-        Answer::Refused | Answer::Unavailable => Err(Error::Unavailable),
+        Answer::Refused | Answer::Unavailable => fallback(guess),
     }
 }
 
@@ -274,8 +296,10 @@ pub async fn write_pattern(
 /// read ends. With no new session nothing is asked and nothing is written.
 ///
 /// # Errors
-/// [`Error::Unavailable`] when a call got no answer (nothing is kept then, and the next read takes
-/// the same sessions again), [`Error::Workspace`] when the files cannot be read or written.
+/// [`Error::Unavailable`] when a call of the guess check got no answer (nothing is kept then, and
+/// the next read takes the same sessions again), [`Error::Workspace`] when the files cannot be read
+/// or written. A pattern call with no usable answer is not an error: the pattern is the guess as
+/// it stands.
 pub async fn read_new(
     workspace: &Workspace,
     listed: &[Listed],
@@ -299,16 +323,9 @@ pub async fn read_new(
         return Ok(report);
     }
     session_guesses::seed(workspace, &state.guesses)?;
-    let read = session_notes::read_in_rounds_with(
-        workspace,
-        &new,
-        ask,
-        limits,
-        stop,
-        meter,
-        Some(guessing),
-    )
-    .await?;
+    let read =
+        session_notes::read_in_rounds(workspace, &new, ask, limits, stop, meter, Some(guessing))
+            .await?;
     if read.stopped {
         report.stopped = true;
         return Ok(report);
@@ -321,22 +338,30 @@ pub async fn read_new(
     let mut patterns: Vec<Pattern> = Vec::new();
     let mut again: Vec<&Guess> = Vec::new();
     for guess in guesses.iter().filter(|g| g.status == Status::Pattern) {
-        let hit = guess.evidence.iter().any(|e| touched.contains(&e.session));
+        let hit = current(&guess.evidence)
+            .iter()
+            .any(|e| touched.contains(&e.session));
         match state.patterns.iter().find(|p| p.id == guess.id) {
             Some(pattern) if !hit => patterns.push(pattern.clone()),
             _ => again.push(guess),
         }
     }
-    let written = join_all(
-        again
-            .iter()
-            .map(|guess| write_pattern(workspace, guess, ask, meter)),
-    )
-    .await;
-    for pattern in written {
-        let pattern = pattern?;
-        report.rewritten.push(pattern.id.clone());
-        patterns.push(pattern);
+    // At most `limits.round` calls run together, and a stop is read before each round.
+    for round in again.chunks(limits.round.max(1)) {
+        if stop() {
+            report.stopped = true;
+            return Ok(report);
+        }
+        let written = join_all(
+            round
+                .iter()
+                .map(|guess| write_pattern(workspace, guess, ask, meter, limits.call)),
+        )
+        .await;
+        for pattern in written {
+            report.rewritten.push(pattern.id.clone());
+            patterns.push(pattern);
+        }
     }
     state.read.extend(new.iter().map(key_of));
     state.guesses = guesses;
@@ -355,7 +380,7 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
-    use crate::session_guesses::id_of;
+    use crate::session_guesses::{Evidence, Verdict, id_of};
 
     const DECKS: &str = "I make decks in markdown first";
     const TESTS: &str = "I run the tests before I push";
@@ -376,7 +401,10 @@ mod tests {
         }
 
         /// The session files of a run, written again as `history` is removed after each run.
-        fn session(&self, id: &str, minute: u32, last: u32, body: &str) -> Listed {
+        fn session(&self, id: &str, minute: u32, last: u32, said: &str) -> Listed {
+            // The turn of a person, as a session file has it.
+            let said = said.strip_prefix("person: ").unwrap_or(said);
+            let body = format!("[2026-12-01T10:{minute:02}:00Z] user (typed by a person):\n{said}");
             let first = format!("2026-12-01T10:{minute:02}:00Z");
             let last = format!("2026-12-01T10:{last:02}:00Z");
             let text = format!(
@@ -397,6 +425,7 @@ mod tests {
         /// What the end of a run does: the session files and the notes go.
         fn end_run(&self) {
             self.workspace.remove_all("history").unwrap();
+            self.workspace.remove_all(session_notes::DIR).unwrap();
         }
 
         async fn read(&self, listed: &[Listed], ask: &dyn Ask) -> Report {
@@ -525,20 +554,6 @@ mod tests {
         let pattern_calls = fake.calls("pattern").len();
         let mut second: Vec<Listed> = first.to_vec();
         second.push(stand.session("e", 5, 5, "person: one more deck, markdown first"));
-        // The files of the old sessions are in the run again, and are not read.
-        for old in &first {
-            let _ = stand.session(&old.session, 0, 0, "x");
-        }
-        let second: Vec<Listed> = second
-            .into_iter()
-            .map(|mut l| {
-                // Same sessions as before: the end of the last record is what tells them apart.
-                if let Some(old) = first.iter().find(|f| f.session == l.session) {
-                    l.last.clone_from(&old.last);
-                }
-                l
-            })
-            .collect();
         let report = stand.read(&second, &fake).await;
 
         assert_eq!(report.new_sessions, 1);
@@ -609,32 +624,169 @@ mod tests {
         let decks = calls.iter().find(|c| c.contains(DECKS)).unwrap();
         assert!(decks.contains("markdown first"));
         assert!(!decks.contains("test suite") && !decks.contains(TESTS));
-        assert!(decks.contains("claude-code/a") && !decks.contains("claude-code/c"));
+        assert!(decks.contains("notes on === claude-code/a"));
+        assert!(decks.contains("notes on === claude-code/b"));
+        assert!(!decks.contains("claude-code/c"));
         let tests = calls.iter().find(|c| c.contains(TESTS)).unwrap();
         assert!(!tests.contains("markdown") && !tests.contains(DECKS));
     }
 
-    #[test]
-    fn a_quote_the_call_was_not_given_does_not_count() {
-        let guess = Guess {
+    fn evidence(session: &str, verdict: Verdict, quote: &str) -> Evidence {
+        Evidence {
+            session: session.into(),
+            time: "t".into(),
+            verdict,
+            quote: quote.into(),
+            unit: String::new(),
+            rule: false,
+        }
+    }
+
+    fn short_guess(evidence: Vec<Evidence>) -> Guess {
+        Guess {
             id: "g".into(),
             text: "I like short answers".into(),
             kind: None,
             status: Status::Pattern,
-            evidence: vec![session_guesses::Evidence {
-                session: "t/s".into(),
-                time: "t".into(),
-                verdict: session_guesses::Verdict::Holds,
-                quote: "keep it short please".into(),
-                rule: false,
-            }],
-        };
+            evidence,
+        }
+    }
+
+    /// A model that always gives the same answer.
+    struct Reply(fn() -> Answer);
+
+    #[async_trait]
+    impl Ask for Reply {
+        async fn ask(&self, _: &str, _: &str) -> Answer {
+            (self.0)()
+        }
+    }
+
+    #[test]
+    fn a_quote_is_counted_by_its_match_and_one_not_given_is_not() {
+        let guess = short_guess(vec![
+            evidence("t/s", Verdict::Holds, "keep it short please"),
+            evidence("t/u", Verdict::Holds, "answer in two lines"),
+        ]);
+        // The first quote differs from the given one in case and wrapping only; the second is made up.
         let answer = r#"{"pattern": "I like it short.", "quotes": [
-            {"quote": "Keep it short, please", "session": "t/s"},
+            {"quote": "Keep it\nSHORT please", "session": "t/s"},
             {"quote": "made up words here", "session": "t/s"}]}"#;
         let pattern = read_answer(answer, &guess, &[]).unwrap();
         assert_eq!(pattern.text, "I like it short.");
-        assert_eq!(pattern.quotes.len(), 1);
-        assert_eq!(pattern.quotes[0].session, "t/s");
+        // The fallback would give both quotes of the guess; one is the model's own, so it was counted.
+        assert_eq!(
+            pattern.quotes,
+            [Quote {
+                quote: "Keep it\nSHORT please".into(),
+                session: "t/s".into()
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_with_no_usable_answer_gives_the_guess_as_it_stands() {
+        let stand = Stand::new("fallback");
+        let guess = short_guess(vec![
+            evidence("t/s", Verdict::Holds, "keep it short please"),
+            evidence("t/u", Verdict::Holds, "answer in two lines"),
+        ]);
+        let replies: [fn() -> Answer; 3] = [
+            || Answer::Refused,
+            || Answer::Unavailable,
+            || Answer::Text("sorry, no".into()),
+        ];
+        for reply in replies {
+            let pattern = write_pattern(
+                &stand.workspace,
+                &guess,
+                &Reply(reply),
+                &Counter::default(),
+                100_000,
+            )
+            .await;
+            assert_eq!(pattern.text, "I like short answers");
+            assert_eq!(pattern.quotes.len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_break_discarded_is_not_shown_nor_kept() {
+        let stand = Stand::new("broken");
+        let guess = short_guess(vec![
+            evidence("t/a", Verdict::Holds, "old habit before the break"),
+            evidence("t/b", Verdict::Broken, "not anymore, never again"),
+            evidence("t/c", Verdict::Holds, "keep it short please"),
+            evidence("t/d", Verdict::Holds, "answer in two lines"),
+        ]);
+        let pattern = write_pattern(
+            &stand.workspace,
+            &guess,
+            &Reply(|| Answer::Refused),
+            &Counter::default(),
+            100_000,
+        )
+        .await;
+        let user = prompt(&guess, "");
+        for gone in ["old habit", "not anymore"] {
+            assert!(!user.contains(gone));
+            assert!(pattern.quotes.iter().all(|q| !q.quote.contains(gone)));
+        }
+        let sessions: Vec<&str> = pattern.quotes.iter().map(|q| q.session.as_str()).collect();
+        assert_eq!(sessions, ["t/c", "t/d"]);
+    }
+
+    #[tokio::test]
+    async fn the_notes_are_cut_so_that_the_call_fits_its_size() {
+        let stand = Stand::new("size");
+        let fake = Fake::default();
+        let guess = short_guess(vec![evidence(
+            "claude-code/a",
+            Verdict::Holds,
+            "keep it short please",
+        )]);
+        let notes = format!(
+            "x\n\n=== claude-code/a@1 ===\n{}\n",
+            "long notes ".repeat(500)
+        );
+        stand
+            .workspace
+            .write(&format!("{}/n.md", session_notes::DIR), &notes)
+            .unwrap();
+        let max = INSTRUCTION.len() + 400;
+        write_pattern(&stand.workspace, &guess, &fake, &Counter::default(), max).await;
+        let calls = fake.calls("pattern");
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].len() <= 400 && calls[0].contains("long notes"));
+    }
+
+    #[tokio::test]
+    async fn a_stop_between_rounds_of_pattern_calls_keeps_nothing() {
+        let stand = Stand::new("stop");
+        let fake = Fake::default();
+        let listed = [
+            stand.session("a", 1, 1, "person: put the deck in markdown first"),
+            stand.session("b", 2, 2, "person: the deck again, markdown first"),
+            stand.session("c", 3, 3, "person: run the test suite before the push"),
+            stand.session("d", 4, 4, "person: did you run the test suite yet"),
+        ];
+        let limits = Limits {
+            round: 1,
+            ..Limits::default()
+        };
+        let report = read_new(
+            &stand.workspace,
+            &listed,
+            &fake,
+            limits,
+            &|| !fake.calls("pattern").is_empty(),
+            &Counter::default(),
+            &Guessing::default(),
+        )
+        .await
+        .unwrap();
+        assert!(report.stopped);
+        assert_eq!(fake.calls("pattern").len(), 1);
+        assert_eq!(load(&stand.workspace), State::default());
     }
 }
