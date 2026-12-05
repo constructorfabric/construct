@@ -271,6 +271,9 @@ struct Inner {
     /// What reads the sessions for the notes: the model the person chose, whatever the harness.
     /// Without it a run reads no notes and builds the dashboard as it always did.
     notes: Option<Arc<dyn Ask>>,
+    /// Where the person's agents keep their rules, copied into the run's folder. Without it no
+    /// rules are copied.
+    rules: Option<crate::rules_files::Roots>,
 }
 
 /// The setup job. Cheap to clone.
@@ -310,6 +313,7 @@ impl SetupJob {
                 tools: ToolCount::default(),
                 active: AtomicBool::new(false),
                 notes: None,
+                rules: None,
             }),
         };
         // Files kept aside are put back whatever the state says: a run that ended could not put
@@ -338,6 +342,16 @@ impl SetupJob {
     pub fn with_notes(mut self, ask: Arc<dyn Ask>) -> Self {
         if let Some(inner) = Arc::get_mut(&mut self.inner) {
             inner.notes = Some(ask);
+        }
+        self
+    }
+
+    /// Copy the rules files of the person's agents (see [`crate::rules_files`]) into the run's
+    /// folder, next to the session files.
+    #[must_use]
+    pub fn with_rules(mut self, roots: crate::rules_files::Roots) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.rules = Some(roots);
         }
         self
     }
@@ -647,6 +661,10 @@ impl Inner {
         };
         if files.sessions() == 0 {
             return End::Failed("there is no session to read in this period".into());
+        }
+        if let Some(roots) = &self.rules {
+            // Only a help to the session: a failure here leaves the run as it was without it.
+            let _ = files.add_rules(roots);
         }
         if self.stopped() {
             return End::Cancelled;

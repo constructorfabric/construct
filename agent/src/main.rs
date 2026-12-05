@@ -599,6 +599,10 @@ fn with_setup_job(
         Some(gateway) => job.with_notes(std::sync::Arc::new(gateway)),
         None => job,
     };
+    let job = match construct_agent::rules_files::Roots::from_env() {
+        Some(roots) => job.with_rules(roots),
+        None => job,
+    };
     (server.with_setup(job.clone()), Some(job))
 }
 
