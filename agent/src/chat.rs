@@ -163,6 +163,11 @@ impl Chat {
         })
     }
 
+    /// The runtime the answers run on.
+    pub(crate) fn handle(&self) -> &Handle {
+        self.core.handle()
+    }
+
     /// Read at most `limit` bytes from the provider for one answer; for the tests, since the
     /// default is the crate's. Call it before the chat is cloned.
     #[must_use]

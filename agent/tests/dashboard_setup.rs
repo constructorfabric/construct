@@ -329,7 +329,7 @@ fn run_on_claude_code(model_kept: bool) {
     let blocks = message["message"]["content"].as_array().unwrap();
     assert_eq!(blocks[0]["text"], CLAUDE_INSTRUCTION);
     assert_eq!(blocks[1]["text"], "Set up my dashboard.");
-    // Its rules: the file tools in the workspace folder only, `history` closed to writes and its
+    // Its rules: the file tools in the workspace folder only, `history` and `setup-notes` closed to writes and its
     // own `.claude` to every tool, no shell, no sub-agents, and no settings file of the person.
     let args = stand.claude_args(1);
     let root = std::fs::canonicalize(stand.base.join("data/workspace")).unwrap();
@@ -348,6 +348,8 @@ fn run_on_claude_code(model_kept: bool) {
         "Agent".to_string(),
         format!("Write(//{root}/history/**)"),
         format!("Edit(//{root}/history/**)"),
+        format!("Write(//{root}/setup-notes/**)"),
+        format!("Edit(//{root}/setup-notes/**)"),
         format!("Read(//{root}/.claude/**)"),
         format!("Glob(//{root}/.claude/**)"),
         format!("Grep(//{root}/.claude/**)"),
@@ -1038,6 +1040,141 @@ fn a_model_that_refuses_fails_the_run_with_a_plain_reason() {
             .starts_with("the session failed")
     );
     assert_untouched(&stand, &before);
+}
+
+/// An answerer for the notes that keeps what it was asked.
+struct Notes {
+    asked: std::sync::Mutex<Vec<String>>,
+    unavailable: bool,
+}
+
+#[async_trait::async_trait]
+impl construct_agent::activity::label::Ask for Notes {
+    async fn ask(&self, _system: &str, user: &str) -> construct_agent::activity::label::Answer {
+        self.asked.lock().unwrap().push(user.to_owned());
+        if self.unavailable {
+            construct_agent::activity::label::Answer::Unavailable
+        } else {
+            construct_agent::activity::label::Answer::Text("a note: \"quote\"".into())
+        }
+    }
+}
+
+fn wait_for_job(job: &construct_agent::dashboard_setup::SetupJob, state: &str) -> Value {
+    let mut last = Value::Null;
+    wait_for(state, || {
+        last = job.status();
+        last["state"] == state
+    });
+    last
+}
+
+#[test]
+fn a_run_with_notes_reads_every_session_in_time_order_then_builds_the_dashboard_and_removes_all() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes.clone());
+    let _ = job.start("");
+    wait_for_job(&job, "done");
+
+    let asked = notes.asked.lock().unwrap().concat();
+    // The made-up sessions, from the real session files, oldest first by the time in their headers.
+    let firsts: Vec<&str> = asked
+        .lines()
+        .filter_map(|line| line.strip_prefix("first: "))
+        .collect();
+    assert_eq!(firsts.len(), 3, "{asked}");
+    assert!(firsts.iter().all(|first| !first.is_empty()));
+    assert!(
+        firsts.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{firsts:?}"
+    );
+    // The dashboard is built, and neither the session files nor the notes are left.
+    assert!(stand.read(ACTIVITY_FILE).is_some());
+    assert!(!stand.base.join("data/workspace/history").exists());
+    assert!(!stand.base.join("data/workspace/setup-notes").exists());
+}
+
+#[test]
+fn a_run_whose_model_gives_no_answer_for_the_notes_fails_and_leaves_no_session_files() {
+    let stand = Stand::new(Vec::new());
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: true,
+    });
+    let job = stand.rig.job_with_notes(notes);
+    let _ = job.start("");
+    let failed = wait_for_job(&job, "failed");
+    assert!(failed["error"].as_str().unwrap().contains("no answer"));
+    assert!(!stand.base.join("data/workspace/history").exists());
+}
+
+#[test]
+fn a_failed_run_keeps_its_notes_the_next_run_reads_nothing_again_and_a_done_run_removes_them() {
+    // The first run's session fails; the second one's builds the dashboard.
+    let mut turns = vec![Turn::Error];
+    turns.extend(run_of(&dashboard(&["lab"], &json!({}))));
+    let stand = Stand::new(turns);
+    // A file of the person's own in a folder with a plain name.
+    stand
+        .rig
+        .workspace
+        .write("notes/todo.txt", "buy milk")
+        .unwrap();
+    let notes_dir = stand
+        .base
+        .join("data/workspace")
+        .join(construct_agent::session_notes::DIR);
+    let first = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(first.clone());
+    let _ = job.start("");
+    wait_for_job(&job, "failed");
+    assert!(!first.asked.lock().unwrap().is_empty());
+    // The session files are gone and the notes are kept.
+    assert!(!stand.base.join("data/workspace/history").exists());
+    assert!(notes_dir.is_dir() && std::fs::read_dir(&notes_dir).unwrap().count() > 0);
+
+    let second = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(second.clone());
+    let _ = job.start("");
+    wait_for_job(&job, "done");
+    assert!(
+        second.asked.lock().unwrap().is_empty(),
+        "every session had its notes"
+    );
+    assert!(!notes_dir.exists());
+    assert!(!stand.base.join("data/workspace/history").exists());
+    assert_eq!(stand.read("notes/todo.txt").as_deref(), Some("buy milk"));
+}
+
+#[test]
+fn an_erase_removes_the_notes_a_failed_run_kept() {
+    let stand = Stand::new(vec![Turn::Error]);
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes);
+    let _ = job.start("");
+    wait_for_job(&job, "failed");
+    let notes_dir = stand
+        .base
+        .join("data/workspace")
+        .join(construct_agent::session_notes::DIR);
+    assert!(notes_dir.is_dir());
+
+    job.erase().unwrap();
+
+    assert!(!notes_dir.exists());
 }
 
 #[test]
