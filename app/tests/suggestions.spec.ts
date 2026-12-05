@@ -368,6 +368,43 @@ test('with the agent stopped the page drops its list and its count and says so',
   );
 });
 
+test('one status call that cannot tell keeps the list and the count, and the page reads again when the status is back', async ({
+  session,
+}) => {
+  const all = structuredClone(fresh);
+  const answer = agentAnswer(() => all);
+  let statusBroken = false;
+  await withStandIn(
+    session,
+    (line) => (statusBroken && line === 'status' ? 'not a status' : answer(line)),
+    async (page) => {
+      await expect(sidebarCount(page)).toHaveText('2');
+      await showSuggestions(page);
+      await expect(groupHeadings(page)).toHaveText(['New 2']);
+
+      // The agent still answers, but its status reply cannot be read: the window says `unknown`,
+      // which is not a claim that the agent stopped.
+      statusBroken = true;
+      await expect(page.locator('#sidebar-agent-state-word')).toHaveText('unknown', {
+        timeout: 20_000,
+      });
+      await expect(page.locator('#suggestions-absent')).toHaveCount(0);
+      await expect(groupHeadings(page)).toHaveText(['New 2']);
+      await expect(sidebarCount(page)).toHaveText('2');
+
+      // The person dismissed one meanwhile; the page reads again once the status says which.
+      const [first] = all;
+      if (first === undefined) {
+        throw new Error('the list has no first suggestion');
+      }
+      first.state = 'dismissed';
+      statusBroken = false;
+      await expect(groupHeadings(page)).toHaveText(['New 1', 'Dismissed 1'], { timeout: 20_000 });
+      await expect(sidebarCount(page)).toHaveText('1');
+    },
+  );
+});
+
 test('a suggestion the agent cannot give says so, with no count', async ({ session }) => {
   await withStandIn(
     session,

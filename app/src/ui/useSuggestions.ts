@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { failureWhileNew, newCount as countNew } from '../suggestions-protocol';
 import type { DismissFailure, Suggestion } from '../suggestions-protocol';
+import { createReadOrder } from './read-order';
 
 /** How often the app asks for the suggestions while the agent runs, so the count stays current. */
 const pollMs = 5000;
@@ -33,12 +34,14 @@ export interface Suggestions {
 
 export function useSuggestions(agent: AgentReach): Suggestions {
   const [state, setState] = useState<SuggestionsState>({ kind: 'reading' });
-  // Moves on whenever the agent's reach changes. A read or a Dismiss that began before the move
-  // finds it changed when its answer comes and says nothing: an answer of an agent that has since
-  // stopped must not bring its list back or turn "not running" into a failure.
-  const epoch = useRef(0);
+  // Keeps the answers in order. A read or a Dismiss that began before the agent's reach changed
+  // says nothing when its answer comes: an agent that has since stopped must not bring its list
+  // back or turn "not running" into a failure. And an answer is dropped when a read that began
+  // after it has already been shown, so a poll that was slow cannot bring back a card that the
+  // read after a Dismiss no longer has.
+  const [order] = useState(createReadOrder);
   const read = useCallback(async (): Promise<void> => {
-    const began = epoch.current;
+    const began = order.begin();
     let next: (current: SuggestionsState) => SuggestionsState;
     try {
       const result = await window.constructAgent.getSuggestions();
@@ -56,12 +59,12 @@ export function useSuggestions(agent: AgentReach): Suggestions {
     } catch {
       next = () => ({ kind: 'failed', reason: 'the app could not ask the agent' });
     }
-    if (epoch.current === began) {
+    if (began.shows()) {
       setState(next);
     }
-  }, []);
+  }, [order]);
   useEffect(() => {
-    epoch.current += 1;
+    order.reachChanged();
     if (agent === 'absent') {
       setState({ kind: 'absent' });
     }
@@ -75,10 +78,11 @@ export function useSuggestions(agent: AgentReach): Suggestions {
     return () => {
       clearInterval(timer);
     };
-  }, [agent, read]);
+  }, [agent, read, order]);
   const dismiss = useCallback(
     (id: string): void => {
-      const began = epoch.current;
+      // Only its reach is asked of this one: a Dismiss shows nothing of its own but a failure.
+      const began = order.begin();
       // A new try starts clean: the failure of the last one is not told beside the next.
       setState((current) =>
         current.kind === 'ready' ? { ...current, dismissFailed: null } : current,
@@ -92,7 +96,7 @@ export function useSuggestions(agent: AgentReach): Suggestions {
           reason = 'the app could not ask the agent';
         }
         await read();
-        if (reason !== null && epoch.current === began) {
+        if (reason !== null && began.sameReach()) {
           setState((current) =>
             current.kind === 'ready'
               ? {
@@ -104,7 +108,7 @@ export function useSuggestions(agent: AgentReach): Suggestions {
         }
       })();
     },
-    [read],
+    [read, order],
   );
   const newCount = state.kind === 'ready' ? countNew(state.suggestions) : 0;
   return { state, newCount, dismiss };
