@@ -87,7 +87,7 @@ const rows = [
   {
     name: 'accessibility',
     title: 'Accessibility',
-    sentence: 'Lets the app read the title of the window in front.',
+    sentence: 'Lets the app read and keep the text of the window in front.',
     pane: 'Privacy_Accessibility',
   },
   {
