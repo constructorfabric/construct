@@ -17,10 +17,16 @@ import {
   Text,
 } from '@gears-frontx/ui-kit';
 import { ArrowUp } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { canReply, groupOf, groupSuggestions, maxReplyText } from '../suggestions-protocol';
-import type { Suggestion } from '../suggestions-protocol';
+import {
+  ADD_ITEM_OPTION,
+  canReply,
+  groupOf,
+  groupSuggestions,
+  maxReplyText,
+} from '../suggestions-protocol';
+import type { Suggestion, SuggestionUses } from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
@@ -32,6 +38,75 @@ import type { SuggestionsState } from './useSuggestions';
 function whenText(time: string): string {
   const at = new Date(time);
   return Number.isNaN(at.getTime()) ? time : agoText(at, new Date());
+}
+
+/** The option that runs the agent first on a card; `null` when the card has none. */
+function runOption(suggestion: Suggestion): string | null {
+  return suggestion.choices.find((c) => c.id !== 'dismiss' && c.id !== ADD_ITEM_OPTION)?.id ?? null;
+}
+
+/**
+ * What the run will use: the skills and the preferences the agent lists for the option, the same
+ * list its prompt carries. Nothing is shown while the agent has not answered or cannot.
+ */
+function RunPreview({ id, option }: { readonly id: string; readonly option: string }): ReactNode {
+  const [uses, setUses] = useState<SuggestionUses | null>(null);
+  useEffect(() => {
+    let current = true;
+    void window.constructAgent
+      .previewSuggestion(id, option)
+      .then((result) => {
+        if (current && result.ok) {
+          setUses(result.uses);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [id, option]);
+  if (uses === null) {
+    return null;
+  }
+  return (
+    <section
+      className={styles.runPreview}
+      data-preview={id}
+      aria-label={t('SuggestionsPage.Preview.Title')}
+    >
+      <Text typography="meta" tone="muted">
+        {t('SuggestionsPage.Preview.Title')}
+      </Text>
+      <Text typography="meta" render={<strong />}>
+        {t('SuggestionsPage.Preview.Skills')}
+      </Text>
+      {uses.skills.length > 0 ? (
+        <ul data-preview-list="skills">
+          {uses.skills.map((skill) => (
+            <li key={skill}>{skill}</li>
+          ))}
+        </ul>
+      ) : (
+        <Text typography="meta" tone="muted">
+          {t('SuggestionsPage.Preview.NoSkills')}
+        </Text>
+      )}
+      <Text typography="meta" render={<strong />}>
+        {t('SuggestionsPage.Preview.Preferences')}
+      </Text>
+      {uses.preferences.length > 0 ? (
+        <ul data-preview-list="preferences">
+          {uses.preferences.map((preference) => (
+            <li key={preference}>{preference}</li>
+          ))}
+        </ul>
+      ) : (
+        <Text typography="meta" tone="muted">
+          {t('SuggestionsPage.Preview.NoPreferences')}
+        </Text>
+      )}
+    </section>
+  );
 }
 
 /** The one field of a finished suggestion: Enter sends, Shift+Enter is a new line. */
@@ -225,6 +300,9 @@ function SuggestionCard({
               ),
             )}
           </ul>
+        )}
+        {group === 'new' && runOption(suggestion) !== null && (
+          <RunPreview id={suggestion.id} option={runOption(suggestion) ?? ''} />
         )}
         {failure !== null && (
           <Alert variant="destructive" role="alert">

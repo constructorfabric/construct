@@ -65,12 +65,24 @@ export type SuggestionReplyResult = SuggestionDismissResult;
 /** The answer to an option: it comes when the run the option started has ended. */
 export type SuggestionChooseResult = SuggestionDismissResult;
 
+/** What the run of an option uses of the person's setup, as the agent lists it. */
+export interface SuggestionUses {
+  readonly skills: readonly string[];
+  readonly preferences: readonly string[];
+}
+
+export type SuggestionPreviewResult =
+  | { readonly ok: true; readonly uses: SuggestionUses }
+  | { readonly ok: false; readonly error: string };
+
 export interface SuggestionsApi {
   readonly getSuggestions: () => Promise<SuggestionsResult>;
   readonly dismissSuggestion: (id: string) => Promise<SuggestionDismissResult>;
   readonly closeSuggestion: (id: string) => Promise<SuggestionCloseResult>;
   readonly replyToSuggestion: (id: string, reply: string) => Promise<SuggestionReplyResult>;
   readonly chooseSuggestion: (id: string, option: string) => Promise<SuggestionChooseResult>;
+  /** The skills and preferences the run of an option would use; nothing runs. */
+  readonly previewSuggestion: (id: string, option: string) => Promise<SuggestionPreviewResult>;
 }
 
 export const SUGGESTIONS_LIST_CHANNEL = 'suggestions:list';
@@ -78,6 +90,7 @@ export const SUGGESTIONS_DISMISS_CHANNEL = 'suggestions:dismiss';
 export const SUGGESTIONS_CLOSE_CHANNEL = 'suggestions:close';
 export const SUGGESTIONS_REPLY_CHANNEL = 'suggestions:reply';
 export const SUGGESTIONS_CHOOSE_CHANNEL = 'suggestions:choose';
+export const SUGGESTIONS_PREVIEW_CHANNEL = 'suggestions:preview';
 
 /** Every suggestion in any state, newest first. */
 export const suggestionsListLine = 'suggestions-all';
@@ -112,6 +125,10 @@ export function chooseLine(id: string, option: string): string {
   return option === ADD_ITEM_OPTION
     ? `suggestion-add-item ${id}`
     : `suggestion-run ${JSON.stringify({ id, option })}`;
+}
+
+export function previewLine(id: string, option: string): string {
+  return `suggestion-preview ${JSON.stringify({ id, option })}`;
 }
 
 /** The most characters of a reply the app sends. */
@@ -202,6 +219,28 @@ export function parseDismissReply(line: string): SuggestionDismissResult {
     throw new Error('the agent reply is not a dismissed suggestion');
   }
   return { ok: true };
+}
+
+function strings(value: unknown): readonly string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : [];
+}
+
+/** Turns the reply of `suggestion-preview` into a result; anything else is an error. */
+export function parsePreviewReply(line: string): SuggestionPreviewResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (!isRecord(reply.uses)) {
+    throw new Error('the agent reply is not a preview');
+  }
+  return {
+    ok: true,
+    uses: { skills: strings(reply.uses.skills), preferences: strings(reply.uses.preferences) },
+  };
 }
 
 /** The groups of the page, in the order they show. */

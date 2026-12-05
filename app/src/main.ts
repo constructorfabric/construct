@@ -49,6 +49,7 @@ import {
   SUGGESTIONS_CLOSE_CHANNEL,
   SUGGESTIONS_DISMISS_CHANNEL,
   SUGGESTIONS_LIST_CHANNEL,
+  SUGGESTIONS_PREVIEW_CHANNEL,
   SUGGESTIONS_REPLY_CHANNEL,
 } from './suggestions-protocol';
 import { createDashboardSetupHandlers } from './dashboard-setup-calls';
@@ -343,6 +344,9 @@ function startApp(): void {
     ipcMain.handle(SUGGESTIONS_CLOSE_CHANNEL, (_event, id: unknown) => suggestions.close(id));
     ipcMain.handle(SUGGESTIONS_CHOOSE_CHANNEL, (_event, id: unknown, option: unknown) =>
       suggestions.choose(id, option),
+    );
+    ipcMain.handle(SUGGESTIONS_PREVIEW_CHANNEL, (_event, id: unknown, option: unknown) =>
+      suggestions.preview(id, option),
     );
     ipcMain.handle(SUGGESTIONS_REPLY_CHANNEL, (_event, id: unknown, reply: unknown) =>
       suggestions.reply(id, reply),

@@ -986,6 +986,20 @@
   gap: var(--space-3);
 }
 
+.runPreview {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+}
+
+.runPreview ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
 .finalMessage {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

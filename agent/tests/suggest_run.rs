@@ -18,7 +18,7 @@ use construct_agent::erase::OwnStore;
 use construct_agent::ipc::{Server, request as socket_request};
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
-use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo};
+use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo, Uses};
 use construct_agent::suggest::store::{RunStatus, State, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
 use serde_json::json;
@@ -138,6 +138,7 @@ impl Rig {
             ],
             memory: "Atlas is the export service; Anna owns it.".into(),
             patterns: vec!["Opens a pull request with a short description.".into()],
+            claude_dir: None,
         }
     }
 
@@ -167,6 +168,7 @@ impl Rig {
             handle: tokio::runtime::Handle::current(),
             agent: Arc::new(claude),
             data_dir: data,
+            claude_dir: None,
         });
     }
 
@@ -1060,6 +1062,7 @@ async fn a_machine_with_no_earlier_session_has_no_folder_to_work_in() {
         handle: tokio::runtime::Handle::current(),
         agent: Arc::new(rig.claude("ok")),
         data_dir: rig.root.join("data"),
+        claude_dir: None,
     });
     let answer = answered(
         &rig.suggest,
@@ -1123,5 +1126,89 @@ async fn the_run_and_reply_commands_are_served_over_the_socket() {
             ask(bare_path.clone(), line).await,
             json!({ "error": "suggestions are not available" })
         );
+    }
+}
+
+fn skill(root: &std::path::Path, name: &str) {
+    let dir = root.join("skills").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), "# skill\n").unwrap();
+}
+
+#[tokio::test]
+async fn the_prompt_carries_the_list_the_preview_shows() {
+    let rig = Rig::new().await;
+    let claude_dir = rig.root.join("claude");
+    skill(&claude_dir, "review");
+    skill(&claude_dir, "deploy");
+    skill(&rig.atlas.join(".claude"), "atlas-export");
+    // A folder without a SKILL.md is no skill; the same name twice is one.
+    std::fs::create_dir_all(claude_dir.join("skills/notes")).unwrap();
+    skill(&rig.atlas.join(".claude"), "review");
+    let mut context = rig.context();
+    context.claude_dir = Some(claude_dir);
+    let uses = context.uses(Some(&rig.atlas));
+    assert_eq!(uses.skills, ["atlas-export", "deploy", "review"]);
+    assert_eq!(
+        uses.preferences,
+        ["Opens a pull request with a short description."]
+    );
+    rig.suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    let prompt = rig.stdin();
+    for item in uses.skills.iter().chain(&uses.preferences) {
+        assert!(prompt.contains(&format!("- {item}\n")), "{item}\n{prompt}");
+    }
+    assert!(!prompt.contains("- notes\n"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_run_without_skills_or_preferences_has_neither_section() {
+    let rig = Rig::new().await;
+    let mut context = rig.context();
+    context.patterns.clear();
+    assert_eq!(context.uses(Some(&rig.atlas)), Uses::default());
+    rig.suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    let prompt = rig.stdin();
+    assert!(!prompt.contains("Skills to use"), "{prompt}");
+    assert!(!prompt.contains("How the person usually works"), "{prompt}");
+}
+
+#[tokio::test]
+async fn the_preview_lists_what_the_run_would_use_and_runs_nothing() {
+    let rig = Rig::new().await;
+    rig.run_on(rig.claude("ok"));
+    let data = rig.root.join("data");
+    let workspace = construct_agent::workspace::Workspace::open(&data).unwrap();
+    let state = r#"{"read":[],"guesses":[],"patterns":[
+        {"id":"p1","text":"I keep pull requests small.","quotes":[]}]}"#;
+    workspace.write("patterns.json", state).unwrap();
+    // The runner of the rig has no Claude folder: only the repository's skills count.
+    skill(&rig.atlas.join(".claude"), "atlas-export");
+    let line = rig
+        .suggest
+        .preview_line(&format!(r#"{{"id":"{}","option":"do_it"}}"#, rig.id));
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        answer["uses"],
+        serde_json::json!({
+            "skills": ["atlas-export"],
+            "preferences": ["I keep pull requests small."],
+        })
+    );
+    assert!(rig.calls().is_empty());
+    for argument in [
+        format!(r#"{{"id":"{}","option":"dismiss"}}"#, rig.id),
+        r#"{"id":"nope","option":"do_it"}"#.to_owned(),
+        "{}".to_owned(),
+    ] {
+        let answer: serde_json::Value =
+            serde_json::from_str(&rig.suggest.preview_line(&argument)).unwrap();
+        assert!(answer["error"].is_string(), "{argument}");
     }
 }

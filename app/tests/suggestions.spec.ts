@@ -114,6 +114,15 @@ const oneOfEach = [
   }),
 ];
 
+/** What the run of an option would use, as the agent lists it. */
+const usesOfRun = {
+  skills: ['review', 'deploy-checklist', 'slides'],
+  preferences: [
+    'I keep decks to ten slides.',
+    'I open a pull request with a short description and screenshots.',
+  ],
+};
+
 /** What the stand-in agent answers: the suggestions, a dismiss, the settings, and its own status. */
 function agentAnswer(
   list: () => Fields[],
@@ -125,10 +134,14 @@ function agentAnswer(
     JSON.stringify({ error: 'no open suggestion has this id' }),
   /** When given, a Close is answered only after it has settled. */
   closeHeld: Promise<void> | null = null,
+  uses: unknown = usesOfRun,
 ): (line: string) => string | Promise<string> {
   return (line) => {
     if (line === 'suggestions-all') {
       return JSON.stringify({ suggestions: list() });
+    }
+    if (line.startsWith('suggestion-preview ')) {
+      return JSON.stringify({ uses });
     }
     if (line.startsWith('suggestion-run ') || line.startsWith('suggestion-add-item ')) {
       asked.push(line);
@@ -270,12 +283,7 @@ test('one of each state: new first, then running, done and dismissed, and a fail
       // The failed run is new again, so three are new: the two found and the one that failed.
       await expect(sidebarCount(page)).toHaveText('3');
       await showSuggestions(page);
-      await expect(groupHeadings(page)).toHaveText([
-        'New 3',
-        'Running 1',
-        'Done 2',
-        'Dismissed 1',
-      ]);
+      await expect(groupHeadings(page)).toHaveText(['New 3', 'Running 1', 'Done 2', 'Dismissed 1']);
       await expect(group(page, 'new').locator('[data-suggestion]')).toHaveCount(3);
       await expect(group(page, 'running').locator('[data-suggestion]')).toHaveCount(1);
       await expect(group(page, 'done').locator('[data-suggestion]')).toHaveCount(2);
@@ -747,4 +755,39 @@ test('an empty reply cannot be sent', async ({ session }) => {
       expect(asked).toEqual([]);
     },
   );
+});
+
+test('the preview lists the skills and the preferences the run will use, or says there are none', async ({
+  session,
+}) => {
+  const none = { skills: [], preferences: [] };
+  for (const [uses, name] of [
+    [usesOfRun, 'suggestions-preview'],
+    [none, 'suggestions-preview-none'],
+  ] as const) {
+    await withStandIn(
+      session,
+      agentAnswer(() => structuredClone(fresh), [], null, undefined, undefined, null, uses),
+      async (page) => {
+        await showSuggestions(page);
+        const request = card(page, 1);
+        const preview = request.locator('[data-preview]');
+        await expect(preview).toContainText('Construct runs it with your coding agent');
+        if (uses === none) {
+          await expect(preview).toContainText('No skills found.');
+          await expect(preview).toContainText('No preferences saved yet.');
+          await expect(preview.locator('li')).toHaveCount(0);
+        } else {
+          await expect(preview.locator('[data-preview-list="skills"] li')).toHaveText(
+            usesOfRun.skills,
+          );
+          await expect(preview.locator('[data-preview-list="preferences"] li')).toHaveText(
+            usesOfRun.preferences,
+          );
+        }
+        await request.scrollIntoViewIfNeeded();
+        await screenshotBothThemes(page, name);
+      },
+    );
+  }
 });
