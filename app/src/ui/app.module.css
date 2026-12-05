@@ -943,3 +943,45 @@
   flex-direction: column;
   gap: var(--space-2);
 }
+
+.suggestionGroup {
+  display: grid;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+  max-width: 48rem;
+}
+
+.suggestionCard {
+  min-width: 0;
+}
+
+.suggestionQuote {
+  border-inline-start: 2px solid var(--border);
+  color: var(--muted-foreground);
+  margin: var(--space-3) 0;
+  overflow-wrap: anywhere;
+  padding-inline-start: var(--space-3);
+}
+
+.suggestionLinks {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.suggestionOptions {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+}
+
+.suggestionOptions li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}

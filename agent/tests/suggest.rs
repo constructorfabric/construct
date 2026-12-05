@@ -772,6 +772,10 @@ fn the_commands_are_served_over_the_socket() {
             .unwrap()
             .is_empty()
     );
+    // `suggestions-all` still lists it, with its state; it takes no argument either.
+    let all = ask("suggestions-all");
+    assert_eq!(all["suggestions"][0]["state"], "closed");
+    assert!(ask("suggestions-all x")["error"].is_string());
     // Dismissing what is closed fails; dismissing the other way round is its own state.
     assert!(ask(&format!("suggestion-dismiss {id}"))["error"].is_string());
     assert_eq!(rig.suggest.store().all()[0].state, State::Closed);

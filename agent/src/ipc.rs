@@ -761,6 +761,10 @@ mod unix {
                 || error_response("suggestions are not available"),
                 Suggester::list_line,
             ),
+            ("suggestions-all", _) if argument.is_empty() => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                Suggester::all_line,
+            ),
             ("suggestion-dismiss", _) => shared.suggest.map_or_else(
                 || error_response("suggestions are not available"),
                 |s| s.settle_line(argument, SuggestionState::Dismissed),

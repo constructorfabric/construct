@@ -6,6 +6,7 @@ import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
 import type { LinkPanelApi } from './link-panel';
 import type { DashboardSetupApi } from './dashboard-setup-protocol';
+import type { SuggestionsApi } from './suggestions-protocol';
 import type { ExternalApi } from './external';
 import type { MemoryApi } from './memory-protocol';
 import type { PhoneApi } from './phone-protocol';
@@ -115,7 +116,8 @@ export type ConstructAgentApi = ModelSettingsApi &
   GlasshouseApi &
   LinkPanelApi &
   MemoryApi &
-  PhoneApi & {
+  PhoneApi &
+  SuggestionsApi & {
     readonly getStatus: () => Promise<AgentStatus>;
     /** `true` when the app runs from a place macOS will remove, so no login service was set up. */
     readonly getNeedsMove: () => Promise<boolean>;

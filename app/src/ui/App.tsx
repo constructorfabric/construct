@@ -10,7 +10,15 @@ import {
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
-import { Activity, Brain, ChartColumn, Globe, MessageSquare, Settings } from 'lucide-react';
+import {
+  Activity,
+  Brain,
+  ChartColumn,
+  Globe,
+  Lightbulb,
+  MessageSquare,
+  Settings,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -34,20 +42,23 @@ import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { SettingsPage } from './SettingsPage';
 import { StatusPage } from './StatusPage';
+import { SuggestionsPage } from './SuggestionsPage';
 import { useAgentStatus } from './useAgentStatus';
 import { useChat } from './useChat';
 import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
+import { useSuggestions } from './useSuggestions';
 
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
-type Page = 'dashboard' | 'memory' | 'glasshouse' | 'status' | 'settings';
+type Page = 'dashboard' | 'memory' | 'suggestions' | 'glasshouse' | 'status' | 'settings';
 
 // Chat comes first in the menu and is not a page, see `ChatMode`.
 const pages = [
   { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
   { page: 'dashboard', icon: ChartColumn, label: 'App.Dashboard' },
   { page: 'memory', icon: Brain, label: 'App.Memory' },
+  { page: 'suggestions', icon: Lightbulb, label: 'App.Suggestions' },
   { page: 'status', icon: Activity, label: 'App.Status' },
   { page: 'settings', icon: Settings, label: 'App.Settings' },
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
@@ -66,7 +77,10 @@ export function App(): ReactNode {
   const [glasshouseCollapsed, setGlasshouseCollapsed] = useState(true);
   const chatIsPage = chatMode === 'page';
   const compact = page === 'glasshouse' && !chatIsPage ? glasshouseCollapsed : collapsed;
+  // The thing of Memory a suggestion's link opened; the sidebar's own Memory item opens the list.
+  const [memoryThing, setMemoryThing] = useState<string | null>(null);
   const openPage = (target: Page): void => {
+    setMemoryThing(null);
     if (target === 'glasshouse' && (page !== 'glasshouse' || chatIsPage)) {
       setGlasshouseCollapsed(true);
     }
@@ -85,6 +99,7 @@ export function App(): ReactNode {
   const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
+  const suggestions = useSuggestions(state === 'running');
   // Where each conversation was scrolled to, kept here because the chat page is gone on other pages.
   const threadPositions = useRef<ThreadPositions>(new Map());
   const erasing = useErasing(chat.reload);
@@ -201,6 +216,7 @@ export function App(): ReactNode {
                     label={t(label)}
                     active={!chatIsPage && page === target}
                     compact={compact}
+                    count={target === 'suggestions' ? suggestions.newCount : 0}
                     onSelect={() => openPage(target)}
                   />
                 ))}
@@ -279,8 +295,17 @@ export function App(): ReactNode {
               <DashboardPage status={status} onOpenSettings={() => openPage('settings')} />
             ) : page === 'glasshouse' ? (
               <GlasshousePage />
+            ) : page === 'suggestions' ? (
+              <SuggestionsPage
+                state={suggestions.state}
+                onDismiss={suggestions.dismiss}
+                onOpenThing={(id) => {
+                  openPage('memory');
+                  setMemoryThing(id);
+                }}
+              />
             ) : page === 'memory' ? (
-              <MemoryPage onOpenSettings={() => openPage('settings')} />
+              <MemoryPage onOpenSettings={() => openPage('settings')} thing={memoryThing} />
             ) : (
               <SettingsPage
                 chat={chat}

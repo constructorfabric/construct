@@ -397,13 +397,20 @@ interface ListState {
 }
 
 /** What the person's profile holds, as the things they work with: a list of cards and a page for each. */
-export function MemoryPage({ onOpenSettings }: { readonly onOpenSettings: () => void }): ReactNode {
+export function MemoryPage({
+  onOpenSettings,
+  thing = null,
+}: {
+  readonly onOpenSettings: () => void;
+  /** A thing to open at once, as a link of a suggestion does. */
+  readonly thing?: string | null;
+}): ReactNode {
   const { state, notice, deleting, remove, readNode } = useMemory();
   const [space, setSpace] = useState<Space>('work');
   const [kind, setKind] = useState('');
   const [search, setSearch] = useState('');
   /** The pages opened one from another; the last one shows. */
-  const [stack, setStack] = useState<readonly string[]>([]);
+  const [stack, setStack] = useState<readonly string[]>(thing === null ? [] : [thing]);
   const book = useMemo(
     () => (state.kind === 'ready' ? buildBook(state.categories, state.tracked) : null),
     [state],
