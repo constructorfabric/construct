@@ -360,7 +360,7 @@ fn checked(answer: &str, known: &BTreeSet<String>, sources: &[Source]) -> Option
 
 /// The first JSON object in `answer`, which the model may have put in a code fence or after a
 /// sentence.
-fn json_object(answer: &str) -> Option<Value> {
+pub(crate) fn json_object(answer: &str) -> Option<Value> {
     let start = answer.find('{')?;
     let end = answer.rfind('}')?;
     serde_json::from_str(answer.get(start..=end)?).ok()

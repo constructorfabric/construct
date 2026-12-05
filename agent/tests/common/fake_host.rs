@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -29,6 +30,26 @@ pub struct FakeHost {
     pub calls: Arc<Mutex<Vec<Call>>>,
     pub script: Arc<Mutex<VecDeque<(u16, String)>>>,
     pub delay: Arc<Mutex<Duration>>,
+    /// Whether the routes of the profile (settings, erasure, schema) answer as a host with an
+    /// empty, ready profile, outside the script and the record of calls.
+    pub profile_routes: Arc<AtomicBool>,
+}
+
+/// The answer of a host with an empty profile to a call of the routes of the profile.
+fn profile_answer(method: &str, path: &str) -> Option<(u16, String)> {
+    let settings =
+        r#"{"subject_id":"s","personalization_enabled":true,"erasure_in_progress":false}"#;
+    match (method, path.rsplit('/').next()?) {
+        ("GET" | "PUT", "settings") => Some((200, settings.into())),
+        ("POST", "erasure") => Some((202, settings.into())),
+        ("GET", "schema") => Some((
+            200,
+            r#"{"subject_id":"s","schema":{"nodes":[{"name":"me"}],"links":[]},"version":1}"#
+                .into(),
+        )),
+        ("PATCH", "schema") => Some((200, "{}".into())),
+        _ => None,
+    }
 }
 
 impl FakeHost {
@@ -42,11 +63,19 @@ impl FakeHost {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let script = Arc::new(Mutex::new(VecDeque::new()));
         let delay = Arc::new(Mutex::new(Duration::ZERO));
+        let profile_routes = Arc::new(AtomicBool::new(false));
         let (c, s, d) = (Arc::clone(&calls), Arc::clone(&script), Arc::clone(&delay));
+        let routes = Arc::clone(&profile_routes);
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 let call = read_call(&mut stream);
+                if routes.load(Ordering::SeqCst)
+                    && let Some((code, body)) = profile_answer(&call.method, &call.path)
+                {
+                    super::status(&mut stream, code, &body);
+                    continue;
+                }
                 c.lock().unwrap().push(call);
                 thread::sleep(*d.lock().unwrap());
                 let (code, body) = s
@@ -62,6 +91,7 @@ impl FakeHost {
             calls,
             script,
             delay,
+            profile_routes,
         }
     }
 

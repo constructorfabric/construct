@@ -242,6 +242,8 @@ impl Rig {
         ensure_default(&workspace).unwrap();
         let link = Link::default();
         let host = FakeHost::start();
+        host.profile_routes
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         link.set(host.connection());
         let chat = Chat::new(settings.clone(), &data, handle, deadlines())
             .unwrap()

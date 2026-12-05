@@ -48,6 +48,7 @@ use crate::host::write_private;
 use crate::ipc::error_response;
 use crate::manage::Manager;
 use crate::model::Target;
+use crate::profile_build;
 use crate::records::FileSink;
 use crate::session_files::{self, SessionFiles};
 use crate::session_notes;
@@ -674,6 +675,22 @@ impl Inner {
         if self.stopped() {
             return End::Cancelled;
         }
+        // A full read builds the profile again from what it finds: the profile of the person is
+        // wiped first, before anything is written to it. The Time tracker and the agent's own
+        // stores are not touched.
+        if let (Some(manager), Some(_)) = (&self.facts, &self.notes)
+            && let Err(reason) = manager.wipe_profile(&|| !self.stopped())
+        {
+            let _ = files.close();
+            return if self.stopped() {
+                End::Cancelled
+            } else {
+                End::Failed(format!(
+                    "the profile could not be wiped, so nothing was read: {}",
+                    plain_reason(&reason)
+                ))
+            };
+        }
         self.step(Step::ReadingAndBuilding);
         if self.stopped() {
             return End::Cancelled;
@@ -684,6 +701,8 @@ impl Inner {
             let _ = files.close();
             return end;
         }
+        // The notes are in the folder that `close` removes, so the profile is asked for now.
+        let asked = self.ask_profile();
         let outcome = self.session(again);
         // A stopped session leaves the tool call it waited for running, and what that writes
         // lands later: it is waited for, so that the files are put back after it and the folder
@@ -704,7 +723,7 @@ impl Inner {
             Ok(left) => left,
             Err(reason) => return End::Failed(reason.into()),
         };
-        if !self.keep_facts() {
+        if !self.keep_facts(asked) {
             return End::Cancelled;
         }
         // Only a run that is done moves the baseline, so that one that is undone leaves it as it
@@ -916,17 +935,42 @@ impl Inner {
         }
     }
 
-    /// Sends the findings to the facts route. A host that does not take them does not undo the
-    /// run: the reason is kept for the status. Answers `false` when the run was stopped meanwhile.
-    fn keep_facts(&self) -> bool {
-        let lines = self
+    /// Builds the profile and sends it, with the findings, to the facts route. A host that does
+    /// not take them does not undo the run: the reason is kept for the status. Answers `false`
+    /// when the run was stopped meanwhile.
+    fn keep_facts(&self, asked: Result<profile_build::Built, String>) -> bool {
+        let mut lines = self
             .workspace
             .read_whole(FINDINGS_FILE, MAX_FINDINGS)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .map(|findings| facts::lines(&findings))
             .unwrap_or_default();
+        let mut built_error = None;
+        match (&self.facts, asked) {
+            (Some(manager), Ok(built)) => {
+                // A stop that came after the session ended changes nothing in the host.
+                if self.stopped() {
+                    return false;
+                }
+                if !built.kinds.is_empty()
+                    && let Err(reason) =
+                        manager.change_profile_schema(&profile_build::schema_changes(&built.kinds))
+                {
+                    built_error = Some(format!(
+                        "the kinds of the profile could not be added: {}",
+                        plain_reason(&reason)
+                    ));
+                }
+                lines.extend(built.statements);
+            }
+            (_, Err(error)) if !error.is_empty() => built_error = Some(error),
+            _ => {}
+        }
         if lines.is_empty() {
+            if let Some(error) = built_error {
+                self.update(|run| run.facts_error = Some(error));
+            }
             return !self.stopped();
         }
         let Some(manager) = &self.facts else {
@@ -936,9 +980,34 @@ impl Inner {
         let sent = manager.remember(&lines, &|| !self.stopped());
         self.update(|run| {
             run.facts_stored = Some(sent.stored);
-            run.facts_error = sent.error;
+            run.facts_error = sent.error.or(built_error);
         });
         !self.stopped()
+    }
+
+    /// The profile the model builds from the notes, the patterns and the rules, for the kinds the
+    /// person's schema does not have yet. Nothing is changed here: the kinds are added once the
+    /// run is kept. An empty error means there was nothing to ask.
+    fn ask_profile(&self) -> Result<profile_build::Built, String> {
+        let (Some(manager), Some(ask)) = (&self.facts, &self.notes) else {
+            return Err(String::new());
+        };
+        let guesses = crate::session_guesses::merge(&self.workspace)
+            .map_err(|_| "the patterns could not be read".to_owned())?;
+        let existing = manager
+            .profile_kinds()
+            .map_err(|reason| plain_reason(&reason))?;
+        let meter = lock(&self.meter).clone();
+        self.chat
+            .handle()
+            .block_on(profile_build::build(
+                &self.workspace,
+                &guesses,
+                &existing,
+                ask.as_ref(),
+                &meter,
+            ))
+            .map_err(|_| "the profile could not be built from the notes".to_owned())
     }
 }
 
