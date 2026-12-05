@@ -42,11 +42,6 @@ import { greeting } from './greeting';
 import { Markdown } from './markdown';
 import type { Chat } from './useChat';
 
-/** Opens an address in the panel beside the chat; the window itself never leaves its page. */
-function openLink(address: string): void {
-  void window.constructAgent.openInPanel(address);
-}
-
 /** How far from the bottom the thread still counts as "at the bottom", in pixels. */
 const bottomSlackPx = 48;
 
@@ -89,6 +84,7 @@ export function ChatPage({
   asPage,
   onboarding,
   onScreen,
+  onOpenLink,
 }: {
   readonly chat: Chat;
   /** Whether the chat is on screen. A hidden chat loses its scroll offset, so it is put back on show. */
@@ -107,6 +103,8 @@ export function ChatPage({
   /** Whether the Construct gear can give the profile; `false` only when the agent says so. */
   readonly profileAvailable: boolean;
   readonly onOpenSettings: () => void;
+  /** Opens an address of an answer beside the chat; the window itself never leaves its page. */
+  readonly onOpenLink: (address: string) => void;
 }): ReactNode {
   const thread = activeThread(chat.state);
   const { messages, loading, loadError, failures } = thread;
@@ -257,7 +255,7 @@ export function ChatPage({
                               <BubbleContent className={styles.answerText}>
                                 <Markdown
                                   text={message.text}
-                                  onOpenLink={openLink}
+                                  onOpenLink={onOpenLink}
                                   imageLabel={t('Markdown.Image')}
                                 />
                               </BubbleContent>

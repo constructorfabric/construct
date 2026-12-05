@@ -23,6 +23,7 @@ import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
+import { constructPage } from '../construct-pages';
 import { AskBar, ChatDock, onMac } from './ChatDock';
 import type { ChatMode } from './ChatDock';
 import { ChatPage } from './ChatPage';
@@ -111,6 +112,14 @@ export function App(): ReactNode {
   const erasing = useErasing(chat.reload);
   // A link of a chat answer opens beside the chat; the page stays while another page is open.
   const linkPanel = useLinkPanel();
+  // Glasshouse is a page with a browser of its own, so its address goes to the page, not the panel.
+  const openLink = (address: string): void => {
+    if (constructPage(address) === 'glasshouse') {
+      openPage('glasshouse');
+    } else {
+      linkPanel.openAddress(address);
+    }
+  };
   // On first start the chat walks the person through the tools, connecting them and the first
   // read. Nothing is collected until the first step is answered; the end opens Memory.
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
@@ -302,11 +311,21 @@ export function App(): ReactNode {
                 )
               }
               onScreen={chatMode !== 'closed'}
+              onOpenLink={openLink}
               onOpenSettings={() => {
                 openPage('settings');
               }}
             />
-            {linkPanel.open && chatIsPage ? <LinkPanel state={linkPanel} /> : null}
+            {linkPanel.open && chatIsPage ? (
+              <LinkPanel
+                panel={linkPanel}
+                page={
+                  linkPanel.page === 'time-tracker' ? (
+                    <DashboardPage status={status} onOpenSettings={() => openPage('settings')} />
+                  ) : null
+                }
+              />
+            ) : null}
           </div>
         </ChatDock>
         {chatIsPage ? null : (

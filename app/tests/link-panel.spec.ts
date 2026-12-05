@@ -410,3 +410,51 @@ test('the panel stays while another page of the app is open', async ({ page, pro
   await expect(address(page)).toHaveText(`${site.url}/second`);
   expect(paths(site).filter((p) => p === '/second')).toHaveLength(1);
 });
+
+test('a construct:// page opens beside the chat with its own history, and a web page replaces it', async ({
+  app,
+  page,
+  provider,
+  site,
+}) => {
+  const outside = await recordOpenedLinks(app);
+  await openFromChat(page, provider, [
+    { name: 'tracker', href: 'construct://time-tracker' },
+    { name: 'plan', href: 'construct://plan' },
+    { name: 'ticket', href: `${site.url}/second` },
+  ]);
+  const body = page.locator('#link-panel-page');
+  await expect(address(page)).toHaveText('construct://time-tracker');
+  await expect(body).toBeVisible();
+  await expect(body.getByText('Time spent').first()).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Back' })).toBeDisabled();
+  await expect(panel(page).getByRole('button', { name: 'Open in system browser' })).toHaveCount(0);
+  await screenshotBothThemes(page, 'link-panel-construct-page');
+
+  await assistant(page).getByRole('link', { name: 'plan' }).click();
+  await expect(address(page)).toHaveText('construct://plan');
+  await expect(body.getByRole('heading', { name: 'My plan' })).toBeVisible();
+  await panel(page).getByRole('button', { name: 'Back' }).click();
+  await expect(address(page)).toHaveText('construct://time-tracker');
+  await panel(page).getByRole('button', { name: 'Forward' }).click();
+  await expect(address(page)).toHaveText('construct://plan');
+
+  // A ticket link takes the panel from the page of the app.
+  await assistant(page).getByRole('link', { name: 'ticket' }).click();
+  await expect(address(page)).toHaveText(`${site.url}/second`);
+  await expect(body).toHaveCount(0);
+  await expect.poll(() => paths(site)).toContain('/second');
+  await assistant(page).getByRole('link', { name: 'plan' }).click();
+  await expect(address(page)).toHaveText('construct://plan');
+  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await expect(panel(page)).toHaveCount(0);
+  expect(await outside()).toEqual([]);
+});
+
+test('a link to an address the app does not have stays plain text', async ({ page, provider }) => {
+  provider.script = { chunks: ['[nowhere](construct://nowhere)'], pauseMs: 0 };
+  await configure(page, { address: provider.url });
+  await ask(page, 'where');
+  await expect(assistant(page).getByRole('link', { name: 'nowhere' })).toHaveCount(0);
+  await expect(panel(page)).toHaveCount(0);
+});

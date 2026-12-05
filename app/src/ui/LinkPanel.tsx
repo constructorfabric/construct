@@ -1,11 +1,12 @@
 import { Button, Spinner } from '@gears-frontx/ui-kit';
 import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import type { ConstructPage } from '../construct-pages';
 import type { Bounds } from '../glasshouse';
-import type { LinkPanelState } from '../link-panel';
 import { t } from '../translation';
 import { BrowserBox } from './BrowserBox';
 import styles from './link-panel.module.css';
+import type { LinkPanelView } from './useLinkPanel';
 
 const showPanel = (bounds: Bounds): void => {
   void window.constructAgent.showLinkPanel(bounds);
@@ -17,12 +18,20 @@ const hidePanel = (): void => {
 
 /**
  * The page a link of a chat answer opened, beside the chat: back, forward, reload, the address,
- * the system browser and close above it. The page is a view of the main process that this
- * component only gives a box to.
+ * the system browser and close above it. A web page is a view of the main process that this
+ * component only gives a box to; a `construct://` page is one of the app's own, drawn in `page`,
+ * which is `null` for a page the app does not have yet.
  */
-export function LinkPanel({ state }: { readonly state: LinkPanelState }): ReactNode {
+export function LinkPanel({
+  panel: state,
+  page,
+}: {
+  readonly panel: LinkPanelView;
+  readonly page: ReactNode;
+}): ReactNode {
+  const own = state.page !== null;
   const step = (which: 'back' | 'forward' | 'reload') => () => {
-    void window.constructAgent.stepLinkPanel(which);
+    state.step(which);
   };
   return (
     <section id="link-panel" className={styles.panel} aria-label={t('LinkPanel.Label')}>
@@ -62,23 +71,25 @@ export function LinkPanel({ state }: { readonly state: LinkPanelState }): ReactN
           <span className={styles.addressText}>{state.address}</span>
           {state.loading ? <Spinner aria-label={t('LinkPanel.Loading')} /> : null}
         </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label={t('LinkPanel.OpenOutside')}
-          title={t('LinkPanel.OpenOutside')}
-          // The address goes through the same gate as any other link to the system browser.
-          onClick={() => void window.constructAgent.openLink(state.address)}
-          icon={<ExternalLink />}
-        />
+        {own ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={t('LinkPanel.OpenOutside')}
+            title={t('LinkPanel.OpenOutside')}
+            // The address goes through the same gate as any other link to the system browser.
+            onClick={() => void window.constructAgent.openLink(state.address)}
+            icon={<ExternalLink />}
+          />
+        )}
         <Button
           type="button"
           variant="ghost"
           size="sm"
           aria-label={t('LinkPanel.Close')}
           title={t('LinkPanel.Close')}
-          onClick={() => void window.constructAgent.closeLinkPanel()}
+          onClick={state.close}
           icon={<X />}
         />
       </div>
@@ -87,13 +98,37 @@ export function LinkPanel({ state }: { readonly state: LinkPanelState }): ReactN
           {t('LinkPanel.DownloadRefused')}
         </p>
       ) : null}
-      <BrowserBox
-        id="link-panel"
-        problem={state.problem}
-        show={showPanel}
-        hide={hidePanel}
-        reload={step('reload')}
-      />
+      {state.page === null ? (
+        <BrowserBox
+          id="link-panel"
+          problem={state.problem}
+          show={showPanel}
+          hide={hidePanel}
+          reload={step('reload')}
+        />
+      ) : (
+        <div id="link-panel-page" className={styles.page}>
+          {page ?? <ConstructPlaceholder page={state.page} />}
+        </div>
+      )}
     </section>
+  );
+}
+
+const placeholders = {
+  plan: ['LinkPanel.Plan', 'LinkPanel.Plan.Text'],
+  projects: ['LinkPanel.Projects', 'LinkPanel.Projects.Text'],
+  'time-tracker': ['App.Dashboard', 'LinkPanel.NotAvailable.Text'],
+  glasshouse: ['App.Glasshouse', 'LinkPanel.NotAvailable.Text'],
+} as const satisfies Record<ConstructPage, readonly [string, string]>;
+
+/** A page of the app that has no screen yet: its name and what it will hold. */
+function ConstructPlaceholder({ page }: { readonly page: ConstructPage }): ReactNode {
+  const [title, text] = placeholders[page];
+  return (
+    <div className={styles.placeholder}>
+      <h2>{t(title)}</h2>
+      <p>{t(text)}</p>
+    </div>
   );
 }
