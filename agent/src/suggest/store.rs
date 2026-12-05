@@ -178,6 +178,14 @@ impl Suggestions {
             }),
             Err(_) => Vec::new(),
         };
+        // A run cannot outlive the process that went with it.
+        let mut list: Vec<Suggestion> = list;
+        for run in list.iter_mut().filter_map(|s| s.run.as_mut()) {
+            if run.status == RunStatus::Running {
+                run.status = RunStatus::Failed;
+                "Interrupted".clone_into(&mut run.message);
+            }
+        }
         Self {
             path: Some(path),
             inner: Arc::new(Mutex::new(Inner { list, epoch: 0 })),
@@ -310,7 +318,7 @@ impl Suggestions {
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn resume_run(&self, id: &str) -> io::Result<Option<Run>> {
+    pub fn resume_run(&self, id: &str, allowed: impl Fn(&Run) -> bool) -> io::Result<Option<Run>> {
         let epoch = self.epoch();
         let mut found = None;
         self.change(epoch, id, |s| {
@@ -318,7 +326,7 @@ impl Suggestions {
                 return false;
             }
             match s.run.as_mut() {
-                Some(r) if r.status == RunStatus::Done => {
+                Some(r) if r.status == RunStatus::Done && allowed(r) => {
                     r.status = RunStatus::Running;
                     found = Some(r.clone());
                     true

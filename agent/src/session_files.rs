@@ -74,9 +74,9 @@ pub struct Listed {
 }
 
 #[derive(Serialize, serde::Deserialize)]
-pub(crate) struct Remote {
+struct Remote {
     name: String,
-    pub(crate) url: String,
+    url: String,
 }
 
 #[derive(Serialize, serde::Deserialize)]
@@ -274,39 +274,6 @@ fn folder_of(record: &Record) -> Option<&str> {
         Record::Mark(m) if !m.folder.is_empty() => Some(&m.folder),
         _ => None,
     }
-}
-
-/// The working folders of the newest sessions of `sources`, the folder of the most recent session
-/// first, each once, with the remote URLs of its git config. Only the store and git config files
-/// are read.
-pub(crate) fn recent_folders(sink: &FileSink, sources: &[&str]) -> Vec<(String, Vec<String>)> {
-    /// The most sessions looked at.
-    const SESSIONS: usize = 60;
-    let mut all = Vec::new();
-    for source in sources {
-        for info in sink.list_sessions(source).unwrap_or_default() {
-            all.push((info.last_time, (*source).to_owned(), info.session));
-        }
-    }
-    all.sort_by(|a, b| compare_times(&b.0, &a.0));
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
-    for (_, source, session) in all.into_iter().take(SESSIONS) {
-        let Ok(records) = sink.read_session(&source, &session) else {
-            continue;
-        };
-        let Some(folder) = records.iter().rev().find_map(folder_of) else {
-            continue;
-        };
-        if out.iter().any(|(f, _)| f == folder) {
-            continue;
-        }
-        let remotes = remotes_of(Path::new(folder))
-            .into_iter()
-            .map(|r| r.url)
-            .collect();
-        out.push((folder.to_owned(), remotes));
-    }
-    out
 }
 
 fn branch_of(record: &Record) -> Option<&str> {
@@ -605,7 +572,7 @@ fn strip_userinfo(text: &str) -> String {
 
 /// The remotes named in the git config of a folder, in the order the file has them; none when
 /// the folder is gone, is not a repository or its config cannot be read. Only a file is read.
-pub(crate) fn remotes_of(folder: &Path) -> Vec<Remote> {
+fn remotes_of(folder: &Path) -> Vec<Remote> {
     if !folder.is_absolute() {
         return Vec::new();
     }
