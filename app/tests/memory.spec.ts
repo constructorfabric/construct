@@ -69,16 +69,16 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
     await expect(onboarding).toContainText('1 overdue');
     await expect(onboarding).toContainText('1 due soon');
     await expect(onboarding).toContainText('1 h ago');
-    // The people and the tools come from the node read, after the card shows.
+    // The people come from the node read, after the card shows; the tools stay on the page.
     await expect(onboarding.getByText('People')).toBeVisible();
     await expect(onboarding).toContainText('Priya Shah');
-    await expect(onboarding).toContainText('From Claude Code, Codex');
+    await expect(onboarding).not.toContainText('From Claude Code');
     await expect(card(page, 'Q1 roadmap')).toContainText('Planning');
     await screenshotBothThemes(page, 'memory-cards');
   });
 });
 
-test('a card shows at once from the profile read, and its people and tools follow from one node read per card', async ({
+test('a card shows at once from the profile read, and its people follow from one node read per card', async ({
   session,
 }) => {
   const host = newHost(session);
@@ -94,11 +94,9 @@ test('a card shows at once from the profile read, and its people and tools follo
     const onboarding = card(page, 'Construct Browser onboarding');
     await expect(onboarding).toContainText('Finish the clickable prototype');
     await expect(onboarding).not.toContainText('Priya Shah');
-    await expect(onboarding).not.toContainText('From Claude Code');
     await expect.poll(() => host.nodeReads.length).toBe(2);
     release();
     await expect(onboarding).toContainText('Priya Shah');
-    await expect(onboarding).toContainText('From Claude Code, Codex');
     // One read per card: two projects, two reads, and none again for the same card.
     expect([...host.nodeReads].sort()).toEqual([
       'construct:t:project-onboarding',

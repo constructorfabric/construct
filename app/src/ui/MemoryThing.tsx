@@ -32,10 +32,9 @@ import type {
   ThingPage,
   TrackedPart,
 } from './memory-model';
-import { kindNoun } from './memory-text';
+import { kindNoun, weeksText } from './memory-text';
 import { Panel, Rows } from './MemoryPanel';
 import { TrackedLinked, TrackedTasks } from './MemoryTracked';
-import { trackerTime } from './time-tracker';
 import type { DeleteNotice } from './useMemory';
 
 function Mark({ mark }: { readonly mark: DueMark }): ReactNode {
@@ -404,7 +403,7 @@ export function MemoryThing({
                     page.thing.status,
                     tracked === null
                       ? ''
-                      : t('MemoryPage.Tracked.Recent', { time: trackerTime(tracked.minutes) }),
+                      : t('MemoryPage.Tracked.Recent', { weeks: weeksText(tracked.weeks) }),
                     agoText(page.changed, now),
                   ]
                     .filter((part) => part !== '')

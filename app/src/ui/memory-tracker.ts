@@ -1,10 +1,11 @@
 import type { TaskRow } from '../dashboard-protocol';
-import { lastDays } from './dashboard-period';
+import { addDays } from 'date-fns';
+import { mondayOf, weekBounds } from './dashboard-period';
 import { tasksOf, trackerBlock } from './time-tracker';
 
 /**
- * The projects, the activities and the products the Time tracker counted in its last
- * [`TRACKED_DAYS`] days, under its own names, each name as the Time tracker writes it. "No project", which the agent gives to work it
+ * The projects, the activities and the products the Time tracker counted last week and this week,
+ * the weeks of its Week view, under its own names, each name as the Time tracker writes it. "No project", which the agent gives to work it
  * cannot place, is a name like any other: the Time tracker counts it. "Not classified" is no
  * activity, so Memory does not list it.
  */
@@ -25,12 +26,12 @@ export interface TrackedTask {
   readonly product: string;
   readonly ticket: string;
   readonly ticketUrl: string;
+  /** Over last week and this week. */
   readonly minutes: number;
+  /** Of `minutes`, those of this week. */
+  readonly thisWeek: number;
   readonly unclear: boolean;
 }
-
-/** How many days, today the last of them, Memory takes from the Time tracker. */
-export const TRACKED_DAYS = 14;
 
 /** The name the agent gives to work it cannot place in an activity. */
 export const NOT_CLASSIFIED = 'Not classified';
@@ -50,7 +51,9 @@ function namesOf(names: readonly string[]): string[] {
  * The projects, activities and products of the tasks, each name once, exactly as the tasks have it, and the
  * tasks themselves; a task without its time counts none.
  */
-export function trackedOf(tasks: readonly (TaskRow & { readonly minutes?: number })[]): Tracked {
+export function trackedOf(
+  tasks: readonly (TaskRow & { readonly minutes?: number; readonly thisWeek?: number })[],
+): Tracked {
   return {
     projects: namesOf(tasks.map((task) => task.project)),
     activities: namesOf(tasks.map((task) => task.activity)).filter(
@@ -65,6 +68,7 @@ export function trackedOf(tasks: readonly (TaskRow & { readonly minutes?: number
       ticket: task.ticket,
       ticketUrl: task.ticketUrl,
       minutes: task.minutes ?? 0,
+      thisWeek: task.thisWeek ?? 0,
       unclear: task.unclear,
     })),
   };
@@ -80,10 +84,45 @@ export type TrackerRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'failed'; readonly reason: string };
 
+type Counted = TaskRow & { readonly minutes: number };
+
 /**
- * What the Time tracker counts in the [`TRACKED_DAYS`] days up to the day of `now`: its block of
- * tasks over those days. They are always the latest ones, whatever the page is paged
- * to, so that Memory says what is being worked on now.
+ * The tasks of both weeks, a task counted in both once, with its time of both and of this week.
+ */
+export function bothWeeks(
+  last: readonly Counted[],
+  current: readonly Counted[],
+): (Counted & { readonly thisWeek: number })[] {
+  const key = (task: Counted): string =>
+    JSON.stringify([
+      task.name,
+      task.project,
+      task.activity,
+      task.product,
+      task.ticket,
+      task.unclear,
+    ]);
+  const tasks = new Map<string, Counted & { thisWeek: number }>();
+  for (const task of last) {
+    const known = tasks.get(key(task));
+    tasks.set(key(task), { ...task, minutes: (known?.minutes ?? 0) + task.minutes, thisWeek: 0 });
+  }
+  for (const task of current) {
+    const known = tasks.get(key(task));
+    tasks.set(key(task), {
+      ...task,
+      minutes: (known?.minutes ?? 0) + task.minutes,
+      thisWeek: (known?.thisWeek ?? 0) + task.minutes,
+    });
+  }
+  return [...tasks.values()];
+}
+
+/**
+ * What the Time tracker counts last week and this week, the weeks of `now` and the one before it as
+ * its Week view pages them, so that each week's time is the one that view shows: its block of tasks
+ * over each week. They are always the latest weeks, whatever the page is paged to, so that Memory
+ * says what is being worked on now.
  */
 export async function readTracked(now: Date): Promise<TrackerRead> {
   try {
@@ -95,13 +134,26 @@ export async function readTracked(now: Date): Promise<TrackerRead> {
     if (widget === undefined) {
       return { kind: 'none' };
     }
-    const numbers = await window.constructAgent.getDashboardNumbers({
-      days: lastDays(now, TRACKED_DAYS),
-      widget: widget.id,
-    });
-    return numbers.ok
-      ? { kind: 'tracked', tracked: trackedOf(tasksOf(numbers.groups, numbers.totalMinutes)) }
-      : { kind: 'failed', reason: numbers.error };
+    const [last, current] = await Promise.all(
+      [weekBounds(addDays(mondayOf(now), -7)), weekBounds(now)].map((days) =>
+        window.constructAgent.getDashboardNumbers({ days, widget: widget.id }),
+      ),
+    );
+    if (last === undefined || !last.ok) {
+      return { kind: 'failed', reason: last?.ok === false ? last.error : 'no answer' };
+    }
+    if (current === undefined || !current.ok) {
+      return { kind: 'failed', reason: current?.ok === false ? current.error : 'no answer' };
+    }
+    return {
+      kind: 'tracked',
+      tracked: trackedOf(
+        bothWeeks(
+          tasksOf(last.groups, last.totalMinutes),
+          tasksOf(current.groups, current.totalMinutes),
+        ),
+      ),
+    };
   } catch (error) {
     return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) };
   }

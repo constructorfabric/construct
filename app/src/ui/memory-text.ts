@@ -1,7 +1,8 @@
 import english from '../en.json';
 import { t } from '../translation';
 import { fieldName } from './memory-model';
-import type { Space } from './memory-model';
+import type { Space, Weeks } from './memory-model';
+import { trackerTime } from './time-tracker';
 
 type Key = keyof typeof english;
 
@@ -23,4 +24,12 @@ export function tabLabel(kind: string, space: Space): string {
   }
   const noun = fieldName(kind);
   return noun.endsWith('s') ? noun : `${noun}s`;
+}
+
+/** The time of each week, as the Time tracker's Week view shows it: "This week 2 h, last week 4 h". */
+export function weeksText(weeks: Weeks): string {
+  return t('MemoryPage.Weeks', {
+    thisWeek: trackerTime(weeks.thisWeek),
+    lastWeek: trackerTime(weeks.lastWeek),
+  });
 }

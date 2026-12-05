@@ -4,11 +4,12 @@ import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
 import type { TrackedLinks, TrackedPage, TrackedPart } from './memory-model';
-import { kindNoun } from './memory-text';
+import { kindNoun, weeksText } from './memory-text';
 import { Panel, Rows } from './MemoryPanel';
 import { trackerTime } from './time-tracker';
 
-function linkedTitle(kind: TrackedLinks['kind']): string {
+/** The title of the things of one kind a thing of the Time tracker links to. */
+export function linkedTitle(kind: TrackedLinks['kind']): string {
   return kind === 'project'
     ? t('MemoryPage.Tracked.Projects')
     : kind === 'activity'
@@ -132,7 +133,7 @@ export function MemoryTracked({
               <Text tone="muted" render={<p />}>
                 {[
                   kindNoun(page.thing.kind, page.thing.space),
-                  t('MemoryPage.Tracked.Recent', { time: trackerTime(page.minutes) }),
+                  t('MemoryPage.Tracked.Recent', { weeks: weeksText(page.weeks) }),
                 ].join(' · ')}
               </Text>
             </div>
