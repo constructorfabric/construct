@@ -123,6 +123,9 @@ fn run() -> std::io::Result<()> {
         .build()?;
     let link = construct_agent::chat::Link::default();
     let manage = open_manage(settings.as_ref(), &link);
+    // The suggestions found in the records that come in; the pass runs on the agent's runtime.
+    let suggest = open_suggest(settings.as_ref(), &model_state, rt.handle());
+    let observer = combined_observer(manage.as_ref(), suggest.as_ref());
     let server = construct_agent::ipc::Server::bind(&socket)?
         .with_database(health.clone())
         .with_construct(construct_health.clone())
@@ -164,12 +167,17 @@ fn run() -> std::io::Result<()> {
         }
         None => (server, None),
     };
+    let server = match &suggest {
+        Some(suggest) => server.with_suggest(suggest.clone()),
+        None => server,
+    };
     let (server, chat, setup) = with_chat(
         with_settings(server, settings.as_ref()),
         settings.as_ref(),
         rt.handle(),
         &link,
         manage.as_ref(),
+        observer.clone(),
         &activity,
         render_tool,
         &model_state,
@@ -282,6 +290,7 @@ fn run() -> std::io::Result<()> {
             screen.as_ref(),
             look_times.as_ref(),
             screen_texts.as_ref(),
+            suggest.as_ref(),
             rt.handle(),
         ));
     }
@@ -313,7 +322,7 @@ fn run() -> std::io::Result<()> {
     let follow_alive = spawn_follower(
         &connectors,
         settings.as_ref(),
-        manage.as_ref(),
+        observer,
         &activity,
         follow_erase,
     );
@@ -527,6 +536,7 @@ fn with_chat(
     handle: &tokio::runtime::Handle,
     link: &construct_agent::chat::Link,
     manage: Option<&construct_agent::manage::Manager>,
+    observer: Option<construct_agent::follow::Observer>,
     activity: &construct_agent::activity::Feed,
     render_tool: Option<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
     model_state: &construct_agent::model::ModelState,
@@ -565,8 +575,8 @@ fn with_chat(
                     });
                     with_file_tools(chat, &dir, render_tool, pm)
                 })
-                .map(|chat| match manage {
-                    Some(manage) => chat.with_observer(manage.observer()),
+                .map(|chat| match observer {
+                    Some(observer) => chat.with_observer(observer),
                     None => chat,
                 })
                 .map(|chat| (chat, dir))
@@ -714,13 +724,55 @@ fn open_manage(
     }
 }
 
+/// The suggester over the agent's data directory, answered by the person's model or Claude Code;
+/// its passes run on `handle`. `None` without settings, a data directory or a gateway.
+#[cfg(unix)]
+fn open_suggest(
+    settings: Option<&construct_agent::settings::Settings>,
+    model: &construct_agent::model::ModelState,
+    handle: &tokio::runtime::Handle,
+) -> Option<construct_agent::suggest::Suggester> {
+    let settings = settings?;
+    let dir = construct_agent::records::data_dir().ok()?;
+    let gateway = construct_agent::activity::label::gateway(settings, model)?;
+    let suggest = construct_agent::suggest::Suggester::new(
+        construct_agent::suggest::store::Suggestions::open(&dir),
+        settings.clone(),
+        std::sync::Arc::new(gateway),
+        construct_agent::suggest::Config::from_env(),
+    );
+    handle.spawn(suggest.clone().run());
+    Some(suggest)
+}
+
+/// One observer of the new user turns that tells each of the two, when it is there.
+#[cfg(unix)]
+fn combined_observer(
+    manage: Option<&construct_agent::manage::Manager>,
+    suggest: Option<&construct_agent::suggest::Suggester>,
+) -> Option<construct_agent::follow::Observer> {
+    let observers: Vec<construct_agent::follow::Observer> = manage
+        .map(construct_agent::manage::Manager::observer)
+        .into_iter()
+        .chain(suggest.map(construct_agent::suggest::Suggester::observer))
+        .collect();
+    if observers.is_empty() {
+        return None;
+    }
+    Some(std::sync::Arc::new(move |turn: &connectors::Turn| {
+        for observer in &observers {
+            observer(turn);
+        }
+    }))
+}
+
 /// Starts the follower of the session files of every known tool, on the agent's data directory.
 /// New user prompts go to `manage`.
 #[cfg(unix)]
 fn spawn_follower(
     stats: &construct_agent::follow::Stats,
     settings: Option<&construct_agent::settings::Settings>,
-    manage: Option<&construct_agent::manage::Manager>,
+    observer: Option<construct_agent::follow::Observer>,
     activity: &construct_agent::activity::Feed,
     erase: Option<construct_agent::follow::Erase>,
 ) -> std::sync::mpsc::Sender<()> {
@@ -752,7 +804,7 @@ fn spawn_follower(
         paths,
         stats,
         Some(construct_agent::follow::Gate::of(settings)),
-        manage.map(construct_agent::manage::Manager::observer),
+        observer,
         Some(activity.recorder()),
         erase,
     )

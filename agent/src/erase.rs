@@ -69,6 +69,7 @@ pub fn own_stores(
     screen: Option<&crate::screen::Screen>,
     looks: Option<&crate::looks::LookTimes>,
     screen_texts: Option<&crate::screen_text::ScreenTexts>,
+    suggest: Option<&crate::suggest::Suggester>,
     runtime: &tokio::runtime::Handle,
 ) -> OwnStores {
     let mut stores: Vec<Arc<dyn OwnStore>> =
@@ -87,6 +88,10 @@ pub fn own_stores(
     }
     if let Some(texts) = screen_texts {
         stores.push(Arc::new(texts.clone()));
+    }
+    // The suggestions hold quotes of the person's records, and the turns waiting to be asked about.
+    if let Some(suggest) = suggest {
+        stores.push(Arc::new(suggest.clone()));
     }
     // The words of the chats the looks name a chat by come from the record files, and go with them.
     if let Some(chats) = activity.chats() {

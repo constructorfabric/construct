@@ -193,6 +193,8 @@ mod unix {
     use crate::phone::Service as Phones;
     use crate::screen::Screen;
     use crate::settings::{Harness, Settings, Update};
+    use crate::suggest::Suggester;
+    use crate::suggest::store::State as SuggestionState;
 
     /// Mode of the `construct` runtime directory: the user only.
     const DIR_MODE: u32 = 0o700;
@@ -237,6 +239,7 @@ mod unix {
         screen: Option<Screen>,
         screen_reads: Option<crate::screen_reads::ScreenReads>,
         phones: Option<Phones>,
+        suggest: Option<Suggester>,
     }
 
     impl Server {
@@ -279,6 +282,7 @@ mod unix {
                 screen: None,
                 screen_reads: None,
                 phones: None,
+                suggest: None,
             })
         }
 
@@ -404,6 +408,13 @@ mod unix {
             self
         }
 
+        /// Serve `suggestions-list`, `suggestion-dismiss` and `suggestion-close` from this suggester.
+        #[must_use]
+        pub fn with_suggest(mut self, suggest: Suggester) -> Self {
+            self.suggest = Some(suggest);
+            self
+        }
+
         #[must_use]
         pub fn path(&self) -> &Path {
             &self.path
@@ -433,6 +444,7 @@ mod unix {
                         let screen = self.screen.clone();
                         let screen_reads = self.screen_reads.clone();
                         let phones = self.phones.clone();
+                        let suggest = self.suggest.clone();
                         thread::spawn(move || {
                             let shared = Shared {
                                 database: &database,
@@ -451,6 +463,7 @@ mod unix {
                                 screen: screen.as_ref(),
                                 screen_reads: screen_reads.as_ref(),
                                 phones: phones.as_ref(),
+                                suggest: suggest.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
                                 eprintln!("connection error: {e}");
@@ -580,6 +593,7 @@ mod unix {
         screen: Option<&'a Screen>,
         screen_reads: Option<&'a crate::screen_reads::ScreenReads>,
         phones: Option<&'a Phones>,
+        suggest: Option<&'a Suggester>,
     }
 
     /// The `screen` row of `status`, with the state of the window text reads as its `text` part.
@@ -742,6 +756,18 @@ mod unix {
             ("memory-erase", _) if argument.is_empty() => shared.manage.map_or_else(
                 || error_response("memory-erase is not available"),
                 Manager::erase,
+            ),
+            ("suggestions-list", _) if argument.is_empty() => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                Suggester::list_line,
+            ),
+            ("suggestion-dismiss", _) => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                |s| s.settle_line(argument, SuggestionState::Dismissed),
+            ),
+            ("suggestion-close", _) => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                |s| s.settle_line(argument, SuggestionState::Closed),
             ),
             ("settings-get" | "settings-set", None) => error_response("settings are not available"),
             _ => unknown_command_response(line),

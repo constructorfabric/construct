@@ -175,6 +175,7 @@ impl Stand {
             None,
             None,
             Some(&screen_texts),
+            None,
             rt.handle(),
         ));
         // Codex's own switch is on again for the tests that read both tools.

@@ -1,0 +1,283 @@
+//! The suggestions of the agent, kept in `suggestions.json` of its data directory.
+//!
+//! A suggestion holds a quote of what the person's records said, so the file stays on this
+//! computer and `memory-erase` removes it (see the impl of [`OwnStore`] on [`Suggester`]).
+//! Dismissed and closed suggestions stay in the file, so the same request seen again does not
+//! come back.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::sync::lock;
+
+const FILE: &str = "suggestions.json";
+/// The most suggestions kept, whatever their state.
+pub const MAX_SUGGESTIONS: usize = 500;
+/// The most other places one suggestion remembers it was seen in.
+pub const MAX_ALSO: usize = 5;
+
+/// What a suggestion is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Someone asked the person for something.
+    Request,
+    /// The person said they would do it, and no later session did.
+    Idea,
+}
+
+/// Where a suggestion stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    #[default]
+    Open,
+    /// The person said no. It does not come back.
+    Dismissed,
+    /// It was done (by a run, by the person, or by a later session).
+    Closed,
+}
+
+/// What can be done about a suggestion.
+pub const DO_IT: &str = "do_it";
+pub const CREATE_TASK: &str = "create_task";
+pub const ADD_ITEM: &str = "add_item";
+pub const DISMISS: &str = "dismiss";
+
+/// The label the person sees for an option, or `None` for a name that is no option.
+#[must_use]
+pub fn label_of(id: &str) -> Option<&'static str> {
+    Some(match id {
+        DO_IT => "Do it",
+        CREATE_TASK => "Create a task in the tracker",
+        ADD_ITEM => "Add as my item",
+        DISMISS => "Dismiss",
+        _ => return None,
+    })
+}
+
+/// One option of a suggestion, with one line of what it does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub does: String,
+}
+
+/// Another place the same request was seen in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    pub source: String,
+    pub session: String,
+    pub time: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub id: String,
+    pub kind: Kind,
+    /// Who asked; "you" for an idea.
+    pub from: String,
+    pub what: String,
+    /// One line of what Construct would do.
+    pub line: String,
+    /// Where it was first seen: the source, the session and when, with a quote.
+    pub source: String,
+    pub session: String,
+    pub time: String,
+    pub quote: String,
+    #[serde(default)]
+    pub also: Vec<Seen>,
+    pub choices: Vec<Choice>,
+    #[serde(default)]
+    pub state: State,
+}
+
+/// What [`Suggestions::put`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Put {
+    Added,
+    /// The suggestion was known already (in any state).
+    Known,
+    /// The person's data was erased since the pass began: nothing is kept.
+    Erased,
+    /// The file is full.
+    Full,
+}
+
+#[derive(Default)]
+struct Inner {
+    list: Vec<Suggestion>,
+    /// Counts the erasures, so a pass that began before one keeps nothing.
+    epoch: u64,
+}
+
+/// The suggestions of this computer, kept in a file.
+#[derive(Clone, Default)]
+pub struct Suggestions {
+    path: Option<PathBuf>,
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl Suggestions {
+    /// The suggestions kept under `data_dir`; none when the file is not there or unreadable.
+    #[must_use]
+    pub fn open(data_dir: &Path) -> Self {
+        let path = data_dir.join(FILE);
+        let list = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            path: Some(path),
+            inner: Arc::new(Mutex::new(Inner { list, epoch: 0 })),
+        }
+    }
+
+    /// All suggestions, any state, oldest first.
+    #[must_use]
+    pub fn all(&self) -> Vec<Suggestion> {
+        lock(&self.inner).list.clone()
+    }
+
+    /// The open suggestions, newest first.
+    #[must_use]
+    pub fn open_ones(&self) -> Vec<Suggestion> {
+        let mut open: Vec<Suggestion> = lock(&self.inner)
+            .list
+            .iter()
+            .filter(|s| s.state == State::Open)
+            .cloned()
+            .collect();
+        open.reverse();
+        open
+    }
+
+    /// The number of erasures so far; a pass notes it before it asks.
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        lock(&self.inner).epoch
+    }
+
+    /// Adds `suggestion` when none with its id is kept. `epoch` is what [`Self::epoch`] said when
+    /// the pass began.
+    ///
+    /// # Errors
+    /// When the file cannot be written; nothing is then changed.
+    pub fn put(&self, epoch: u64, suggestion: Suggestion) -> io::Result<Put> {
+        let mut inner = lock(&self.inner);
+        if inner.epoch != epoch {
+            return Ok(Put::Erased);
+        }
+        if inner.list.iter().any(|s| s.id == suggestion.id) {
+            return Ok(Put::Known);
+        }
+        if inner.list.len() >= MAX_SUGGESTIONS {
+            return Ok(Put::Full);
+        }
+        let mut next = inner.list.clone();
+        next.push(suggestion);
+        self.write(&next)?;
+        inner.list = next;
+        Ok(Put::Added)
+    }
+
+    /// Notes that the open suggestion `id` was seen again in another place.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn seen_again(&self, epoch: u64, id: &str, seen: Seen) -> io::Result<()> {
+        self.change(epoch, id, |s| {
+            let here = (&s.source, &s.session) == (&seen.source, &seen.session);
+            let known = s
+                .also
+                .iter()
+                .any(|a| (&a.source, &a.session) == (&seen.source, &seen.session));
+            if s.state == State::Open && !here && !known && s.also.len() < MAX_ALSO {
+                s.also.push(seen);
+                true
+            } else {
+                false
+            }
+        })
+        .map(|_| ())
+    }
+
+    /// Moves an open suggestion to `state`. A dismissed or closed one stays as it is.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    ///
+    /// Returns the suggestion after the change, `None` when no open one has this id.
+    pub fn settle(&self, id: &str, state: State) -> io::Result<Option<Suggestion>> {
+        let epoch = self.epoch();
+        let mut done = None;
+        self.change(epoch, id, |s| {
+            if s.state != State::Open {
+                return false;
+            }
+            s.state = state;
+            true
+        })?;
+        for s in &lock(&self.inner).list {
+            if s.id == id && s.state == state {
+                done = Some(s.clone());
+            }
+        }
+        Ok(done)
+    }
+
+    fn change(
+        &self,
+        epoch: u64,
+        id: &str,
+        edit: impl FnOnce(&mut Suggestion) -> bool,
+    ) -> io::Result<bool> {
+        let mut inner = lock(&self.inner);
+        if inner.epoch != epoch {
+            return Ok(false);
+        }
+        let mut next = inner.list.clone();
+        let Some(found) = next.iter_mut().find(|s| s.id == id) else {
+            return Ok(false);
+        };
+        if !edit(found) {
+            return Ok(false);
+        }
+        self.write(&next)?;
+        inner.list = next;
+        Ok(true)
+    }
+
+    /// Removes the file and forgets every suggestion.
+    ///
+    /// # Errors
+    /// When the file cannot be removed.
+    pub fn erase(&self) -> io::Result<()> {
+        let mut inner = lock(&self.inner);
+        inner.epoch += 1;
+        inner.list.clear();
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn write(&self, list: &[Suggestion]) -> io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        if let Some(dir) = path.parent() {
+            crate::ipc::create_private_dir(dir)?;
+        }
+        crate::host::write_private(path, &serde_json::to_vec(list).map_err(io::Error::other)?)
+    }
+}
