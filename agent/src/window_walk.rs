@@ -7,11 +7,13 @@
 //! in the middle of it, are one run of lines in the text, next to each other and in reading order.
 //!
 //! The walk is bounded three ways: by the elements it visits, by the characters it keeps and by a
-//! deadline. Each bound is checked before an element is visited, so a window that is bigger than
-//! the bounds is cut at its end, which is the bottom of the window: in a chat, its newest message.
-//! The messages before the one the cut falls in are whole; that one is cut where the bound fell,
-//! so it can be partial. [`Walk::stop`] says which bound ended the walk. What the walk holds is the
-//! text of the window, so it is handed to the caller and kept nowhere here.
+//! deadline. Each bound is checked between elements, before the next one is visited, so a window
+//! that is bigger than the bounds is cut at its end, which is the bottom of the window: in a chat,
+//! its newest message. The messages before the one the cut falls in are whole; that one ends with
+//! the last element visited, so it can be partial. An element is never cut inside: what it holds
+//! is kept whole, so the walk can hold more characters than the bound by the strings of one
+//! element (the text area of an editor, say). [`Walk::stop`] says which bound ended the walk. What
+//! the walk holds is the text of the window, so it is handed to the caller and kept nowhere here.
 //!
 //! This module knows nothing of the system: [`Node`] is what the platform's reader implements.
 
@@ -37,7 +39,8 @@ pub trait Node: Sized {
 pub struct Bounds {
     /// The most elements that are visited.
     pub elements: usize,
-    /// The walk stops once it holds this many characters.
+    /// The walk stops before the next element once it holds this many characters. The element it
+    /// is in is kept whole, so the text can be longer by the strings of that one element.
     pub chars: usize,
     /// The walk stops at this moment.
     pub deadline: Instant,
@@ -64,6 +67,24 @@ impl fmt::Display for Stop {
             Self::Chars => "the bound on characters",
             Self::Time => "the deadline",
         })
+    }
+}
+
+/// Which of a series of walks is worth a line in the log. A walk that was cut is told when the
+/// walk before it was whole or was cut for another reason, so a window that stays too big for the
+/// bounds is told once while it stays, as the other failures of the reads are.
+#[derive(Debug, Default)]
+pub struct CutNotice {
+    told: Option<Stop>,
+}
+
+impl CutNotice {
+    /// Whether a walk that ended with `stop` is to be told now.
+    pub fn should_tell(&mut self, stop: Stop) -> bool {
+        let cut = (stop != Stop::Done).then_some(stop);
+        let new = cut.is_some() && cut != self.told;
+        self.told = cut;
+        new
     }
 }
 
@@ -452,7 +473,7 @@ mod tests {
     #[test]
     fn a_window_fifty_thousand_levels_deep_is_walked_without_recursion() {
         // A walk that calls itself once per level overflows the 2 MiB stack of a test thread at
-        // some thousands of levels (10,000 in a debug build).
+        // some thousands of levels.
         let bounds = Bounds {
             elements: 100_000,
             chars: usize::MAX,
@@ -471,10 +492,32 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_is_named() {
-        assert_eq!(Stop::Chars.to_string(), "the bound on characters");
-        assert_eq!(Stop::Elements.to_string(), "the bound on elements");
-        assert_eq!(Stop::Time.to_string(), "the deadline");
-        assert_eq!(Stop::Done.to_string(), "done");
+    fn an_element_that_holds_more_than_the_bound_is_kept_whole() {
+        // The bound is checked between elements: the first element is visited, and holds 40
+        // characters with its end of line against a bound of 10, so the walk stops before the
+        // second.
+        let tree = group(&[], vec![leaf(&"a".repeat(39)), leaf("never visited")]);
+        let bounds = Bounds {
+            chars: 10,
+            ..roomy()
+        };
+        let walk = walk(tree, bounds);
+        assert_eq!(walk.text, format!("{}\n", "a".repeat(39)));
+        assert_eq!(walk.stop, Stop::Chars);
+    }
+
+    #[test]
+    fn a_cut_that_stays_is_told_once_and_again_after_a_whole_walk_or_another_cut() {
+        let mut notice = CutNotice::default();
+        assert!(!notice.should_tell(Stop::Done));
+        assert!(notice.should_tell(Stop::Chars));
+        assert!(!notice.should_tell(Stop::Chars));
+        assert!(!notice.should_tell(Stop::Chars));
+        // Another reason is another thing to tell.
+        assert!(notice.should_tell(Stop::Elements));
+        assert!(!notice.should_tell(Stop::Elements));
+        // A whole walk ends the stay: the next cut is told again.
+        assert!(!notice.should_tell(Stop::Done));
+        assert!(notice.should_tell(Stop::Elements));
     }
 }

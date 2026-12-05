@@ -34,7 +34,7 @@ use crate::looks::WindowText;
 use crate::mac_signals::{AX_TIMEOUT_SECONDS, front_app};
 use crate::screen::Failure;
 use crate::sync::lock;
-use crate::window_walk::{Bounds, MAX_ELEMENTS, Node, Stop, walk};
+use crate::window_walk::{Bounds, CutNotice, MAX_ELEMENTS, Node, walk};
 
 /// How long a walk over a window may take: inside the limit the sampler puts on a read.
 const WALK_BUDGET: Duration = Duration::from_millis(1_500);
@@ -50,6 +50,8 @@ const MAX_ASKED: usize = 512;
 pub struct MacWindowText {
     /// The processes that were asked for their tree.
     asked: Mutex<HashSet<i32>>,
+    /// Which cut reads were told on stderr, so that a window that stays cut is told once.
+    cuts: Mutex<CutNotice>,
 }
 
 impl MacWindowText {
@@ -108,7 +110,7 @@ impl WindowText for MacWindowText {
             deadline,
         };
         let walked = walk(window, bounds);
-        if walked.stop != Stop::Done {
+        if lock(&self.cuts).should_tell(walked.stop) {
             // The numbers only: the text is never logged.
             eprintln!(
                 "screen text: a window was read in part, up to {}: {} elements, {} characters",

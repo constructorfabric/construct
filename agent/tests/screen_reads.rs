@@ -548,7 +548,9 @@ fn a_shared_answer_never_outlives_the_shortest_hold() {
     assert!(construct_agent::screen_reads::SHARE_FOR <= Duration::from_secs(shortest));
 }
 
-/// A window of plain data, for the walk to read.
+/// A window of plain data, for the walk to read. The tests of `window_walk` have one of their own;
+/// it is compiled for that module's tests only, so an integration test cannot use it and this one
+/// is written again.
 #[derive(Clone)]
 struct Tree {
     lines: Vec<String>,
@@ -595,7 +597,8 @@ fn chat(pieces: &[&str]) -> Tree {
     }
 }
 
-/// What the walk reads from a window, with the bounds of the agent.
+/// What the walk reads from a window, with the bounds of the agent. Of the Mac reader this is only
+/// the walk and its bounds written out by hand: `MacWindowText` is not in the tests that use it.
 fn walked(tree: Tree) -> String {
     let bounds = Bounds {
         elements: MAX_ELEMENTS,
@@ -605,6 +608,9 @@ fn walked(tree: Tree) -> String {
     walk(tree, bounds).text
 }
 
+/// A message that comes into a held topic goes from the walk through the sampler into the store.
+/// The topic is small, so no bound is reached here (the bounds are tested in `window_walk`), and
+/// the reader of a Mac is not in it: that read is only seen on a Mac.
 #[test]
 fn a_message_that_arrives_in_a_held_topic_is_in_the_text_the_walk_returns_and_is_stored() {
     let rig = rig();
