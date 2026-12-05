@@ -79,5 +79,6 @@ pub mod settings;
 #[cfg(unix)]
 pub mod suggest;
 mod sync;
+pub mod window_walk;
 #[cfg(unix)]
 pub mod workspace;
