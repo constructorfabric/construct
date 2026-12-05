@@ -49,6 +49,12 @@
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
 }
 
+.actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
 .title {
   font-size: 0.875rem;
   font-weight: 600;
@@ -73,6 +79,9 @@
 
 .askField {
   background: var(--card);
+  box-shadow:
+    0 2px 6px -2px color-mix(in oklab, var(--foreground) 10%, transparent),
+    0 12px 32px -8px color-mix(in oklab, var(--foreground) 18%, transparent);
   cursor: text;
   max-width: 45rem;
   pointer-events: auto;
@@ -84,7 +93,15 @@
   resize: none;
   /* One line, as the chat's own box is before anything is typed. */
   field-sizing: fixed;
-  height: 2.75rem;
+  font-size: var(--text-body-size);
+  height: auto;
+  line-height: var(--text-body-line-height);
   min-height: 0;
   overflow: hidden;
+  padding-block: var(--space-3);
+}
+
+.askField textarea::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 60%, var(--card));
+  opacity: 1;
 }

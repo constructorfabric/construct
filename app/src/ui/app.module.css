@@ -184,7 +184,160 @@
 }
 
 .empty {
+  container-type: inline-size;
   margin: auto;
+  max-width: 42rem;
+  width: 100%;
+}
+
+.emptyIn {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: var(--space-4);
+  text-align: center;
+  width: 100%;
+}
+
+.emptyIn p {
+  margin: 0;
+}
+
+.emptyDate {
+  margin-bottom: var(--space-1);
+}
+
+.emptySub {
+  margin-top: var(--space-2);
+}
+
+.emptyMark {
+  display: block;
+  height: 96px;
+  margin-bottom: var(--space-3);
+  width: 96px;
+}
+
+.emptyTitle {
+  font-size: var(--text-heading-1-size);
+  font-weight: 700;
+  line-height: var(--text-heading-1-line-height);
+  margin: 0;
+}
+
+/* Cards in two columns, the icon left of the title and the reason under it. */
+.starters {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: var(--space-6);
+  width: 100%;
+}
+
+.starterItem {
+  display: flex;
+}
+
+.starter {
+  align-items: center;
+  background: var(--card);
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: var(--radius-lg);
+  box-sizing: border-box;
+  color: var(--foreground);
+  cursor: pointer;
+  display: flex;
+  flex: 1;
+  font: inherit;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  text-align: left;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    translate 0.15s;
+}
+
+.starter:hover {
+  border-color: color-mix(in oklab, var(--primary) 40%, var(--border));
+  box-shadow: 0 6px 16px -10px color-mix(in oklab, var(--foreground) 30%, transparent);
+  translate: 0 -1px;
+}
+
+.starter:focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: 2px;
+}
+
+.starterIcon {
+  align-items: center;
+  background: var(--background);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  display: grid;
+  flex: none;
+  height: 2rem;
+  place-items: center;
+  width: 2rem;
+}
+
+.starterIcon svg {
+  height: 1rem;
+  width: 1rem;
+}
+
+.starterText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The empty chat sizes itself by its own width, so it adapts in the column beside a page too. */
+@container (max-width: 360px) {
+  .emptyTitle {
+    font-size: var(--text-heading-2-size);
+    line-height: var(--text-heading-2-line-height);
+  }
+
+  .emptySub {
+    font-size: var(--text-meta-size);
+    line-height: var(--text-meta-line-height);
+  }
+
+  .starterIcon {
+    height: 1.75rem;
+    width: 1.75rem;
+  }
+}
+
+@container (max-width: 520px) {
+  .emptyIn {
+    padding-inline: 0;
+  }
+
+  .emptyMark {
+    height: 64px;
+    width: 64px;
+  }
+
+  .starters {
+    gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: var(--space-5);
+  }
+
+  .starter {
+    padding: var(--space-2) var(--space-3);
+  }
+}
+
+/* Construct's answers stand on the card surface, off the page. */
+.answerBubble {
+  --background: var(--card);
 }
 
 .composerArea {
@@ -195,6 +348,38 @@
   max-width: 48rem;
   margin: 0 auto;
   padding: var(--space-2) var(--page-padding) var(--page-padding);
+}
+
+.composerGroup {
+  background-color: var(--card);
+  box-shadow:
+    0 2px 6px -2px color-mix(in oklab, var(--foreground) 10%, transparent),
+    0 12px 32px -8px color-mix(in oklab, var(--foreground) 18%, transparent);
+}
+
+/* One line with Send inside on the right; the box grows with the text. */
+.composerGroup:has(> .composerInput) {
+  align-items: flex-end;
+  flex-wrap: nowrap;
+}
+
+.composerGroup > .composerInput {
+  align-self: center;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding-block: var(--space-3);
+}
+
+.composerGroup > .composerInput::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 60%, var(--card));
+  opacity: 1;
+}
+
+.composerGroup > .composerAddon {
+  order: 1;
+  padding: 6px;
+  width: auto;
 }
 
 .composerInput {

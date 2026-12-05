@@ -37,6 +37,24 @@ test('the empty chat greets the person by name at the hour of the day, and asks 
   }
 });
 
+test('the empty chat shows the two starter cards that the app can answer, and the column head names the chat', async ({
+  page,
+}) => {
+  await expect(page.locator('#chat-empty')).toBeVisible();
+  const cards = page.locator('#chat-empty').getByRole('list', { name: 'Suggestions' }).getByRole('button');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText('What do you know about me?');
+  await expect(page.locator('#chat-empty')).not.toContainText('Plan my day');
+
+  // Beside another page the head names the chat, and one button opens it as the page again.
+  await sidebar(page).getByRole('button', { name: 'Memory', exact: true }).click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect(dock(page).getByRole('heading', { level: 2, name: 'New chat' }).first()).toBeVisible();
+  await screenshotBothThemes(page, 'chat-empty-beside-page');
+  await page.locator('#chat-expand').click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
+});
+
 test('the chat is a column beside a page, closes to the Ask Construct bar and opens with the shortcut', async ({
   page,
   provider,
