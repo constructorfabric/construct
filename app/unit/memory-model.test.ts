@@ -47,6 +47,20 @@ function categories(...facts: ProfileNodeFact[]): ProfileCategory[] {
 const project = fact('p', 'project', { name: 'Construct Browser onboarding', status: 'Active' });
 const priya = fact('priya', 'person', { name: 'Priya Shah', space: 'work' });
 
+describe('the rows of a thing page', () => {
+  const rowsOf = (kind: string, value: Record<string, string>) =>
+    pageOf({ node: fact('x', kind, value), owned: [], neighbours: [], learned_from: [] }, now).rows;
+
+  it('drops the field that named the thing, and keeps a field that only repeats the name', () => {
+    expect(rowsOf('preference', { text: 'Small pull requests', size: '3' })).toEqual([
+      { label: 'Size', value: '3' },
+    ]);
+    expect(rowsOf('project', { name: 'Hike', location: 'Hike' })).toEqual([
+      { label: 'Location', value: 'Hike' },
+    ]);
+  });
+});
+
 describe('a kind a read added, besides the tabs', () => {
   it('names a node by its title, label or text when it has no name', () => {
     const book = buildBook(

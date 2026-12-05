@@ -42,15 +42,15 @@ const knownKinds: ReadonlySet<string> = new Set([...tabKinds.work, ...tabKinds.p
 /** The fields a node of a kind the page does not know may name itself by, in order. */
 const nameFields = ['name', 'title', 'label', 'text'] as const;
 
-/** The name of a node: its `name`, else the first other field of a name's kind that has text. */
+/** The field a node is named by: `name`, else the first other field of a name's kind that has text. */
+function nameKey(fields: NodeFields): string | null {
+  return nameFields.find((key) => textOf(fields, key) !== '') ?? null;
+}
+
+/** The name of a node, `''` when it has none. */
 function nameOf(fields: NodeFields): string {
-  for (const key of nameFields) {
-    const text = textOf(fields, key);
-    if (text !== '') {
-      return text;
-    }
-  }
-  return '';
+  const key = nameKey(fields);
+  return key === null ? '' : textOf(fields, key);
 }
 
 /** A node of a kind the page does not know and that no thing owns lists as a thing when it has a name. */
@@ -577,12 +577,11 @@ export function pageOf(node: ProfileNode, now: Date): ThingPage {
       }
     }
   }
+  // The field that gave the thing its name shows as the name, so it is no row.
+  const namedBy = nameKey(node.node.value);
   const rows: { label: string; value: string }[] = Object.entries(node.node.value).flatMap(
     ([key, value]) => {
-      const text = shownFields.has(key) ? '' : scalarText(value);
-      if (text === thing.name) {
-        return [];
-      }
+      const text = shownFields.has(key) || key === namedBy ? '' : scalarText(value);
       return text === '' ? [] : [{ label: fieldName(key), value: text }];
     },
   );
