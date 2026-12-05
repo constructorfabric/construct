@@ -510,7 +510,11 @@ impl Suggester {
             return error_response("a suggestion id is needed");
         }
         match self.inner.store.settle(id, state) {
-            Ok(Some(done)) => json!({ "suggestion": done }).to_string(),
+            Ok(Some(done)) => {
+                // A suggestion that is dismissed or closed has no run going on.
+                let _ = self.stop_run(id);
+                json!({ "suggestion": done }).to_string()
+            }
             Ok(None) => error_response("no open suggestion has this id"),
             Err(_) => error_response("the suggestions file could not be written"),
         }
