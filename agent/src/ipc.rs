@@ -765,6 +765,10 @@ mod unix {
                 || error_response("suggestions are not available"),
                 |s| s.settle_line(argument, SuggestionState::Dismissed),
             ),
+            ("suggestion-add-item", _) => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                |s| s.add_item_line(argument),
+            ),
             ("suggestion-close", _) => shared.suggest.map_or_else(
                 || error_response("suggestions are not available"),
                 |s| s.settle_line(argument, SuggestionState::Closed),
