@@ -148,7 +148,7 @@ impl Rig {
 d="$FAKE_DIR"
 printf '%s|%s|mds=%s|key=%s|chatvar=%s\n' "$*" "$(pwd -P)" "${CLAUDE_CODE_DISABLE_CLAUDE_MDS-unset}" "${ANTHROPIC_API_KEY-unset}" "${CLAUDECODE-unset}" >> "$d/calls"
 cat > "$d/stdin"
-n=$(wc -l < "$d/calls")
+n=$(wc -l < "$d/calls" | tr -d ' ')
 case "$(cat "$d/mode")" in
   hang) sleep 30 ;;
   fail) printf '%s\n' '{"type":"result","is_error":true,"result":"Not signed in\nrun claude login"}' ;;
