@@ -664,7 +664,12 @@ impl Inner {
         }
         if let Some(roots) = &self.rules {
             // Only a help to the session: a failure here leaves the run as it was without it.
-            let _ = files.add_rules(roots);
+            let mut roots = roots.clone();
+            roots.claude_on = self.settings.collects("claude-code");
+            roots.codex_on = self.settings.collects("codex");
+            if files.add_rules(&roots).is_err() {
+                eprintln!("setup run: the rules files could not all be copied");
+            }
         }
         if self.stopped() {
             return End::Cancelled;

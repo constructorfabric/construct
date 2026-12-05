@@ -8,6 +8,7 @@
 //!
 //! The copies live as long as the session files do: `history` is removed with them.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -42,6 +43,10 @@ pub struct Roots {
     pub claude: PathBuf,
     /// The folder of the user's Codex: `$CODEX_HOME` or `~/.codex`.
     pub codex: PathBuf,
+    /// Whether the person lets Claude Code's files be read (as for its sessions).
+    pub claude_on: bool,
+    /// Whether the person lets Codex's files be read.
+    pub codex_on: bool,
 }
 
 impl Roots {
@@ -51,6 +56,8 @@ impl Roots {
         Self {
             claude: absolute_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: absolute_env_path("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
+            claude_on: true,
+            codex_on: true,
         }
     }
 
@@ -79,6 +86,8 @@ struct Entry {
 
 #[derive(Serialize)]
 struct Index {
+    /// True when a limit stopped the copy, so some files are not here.
+    truncated: bool,
     files: Vec<Entry>,
 }
 
@@ -87,6 +96,13 @@ struct Copier<'a> {
     workspace: &'a Workspace,
     entries: Vec<Entry>,
     bytes: u64,
+    truncated: bool,
+    /// The real paths already copied, so the same file is copied once.
+    seen: HashSet<PathBuf>,
+    /// The destinations used, so two files never share one.
+    used: HashSet<String>,
+    /// The real path of the repository being copied: a file must stay inside it.
+    within: Option<PathBuf>,
 }
 
 /// Copies the rules files into `history/rules` and lists them in `history/rules/index.json`.
@@ -103,46 +119,33 @@ pub fn write(
         workspace,
         entries: Vec::new(),
         bytes: 0,
+        truncated: false,
+        seen: HashSet::new(),
+        used: HashSet::new(),
+        within: None,
     };
-    let user_dir = format!("{RULES_DIR}/user");
-    job.file(
-        &roots.claude.join("CLAUDE.md"),
-        &format!("{user_dir}/claude-code/CLAUDE.md"),
-        ("user", "claude-code", "rules", ""),
-    )?;
-    job.file(
-        &roots.codex.join("AGENTS.md"),
-        &format!("{user_dir}/codex/AGENTS.md"),
-        ("user", "codex", "rules", ""),
-    )?;
-    job.tree(
-        &roots.claude.join("skills"),
-        &format!("{user_dir}/claude-code/skills"),
-        ("user", "claude-code", "skill", ""),
-        0,
-    )?;
-    job.tree(
-        &roots.codex.join("skills"),
-        &format!("{user_dir}/codex/skills"),
-        ("user", "codex", "skill", ""),
-        0,
-    )?;
-    job.memory(
-        &roots.claude.join("projects"),
-        &format!("{user_dir}/claude-code"),
-    )?;
     for (n, folder) in folders.iter().enumerate() {
         let path = Path::new(folder);
         if !path.is_absolute() {
             continue;
         }
+        job.within = path.canonicalize().ok();
+        if job.within.is_none() {
+            continue;
+        }
         let into = format!("{RULES_DIR}/repositories/{:03}-{}", n + 1, plain(folder));
         for name in ["CLAUDE.md", "AGENTS.md"] {
+            if !(roots.claude_on || roots.codex_on) {
+                break;
+            }
             job.file(
                 &path.join(name),
                 &format!("{into}/{name}"),
                 ("repository", "", "rules", folder),
             )?;
+        }
+        if !roots.claude_on {
+            continue;
         }
         job.file(
             &path.join(".claude").join("CLAUDE.md"),
@@ -156,9 +159,44 @@ pub fn write(
             0,
         )?;
     }
+    job.within = None;
+    let user_dir = format!("{RULES_DIR}/user");
+    if roots.claude_on {
+        job.file(
+            &roots.claude.join("CLAUDE.md"),
+            &format!("{user_dir}/claude-code/CLAUDE.md"),
+            ("user", "claude-code", "rules", ""),
+        )?;
+        job.tree(
+            &roots.claude.join("skills"),
+            &format!("{user_dir}/claude-code/skills"),
+            ("user", "claude-code", "skill", ""),
+            0,
+        )?;
+        job.memory(
+            &roots.claude.join("projects"),
+            &format!("{user_dir}/claude-code"),
+        )?;
+    }
+    if roots.codex_on {
+        job.file(
+            &roots.codex.join("AGENTS.md"),
+            &format!("{user_dir}/codex/AGENTS.md"),
+            ("user", "codex", "rules", ""),
+        )?;
+        job.tree(
+            &roots.codex.join("skills"),
+            &format!("{user_dir}/codex/skills"),
+            ("user", "codex", "skill", ""),
+            0,
+        )?;
+    }
     let copies: Vec<String> = job.entries.iter().map(|e| e.copy.clone()).collect();
-    let json =
-        serde_json::to_string_pretty(&Index { files: job.entries }).map_err(|_| Error::NotText)?;
+    let json = serde_json::to_string_pretty(&Index {
+        truncated: job.truncated,
+        files: job.entries,
+    })
+    .map_err(|_| Error::NotText)?;
     workspace.write(RULES_INDEX, &json)?;
     Ok(copies)
 }
@@ -169,11 +207,33 @@ impl Copier<'_> {
     /// Copies one file when it is a readable text file and the limits allow.
     fn file(&mut self, from: &Path, to: &str, label: Label<'_>) -> Result<(), Error> {
         if self.entries.len() >= MAX_FILES || self.bytes >= MAX_BYTES {
+            self.truncated = true;
+            return Ok(());
+        }
+        // The real path: a link out of the repository is not a rule of it, and one file is
+        // copied once however many ways lead to it.
+        let Ok(real) = from.canonicalize() else {
+            return Ok(());
+        };
+        if self
+            .within
+            .as_ref()
+            .is_some_and(|root| !real.starts_with(root))
+            || self.seen.contains(&real)
+        {
             return Ok(());
         }
         let Some(text) = read_text(from) else {
             return Ok(());
         };
+        self.seen.insert(real);
+        let mut dest = to.to_owned();
+        let mut n = 1;
+        while !self.used.insert(dest.clone()) {
+            n += 1;
+            dest = format!("{to}-{n}");
+        }
+        let to = dest.as_str();
         let text = mask_secrets(&text.replace('\0', ""));
         self.workspace.write(to, &text)?;
         self.bytes += text.len() as u64;
@@ -340,6 +400,8 @@ mod tests {
         let roots = Roots {
             claude: claude.clone(),
             codex: home.join(".codex"),
+            claude_on: true,
+            codex_on: true,
         };
 
         let copies = write(&workspace, &roots, &[repo.display().to_string()]).unwrap();
@@ -371,7 +433,13 @@ mod tests {
     fn a_home_with_no_rules_gives_an_empty_list() {
         let dir = temp();
         let workspace = Workspace::open(&dir.0.join("data")).unwrap();
-        let roots = Roots::in_home(&dir.0.join("nobody"));
+        let nobody = dir.0.join("nobody");
+        let roots = Roots {
+            claude: nobody.join(".claude"),
+            codex: nobody.join(".codex"),
+            claude_on: true,
+            codex_on: true,
+        };
         let copies = write(
             &workspace,
             &roots,
@@ -388,8 +456,56 @@ mod tests {
         put(&repo.join("CLAUDE.md"), &"x".repeat(300_000));
         fs::write(repo.join("AGENTS.md"), [0xff, 0xfe, 0x00]).unwrap();
         let workspace = Workspace::open(&dir.0.join("data")).unwrap();
-        let roots = Roots::in_home(&dir.0.join("nobody"));
+        let nobody = dir.0.join("nobody");
+        let roots = Roots {
+            claude: nobody.join(".claude"),
+            codex: nobody.join(".codex"),
+            claude_on: true,
+            codex_on: true,
+        };
         let copies = write(&workspace, &roots, &[repo.display().to_string()]).unwrap();
         assert!(copies.is_empty(), "{copies:?}");
+    }
+
+    #[test]
+    fn a_link_out_of_the_repository_a_twin_name_and_a_tool_that_is_off() {
+        let dir = temp();
+        let repo = dir.0.join("repo");
+        let secret = dir.0.join("private.md");
+        put(&secret, "private\n");
+        fs::create_dir_all(&repo).unwrap();
+        std::os::unix::fs::symlink(&secret, repo.join("CLAUDE.md")).unwrap();
+        put(&repo.join("AGENTS.md"), "own\n");
+        let claude = dir.0.join("c");
+        put(&claude.join("skills/a/\u{43f}.md"), "one\n");
+        put(&claude.join("skills/a/\u{44f}.md"), "two\n");
+        let workspace = Workspace::open(&dir.0.join("data")).unwrap();
+        let mut roots = Roots {
+            claude,
+            codex: dir.0.join("x"),
+            claude_on: true,
+            codex_on: true,
+        };
+        let folders = [repo.display().to_string()];
+        let copies = write(&workspace, &roots, &folders).unwrap();
+        assert_eq!(copies.len(), 3, "{copies:?}");
+        assert!(
+            copies
+                .iter()
+                .all(|c| !c.ends_with("repositories/CLAUDE.md"))
+        );
+        let texts: Vec<String> = copies
+            .iter()
+            .map(|c| workspace.read_whole(c, 1 << 20).unwrap())
+            .collect();
+        assert!(!texts.iter().any(|t| t == "private\n"));
+        assert!(texts.iter().any(|t| t == "one\n") && texts.iter().any(|t| t == "two\n"));
+        let index: serde_json::Value =
+            serde_json::from_str(&workspace.read_whole(RULES_INDEX, 1 << 20).unwrap()).unwrap();
+        assert_eq!(index["truncated"], false);
+        assert_eq!(index["files"].as_array().unwrap().len(), 3);
+        roots.claude_on = false;
+        let copies = write(&workspace, &roots, &folders).unwrap();
+        assert_eq!(copies.len(), 1, "{copies:?}");
     }
 }
