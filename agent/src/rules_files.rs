@@ -74,7 +74,7 @@ struct Entry {
     copy: String,
     /// `user` or `repository`.
     scope: &'static str,
-    /// `claude-code` or `codex`; empty for a repository's own file.
+    /// `claude-code` or `codex`: the switch that allowed the copy.
     tool: &'static str,
     /// `rules`, `skill` or `memory`.
     kind: &'static str,
@@ -86,7 +86,7 @@ struct Entry {
 
 #[derive(Serialize)]
 struct Index {
-    /// True when a limit stopped the copy, so some files are not here.
+    /// True when a limit or a write error stopped the copy, so some files are not here.
     truncated: bool,
     files: Vec<Entry>,
 }
@@ -219,10 +219,6 @@ type Label<'a> = (&'static str, &'static str, &'static str, &'a str);
 impl Copier<'_> {
     /// Copies one file when it is a readable text file and the limits allow.
     fn file(&mut self, from: &Path, to: &str, label: Label<'_>) -> Result<(), Error> {
-        if self.entries.len() >= MAX_FILES || self.bytes >= MAX_BYTES {
-            self.truncated = true;
-            return Ok(());
-        }
         // The real path: a link out of the repository is not a rule of it, and one file is
         // copied once however many ways lead to it.
         let Ok(real) = from.canonicalize() else {
@@ -239,14 +235,26 @@ impl Copier<'_> {
         let Some(text) = read_text(from) else {
             return Ok(());
         };
+        // Only a file that would have been copied counts against the limits.
+        if self.entries.len() >= MAX_FILES || self.bytes >= MAX_BYTES {
+            self.truncated = true;
+            return Ok(());
+        }
         self.seen.insert(real);
         let mut dest = to.to_owned();
         let mut n = 1;
         while !self.used.insert(dest.clone()) {
             n += 1;
-            dest = match to.rsplit_once('.') {
-                Some((stem, ext)) if !stem.ends_with('/') => format!("{stem}-{n}.{ext}"),
-                _ => format!("{to}-{n}"),
+            // The counter goes before the extension of the file name, not of a folder.
+            let (dir, name) = to.rsplit_once('/').map_or(("", to), |(d, f)| (d, f));
+            let name = match name.rsplit_once('.') {
+                Some((stem, ext)) if !stem.is_empty() => format!("{stem}-{n}.{ext}"),
+                _ => format!("{name}-{n}"),
+            };
+            dest = if dir.is_empty() {
+                name
+            } else {
+                format!("{dir}/{name}")
             };
         }
         let to = dest.as_str();
@@ -610,5 +618,25 @@ mod tests {
                 .all(|c| Path::new(c).extension().is_some_and(|e| e == "md")),
             "{copies:?}"
         );
+    }
+
+    #[test]
+    fn a_write_that_fails_midway_still_leaves_an_index_marked_truncated() {
+        let dir = temp();
+        let claude = dir.0.join("c");
+        put(&claude.join("CLAUDE.md"), "first\n");
+        put(&claude.join("skills/a/SKILL.md"), "second\n");
+        let workspace = Workspace::open(&dir.0.join("data")).unwrap();
+        // A copy of the user's CLAUDE.md lands first; make the skill's destination a folder.
+        let probe = write(&workspace, &roots(&dir.0, true, false), &[]).unwrap();
+        let skill = probe.iter().find(|c| c.contains("skill")).unwrap().clone();
+        workspace.remove_all("history").unwrap();
+        workspace.write(&format!("{skill}/x"), "x").unwrap();
+        let err = write(&workspace, &roots(&dir.0, true, false), &[]);
+        assert!(err.is_err());
+        let index: serde_json::Value =
+            serde_json::from_str(&workspace.read_whole(RULES_INDEX, 1 << 20).unwrap()).unwrap();
+        assert_eq!(index["truncated"], true);
+        assert!(!index["files"].as_array().unwrap().is_empty());
     }
 }
