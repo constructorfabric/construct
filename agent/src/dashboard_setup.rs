@@ -733,6 +733,8 @@ impl Inner {
             session_notes::Limits::default(),
             &|| self.stopped(),
             &meter,
+            // No profile is handed over yet: the rebuild of the profile supplies it.
+            Some(&crate::session_guesses::Guessing::default()),
         ));
         match read {
             Ok(report) if report.stopped => Err(End::Cancelled),
