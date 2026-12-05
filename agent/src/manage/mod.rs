@@ -58,6 +58,10 @@ const DEFAULT_DAYS: u32 = 30;
 const ATTEMPTS: usize = 3;
 /// Rounds of failed calls on a live prompt before it is left to the next start.
 const MAX_STRIKES: u32 = 3;
+/// How long [`Manager::wipe_profile`] waits for the host's background erasure.
+const ERASURE_WAIT: Duration = Duration::from_secs(600);
+/// How often it asks the host whether the erasure is done.
+const ERASURE_POLL: Duration = Duration::from_millis(200);
 /// Prompts of a backfill that fail one after the other before the run stops.
 const MAX_FAILED_IN_A_ROW: u32 = 3;
 
@@ -497,6 +501,77 @@ impl Manager {
     #[must_use]
     pub fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
         self.inner.remember(lines, go)
+    }
+
+    /// Wipes the person's profile in the host: every fact, what the person deleted by hand
+    /// included, and the kinds go back to the default structure. Only the profile goes: the
+    /// agent's own stores, the switches and the paired phones stay as they are.
+    ///
+    /// The host answers the erasure at once and erases in the background, so this waits until the
+    /// host says it is done, and nothing is written before. An erasure leaves personalization off
+    /// in the host: when it was on before, it is turned on again. `go` is asked while waiting, and
+    /// the wait ends when it answers `false`.
+    ///
+    /// # Errors
+    /// A plain reason; the profile may be half erased then, and the host finishes the erasure.
+    pub fn wipe_profile(&self, go: &dyn Fn() -> bool) -> Result<(), String> {
+        let _held = lock(&self.inner.person);
+        let connection = self
+            .inner
+            .link
+            .get()
+            .ok_or_else(|| "the Construct host is not ready yet".to_string())?;
+        let before = person::read(&connection)?;
+        if !before.erasure_in_progress {
+            person::request_erasure(&connection)?;
+        }
+        let end = std::time::Instant::now() + ERASURE_WAIT;
+        let after = loop {
+            let gear = person::read(&connection)?;
+            if !gear.erasure_in_progress {
+                break gear;
+            }
+            if !go() {
+                return Err("the wait for the erasure was stopped".into());
+            }
+            if std::time::Instant::now() >= end {
+                return Err("the erasure of the profile did not end in time".into());
+            }
+            std::thread::sleep(ERASURE_POLL);
+        };
+        if before.personalization_enabled && !after.personalization_enabled {
+            person::turn_personalization_on(&connection)?;
+        }
+        Ok(())
+    }
+
+    /// The names of the node kinds of the person's profile now.
+    ///
+    /// # Errors
+    /// A plain reason.
+    pub fn profile_kinds(&self) -> Result<Vec<String>, String> {
+        let connection = self
+            .inner
+            .link
+            .get()
+            .ok_or_else(|| "the Construct host is not ready yet".to_string())?;
+        person::read_kinds(&connection)
+    }
+
+    /// Changes the person's profile schema through the gear (`PATCH .../schema`): all the changes
+    /// hold or none is made. The gear caps the kinds and names one person may make and does not
+    /// refund a removed name, so callers add what is needed once.
+    ///
+    /// # Errors
+    /// A plain reason.
+    pub fn change_profile_schema(&self, changes: &[Value]) -> Result<(), String> {
+        let _held = lock(&self.inner.person);
+        let connection = self
+            .inner
+            .link
+            .get()
+            .ok_or_else(|| "the Construct host is not ready yet".to_string())?;
+        person::patch_schema(&connection, changes)
     }
 }
 

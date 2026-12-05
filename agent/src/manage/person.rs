@@ -48,6 +48,40 @@ pub(super) fn request_erasure(connection: &Connection) -> Result<(), String> {
     status_only(sent, 202)
 }
 
+/// The names of the node kinds the person's schema holds now.
+pub(super) fn read_kinds(connection: &Connection) -> Result<Vec<String>, String> {
+    let sent = loopback_agent(TIMEOUT)
+        .get(&connection.subject_url("schema"))
+        .header("Authorization", format!("Bearer {}", connection.token))
+        .call();
+    let mut response = checked(sent, 200)?;
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|_| "the Construct host sent an unreadable answer".to_string())?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| "the Construct host sent an unreadable answer".to_string())?;
+    value["schema"]["nodes"]
+        .as_array()
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|node| node["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .ok_or_else(|| "the Construct host sent an unreadable answer".to_string())
+}
+
+/// Apply `changes` to the person's schema: all hold or none is made.
+pub(super) fn patch_schema(connection: &Connection, changes: &[Value]) -> Result<(), String> {
+    let sent = loopback_agent(TIMEOUT)
+        .patch(&connection.subject_url("schema"))
+        .header("Authorization", format!("Bearer {}", connection.token))
+        .header("Content-Type", "application/json")
+        .send(json!({ "changes": changes }).to_string());
+    status_only(sent, 200)
+}
+
 /// Only the status counts: the erasure cannot be undone, so a body of another shape must not make
 /// a request that went through look like one that did not.
 fn status_only(

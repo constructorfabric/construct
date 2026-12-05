@@ -60,6 +60,8 @@ pub mod model_test;
 pub mod pgvector;
 #[cfg(unix)]
 pub mod phone;
+#[cfg(unix)]
+pub mod profile_build;
 pub mod records;
 #[cfg(unix)]
 pub mod rules_files;

@@ -1050,7 +1050,13 @@ struct Notes {
 
 #[async_trait::async_trait]
 impl construct_agent::activity::label::Ask for Notes {
-    async fn ask(&self, _system: &str, user: &str) -> construct_agent::activity::label::Answer {
+    async fn ask(&self, system: &str, user: &str) -> construct_agent::activity::label::Answer {
+        if system == construct_agent::profile_build::INSTRUCTION {
+            // The call that builds the profile: nothing to say, and not a notes reading.
+            return construct_agent::activity::label::Answer::Text(
+                r#"{"statements":[],"kinds":[]}"#.into(),
+            );
+        }
         if user.starts_with("Profile so far:") {
             // The call about the guesses: nothing to confirm or add, and not a notes reading.
             return construct_agent::activity::label::Answer::Text("{}".into());
