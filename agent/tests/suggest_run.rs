@@ -11,14 +11,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use connectors::{Author, Role, Turn};
+use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::claude_code::Search;
 use construct_agent::erase::OwnStore;
+use construct_agent::ipc::{Server, request as socket_request};
+use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo};
 use construct_agent::suggest::store::{RunStatus, State, Suggestions};
-use construct_agent::suggest::{Config, Suggester};
+use construct_agent::suggest::{Config, Runner, Suggester};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -137,6 +139,35 @@ impl Rig {
             memory: "Atlas is the export service; Anna owns it.".into(),
             patterns: vec!["Opens a pull request with a short description.".into()],
         }
+    }
+
+    /// Gives the suggester the runner the socket commands use: the fake `claude`, and records of
+    /// two earlier sessions, the older in the linked repository and the newer on something else.
+    fn run_on(&self, claude: ClaudeCode) {
+        let data = self.root.join("data");
+        let mut sink = FileSink::new(&data);
+        for (session, time, folder) in [
+            ("w1", "2026-11-10T09:00:00Z", &self.atlas),
+            ("w2", "2026-11-11T09:00:00Z", &self.other),
+        ] {
+            sink.append(&Record::Turn(Turn {
+                tool: "claude-code".into(),
+                session: session.into(),
+                time: time.into(),
+                folder: folder.to_string_lossy().into_owned(),
+                branch: String::new(),
+                role: Role::User,
+                author: Author::Person,
+                text: "an earlier session".into(),
+                tools: Vec::new(),
+            }))
+            .unwrap();
+        }
+        self.suggest.set_runner(Runner {
+            handle: tokio::runtime::Handle::current(),
+            agent: Arc::new(claude),
+            data_dir: data,
+        });
     }
 
     fn claude(&self, mode: &str) -> ClaudeCode {
@@ -904,4 +935,193 @@ async fn erasing_the_data_stops_a_run() {
     let (run, ()) = tokio::join!(running, erasing);
     assert_eq!(run.unwrap().message, "Stopped");
     assert!(rig.suggest.store().all().is_empty());
+}
+
+/// What a socket command answers. The commands block, so they run off the runtime, as the
+/// threads of the socket server do.
+async fn answered(
+    suggest: &Suggester,
+    command: fn(&Suggester, &str) -> String,
+    argument: serde_json::Value,
+) -> serde_json::Value {
+    let suggest = suggest.clone();
+    let argument = argument.to_string();
+    let answer = tokio::task::spawn_blocking(move || command(&suggest, &argument))
+        .await
+        .unwrap();
+    serde_json::from_str(&answer).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_socket_commands_run_an_option_in_the_linked_repository_and_a_reply_goes_on_in_its_session()
+ {
+    let rig = Rig::new().await;
+    rig.run_on(rig.claude("ok"));
+    let ran = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "do_it" }),
+    )
+    .await;
+    let run = &ran["suggestion"]["run"];
+    assert_eq!(ran["suggestion"]["id"], rig.id.as_str(), "{ran}");
+    assert_eq!(run["status"], "done", "{ran}");
+    assert_eq!(run["message"], "Final report 1", "{ran}");
+    // The folders come from the records: the newer session is on something else, the older one in
+    // the repository the request links to.
+    let calls = rig.calls();
+    assert!(
+        calls[0].contains(&format!("|{}|", rig.atlas.display())),
+        "{}",
+        calls[0]
+    );
+
+    let replied = answered(
+        &rig.suggest,
+        Suggester::reply_line,
+        json!({ "id": rig.id, "reply": "Also add a test." }),
+    )
+    .await;
+    let again = &replied["suggestion"]["run"];
+    assert_eq!(again["message"], "Final report 2", "{replied}");
+    assert_eq!(again["session"], run["session"], "{replied}");
+    let session = run["session"].as_str().unwrap();
+    assert!(
+        rig.calls()[1].contains(&format!("--resume {session}")),
+        "{}",
+        rig.calls()[1]
+    );
+    assert!(rig.stdin().contains("Also add a test."));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_socket_commands_answer_one_line_of_why_nothing_ran_and_never_repeat_the_argument() {
+    let rig = Rig::new().await;
+    // No runner yet.
+    assert_eq!(
+        rig.suggest.run_line(r#"{"id":"x","option":"do_it"}"#),
+        json!({ "error": "runs are not available" }).to_string()
+    );
+    assert_eq!(
+        rig.suggest.reply_line(r#"{"id":"x","reply":"hi"}"#),
+        json!({ "error": "runs are not available" }).to_string()
+    );
+    rig.run_on(rig.claude("ok"));
+    let run: fn(&Suggester, &str) -> String = Suggester::run_line;
+    let reply: fn(&Suggester, &str) -> String = Suggester::reply_line;
+    let cases = [
+        (
+            run,
+            json!("secret-token-1 is not an object"),
+            "a run needs an id and an option",
+        ),
+        (
+            run,
+            json!({ "id": rig.id, "option": "do_it", "folder": "/etc" }),
+            "a run needs an id and an option",
+        ),
+        (
+            run,
+            json!({ "id": "nothing", "option": "do_it" }),
+            "no open suggestion has this id",
+        ),
+        (
+            run,
+            json!({ "id": rig.id, "option": "add_item" }),
+            "this option does not run the agent",
+        ),
+        (
+            reply,
+            json!({ "id": rig.id }),
+            "a reply needs an id and a text",
+        ),
+        (
+            reply,
+            json!({ "id": rig.id, "reply": "secret-token-2" }),
+            "no finished run to reply to",
+        ),
+        (
+            reply,
+            json!({ "id": rig.id, "reply": "  " }),
+            "a reply is needed",
+        ),
+    ];
+    for (command, argument, why) in cases {
+        let answer = answered(&rig.suggest, command, argument).await;
+        assert_eq!(answer, json!({ "error": why }));
+    }
+    assert!(rig.calls().is_empty(), "nothing ran: {:?}", rig.calls());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_machine_with_no_earlier_session_has_no_folder_to_work_in() {
+    let rig = Rig::new().await;
+    rig.suggest.set_runner(Runner {
+        handle: tokio::runtime::Handle::current(),
+        agent: Arc::new(rig.claude("ok")),
+        data_dir: rig.root.join("data"),
+    });
+    let answer = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "do_it" }),
+    )
+    .await;
+    assert_eq!(answer, json!({ "error": "no folder to work in" }));
+    assert!(rig.calls().is_empty());
+    // The suggestion is still open and has no run.
+    assert!(rig.suggest.store().open_ones()[0].run.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_run_and_reply_commands_are_served_over_the_socket() {
+    let rig = Rig::new().await;
+    rig.run_on(rig.claude("ok"));
+    let path = rig.root.join("agent.sock");
+    let server = Server::bind(&path)
+        .unwrap()
+        .with_suggest(rig.suggest.clone());
+    std::thread::spawn(move || server.serve());
+    let bare_path = rig.root.join("bare.sock");
+    let bare = Server::bind(&bare_path).unwrap();
+    std::thread::spawn(move || bare.serve());
+    let ask = |path: PathBuf, line: String| async move {
+        let answer = tokio::task::spawn_blocking(move || {
+            socket_request(&path, &line, Duration::from_secs(30)).unwrap()
+        })
+        .await
+        .unwrap();
+        serde_json::from_str::<serde_json::Value>(&answer).unwrap()
+    };
+
+    let run_line = format!(
+        "suggestion-run {}",
+        json!({ "id": rig.id, "option": "do_it" })
+    );
+    let ran = ask(path.clone(), run_line.clone()).await;
+    assert_eq!(ran["suggestion"]["run"]["status"], "done", "{ran}");
+    assert_eq!(
+        ran["suggestion"]["run"]["message"], "Final report 1",
+        "{ran}"
+    );
+
+    let reply_line = format!(
+        "suggestion-reply {}",
+        json!({ "id": rig.id, "reply": "Also add a test." })
+    );
+    let replied = ask(path.clone(), reply_line.clone()).await;
+    assert_eq!(
+        replied["suggestion"]["run"]["message"], "Final report 2",
+        "{replied}"
+    );
+    // What is not a JSON object with its two fields is an error line, not a hang.
+    assert!(ask(path.clone(), "suggestion-run".into()).await["error"].is_string());
+
+    // A server with no suggester says so.
+    for line in [run_line, reply_line] {
+        assert_eq!(
+            ask(bare_path.clone(), line).await,
+            json!({ "error": "suggestions are not available" })
+        );
+    }
 }

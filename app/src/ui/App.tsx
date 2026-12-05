@@ -309,6 +309,7 @@ export function App(): ReactNode {
                 state={suggestions.state}
                 onDismiss={suggestions.dismiss}
                 onClose={suggestions.close}
+                onChoose={suggestions.choose}
                 onReply={suggestions.reply}
                 onOpenThing={(id) => {
                   openPage('memory');

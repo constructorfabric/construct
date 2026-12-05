@@ -268,6 +268,41 @@ fn plain(part: &str) -> String {
     }
 }
 
+/// The working folders of the sessions of `tool`, the session written last first, each folder
+/// once with the URLs of its git remotes (none when it is gone or is no repository), at most
+/// `limit` of them. A deleted session is not read. Empty when the store cannot be read.
+#[must_use]
+pub fn recent_folders(sink: &FileSink, tool: &str, limit: usize) -> Vec<(String, Vec<String>)> {
+    let Ok(sessions) = sink.list_sessions(tool) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<String> = Vec::new();
+    for info in sessions.iter().filter(|s| s.deleted_at.is_none()) {
+        if folders.len() >= limit {
+            break;
+        }
+        let Ok(records) = sink.read_session(tool, &info.session) else {
+            continue;
+        };
+        // The folder the session was in last.
+        if let Some(folder) = records.iter().rev().find_map(folder_of)
+            && !folders.iter().any(|known| known == folder)
+        {
+            folders.push(folder.to_owned());
+        }
+    }
+    folders
+        .into_iter()
+        .map(|folder| {
+            let urls = remotes_of(Path::new(&folder))
+                .into_iter()
+                .map(|remote| remote.url)
+                .collect();
+            (folder, urls)
+        })
+        .collect()
+}
+
 fn folder_of(record: &Record) -> Option<&str> {
     match record {
         Record::Turn(t) if !t.folder.is_empty() => Some(&t.folder),
@@ -1205,6 +1240,71 @@ mod tests {
             .find(|f| f["folder"] == "/no/such/folder")
             .unwrap();
         assert_eq!(gone["remotes"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn the_recent_folders_come_from_the_newest_session_first_each_once_with_its_remote_urls() {
+        let mut stand = Stand::new();
+        let repo = temp().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::write(
+            repo.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://user:hunter/2@example.org/team/app.git\n",
+        )
+        .unwrap();
+        let repo = repo.to_str().unwrap();
+        // The oldest session moved on to another folder; the folder it ended in is the one that
+        // counts. The newest session is back in the repository, so the repository is listed once.
+        stand.add(&turn(
+            "a",
+            "2026-11-10T09:00:00Z",
+            Role::User,
+            "/first",
+            "old",
+        ));
+        stand.add(&turn(
+            "a",
+            "2026-11-10T09:01:00Z",
+            Role::User,
+            "/second",
+            "moved",
+        ));
+        stand.add(&turn(
+            "b",
+            "2026-11-11T09:00:00Z",
+            Role::User,
+            repo,
+            "in the repo",
+        ));
+        stand.add(&turn(
+            "c",
+            "2026-11-12T09:00:00Z",
+            Role::User,
+            "/third",
+            "newest",
+        ));
+        stand.add(&turn(
+            "d",
+            "2026-11-13T09:00:00Z",
+            Role::User,
+            repo,
+            "back in the repo",
+        ));
+
+        let folders = recent_folders(&stand.sink, "claude-code", 10);
+        assert_eq!(
+            folders,
+            vec![
+                (
+                    repo.to_owned(),
+                    vec!["https://example.org/team/app.git".to_owned()]
+                ),
+                ("/third".to_owned(), Vec::new()),
+                ("/second".to_owned(), Vec::new()),
+            ]
+        );
+        assert_eq!(recent_folders(&stand.sink, "claude-code", 2).len(), 2);
+        assert!(recent_folders(&stand.sink, "no-such-tool", 10).is_empty());
     }
 
     #[test]

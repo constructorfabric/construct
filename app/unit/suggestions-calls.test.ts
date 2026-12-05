@@ -112,6 +112,43 @@ describe('the suggestions handlers', () => {
     });
   });
 
+  it('start a run by option as one line of JSON, and keep Add as my item as its own command', async () => {
+    await withFakeAgent(
+      '{"suggestion":{"id":"00000000000000aa","kind":"request","state":"open"}}',
+      async (handlers, lines) => {
+        expect(await handlers.choose('00000000000000aa', 'do_it')).toEqual({ ok: true });
+        expect(await handlers.choose('00000000000000aa', 'add_item')).toEqual({ ok: true });
+        expect(lines).toEqual([
+          'suggestion-run {"id":"00000000000000aa","option":"do_it"}',
+          'suggestion-add-item 00000000000000aa',
+        ]);
+      },
+    );
+  });
+
+  it('send nothing for a bad id or an option of another shape', async () => {
+    await withFakeAgent('{"suggestion":{}}', async (handlers, lines) => {
+      for (const [id, option] of [
+        ['x y', 'do_it'],
+        ['00000000000000aa', 'do it'],
+        ['00000000000000aa', 'do_it\nsettings-get'],
+        ['00000000000000aa', undefined],
+      ] as const) {
+        expect((await handlers.choose(id, option)).ok).toBe(false);
+      }
+      expect(lines).toEqual([]);
+    });
+  });
+
+  it('say why when the agent does not run an option', async () => {
+    await withFakeAgent('{"error":"a run is going on this suggestion"}', async (handlers) => {
+      expect(await handlers.choose('00000000000000aa', 'do_it')).toEqual({
+        ok: false,
+        error: 'a run is going on this suggestion',
+      });
+    });
+  });
+
   it('take an answer longer than the settings cap, as a run’s final message can be', async () => {
     const message = 'm'.repeat(6000);
     await withFakeAgent(

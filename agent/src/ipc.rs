@@ -815,6 +815,9 @@ mod unix {
                 if let Some(chat_reply) = chat_command(&line, shared, &mut stream)? {
                     return Ok(chat_reply);
                 }
+                if let Some(run_reply) = suggestion_command(&line, shared, &mut stream)? {
+                    return Ok(run_reply);
+                }
                 if let Some(phone_reply) = phone_command(&line, shared) {
                     return writeln!(stream, "{phone_reply}");
                 }
@@ -872,6 +875,41 @@ mod unix {
             crate::model_test::DEADLINE,
             &mut line_writer(&mut out),
         );
+        Ok(Some(()))
+    }
+
+    /// Serve `suggestion-run` and `suggestion-reply`; `None` when the line is not one. The answer
+    /// comes when the person's coding agent has finished, which can take long, so the read
+    /// timeout of the request line is lifted; a client that is gone is found by a failed write.
+    /// Never log, or return in an error, any part of `line`.
+    fn suggestion_command(
+        line: &[u8],
+        shared: &Shared,
+        stream: &mut UnixStream,
+    ) -> io::Result<Option<()>> {
+        let Ok(line) = std::str::from_utf8(line) else {
+            return Ok(None);
+        };
+        let (_, command, argument) = split_command(line);
+        if !matches!(command, "suggestion-run" | "suggestion-reply") {
+            return Ok(None);
+        }
+        let Some(suggest) = shared.suggest else {
+            writeln!(
+                stream,
+                "{}",
+                error_response("suggestions are not available")
+            )?;
+            return Ok(Some(()));
+        };
+        stream.set_read_timeout(None)?;
+        stream.set_write_timeout(Some(chat::WRITE_TIMEOUT))?;
+        let answer = if command == "suggestion-run" {
+            suggest.run_line(argument)
+        } else {
+            suggest.reply_line(argument)
+        };
+        writeln!(stream, "{answer}")?;
         Ok(Some(()))
     }
 

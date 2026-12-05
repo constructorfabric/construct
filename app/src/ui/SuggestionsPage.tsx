@@ -90,6 +90,7 @@ function SuggestionCard({
   settleFailure,
   onDismiss,
   onClose,
+  onChoose,
   draft,
   onDraft,
   onReply,
@@ -102,6 +103,7 @@ function SuggestionCard({
   readonly settleFailure: string | null;
   readonly onDismiss: (id: string) => void;
   readonly onClose: (id: string) => void;
+  readonly onChoose: (id: string, option: string) => void;
   readonly onReply: (id: string, text: string) => void;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
@@ -191,23 +193,14 @@ function SuggestionCard({
         )}
         {group === 'new' && choices.length > 0 && (
           <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
-            {choices.map((choice) => {
-              // The agent has no command yet that starts the run of an option from the app, so
-              // only Dismiss can be chosen.
-              const available = choice.id === 'dismiss';
-              return (
+            {choices.map((choice) =>
+              choice.id === 'dismiss' ? (
                 <li key={choice.id} data-option={choice.id}>
                   <Button
-                    variant={available ? 'outline' : 'secondary'}
-                    disabled={!available}
-                    title={available ? undefined : t('SuggestionsPage.Soon')}
-                    onClick={
-                      available
-                        ? () => {
-                            onDismiss(suggestion.id);
-                          }
-                        : undefined
-                    }
+                    variant="outline"
+                    onClick={() => {
+                      onDismiss(suggestion.id);
+                    }}
                   >
                     {choice.label}
                   </Button>
@@ -215,8 +208,22 @@ function SuggestionCard({
                     {choice.does}
                   </Text>
                 </li>
-              );
-            })}
+              ) : (
+                <li key={choice.id} data-option={choice.id}>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      onChoose(suggestion.id, choice.id);
+                    }}
+                  >
+                    {choice.label}
+                  </Button>
+                  <Text typography="meta" tone="muted" render={<span />}>
+                    {choice.does}
+                  </Text>
+                </li>
+              ),
+            )}
           </ul>
         )}
         {failure !== null && (
@@ -234,12 +241,14 @@ export function SuggestionsPage({
   state,
   onDismiss,
   onClose,
+  onChoose,
   onReply,
   onOpenThing,
 }: {
   readonly state: SuggestionsState;
   readonly onDismiss: (id: string) => void;
   readonly onClose: (id: string) => void;
+  readonly onChoose: (id: string, option: string) => void;
   readonly onReply: (id: string, text: string) => Promise<boolean>;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
@@ -308,6 +317,7 @@ export function SuggestionsPage({
                   }
                   onDismiss={onDismiss}
                   onClose={onClose}
+                  onChoose={onChoose}
                   draft={drafts[suggestion.id] ?? ''}
                   onDraft={setDraft}
                   onReply={reply}

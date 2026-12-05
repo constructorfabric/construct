@@ -29,12 +29,14 @@ import type {
   SummaryResult,
 } from './dashboard-protocol';
 import {
+  SUGGESTIONS_CHOOSE_CHANNEL,
   SUGGESTIONS_CLOSE_CHANNEL,
   SUGGESTIONS_DISMISS_CHANNEL,
   SUGGESTIONS_LIST_CHANNEL,
   SUGGESTIONS_REPLY_CHANNEL,
 } from './suggestions-protocol';
 import type {
+  SuggestionChooseResult,
   SuggestionCloseResult,
   SuggestionDismissResult,
   SuggestionReplyResult,
@@ -172,6 +174,8 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(SUGGESTIONS_CLOSE_CHANNEL, id) as Promise<SuggestionCloseResult>,
   replyToSuggestion: (id, reply) =>
     ipcRenderer.invoke(SUGGESTIONS_REPLY_CHANNEL, id, reply) as Promise<SuggestionReplyResult>,
+  chooseSuggestion: (id, option) =>
+    ipcRenderer.invoke(SUGGESTIONS_CHOOSE_CHANNEL, id, option) as Promise<SuggestionChooseResult>,
   startDashboardSetup: () => ipcRenderer.invoke(SETUP_START_CHANNEL) as Promise<SetupResult>,
   getDashboardSetup: () => ipcRenderer.invoke(SETUP_STATUS_CHANNEL) as Promise<SetupResult>,
   cancelDashboardSetup: () => ipcRenderer.invoke(SETUP_CANCEL_CHANNEL) as Promise<SetupResult>,

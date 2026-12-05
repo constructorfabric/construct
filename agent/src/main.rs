@@ -753,6 +753,13 @@ fn open_suggest(
         std::sync::Arc::new(gateway),
         construct_agent::suggest::Config::from_env(),
     );
+    suggest.set_runner(construct_agent::suggest::Runner {
+        handle: handle.clone(),
+        agent: std::sync::Arc::new(construct_agent::suggest::run::ClaudeCode::new(
+            construct_agent::claude_code::Search::from_env(),
+        )),
+        data_dir: dir.clone(),
+    });
     handle.spawn(suggest.clone().run());
     Some(suggest)
 }

@@ -22,6 +22,7 @@ pub mod store;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,7 +35,8 @@ use time::format_description::well_known::Rfc3339;
 use crate::activity::label::{Answer, Ask};
 use crate::erase::OwnStore;
 use crate::ipc::error_response;
-use crate::records::fnv;
+use crate::records::{FileSink, fnv};
+use crate::session_files::recent_folders;
 use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
@@ -58,6 +60,8 @@ const MAX_PER_ANSWER: usize = 10;
 const MAX_KNOWN_OPEN: usize = 200;
 /// The most settled (dismissed, closed) suggestions it is shown, so they do not come back.
 const MAX_KNOWN_SETTLED: usize = 60;
+/// The most working folders of earlier sessions a run chooses its folder from.
+const MAX_RUN_FOLDERS: usize = 50;
 /// The most things of the profile one suggestion is linked to.
 const MAX_LINKS: usize = 8;
 /// Turns older than this, in days, are history: they are not offered.
@@ -120,6 +124,32 @@ struct Inner {
     runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
     /// The person's profile, when there is a host to read and write it.
     profile: std::sync::OnceLock<Arc<dyn Profile>>,
+    /// What runs the person's coding agent, when the host has one.
+    runner: std::sync::OnceLock<Runner>,
+}
+
+/// What a run of a suggestion needs besides the suggestion: the runtime it goes on, the person's
+/// coding agent, and the data directory whose records tell where the person has worked.
+pub struct Runner {
+    pub handle: tokio::runtime::Handle,
+    pub agent: Arc<dyn run::Agent>,
+    pub data_dir: PathBuf,
+}
+
+/// The argument of `suggestion-run`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunRequest {
+    id: String,
+    option: String,
+}
+
+/// The argument of `suggestion-reply`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplyRequest {
+    id: String,
+    reply: String,
 }
 
 /// Finds suggestions in the records. Cheap to clone.
@@ -141,6 +171,7 @@ impl Suggester {
                 own: std::sync::Mutex::new(HashSet::new()),
                 runs: std::sync::Mutex::new(HashMap::new()),
                 profile: std::sync::OnceLock::new(),
+                runner: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -150,6 +181,13 @@ impl Suggester {
     /// nothing.
     pub fn set_profile(&self, profile: Arc<dyn Profile>) {
         let _ = self.inner.profile.set(profile);
+    }
+
+    /// Gives the suggester the agent that does the work of an option, and where to look for the
+    /// folders it worked in. Without it `suggestion-run` and `suggestion-reply` answer that runs
+    /// are not available. Set once; a second call does nothing.
+    pub fn set_runner(&self, runner: Runner) {
+        let _ = self.inner.runner.set(runner);
     }
 
     /// The things of the profile a suggestion can link to; none without a host or when it cannot
@@ -488,6 +526,85 @@ impl Suggester {
                 self.settle_run(id, store::RunStatus::Done, &kept)?;
                 Err(reason)
             }
+        }
+    }
+
+    /// The `suggestion-run` command as one JSON line, for a thread that is not on the runtime: the
+    /// argument is `{"id", "option"}`; the answer is the suggestion with its finished run, or an
+    /// error. Blocks until the run ends. The folders come from the sessions the records hold,
+    /// most recent first, and what Memory holds about the suggestion is the things it links to.
+    /// No part of the argument goes to an error.
+    #[must_use]
+    pub fn run_line(&self, argument: &str) -> String {
+        let Some(runner) = self.inner.runner.get() else {
+            return error_response("runs are not available");
+        };
+        let Ok(request) = serde_json::from_str::<RunRequest>(argument) else {
+            return error_response("a run needs an id and an option");
+        };
+        let id = request.id.trim();
+        let Some(suggestion) = self.inner.store.all().into_iter().find(|s| s.id == id) else {
+            return error_response("no open suggestion has this id");
+        };
+        let context = run::Context {
+            folders: recent_folders(
+                &FileSink::new(&runner.data_dir),
+                runner.agent.tool(),
+                MAX_RUN_FOLDERS,
+            )
+            .into_iter()
+            .map(|(folder, remotes)| run::FolderInfo { folder, remotes })
+            .collect(),
+            memory: suggestion
+                .links
+                .iter()
+                .map(|l| format!("- {} ({})", l.name, l.kind))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            patterns: Vec::new(),
+        };
+        let outcome = runner.handle.block_on(self.run_option(
+            id,
+            &request.option,
+            &context,
+            runner.agent.as_ref(),
+        ));
+        self.run_answer(id, outcome)
+    }
+
+    /// The `suggestion-reply` command as one JSON line, for a thread that is not on the runtime:
+    /// the argument is `{"id", "reply"}`; the answer is the suggestion with its new final message,
+    /// or an error. Blocks until the session answers. No part of the argument goes to an error.
+    #[must_use]
+    pub fn reply_line(&self, argument: &str) -> String {
+        let Some(runner) = self.inner.runner.get() else {
+            return error_response("runs are not available");
+        };
+        let Ok(request) = serde_json::from_str::<ReplyRequest>(argument) else {
+            return error_response("a reply needs an id and a text");
+        };
+        let id = request.id.trim();
+        let outcome = runner
+            .handle
+            .block_on(self.reply(id, &request.reply, runner.agent.as_ref()));
+        self.run_answer(id, outcome)
+    }
+
+    /// The answer of a run or a reply: the suggestion as it is kept now, or the line of why
+    /// nothing ran.
+    fn run_answer(&self, id: &str, outcome: Result<store::Run, String>) -> String {
+        match outcome {
+            Ok(_) => self
+                .inner
+                .store
+                .all()
+                .into_iter()
+                .find(|s| s.id == id)
+                .map_or_else(
+                    || error_response("no suggestion has this id"),
+                    |s| json!({ "suggestion": s }).to_string(),
+                ),
+            Err(reason) => error_response(&reason),
         }
     }
 

@@ -1,16 +1,20 @@
 import { callAgent, failureText, settingsLimits } from './agent-socket';
 import type { Where } from './agent-socket';
 import {
+  chooseLine,
   closeLine,
   dismissLine,
   maxReplyText,
   replyLine,
+  ADD_ITEM_OPTION,
+  isOptionId,
   isSuggestionId,
   parseDismissReply,
   parseSuggestionsReply,
   suggestionsListLine,
 } from './suggestions-protocol';
 import type {
+  SuggestionChooseResult,
   SuggestionCloseResult,
   SuggestionDismissResult,
   SuggestionReplyResult,
@@ -24,6 +28,8 @@ export interface SuggestionsHandlers {
   readonly close: (id: unknown) => Promise<SuggestionCloseResult>;
   /** Answers when the run the reply started has ended, which takes as long as the work does. */
   readonly reply: (id: unknown, reply: unknown) => Promise<SuggestionReplyResult>;
+  /** Answers when the run the option started has ended; Add as my item answers at once. */
+  readonly choose: (id: unknown, option: unknown) => Promise<SuggestionChooseResult>;
 }
 
 /** The suggestions: up to 500 of them, each a few hundred characters, so a list is under 1 MiB. */
@@ -69,6 +75,16 @@ export function createSuggestionsHandlers(where: Where): SuggestionsHandlers {
         parseDismissReply,
         replyLimits,
       ) as Promise<SuggestionReplyResult>;
+    },
+    choose: (id, option) => {
+      if (!isSuggestionId(id) || !isOptionId(option)) {
+        return Promise.resolve({ ok: false, error: 'not a suggestion option' });
+      }
+      return call(
+        chooseLine(id, option),
+        parseDismissReply,
+        option === ADD_ITEM_OPTION ? limits : replyLimits,
+      ) as Promise<SuggestionChooseResult>;
     },
   };
 }

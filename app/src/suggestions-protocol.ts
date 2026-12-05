@@ -62,17 +62,22 @@ export type SuggestionCloseResult = SuggestionDismissResult;
 /** The answer to a reply: it comes when the run the reply started has ended. */
 export type SuggestionReplyResult = SuggestionDismissResult;
 
+/** The answer to an option: it comes when the run the option started has ended. */
+export type SuggestionChooseResult = SuggestionDismissResult;
+
 export interface SuggestionsApi {
   readonly getSuggestions: () => Promise<SuggestionsResult>;
   readonly dismissSuggestion: (id: string) => Promise<SuggestionDismissResult>;
   readonly closeSuggestion: (id: string) => Promise<SuggestionCloseResult>;
   readonly replyToSuggestion: (id: string, reply: string) => Promise<SuggestionReplyResult>;
+  readonly chooseSuggestion: (id: string, option: string) => Promise<SuggestionChooseResult>;
 }
 
 export const SUGGESTIONS_LIST_CHANNEL = 'suggestions:list';
 export const SUGGESTIONS_DISMISS_CHANNEL = 'suggestions:dismiss';
 export const SUGGESTIONS_CLOSE_CHANNEL = 'suggestions:close';
 export const SUGGESTIONS_REPLY_CHANNEL = 'suggestions:reply';
+export const SUGGESTIONS_CHOOSE_CHANNEL = 'suggestions:choose';
 
 /** Every suggestion in any state, newest first. */
 export const suggestionsListLine = 'suggestions-all';
@@ -90,6 +95,23 @@ export function dismissLine(id: string): string {
 
 export function closeLine(id: string): string {
   return `suggestion-close ${id}`;
+}
+
+/** The option that keeps the suggestion in Memory; every other option but Dismiss runs the agent. */
+export const ADD_ITEM_OPTION = 'add_item';
+
+/** The option comes from the window too: only the shape the agent gives its options is sent. */
+const optionShape = /^[a-z][a-z_]{0,31}$/;
+
+export function isOptionId(value: unknown): value is string {
+  return typeof value === 'string' && optionShape.test(value);
+}
+
+/** Add as my item is its own command; any other option runs the person's coding agent. */
+export function chooseLine(id: string, option: string): string {
+  return option === ADD_ITEM_OPTION
+    ? `suggestion-add-item ${id}`
+    : `suggestion-run ${JSON.stringify({ id, option })}`;
 }
 
 /** The most characters of a reply the app sends. */
@@ -166,7 +188,10 @@ export function parseSuggestionsReply(line: string): SuggestionsResult {
   return { ok: true, suggestions: reply.suggestions.map(parseSuggestion) };
 }
 
-/** Turns the reply of `suggestion-dismiss`, `suggestion-close` or `suggestion-reply` into a result. */
+/**
+ * Turns the reply of `suggestion-dismiss`, `suggestion-close`, `suggestion-reply`,
+ * `suggestion-run` or `suggestion-add-item` into a result.
+ */
 export function parseDismissReply(line: string): SuggestionDismissResult {
   const reply = parseLine(line);
   const error = replyError(reply);
@@ -244,12 +269,12 @@ export function canReply(suggestion: Suggestion): boolean {
   return suggestion.state === 'open' && suggestion.run?.status === 'done';
 }
 
-/** The suggestions as the page shows them while the replies in `replying` are being answered. */
+/** The suggestions as the page shows them while the runs and replies in `replying` go on. */
 export function withReplying(
   suggestions: readonly Suggestion[],
   replying: ReadonlySet<string>,
 ): readonly Suggestion[] {
   return suggestions.map((s) =>
-    replying.has(s.id) && s.run !== null ? { ...s, run: { status: 'running', message: '' } } : s,
+    replying.has(s.id) ? { ...s, run: { status: 'running', message: '' } } : s,
   );
 }
