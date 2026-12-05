@@ -765,6 +765,10 @@ mod unix {
                 || error_response("suggestions are not available"),
                 Suggester::all_line,
             ),
+            ("suggestion-preview", _) => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                |s| s.preview_line(argument),
+            ),
             ("suggestion-dismiss", _) => shared.suggest.map_or_else(
                 || error_response("suggestions are not available"),
                 |s| s.settle_line(argument, SuggestionState::Dismissed),

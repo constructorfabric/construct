@@ -134,6 +134,16 @@ pub struct Runner {
     pub handle: tokio::runtime::Handle,
     pub agent: Arc<dyn run::Agent>,
     pub data_dir: PathBuf,
+    /// The folder of the person's Claude Code, whose skills a run can use.
+    pub claude_dir: Option<PathBuf>,
+}
+
+/// The argument of `suggestion-preview`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewRequest {
+    id: String,
+    option: String,
 }
 
 /// The argument of `suggestion-run`.
@@ -462,7 +472,8 @@ impl Suggester {
         } else {
             format!("{} {}", choice.label, choice.does)
         };
-        let prompt = run::prompt(&suggestion, &instruction, context);
+        let uses = context.uses(Some(&folder));
+        let prompt = run::prompt(&suggestion, &instruction, context, &uses);
         let session = agent.new_session();
         let started = store::Run {
             option: option.to_owned(),
@@ -546,7 +557,20 @@ impl Suggester {
         let Some(suggestion) = self.inner.store.all().into_iter().find(|s| s.id == id) else {
             return error_response("no open suggestion has this id");
         };
-        let context = run::Context {
+        let context = Self::run_context(runner, &suggestion);
+        let outcome = runner.handle.block_on(self.run_option(
+            id,
+            &request.option,
+            &context,
+            runner.agent.as_ref(),
+        ));
+        self.run_answer(id, outcome)
+    }
+
+    /// What a run of the suggestion is built from: where the person worked, what Memory holds
+    /// about the things it links to, their patterns, and where their skills are.
+    fn run_context(runner: &Runner, suggestion: &Suggestion) -> run::Context {
+        run::Context {
             folders: recent_folders(
                 &FileSink::new(&runner.data_dir),
                 runner.agent.tool(),
@@ -561,15 +585,45 @@ impl Suggester {
                 .map(|l| format!("- {} ({})", l.name, l.kind))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            patterns: Vec::new(),
+            patterns: crate::workspace::Workspace::open(&runner.data_dir)
+                .map(|w| crate::pattern_calls::load(&w))
+                .map(|state| state.patterns.into_iter().map(|p| p.text).collect())
+                .unwrap_or_default(),
+            claude_dir: runner.claude_dir.clone(),
+        }
+    }
+
+    /// The `suggestion-preview` command as one JSON line: the argument is `{"id", "option"}`; the
+    /// answer is `{"skills", "preferences"}`, the list the run of that option would be given,
+    /// from the same [`run::Context::uses`] the prompt is built with, or an error. Nothing runs.
+    #[must_use]
+    pub fn preview_line(&self, argument: &str) -> String {
+        let Some(runner) = self.inner.runner.get() else {
+            return error_response("runs are not available");
         };
-        let outcome = runner.handle.block_on(self.run_option(
-            id,
-            &request.option,
-            &context,
-            runner.agent.as_ref(),
-        ));
-        self.run_answer(id, outcome)
+        let Ok(request) = serde_json::from_str::<PreviewRequest>(argument) else {
+            return error_response("a preview needs an id and an option");
+        };
+        let id = request.id.trim();
+        let Some(suggestion) = self
+            .inner
+            .store
+            .open_ones()
+            .into_iter()
+            .find(|s| s.id == id)
+        else {
+            return error_response("no open suggestion has this id");
+        };
+        if !suggestion
+            .choices
+            .iter()
+            .any(|c| c.id == request.option && c.id != ADD_ITEM && c.id != DISMISS)
+        {
+            return error_response("this option does not run the agent");
+        }
+        let context = Self::run_context(runner, &suggestion);
+        let folder = run::choose_folder(&suggestion, &context);
+        json!({ "uses": context.uses(folder.as_deref()) }).to_string()
     }
 
     /// The `suggestion-reply` command as one JSON line, for a thread that is not on the runtime:

@@ -165,4 +165,35 @@ describe('the suggestions handlers', () => {
       },
     );
   });
+
+  it('asks for the preview of an option and reads the list the agent gives', async () => {
+    const reply = JSON.stringify({
+      uses: { skills: ['review', 'deploy'], preferences: ['I keep pull requests small.', ' '] },
+    });
+    await withFakeAgent(reply, async (handlers, lines) => {
+      expect(await handlers.preview('00000000000000aa', 'do_it')).toEqual({
+        ok: true,
+        uses: { skills: ['review', 'deploy'], preferences: ['I keep pull requests small.'] },
+      });
+      expect(lines).toEqual(['suggestion-preview {"id":"00000000000000aa","option":"do_it"}']);
+      // Keeping it in Memory runs nothing, so there is nothing to preview; bad ids go nowhere.
+      for (const [id, option] of [
+        ['00000000000000aa', 'add_item'],
+        ['x', 'do_it'],
+        ['00000000000000aa', 'Do It; rm'],
+      ]) {
+        expect((await handlers.preview(id, option)).ok).toBe(false);
+      }
+      expect(lines).toHaveLength(1);
+    });
+  });
+
+  it('passes on why the agent has no preview', async () => {
+    await withFakeAgent(JSON.stringify({ error: 'no open suggestion has this id' }), async (h) => {
+      expect(await h.preview('00000000000000aa', 'do_it')).toEqual({
+        ok: false,
+        error: 'no open suggestion has this id',
+      });
+    });
+  });
 });

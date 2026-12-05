@@ -759,6 +759,7 @@ fn open_suggest(
             construct_agent::claude_code::Search::from_env(),
         )),
         data_dir: dir.clone(),
+        claude_dir: construct_agent::rules_files::Roots::from_env().map(|r| r.claude),
     });
     handle.spawn(suggest.clone().run());
     Some(suggest)

@@ -9,6 +9,8 @@ import {
   ADD_ITEM_OPTION,
   isOptionId,
   isSuggestionId,
+  parsePreviewReply,
+  previewLine,
   parseDismissReply,
   parseSuggestionsReply,
   suggestionsListLine,
@@ -17,6 +19,7 @@ import type {
   SuggestionChooseResult,
   SuggestionCloseResult,
   SuggestionDismissResult,
+  SuggestionPreviewResult,
   SuggestionReplyResult,
   SuggestionsResult,
 } from './suggestions-protocol';
@@ -30,6 +33,8 @@ export interface SuggestionsHandlers {
   readonly reply: (id: unknown, reply: unknown) => Promise<SuggestionReplyResult>;
   /** Answers when the run the option started has ended; Add as my item answers at once. */
   readonly choose: (id: unknown, option: unknown) => Promise<SuggestionChooseResult>;
+  /** The skills and preferences the run of the option would use. Answers at once. */
+  readonly preview: (id: unknown, option: unknown) => Promise<SuggestionPreviewResult>;
 }
 
 /** The suggestions: up to 500 of them, each a few hundred characters, so a list is under 1 MiB. */
@@ -76,6 +81,10 @@ export function createSuggestionsHandlers(where: Where): SuggestionsHandlers {
         replyLimits,
       ) as Promise<SuggestionReplyResult>;
     },
+    preview: (id, option) =>
+      isSuggestionId(id) && isOptionId(option) && option !== ADD_ITEM_OPTION
+        ? (call(previewLine(id, option), parsePreviewReply) as Promise<SuggestionPreviewResult>)
+        : Promise.resolve({ ok: false, error: 'not a suggestion option' }),
     choose: (id, option) => {
       if (!isSuggestionId(id) || !isOptionId(option)) {
         return Promise.resolve({ ok: false, error: 'not a suggestion option' });

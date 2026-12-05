@@ -39,6 +39,10 @@ pub const MAX_MESSAGE: usize = 8_000;
 const MAX_REASON: usize = 200;
 /// The most links of a request that the prompt names.
 const MAX_LINKS: usize = 5;
+/// The most skills a run lists.
+const MAX_SKILLS: usize = 50;
+/// The most preferences a run lists.
+const MAX_PREFERENCES: usize = 30;
 
 /// The coding agent of the person, started and resumed headless. `Ok` is its final message, `Err`
 /// one line of why it has none.
@@ -270,6 +274,61 @@ pub struct Context {
     pub memory: String,
     /// The person's patterns (how they usually deal with such requests).
     pub patterns: Vec<String>,
+    /// The folder of the person's Claude Code, whose `skills` the run can use.
+    pub claude_dir: Option<PathBuf>,
+}
+
+/// What a run uses of the person's setup: the one list that the prompt carries and the preview of
+/// the option shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Uses {
+    /// The names of the skills of the person's Claude Code and of the working folder.
+    pub skills: Vec<String>,
+    /// How the person usually works, one sentence each.
+    pub preferences: Vec<String>,
+}
+
+impl Context {
+    /// What a run in `folder` uses. The skills are the folders with a `SKILL.md` in the person's
+    /// `skills` and in `skills` of the folder's `.claude`, by name, each once.
+    #[must_use]
+    pub fn uses(&self, folder: Option<&Path>) -> Uses {
+        let mut skills: Vec<String> = Vec::new();
+        let roots = self
+            .claude_dir
+            .iter()
+            .map(|c| c.join("skills"))
+            .chain(folder.map(|f| f.join(".claude").join("skills")));
+        for root in roots {
+            skills.extend(skills_in(&root));
+        }
+        skills.sort();
+        skills.dedup();
+        skills.truncate(MAX_SKILLS);
+        let preferences = self
+            .patterns
+            .iter()
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .take(MAX_PREFERENCES)
+            .collect();
+        Uses {
+            skills,
+            preferences,
+        }
+    }
+}
+
+/// The names of the skills in `root`: its folders that hold a `SKILL.md`.
+fn skills_in(root: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|e| e.path().join("SKILL.md").is_file())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect()
 }
 
 /// The links in `text`: `http(s)://` words, without trailing punctuation.
@@ -349,10 +408,15 @@ pub fn choose_folder(suggestion: &Suggestion, context: &Context) -> Option<PathB
 }
 
 /// The prompt of the first turn: the option's instruction, the request with its quote and links,
-/// what Memory holds about the linked things, and the person's patterns. Like the autopilot's, it
-/// says to carry the work through and to end with a short final report.
+/// what Memory holds about the linked things, and the skills and preferences in `uses`. Like the
+/// autopilot's, it says to carry the work through and to end with a short final report.
 #[must_use]
-pub fn prompt(suggestion: &Suggestion, instruction: &str, context: &Context) -> String {
+pub fn prompt(
+    suggestion: &Suggestion,
+    instruction: &str,
+    context: &Context,
+    uses: &Uses,
+) -> String {
     let mut out = String::new();
     out.push_str("You work for the person whose computer this is, unattended: nobody answers questions while you work.\n\n");
     out.push_str("## What to do\n\n");
@@ -382,10 +446,16 @@ pub fn prompt(suggestion: &Suggestion, instruction: &str, context: &Context) -> 
         out.push_str(context.memory.trim());
         out.push('\n');
     }
-    if !context.patterns.is_empty() {
+    if !uses.preferences.is_empty() {
         out.push_str("\n## How the person usually works\n\n");
-        for pattern in &context.patterns {
-            let _ = writeln!(out, "- {}", pattern.trim());
+        for preference in &uses.preferences {
+            let _ = writeln!(out, "- {preference}");
+        }
+    }
+    if !uses.skills.is_empty() {
+        out.push_str("\n## Skills to use when they fit\n\n");
+        for skill in &uses.skills {
+            let _ = writeln!(out, "- {skill}");
         }
     }
     out.push_str(
