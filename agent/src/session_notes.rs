@@ -236,17 +236,25 @@ pub async fn read_in_rounds(
         }
         read_any |= noted > 0;
         if !read_any && !refused.is_empty() {
-            // Nothing was read yet, in this run or an earlier one: the model is the wrong one, or
-            // cannot take a call this size. The refusals are not journaled, so a run with another
-            // model reads them. Once something was read the refusals stay: the model works, and a
-            // unit it refuses alone is one it cannot read.
-            for name in &refused {
-                workspace.remove_all(name)?;
-            }
+            reset_refused(workspace, &refused, guessing.is_some())?;
             return Err(Error::Refused);
         }
     }
     Ok(report)
+}
+
+/// Nothing was read yet, in this run or an earlier one: the model is the wrong one, or cannot
+/// take a call this size. The refusals are not journaled, so a run with another model reads
+/// them. Once something was read the refusals stay: the model works, and a unit it refuses
+/// alone is one it cannot read. The guesses closed for those units go with them.
+fn reset_refused(workspace: &Workspace, refused: &[String], guessing: bool) -> Result<(), Error> {
+    for name in refused {
+        workspace.remove_all(name)?;
+    }
+    if guessing {
+        session_guesses::remove(workspace)?;
+    }
+    Ok(())
 }
 
 async fn until_stopped(stop: &(dyn Fn() -> bool + Sync)) {
@@ -1186,6 +1194,16 @@ mod tests {
         }
     }
 
+    /// A model that refuses every call.
+    struct RefuseAll;
+
+    #[async_trait]
+    impl Ask for RefuseAll {
+        async fn ask(&self, _: &str, _: &str) -> Answer {
+            Answer::Refused
+        }
+    }
+
     /// One session to a call and a call to a round: every session is a round of its own.
     const ONE_EACH: Limits = Limits {
         call: 330,
@@ -1510,6 +1528,26 @@ mod tests {
         let none = Script::new(|_| panic!("asked again"));
         assert!(guess_read(&stand, &listed, &none).await.is_empty());
         assert!(none.guess_calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_wrong_model_run_that_refuses_everything_leaves_no_closed_guesses() {
+        let stand = Stand::new("wrong-model");
+        let listed = vec![stand.session("s0", 0, &typed("keep it short please"))];
+        let result = read_in_rounds(
+            &stand.workspace,
+            &listed,
+            &RefuseAll,
+            ONE_EACH,
+            &|| false,
+            &Counter::default(),
+            Some(&Guessing::default()),
+        )
+        .await;
+        assert_eq!(result.err(), Some(Error::Refused));
+        // Another model reads the unit again, for the notes and for the guesses.
+        let ask = Script::new(|_| new_guess(SHORT, "keep it short"));
+        assert_eq!(guess_read(&stand, &listed, &ask).await.len(), 1);
     }
 
     #[tokio::test]

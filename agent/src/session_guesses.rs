@@ -187,19 +187,36 @@ fn person_turns(text: &str) -> String {
     out
 }
 
-/// A line that opens a turn: `[time] ` and one of the three labels, whole. A line of the
+/// A line that opens a block of a session file, as `session_files` writes them: `[time] ` and
+/// a turn label (`user (typed by a person):`, `user (unattended):`, `user:` for an unknown
+/// author, `assistant:`), a `tools used: ` line or a `window text, ` line. A line of the
 /// person's own that starts with `[` (`[x] todo`) is not one.
 fn is_header(line: &str) -> bool {
-    const LABELS: [&str; 3] = [
+    const LABELS: [&str; 4] = [
         "user (typed by a person):",
         "user (unattended):",
+        "user:",
         "assistant:",
     ];
     let Some(rest) = line.strip_prefix('[') else {
         return false;
     };
-    rest.split_once("] ")
-        .is_some_and(|(time, label)| time.len() <= 40 && LABELS.contains(&label))
+    rest.split_once("] ").is_some_and(|(time, label)| {
+        time.len() <= 40
+            && (LABELS.contains(&label)
+                || label.starts_with("tools used: ")
+                || (label.starts_with("window text, ") && label.ends_with(':')))
+    })
+}
+
+/// Remove the guess journal and the merged list, so that a run with another model reads again
+/// what a refusal closed.
+///
+/// # Errors
+/// What is there cannot be removed.
+pub fn remove(workspace: &Workspace) -> Result<(), Error> {
+    workspace.remove_all(DIR)?;
+    workspace.remove_all(LIST)
 }
 
 /// The id of a guess: the same words give the same id on every run.
@@ -598,6 +615,23 @@ mod tests {
         let turns = person_turns(text);
         assert!(turns.contains("[x] todo: keep answers short"));
         assert!(!turns.contains("ok"));
+    }
+
+    #[test]
+    fn every_block_the_session_files_write_ends_a_typed_turn() {
+        let text = "[2026-12-01T10:00:00Z] user (typed by a person):\nkeep it short\n\
+                    [2026-12-01T10:01:00Z] user:\nsay it with an unknown author\n\
+                    [2026-12-01T10:02:00Z] user (typed by a person):\nsecond typed\n\
+                    [2026-12-01T10:03Z] tools used: Bash, Read\nafter the tools\n\
+                    [2026-12-01T10:04:00Z] user (typed by a person):\nthird typed\n\
+                    [2026-12-01T10:05:00Z] window text, Safari, \"Title\" <a.example>:\non the screen\n";
+        let turns = person_turns(text);
+        assert!(turns.contains("keep it short"));
+        assert!(turns.contains("second typed"));
+        assert!(turns.contains("third typed"));
+        assert!(!turns.contains("unknown author"));
+        assert!(!turns.contains("after the tools"));
+        assert!(!turns.contains("on the screen"));
     }
 
     #[test]
