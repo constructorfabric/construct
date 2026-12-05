@@ -95,7 +95,13 @@ jobs:
         with:
           version: '25.8'
           repo-token: ${{ github.token }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Only main saves the cache: a pull request's copy is of no use to any other run, and enough of
+      # them fill the store.
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Format
         run: cargo fmt --check
       - name: Lint
@@ -145,7 +151,7 @@ jobs:
           persist-credentials: false
       - *protobuf-packages
       - *protobuf-compiler
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - *rust-cache
       - name: Build the release agent
         env: *postgresql-download
         run: cargo build --release --locked -p construct-agent --bin construct-agent
