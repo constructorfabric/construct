@@ -91,17 +91,19 @@ test('the fields, buttons and switches of Settings share their edges and widths'
   await openPage(page, 'Settings');
   await closeChat(page);
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
+  const box = async (locator: Locator) => {
+    const found = await locator.boundingBox();
+    if (found === null) {
+      throw new Error('the box is not on the page');
+    }
+    return found;
+  };
+  const showTab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
 
   for (const size of sizes) {
     await resize(app, page, size.width, size.height);
+    await showTab('Model');
     await expect(page.locator('#model-base-url')).toBeVisible();
-    const box = async (locator: Locator) => {
-      const found = await locator.boundingBox();
-      if (found === null) {
-        throw new Error('the box is not on the page');
-      }
-      return found;
-    };
     const fields = [
       await box(page.locator('#model-base-url')),
       await box(page.locator('#model-name')),
@@ -114,6 +116,8 @@ test('the fields, buttons and switches of Settings share their edges and widths'
     const save = await box(page.locator('#model-save'));
     expect(save.x, `${size.name} button left`).toBeCloseTo(fields[0]?.x ?? 0, 1);
 
+    await showTab('Collection');
+    await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
     const switches = [
       await box(toggle(page, 'Collect from my coding tools')),
       await box(toggle(page, 'Claude Code')),
@@ -125,6 +129,7 @@ test('the fields, buttons and switches of Settings share their edges and widths'
       expect(one.width, `${size.name} switch width`).toBeCloseTo(switches[0]?.width ?? 0, 1);
     }
     // The buttons of "Your data" end where the switches do.
+    await showTab('Your data');
     const erase = await box(page.locator('#erase-everything'));
     expect(erase.x + erase.width, `${size.name} button right`).toBeCloseTo(fieldRight, 1);
 
@@ -303,10 +308,19 @@ test('the Settings page keeps its blocks wide apart with a running agent', async
   await openPage(page, 'Settings');
   await closeChat(page);
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
+  // The heading of the page, then the tabs with the one tab shown.
+  await expectBlocksApart(page, 2, wideGap, 'Settings');
+  // Phones and your data, the two blocks of the last tab.
+  await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Pair a phone' })).toBeVisible();
-  // The heading of the page, then the chat's choice, the model form, the dashboard, collection,
-  // phones and your data.
-  await expectBlocksApart(page, 7, wideGap, 'Settings');
+  const panelGaps = await page.evaluate(() => {
+    const panel = document.querySelector('[role=tabpanel]');
+    const boxes = [...(panel?.children ?? [])]
+      .map((child) => child.getBoundingClientRect())
+      .filter((box) => box.height > 0);
+    return boxes.slice(1).map((box, index) => box.top - (boxes[index]?.bottom ?? 0));
+  });
+  expect(panelGaps, 'Settings: the space between phones and your data').toEqual([wideGap]);
 });
 
 test('the Status page keeps its blocks apart without an agent', async ({ page, session }) => {

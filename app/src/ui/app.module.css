@@ -1013,10 +1013,11 @@
   padding-top: var(--space-1);
 }
 
+/* The sections of a tab are as far apart as the blocks of a page. */
 .settingsPanel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-8);
 }
 
 .pageHead {

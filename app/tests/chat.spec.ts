@@ -440,6 +440,7 @@ test('Delete all in Settings stops an answer that is running', async ({ page, pr
   await expect(assistant(page).last()).toContainText('Part');
 
   await goTo(page, 'Settings');
+  await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs * 2 }).toBe(1);
@@ -471,6 +472,7 @@ test('Delete all in Settings stops the answers of every conversation', async ({
   await expect(rows(page)).toHaveCount(2);
 
   await goTo(page, 'Settings');
+  await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs * 2 }).toBe(3);

@@ -512,6 +512,7 @@ test('a failed read of the dashboard setup shows at once, and the loader gives w
       const shownFor = timeLoader(page, '#settings-loading');
       await go(page, 'Settings');
       expectGoneWithTheAnswer(await shownFor);
+      await page.getByRole('tab', { name: 'Dashboard', exact: true }).click();
       await expect(page.locator('#setup-unavailable')).toBeVisible();
     },
     { failures: { setup: 'setup unavailable' }, gates: { setup: setup.promise } },

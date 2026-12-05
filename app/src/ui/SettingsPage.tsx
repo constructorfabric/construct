@@ -8,7 +8,7 @@ import { t } from '../translation';
 import styles from './app.module.css';
 import { CollectionSettingsForm } from './CollectionSettingsForm';
 import { DelayedLoader } from './components/DelayedLoader';
-import { DashboardSetupSection } from './DashboardSetupSection';
+import { DashboardSetupSection, goToModelEvent } from './DashboardSetupSection';
 import { ChatHarnessSection } from './ChatHarnessSection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
@@ -19,6 +19,9 @@ import type { Erasing } from './useErasing';
 
 const tabs = ['collection', 'model', 'dashboard', 'data'] as const;
 type SettingsTab = (typeof tabs)[number];
+
+/** The tab last chosen, kept while the app runs: the page opens on it again. */
+let lastTab: SettingsTab = 'collection';
 
 export function SettingsPage({
   chat,
@@ -36,9 +39,24 @@ export function SettingsPage({
 }): ReactNode {
   const [loaded, setLoaded] = useState<SettingsResult | null>(null);
   const [pairing, setPairing] = useState(false);
-  const [tab, setTab] = useState<SettingsTab>('collection');
+  const [tab, setTab] = useState<SettingsTab>(lastTab);
+  const showTab = (next: SettingsTab): void => {
+    lastTab = next;
+    setTab(next);
+  };
   const setup = useDashboardSetup();
   const { look } = erasing;
+
+  // "Go to the model" in the Dashboard tab: the Model tab opens, and its first field takes the focus.
+  useEffect(() => {
+    const open = (): void => {
+      showTab('model');
+    };
+    window.addEventListener(goToModelEvent, open);
+    return () => {
+      window.removeEventListener(goToModelEvent, open);
+    };
+  }, []);
 
   // Each visit looks at the gear: an erasure may be running that the app has not seen.
   useEffect(look, [look]);
@@ -113,7 +131,7 @@ export function SettingsPage({
     <Tabs
       value={tab}
       onValueChange={(value) => {
-        setTab(value as SettingsTab);
+        showTab(value as SettingsTab);
       }}
     >
       <TabsList variant="line" aria-label={t('SettingsPage.Tabs')}>

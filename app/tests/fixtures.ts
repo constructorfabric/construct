@@ -190,6 +190,7 @@ async function prepareWindow(
 /** Opens the Settings page, once the section with this heading is there. */
 /** The settings tab that holds the section with each heading; Collection is the one shown first. */
 const settingsTabs: Readonly<Record<string, string>> = {
+  Collection: 'Collection',
   Chat: 'Model',
   Model: 'Model',
   Dashboard: 'Dashboard',
