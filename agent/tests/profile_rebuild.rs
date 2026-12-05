@@ -671,6 +671,33 @@ fn a_full_read_asked_for_wipes_the_profile_and_reads_every_session_again() {
 }
 
 #[test]
+fn a_full_read_without_facts_reads_every_session_again() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    assert!(stand.kept().is_some());
+    // The job of an agent that has no route to the facts: nothing to wipe, but a full read is
+    // still a read of every session, not of the new ones.
+    let rig = &stand.rig;
+    let job = SetupJob::open(
+        rig.settings.clone(),
+        rig.chat.clone(),
+        Arc::clone(&rig.workspace),
+        &rig.data,
+    )
+    .with_notes(stand.model.clone());
+    let started: Value = serde_json::from_str(&job.start(r#"{"full": true}"#)).unwrap();
+    assert!(started.get("error").is_none(), "{started}");
+    let mut last = Value::Null;
+    wait_for("the end of the read", || {
+        last = job.status();
+        last["state"] == "done" || last["state"] == "failed"
+    });
+    assert_eq!(last["state"], "done", "{last}");
+    assert_eq!(last["read"]["full"], true, "{last}");
+    assert_eq!(last["read"]["new_sessions"], 3, "{last}");
+}
+
+#[test]
 fn a_host_that_does_not_take_the_facts_leaves_no_state_so_the_next_read_is_a_full_one() {
     let stand = patterns_stand();
     assert_eq!(stand.read()["state"], "done");

@@ -791,19 +791,23 @@ impl Inner {
         End::Done
     }
 
-    /// A full read builds the profile again from what it finds: the profile of the person is wiped
-    /// first, before anything is written to it, and the state of the last read with it, which says
-    /// nothing true once the profile is gone. The Time tracker and the agent's own stores are not
-    /// touched. `Some` is how the run ends when the wipe fails.
+    /// A full read builds the profile again from what it finds: the state of the last read is
+    /// dropped, so that every session is read again, and the profile of the person is wiped first,
+    /// before anything is written to it, because the state says nothing true once the profile is
+    /// gone. A run without facts has no profile to wipe, but still reads every session. The Time
+    /// tracker and the agent's own stores are not touched. `Some` is how the run ends when the
+    /// wipe fails.
     fn wipe_for_full_read(&self) -> Option<End> {
-        let (Some(manager), Some(_)) = (&self.facts, &self.notes) else {
-            return None;
-        };
+        // Without the notes no session is read for the patterns, so there is nothing to start over.
+        self.notes.as_ref()?;
         let reason = self
             .workspace
             .remove_all(pattern_calls::FILE)
             .map_err(|_| "the state of the last read could not be removed".to_owned())
-            .and_then(|()| manager.wipe_profile(&|| !self.stopped()))
+            .and_then(|()| match &self.facts {
+                Some(manager) => manager.wipe_profile(&|| !self.stopped()),
+                None => Ok(()),
+            })
             .err()?;
         Some(if self.stopped() {
             End::Cancelled
