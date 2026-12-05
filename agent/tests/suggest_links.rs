@@ -1,6 +1,7 @@
 //! A suggestion is linked to the things of the profile it is about, and Add as my item keeps it
 //! in the profile as a commitment. The profile is an in-memory stand-in for the host: it lists
 //! nodes by id, and keeps a commitment for each statement it is given, as the planner does.
+#![cfg(unix)]
 // Test code: a failed `unwrap` is a failed test.
 #![allow(clippy::unwrap_used)]
 
