@@ -185,6 +185,17 @@ esac
             .collect()
     }
 
+    /// Waits until the fake `claude` has been started once.
+    async fn started(&self) {
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if self.calls().len() == 1 {
+                return;
+            }
+        }
+        panic!("the run never started");
+    }
+
     fn stdin(&self) -> String {
         std::fs::read_to_string(self.root.join("stdin")).unwrap()
     }
@@ -319,13 +330,8 @@ async fn a_stopped_run_says_so_in_one_line_and_the_option_can_be_chosen_again() 
     let context = rig.context();
     let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
     let stopping = async {
-        for _ in 0..200 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            if rig.calls().len() == 1 && rig.suggest.stop_run(&rig.id) {
-                return;
-            }
-        }
-        panic!("the run never started");
+        rig.started().await;
+        assert!(rig.suggest.stop_run(&rig.id));
     };
     let (run, ()) = tokio::join!(running, stopping);
     let run = run.unwrap();
@@ -342,7 +348,7 @@ async fn a_stopped_run_says_so_in_one_line_and_the_option_can_be_chosen_again() 
 }
 
 #[tokio::test]
-async fn a_running_suggestion_takes_no_second_run_and_only_agent_options_run() {
+async fn only_agent_options_run() {
     let rig = Rig::new().await;
     let context = rig.context();
     assert_eq!(
@@ -630,15 +636,9 @@ async fn dismissing_a_suggestion_stops_its_run() {
     let context = rig.context();
     let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
     let dismissing = async {
-        for _ in 0..200 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            if rig.calls().len() == 1 {
-                let line = rig.suggest.settle_line(&rig.id, State::Dismissed);
-                assert!(line.contains("suggestion"), "{line}");
-                return;
-            }
-        }
-        panic!("the run never started");
+        rig.started().await;
+        let line = rig.suggest.settle_line(&rig.id, State::Dismissed);
+        assert!(line.contains("suggestion"), "{line}");
     };
     let (run, ()) = tokio::join!(running, dismissing);
     let run = run.unwrap();
@@ -716,20 +716,16 @@ async fn a_second_run_on_a_running_or_finished_suggestion_is_refused() {
     let claude = rig.claude("hang");
     let context = rig.context();
     let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    // A refused call never reaches the agent, so it gets one that records calls.
+    let double = Double::default();
     let second = async {
-        for _ in 0..200 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            if rig.calls().len() == 1 {
-                let refused = rig
-                    .suggest
-                    .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
-                    .await;
-                assert_eq!(refused.unwrap_err(), "a run is going on this suggestion");
-                assert!(rig.suggest.stop_run(&rig.id));
-                return;
-            }
-        }
-        panic!("the run never started");
+        rig.started().await;
+        let refused = rig
+            .suggest
+            .run_option(&rig.id, "do_it", &context, &double)
+            .await;
+        assert_eq!(refused.unwrap_err(), "a run is going on this suggestion");
+        assert!(rig.suggest.stop_run(&rig.id));
     };
     let (run, ()) = tokio::join!(running, second);
     assert_eq!(run.unwrap().message, "Stopped");
@@ -742,9 +738,46 @@ async fn a_second_run_on_a_running_or_finished_suggestion_is_refused() {
     assert_eq!(done.status, RunStatus::Done);
     let again = rig
         .suggest
-        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .run_option(&rig.id, "do_it", &context, &double)
         .await;
     assert_eq!(again.unwrap_err(), "a run is going on this suggestion");
+    assert!(double.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_goes_only_to_a_finished_run_of_an_open_suggestion() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    let claude = rig.claude("hang");
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let replying = async {
+        rig.started().await;
+        // Same mode as the running script, so the file it reads is unchanged.
+        let refused = rig
+            .suggest
+            .reply(&rig.id, "more", &rig.claude("hang"))
+            .await;
+        assert_eq!(refused.unwrap_err(), "no finished run to reply to");
+        assert_eq!(rig.calls().len(), 1);
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (run, ()) = tokio::join!(running, replying);
+    // A failed (stopped) run is not resumed.
+    assert_eq!(run.unwrap().status, RunStatus::Failed);
+    let ok = rig.claude("ok");
+    let refused = rig.suggest.reply(&rig.id, "more", &ok).await;
+    assert_eq!(refused.unwrap_err(), "no finished run to reply to");
+    assert_eq!(rig.calls().len(), 1);
+    // A dismissed suggestion's finished run is not resumed either.
+    rig.suggest
+        .run_option(&rig.id, "do_it", &context, &ok)
+        .await
+        .unwrap();
+    assert_eq!(rig.calls().len(), 2);
+    let _ = rig.suggest.settle_line(&rig.id, State::Dismissed);
+    let refused = rig.suggest.reply(&rig.id, "more", &ok).await;
+    assert!(refused.is_err());
+    assert_eq!(rig.calls().len(), 2);
 }
 
 #[tokio::test]
@@ -801,14 +834,8 @@ async fn erasing_the_data_stops_a_run() {
     let context = rig.context();
     let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
     let erasing = async {
-        for _ in 0..200 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            if rig.calls().len() == 1 {
-                rig.suggest.erase().unwrap();
-                return;
-            }
-        }
-        panic!("the run never started");
+        rig.started().await;
+        rig.suggest.erase().unwrap();
     };
     let (run, ()) = tokio::join!(running, erasing);
     assert_eq!(run.unwrap().message, "Stopped");
