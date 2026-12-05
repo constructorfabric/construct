@@ -497,7 +497,7 @@ test('a done run shows its final message, one reply field and Close, and no step
     session,
     agentAnswer(() => structuredClone(all)),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       const done = card(page, 5);
       await expect(finalOf(page, 5)).toContainText('The script is in the study folder.');
       await expect(finalOf(page, 5).locator('li')).toHaveCount(2);
@@ -529,7 +529,7 @@ test('Close sends one command and keeps the final message to read, with no reply
     session,
     agentAnswer(() => all, asked),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await card(page, 5).getByRole('button', { name: 'Close' }).click();
       await expect(card(page, 5).getByRole('button', { name: 'Close' })).toHaveCount(0);
       await expect(card(page, 5).getByRole('textbox')).toHaveCount(0);
@@ -552,7 +552,7 @@ test('a second click on Close while the first is answered sends nothing more', a
     session,
     agentAnswer(() => all, asked, null, undefined, undefined, held),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       const close = card(page, 5).getByRole('button', { name: 'Close' });
       await close.click();
       await expect.poll(() => asked.length).toBe(1);
@@ -591,13 +591,13 @@ test('Do it shows the status at once, then the final message with its reply fiel
     ),
     async (page) => {
       await expect(sidebarCount(page)).toHaveText('2');
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await card(page, 1).getByRole('button', { name: 'Do it' }).click();
-      await expect(page.locator('main h2')).toHaveText(['New 1', 'Running 1']);
+      await expect(groupHeadings(page)).toHaveText(['New 1', 'Running 1']);
       await expect(card(page, 1)).toContainText('Construct is working on it.');
       await expect(sidebarCount(page)).toHaveText('1');
       finish();
-      await expect(page.locator('main h2')).toHaveText(['New 1', 'Done 1']);
+      await expect(groupHeadings(page)).toHaveText(['New 1', 'Done 1']);
       await expect(finalOf(page, 1)).toHaveText('The deck is in the shared folder.');
       expect(asked).toEqual([`suggestion-run {"id":"${id(1)}","option":"do_it"}`]);
     },
@@ -617,13 +617,13 @@ test('a run the agent cannot start says why on the suggestion and leaves its opt
       () => JSON.stringify({ error: 'no folder to work in' }),
     ),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await card(page, 1).getByRole('button', { name: 'Do it' }).click();
       await expect(card(page, 1).getByRole('alert')).toHaveText(
         'That did not work: no folder to work in',
       );
       await expect(card(page, 1).getByRole('button', { name: 'Do it' })).toBeEnabled();
-      await expect(page.locator('main h2')).toHaveText(['New 2']);
+      await expect(groupHeadings(page)).toHaveText(['New 2']);
     },
   );
 });
@@ -644,9 +644,9 @@ test('Add as my item is its own command and moves the suggestion to Done', async
       },
     ),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await card(page, 1).getByRole('button', { name: 'Add as my item' }).click();
-      await expect(page.locator('main h2')).toHaveText(['New 1', 'Done 1']);
+      await expect(groupHeadings(page)).toHaveText(['New 1', 'Done 1']);
       await expect(sidebarCount(page)).toHaveText('1');
       expect(asked).toEqual([`suggestion-add-item ${id(1)}`]);
     },
@@ -678,7 +678,7 @@ test('a reply shows the status at once, then the new final message in place of t
       },
     ),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await replyBox(page, 5).fill('Please make it twelve questions.\nKeep it short.');
       await replyBox(page, 5).press('Enter');
       // The status again: no old message, no field, no Close, no steps.
@@ -716,7 +716,7 @@ test('a reply that fails says so and keeps the earlier final message with its fi
       () => JSON.stringify({ error: 'Claude Code is not installed on this computer.' }),
     ),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await replyBox(page, 5).fill('Please add a closing question.');
       await card(page, 5).getByRole('button', { name: 'Send' }).click();
       await expect(card(page, 5).getByRole('alert')).toHaveText(
@@ -739,7 +739,7 @@ test('an empty reply cannot be sent', async ({ session }) => {
     session,
     agentAnswer(() => all, asked),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await expect(card(page, 5).getByRole('button', { name: 'Send' })).toBeDisabled();
       await replyBox(page, 5).fill('   ');
       await replyBox(page, 5).press('Enter');
