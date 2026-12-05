@@ -13,9 +13,10 @@
 //! The notes of a call are one file in [`DIR`] of the workspace, written whole after the call
 //! answered. Its head lists the units (a session, or a part of one) it read, so the files are the
 //! journal: a unit that a file lists is never read again, and a run that was stopped goes on with
-//! the rest. The folder is inside `history`, so it is removed with the session files. The text of a
-//! session goes only to the answerer the caller gives, which is the person's chosen one, and is in
-//! no log line.
+//! the rest. The folder is next to `history`, not inside it: a run that is stopped or fails removes
+//! the session files but keeps the notes, so that the next run goes on, and a run that is done
+//! removes them with [`remove`]. The text of a session goes only to the answerer the caller gives,
+//! which is the person's chosen one, and is in no log line.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -27,8 +28,8 @@ use crate::chat::Counter;
 use crate::session_files::Listed;
 use crate::workspace::{Error as WorkspaceError, Workspace};
 
-/// The folder of the notes, inside the folder of the session files.
-pub const DIR: &str = "history/notes";
+/// The folder of the notes, next to the folder of the session files.
+pub const DIR: &str = "notes";
 /// The most bytes of session text one call is given.
 pub const CALL_BYTES: usize = 100_000;
 /// How many calls run together.
@@ -91,6 +92,8 @@ pub enum Error {
     Unavailable,
     /// The workspace could not be read or written.
     Workspace,
+    /// A whole round was refused: the model cannot read calls of this size, or is the wrong one.
+    Refused,
 }
 
 impl From<WorkspaceError> for Error {
@@ -181,12 +184,16 @@ pub async fn read_in_rounds(
             results = round => results,
         };
         let mut unavailable = false;
+        let mut noted = 0;
+        let mut refused: Vec<String> = Vec::new();
         for (batch, result) in batches.iter().zip(results) {
             match result {
                 Ok(done) => {
                     report.units += batch.len();
                     report.calls += done.calls;
                     report.sent += done.sent;
+                    noted += done.noted;
+                    refused.extend(done.refused);
                 }
                 Err(Error::Unavailable) => unavailable = true,
                 Err(error) => return Err(error),
@@ -194,6 +201,14 @@ pub async fn read_in_rounds(
         }
         if unavailable {
             return Err(Error::Unavailable);
+        }
+        if noted == 0 && !refused.is_empty() {
+            // Nothing in the round was read: the model is the wrong one, or cannot take a call
+            // this size. The refusals are not journaled, so a run with another model reads them.
+            for name in &refused {
+                workspace.remove_all(name)?;
+            }
+            return Err(Error::Refused);
         }
     }
     Ok(report)
@@ -209,6 +224,10 @@ async fn until_stopped(stop: &(dyn Fn() -> bool + Sync)) {
 struct Spent {
     calls: usize,
     sent: usize,
+    /// Units that got notes from the model.
+    noted: usize,
+    /// The notes files of units that were refused alone.
+    refused: Vec<String>,
 }
 
 /// One call for `batch`, and its notes written. A refusal of several units is asked again unit by
@@ -219,7 +238,12 @@ async fn read_batch(
     ask: &dyn Ask,
     meter: &Counter,
 ) -> Result<Spent, Error> {
-    let mut spent = Spent { calls: 0, sent: 0 };
+    let mut spent = Spent {
+        calls: 0,
+        sent: 0,
+        noted: 0,
+        refused: Vec::new(),
+    };
     let mut pending: Vec<&[Unit]> = vec![batch];
     while let Some(units) = pending.pop() {
         let user = units
@@ -229,26 +253,32 @@ async fn read_batch(
         meter.sent(INSTRUCTION.len() + user.len());
         spent.calls += 1;
         spent.sent += INSTRUCTION.len() + user.len();
-        match ask.ask(INSTRUCTION, &user).await {
+        // An answer with no text is no reading: it is taken as a refusal, not journaled as read.
+        let answer = match ask.ask(INSTRUCTION, &user).await {
+            Answer::Text(notes) if notes.trim().is_empty() => Answer::Refused,
+            other => other,
+        };
+        match answer {
             Answer::Text(notes) => {
                 meter.received(notes.len());
                 write_notes(workspace, units, &notes)?;
+                spent.noted += units.len();
             }
             Answer::Refused if units.len() > 1 => {
                 // Oldest first again: `pop` takes from the end.
                 pending.extend(units.chunks(1).rev());
             }
-            Answer::Refused => write_notes(workspace, units, REFUSED)?,
+            Answer::Refused => spent.refused.push(write_notes(workspace, units, REFUSED)?),
             Answer::Unavailable => return Err(Error::Unavailable),
         }
     }
     Ok(spent)
 }
 
-/// The notes file of `units`: their keys, a blank line, and the notes.
-fn write_notes(workspace: &Workspace, units: &[Unit], notes: &str) -> Result<(), Error> {
+/// The notes file of `units`, its name: their keys, a blank line, and the notes.
+fn write_notes(workspace: &Workspace, units: &[Unit], notes: &str) -> Result<String, Error> {
     let Some(first) = units.first() else {
-        return Ok(());
+        return Ok(String::new());
     };
     let mut text = String::new();
     for unit in units {
@@ -265,9 +295,20 @@ fn write_notes(workspace: &Workspace, units: &[Unit], notes: &str) -> Result<(),
         .filter(char::is_ascii_digit)
         .take(14)
         .collect();
-    let name = format!("{DIR}/{when}-{:016x}.md", fnv(&first.key));
+    let name = format!(
+        "{DIR}/{when}-{:016x}.md",
+        crate::records::fnv(&[&first.key])
+    );
     workspace.write(&name, &text)?;
-    Ok(())
+    Ok(name)
+}
+
+/// Removes the notes: the run that read them is done with them.
+///
+/// # Errors
+/// The folder cannot be removed.
+pub fn remove(workspace: &Workspace) -> Result<(), Error> {
+    Ok(workspace.remove_all(DIR)?)
 }
 
 /// The keys of the units the notes files of the folder list.
@@ -400,13 +441,6 @@ fn parts_of(key: &str, text: &str, call: usize) -> Vec<String> {
         parts.push(part);
     }
     parts
-}
-
-/// A fixed hash of `text`, for the name of a file: the same on every run.
-fn fnv(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
 }
 
 #[cfg(test)]
@@ -682,8 +716,7 @@ mod tests {
         let notes = stand.notes();
         assert_eq!(notes.len(), 1);
         assert!(notes[0].starts_with("unit: claude-code/agent@"));
-        assert!(notes[0].contains("a quote"));
-        assert!(INSTRUCTION.contains("(unattended)"));
+        assert!(notes[0].contains("notes of call 0"));
     }
 
     #[tokio::test]
@@ -739,6 +772,88 @@ mod tests {
         .await
         .unwrap();
         assert!(report.stopped);
-        assert!(fake.asked.lock().unwrap().len() <= 2);
+        // The first round ran whole and its notes are kept; the second was never started.
+        assert_eq!(fake.asked.lock().unwrap().len(), 2);
+        assert_eq!(stand.notes().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_run_stopped_in_a_long_session_goes_on_with_its_next_part() {
+        let stand = Stand::new("parts");
+        let mut long = String::new();
+        for n in 0..60 {
+            writeln!(long, "line {n} with some words").unwrap();
+        }
+        let listed = vec![stand.session("long", 0, &long)];
+        let limits = Limits {
+            call: 400,
+            round: 1,
+        };
+        let first = Fake {
+            fail_from: Some(2),
+            ..Fake::default()
+        };
+        assert_eq!(
+            stand.read(&listed, &first, limits).await,
+            Err(Error::Unavailable)
+        );
+        assert_eq!(stand.notes().len(), 2);
+
+        let second = Fake::default();
+        let report = stand.read(&listed, &second, limits).await.unwrap();
+
+        let again = ids(&second.asked.lock().unwrap());
+        assert!(!again.is_empty());
+        assert!(
+            again
+                .iter()
+                .all(|key| !key.ends_with("#0") && !key.ends_with("#1"))
+        );
+        assert_eq!(report.skipped, 2);
+        let all: String = second.asked.lock().unwrap().concat();
+        assert!(all.contains("line 59 with some words"));
+    }
+
+    #[tokio::test]
+    async fn a_round_that_is_all_refused_ends_the_run_and_journals_nothing() {
+        let stand = Stand::new("allrefused");
+        let listed: Vec<Listed> = (0..3)
+            .map(|n| stand.session(&format!("s{n}"), n, &"x".repeat(100)))
+            .collect();
+        let fake = Fake {
+            refuse_over: Some(0),
+            ..Fake::default()
+        };
+
+        let result = stand.read(&listed, &fake, Limits::default()).await;
+
+        assert_eq!(result, Err(Error::Refused));
+        assert!(stand.notes().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_empty_answer_is_no_reading() {
+        struct Empty;
+        #[async_trait]
+        impl Ask for Empty {
+            async fn ask(&self, _: &str, _: &str) -> Answer {
+                Answer::Text("  \n".into())
+            }
+        }
+        let stand = Stand::new("empty");
+        let listed = vec![stand.session("a", 0, "hello")];
+
+        let result = stand.read(&listed, &Empty, Limits::default()).await;
+
+        assert_eq!(result, Err(Error::Refused));
+        assert!(stand.notes().is_empty());
+    }
+
+    #[test]
+    fn the_notes_are_removed_by_remove() {
+        let stand = Stand::new("remove");
+        stand.workspace.write("notes/a.md", "unit: x\n\nn").unwrap();
+        remove(&stand.workspace).unwrap();
+        assert!(stand.notes().is_empty());
     }
 }

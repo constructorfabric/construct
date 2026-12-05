@@ -1040,6 +1040,76 @@ fn a_model_that_refuses_fails_the_run_with_a_plain_reason() {
     assert_untouched(&stand, &before);
 }
 
+/// An answerer for the notes that keeps what it was asked.
+struct Notes {
+    asked: std::sync::Mutex<Vec<String>>,
+    unavailable: bool,
+}
+
+#[async_trait::async_trait]
+impl construct_agent::activity::label::Ask for Notes {
+    async fn ask(&self, _system: &str, user: &str) -> construct_agent::activity::label::Answer {
+        self.asked.lock().unwrap().push(user.to_owned());
+        if self.unavailable {
+            construct_agent::activity::label::Answer::Unavailable
+        } else {
+            construct_agent::activity::label::Answer::Text("a note: \"quote\"".into())
+        }
+    }
+}
+
+fn wait_for_job(job: &construct_agent::dashboard_setup::SetupJob, state: &str) -> Value {
+    let mut last = Value::Null;
+    wait_for(state, || {
+        last = job.status();
+        last["state"] == state
+    });
+    last
+}
+
+#[test]
+fn a_run_with_notes_reads_every_session_in_time_order_then_builds_the_dashboard_and_removes_all() {
+    let stand = Stand::new(run_of(&dashboard(&["lab"], &json!({}))));
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes.clone());
+    let _ = job.start("");
+    wait_for_job(&job, "done");
+
+    let asked = notes.asked.lock().unwrap().concat();
+    // The made-up sessions, from the real session files, oldest first by the time in their headers.
+    let firsts: Vec<&str> = asked
+        .lines()
+        .filter_map(|line| line.strip_prefix("first: "))
+        .collect();
+    assert_eq!(firsts.len(), 3, "{asked}");
+    assert!(firsts.iter().all(|first| !first.is_empty()));
+    assert!(
+        firsts.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{firsts:?}"
+    );
+    // The dashboard is built, and neither the session files nor the notes are left.
+    assert!(stand.read(ACTIVITY_FILE).is_some());
+    assert!(!stand.base.join("data/workspace/history").exists());
+    assert!(!stand.base.join("data/workspace/notes").exists());
+}
+
+#[test]
+fn a_run_whose_model_gives_no_answer_for_the_notes_fails_and_leaves_no_session_files() {
+    let stand = Stand::new(Vec::new());
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: true,
+    });
+    let job = stand.rig.job_with_notes(notes);
+    let _ = job.start("");
+    let failed = wait_for_job(&job, "failed");
+    assert!(failed["error"].as_str().unwrap().contains("no answer"));
+    assert!(!stand.base.join("data/workspace/history").exists());
+}
+
 #[test]
 fn a_period_without_sessions_fails_the_run() {
     let stand = Stand::with(Vec::new(), |data| {

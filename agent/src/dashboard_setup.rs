@@ -687,13 +687,19 @@ impl Inner {
         // Only a run that is done moves the baseline, so that one that is undone leaves it as it
         // was, as it leaves the dashboard.
         self.keep_baseline(&left);
+        // The notes go with the session files, but only once the run is done: one that stopped or
+        // failed leaves them for the next run to go on from.
+        if self.notes.is_some() && session_notes::remove(&self.workspace).is_err() {
+            eprintln!("setup: the notes could not be removed");
+        }
         if let Some(feed) = &self.feed {
             feed.findings_changed();
         }
         End::Done
     }
 
-    /// Reads the session files in rounds and writes their notes into the folder of the files.
+    /// Reads the session files in rounds and writes their notes into the notes folder, which a
+    /// stopped or failed run keeps, so that the next run reads only the rest.
     /// `Err` is how the run ends instead of going on.
     fn read_notes(&self, ask: &dyn Ask, files: &SessionFiles<'_>) -> Result<(), End> {
         let meter = lock(&self.meter).clone();
@@ -714,6 +720,9 @@ impl Inner {
             Err(session_notes::Error::Workspace) => Err(End::Failed(
                 "the notes of the sessions could not be written".into(),
             )),
+            Err(session_notes::Error::Refused) => {
+                Err(End::Failed("the model refused to read the sessions".into()))
+            }
         }
     }
 
