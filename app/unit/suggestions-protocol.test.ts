@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canReply,
+  closeLine,
   dismissLine,
   failureWhileNew,
   groupOf,
@@ -8,6 +10,8 @@ import {
   newCount,
   parseDismissReply,
   parseSuggestionsReply,
+  replyLine,
+  withReplying,
 } from '../src/suggestions-protocol';
 import type { Suggestion } from '../src/suggestions-protocol';
 
@@ -160,5 +164,44 @@ describe('the page model', () => {
     expect(isSuggestionId('aa; settings-set')).toBe(false);
     expect(isSuggestionId(7)).toBe(false);
     expect(dismissLine('00000000000000aa')).toBe('suggestion-dismiss 00000000000000aa');
+  });
+
+  it('puts a close in a command by id, and a reply as one JSON line whatever it holds', () => {
+    expect(closeLine('00000000000000aa')).toBe('suggestion-close 00000000000000aa');
+    const line = replyLine('00000000000000aa', 'Yes,\nthen send it\nto "Tom"');
+    expect(line.includes('\n')).toBe(false);
+    expect(JSON.parse(line.slice('suggestion-reply '.length))).toEqual({
+      id: '00000000000000aa',
+      reply: 'Yes,\nthen send it\nto "Tom"',
+    });
+  });
+
+  it('keeps the final message of a done run', () => {
+    const [done] = read(one('open', '1', { status: 'done', message: 'The deck is ready.' }));
+    expect(done?.run).toEqual({ status: 'done', message: 'The deck is ready.' });
+  });
+
+  it('lets the person reply and close only an open suggestion whose run is done', () => {
+    const all = read(
+      one('open', '1', { status: 'done', message: 'x' }),
+      one('open', '2', { status: 'running' }),
+      one('open', '3', { status: 'failed', message: 'x' }),
+      one('open', '4'),
+      one('closed', '5', { status: 'done', message: 'x' }),
+      one('dismissed', '6', { status: 'done', message: 'x' }),
+    );
+    expect(all.map(canReply)).toEqual([true, false, false, false, false, false]);
+  });
+
+  it('shows a suggestion as running, with no message, while its reply is answered', () => {
+    const all = read(
+      one('open', '1', { status: 'done', message: 'The old final message.' }),
+      one('open', '2', { status: 'done', message: 'Another.' }),
+    );
+    const shown = withReplying(all, new Set(['1']));
+    expect(shown[0]?.run).toEqual({ status: 'running', message: '' });
+    expect(groupOf(shown[0] as Suggestion)).toBe('running');
+    expect(shown[1]).toBe(all[1]);
+    expect(canReply(shown[0] as Suggestion)).toBe(false);
   });
 });

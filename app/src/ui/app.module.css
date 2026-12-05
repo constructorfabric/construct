@@ -985,3 +985,22 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+
+.finalMessage {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin: var(--space-3) 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-3);
+}
+
+.suggestionReply {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  margin-top: var(--space-3);
+}
+
+.suggestionReply > :first-child {
+  width: 100%;
+}
