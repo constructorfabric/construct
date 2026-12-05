@@ -36,7 +36,7 @@ pub const LIST: &str = "setup-notes/guesses.json";
 /// The most of an answers file that is read back.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// The shortest quote that counts, in characters, whitespace squeezed.
-const MIN_QUOTE: usize = 6;
+pub(crate) const MIN_QUOTE: usize = 6;
 /// The longest quote and guess that are kept, in characters.
 const MAX_TEXT: usize = 600;
 /// How many guesses at most a call may add.
@@ -80,7 +80,7 @@ pub enum Verdict {
 }
 
 /// What the list makes of a guess.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     /// Seen, not yet in two sessions.
@@ -109,7 +109,7 @@ pub struct Evidence {
 }
 
 /// A guess with what the sessions said about it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guess {
     pub id: String,
     pub text: String,
@@ -206,14 +206,14 @@ pub fn id_of(text: &str) -> String {
 
 /// `text` in lower case with runs of whitespace as one space, so that a quote that the model
 /// re-wrapped still matches.
-fn squeeze(text: &str) -> String {
+pub(crate) fn squeeze(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
 }
 
-fn cut(text: &str) -> String {
+pub(crate) fn cut(text: &str) -> String {
     text.trim().chars().take(MAX_TEXT).collect()
 }
 
@@ -241,6 +241,23 @@ fn shown(guesses: &[Guess]) -> (Vec<&Guess>, bool) {
         kept.push(guess);
     }
     (kept, false)
+}
+
+/// A quote of an answer as it is kept, and as it is searched for (see [`squeeze`]); none when it is
+/// too short to count.
+pub(crate) fn quote_key(quote: &str) -> Option<(String, String)> {
+    let quote = cut(quote);
+    let wanted = squeeze(&quote);
+    (wanted.chars().count() >= MIN_QUOTE).then_some((quote, wanted))
+}
+
+/// The answers a status is made of, oldest first: those after the last break.
+pub(crate) fn current(evidence: &[Evidence]) -> &[Evidence] {
+    let from = evidence
+        .iter()
+        .rposition(|e| e.verdict == Verdict::Broken)
+        .map_or(0, |at| at + 1);
+    &evidence[from..]
 }
 
 /// The user message of a call: the profile, the guesses, then the sessions.
@@ -278,11 +295,7 @@ fn checked(answer: &str, known: &BTreeSet<String>, sources: &[Source]) -> Option
     let object = json_object(answer)?;
     let mut events = Vec::new();
     let find = |quote: &str, named: &str| -> Option<Evidence> {
-        let quote = cut(quote);
-        let wanted = squeeze(&quote);
-        if wanted.chars().count() < MIN_QUOTE {
-            return None;
-        }
+        let (quote, wanted) = quote_key(quote)?;
         let holds = |s: &&Source| s.quotable.contains(&wanted);
         // The unit the answer names (its `===` line or its key) when it holds the quote, else the
         // first that does.
@@ -431,6 +444,35 @@ pub fn ids(list: &[Guess]) -> BTreeSet<String> {
     shown(list).0.iter().map(|guess| guess.id.clone()).collect()
 }
 
+/// Puts `guesses` kept from an earlier read back as one answers file that lists no unit, so that
+/// [`merge`] gives the same list again and a call can check new sessions against it.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn seed(workspace: &Workspace, guesses: &[Guess]) -> Result<(), Error> {
+    let events: Vec<Event> = guesses
+        .iter()
+        .flat_map(|guess| {
+            guess
+                .evidence
+                .iter()
+                .enumerate()
+                .map(|(at, evidence)| Event {
+                    guess: guess.id.clone(),
+                    text: (at == 0).then(|| guess.text.clone()),
+                    kind: if at == 0 { guess.kind.clone() } else { None },
+                    evidence: evidence.clone(),
+                })
+        })
+        .collect();
+    let body = Answers {
+        units: Vec::new(),
+        events,
+    };
+    let json = serde_json::to_string(&body).map_err(|_| Error::NotText)?;
+    workspace.write(&format!("{DIR}/00000000000000-seed.json"), &json)
+}
+
 /// The keys of the units that an answers file lists.
 #[must_use]
 pub fn done_units(workspace: &Workspace) -> BTreeSet<String> {
@@ -538,11 +580,7 @@ fn status_of(evidence: &[Evidence]) -> Status {
     if last.verdict == Verdict::Broken {
         return Status::Broken;
     }
-    let from = evidence
-        .iter()
-        .rposition(|e| e.verdict == Verdict::Broken)
-        .map_or(0, |at| at + 1);
-    let held = &evidence[from..];
+    let held = current(evidence);
     if held.iter().any(|e| e.rule) || held.len() >= PATTERN_SESSIONS {
         Status::Pattern
     } else {

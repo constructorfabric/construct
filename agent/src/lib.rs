@@ -57,6 +57,8 @@ pub mod model;
 #[cfg(unix)]
 pub mod model_test;
 #[cfg(unix)]
+pub mod pattern_calls;
+#[cfg(unix)]
 pub mod pgvector;
 #[cfg(unix)]
 pub mod phone;
