@@ -62,6 +62,8 @@ pub mod pgvector;
 pub mod phone;
 pub mod records;
 #[cfg(unix)]
+pub mod rules_files;
+#[cfg(unix)]
 pub mod screen;
 #[cfg(unix)]
 pub mod screen_reads;
