@@ -2,7 +2,7 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import { addDays, startOfDay } from 'date-fns';
 import type { Whose } from '../src/dashboard-protocol';
 import { dayLabel, formatMinutes, mondayOf } from '../src/ui/dashboard-period';
-import { expect, test, withStandIn } from './fixtures';
+import { closeChat, expect, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { firstCells, gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import type { StandInWidget } from './dashboard-shared';
@@ -160,7 +160,7 @@ async function withAgent(
   session: Session,
   agent: Agent,
   check: (page: Page, app: ElectronApplication) => Promise<void>,
-  options: { readonly arrange?: boolean } = {},
+  options: { readonly arrange?: boolean; readonly keepChat?: boolean } = {},
 ): Promise<void> {
   await withStandIn(
     session,
@@ -209,7 +209,10 @@ async function withAgent(
       } else {
         await page.reload();
       }
-      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
+      if (options.keepChat !== true) {
+        await closeChat(page);
+      }
       await check(page, app);
       await expectNoStyleElements(page);
     },
@@ -709,7 +712,7 @@ test('with dragging and resizing on, a widget moves and another one grows', asyn
       expect(await placeOf(page, 'by-tool')).toEqual([0, 2, 4, 3]);
       await screenshotBothThemes(page, 'dashboard-widgets-arranged');
     },
-    { arrange: true },
+    { arrange: true, keepChat: true },
   );
 });
 
@@ -790,7 +793,7 @@ test('the page reads the numbers of the real agent: an empty week says nothing t
 }) => {
   // The first start of the agent unpacks its database, which is longer than the default timeout.
   test.setTimeout(150_000);
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'My tracker', exact: true }).click();
   await expect(page.locator('#dashboard-empty')).toContainText('Nothing to show', {
     timeout: 120_000,
   });

@@ -6,6 +6,7 @@ import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarHeader,
+  SidebarInset,
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
@@ -14,6 +15,8 @@ import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
+import { AskBar, ChatDock, onMac } from './ChatDock';
+import type { ChatMode } from './ChatDock';
 import { ChatPage } from './ChatPage';
 import type { ThreadPositions } from './ChatPage';
 import styles from './app.module.css';
@@ -37,29 +40,47 @@ import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
 
-type Page = 'chat' | 'dashboard' | 'memory' | 'glasshouse' | 'status' | 'settings';
+/** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
+type Page = 'dashboard' | 'memory' | 'glasshouse' | 'status' | 'settings';
 
+// Chat comes first in the menu and is not a page, see `ChatMode`.
 const pages = [
-  { page: 'chat', icon: MessageSquare, label: 'App.Chat' },
+  { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
   { page: 'dashboard', icon: ChartColumn, label: 'App.Dashboard' },
   { page: 'memory', icon: Brain, label: 'App.Memory' },
-  { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
   { page: 'status', icon: Activity, label: 'App.Status' },
   { page: 'settings', icon: Settings, label: 'App.Settings' },
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
 
 export function App(): ReactNode {
-  // A page is a piece of state: the app has no addresses to navigate to.
-  const [page, setPage] = useState<Page>('chat');
+  // A page is a piece of state: the app has no addresses to navigate to. The chat opens as the
+  // page itself, over the one that was open last, and goes to a column beside it when another
+  // page is chosen.
+  const [page, setPage] = useState<Page>('dashboard');
+  const [chatMode, setChatMode] = useState<ChatMode>('page');
+  // Counts the times the chat was asked to take the cursor.
+  const [focusToken, setFocusToken] = useState(0);
+  const [userName, setUserName] = useState('');
   // Glasshouse opens with the sidebar collapsed each time; the other pages keep the person's choice.
   const [collapsed, setCollapsed] = useState(false);
   const [glasshouseCollapsed, setGlasshouseCollapsed] = useState(true);
-  const compact = page === 'glasshouse' ? glasshouseCollapsed : collapsed;
+  const chatIsPage = chatMode === 'page';
+  const compact = page === 'glasshouse' && !chatIsPage ? glasshouseCollapsed : collapsed;
   const openPage = (target: Page): void => {
-    if (target === 'glasshouse' && page !== 'glasshouse') {
+    if (target === 'glasshouse' && (page !== 'glasshouse' || chatIsPage)) {
       setGlasshouseCollapsed(true);
     }
     setPage(target);
+    // Glasshouse has the agent's chat of its own, so the app's chat steps out of its way.
+    setChatMode((mode) => (target === 'glasshouse' ? 'closed' : mode === 'page' ? 'side' : mode));
+  };
+  const showChat = (mode: ChatMode): void => {
+    setChatMode(mode);
+    setFocusToken((token) => token + 1);
+  };
+  // A chat that is shown stays as it is; one that was closed comes back as a column.
+  const openChat = (): void => {
+    showChat(chatMode === 'closed' ? 'side' : chatMode);
   };
   const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
@@ -73,10 +94,10 @@ export function App(): ReactNode {
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
-    if (page === 'chat') {
+    if (chatMode !== 'closed') {
       refresh();
     }
-  }, [page, refresh]);
+  }, [chatMode, refresh]);
   // Only an agent that says so has no model; one that cannot be reached is not "without a model".
   const modelSet = status?.state !== 'running' || status.model !== 'not set';
   // Only an agent that tells the gear's state and says it is not ready has no profile to give.
@@ -90,7 +111,46 @@ export function App(): ReactNode {
   const [pairingCloseFailed, setPairingCloseFailed] = useState(false);
   useEffect(() => {
     void window.constructAgent.getNeedsMove().then(setNeedsMove);
+    // Without a name the greeting stays the plain question.
+    void window.constructAgent.getUserName().then(setUserName, () => undefined);
   }, []);
+  // ⌘J (Ctrl+J elsewhere) closes the chat and opens it again, from any page.
+  const toggleChat = useRef<() => void>(() => undefined);
+  toggleChat.current = () => {
+    if (chatMode === 'closed') {
+      openChat();
+    } else {
+      setChatMode('closed');
+    }
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const modifier = onMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (modifier && !event.repeat && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        toggleChat.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+  const banner =
+    needsMove || pairingCloseFailed ? (
+      <>
+        {needsMove && (
+          <Alert id="needs-move" role="alert">
+            {t('App.NeedsMove')}
+          </Alert>
+        )}
+        {pairingCloseFailed && (
+          <Alert variant="destructive" role="alert">
+            {t('PhonePairing.CloseFailed')}
+          </Alert>
+        )}
+      </>
+    ) : null;
 
   return (
     // `defaultOpen` keeps the sidebar from reading its cookie. The kit's own collapsing stays off:
@@ -115,7 +175,9 @@ export function App(): ReactNode {
             collapsed={compact}
             controls="sidebar"
             onToggle={() =>
-              page === 'glasshouse' ? setGlasshouseCollapsed(!compact) : setCollapsed(!compact)
+              page === 'glasshouse' && !chatIsPage
+                ? setGlasshouseCollapsed(!compact)
+                : setCollapsed(!compact)
             }
           />
         </SidebarHeader>
@@ -123,12 +185,21 @@ export function App(): ReactNode {
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
+                <MenuItem
+                  icon={<MessageSquare aria-hidden />}
+                  label={t('App.Chat')}
+                  active={chatIsPage}
+                  compact={compact}
+                  onSelect={() => {
+                    showChat('page');
+                  }}
+                />
                 {pages.map(({ page: target, icon: Icon, label }) => (
                   <MenuItem
                     key={target}
                     icon={<Icon aria-hidden />}
                     label={t(label)}
-                    active={page === target}
+                    active={!chatIsPage && page === target}
                     compact={compact}
                     onSelect={() => openPage(target)}
                   />
@@ -136,9 +207,25 @@ export function App(): ReactNode {
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-          {page === 'chat' && !compact ? <ConversationList chat={chat} /> : null}
+          {compact ? null : (
+            <ConversationList
+              chat={chat}
+              onNewChat={() => {
+                showChat('page');
+              }}
+              onOpenChat={openChat}
+            />
+          )}
         </SidebarContent>
         <SidebarFooter>
+          {userName === '' ? null : (
+            <div id="sidebar-user" className={styles.user} title={userName}>
+              <span className={styles.avatar} aria-hidden>
+                {userName.charAt(0)}
+              </span>
+              {compact ? null : <span className={styles.userName}>{userName}</span>}
+            </div>
+          )}
           <AgentStatusLine state={state} compact={compact} />
           {!compact &&
           status?.state === 'running' &&
@@ -152,58 +239,63 @@ export function App(): ReactNode {
           ) : null}
         </SidebarFooter>
       </Sidebar>
-      <PageFrame
-        layout={page === 'chat' || page === 'glasshouse' ? 'chat' : 'page'}
-        spacing={page === 'settings' ? 'wide' : 'normal'}
-        banner={
-          needsMove || pairingCloseFailed ? (
-            <>
-              {needsMove && (
-                <Alert id="needs-move" role="alert">
-                  {t('App.NeedsMove')}
-                </Alert>
-              )}
-              {pairingCloseFailed && (
-                <Alert variant="destructive" role="alert">
-                  {t('PhonePairing.CloseFailed')}
-                </Alert>
-              )}
-            </>
-          ) : null
-        }
-      >
-        {page === 'chat' ? (
-          // The chat stays in the same place of the tree, so opening a link keeps what is typed.
-          <div className={linkPanel.open ? splitStyles.split : splitStyles.single}>
+      <SidebarInset render={<main className={styles.workspace} />}>
+        <ChatDock
+          mode={chatMode}
+          banner={banner}
+          onClose={() => {
+            setChatMode('closed');
+          }}
+        >
+          {/* The chat stays in the same place of the tree, so a page or a link never remounts it. */}
+          <div
+            className={linkPanel.open && chatIsPage ? splitStyles.split : splitStyles.single}
+          >
             <ChatPage
               chat={chat}
               positions={threadPositions.current}
               modelSet={modelSet}
               profileAvailable={profileAvailable}
+              userName={userName}
+              focusToken={focusToken}
+              asPage={chatIsPage}
+              onScreen={chatMode !== 'closed'}
               onOpenSettings={() => {
-                setPage('settings');
+                openPage('settings');
               }}
             />
-            {linkPanel.open ? <LinkPanel state={linkPanel} /> : null}
+            {linkPanel.open && chatIsPage ? <LinkPanel state={linkPanel} /> : null}
           </div>
-        ) : page === 'status' ? (
-          <StatusPage status={status} />
-        ) : page === 'dashboard' ? (
-          <DashboardPage status={status} onOpenSettings={() => setPage('settings')} />
-        ) : page === 'glasshouse' ? (
-          <GlasshousePage />
-        ) : page === 'memory' ? (
-          <MemoryPage onOpenSettings={() => setPage('settings')} />
-        ) : (
-          <SettingsPage
-            chat={chat}
-            erasing={erasing}
-            status={status}
-            onOpenDashboard={() => setPage('dashboard')}
-            onPairingClosed={setPairingCloseFailed}
-          />
+        </ChatDock>
+        {chatIsPage ? null : (
+          <PageFrame
+            layout={page === 'glasshouse' ? 'chat' : 'page'}
+            spacing={page === 'settings' ? 'wide' : 'normal'}
+            banner={banner}
+          >
+            {page === 'status' ? (
+              <StatusPage status={status} />
+            ) : page === 'dashboard' ? (
+              <DashboardPage status={status} onOpenSettings={() => openPage('settings')} />
+            ) : page === 'glasshouse' ? (
+              <GlasshousePage />
+            ) : page === 'memory' ? (
+              <MemoryPage onOpenSettings={() => openPage('settings')} />
+            ) : (
+              <SettingsPage
+                chat={chat}
+                erasing={erasing}
+                status={status}
+                onOpenDashboard={() => openPage('dashboard')}
+                onPairingClosed={setPairingCloseFailed}
+              />
+            )}
+          </PageFrame>
         )}
-      </PageFrame>
+        {chatMode === 'closed' && page !== 'glasshouse' ? (
+          <AskBar onOpen={() => showChat('side')} />
+        ) : null}
+      </SidebarInset>
       {consent.sources === null ? null : (
         <ConsentDialog
           sources={consent.sources}
@@ -212,7 +304,7 @@ export function App(): ReactNode {
           onAnswered={(collecting) => {
             consent.done();
             if (collecting) {
-              setPage('dashboard');
+              openPage('dashboard');
             }
           }}
         />

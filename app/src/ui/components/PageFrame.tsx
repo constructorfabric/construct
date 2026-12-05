@@ -1,9 +1,8 @@
-import { SidebarInset } from '@gears-frontx/ui-kit';
 import type { ReactNode } from 'react';
 import styles from './components.module.css';
 
 /**
- * The frame every page sits in: one padding, one width, and a scroll of its own. A `page` scrolls
+ * The frame every page sits in, beside the chat in the window's `main`: one padding, one width, and a scroll of its own. A `page` scrolls
  * inside the frame, in a column of a set width; a `chat` fills the window and keeps its own
  * scrolling area, which takes the frame's padding from `--page-padding`.
  */
@@ -22,9 +21,7 @@ export function PageFrame({
 }): ReactNode {
   const chat = layout === 'chat';
   return (
-    <SidebarInset
-      render={<main className={chat ? `${styles.frame} ${styles.frameChat}` : styles.frame} />}
-    >
+    <div className={chat ? `${styles.frame} ${styles.frameChat}` : styles.frame}>
       {banner ? <div className={styles.banner}>{banner}</div> : null}
       {chat ? (
         children
@@ -35,6 +32,6 @@ export function PageFrame({
           {children}
         </div>
       )}
-    </SidebarInset>
+    </div>
   );
 }

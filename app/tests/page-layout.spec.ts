@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { configure, input, test } from './chat-helpers';
-import { expect, withStandIn } from './fixtures';
+import { closeChat, expect, withStandIn } from './fixtures';
 import type { OpenedApp, Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import { fillOnboarding, newHost, openMemory, withHostAndAgent } from './memory-host';
@@ -56,7 +56,11 @@ test('every page keeps its content the same distance from the edge of the window
   await resize(app, page, 720, 480);
 
   const starts: Record<string, { left: number; top?: number }> = {};
-  for (const name of ['Dashboard', 'Memory', 'Status', 'Settings']) {
+  // The chat stands beside a page as a column; the pages are measured without it, and once it is
+  // closed it stays closed as the pages change.
+  await openPage(page, 'My tracker');
+  await closeChat(page);
+  for (const name of ['My tracker', 'Memory', 'Status', 'Settings']) {
     await openPage(page, name);
     const heading = page.locator('main h1');
     await expect(heading).toBeVisible();
@@ -85,6 +89,7 @@ test('the fields, buttons and switches of Settings share their edges and widths'
 }) => {
   await configure(page, { address: provider.url });
   await openPage(page, 'Settings');
+  await closeChat(page);
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
 
   for (const size of sizes) {
@@ -133,7 +138,9 @@ test('the fields, buttons and switches of Settings share their edges and widths'
  */
 async function gaps(page: Page): Promise<number[]> {
   return page.evaluate(() => {
-    const column = document.querySelector('main > div:last-child');
+    // The last block of the main area that is not the Ask Construct bar: the page's frame.
+    const frame = [...document.querySelectorAll('main > div:not(#ask-bar)')].at(-1);
+    const column = frame?.lastElementChild ?? null;
     if (column === null) {
       throw new Error('the page has no column');
     }
@@ -272,7 +279,7 @@ for (const state of dashboardStates) {
     await withStandIn(session, dashboardAgent([...state.widgets], state.problem), async (page) => {
       await page.clock.install({ time: now });
       await page.reload();
-      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
       for (const selector of state.loaded) {
         await expect(page.locator(selector)).toBeVisible();
       }
@@ -294,6 +301,7 @@ test('the Status page keeps its blocks apart with a running agent', async ({ pag
 
 test('the Settings page keeps its blocks wide apart with a running agent', async ({ page }) => {
   await openPage(page, 'Settings');
+  await closeChat(page);
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pair a phone' })).toBeVisible();
   // The heading of the page, then the chat's choice, the model form, the dashboard, collection,

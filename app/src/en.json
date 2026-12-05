@@ -2,7 +2,7 @@
   "App.Navigation": "Pages",
   "App.Chat": "Chat",
   "App.Status": "Status",
-  "App.Dashboard": "Dashboard",
+  "App.Dashboard": "My tracker",
   "App.Settings": "Settings",
   "App.AgentState": "Agent",
   "App.CollapseSidebar": "Collapse sidebar",
@@ -592,5 +592,13 @@
   "Consent.Afterwards": "When you allow it, Construct reads the last 30 days of what you chose and opens the Time tracker. You can change this in Settings at any time.",
   "Consent.Allow": "Allow selected",
   "Consent.NotNow": "Not now",
-  "Consent.Starting": "Construct is still starting. You can allow it in a moment."
+  "Consent.Starting": "Construct is still starting. You can allow it in a moment.",
+  "ChatDock.Title": "Chat",
+  "ChatDock.Close": "Close the chat ({{shortcut}})",
+  "AskBar.Placeholder": "Ask Construct…",
+  "AskBar.Label": "Ask Construct",
+  "EmptyChat.Morning": "Good morning, {{name}}",
+  "EmptyChat.Afternoon": "Good afternoon, {{name}}",
+  "EmptyChat.Evening": "Good evening, {{name}}",
+  "EmptyChat.Sub": "What can I take off your plate today?"
 }

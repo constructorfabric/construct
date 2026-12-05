@@ -55,7 +55,7 @@ const test = base.extend<{ dashboard: { app: ElectronApplication; page: Page } }
     // The page counts when it opens, and the agent reads the session files every few seconds.
     await expect(async () => {
       await page.reload();
-      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
       await expect(page.locator('#table-by-project tbody tr')).toHaveCount(2, { timeout: 2_000 });
     }).toPass({ timeout: 60_000 });
     await app.evaluate(({ BrowserWindow }) => {

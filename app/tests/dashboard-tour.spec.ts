@@ -193,7 +193,7 @@ test('a walk through the dashboard, with a screenshot of each step and a recordi
       const total = page.locator('#value-total');
       const open = async (): Promise<void> => {
         await page.reload();
-        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        await page.getByRole('button', { name: 'My tracker', exact: true }).click();
       };
       /** A screenshot of the step in both themes, once the page has stood still for a moment. */
       const step = async (name: string): Promise<void> => {

@@ -8,8 +8,18 @@ import { MenuItem } from './components/MenuItem';
 import { activeThread, answeringConversations } from './chat-state';
 import type { Chat } from './useChat';
 
-/** The sidebar part of the chat page: New chat and the conversations. */
-export function ConversationList({ chat }: { readonly chat: Chat }): ReactNode {
+/** New chat and the recent conversations, in the sidebar on every page. */
+export function ConversationList({
+  chat,
+  onNewChat,
+  onOpenChat,
+}: {
+  readonly chat: Chat;
+  /** Called after "New chat" is chosen, so the chat shows. */
+  readonly onNewChat: () => void;
+  /** Called after a recent chat is chosen, so the chat shows. */
+  readonly onOpenChat: () => void;
+}): ReactNode {
   const { conversations, notice } = chat.state;
   const active = activeThread(chat.state).conversation;
   const answering = answeringConversations(chat.state);
@@ -22,7 +32,10 @@ export function ConversationList({ chat }: { readonly chat: Chat }): ReactNode {
             id="chat-new"
             icon={<Plus aria-hidden />}
             label={t('ConversationList.New')}
-            onSelect={chat.newChat}
+            onSelect={() => {
+              chat.newChat();
+              onNewChat();
+            }}
           />
         </SidebarMenu>
         <SidebarMenu id="chat-conversations">
@@ -47,6 +60,7 @@ export function ConversationList({ chat }: { readonly chat: Chat }): ReactNode {
                 }}
                 onSelect={() => {
                   chat.open(conversation.id);
+                  onOpenChat();
                 }}
               />
             );

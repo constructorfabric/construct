@@ -252,6 +252,7 @@ test('the window runs with the isolation settings and the bridge, and without No
     bridge: typeof window.constructAgent,
     getStatus: typeof window.constructAgent.getStatus,
     getNeedsMove: typeof window.constructAgent.getNeedsMove,
+    getUserName: typeof window.constructAgent.getUserName,
   }));
   expect(inRenderer).toEqual({
     require: 'undefined',
@@ -260,6 +261,7 @@ test('the window runs with the isolation settings and the bridge, and without No
     bridge: 'object',
     getStatus: 'function',
     getNeedsMove: 'function',
+    getUserName: 'function',
   });
 });
 
@@ -291,7 +293,7 @@ test('the window cannot navigate away or open another window', async ({ app, pag
   expect(app.windows()).toHaveLength(1);
 });
 
-test('the sidebar switches between the Chat, Dashboard, Status and Settings pages', async ({
+test('the sidebar switches between the Chat, My tracker, Status and Settings pages', async ({
   page,
 }) => {
   const sidebar = page.getByRole('navigation', { name: 'Pages' });
@@ -312,9 +314,9 @@ test('the sidebar switches between the Chat, Dashboard, Status and Settings page
   await page.getByRole('button', { name: 'Status', exact: true }).click();
   await expect(page.locator('#agent-status')).toHaveText('running');
 
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'My tracker', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Time tracker', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'My tracker', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
   );

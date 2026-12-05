@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { settingsReply } from './dashboard-shared';
-import { expect, test, windowText } from './fixtures';
+import { closeChat, expect, test, windowText } from './fixtures';
 import type { Session } from './fixtures';
 import {
   fillOnboarding,
@@ -89,6 +89,7 @@ test('a card shows at once from the profile read, and its people and tools follo
   await inMemoryPage(session, host, async (page) => {
     host.announce();
     await openMemory(page).click();
+    await closeChat(page);
     const onboarding = card(page, 'Construct Browser onboarding');
     await expect(onboarding).toContainText('Finish the clickable prototype');
     await expect(onboarding).not.toContainText('Priya Shah');

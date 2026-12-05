@@ -54,7 +54,7 @@ async function openDashboard(
   // The page counts when it opens, and the agent reads the session files every few seconds.
   await expect(async () => {
     await page.reload();
-    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+    await page.getByRole('button', { name: 'My tracker', exact: true }).click();
     await expect(page.locator('#table-by-project tbody tr')).toHaveCount(rows, {
       timeout: 2_000,
     });
@@ -366,7 +366,7 @@ async function openStandIn(
   await withStandIn(session, agent.answer, async (page) => {
     await page.clock.install({ time: now });
     await page.reload();
-    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+    await page.getByRole('button', { name: 'My tracker', exact: true }).click();
     await expect.poll(() => rowNames(page)).toEqual(['search', 'billing']);
     await check(page);
   });
@@ -521,7 +521,7 @@ test('a page that failed gives way to the loader at once when it is counted for 
   await withStandIn(session, agent.answer, async (page) => {
     await page.clock.install({ time: now });
     await page.reload();
-    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+    await page.getByRole('button', { name: 'My tracker', exact: true }).click();
     await expect(page.locator('#dashboard-failed')).toBeVisible();
     agent.gate.numbers = new Promise<void>(() => undefined);
     await page.locator('#dashboard-previous-week').click();

@@ -1,0 +1,90 @@
+/* The chat, left of the page or as the page; a closed chat is only hidden, never unmounted. */
+.dock {
+  --page-padding: var(--space-4);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.dock[data-mode='closed'] {
+  display: none;
+}
+
+/* As the page, the chat takes the whole area and keeps the page padding of a page. */
+.dock[data-mode='page'] {
+  --page-padding: var(--space-6);
+  flex: 1;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* As a column it stays in place while a long page scrolls beside it. */
+.dock[data-mode='side'] {
+  align-self: flex-start;
+  background: var(--card);
+  border-inline-end: var(--border-width, 1px) solid var(--border);
+  flex: none;
+  height: 100vh;
+  overflow: hidden;
+  position: sticky;
+  top: 0;
+  width: clamp(21rem, 30vw, 29rem);
+}
+
+.banner {
+  padding: var(--space-6) var(--space-6) 0;
+}
+
+.head {
+  align-items: center;
+  border-block-end: var(--border-width, 1px) solid var(--border);
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  justify-content: space-between;
+  min-height: 3.25rem;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+}
+
+.title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The bar floats over the foot of the page, centred on the area right of the sidebar. */
+.askBar {
+  bottom: var(--space-6);
+  display: flex;
+  justify-content: center;
+  left: var(--sidebar-width);
+  pointer-events: none;
+  position: fixed;
+  right: 0;
+  z-index: 20;
+}
+
+.askField {
+  background: var(--card);
+  cursor: text;
+  max-width: 45rem;
+  pointer-events: auto;
+  width: calc(100% - var(--space-12, 3rem));
+}
+
+.askField textarea {
+  cursor: text;
+  resize: none;
+  /* One line, as the chat's own box is before anything is typed. */
+  field-sizing: fixed;
+  height: 2.75rem;
+  min-height: 0;
+  overflow: hidden;
+}

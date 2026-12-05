@@ -498,3 +498,11 @@ export function runningReply(fields: Record<string, unknown>): string {
 export function secondsAgo(seconds: number): string {
   return new Date(Date.now() - seconds * 1000).toISOString();
 }
+
+/** Closes the chat column, for a test that looks at the room a page has. */
+export async function closeChat(page: Page): Promise<void> {
+  await page.locator('#chat-close').click();
+  await expect(page.locator('#chat-dock')).toHaveAttribute('data-mode', 'closed');
+  // The page takes the room back and its grid follows; measuring in the middle of that is noise.
+  await page.waitForTimeout(500);
+}

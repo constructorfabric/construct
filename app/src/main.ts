@@ -20,7 +20,8 @@ import {
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
 import { readAgentStatus } from './agent-socket';
-import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL } from './agent-status';
+import { readUserName } from './user-name';
+import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import { applyChromiumFeatures } from './chromium-features';
 import { createChatHandlers } from './chat-calls';
 import type { ChatHandlers } from './chat-calls';
@@ -279,6 +280,7 @@ function startApp(): void {
     ipcMain.handle(PHONE_LIST_CHANNEL, (_event, after: unknown) => phone.list(after));
     ipcMain.handle(PHONE_UNPAIR_CHANNEL, (_event, id: unknown) => phone.unpair(id));
     ipcMain.handle(NEEDS_MOVE_CHANNEL, () => needsMove);
+    ipcMain.handle(USER_NAME_CHANNEL, () => readUserName(process.platform));
     ipcMain.handle(STATUS_CHANNEL, () => readAgentStatus(process.env, process.platform));
     const settings = createSettingsHandlers(
       { env: process.env, platform: process.platform },
