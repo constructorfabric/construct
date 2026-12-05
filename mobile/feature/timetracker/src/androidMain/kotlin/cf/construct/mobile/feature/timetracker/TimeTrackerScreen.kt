@@ -222,8 +222,12 @@ private fun TrackerNumbers(
                 state.spent.mapIndexed { index, row -> row.minutes.toFloat() to colors[index] },
                 Modifier.padding(horizontal = Spacing.L.dp, vertical = Spacing.S.dp),
             )
+            val links = LocalUriHandler.current
+            // A ticket with a link opens in its tracker; the rest open their sessions.
             state.spent.forEachIndexed { index, row ->
-                SpentRowView(row, state.by, colors[index]) { actions.onOpenRow(row.name) }
+                SpentRowView(row, state.by, colors[index]) {
+                    if (row.ticketUrl.isEmpty()) actions.onOpenRow(row.name) else links.openUri(row.ticketUrl)
+                }
             }
             Box(Modifier.padding(bottom = Spacing.S.dp))
         }
@@ -332,18 +336,19 @@ private fun TaskList(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (task.ticket in detailed) {
+                // A ticket with a link opens in its tracker; one the page holds details of opens them.
+                if (task.ticketUrl.isNotEmpty()) {
                     Text(
                         task.ticket,
-                        Modifier.clickable { onTicket(task.ticket) }.testTag("tracker-ticket-$index"),
+                        Modifier.clickable { links.openUri(task.ticketUrl) }.testTag("tracker-ticket-$index"),
                         color = LocalDesignColors.current.primaryText,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     )
-                } else if (task.ticketUrl.isNotEmpty()) {
+                } else if (task.ticket in detailed) {
                     Text(
                         task.ticket,
-                        Modifier.clickable { links.openUri(task.ticketUrl) }.testTag("tracker-ticket-$index"),
+                        Modifier.clickable { onTicket(task.ticket) }.testTag("tracker-ticket-$index"),
                         color = LocalDesignColors.current.primaryText,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,

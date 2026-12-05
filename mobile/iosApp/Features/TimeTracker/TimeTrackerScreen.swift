@@ -226,6 +226,15 @@ private struct TrackerNumbers: View {
     let actions: TimeTrackerActions
     let extras: TrackerExtras?
     let openTicket: (String) -> Void
+    @Environment(\.openURL) private var openURL
+
+    /// A ticket with a link opens in its tracker; one the page holds details of opens them; else none.
+    private func ticketAction(_ task: TrackerTask) -> (() -> Void)? {
+        if !task.ticketUrl.isEmpty, let url = URL(string: task.ticketUrl) {
+            return { openURL(url) }
+        }
+        return extras?.tickets[task.ticket] == nil ? nil : { openTicket(task.ticket) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
@@ -245,7 +254,14 @@ private struct TrackerNumbers: View {
                 )
                 .accessibilityIdentifier("tracker-by")
                 ForEach(state.spent, id: \.name) { row in
-                    Button { actions.openRow(row.name) } label: {
+                    // A ticket with a link opens in its tracker; the rest open their sessions.
+                    Button {
+                        if let url = URL(string: row.ticketUrl), !row.ticketUrl.isEmpty {
+                            openURL(url)
+                        } else {
+                            actions.openRow(row.name)
+                        }
+                    } label: {
                         SpentRowView(row: row, grouping: state.by)
                     }
                     .buttonStyle(.plain)
@@ -269,7 +285,7 @@ private struct TrackerNumbers: View {
                         task: task,
                         index: index,
                         open: { actions.openTask(task) },
-                        details: extras?.tickets[task.ticket] == nil ? nil : { openTicket(task.ticket) }
+                        details: ticketAction(task)
                     )
                 }
             }

@@ -100,7 +100,12 @@ export type DashboardResult =
 
 /** What a widget draws. */
 export type WidgetKind =
-  'total' | 'bars_per_day' | 'table' | 'day_summary' | 'time_spent' | 'task_list';
+  | 'total'
+  | 'bars_per_day'
+  | 'table'
+  | 'day_summary'
+  | 'time_spent'
+  | 'task_list';
 
 /** What a table groups the time by. */
 export type GroupBy =
@@ -192,6 +197,8 @@ export interface SessionRow {
   readonly tool: string;
   readonly project: string;
   readonly ticket: string;
+  /** Where the ticket opens in its tracker; empty when no address is known. */
+  readonly ticketUrl: string;
   /** The first characters of the id of the session. */
   readonly session: string;
 }
@@ -268,7 +275,8 @@ export type SummaryResult =
 
 /** What forgetting an activity came to: how many sessions it was taken off. */
 export type ForgetActivityResult =
-  { readonly ok: true; readonly sessions: number } | { readonly ok: false; readonly error: string };
+  | { readonly ok: true; readonly sessions: number }
+  | { readonly ok: false; readonly error: string };
 
 export interface DashboardApi {
   readonly getDashboardNumbers: (input: DashboardInput) => Promise<DashboardResult>;
@@ -820,6 +828,7 @@ function parseSessionRow(value: unknown): SessionRow {
     tool: value.tool,
     project: value.project,
     ticket: value.ticket,
+    ticketUrl: typeof value.ticket_url === 'string' ? value.ticket_url : '',
     session: value.session,
   };
 }

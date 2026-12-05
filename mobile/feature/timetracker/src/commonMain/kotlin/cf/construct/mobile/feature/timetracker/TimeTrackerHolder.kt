@@ -361,6 +361,13 @@ class TimeTrackerHolder(
                             .distinct()
                             .singleOrNull()
                             .orEmpty(),
+                        if (by ==
+                            SpentBy.TICKET
+                        ) {
+                            group.firstOrNull { it.ticketUrl.isNotEmpty() }?.ticketUrl.orEmpty()
+                        } else {
+                            ""
+                        },
                     )
                 }.sortedWith(compareBy({ it.name == NO_TICKET }, { -it.minutes }, { it.name }))
         }

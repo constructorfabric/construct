@@ -62,6 +62,8 @@ pub struct SessionRow {
     /// The project as the page names it.
     pub project: String,
     pub ticket: String,
+    /// The link of the ticket in its tracker, or empty.
+    pub ticket_url: String,
     /// The first characters of the id of the session.
     pub session: String,
 }
@@ -95,6 +97,7 @@ impl SessionsPage {
                 "tool": r.tool,
                 "project": r.project,
                 "ticket": r.ticket,
+                "ticket_url": r.ticket_url,
                 "session": r.session,
             })).collect::<Vec<_>>(),
         })
@@ -239,6 +242,7 @@ pub fn sessions_of(
                 } else {
                     session.ticket.clone()
                 },
+                ticket_url: session.ticket_url.clone(),
                 session: session.session.chars().take(SHORT_ID).collect(),
             }
         })

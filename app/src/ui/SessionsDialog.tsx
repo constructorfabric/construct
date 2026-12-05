@@ -133,7 +133,22 @@ export function SessionsDialog({
                   <TableCell>{formatMinutes(row.minutes)}</TableCell>
                   <TableCell>{row.tool}</TableCell>
                   <TableCell>{row.project}</TableCell>
-                  <TableCell>{row.ticket}</TableCell>
+                  <TableCell>
+                    {row.ticketUrl === '' ? (
+                      row.ticket
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.ticketLink}
+                        aria-label={t('TimeTracker.Ticket.OpenInTracker', { name: row.ticket })}
+                        onClick={() => {
+                          void window.constructAgent.openLink(row.ticketUrl);
+                        }}
+                      >
+                        {row.ticket}
+                      </button>
+                    )}
+                  </TableCell>
                   <TableCell>{row.session}</TableCell>
                 </TableRow>
               ))}

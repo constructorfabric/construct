@@ -349,6 +349,12 @@ class TimeTrackerHolderTest {
 
             holder.showBy(SpentBy.TICKET)
             runCurrent()
+            // The ticket's row carries its link, which the screen opens in place of the sessions.
+            assertEquals(
+                listOf("https://track.example/issue/ATL-1", "", ""),
+                holder.state.value.spent
+                    .map { it.ticketUrl },
+            )
             holder.openRow("ATL-1")
             assertEquals(
                 "https://track.example/issue/ATL-1",
