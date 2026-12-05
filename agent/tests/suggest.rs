@@ -826,3 +826,113 @@ fn the_commands_are_served_over_the_socket() {
     assert!(ask(&format!("suggestion-dismiss {id}"))["error"].is_string());
     assert_eq!(rig.suggest.store().all()[0].state, State::Closed);
 }
+
+#[tokio::test]
+async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
+    let rig = Rig::new();
+    let secret = "zebra-quartz-7731";
+    let ask = format!("Anna: please send the numbers, {secret}");
+    let status = || rig.suggest.status();
+
+    // Before any pass: nothing is said to have run.
+    assert!(status()["last"].is_null());
+
+    // A pass with nothing queued still shows that it ran and asked about nothing.
+    rig.suggest.pass().await;
+    assert_eq!(status()["last"]["asked"], 0);
+    assert!(status()["last"]["at"].as_str().unwrap().contains('T'));
+
+    // One suggestion found.
+    rig.suggest.offer(&turn("claude-code", "s1", 8, &ask));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    rig.suggest.pass().await;
+    let last = status()["last"].clone();
+    assert_eq!(
+        (
+            last["asked"].clone(),
+            last["new"].clone(),
+            last["known"].clone()
+        ),
+        (json!(1), json!(1), json!(0))
+    );
+
+    // The same one again: a known one.
+    rig.suggest.offer(&turn("claude-code", "s1", 7, &ask));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    rig.suggest.pass().await;
+    let last = status()["last"].clone();
+    assert_eq!(
+        (last["new"].clone(), last["known"].clone()),
+        (json!(0), json!(1))
+    );
+
+    // An unreadable answer.
+    rig.suggest.offer(&turn("claude-code", "s1", 6, &ask));
+    rig.fake
+        .says_answer(Answer::Text(format!("Sorry. {secret}")));
+    rig.suggest.pass().await;
+    let last = status()["last"].clone();
+    assert_eq!(
+        (
+            last["asked"].clone(),
+            last["unreadable"].clone(),
+            last["missing"].clone()
+        ),
+        (json!(1), json!(1), json!(0))
+    );
+
+    // No answer at all.
+    rig.suggest.offer(&turn("claude-code", "s1", 5, &ask));
+    rig.fake.says_answer(Answer::Unavailable);
+    rig.suggest.pass().await;
+    let last = status()["last"].clone();
+    assert_eq!(
+        (last["unreadable"].clone(), last["missing"].clone()),
+        (json!(0), json!(1))
+    );
+
+    let shown = status();
+    assert_eq!(shown["recent"].as_array().unwrap().len(), 5);
+    assert_eq!(shown["recent"][0], shown["last"]);
+    assert_eq!(
+        shown["totals"],
+        json!({ "passes": 5, "asked": 4, "new": 1, "known": 1, "closed": 0,
+                "unreadable": 1, "missing": 1, "dropped": 0 })
+    );
+    let text = shown.to_string();
+    assert!(!text.contains(secret) && !text.contains("numbers") && !text.contains("Anna"));
+}
+
+#[tokio::test]
+async fn only_the_last_passes_are_remembered() {
+    let rig = Rig::new();
+    for _ in 0..15 {
+        rig.suggest.pass().await;
+    }
+    let shown = rig.suggest.status();
+    assert_eq!(shown["recent"].as_array().unwrap().len(), 10);
+    assert_eq!(shown["totals"]["passes"], 15);
+}
+
+#[test]
+fn the_status_of_the_agent_carries_the_suggestions_part() {
+    let rig = Rig::new();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    rt.block_on(rig.suggest.pass());
+    let path = rig.root.join("run").join("agent.sock");
+    let server = Server::bind(&path)
+        .unwrap()
+        .with_suggest(rig.suggest.clone());
+    std::thread::spawn(move || server.serve());
+    let status: Value = serde_json::from_str(
+        &socket_request(&path, "status", std::time::Duration::from_secs(5)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(status["suggestions"]["last"]["new"], 1);
+    assert_eq!(status["suggestions"]["totals"]["passes"], 1);
+}
