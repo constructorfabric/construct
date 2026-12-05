@@ -5,6 +5,9 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::activity::findings::{list, text};
+use crate::manage::Correction;
+use crate::pattern_calls::State;
+use crate::profile_build::NewKind;
 
 /// The longest piece of a finding that goes into a fact, in characters.
 const MAX_PIECE: usize = 300;
@@ -91,11 +94,109 @@ pub(super) fn lines(findings: &Value) -> Vec<String> {
     lines
 }
 
+/// What the patterns of a read change in the profile, against the state before the read: the
+/// patterns that are new as statements, one to a line (with the kind that covers one, when the
+/// read added it), and a correction for each pattern whose sentence is not what the profile holds
+/// any more, or that is not a pattern any more. A pattern written again in the same words changes
+/// nothing.
+pub(super) fn pattern_facts(
+    before: &State,
+    after: &State,
+    kinds: &[NewKind],
+) -> (Vec<String>, Vec<Correction>) {
+    let mut lines = Vec::new();
+    let mut changes = Vec::new();
+    for pattern in &after.patterns {
+        match before.patterns.iter().find(|held| held.id == pattern.id) {
+            None => {
+                let kind = kinds
+                    .iter()
+                    .find(|kind| kind.patterns.contains(&pattern.id));
+                lines.push(match kind {
+                    Some(kind) => format!("{} [kind: {}]", pattern.text, kind.name),
+                    None => pattern.text.clone(),
+                });
+            }
+            Some(held) if held.text != pattern.text => changes.push(Correction::Replace {
+                old: held.text.clone(),
+                new: pattern.text.clone(),
+            }),
+            Some(_) => {}
+        }
+    }
+    for held in &before.patterns {
+        if !after.patterns.iter().any(|pattern| pattern.id == held.id) {
+            changes.push(Correction::Remove {
+                old: held.text.clone(),
+            });
+        }
+    }
+    (lines, changes)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::pattern_calls::Pattern;
+
+    fn pattern(id: &str, text: &str) -> Pattern {
+        Pattern {
+            id: id.into(),
+            text: text.into(),
+            quotes: Vec::new(),
+            fallback: false,
+        }
+    }
+
+    fn state(patterns: Vec<Pattern>) -> State {
+        State {
+            patterns,
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn a_read_adds_new_patterns_and_corrects_the_ones_it_wrote_again_or_dropped() {
+        let before = state(vec![
+            pattern("a", "I run tests first."),
+            pattern("b", "I write decks in markdown."),
+            pattern("c", "I answer briefly."),
+        ]);
+        let after = state(vec![
+            pattern("a", "I run the tests first."),
+            pattern("b", "I write decks in markdown."),
+            pattern("d", "I review before I merge."),
+        ]);
+        let kinds = [NewKind {
+            name: "habit".into(),
+            description: String::new(),
+            patterns: vec!["d".into()],
+        }];
+        let (lines, changes) = pattern_facts(&before, &after, &kinds);
+        assert_eq!(lines, ["I review before I merge. [kind: habit]"]);
+        assert_eq!(
+            changes,
+            [
+                Correction::Replace {
+                    old: "I run tests first.".into(),
+                    new: "I run the tests first.".into()
+                },
+                Correction::Remove {
+                    old: "I answer briefly.".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_full_read_has_only_new_patterns() {
+        let after = state(vec![pattern("a", "I run tests first.")]);
+        let (lines, changes) = pattern_facts(&State::default(), &after, &[]);
+        assert_eq!(lines, ["I run tests first."]);
+        assert!(changes.is_empty());
+    }
 
     #[test]
     fn the_findings_become_one_statement_to_a_line() {

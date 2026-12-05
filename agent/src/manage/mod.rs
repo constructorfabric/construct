@@ -64,6 +64,11 @@ const ERASURE_WAIT: Duration = Duration::from_secs(600);
 const ERASURE_POLL: Duration = Duration::from_millis(200);
 /// Prompts of a backfill that fail one after the other before the run stops.
 const MAX_FAILED_IN_A_ROW: u32 = 3;
+/// The longest message of the facts a setup run sends, in characters (about three statements). The
+/// route answers within 27 seconds, planner rounds included, and a round of Claude Code takes about
+/// 25 seconds for a message of [`input::MESSAGE_LIMIT`] characters and 7 to 10 seconds for three
+/// statements, so a longer one does not fit.
+const FACTS_MESSAGE_LIMIT: usize = 500;
 
 /// How long the thread waits and pauses; the tests make it short.
 #[derive(Clone, Copy, Debug)]
@@ -93,14 +98,14 @@ impl Default for Timing {
     }
 }
 
-/// `lines` joined into messages, each of at most [`input::MESSAGE_LIMIT`] characters when a line
-/// is short enough, and none empty.
+/// `lines` joined into messages, each of at most [`FACTS_MESSAGE_LIMIT`] characters when a line is
+/// short enough, and none empty.
 fn pack(lines: &[String]) -> Vec<String> {
     let mut messages: Vec<String> = Vec::new();
     for line in lines.iter().filter(|l| !l.trim().is_empty()) {
         match messages.last_mut() {
             Some(last)
-                if last.chars().count() + 1 + line.chars().count() <= input::MESSAGE_LIMIT =>
+                if last.chars().count() + 1 + line.chars().count() <= FACTS_MESSAGE_LIMIT =>
             {
                 last.push('\n');
                 last.push_str(line);
@@ -495,12 +500,25 @@ impl Manager {
 
     /// Sends what the user's own setup found out (one statement to a line) through the same route
     /// as a prompt, so it is kept as facts: the lines are packed into messages of at most
-    /// [`input::MESSAGE_LIMIT`] characters, and each is sent at once, not queued. `go` is asked
+    /// [`FACTS_MESSAGE_LIMIT`] characters, and each is sent at once, not queued. `go` is asked
     /// before each message, and the sending ends when it answers `false`. The route compares what
     /// it is sent with the facts it holds, so a statement sent again is not stored twice.
     #[must_use]
     pub fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
         self.inner.remember(lines, go)
+    }
+
+    /// Tells the route that facts it holds are not as they were: each change is one message of
+    /// its own, said as the person would say it, so the model of the route replaces or removes the
+    /// fact and does not add a second one. `go` is asked before each message, and the sending ends
+    /// when it answers `false`. The route decides what it changes: a fact it does not hold stays
+    /// unchanged, and `stored` counts what it adds, which a change seldom does. The new text of a
+    /// replace that changed nothing is in `unmatched`, for the caller to say as a statement of its
+    /// own: the fact it was to replace is not in the profile (the person deleted it, or the route
+    /// did not find it), and the new text would be lost.
+    #[must_use]
+    pub fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
+        self.inner.correct(changes, go)
     }
 
     /// Wipes the person's profile in the host: every fact, what the person deleted by hand
@@ -575,12 +593,44 @@ impl Manager {
     }
 }
 
+/// A change to a fact the profile holds, for [`Manager::correct`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Correction {
+    /// The fact `old` is now `new`.
+    Replace { old: String, new: String },
+    /// The fact `old` is not true any more.
+    Remove { old: String },
+}
+
+impl Correction {
+    /// What the person would say to the route: "a correction is a replace" and "not anymore is a
+    /// remove", as the route's own rules put it.
+    fn message(&self) -> String {
+        match self {
+            Self::Replace { old, new } => {
+                format!("Correction. I said: \"{old}\" That is not how it is any more. Now: {new}")
+            }
+            Self::Remove { old } => format!("Not anymore: {old}"),
+        }
+    }
+}
+
 /// What [`Manager::remember`] did: how many facts the host stored, and why the sending ended
 /// before the last message, when it did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Remembered {
     pub stored: u64,
     pub error: Option<String>,
+    /// The new texts of the replaces of [`Manager::correct`] that changed nothing.
+    pub unmatched: Vec<String>,
+}
+
+/// What the route did with one message of [`Manager::remember`] or [`Manager::correct`].
+enum Said {
+    /// It stored or changed facts; `added` of them are new.
+    Stored(u64),
+    /// It changed nothing.
+    Nothing,
 }
 
 /// Why a prompt did not go out.
@@ -1082,38 +1132,60 @@ impl Inner {
     }
 
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
+        self.send_each(&pack(lines), go).0
+    }
+
+    fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
+        let messages: Vec<String> = changes.iter().map(Correction::message).collect();
+        let (mut done, unchanged) = self.send_each(&messages, go);
+        done.unmatched = unchanged
+            .into_iter()
+            .filter_map(|at| match &changes[at] {
+                Correction::Replace { new, .. } => Some(new.clone()),
+                // A fact that is not there is gone, as the person said.
+                Correction::Remove { .. } => None,
+            })
+            .collect();
+        done
+    }
+
+    /// Each of `messages` to the route, in order, until one fails or `go` answers `false`; and the
+    /// places of the messages after which the route changed nothing.
+    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool) -> (Remembered, Vec<usize>) {
         let mut done = Remembered::default();
+        let mut unchanged = Vec::new();
         if !self.settings.collects(crate::chat::SOURCE) {
             done.error = Some("collection is off".into());
-            return done;
+            return (done, unchanged);
         }
         let Some(connection) = self.link.get() else {
             done.error = Some("Construct is not running yet".into());
-            return done;
+            return (done, unchanged);
         };
-        for message in pack(lines) {
+        for (at, message) in messages.iter().enumerate() {
             if !go() {
                 done.error = Some("the sending was stopped".into());
                 break;
             }
-            match self.say(&connection, &message) {
-                Ok(added) => done.stored += added,
+            match self.say(&connection, message) {
+                Ok(Said::Stored(added)) => done.stored += added,
+                Ok(Said::Nothing) => unchanged.push(at),
                 Err(reason) => {
                     done.error = Some(reason);
                     break;
                 }
             }
         }
-        done
+        (done, unchanged)
     }
 
     /// One message to the route, tried up to [`ATTEMPTS`] times when the host did not take it.
-    fn say(&self, connection: &Connection, message: &str) -> Result<u64, String> {
+    fn say(&self, connection: &Connection, message: &str) -> Result<Said, String> {
         let (message, conversation) = input(message, &[]);
         let body = json!({ "message": message, "conversation": conversation }).to_string();
         match self.call_again(connection, &body) {
-            Reply::Answered(Answer::Stored { added }) => Ok(added),
-            Reply::Answered(Answer::Nothing) => Ok(0),
+            Reply::Answered(Answer::Stored { added }) => Ok(Said::Stored(added)),
+            Reply::Answered(Answer::Nothing) => Ok(Said::Nothing),
             Reply::MaybeProcessed => Err("the host did not say whether it stored the facts".into()),
             Reply::HostRefused(reason)
             | Reply::PromptRefused(reason)
@@ -1221,7 +1293,7 @@ mod tests {
 
     #[test]
     fn lines_are_packed_into_messages_within_the_limit_and_empty_ones_are_dropped() {
-        let line = "x".repeat(input::MESSAGE_LIMIT / 2 - 1);
+        let line = "x".repeat(FACTS_MESSAGE_LIMIT / 2 - 1);
         let lines = vec![
             line.clone(),
             String::new(),
@@ -1231,7 +1303,7 @@ mod tests {
         ];
         let messages = pack(&lines);
         assert_eq!(messages.len(), 2);
-        assert!(messages[0].chars().count() <= input::MESSAGE_LIMIT);
+        assert!(messages[0].chars().count() <= FACTS_MESSAGE_LIMIT);
         assert_eq!(messages[0], format!("{line}\n{line}"));
         assert_eq!(messages[1], "last");
         assert!(pack(&[]).is_empty());

@@ -1,27 +1,33 @@
-//! A full read wipes the profile and builds it again from the notes, the patterns and the rules.
-//! The host of Construct is a small stateful stand-in on a local port (it erases in the
-//! background, resets the schema, keeps facts, takes schema changes), the model is a fake
-//! answerer that reads the call by its instruction, and the sessions are made up.
+//! A full read wipes the profile and builds it again from the notes, the patterns and the rules;
+//! a read after it takes only the sessions that are new and tells the profile what changed. The
+//! host of Construct is a small stateful stand-in on a local port (it erases in the background,
+//! resets the schema, keeps facts, replaces and removes the fact a correction names, takes schema
+//! changes), the model is a fake answerer that reads the call by its instruction, and the
+//! sessions are made up.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 
+use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use async_trait::async_trait;
+use connectors::{Author, Record, Role, Turn as Prompt};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::dashboard_setup::SetupJob;
+use construct_agent::erase::OwnStore;
 use construct_agent::host::Connection;
+use construct_agent::records::{FileSink, Sink};
 use construct_agent::session_guesses::{self, id_of};
-use construct_agent::{profile_build, session_notes};
+use construct_agent::{pattern_calls, profile_build, session_notes};
 use serde_json::{Value, json};
 
 mod common;
 
-use common::setup_rig::{Rig, dashboard, run_of};
-use common::stand::wait_for;
+use common::setup_rig::{Rig, at, dashboard, run_of};
+use common::stand::{use_provider, wait_for};
 use common::{read_http, status};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -96,6 +102,30 @@ fn settings(state: &State) -> String {
     .to_string()
 }
 
+/// What the planner of the route does with a correction: the fact it names is replaced, or
+/// removed. `None` when the message is not a correction.
+fn correct(state: &mut State, message: &str) -> Option<&'static str> {
+    let (old, new) = if let Some(old) = message.strip_prefix("Not anymore: ") {
+        (old, None)
+    } else {
+        let (old, new) = message
+            .strip_prefix("Correction. I said: \"")?
+            .split_once("\" That is not how it is any more. Now: ")?;
+        (old, Some(new))
+    };
+    let Some(at) = state.facts.iter().position(|f| f.starts_with(old)) else {
+        return Some("nothing_changed");
+    };
+    if let Some(new) = new {
+        new.clone_into(&mut state.facts[at]);
+        state.events.push("replaced".into());
+    } else {
+        state.facts.remove(at);
+        state.events.push("removed".into());
+    }
+    Some("stored")
+}
+
 fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
     let mut state = shared.lock().unwrap();
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
@@ -158,6 +188,14 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
                 return (409, "{}".into());
             }
             let message = body["message"].as_str().unwrap_or_default().to_owned();
+            if let Some(outcome) = correct(&mut state, &message) {
+                return (
+                    200,
+                    format!(
+                        r#"{{"outcome":"{outcome}","reason":"no_change","added":0,"replaced":0,"removed":0}}"#
+                    ),
+                );
+            }
             let lines: Vec<String> = message.lines().map(str::to_owned).collect();
             state.events.push("facts".into());
             let added = lines.len();
@@ -173,11 +211,25 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
     }
 }
 
-/// The model: it answers each of the three calls of a read by their instructions.
+/// The model: it answers each of the four calls of a read by their instructions.
 struct Model {
-    guesses: String,
-    profile: String,
+    guesses: Mutex<String>,
+    profile: Mutex<String>,
+    /// The pattern a call writes for a guess, by the text of the guess; the guess's own text when
+    /// there is none.
+    sentences: Mutex<BTreeMap<String, String>>,
     asked: Mutex<Vec<(String, String)>>,
+}
+
+impl Model {
+    fn calls(&self, instruction: &str) -> usize {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(system, _)| system == instruction)
+            .count()
+    }
 }
 
 #[async_trait]
@@ -190,10 +242,18 @@ impl Ask for Model {
         Answer::Text(if system == session_notes::INSTRUCTION {
             "notes on the sessions".into()
         } else if system == session_guesses::INSTRUCTION {
-            self.guesses.clone()
+            self.guesses.lock().unwrap().clone()
+        } else if system == pattern_calls::INSTRUCTION {
+            let guess = user
+                .strip_prefix("Guess: ")
+                .and_then(|rest| rest.lines().next())
+                .unwrap();
+            let sentence = self.sentences.lock().unwrap().get(guess).cloned();
+            json!({ "pattern": sentence.unwrap_or_else(|| guess.to_owned()), "quotes": [] })
+                .to_string()
         } else {
             assert_eq!(system, profile_build::INSTRUCTION);
-            self.profile.clone()
+            self.profile.lock().unwrap().clone()
         })
     }
 }
@@ -231,7 +291,10 @@ impl Stand {
         let rig = Rig::new(
             &base,
             runtime.handle().clone(),
-            run_of(&dashboard(&[], &json!({}))),
+            // The session of each run the tests start.
+            (0..4)
+                .flat_map(|_| run_of(&dashboard(&[], &json!({}))))
+                .collect(),
             None,
             |_| {},
             |_| None,
@@ -240,8 +303,9 @@ impl Stand {
         let host = Host::start();
         rig.link.set(host.connection());
         let model = Arc::new(Model {
-            guesses: json!({ "answers": [], "new": guesses }).to_string(),
-            profile: profile.to_string(),
+            guesses: Mutex::new(json!({ "answers": [], "new": guesses }).to_string()),
+            profile: Mutex::new(profile.to_string()),
+            sentences: Mutex::new(BTreeMap::new()),
             asked: Mutex::new(Vec::new()),
         });
         let job = rig.open_job(None).with_notes(model.clone());
@@ -268,9 +332,14 @@ impl Stand {
         });
     }
 
-    /// Runs a full read to its end and returns the status.
+    /// Runs a read to its end and returns the status.
     fn read(&self) -> Value {
-        let started: Value = serde_json::from_str(&self.job.start("")).unwrap();
+        self.read_as("")
+    }
+
+    /// As [`Stand::read`], started with `argument`.
+    fn read_as(&self, argument: &str) -> Value {
+        let started: Value = serde_json::from_str(&self.job.start(argument)).unwrap();
         assert!(started.get("error").is_none(), "{started}");
         let mut last = Value::Null;
         wait_for("the end of the read", || {
@@ -278,6 +347,33 @@ impl Stand {
             last["state"] == "done" || last["state"] == "failed"
         });
         last
+    }
+}
+
+impl Stand {
+    /// A new session of the person, in the lab repository, since the last read.
+    fn new_session(&self, id: &str) {
+        let lab = self.rig.repos.iter().find(|(n, _)| *n == "lab").unwrap();
+        let mut sink = FileSink::new(&self.rig.data);
+        for (n, role) in [(0, Role::User), (1, Role::Assistant), (2, Role::User)] {
+            sink.append(&Record::Turn(Prompt {
+                tool: "claude-code".into(),
+                session: id.into(),
+                time: at(10 - n),
+                folder: lab.1.to_string_lossy().into_owned(),
+                branch: "main".into(),
+                role,
+                author: Author::Person,
+                text: "work on the lab, once more".into(),
+                tools: Vec::new(),
+            }))
+            .unwrap();
+        }
+    }
+
+    /// What the last read left, as the file holds it.
+    fn kept(&self) -> Option<String> {
+        self.rig.read(pattern_calls::FILE)
     }
 }
 
@@ -303,7 +399,7 @@ fn a_full_read_leaves_only_what_it_found_and_adds_a_kind_proposed_in_many_sessio
     ];
     let (rule_id, review_id, tea_id) = (id_of(rule), id_of(review), id_of(tea));
     let profile = json!({
-        "statements": ["I work in the repository shop.", review],
+        "statements": ["I work in the repository shop."],
         "kinds": [
             { "name": "Repository", "description": "A repository I work in.",
               "patterns": [rule_id, review_id] },
@@ -337,7 +433,13 @@ fn a_full_read_leaves_only_what_it_found_and_adds_a_kind_proposed_in_many_sessio
             .facts
             .contains(&"I work in the repository shop.".to_string())
     );
-    assert!(state.facts.contains(&review.to_string()));
+    // A pattern is a fact as its own call wrote it, with the kind that covers it.
+    assert!(
+        state
+            .facts
+            .contains(&format!("{review} [kind: repository]"))
+    );
+    assert!(state.facts.contains(&format!("{rule} [kind: repository]")));
     assert!(state.facts.iter().any(|f| f.contains("task tracker alpha")));
     // The kinds went back to the default, and the one kind came once, named for the group.
     assert_eq!(state.added, ["repository"]);
@@ -372,7 +474,7 @@ fn a_history_that_proposes_no_kind_adds_no_kind_whatever_the_model_names() {
         seen(short, "work on the blog", None),
     ];
     let profile = json!({
-        "statements": [short],
+        "statements": ["I work on the shop."],
         "kinds": [
             { "name": "repository", "description": "", "patterns": [id_of(short)] },
             { "name": "pull_request", "description": "", "patterns": [] },
@@ -405,4 +507,249 @@ fn a_host_that_cannot_erase_stops_the_read_before_anything_is_written() {
         "{failed}"
     );
     assert!(stand.model.asked.lock().unwrap().is_empty());
+}
+
+const RULE: &str = "I keep my code in git repositories.";
+const REVIEW: &str = "I review changes before they are merged.";
+const TEA: &str = "I drink tea while I read.";
+
+/// A stand whose first read finds two patterns (`RULE` and `REVIEW`) and one guess seen once (`TEA`).
+fn patterns_stand() -> Stand {
+    let guesses = [
+        seen(RULE, "work on the shop", None),
+        seen(RULE, "work on the blog", None),
+        seen(REVIEW, "work on the shop", None),
+        seen(REVIEW, "work on the lab", None),
+        seen(TEA, "work on the lab", None),
+    ];
+    Stand::new(&guesses, &json!({ "statements": [], "kinds": [] }))
+}
+
+#[test]
+fn a_read_after_the_full_one_takes_only_the_new_sessions_and_replaces_the_fact_of_a_pattern_it_wrote_again()
+ {
+    let stand = patterns_stand();
+    let first = stand.read();
+    assert_eq!(first["state"], "done", "{first}");
+    assert_eq!(first["read"]["full"], true, "{first}");
+    assert_eq!(first["read"]["new_sessions"], 3, "{first}");
+    assert_eq!(first["read"]["patterns_written"], 2, "{first}");
+    let kept = stand.kept().unwrap();
+    {
+        let state = stand.host.state.lock().unwrap();
+        assert!(state.facts.contains(&RULE.to_string()));
+        assert!(state.facts.contains(&REVIEW.to_string()));
+        assert!(!state.facts.contains(&TEA.to_string()));
+    }
+
+    // A read with no new session asks nothing and changes no fact of a pattern.
+    let asked = stand.model.asked.lock().unwrap().len();
+    let patterns_held = |stand: &Stand| {
+        let state = stand.host.state.lock().unwrap();
+        let changes = state
+            .events
+            .iter()
+            .filter(|e| *e == "replaced" || *e == "removed")
+            .count();
+        let facts: Vec<String> = state
+            .facts
+            .iter()
+            .filter(|f| [RULE, REVIEW, TEA].contains(&f.as_str()))
+            .cloned()
+            .collect();
+        (changes, facts)
+    };
+    let held = patterns_held(&stand);
+    let idle = stand.read();
+    assert_eq!(idle["state"], "done", "{idle}");
+    assert_eq!(idle["read"]["full"], false, "{idle}");
+    assert_eq!(idle["read"]["new_sessions"], 0, "{idle}");
+    assert_eq!(stand.model.asked.lock().unwrap().len(), asked);
+    assert_eq!(patterns_held(&stand), held);
+    assert_eq!(stand.kept().unwrap(), kept);
+
+    // A new session in the lab holds the second guess of the tea, and one more of the review,
+    // which the call writes again in new words.
+    stand.new_session("labsess-02");
+    let rewritten = "I review every change before it is merged.";
+    stand
+        .model
+        .sentences
+        .lock()
+        .unwrap()
+        .insert(REVIEW.into(), rewritten.into());
+    let notes = stand.model.calls(session_notes::INSTRUCTION);
+    let patterns = stand.model.calls(pattern_calls::INSTRUCTION);
+    let second = stand.read();
+    assert_eq!(second["state"], "done", "{second}");
+    assert_eq!(second["read"]["new_sessions"], 1, "{second}");
+    assert_eq!(second["read"]["patterns_written"], 2, "{second}");
+    assert!(second["facts"].get("error").is_none(), "{second}");
+    // One session was read, not the four.
+    assert_eq!(stand.model.calls(session_notes::INSTRUCTION), notes + 1);
+    assert_eq!(stand.model.calls(pattern_calls::INSTRUCTION), patterns + 2);
+    let state = stand.host.state.lock().unwrap();
+    // The profile was not wiped again, and the fact of the review is the new sentence, once.
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|e| *e == "erasure requested")
+            .count(),
+        1
+    );
+    assert_eq!(state.events.iter().filter(|e| *e == "replaced").count(), 1);
+    assert!(!state.facts.contains(&REVIEW.to_string()));
+    assert_eq!(state.facts.iter().filter(|f| *f == rewritten).count(), 1);
+    // The rule was not touched, and the tea is a pattern now: a fact, once.
+    assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+    assert_eq!(state.facts.iter().filter(|f| *f == TEA).count(), 1);
+    assert_ne!(stand.kept().unwrap(), kept);
+}
+
+#[test]
+fn a_pattern_written_again_is_kept_as_a_fact_when_the_profile_no_longer_holds_the_old_one() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    // The person deleted the fact of the review by hand: the route has nothing to replace.
+    stand
+        .host
+        .state
+        .lock()
+        .unwrap()
+        .facts
+        .retain(|fact| fact != REVIEW);
+    let rewritten = "I review every change before it is merged.";
+    stand
+        .model
+        .sentences
+        .lock()
+        .unwrap()
+        .insert(REVIEW.into(), rewritten.into());
+    stand.new_session("labsess-02");
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    assert!(done["facts"].get("error").is_none(), "{done}");
+    let state = stand.host.state.lock().unwrap();
+    assert!(!state.events.iter().any(|e| e == "replaced"));
+    assert_eq!(state.facts.iter().filter(|f| *f == rewritten).count(), 1);
+    assert!(!state.facts.contains(&REVIEW.to_string()));
+    // The read is kept: the next one starts from it.
+    assert!(stand.kept().is_some());
+}
+
+#[test]
+fn a_pattern_that_no_longer_holds_is_removed_from_the_profile() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    // One more session says the rule is broken.
+    *stand.model.guesses.lock().unwrap() = json!({
+        "answers": [{
+            "guess": id_of(RULE),
+            "verdict": "broken",
+            "quote": "work on the lab, once more",
+            "session": "",
+        }],
+        "new": [],
+    })
+    .to_string();
+    stand.new_session("labsess-02");
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    let host = stand.host.state.lock().unwrap();
+    assert_eq!(host.events.iter().filter(|e| *e == "removed").count(), 1);
+    assert!(!host.facts.contains(&RULE.to_string()));
+    assert!(host.facts.contains(&REVIEW.to_string()));
+}
+
+#[test]
+fn a_read_that_is_not_done_leaves_the_state_of_the_read_before_it() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    let kept = stand.kept().unwrap();
+    stand.new_session("labsess-02");
+    // The setup session of the run cannot be reached: the run is `failed` after the sessions
+    // were read, and the read must not have been kept.
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    use_provider(&stand.rig.settings, closed);
+    let failed = stand.read();
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert_eq!(stand.kept().unwrap(), kept);
+}
+
+#[test]
+fn a_full_read_asked_for_wipes_the_profile_and_reads_every_session_again() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    let again = stand.read_as(r#"{"full": true}"#);
+    assert_eq!(again["state"], "done", "{again}");
+    assert_eq!(again["read"]["full"], true, "{again}");
+    assert_eq!(again["read"]["new_sessions"], 3, "{again}");
+    let state = stand.host.state.lock().unwrap();
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|e| *e == "erasure requested")
+            .count(),
+        2
+    );
+    // The patterns are in the profile once: it was wiped before they were written again.
+    assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+}
+
+#[test]
+fn a_full_read_without_facts_reads_every_session_again() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    assert!(stand.kept().is_some());
+    // The job of an agent that has no route to the facts: nothing to wipe, but a full read is
+    // still a read of every session, not of the new ones.
+    let rig = &stand.rig;
+    let job = SetupJob::open(
+        rig.settings.clone(),
+        rig.chat.clone(),
+        Arc::clone(&rig.workspace),
+        &rig.data,
+    )
+    .with_notes(stand.model.clone());
+    let started: Value = serde_json::from_str(&job.start(r#"{"full": true}"#)).unwrap();
+    assert!(started.get("error").is_none(), "{started}");
+    let mut last = Value::Null;
+    wait_for("the end of the read", || {
+        last = job.status();
+        last["state"] == "done" || last["state"] == "failed"
+    });
+    assert_eq!(last["state"], "done", "{last}");
+    assert_eq!(last["read"]["full"], true, "{last}");
+    assert_eq!(last["read"]["new_sessions"], 3, "{last}");
+}
+
+#[test]
+fn a_host_that_does_not_take_the_facts_leaves_no_state_so_the_next_read_is_a_full_one() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    stand.new_session("labsess-02");
+    // Personalization is off in the host: it refuses every fact.
+    stand.host.state.lock().unwrap().personalization = false;
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    assert!(done["facts"]["error"].is_string(), "{done}");
+    assert!(stand.kept().is_none());
+    // The next read starts from nothing: the profile is wiped and every session is read.
+    let next = stand.read();
+    assert_eq!(next["read"]["full"], true, "{next}");
+    assert_eq!(next["read"]["new_sessions"], 4, "{next}");
+}
+
+#[test]
+fn an_erase_removes_the_state_of_the_read() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    assert!(stand.kept().is_some());
+    stand.job.erase().unwrap();
+    assert!(stand.kept().is_none());
 }

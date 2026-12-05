@@ -20,6 +20,15 @@
 //! what is built so far, and a change the person makes meanwhile is not kept: the run rebuilds
 //! the page from the state at its start.
 //!
+//! The sessions are read for the patterns of the person (see [`crate::pattern_calls`]). A full read
+//! wipes the profile and reads every session of the period; a read after it takes only the sessions
+//! that are new or have new turns, and tells the profile what changed: the patterns that are new
+//! as facts, the ones written again and the ones that no longer hold as corrections of their facts.
+//! What a read leaves ([`pattern_calls::FILE`]) is true only while the profile is as the read left
+//! it, so it is put back when a run does not end `done`, and removed when the profile is wiped,
+//! when a read could not give the profile what it found, and by an erase: the next read is then a
+//! full one.
+//!
 //! The state of the last run is kept in a file, written at each step. The answers hold counts and
 //! states, the report the session wrote and fixed texts; never the text of a session file.
 
@@ -48,6 +57,7 @@ use crate::host::write_private;
 use crate::ipc::error_response;
 use crate::manage::Manager;
 use crate::model::Target;
+use crate::pattern_calls;
 use crate::profile_build;
 use crate::records::FileSink;
 use crate::session_files::{self, SessionFiles};
@@ -124,6 +134,19 @@ struct Run {
     /// How many facts the host stored, and why it did not take them all.
     facts_stored: Option<u64>,
     facts_error: Option<String>,
+    /// What the read of the sessions did, once it has.
+    read: Option<ReadRun>,
+}
+
+/// What the read of the sessions of a run did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct ReadRun {
+    /// Every session of the period was read, after the profile was wiped.
+    full: bool,
+    /// The sessions that were read: all of them for a full read.
+    new_sessions: u64,
+    /// The patterns written in a call of their own.
+    patterns_written: u64,
 }
 
 /// The arguments of `dashboard-setup-start`.
@@ -132,6 +155,9 @@ struct Run {
 struct StartRequest {
     /// The period of the sessions to read, in days.
     days: Option<u32>,
+    /// Read every session of the period again, after the profile is wiped, though an earlier read
+    /// left its state. Without it a read takes the sessions that are new.
+    full: bool,
 }
 
 /// What a run changes in the workspace, as it was before the run.
@@ -140,6 +166,10 @@ struct Before {
     dashboard: Option<String>,
     findings: Option<String>,
     report: Option<String>,
+    /// What the last read left (see [`pattern_calls::FILE`]), for a run that reads what is new.
+    /// None for a full read: whatever it ends as, the profile is not as that state says.
+    #[serde(default)]
+    patterns: Option<String>,
     /// The files the end of a run has dealt with: put back, left alone because the run did not
     /// write them or they changed after it did. A later put-back of the kept copy leaves them as
     /// they are, so it only touches what is still to be put back.
@@ -160,6 +190,10 @@ impl Before {
             dashboard: read(ACTIVITY_FILE)?,
             findings: read(FINDINGS_FILE)?,
             report: read(REPORT_FILE)?,
+            // Not a file the run needs to read: one that cannot be read is no state.
+            patterns: workspace
+                .read_whole(pattern_calls::FILE, pattern_calls::MAX_FILE)
+                .ok(),
             settled: Vec::new(),
         })
     }
@@ -171,6 +205,7 @@ impl Before {
             (ACTIVITY_FILE, &self.dashboard),
             (FINDINGS_FILE, &self.findings),
             (REPORT_FILE, &self.report),
+            (pattern_calls::FILE, &self.patterns),
         ] {
             if self.settled.iter().any(|settled| settled == path) {
                 continue;
@@ -196,6 +231,7 @@ impl Before {
             (ACTIVITY_FILE, &self.dashboard),
             (FINDINGS_FILE, &self.findings),
             (REPORT_FILE, &self.report),
+            (pattern_calls::FILE, &self.patterns),
         ] {
             if self.settled.iter().any(|settled| settled == path) {
                 continue;
@@ -416,7 +452,8 @@ impl SetupJob {
         match self.inner.begin() {
             Ok(()) => {
                 let inner = Arc::clone(&self.inner);
-                std::thread::spawn(move || inner.execute(days));
+                let full = request.full;
+                std::thread::spawn(move || inner.execute(days, full));
                 self.status_line()
             }
             Err(message) => error_response(message),
@@ -508,6 +545,13 @@ impl Inner {
                 .unwrap_or_default()
                 .into();
         }
+        if let Some(read) = &run.read {
+            reply["read"] = json!({
+                "full": read.full,
+                "new_sessions": read.new_sessions,
+                "patterns_written": read.patterns_written,
+            });
+        }
         if let Some(stored) = run.facts_stored {
             reply["facts"] = json!({ "stored": stored });
             if let Some(error) = &run.facts_error {
@@ -551,13 +595,13 @@ impl Inner {
     }
 
     /// The whole run, on its own thread.
-    fn execute(&self, days: Option<NonZeroU32>) {
+    fn execute(&self, days: Option<NonZeroU32>, full: bool) {
         // Cleared however the run ends, a panic included, or an erase would wait for it for good.
         let _idle = Idle(&self.active);
-        self.run_all(days);
+        self.run_all(days, full);
     }
 
-    fn run_all(&self, days: Option<NonZeroU32>) {
+    fn run_all(&self, days: Option<NonZeroU32>, full: bool) {
         // Files an earlier run kept aside and could not put back are put back first: the files
         // as they are now are half undone, and a copy of them must not take the place of the
         // aside one.
@@ -577,6 +621,16 @@ impl Inner {
             ));
             return;
         };
+        // With no state of an earlier read there is nothing to take the new sessions from: the
+        // read is a full one.
+        let full = full
+            || before
+                .patterns
+                .as_deref()
+                .is_none_or(|state| serde_json::from_str::<pattern_calls::State>(state).is_err());
+        if full {
+            before.patterns = None;
+        }
         // Without a copy of the files kept aside a run could not be undone, so it does not start.
         let mut end = if let Err(e) = before.keep(&self.data_dir) {
             eprintln!("setup: the files could not be kept aside: {e}");
@@ -584,7 +638,7 @@ impl Inner {
         } else {
             // A panic must not leave the run `going` for ever, with nothing to end it.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.work(days, before.findings.is_some(), &before)
+                self.work(days, full, before.findings.is_some(), &before)
             }));
             if result.is_err() {
                 // `work` did not get to wait for the tool calls of the session.
@@ -631,7 +685,7 @@ impl Inner {
         eprintln!("setup run: {}", lock(&self.run).step.as_str());
     }
 
-    fn work(&self, days: Option<NonZeroU32>, again: bool, before: &Before) -> End {
+    fn work(&self, days: Option<NonZeroU32>, full: bool, again: bool, before: &Before) -> End {
         if let Some(hook) = &self.on_step {
             hook(Step::WritingFiles);
         }
@@ -675,34 +729,31 @@ impl Inner {
         if self.stopped() {
             return End::Cancelled;
         }
-        // A full read builds the profile again from what it finds: the profile of the person is
-        // wiped first, before anything is written to it. The Time tracker and the agent's own
-        // stores are not touched.
-        if let (Some(manager), Some(_)) = (&self.facts, &self.notes)
-            && let Err(reason) = manager.wipe_profile(&|| !self.stopped())
-        {
+        if full && let Some(end) = self.wipe_for_full_read() {
             let _ = files.close();
-            return if self.stopped() {
-                End::Cancelled
-            } else {
-                End::Failed(format!(
-                    "the profile could not be wiped, so nothing was read: {}",
-                    plain_reason(&reason)
-                ))
-            };
+            return end;
         }
         self.step(Step::ReadingAndBuilding);
         if self.stopped() {
             return End::Cancelled;
         }
-        if let Some(ask) = &self.notes
-            && let Err(end) = self.read_notes(ask.as_ref(), &files)
-        {
-            let _ = files.close();
-            return end;
+        let mut new_sessions = None;
+        if let Some(ask) = &self.notes {
+            match self.read_notes(ask.as_ref(), &files, full) {
+                Ok(read) => new_sessions = Some(read),
+                Err(end) => {
+                    let _ = files.close();
+                    return end;
+                }
+            }
         }
-        // The notes are in the folder that `close` removes, so the profile is asked for now.
-        let asked = self.ask_profile();
+        // The notes are in the folder that `close` removes, so the profile is asked for now. A
+        // read that took no session has no notes to build it from.
+        let asked = if new_sessions == Some(0) {
+            Err(String::new())
+        } else {
+            self.ask_profile()
+        };
         let outcome = self.session(again);
         // A stopped session leaves the tool call it waited for running, and what that writes
         // lands later: it is waited for, so that the files are put back after it and the folder
@@ -723,7 +774,7 @@ impl Inner {
             Ok(left) => left,
             Err(reason) => return End::Failed(reason.into()),
         };
-        if !self.keep_facts(asked) {
+        if !self.keep_facts(asked, before) {
             return End::Cancelled;
         }
         // Only a run that is done moves the baseline, so that one that is undone leaves it as it
@@ -740,12 +791,40 @@ impl Inner {
         End::Done
     }
 
-    /// Reads the session files in rounds and writes their notes into the notes folder, which a
-    /// stopped or failed run keeps, so that the next run reads only the rest.
-    /// `Err` is how the run ends instead of going on.
-    fn read_notes(&self, ask: &dyn Ask, files: &SessionFiles<'_>) -> Result<(), End> {
+    /// A full read builds the profile again from what it finds: the state of the last read is
+    /// dropped, so that every session is read again, and the profile of the person is wiped first,
+    /// before anything is written to it, because the state says nothing true once the profile is
+    /// gone. A run without facts has no profile to wipe, but still reads every session. The Time
+    /// tracker and the agent's own stores are not touched. `Some` is how the run ends when the
+    /// wipe fails.
+    fn wipe_for_full_read(&self) -> Option<End> {
+        // Without the notes no session is read for the patterns, so there is nothing to start over.
+        self.notes.as_ref()?;
+        let reason = self
+            .workspace
+            .remove_all(pattern_calls::FILE)
+            .map_err(|_| "the state of the last read could not be removed".to_owned())
+            .and_then(|()| match &self.facts {
+                Some(manager) => manager.wipe_profile(&|| !self.stopped()),
+                None => Ok(()),
+            })
+            .err()?;
+        Some(if self.stopped() {
+            End::Cancelled
+        } else {
+            End::Failed(format!(
+                "the profile could not be wiped, so nothing was read: {}",
+                plain_reason(&reason)
+            ))
+        })
+    }
+
+    /// Reads the sessions of the files that are new for the patterns (see
+    /// [`crate::pattern_calls`]), and writes their notes into the folder of the files. Answers how
+    /// many sessions it read; `Err` is how the run ends instead of going on.
+    fn read_notes(&self, ask: &dyn Ask, files: &SessionFiles<'_>, full: bool) -> Result<u64, End> {
         let meter = lock(&self.meter).clone();
-        let read = self.chat.handle().block_on(session_notes::read_in_rounds(
+        let read = self.chat.handle().block_on(pattern_calls::read_new(
             &self.workspace,
             files.listed(),
             ask,
@@ -753,11 +832,23 @@ impl Inner {
             &|| self.stopped(),
             &meter,
             // No profile is handed over yet: the rebuild of the profile supplies it.
-            Some(&crate::session_guesses::Guessing::default()),
+            &crate::session_guesses::Guessing::default(),
         ));
         match read {
             Ok(report) if report.stopped => Err(End::Cancelled),
-            Ok(_) => Ok(()),
+            Ok(report) => {
+                // The run wrote the state, so a run that does not end `done` puts the old one back.
+                self.workspace.note_left(pattern_calls::FILE);
+                let new_sessions = report.new_sessions as u64;
+                self.update(|run| {
+                    run.read = Some(ReadRun {
+                        full,
+                        new_sessions,
+                        patterns_written: report.rewritten.len() as u64,
+                    });
+                });
+                Ok(new_sessions)
+            }
             Err(session_notes::Error::Unavailable) => Err(End::Failed(
                 "the model gave no answer while the sessions were read".into(),
             )),
@@ -935,10 +1026,14 @@ impl Inner {
         }
     }
 
-    /// Builds the profile and sends it, with the findings, to the facts route. A host that does
-    /// not take them does not undo the run: the reason is kept for the status. Answers `false`
-    /// when the run was stopped meanwhile.
-    fn keep_facts(&self, asked: Result<profile_build::Built, String>) -> bool {
+    /// Sends what the run found to the facts route: the findings, the profile the model built, the
+    /// patterns that are new as facts, and a correction for each fact of a pattern that was written
+    /// again or no longer holds (the state of the read before the run is in `before`); the new
+    /// text of a replace that finds no fact to replace is sent as a fact. A host that
+    /// does not take them does not undo the run: the reason is kept for the status. The state of
+    /// the read is not true then, so it is removed, and the next read is a full one. Answers
+    /// `false` when the run was stopped meanwhile.
+    fn keep_facts(&self, asked: Result<profile_build::Built, String>, before: &Before) -> bool {
         let mut lines = self
             .workspace
             .read_whole(FINDINGS_FILE, MAX_FINDINGS)
@@ -947,42 +1042,85 @@ impl Inner {
             .map(|findings| facts::lines(&findings))
             .unwrap_or_default();
         let mut built_error = None;
+        let mut kinds = Vec::new();
         match (&self.facts, asked) {
             (Some(manager), Ok(built)) => {
                 // A stop that came after the session ended changes nothing in the host.
                 if self.stopped() {
                     return false;
                 }
-                if !built.kinds.is_empty()
-                    && let Err(reason) =
-                        manager.change_profile_schema(&profile_build::schema_changes(&built.kinds))
-                {
-                    built_error = Some(format!(
-                        "the kinds of the profile could not be added: {}",
-                        plain_reason(&reason)
-                    ));
+                let added = built.kinds.is_empty()
+                    || match manager
+                        .change_profile_schema(&profile_build::schema_changes(&built.kinds))
+                    {
+                        Ok(()) => true,
+                        Err(reason) => {
+                            built_error = Some(format!(
+                                "the kinds of the profile could not be added: {}",
+                                plain_reason(&reason)
+                            ));
+                            false
+                        }
+                    };
+                // A kind that is not there cannot be named for a pattern.
+                if added {
+                    kinds = built.kinds;
                 }
                 lines.extend(built.statements);
             }
             (_, Err(error)) if !error.is_empty() => built_error = Some(error),
             _ => {}
         }
-        if lines.is_empty() {
+        let held = before
+            .patterns
+            .as_deref()
+            .and_then(|state| serde_json::from_str::<pattern_calls::State>(state).ok())
+            .unwrap_or_default();
+        let (patterns, corrections) =
+            facts::pattern_facts(&held, &pattern_calls::load(&self.workspace), &kinds);
+        lines.extend(patterns);
+        if lines.is_empty() && corrections.is_empty() {
             if let Some(error) = built_error {
-                self.update(|run| run.facts_error = Some(error));
+                self.facts_failed(error);
             }
             return !self.stopped();
         }
         let Some(manager) = &self.facts else {
-            self.update(|run| run.facts_error = Some("facts are not available".into()));
+            self.facts_failed("facts are not available".into());
             return !self.stopped();
         };
-        let sent = manager.remember(&lines, &|| !self.stopped());
+        let go = || !self.stopped();
+        let mut sent = manager.correct(&corrections, &go);
+        if sent.error.is_none() {
+            // A replace the route could not match has no old fact to take its place: its new text
+            // is a statement like the others.
+            lines.append(&mut sent.unmatched);
+            let added = manager.remember(&lines, &go);
+            sent.stored += added.stored;
+            sent.error = added.error;
+        }
+        let error = sent.error.or(built_error);
         self.update(|run| {
             run.facts_stored = Some(sent.stored);
-            run.facts_error = sent.error.or(built_error);
+            run.facts_error.clone_from(&error);
         });
+        if error.is_some() {
+            self.forget_read();
+        }
         !self.stopped()
+    }
+
+    /// Keeps why the profile did not get what the run found, and forgets the read.
+    fn facts_failed(&self, error: String) {
+        self.update(|run| run.facts_error = Some(error));
+        self.forget_read();
+    }
+
+    /// Removes the state of the read: the profile is not as it says, so the next read starts again.
+    fn forget_read(&self) {
+        if self.workspace.remove_all(pattern_calls::FILE).is_err() {
+            eprintln!("setup: the state of the read could not be removed");
+        }
     }
 
     /// The profile the model builds from the notes, the patterns and the rules, for the kinds the
@@ -1017,7 +1155,7 @@ const ERASE_WAIT: Duration = Duration::from_secs(60);
 /// The job keeps things about the person in the data directory that the files of the workspace do
 /// not: the dashboard the last run left, and the files a run keeps aside while it goes. An erase
 /// stops a run that goes, waits for it, and removes these, the notes a stopped or failed run kept,
-/// and the state of the last run. The files
+/// the state of the last read and the state of the last run. The files
 /// of the workspace (the dashboard, the findings, the report) are the person's own and stay, as
 /// the workspace does for the erase of the rest. Files a run kept aside are put back before they
 /// are removed; when that fails they stay, and the store is reported as not erased.
@@ -1047,6 +1185,10 @@ impl OwnStore for SetupJob {
             return Err(
                 "files an earlier run kept aside could not be put back, so they are kept".into(),
             );
+        }
+        // What a read left says the sessions were read into a profile that an erase empties.
+        if inner.workspace.remove_all(pattern_calls::FILE).is_err() {
+            return Err("the state of the read could not be removed".into());
         }
         for file in [BASELINE_FILE, BEFORE_FILE, STATE_FILE] {
             for name in [file.to_owned(), file.replace(".json", ".tmp")] {
