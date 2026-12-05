@@ -1,0 +1,250 @@
+package cf.construct.mobile.android
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.platform.app.InstrumentationRegistry
+import cf.construct.mobile.core.keys.KEY_NOTE
+import cf.construct.mobile.core.model.ChatMessage
+import cf.construct.mobile.core.model.ChatRole
+import cf.construct.mobile.core.model.ConversationOrigin
+import cf.construct.mobile.core.model.ConversationSummary
+import cf.construct.mobile.feature.chat.ChatListActions
+import cf.construct.mobile.feature.chat.ChatListScreen
+import cf.construct.mobile.feature.chat.ChatState
+import cf.construct.mobile.feature.chat.ChatThread
+import cf.construct.mobile.feature.chat.ChatThreadActions
+import cf.construct.mobile.feature.chat.ChatThreadScreen
+import cf.construct.mobile.feature.settings.SettingsActions
+import cf.construct.mobile.feature.settings.SettingsScreen
+import cf.construct.mobile.feature.settings.SettingsState
+import org.junit.Rule
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+private const val DRAW_MILLIS = 400L
+private const val REMOVED = "This removes the conversation and its messages"
+private const val CONTINUED_NOTE =
+    "This chat was continued on the phone. The computer had newer messages in the original, " +
+        "so this is a separate chat."
+
+/**
+ * The chat screens for a chat of the computer and one the computer forked: a message typed in the composer is sent,
+ * Delete is there, the fork says it was continued, and the note about the key shows above the composer before the
+ * first chat of the phone. A run that passes `chatTheme` also saves a picture of each state.
+ */
+class ChatContinueTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val theme = InstrumentationRegistry.getArguments().getString("chatTheme")
+    private val deleted = mutableListOf<String>()
+    private val sent = mutableListOf<String>()
+    private var draft by mutableStateOf("")
+    private val actions =
+        ChatThreadActions(
+            onBack = {},
+            onChangeDraft = { draft = it },
+            onSend = {
+                sent += it
+                draft = ""
+            },
+            onStop = {},
+            onRetry = {},
+            onDelete = { deleted += it },
+            onOpenSettings = {},
+        )
+    private val asked =
+        listOf(
+            ChatMessage(ChatRole.USER, "What do you know about me?"),
+            ChatMessage(ChatRole.TOOL, "Looked up your profile"),
+            ChatMessage(ChatRole.ASSISTANT, "You are a mobile developer who prefers short answers."),
+        )
+    private val ready = ChatState(modelReady = true, modelName = "demo-model-1", listLoading = false)
+
+    /**
+     * [inTabs]: a page of the tabs. The app's frame draws it below the status bar; the chat thread has its own bar and
+     * pads itself, so it is shown without this.
+     */
+    private fun showScreen(
+        inTabs: Boolean = false,
+        screen: @Composable () -> Unit,
+    ) {
+        compose.setContent {
+            ConstructTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Box(if (inTabs) Modifier.statusBarsPadding() else Modifier) { screen() }
+                }
+            }
+        }
+    }
+
+    private fun showThread(thread: ChatThread) =
+        showScreen { ChatThreadScreen(ready.copy(draft = draft), thread, actions) }
+
+    private fun showList(state: ChatState) =
+        showScreen(inTabs = true) { ChatListScreen(state, ChatListActions({}, {}, {})) }
+
+    private fun write(text: String) {
+        compose.onNodeWithContentDescription("Message Construct").performTextInput(text)
+        compose.onNodeWithContentDescription("Send").performClick()
+    }
+
+    private fun confirmDelete(removed: String) {
+        compose.onNodeWithContentDescription("Conversation options").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this conversation?").assertIsDisplayed()
+        compose.onNodeWithText(removed).assertIsDisplayed()
+    }
+
+    private fun pressDelete() {
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+    }
+
+    @Test
+    fun aChatOfTheComputerHasTheComposerAndIsDeletedFromBothSides() {
+        showThread(ChatThread("c1", "What do you know about me?", ConversationOrigin.COMPUTER, asked, keyNote = true))
+
+        compose.onNodeWithContentDescription("Message Construct").assertIsDisplayed()
+        compose.onNodeWithText("This chat was started on a computer and is read-only.").assertDoesNotExist()
+        compose.onNodeWithText(KEY_NOTE).assertIsDisplayed()
+        shot("chat-computer-thread")
+
+        confirmDelete("$REMOVED from the phone and, at the next sync, from the computer.")
+        shot("chat-computer-delete")
+        pressDelete()
+        assertEquals(listOf("c1"), deleted)
+    }
+
+    @Test
+    fun aMessageTypedInAChatOfTheComputerIsSent() {
+        showThread(ChatThread("c1", "What do you know about me?", ConversationOrigin.COMPUTER, asked))
+
+        write("Carry on from the phone")
+
+        assertEquals(listOf("Carry on from the phone"), sent)
+        assertEquals("", draft)
+    }
+
+    @Test
+    fun aMessageTypedInAChatTheComputerForkedIsSent() {
+        showThread(ChatThread("c3", "Plan my week", ConversationOrigin.CONTINUED, asked))
+
+        write("Add the rain jacket")
+
+        assertEquals(listOf("Add the rain jacket"), sent)
+    }
+
+    @Test
+    fun aChatTheComputerForkedSaysSoAndIsDeletedFromBothSides() {
+        val thread = ChatThread("c3", "Plan my week", ConversationOrigin.CONTINUED, asked)
+        showThread(thread)
+
+        compose.onNodeWithText(CONTINUED_NOTE).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Message Construct").assertIsDisplayed()
+        shot("chat-continued")
+
+        confirmDelete("$REMOVED from the phone and, at the next sync, from the computer.")
+        pressDelete()
+        assertEquals(listOf("c3"), deleted)
+    }
+
+    @Test
+    fun aChatOfThePhoneKeepsItsShortDeleteWarningAndSaysNothingAboutAFork() {
+        showThread(ChatThread("p1", "Hello", ConversationOrigin.PHONE, asked.take(1)))
+
+        compose.onNodeWithText(CONTINUED_NOTE).assertDoesNotExist()
+        confirmDelete("$REMOVED.")
+        pressDelete()
+        assertEquals(listOf("p1"), deleted)
+    }
+
+    @Test
+    fun theNoteAboutTheKeyShowsInANewChatOnlyBeforeTheFirstChatOfThePhone() {
+        showThread(ChatThread(keyNote = true))
+
+        compose.onNodeWithText("What can I help with?").assertIsDisplayed()
+        compose.onNodeWithText(KEY_NOTE).assertIsDisplayed()
+        shot("chat-new-key-note")
+    }
+
+    @Test
+    fun aNewChatAfterTheFirstOneHasNoNote() {
+        showThread(ChatThread())
+
+        compose.onNodeWithText("What can I help with?").assertIsDisplayed()
+        compose.onNodeWithText(KEY_NOTE).assertDoesNotExist()
+    }
+
+    @Test
+    fun theListWithNoChatsShowsTheNoteAboutTheKey() {
+        showList(ready)
+
+        compose.onNodeWithText("No chats yet").assertIsDisplayed()
+        compose.onNodeWithText(KEY_NOTE).assertIsDisplayed()
+        shot("chat-empty-key-note")
+    }
+
+    @Test
+    fun theListMarksAChatTheComputerForkedAsContinued() {
+        val chats =
+            listOf(
+                ConversationSummary("c3", "Plan my week", "2026-01-02T18:30:00Z", ConversationOrigin.CONTINUED),
+                ConversationSummary("c2", "Plan my week", "2026-01-01T18:30:00Z", ConversationOrigin.COMPUTER),
+            )
+        showList(ready.copy(conversations = chats))
+
+        compose.onNodeWithText("Continued").assertIsDisplayed()
+        compose.onNodeWithText("Desktop").assertIsDisplayed()
+        compose.onNodeWithText(KEY_NOTE).assertDoesNotExist()
+        shot("chat-list-continued")
+    }
+
+    @Test
+    fun theModelSetupShowsTheNoteAboutTheKey() {
+        showScreen(inTabs = true) {
+            SettingsScreen(SettingsState(loading = false), SettingsActions({ _, _ -> }, {}, {}, {}, {}))
+        }
+        // The model setup is a page one step below the Settings list.
+        compose.onNodeWithText("Model").performClick()
+
+        compose.onNodeWithText(KEY_NOTE).assertIsDisplayed()
+        shot("settings-key-note")
+    }
+
+    private fun shot(name: String) {
+        if (theme == null) return
+        compose.waitForIdle()
+        // The screen is drawn a frame after the page is composed, and the picture is of what is drawn.
+        Thread.sleep(DRAW_MILLIS)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val folder =
+            File(checkNotNull(instrumentation.targetContext.getExternalFilesDir(null)), "chat-shots").apply { mkdirs() }
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(folder, "$theme-$name.png").outputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+}

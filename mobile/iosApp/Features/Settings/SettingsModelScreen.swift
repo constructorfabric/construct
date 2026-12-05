@@ -41,6 +41,7 @@ struct SettingsModelPage: View {
                     .font(.system(size: ConstructTheme.TextSize.caption))
                     .foregroundStyle(ConstructTheme.color(.mutedForeground))
             }
+            InlineNotice(text: current.keyNote)
             buttons(current)
             if current.saved {
                 InlineNotice(text: "Saved.", icon: "NoticeCheck")

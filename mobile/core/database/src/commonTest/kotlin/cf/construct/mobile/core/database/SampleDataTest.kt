@@ -1,6 +1,7 @@
 package cf.construct.mobile.core.database
 
 import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.MemoryFacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,5 +42,37 @@ class SampleDataTest {
         assertFalse(store.seedWithSampleData())
 
         assertEquals(FakeConstruct.seededFacts, store.facts().facts)
+    }
+
+    @Test
+    fun theContinuableSampleChatsAreAChatOfTheComputerAndAForkOfIt() {
+        store.seedWithSampleData()
+        store.seedSampleContinuableChats()
+
+        val chats = store.conversations().associateBy { it.id }
+        assertEquals(ConversationOrigin.COMPUTER, chats.getValue(SAMPLE_COMPUTER_CHAT).origin)
+        val fork = chats.getValue(SAMPLE_CONTINUED_CHAT)
+        assertEquals(ConversationOrigin.CONTINUED, fork.origin)
+        assertEquals("Pack for the trip", fork.title)
+        assertEquals(3, store.messages(fork.id)?.size)
+        assertTrue(listOf(SAMPLE_COMPUTER_CHAT, SAMPLE_CONTINUED_CHAT).all { store.hasTimes(it) })
+    }
+
+    @Test
+    fun theChatOfTheComputerCanBeSeededWithoutItsFork() {
+        store.seedWithSampleData()
+        store.seedSampleContinuableChats(withFork = false)
+
+        val origins = store.conversations().associate { it.id to it.origin }
+        assertEquals(ConversationOrigin.COMPUTER, origins.getValue(SAMPLE_COMPUTER_CHAT))
+        assertFalse(SAMPLE_CONTINUED_CHAT in origins)
+    }
+
+    @Test
+    fun theContinuableSampleChatsHaveTheIdsTheChatCoreAccepts() {
+        // The core refuses a conversation whose id is not a lower-case, hyphenated UUID.
+        val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+        assertTrue(listOf(SAMPLE_COMPUTER_CHAT, SAMPLE_CONTINUED_CHAT).all { uuid.matches(it) })
     }
 }

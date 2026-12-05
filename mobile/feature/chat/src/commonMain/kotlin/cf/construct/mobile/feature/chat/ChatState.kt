@@ -2,6 +2,7 @@ package cf.construct.mobile.feature.chat
 
 import cf.construct.mobile.core.construct.NO_CHAT_MODEL
 import cf.construct.mobile.core.construct.NO_SUCH_CONVERSATION
+import cf.construct.mobile.core.keys.KEY_NOTE
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
@@ -21,7 +22,16 @@ data class ChatState(
     val stopping: Boolean = false,
     val deleting: Boolean = false,
     val deleteFailed: Boolean = false,
-)
+) {
+    /** What the chat screens tell the person about the key before their first chat on the phone. */
+    val keyNote: String get() = KEY_NOTE
+
+    /** Whether the person has a chat that was started on this phone. Delete all removes only these. */
+    val hasPhoneChat: Boolean get() = conversations.any { it.origin == ConversationOrigin.PHONE }
+
+    /** Whether the phone has sent a message with the key: a chat started on it, or a chat of the computer it forked. */
+    val hasWrittenOnPhone: Boolean get() = conversations.any { it.origin != ConversationOrigin.COMPUTER }
+}
 
 data class ChatThread(
     val id: String = "",
@@ -31,9 +41,19 @@ data class ChatThread(
     val loading: Boolean = false,
     val loadFailed: Boolean = false,
     val reply: ChatReply? = null,
+    /** Whether the note about the key shows above the composer. It is set when the chat opens and stays all along. */
+    val keyNote: Boolean = false,
 ) {
-    val readOnly: Boolean get() = origin == ConversationOrigin.COMPUTER
+    /** A chat the computer forked when it had lines the phone had not seen: the phone goes on from its own copy. */
+    val continued: Boolean get() = origin == ConversationOrigin.CONTINUED
+
+    /** What a continued chat says about itself, the same on both phones. */
+    val continuedNote: String get() = CONTINUED_NOTE
 }
+
+private const val CONTINUED_NOTE =
+    "This chat was continued on the phone. " +
+        "The computer had newer messages in the original, so this is a separate chat."
 
 /** A place in the thread: one message, or two or more tool lines in a row. */
 sealed interface ThreadRow {

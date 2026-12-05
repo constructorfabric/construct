@@ -44,6 +44,7 @@ import cf.construct.mobile.core.designsystem.SmallControls
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
+import cf.construct.mobile.core.model.ConversationOrigin
 
 @Composable
 fun ChatThreadScreen(
@@ -72,7 +73,7 @@ fun ChatThreadScreen(
                     )
                 }
 
-                thread.messages.isEmpty() && thread.reply == null && !thread.readOnly -> {
+                thread.messages.isEmpty() && thread.reply == null -> {
                     NewThread(
                         canSend = state.modelReady,
                         onSend = actions.onSend,
@@ -99,10 +100,11 @@ private fun ThreadBar(
         onBack = actions.onBack,
         statusBarInset = true,
         actions = {
-            if (!thread.readOnly && thread.id.isNotEmpty() && !thread.loadFailed) {
+            if (thread.id.isNotEmpty() && !thread.loadFailed) {
                 ChatMenu(
                     enabled = !state.answering && !state.deleting && !thread.loading,
                     all = false,
+                    deleteReachesComputer = thread.origin != ConversationOrigin.PHONE,
                     onDelete = { actions.onDelete(thread.id) },
                 )
             }
@@ -123,28 +125,19 @@ private fun ThreadFooter(
             .imePadding()
             .padding(horizontal = Spacing.L.dp),
     ) {
-        when {
-            thread.readOnly -> {
-                ChatNotice(
-                    "This chat was started on a computer and is read-only.",
-                    modifier = Modifier.padding(vertical = Spacing.M.dp),
-                    icon = ChatIcons.computer,
-                )
-            }
-
-            else -> {
-                if (!state.modelReady && !thread.loading && !thread.loadFailed) {
-                    val notice = if (state.modelReadFailed) "The model settings could not be read." else NO_MODEL_TEXT
-                    ChatNotice(
-                        text = notice,
-                        error = state.modelReadFailed,
-                        openSettings = actions.onOpenSettings,
-                        modifier = Modifier.padding(bottom = Spacing.XS.dp),
-                    )
-                }
-                ChatComposer(state, thread, actions)
-            }
+        if (!state.modelReady && !thread.loading && !thread.loadFailed) {
+            val notice = if (state.modelReadFailed) "The model settings could not be read." else NO_MODEL_TEXT
+            ChatNotice(
+                text = notice,
+                error = state.modelReadFailed,
+                openSettings = actions.onOpenSettings,
+                modifier = Modifier.padding(bottom = Spacing.XS.dp),
+            )
         }
+        if (thread.keyNote && !thread.loading && !thread.loadFailed) {
+            ChatNotice(state.keyNote, modifier = Modifier.padding(bottom = Spacing.XS.dp))
+        }
+        ChatComposer(state, thread, actions)
     }
 }
 
@@ -218,6 +211,10 @@ private fun ThreadMessages(
             // A row's first message is its identity: messages are only ever added at the end or grown.
             items(threadRows(messages).asReversed(), key = { row -> row.first }) { row ->
                 ThreadRowItem(row, emphasized = isMoving(row, messages, state.answering))
+            }
+            // The list runs from the newest end: what comes last in it is the oldest, at the top of the thread.
+            if (thread.continued) {
+                item("continued") { ChatNotice(thread.continuedNote, icon = ChatIcons.phone) }
             }
         }
     }

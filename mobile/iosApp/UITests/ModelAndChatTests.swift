@@ -1,22 +1,6 @@
 import XCTest
 
-final class ModelAndChatTests: XCTestCase {
-    private let app = XCUIApplication()
-    private let key = "sk-fake-ui-0123456789-do-not-use"
-    private let model = "demo-model-1"
-    private let saved = "A key is saved. Leave this empty to keep it."
-    private var provider: LocalModelProvider?
-    private var capture: Bool { ProcessInfo.processInfo.environment["CAPTURE_MOBILE_STATES"] == "1" }
-
-    override func setUp() {
-        continueAfterFailure = false
-        app.launchEnvironment["CONSTRUCT_UI_TEST_ID"] = UUID().uuidString
-    }
-
-    override func tearDown() {
-        provider?.close()
-    }
-
+final class ModelAndChatTests: ModelChatTestCase {
     func testModelSetupSavesTestsAndRemovesTheKey() throws {
         let address = try serve([
             .json(200, #"{"choices":[{"message":{"content":"pong"}}]}"#, pause: capture ? 4 : 0),
@@ -25,6 +9,8 @@ final class ModelAndChatTests: XCTestCase {
         ])
         app.launch()
         settingsTab()
+        assertText(keyNote)
+        shotInBothAppearances("settings-key-note")
         shot("settings-nomodel")
 
         XCTAssertFalse(app.buttons["Test"].isEnabled)
@@ -119,20 +105,10 @@ final class ModelAndChatTests: XCTestCase {
         XCTAssertTrue(app.buttons["Remove key"].waitForNonExistence(timeout: 10))
     }
 
-    func testChatShowsProviderReasonsAndKeepsComputerThreadsReadOnly() throws {
+    func testChatShowsProviderReasons() throws {
         let address = try serve([])
         app.launch()
-        let computerChat = chat("What do you know about me?")
-        XCTAssertTrue(computerChat.waitForExistence(timeout: 10))
-        XCTAssertTrue(computerChat.label.contains("Desktop"))
-        computerChat.tap()
-        assertText("Looked up your profile")
-        assertText("You are a mobile developer who prefers short answers.")
-        assertText("This chat was started on a computer and is read-only.")
-        XCTAssertFalse(app.buttons["Conversation actions"].exists)
-        XCTAssertFalse(app.textFields["Message Construct"].exists)
-        shot("chat-readonly")
-        app.navigationBars.buttons["Chat"].tap()
+        XCTAssertTrue(chat("What do you know about me?").waitForExistence(timeout: 10))
 
         settingsTab()
         setUpModel(address: address, keyValue: "wrong-fake-key")
@@ -165,6 +141,8 @@ final class ModelAndChatTests: XCTestCase {
         app.launchEnvironment["CONSTRUCT_UI_TEST_EMPTY_COPY"] = "1"
         app.launch()
         assertText("No chats yet")
+        assertText(keyNote)
+        shotInBothAppearances("chat-empty-key-note")
         shot("chat-empty")
         app.buttons["new-chat-empty-state"].tap()
         assertText("What can I help with?")
@@ -190,61 +168,6 @@ final class ModelAndChatTests: XCTestCase {
         assertText("No model is set yet. Set one in Settings to chat.")
     }
 
-    private func serve(_ replies: [LocalModelProvider.Reply]) throws -> String {
-        let ready = expectation(description: "local model provider started")
-        var port: UInt16 = 0
-        provider = try LocalModelProvider(key: key, model: model, replies: replies) {
-            port = $0
-            ready.fulfill()
-        }
-        wait(for: [ready], timeout: 5)
-        return "http://127.0.0.1:\(port)/v1"
-    }
-
-    /// The Settings tab, and its Model page, where the form is: a row of the Settings list opens it.
-    private func settingsTab() {
-        app.tabBars.buttons["Settings"].tap()
-        openModel()
-    }
-
-    private func openModel() {
-        let row = app.descendants(matching: .any)["open-model"].firstMatch
-        if !row.waitForExistence(timeout: 3) { app.tabBars.buttons["Settings"].tap() }
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "no Model row on the Settings page")
-        row.tap()
-        assertText("Model")
-    }
-
-    private func setUpModel(address: String, keyValue: String? = nil) {
-        fillModel(address: address, keyValue: keyValue)
-        app.buttons["Save"].tap()
-        assertText("Saved.")
-        assertText(saved)
-    }
-
-    private func fillModel(address: String, keyValue: String? = nil) {
-        replace(app.textFields["Address"], with: address)
-        replace(app.textFields["Model name"], with: model)
-        replace(app.secureTextFields["API key"], with: keyValue ?? key)
-    }
-
-    private func newChat() {
-        app.navigationBars.buttons["New chat"].tap()
-        assertText("What can I help with?")
-    }
-
-    private func send(_ text: String) {
-        let composer = app.textFields["Message Construct"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        composer.tap()
-        composer.typeText(text)
-        app.buttons["Send"].tap()
-    }
-
-    private func chat(_ title: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-    }
-
     private func assertCompactList(newest title: String) {
         let phoneChat = chat(title)
         let desktopChat = chat("What do you know about me?")
@@ -257,45 +180,8 @@ final class ModelAndChatTests: XCTestCase {
         XCTAssertLessThan(rowSpacing, 80)
     }
 
-    private func assertText(
-        _ text: String,
-        timeout: TimeInterval = 15,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: timeout), text, file: file, line: line)
-    }
-
-    private func shot(_ name: String) {
-        guard capture else { return }
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     private static let toolCall = """
         {"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_1","type":"function",
         "function":{"name":"add","arguments":"{\\"a\\":2,\\"b\\":3}"}}]}}]}
         """
-}
-
-private extension ModelAndChatTests {
-    func replace(_ field: XCUIElement, with text: String) {
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
-        let end = field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
-        end.tap()
-        for _ in 0..<3 {
-            guard let value = field.value as? String, !value.isEmpty, value != field.placeholderValue else { break }
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
-            if let remaining = field.value as? String, !remaining.isEmpty, remaining != field.placeholderValue {
-                end.tap()
-            }
-        }
-        let value = field.value as? String
-        XCTAssertTrue(value == "" || value == field.placeholderValue)
-        field.typeText(text)
-        let done = app.keyboards.buttons["Done"]
-        if done.exists { done.tap() }
-    }
 }

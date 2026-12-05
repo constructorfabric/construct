@@ -13,6 +13,9 @@ struct ChatMessagesScreen: View {
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
+                        if thread.continued {
+                            InlineNotice(text: thread.continuedNote, icon: "ChatPhone")
+                        }
                         // A row's first message is its identity: messages are only ever added at the end or grown.
                         ForEach(ChatStateKt.threadRows(messages: thread.messages), id: \.first) { row in
                             let emphasized = ChatStateKt.isMoving(

@@ -2,6 +2,9 @@ package cf.construct.mobile.android
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,6 +18,7 @@ import cf.construct.mobile.core.chat.Reply
 import cf.construct.mobile.core.chat.Request
 import cf.construct.mobile.core.chat.readRequest
 import cf.construct.mobile.core.chat.responseBytes
+import cf.construct.mobile.core.keys.KEY_NOTE
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import java.net.InetAddress
@@ -114,6 +118,7 @@ class ModelSetupTest {
     fun anEmptyPhoneAsksForAnAddressAndModelAndTestIsOff() {
         openSettings()
 
+        rule.onNode(hasTestTag("settings-key-note") and hasAnyDescendant(hasText(KEY_NOTE))).assertExists()
         rule.onNodeWithTag("settings-save").performClick()
 
         rule.onAllNodesWithText("This field is required").assertCountEquals(2)

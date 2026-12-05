@@ -25,14 +25,17 @@ fun ChatListMenu(
         enabled =
             !state.answering && !state.deleting && state.conversations.any { it.origin == ConversationOrigin.PHONE },
         all = true,
+        deleteReachesComputer = false,
         onDelete = { onDelete(DELETE_ALL_CONVERSATIONS) },
     )
 }
 
+/** [deleteReachesComputer]: whether deleting the chat also removes it from the computer, at the next sync. */
 @Composable
 internal fun ChatMenu(
     enabled: Boolean,
     all: Boolean,
+    deleteReachesComputer: Boolean,
     onDelete: () -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -58,6 +61,9 @@ internal fun ChatMenu(
                 Text(
                     if (all) {
                         "Chats started on this phone will be deleted. Chats from a computer will stay."
+                    } else if (deleteReachesComputer) {
+                        "This removes the conversation and its messages from the phone and, at the next sync, " +
+                            "from the computer."
                     } else {
                         "This removes the conversation and its messages."
                     },

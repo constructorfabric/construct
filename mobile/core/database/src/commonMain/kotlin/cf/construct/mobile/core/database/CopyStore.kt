@@ -201,16 +201,24 @@ class CopyStore(
             }
         }
 
-    /** Stores a conversation with its messages; what the copy held for that id is replaced. */
+    /**
+     * Stores a conversation with its messages; what the copy held for that id is replaced. A chat that is [timed] has
+     * the time of the chat on each line, as a chat the computer sent has, so the phone can continue it; a chat that is
+     * [continued] is one the computer forked.
+     */
     internal fun saveConversation(
         conversation: ConversationSummary,
         messages: List<ChatMessage>,
+        timed: Boolean = false,
+        continued: Boolean = false,
     ) = queries.transaction {
         queries.deleteMessagesOf(conversation.id)
         queries.saveConversation(conversation.id, conversation.title, conversation.time)
         queries.updateConversation(conversation.title, conversation.time, conversation.id)
+        if (continued) queries.setConversationOrigin(CONTINUED_ORIGIN, conversation.id)
+        val time = conversation.time.takeIf { timed }
         messages.forEachIndexed { index, message ->
-            queries.saveMessage(conversation.id, index.toLong(), message.role.name, message.text, null)
+            queries.saveMessage(conversation.id, index.toLong(), message.role.name, message.text, time)
         }
         queries.setSent(messages.size.toLong(), conversation.id)
     }

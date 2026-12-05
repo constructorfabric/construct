@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -72,7 +73,11 @@ internal fun MessageLine(
                 LineIcon(Icons.Filled.Warning, color)
             }
 
-            MessageKind.Notice, MessageKind.Done -> {
+            MessageKind.Notice -> {
+                LineIcon(Icons.Filled.Info, color)
+            }
+
+            MessageKind.Done -> {
                 LineIcon(Icons.Filled.Check, color)
             }
 
