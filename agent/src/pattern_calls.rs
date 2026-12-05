@@ -34,7 +34,8 @@ use crate::workspace::{Error as WorkspaceError, Workspace};
 
 /// The state a read leaves, in the workspace.
 pub const FILE: &str = "patterns.json";
-const MAX_FILE: u64 = 8 * 1024 * 1024;
+/// The most bytes of [`FILE`] that are read.
+pub const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_NOTES_FILE: u64 = 1024 * 1024;
 /// The most quotes a pattern keeps.
 const MAX_QUOTES: usize = 10;

@@ -503,6 +503,16 @@ impl Manager {
         self.inner.remember(lines, go)
     }
 
+    /// Tells the route that facts it holds are not as they were: each change is one message of
+    /// its own, said as the person would say it, so the model of the route replaces or removes the
+    /// fact and does not add a second one. `go` is asked before each message, and the sending ends
+    /// when it answers `false`. The route decides what it changes: a fact it does not hold stays
+    /// unchanged, and `stored` counts what it adds, which a change seldom does.
+    #[must_use]
+    pub fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
+        self.inner.correct(changes, go)
+    }
+
     /// Wipes the person's profile in the host: every fact, what the person deleted by hand
     /// included, and the kinds go back to the default structure. Only the profile goes: the
     /// agent's own stores, the switches and the paired phones stay as they are.
@@ -572,6 +582,28 @@ impl Manager {
             .get()
             .ok_or_else(|| "the Construct host is not ready yet".to_string())?;
         person::patch_schema(&connection, changes)
+    }
+}
+
+/// A change to a fact the profile holds, for [`Manager::correct`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Correction {
+    /// The fact `old` is now `new`.
+    Replace { old: String, new: String },
+    /// The fact `old` is not true any more.
+    Remove { old: String },
+}
+
+impl Correction {
+    /// What the person would say to the route: "a correction is a replace" and "not anymore is a
+    /// remove", as the route's own rules put it.
+    fn message(&self) -> String {
+        match self {
+            Self::Replace { old, new } => {
+                format!("Correction. I said: \"{old}\" That is not how it is any more. Now: {new}")
+            }
+            Self::Remove { old } => format!("Not anymore: {old}"),
+        }
     }
 }
 
@@ -1082,6 +1114,16 @@ impl Inner {
     }
 
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
+        self.send_each(&pack(lines), go)
+    }
+
+    fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
+        let messages: Vec<String> = changes.iter().map(Correction::message).collect();
+        self.send_each(&messages, go)
+    }
+
+    /// Each of `messages` to the route, in order, until one fails or `go` answers `false`.
+    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool) -> Remembered {
         let mut done = Remembered::default();
         if !self.settings.collects(crate::chat::SOURCE) {
             done.error = Some("collection is off".into());
@@ -1091,12 +1133,12 @@ impl Inner {
             done.error = Some("Construct is not running yet".into());
             return done;
         };
-        for message in pack(lines) {
+        for message in messages {
             if !go() {
                 done.error = Some("the sending was stopped".into());
                 break;
             }
-            match self.say(&connection, &message) {
+            match self.say(&connection, message) {
                 Ok(added) => done.stored += added,
                 Err(reason) => {
                     done.error = Some(reason);
