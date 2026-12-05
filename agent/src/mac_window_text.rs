@@ -1,11 +1,12 @@
 //! The text of the front window of a Mac, read through Accessibility, for the looks of
-//! [`crate::looks`].
+//! [`crate::looks`] and the window reads of [`crate::screen_reads`].
 //!
 //! It is the same grant as the title of the window (see [`crate::mac_signals`]): a read that the
 //! system refuses because the program is not trusted is a missing grant, and nothing else is
-//! asked of the person. The walk over the window is bounded three ways, by the number of elements
-//! it visits, by the characters it keeps and by a deadline, so a window with a huge page or an
-//! application that does not answer holds the look up for a limited time only.
+//! asked of the person. The walk over the window ([`crate::window_walk`]: depth first, so a message
+//! is read in one piece) is bounded three ways, by the number of elements it visits, by the
+//! characters it keeps and by a deadline, so a window with a huge page or an application that does
+//! not answer holds the read up for a limited time only.
 //!
 //! Applications built on a web engine (browsers, the Claude app and other Electron programs) build
 //! no accessibility tree until they are asked to. The first time the window of a process is read,
@@ -17,7 +18,7 @@
 //! area, the text of a chat in a web view) are read; a window that shows nothing through it gives
 //! an empty text, which names no chat.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,9 +34,11 @@ use crate::looks::WindowText;
 use crate::mac_signals::{AX_TIMEOUT_SECONDS, front_app};
 use crate::screen::Failure;
 use crate::sync::lock;
+use crate::window_walk::{Bounds, Node, walk};
 
-/// The most elements of a window that are visited.
-const MAX_ELEMENTS: usize = 5_000;
+/// The most elements of a window that are visited. A long topic of a chat or an issue with many
+/// comments has some ten thousand; the deadline, not this, is what holds a read up.
+const MAX_ELEMENTS: usize = 20_000;
 /// How long a walk over a window may take: inside the limit the sampler puts on a read.
 const WALK_BUDGET: Duration = Duration::from_millis(1_500);
 
@@ -102,47 +105,37 @@ impl WindowText for MacWindowText {
             // An application with no window in front shows no text.
             Err(_) => return Ok(String::new()),
         };
-        Ok(walk(window, deadline))
+        let bounds = Bounds {
+            elements: MAX_ELEMENTS,
+            chars: MAX_CHARS,
+            deadline,
+        };
+        Ok(walk(window, bounds).text)
     }
 }
 
-/// The strings the elements of a window hold (their value, their title and their description),
-/// each on a line of its own, breadth first, until the bounds say stop.
-fn walk(window: AXUIElement, deadline: Instant) -> String {
-    let mut text = String::new();
-    let mut queue = VecDeque::from([window]);
-    let mut visited = 0;
-    while let Some(element) = queue.pop_front() {
-        visited += 1;
-        if visited > MAX_ELEMENTS || Instant::now() >= deadline || text.chars().count() >= MAX_CHARS
-        {
-            break;
-        }
-        if let Ok(value) = element.value()
+impl Node for AXUIElement {
+    /// The value (when it is a string), the title and the description of the element.
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Ok(value) = self.value()
             && let Some(string) = string_of(&value)
         {
-            push_line(&mut text, &string);
+            lines.push(string);
         }
-        for title in [element.title(), element.description()]
-            .into_iter()
-            .flatten()
-        {
-            push_line(&mut text, &title.to_string());
+        for title in [self.title(), self.description()].into_iter().flatten() {
+            lines.push(title.to_string());
         }
-        if let Ok(children) = element.children() {
-            queue.extend(children.iter().map(|child| (*child).clone()));
-        }
+        lines
     }
-    text
+
+    fn below(&self) -> Vec<Self> {
+        self.children()
+            .map(|children| children.iter().map(|child| (*child).clone()).collect())
+            .unwrap_or_default()
+    }
 }
 
 fn string_of(value: &CFType) -> Option<String> {
     value.downcast::<CFString>().map(|s| s.to_string())
-}
-
-fn push_line(text: &mut String, line: &str) {
-    if !line.is_empty() {
-        text.push_str(line);
-        text.push('\n');
-    }
 }

@@ -75,5 +75,6 @@ pub mod session_notes;
 #[cfg(unix)]
 pub mod settings;
 mod sync;
+pub mod window_walk;
 #[cfg(unix)]
 pub mod workspace;
