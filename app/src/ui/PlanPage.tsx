@@ -6,7 +6,7 @@ import { addDays, startOfDay } from 'date-fns';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { dueLabel, goalsOf, sampleTasks, tasksIn } from './plan-sample';
-import { reachesToday, trackerLabel } from './time-tracker';
+import { trackerLabel, trackerRange } from './time-tracker';
 import type { TrackerView } from './time-tracker';
 
 /**
@@ -18,6 +18,7 @@ export function PlanPage(): ReactNode {
   const [day, setDay] = useState(() => startOfDay(new Date()));
   const today = startOfDay(new Date());
   const step = view === 'day' ? 1 : 7;
+  const atToday = trackerRange(day, view)[0].getTime() === trackerRange(today, view)[0].getTime();
   const goals = goalsOf(view);
   const tasks = tasksIn(sampleTasks, day, view, today);
   return (
@@ -71,7 +72,7 @@ export function PlanPage(): ReactNode {
             }}
           />
         </div>
-        {reachesToday(day, view, today) ? null : (
+        {atToday ? null : (
           <Button
             id="plan-today"
             variant="outline"
