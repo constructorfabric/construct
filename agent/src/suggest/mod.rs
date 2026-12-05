@@ -355,7 +355,7 @@ impl Suggester {
         }
     }
 
-    /// The `suggestion-run` command: runs the person's coding agent for `option` of the open
+    /// Runs the person's coding agent for `option` of the open
     /// suggestion `id`, and returns when it ends. The suggestion keeps the run's status and final
     /// message. The folder is chosen from `context`; its session is skipped by the finder. A run
     /// that failed or was stopped says so in one line, and the option can be chosen again.
@@ -414,11 +414,13 @@ impl Suggester {
         self.end(id, started, outcome)
     }
 
-    /// The `suggestion-reply` command: the person's `reply` goes to the same session of the
+    /// The person's `reply` goes to the same session of the
     /// finished run of the open suggestion `id`, and the new final message replaces the old one.
     ///
     /// # Errors
     /// One line of why nothing ran: no open suggestion with a finished run, or an empty reply.
+    /// A reply that the agent fails or that is stopped returns the reason as the error and leaves
+    /// the run `Done` with its earlier message.
     pub async fn reply(
         &self,
         id: &str,
@@ -455,7 +457,7 @@ impl Suggester {
         }
     }
 
-    /// The `suggestion-stop` command: stops the run going on `id`. Whether one was.
+    /// Stops the run going on `id`. Whether one was.
     #[must_use]
     pub fn stop_run(&self, id: &str) -> bool {
         lock(&self.inner.runs)

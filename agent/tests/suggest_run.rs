@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use connectors::{Author, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::claude_code::Search;
+use construct_agent::erase::OwnStore;
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo};
 use construct_agent::suggest::store::{RunStatus, State, Suggestions};
@@ -645,4 +646,171 @@ async fn dismissing_a_suggestion_stops_its_run() {
         (run.status, run.message.as_str()),
         (RunStatus::Failed, "Stopped")
     );
+}
+
+/// An agent that, while it runs, has its own session read back by the finder.
+struct Probe {
+    suggest: Suggester,
+    asked: Mutex<Option<usize>>,
+    folder: String,
+}
+
+#[async_trait]
+impl Agent for Probe {
+    fn tool(&self) -> &'static str {
+        "claude-code"
+    }
+    fn new_session(&self) -> String {
+        "probe-session".into()
+    }
+    async fn start(
+        &self,
+        session: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        self.suggest.offer(&Turn {
+            tool: "claude-code".into(),
+            session: session.to_owned(),
+            time: now(),
+            folder: self.folder.clone(),
+            branch: String::new(),
+            role: Role::User,
+            author: Author::Person,
+            text: "Anna asked: also fix the import https://github.com/acme/atlas/issues/8".into(),
+            tools: Vec::new(),
+        });
+        *self.asked.lock().unwrap() = Some(self.suggest.pass().await.asked);
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        Ok("second".into())
+    }
+}
+
+#[tokio::test]
+async fn the_session_is_skipped_from_the_moment_the_agent_starts() {
+    let rig = Rig::new().await;
+    let probe = Probe {
+        suggest: rig.suggest.clone(),
+        asked: Mutex::new(None),
+        folder: rig.atlas.to_string_lossy().into_owned(),
+    };
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &probe)
+        .await
+        .unwrap();
+    assert_eq!(*probe.asked.lock().unwrap(), Some(0));
+}
+
+#[tokio::test]
+async fn a_second_run_on_a_running_or_finished_suggestion_is_refused() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let second = async {
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if rig.calls().len() == 1 {
+                let refused = rig
+                    .suggest
+                    .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+                    .await;
+                assert_eq!(refused.unwrap_err(), "a run is going on this suggestion");
+                assert!(rig.suggest.stop_run(&rig.id));
+                return;
+            }
+        }
+        panic!("the run never started");
+    };
+    let (run, ()) = tokio::join!(running, second);
+    assert_eq!(run.unwrap().message, "Stopped");
+    // Finished: replied to, not started again.
+    let done = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Done);
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .await;
+    assert_eq!(again.unwrap_err(), "a run is going on this suggestion");
+}
+
+#[tokio::test]
+async fn a_reply_needs_text_a_finished_run_and_the_same_tool() {
+    let rig = Rig::new().await;
+    let double = Double::default();
+    assert_eq!(
+        rig.suggest.reply(&rig.id, "  ", &double).await.unwrap_err(),
+        "a reply is needed"
+    );
+    assert_eq!(
+        rig.suggest.reply(&rig.id, "hi", &double).await.unwrap_err(),
+        "no finished run to reply to"
+    );
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    // The run is Claude Code's; another tool does not resume it.
+    assert_eq!(
+        rig.suggest.reply(&rig.id, "hi", &double).await.unwrap_err(),
+        "no finished run to reply to"
+    );
+    assert!(double.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_dropped_midway_leaves_the_run_done_with_its_message() {
+    let rig = Rig::new().await;
+    let flaky = Flaky { hang: false };
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &flaky)
+        .await
+        .unwrap();
+    let hang = Flaky { hang: true };
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(200),
+        rig.suggest.reply(&rig.id, "more", &hang),
+    )
+    .await;
+    assert!(cancelled.is_err());
+    let run = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Done, "first")
+    );
+    assert!(!rig.suggest.stop_run(&rig.id));
+}
+
+#[tokio::test]
+async fn erasing_the_data_stops_a_run() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let erasing = async {
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if rig.calls().len() == 1 {
+                rig.suggest.erase().unwrap();
+                return;
+            }
+        }
+        panic!("the run never started");
+    };
+    let (run, ()) = tokio::join!(running, erasing);
+    assert_eq!(run.unwrap().message, "Stopped");
+    assert!(rig.suggest.store().all().is_empty());
 }
