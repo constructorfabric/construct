@@ -31,6 +31,8 @@ interface MenuItemProps {
   readonly actionDisabled?: boolean;
   /** A word with a sign beside the label, for what the item is doing now. */
   readonly status?: string;
+  /** How many things wait in the page this item opens; nothing shows for none. */
+  readonly count?: number;
   /** Text for a tooltip that a hover or the keyboard focus opens, for a label that may be cut. */
   readonly hint?: string;
   /** Only the icon shows, in the sidebar's rail: the label is in the tooltip and for a screen reader. */
@@ -51,6 +53,7 @@ export function MenuItem({
   action,
   actionDisabled = false,
   status,
+  count = 0,
   hint,
   compact = false,
   onSelect,
@@ -71,9 +74,19 @@ export function MenuItem({
     >
       {icon}
       {compact ? (
-        <VisuallyHidden>{label}</VisuallyHidden>
+        <VisuallyHidden>{count > 0 ? `${label}, ${count}` : label}</VisuallyHidden>
       ) : (
         <span className={styles.rowLabel}>{label}</span>
+      )}
+      {count > 0 && (
+        <span
+          className={compact ? styles.rowCountCompact : styles.rowCount}
+          data-row-count
+          aria-hidden={compact ? true : undefined}
+          aria-label={compact ? undefined : String(count)}
+        >
+          {count}
+        </span>
       )}
       {status === undefined ? null : (
         <span className={styles.rowStatus} data-row-status>

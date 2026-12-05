@@ -1,0 +1,255 @@
+import { isRecord, parseLine, replyError } from './agent-json';
+
+/** Where a suggestion stands, as the agent names it. */
+export type SuggestionState = 'open' | 'closed' | 'dismissed';
+
+const states: readonly SuggestionState[] = ['open', 'closed', 'dismissed'];
+
+/** How the run of an option stands, as the agent names it. */
+export type RunStatus = 'running' | 'done' | 'failed';
+
+const runStatuses: readonly RunStatus[] = ['running', 'done', 'failed'];
+
+/** The last run of an option on a suggestion; the agent sends none for a suggestion with no run. */
+export interface SuggestionRun {
+  readonly status: RunStatus;
+  /** The final message while the run is done; one line of why while it failed. */
+  readonly message: string;
+}
+
+export interface SuggestionChoice {
+  readonly id: string;
+  readonly label: string;
+  /** One line of what the option does. */
+  readonly does: string;
+}
+
+/** A thing of the profile a suggestion is linked to; it opens its page in Memory. */
+export interface SuggestionLink {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface Suggestion {
+  readonly id: string;
+  readonly kind: 'request' | 'idea';
+  /** Who asked; "you" for an idea. */
+  readonly from: string;
+  readonly what: string;
+  /** One line of what Construct would do. */
+  readonly line: string;
+  /** Where it was seen: the source, the time, and what the record said. */
+  readonly source: string;
+  readonly time: string;
+  readonly quote: string;
+  readonly choices: readonly SuggestionChoice[];
+  /** Empty until the agent links suggestions to the profile. */
+  readonly links: readonly SuggestionLink[];
+  readonly state: SuggestionState;
+  readonly run: SuggestionRun | null;
+}
+
+export type SuggestionsResult =
+  | { readonly ok: true; readonly suggestions: readonly Suggestion[] }
+  | { readonly ok: false; readonly error: string };
+
+export type SuggestionDismissResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
+export type SuggestionCloseResult = SuggestionDismissResult;
+
+/** The answer to a reply: it comes when the run the reply started has ended. */
+export type SuggestionReplyResult = SuggestionDismissResult;
+
+export interface SuggestionsApi {
+  readonly getSuggestions: () => Promise<SuggestionsResult>;
+  readonly dismissSuggestion: (id: string) => Promise<SuggestionDismissResult>;
+  readonly closeSuggestion: (id: string) => Promise<SuggestionCloseResult>;
+  readonly replyToSuggestion: (id: string, reply: string) => Promise<SuggestionReplyResult>;
+}
+
+export const SUGGESTIONS_LIST_CHANNEL = 'suggestions:list';
+export const SUGGESTIONS_DISMISS_CHANNEL = 'suggestions:dismiss';
+export const SUGGESTIONS_CLOSE_CHANNEL = 'suggestions:close';
+export const SUGGESTIONS_REPLY_CHANNEL = 'suggestions:reply';
+
+/** Every suggestion in any state, newest first. */
+export const suggestionsListLine = 'suggestions-all';
+
+/** The id comes from the window: only the shape the agent makes is put in a command. */
+const idShape = /^[0-9a-f]{16}$/;
+
+export function isSuggestionId(value: unknown): value is string {
+  return typeof value === 'string' && idShape.test(value);
+}
+
+export function dismissLine(id: string): string {
+  return `suggestion-dismiss ${id}`;
+}
+
+export function closeLine(id: string): string {
+  return `suggestion-close ${id}`;
+}
+
+/** The most characters of a reply the app sends. */
+export const maxReplyText = 4000;
+
+/** The reply is free text, so the line carries it as JSON: one line whatever the reply holds. */
+export function replyLine(id: string, reply: string): string {
+  return `suggestion-reply ${JSON.stringify({ id, reply })}`;
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function parseChoice(value: unknown): SuggestionChoice | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.label !== 'string') {
+    return null;
+  }
+  return { id: value.id, label: value.label, does: text(value.does) };
+}
+
+function parseLink(value: unknown): SuggestionLink | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string') {
+    return null;
+  }
+  return { id: value.id, name: value.name };
+}
+
+function parseRun(value: unknown): SuggestionRun | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const status = runStatuses.find((known) => known === value.status);
+  return status === undefined ? null : { status, message: text(value.message) };
+}
+
+function parseSuggestion(value: unknown): Suggestion {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    (value.kind !== 'request' && value.kind !== 'idea') ||
+    !states.some((state) => state === value.state)
+  ) {
+    throw new Error('the agent reply is not a suggestion');
+  }
+  const choices = Array.isArray(value.choices) ? value.choices : [];
+  const links = Array.isArray(value.links) ? value.links : [];
+  return {
+    id: value.id,
+    kind: value.kind,
+    from: text(value.from),
+    what: text(value.what),
+    line: text(value.line),
+    source: text(value.source),
+    time: text(value.time),
+    quote: text(value.quote),
+    choices: choices.map(parseChoice).filter((choice) => choice !== null),
+    links: links.map(parseLink).filter((link) => link !== null),
+    state: value.state as SuggestionState,
+    run: parseRun(value.run),
+  };
+}
+
+/** Turns the reply of `suggestions-all` into a result; anything else is an error. */
+export function parseSuggestionsReply(line: string): SuggestionsResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (!Array.isArray(reply.suggestions)) {
+    throw new Error('the agent reply is not a list of suggestions');
+  }
+  return { ok: true, suggestions: reply.suggestions.map(parseSuggestion) };
+}
+
+/** Turns the reply of `suggestion-dismiss`, `suggestion-close` or `suggestion-reply` into a result. */
+export function parseDismissReply(line: string): SuggestionDismissResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (!isRecord(reply.suggestion)) {
+    throw new Error('the agent reply is not a dismissed suggestion');
+  }
+  return { ok: true };
+}
+
+/** The groups of the page, in the order they show. */
+export type SuggestionGroup = 'new' | 'running' | 'done' | 'dismissed';
+
+export const groupOrder: readonly SuggestionGroup[] = ['new', 'running', 'done', 'dismissed'];
+
+/**
+ * The group a suggestion shows in. An open one is new until a run starts; a run that failed puts
+ * it back among the new ones, with its options to choose again. A run that ended, or a suggestion
+ * the person closed, is done.
+ */
+export function groupOf(suggestion: Suggestion): SuggestionGroup {
+  if (suggestion.state === 'dismissed') {
+    return 'dismissed';
+  }
+  if (suggestion.state === 'closed') {
+    return 'done';
+  }
+  switch (suggestion.run?.status) {
+    case 'running':
+      return 'running';
+    case 'done':
+      return 'done';
+    default:
+      return 'new';
+  }
+}
+
+/** How many suggestions are new; the sidebar shows it. */
+export function newCount(suggestions: readonly Suggestion[]): number {
+  return suggestions.filter((s) => groupOf(s) === 'new').length;
+}
+
+/** Why a Dismiss of one suggestion did not go through. */
+export interface DismissFailure {
+  readonly id: string;
+  readonly reason: string;
+}
+
+/**
+ * A failed Dismiss is told only while its suggestion is still new: once the suggestion has moved
+ * to another group (the person closed it another way), the failure is about nothing on the page.
+ */
+export function failureWhileNew(
+  suggestions: readonly Suggestion[],
+  failure: DismissFailure | null,
+): DismissFailure | null {
+  return failure !== null && suggestions.some((s) => s.id === failure.id && groupOf(s) === 'new')
+    ? failure
+    : null;
+}
+
+/** The suggestions of each group, in the order the agent gave them (newest first). */
+export function groupSuggestions(
+  suggestions: readonly Suggestion[],
+): readonly { readonly group: SuggestionGroup; readonly items: readonly Suggestion[] }[] {
+  return groupOrder
+    .map((group) => ({ group, items: suggestions.filter((s) => groupOf(s) === group) }))
+    .filter((entry) => entry.items.length > 0);
+}
+
+/** Whether the person can reply to the suggestion and close it: it is open and its run is done. */
+export function canReply(suggestion: Suggestion): boolean {
+  return suggestion.state === 'open' && suggestion.run?.status === 'done';
+}
+
+/** The suggestions as the page shows them while the replies in `replying` are being answered. */
+export function withReplying(
+  suggestions: readonly Suggestion[],
+  replying: ReadonlySet<string>,
+): readonly Suggestion[] {
+  return suggestions.map((s) =>
+    replying.has(s.id) && s.run !== null ? { ...s, run: { status: 'running', message: '' } } : s,
+  );
+}

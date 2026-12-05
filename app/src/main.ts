@@ -43,6 +43,13 @@ import {
   DASHBOARD_SESSIONS_CHANNEL,
   DASHBOARD_SUMMARY_CHANNEL,
 } from './dashboard-protocol';
+import { createSuggestionsHandlers } from './suggestions-calls';
+import {
+  SUGGESTIONS_CLOSE_CHANNEL,
+  SUGGESTIONS_DISMISS_CHANNEL,
+  SUGGESTIONS_LIST_CHANNEL,
+  SUGGESTIONS_REPLY_CHANNEL,
+} from './suggestions-protocol';
 import { createDashboardSetupHandlers } from './dashboard-setup-calls';
 import {
   SETUP_CANCEL_CHANNEL,
@@ -329,6 +336,13 @@ function startApp(): void {
     ipcMain.handle(MEMORY_ERASE_CHANNEL, () => memory.erase());
     ipcMain.handle(MEMORY_ERASING_CHANNEL, () => memory.erasing());
     const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
+    const suggestions = createSuggestionsHandlers({ env: process.env, platform: process.platform });
+    ipcMain.handle(SUGGESTIONS_LIST_CHANNEL, () => suggestions.list());
+    ipcMain.handle(SUGGESTIONS_DISMISS_CHANNEL, (_event, id: unknown) => suggestions.dismiss(id));
+    ipcMain.handle(SUGGESTIONS_CLOSE_CHANNEL, (_event, id: unknown) => suggestions.close(id));
+    ipcMain.handle(SUGGESTIONS_REPLY_CHANNEL, (_event, id: unknown, reply: unknown) =>
+      suggestions.reply(id, reply),
+    );
     ipcMain.handle(SETUP_START_CHANNEL, () => setup.start());
     ipcMain.handle(SETUP_STATUS_CHANNEL, () => setup.status());
     ipcMain.handle(SETUP_CANCEL_CHANNEL, () => setup.cancel());

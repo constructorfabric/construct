@@ -629,6 +629,15 @@ impl Suggester {
         json!({ "suggestions": self.inner.store.open_ones() }).to_string()
     }
 
+    /// The `suggestions-all` command: every suggestion in any state, newest first, as one JSON
+    /// line. The Suggestions page groups them by state.
+    #[must_use]
+    pub fn all_line(&self) -> String {
+        let mut all = self.inner.store.all();
+        all.reverse();
+        json!({ "suggestions": all }).to_string()
+    }
+
     /// The `suggestion-dismiss` and `suggestion-close` commands: `id` is the argument. The answer
     /// is the changed suggestion as one JSON line.
     #[must_use]

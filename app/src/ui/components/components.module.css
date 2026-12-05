@@ -150,3 +150,34 @@
     animation: none;
   }
 }
+
+/* The number of new things behind a page of the sidebar, after its title. */
+.rowCount {
+  flex: none;
+  margin-inline-start: auto;
+  min-width: 1.25rem;
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--text-meta-size, 0.75rem);
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+/* In the rail only the icon shows, so the number sits on its corner. */
+.rowCountCompact {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  min-width: 1rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1rem;
+  text-align: center;
+}
