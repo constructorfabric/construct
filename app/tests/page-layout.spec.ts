@@ -90,6 +90,7 @@ test('the fields, buttons and switches of Settings share their edges and widths'
   await configure(page, { address: provider.url });
   await openPage(page, 'Settings');
   await closeChat(page);
+  await page.getByRole('tab', { name: 'Collection', exact: true }).click();
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
   const box = async (locator: Locator) => {
     const found = await locator.boundingBox();
