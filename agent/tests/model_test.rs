@@ -83,6 +83,15 @@ impl Fake {
     fn requests(&self) -> usize {
         self.seen.lock().unwrap().len()
     }
+
+    /// The number of requests once `count` have come in, or after five seconds without them.
+    fn wait_for_requests(&self, count: usize) -> usize {
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while self.requests() < count && Instant::now() < give_up {
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.requests()
+    }
 }
 
 fn read_request(stream: &mut TcpStream) -> Captured {
@@ -355,24 +364,23 @@ fn a_400_about_something_else_is_not_retried() {
 
 #[test]
 fn the_deadline_is_shared_by_the_first_request_and_the_retry() {
+    // A loaded runner is slow to send each request, and that time is spent from the deadline, so
+    // the deadline is much longer than the pause.
+    let pause = Duration::from_millis(600);
+    let deadline = Duration::from_secs(3);
     let refusal = "{\"error\":\"unknown parameter max_completion_tokens\"}".to_string();
-    let fake = Fake::start(vec![
-        Reply::Slow(Duration::from_millis(700), 400, refusal),
-        Reply::Hang,
-    ]);
+    let fake = Fake::start(vec![Reply::Slow(pause, 400, refusal), Reply::Hang]);
     let started = Instant::now();
-    let line = run("", &stored(&fake.url()), Duration::from_millis(1000));
+    let line = run("", &stored(&fake.url()), deadline);
+    let elapsed = started.elapsed();
     assert_eq!(
         serde_json::from_str::<Value>(&line).unwrap(),
         json!({ "result": "timeout" })
     );
-    assert_eq!(fake.requests(), 2);
-    // Two full deadlines would take 1.7 s.
-    assert!(
-        started.elapsed() < Duration::from_millis(1400),
-        "{:?}",
-        started.elapsed()
-    );
+    assert_eq!(fake.wait_for_requests(2), 2);
+    // A retry with a deadline of its own would end a pause and a whole deadline after the start,
+    // however fast the runner is.
+    assert!(elapsed < pause + deadline, "{elapsed:?}");
 }
 
 #[test]
