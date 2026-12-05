@@ -10,14 +10,20 @@ import {
 } from '@gears-frontx/ui-kit';
 import { Children, createContext, isValidElement, memo, useContext, useMemo } from 'react';
 import type { ComponentPropsWithoutRef, ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { highlight } from './highlight';
 import styles from './markdown.module.css';
+import { constructPage } from '../../construct-pages';
 import { webAddress } from './web-address';
 
 const plugins = [remarkGfm];
+
+/** The renderer drops an address of a scheme it does not know; the app's own pages are kept. */
+function urlTransform(url: string): string {
+  return constructPage(url) === null ? defaultUrlTransform(url) : url;
+}
 
 /** What the renderer needs from the app: where a link goes, and its words. */
 interface Setup {
@@ -140,7 +146,7 @@ export const Markdown = memo(function Markdown({
   return (
     <SetupContext value={setup}>
       <div className={`typeset typeset-chat ${styles.markdown}`}>
-        <ReactMarkdown remarkPlugins={plugins} components={components}>
+        <ReactMarkdown remarkPlugins={plugins} components={components} urlTransform={urlTransform}>
           {text}
         </ReactMarkdown>
       </div>
