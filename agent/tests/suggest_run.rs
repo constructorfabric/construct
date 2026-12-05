@@ -151,7 +151,7 @@ printf '%s|%s|mds=%s|key=%s|chatvar=%s\n' "$*" "$(pwd -P)" "${CLAUDE_CODE_DISABL
 cat > "$d/stdin"
 n=$(wc -l < "$d/calls" | tr -d ' ')
 case "$(cat "$d/mode")" in
-  hang) sleep 30 ;;
+  hang) sleep 30 & echo $! > "$d/child"; wait ;;
   fail) printf '%s\n' '{"type":"result","is_error":true,"result":"Not signed in\nrun claude login"}' ;;
   *) echo '{"type":"system","subtype":"init"}'; echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"Final report $n\"}" ;;
 esac
@@ -627,6 +627,48 @@ async fn a_run_whose_end_cannot_be_written_is_not_left_running() {
         (RunStatus::Done, "first")
     );
     assert!(!rig.suggest.stop_run(&rig.id));
+}
+
+#[tokio::test]
+async fn a_stop_kills_the_whole_process_group_of_the_agent() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let stopping = async {
+        rig.started().await;
+        // The script's child (`sleep 30`) writes its pid once it runs.
+        let file = rig.root.join("child");
+        let mut pid = String::new();
+        for _ in 0..200 {
+            pid = std::fs::read_to_string(&file).unwrap_or_default();
+            if pid.ends_with('\n') {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let pid = pid.trim().to_owned();
+        assert!(!pid.is_empty(), "the child never started");
+        let alive = || {
+            std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(alive());
+        assert!(rig.suggest.stop_run(&rig.id));
+        for _ in 0..200 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the child of the agent outlived the stop");
+    };
+    let (run, ()) = tokio::join!(running, stopping);
+    assert_eq!(run.unwrap().message, "Stopped");
 }
 
 #[tokio::test]
