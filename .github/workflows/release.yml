@@ -4,6 +4,13 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      demo:
+        description: >-
+          Also make a signed demo disk image, which reads the macOS setting that lets a screen share show the
+          Glasshouse page. It is kept as a workflow artifact and is never published.
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -204,7 +211,8 @@ jobs:
       RUST_TARGET: aarch64-apple-darwin
     steps:
       - *checkout
-      - name: Check the signing secrets
+      - &check-signing-secrets
+        name: Check the signing secrets
         shell: bash
         env:
           MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
@@ -221,7 +229,8 @@ jobs:
             echo "::error::The release environment lacks these secrets: ${missing[*]}"
             exit 1
           fi
-      - name: Install macOS build dependencies
+      - &install-signed-macos-dependencies
+        name: Install macOS build dependencies
         run: |
           test "$(rustc --print host-tuple)" = "$RUST_TARGET"
           brew install protobuf
@@ -230,9 +239,11 @@ jobs:
       - *rust-cache
       - *build-agent
       - *setup-node
-      - name: Install app dependencies
+      - &install-signed-app-dependencies
+        name: Install app dependencies
         run: make app-deps
-      - name: Import the Developer ID certificate
+      - &import-certificate
+        name: Import the Developer ID certificate
         shell: bash
         env:
           MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
@@ -246,14 +257,16 @@ jobs:
             echo "MAC_SIGN_KEYCHAIN=$RUNNER_TEMP/signing/signing.keychain-db"
           } >> "$GITHUB_ENV"
           echo "Signing with the Developer ID identity $identity"
-      - name: Package, sign and notarize the app
+      - &package-sign-notarize
+        name: Package, sign and notarize the app
         working-directory: app
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run make
-      - name: Sign, notarize and staple the disk image
+      - &sign-disk-image
+        name: Sign, notarize and staple the disk image
         shell: bash
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -293,9 +306,53 @@ jobs:
           path: app/out/make/dmg/arm64/*.dmg
           if-no-files-found: error
       # Whatever the result: no certificate stays on the runner.
-      - name: Remove the signing keychain
+      - &remove-signing-keychain
+        name: Remove the signing keychain
         if: always()
         run: scripts/macos-clean-signing.sh
+
+  # A demo disk image, made beside the normal one when a manual run asks for it with the `demo` input: the same
+  # build, signed and notarized the same way, with `CONSTRUCT_DEMO_BUILD` set, so the app reads the macOS setting
+  # `GlasshouseAllowsCapture`. No other job needs it and `publish` does not ship it: it is a workflow artifact for
+  # the presenter of a demo, and a failure here does not stop a release.
+  build-macos-demo:
+    needs: [version, signing]
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.demo &&
+      needs.signing.outputs.configured == 'true' &&
+      contains(fromJSON(vars.RELEASE_REPOSITORIES || '["constructorfabric/construct"]'), github.repository)
+    name: Build (macos-arm64, signed and notarized, demo)
+    runs-on: macos-15
+    environment: release
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      RUST_TARGET: aarch64-apple-darwin
+      CONSTRUCT_DEMO_BUILD: '1'
+    steps:
+      - *checkout
+      - *check-signing-secrets
+      - *install-signed-macos-dependencies
+      - *rust-cache
+      - *build-agent
+      - *setup-node
+      - *install-signed-app-dependencies
+      - *import-certificate
+      - *package-sign-notarize
+      - *sign-disk-image
+      - name: Name the disk image as a demo
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg=$(ls app/out/make/dmg/arm64/*.dmg)
+          mv "$dmg" "${dmg%.dmg}-demo.dmg"
+          echo "This disk image is a demo build: it reads the setting that lets a screen share show the Glasshouse page. It is not published." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64-dmg-demo-signed
+          path: app/out/make/dmg/arm64/*-demo.dmg
+          if-no-files-found: error
+      - *remove-signing-keychain
 
   build-windows:
     needs: version
