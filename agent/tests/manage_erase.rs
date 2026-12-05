@@ -743,3 +743,106 @@ fn the_socket_serves_memory_erase_and_holds_the_switch_back_during_an_erasure() 
     assert_eq!(on["collection"]["enabled"], true, "{on}");
     assert!(stand.collecting());
 }
+
+/// A gear reset that counts its calls and answers `result`.
+fn count_gear_resets(stand: &Stand, result: Result<(), String>) -> std::sync::Arc<AtomicUsize> {
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&calls);
+    stand.manage.set_gear_reset(std::sync::Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        result.clone()
+    }));
+    calls
+}
+
+#[test]
+fn the_agent_erases_the_gears_stores_itself_and_does_not_ask_the_host_to_erase_in_the_background() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let resets = count_gear_resets(&stand, Ok(()));
+    host.answer(200, SETTINGS_ON);
+
+    let answer = reply(&stand.manage.erase());
+    assert_eq!(answer["erasure"], "started", "{answer}");
+    assert_eq!(answer["collection_enabled"], false);
+    assert_eq!(resets.load(Ordering::SeqCst), 1);
+    assert!(!stand.collecting());
+    // The look at the settings, then personalization off in the new host: no erasure request,
+    // so no 140 s wait and no mark.
+    assert_eq!(
+        calls(&host),
+        [
+            ("GET".to_string(), route("settings")),
+            ("PUT".to_string(), route("settings")),
+        ]
+    );
+    assert_eq!(
+        host.calls.lock().unwrap()[1].body["personalization_enabled"],
+        false
+    );
+}
+
+#[test]
+fn a_gear_reset_that_fails_says_so_and_leaves_collection_off() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    count_gear_resets(
+        &stand,
+        Err("the graph database could not be emptied".into()),
+    );
+    host.answer(200, SETTINGS_ON);
+
+    let answer = reply(&stand.manage.erase());
+    let error = answer["error"].as_str().unwrap();
+    assert!(
+        error.contains("the graph database could not be emptied"),
+        "{answer}"
+    );
+    assert!(!stand.collecting());
+}
+
+#[test]
+fn a_mark_left_by_an_older_erasure_is_finished_when_the_agent_starts() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let resets = count_gear_resets(&stand, Ok(()));
+    host.answer(200, ERASING);
+
+    assert!(stand.manage.heal_leftover_erasure());
+    assert_eq!(resets.load(Ordering::SeqCst), 1);
+    assert!(!stand.collecting());
+    assert_eq!(
+        calls(&host),
+        [
+            ("GET".to_string(), route("settings")),
+            ("PUT".to_string(), route("settings")),
+        ]
+    );
+}
+
+#[test]
+fn a_start_without_a_leftover_mark_erases_nothing() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let resets = count_gear_resets(&stand, Ok(()));
+    host.answer(200, SETTINGS_ON);
+
+    assert!(!stand.manage.heal_leftover_erasure());
+    assert_eq!(resets.load(Ordering::SeqCst), 0);
+    assert!(stand.collecting());
+}
+
+#[test]
+fn a_leftover_mark_that_cannot_be_finished_is_reported_not_hidden() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    count_gear_resets(&stand, Err("the Construct host did not start again".into()));
+    host.answer(200, ERASING);
+
+    assert!(!stand.manage.heal_leftover_erasure());
+}

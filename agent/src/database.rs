@@ -406,6 +406,37 @@ impl Database {
             .map_err(|e| err(&format!("create database {name}"), e))
     }
 
+    /// Drops the database `name` if it exists, whoever is still connected to it, and creates it
+    /// again, empty. The caller has stopped what uses it; a connection a stopped host left
+    /// behind is closed by the drop.
+    ///
+    /// # Errors
+    /// Fails when PostgreSQL refuses the drop or the create.
+    pub async fn reset_database(&self, name: &str) -> Result<(), Error> {
+        use sqlx::Connection;
+        // `name` is one of the agent's own fixed names; it is quoted all the same.
+        let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+        let options = sqlx::postgres::PgConnectOptions::new()
+            .socket(&self.paths.socket_dir)
+            .port(SOCKET_PORT)
+            .username(SUPERUSER)
+            .database("postgres");
+        let mut connection = sqlx::PgConnection::connect_with(&options)
+            .await
+            .map_err(|e| err("connect to PostgreSQL", e))?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"
+        )))
+        .execute(&mut connection)
+        .await
+        .map_err(|e| err(&format!("drop database {name}"), e))?;
+        let _ = connection.close().await;
+        self.postgres
+            .create_database(name)
+            .await
+            .map_err(|e| err(&format!("create database {name}"), e))
+    }
+
     /// Whether PostgreSQL accepts connections on its socket.
     #[must_use]
     pub fn is_up(&self) -> bool {
