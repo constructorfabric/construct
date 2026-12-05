@@ -125,6 +125,14 @@ fn run() -> std::io::Result<()> {
     let manage = open_manage(settings.as_ref(), &link);
     // The suggestions found in the records that come in; the pass runs on the agent's runtime.
     let suggest = open_suggest(settings.as_ref(), &model_state, rt.handle());
+    if let (Some(suggest), Some(manage)) = (&suggest, &manage) {
+        suggest.set_profile(std::sync::Arc::new(
+            construct_agent::suggest::profile::HostProfile {
+                link: link.clone(),
+                manager: manage.clone(),
+            },
+        ));
+    }
     let observer = combined_observer(manage.as_ref(), suggest.as_ref());
     let server = construct_agent::ipc::Server::bind(&socket)?
         .with_database(health.clone())

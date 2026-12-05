@@ -78,6 +78,17 @@ pub struct Seen {
     pub time: String,
 }
 
+/// A thing of the person's profile a suggestion is about, by its id there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    /// The node's id in the profile (its fact id).
+    pub id: String,
+    /// The node's kind: `person`, `project`, `product`, `ticket` or `commitment`.
+    pub kind: String,
+    /// The node's name when it was linked.
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggestion {
     pub id: String,
@@ -95,6 +106,10 @@ pub struct Suggestion {
     #[serde(default)]
     pub also: Vec<Seen>,
     pub choices: Vec<Choice>,
+    /// The things of the profile it is about; each is a node that was in the profile when the
+    /// suggestion was found.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Link>,
     #[serde(default)]
     pub state: State,
     /// The last run of an option on this suggestion, if one was started.
@@ -279,6 +294,33 @@ impl Suggestions {
             true
         })?;
         Ok(if changed { done } else { None })
+    }
+
+    /// Closes the open suggestion `id` as kept in the profile, with `links` (the things as the
+    /// profile has them, and the commitment) as its links. Returns the suggestion after the change, `None` when no open
+    /// one has this id.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn keep_item(
+        &self,
+        epoch: u64,
+        id: &str,
+        links: &[Link],
+    ) -> io::Result<Option<Suggestion>> {
+        self.change(epoch, id, |s| {
+            if s.state != State::Open {
+                return false;
+            }
+            s.state = State::Closed;
+            s.links = links.to_vec();
+            true
+        })?;
+        Ok(lock(&self.inner)
+            .list
+            .iter()
+            .find(|s| s.id == id && s.state == State::Closed)
+            .cloned())
     }
 
     /// Notes that a run of `option` begins on the open suggestion `id`. A suggestion with no run, or
