@@ -1003,6 +1003,29 @@
 
 .suggestionReply > :first-child {
   width: 100%;
+
+.planList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
+.planRow {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+}
+
+.planTitle {
+  flex: 1;
+}
+
+.planDone {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
 }
 
 .permissions {
