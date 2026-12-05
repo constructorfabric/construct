@@ -1,5 +1,5 @@
-//! The window texts in the record store: a text kept and read back, found with the other sources'
-//! files, and left out of what names a chat.
+//! The window texts in the record store: a text kept, read back by the name of its source, and left
+//! out of the session files and of what names a chat.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 

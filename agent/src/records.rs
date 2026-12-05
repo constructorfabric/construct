@@ -298,10 +298,10 @@ impl FileSink {
         read_records(&self.session_path(tool, session))
     }
 
-    /// Every session file of the sources of conversations, in no particular order. The window
-    /// texts are not among them: no reader of this list has a use for them, and a day of them is
-    /// large. A reader of the texts names the source, as for any other: [`FileSink::list_sessions`]
-    /// and [`FileSink::read_session`].
+    /// Every session file of every source except the screen, screenshot, look and window-text
+    /// folders, in no particular order. The window texts are left out because no reader of this
+    /// list has a use for them and a day of them is large. A reader of the texts names the source,
+    /// as for any other: [`FileSink::list_sessions`] and [`FileSink::read_session`].
     ///
     /// # Errors
     /// Fails when a directory cannot be read.
