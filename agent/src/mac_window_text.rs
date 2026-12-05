@@ -50,7 +50,8 @@ const MAX_ASKED: usize = 512;
 pub struct MacWindowText {
     /// The processes that were asked for their tree.
     asked: Mutex<HashSet<i32>>,
-    /// Which cut reads were told on stderr, so that a window that stays cut is told once.
+    /// Which cut reads were told on stderr, so that a run of reads cut for the same reason is told
+    /// once. The Time tracker and the screen reader share it, and the line names no window.
     cuts: Mutex<CutNotice>,
 }
 

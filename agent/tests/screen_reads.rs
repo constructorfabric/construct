@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use construct_agent::chat_match::MAX_CHARS;
 use construct_agent::erase::OwnStore;
 use construct_agent::looks::WindowText;
 use construct_agent::screen::{App, Clock, Failure, Grant, Reading, Signals, Tab};
@@ -602,7 +603,7 @@ fn chat(pieces: &[&str]) -> Tree {
 fn walked(tree: Tree) -> String {
     let bounds = Bounds {
         elements: MAX_ELEMENTS,
-        chars: 200_000,
+        chars: MAX_CHARS,
         deadline: Instant::now() + Duration::from_secs(60),
     };
     walk(tree, bounds).text

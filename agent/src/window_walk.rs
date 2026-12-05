@@ -72,7 +72,10 @@ impl fmt::Display for Stop {
 
 /// Which of a series of walks is worth a line in the log. A walk that was cut is told when the
 /// walk before it was whole or was cut for another reason, so a window that stays too big for the
-/// bounds is told once while it stays, as the other failures of the reads are.
+/// bounds is told once while it stays, as the other failures of the reads are. It follows the run
+/// of the walks, not the window: it knows the reason a walk stopped and nothing of which window it
+/// walked, so a second window cut for the same reason right after the first, with no whole walk
+/// between, is not told again.
 #[derive(Debug, Default)]
 pub struct CutNotice {
     told: Option<Stop>,
