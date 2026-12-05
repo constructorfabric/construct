@@ -158,7 +158,7 @@ impl ClaudeModel {
                 Once::Answer(text) => match request.shape(&text) {
                     Some(Shaped::Text(text)) => return Some(text_answer(&text)),
                     Some(Shaped::Calls(calls)) => return Some(calls_answer(&calls)),
-                    None if request.calls_functions() => "the answer was no call and no final text",
+                    None if request.calls_functions() => request.why_no_call(&text),
                     None => "the answer was not JSON",
                 },
                 Once::Refused(text) => return Some(refusal_answer(&text)),
@@ -480,6 +480,40 @@ impl Request {
         fits.then(|| Shaped::Text(inner.to_owned()))
     }
 
+    /// Why `text` is neither calls nor a final text, for the log: the kind of failure, never the
+    /// text, which is the person's. Only for a request that offers functions.
+    fn why_no_call(&self, text: &str) -> &'static str {
+        let Ok(answer) = serde_json::from_str::<Value>(unfenced(text)) else {
+            return "the answer was not JSON";
+        };
+        if let Some(calls) = answer["tool_calls"].as_array().filter(|c| !c.is_empty()) {
+            for call in calls {
+                let Some(name) = call["name"].as_str() else {
+                    return "a call has no function name";
+                };
+                let Some(function) = self.functions.iter().find(|f| f.name == name) else {
+                    return "a call names a function that was not offered";
+                };
+                let arguments = match &call["arguments"] {
+                    Value::Null => json!({}),
+                    other => other.clone(),
+                };
+                if !function.parameters.is_valid(&arguments) {
+                    return "the arguments of a call do not fit the parameters of its function";
+                }
+            }
+            return "the calls were not accepted";
+        }
+        if answer["final"]
+            .as_str()
+            .is_some_and(|t| !t.trim().is_empty())
+        {
+            // Only a request that must call a function refuses a final text.
+            return "the answer was a final text where a call is required";
+        }
+        "the answer was neither a call nor a final text"
+    }
+
     fn calls_or_final(&self, answer: &Value) -> Option<Shaped> {
         if let Some(calls) = answer["tool_calls"].as_array().filter(|c| !c.is_empty()) {
             return calls
@@ -672,4 +706,69 @@ fn answer(message: &Value, finish_reason: &str) -> (StatusCode, Bytes) {
 fn error(status: StatusCode, kind: &str, message: impl Into<String>) -> (StatusCode, Bytes) {
     let body = json!({ "error": { "message": message.into(), "type": kind, "param": null, "code": null } });
     (status, Bytes::from(body.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offering(tool_choice: &str) -> Request {
+        let body = json!({
+            "model": "model",
+            "messages": [{ "role": "user", "content": "hello" }],
+            "tool_choice": tool_choice,
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "add_fact",
+                    "parameters": {
+                        "type": "object",
+                        "properties": { "text": { "type": "string" } },
+                        "required": ["text"],
+                    },
+                },
+            }],
+        });
+        Request::parse(body.to_string().as_bytes()).expect("a request that parses")
+    }
+
+    #[test]
+    fn the_log_says_why_an_answer_is_neither_a_call_nor_a_final_text() {
+        let auto = offering("auto");
+        let required = offering("required");
+        for (request, answer, why) in [
+            (&auto, "I will add the fact", "the answer was not JSON"),
+            (
+                &auto,
+                r#"{"tool_calls":[{"arguments":{}}]}"#,
+                "a call has no function name",
+            ),
+            (
+                &auto,
+                r#"{"tool_calls":[{"name":"drop_table","arguments":{"text":"x"}}]}"#,
+                "a call names a function that was not offered",
+            ),
+            (
+                &auto,
+                r#"{"tool_calls":[{"name":"add_fact","arguments":{"text":5}}]}"#,
+                "the arguments of a call do not fit the parameters of its function",
+            ),
+            (
+                &auto,
+                r#"{"final":"  "}"#,
+                "the answer was neither a call nor a final text",
+            ),
+            (
+                &required,
+                r#"{"final":"done"}"#,
+                "the answer was a final text where a call is required",
+            ),
+        ] {
+            assert!(request.shape(answer).is_none(), "{answer}");
+            assert_eq!(request.why_no_call(answer), why, "{answer}");
+        }
+        // An answer that is taken has nothing to explain.
+        let taken = r#"{"tool_calls":[{"name":"add_fact","arguments":{"text":"x"}}]}"#;
+        assert!(matches!(auto.shape(taken), Some(Shaped::Calls(_))));
+    }
 }
