@@ -1156,6 +1156,7 @@ fn the_erase_command_removes_the_suggestions_and_the_turns_waiting_for_a_look() 
                 quote: "the Q3 numbers".to_owned(),
                 also: Vec::new(),
                 choices: Vec::new(),
+                links: Vec::new(),
                 state: State::Open,
                 run: None,
             },
