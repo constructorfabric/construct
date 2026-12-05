@@ -13,7 +13,9 @@ import {
 import {
   Activity,
   Brain,
+  CalendarCheck,
   ChartColumn,
+  FolderKanban,
   Globe,
   Lightbulb,
   MessageSquare,
@@ -41,6 +43,8 @@ import { LinkPanel } from './LinkPanel';
 import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { Onboarding } from './Onboarding';
+import { PlanPage } from './PlanPage';
+import { ProjectsPage } from './ProjectsPage';
 import { SettingsPage } from './SettingsPage';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
@@ -53,12 +57,22 @@ import { useSuggestions } from './useSuggestions';
 import { useOnboarding } from './useOnboarding';
 
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
-type Page = 'dashboard' | 'memory' | 'suggestions' | 'glasshouse' | 'status' | 'settings';
+type Page =
+  | 'dashboard'
+  | 'plan'
+  | 'projects'
+  | 'memory'
+  | 'suggestions'
+  | 'glasshouse'
+  | 'status'
+  | 'settings';
 
 // Chat comes first in the menu and is not a page, see `ChatMode`.
 const pages = [
   { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
   { page: 'dashboard', icon: ChartColumn, label: 'App.Dashboard' },
+  { page: 'plan', icon: CalendarCheck, label: 'App.Plan' },
+  { page: 'projects', icon: FolderKanban, label: 'App.Projects' },
   { page: 'memory', icon: Brain, label: 'App.Memory' },
   { page: 'suggestions', icon: Lightbulb, label: 'App.Suggestions' },
   { page: 'status', icon: Activity, label: 'App.Status' },
@@ -343,6 +357,10 @@ export function App(): ReactNode {
               <StatusPage status={status} />
             ) : page === 'dashboard' ? (
               <DashboardPage status={status} onOpenSettings={() => openPage('settings')} />
+            ) : page === 'plan' ? (
+              <PlanPage />
+            ) : page === 'projects' ? (
+              <ProjectsPage />
             ) : page === 'glasshouse' ? (
               <GlasshousePage />
             ) : page === 'suggestions' ? (

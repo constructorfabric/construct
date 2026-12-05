@@ -13,6 +13,8 @@ test('the sidebar lists Chat, Glasshouse and the pages in their order, then New 
     'Chat',
     'Glasshouse',
     'My tracker',
+    'Plan',
+    'Projects',
     'Memory',
     'Suggestions',
     'Status',

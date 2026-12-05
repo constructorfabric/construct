@@ -671,5 +671,18 @@
   "EmptyChat.Morning": "Good morning, {{name}}",
   "EmptyChat.Afternoon": "Good afternoon, {{name}}",
   "EmptyChat.Evening": "Good evening, {{name}}",
-  "EmptyChat.Sub": "What can I take off your plate today?"
+  "EmptyChat.Sub": "What can I take off your plate today?",
+  "App.Plan": "Plan",
+  "App.Projects": "Projects",
+  "Plan.Title": "Plan",
+  "Plan.Today": "Today",
+  "Plan.Sample": "Sample data: goals and tasks are not collected yet.",
+  "Plan.Goals.day": "Goals of the day",
+  "Plan.Goals.week": "Goals of the week",
+  "Plan.Tasks": "Tasks",
+  "Plan.NoTasks": "No tasks are due in this period.",
+  "Plan.Due": "Due {{date}}",
+  "Plan.Late": "Late since {{date}}",
+  "Projects.Title": "Projects",
+  "Projects.Sample": "Sample data: projects are not collected yet."
 }
