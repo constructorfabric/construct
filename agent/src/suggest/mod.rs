@@ -543,9 +543,11 @@ impl Suggester {
     /// did not take the statement or kept nothing. The suggestion then stays open.
     pub fn add_item(&self, id: &str) -> Result<Suggestion, String> {
         let id = id.trim();
-        let suggestion = self
-            .inner
-            .store
+        // An erase that starts changes the epoch: nothing more is read, written or kept after it.
+        let (settings, store) = (&self.inner.settings, &self.inner.store);
+        let epoch = store.epoch();
+        let go = || settings.collection_on() && store.epoch() == epoch;
+        let suggestion = store
             .open_ones()
             .into_iter()
             .find(|s| s.id == id)
@@ -553,6 +555,9 @@ impl Suggester {
             .ok_or("no open suggestion with this option has this id")?;
         let profile = self.inner.profile.get().ok_or("Memory is not available")?;
         let before = profile.things().ok_or("Memory cannot be read now")?;
+        if !go() {
+            return Err("collection was switched off or erased meanwhile".into());
+        }
         // The links as the profile has them now: a thing forgotten since is dropped, a renamed one
         // is named as it is, and who asked is found by name when the finder could not.
         let mut now = suggestion.clone();
@@ -568,10 +573,6 @@ impl Suggester {
                 }
             }
         }
-        // An erase that starts changes the epoch: nothing more is written or kept after it.
-        let (settings, store) = (&self.inner.settings, &self.inner.store);
-        let epoch = store.epoch();
-        let go = || settings.collection_on() && store.epoch() == epoch;
         let stored = profile.remember(&[statement_of(&now)], &go)?;
         if !go() {
             return Err("collection was switched off or erased meanwhile".into());

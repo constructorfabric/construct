@@ -70,12 +70,21 @@ struct Host {
     two: Mutex<bool>,
     /// The person erases their data while the host works on the statement.
     erase: Mutex<Option<construct_agent::suggest::store::Suggestions>>,
+    /// The erase fires while the profile is read, not while it is written.
+    erase_on_read: Mutex<bool>,
+    /// A host that stores whatever `go` says, as one that missed the signal would.
+    ignores_go: Mutex<bool>,
 }
 
 impl Profile for Host {
     fn things(&self) -> Option<Vec<Link>> {
         if *self.down.lock().unwrap() {
             return None;
+        }
+        if let Some(store) = self.erase.lock().unwrap().as_ref()
+            && *self.erase_on_read.lock().unwrap()
+        {
+            store.erase().unwrap();
         }
         let mut extra: Vec<Value> = (0..*self.filler.lock().unwrap())
             .map(|i| {
@@ -95,10 +104,12 @@ impl Profile for Host {
             .lock()
             .unwrap()
             .extend(lines.iter().cloned());
-        if let Some(store) = self.erase.lock().unwrap().as_ref() {
+        if let Some(store) = self.erase.lock().unwrap().as_ref()
+            && !*self.erase_on_read.lock().unwrap()
+        {
             store.erase().unwrap();
         }
-        if *self.keeps_nothing.lock().unwrap() || !go() {
+        if *self.keeps_nothing.lock().unwrap() || (!go() && !*self.ignores_go.lock().unwrap()) {
             return Ok(0);
         }
         if *self.person_only.lock().unwrap() {
@@ -444,11 +455,27 @@ async fn a_sender_nobody_named_is_left_out_of_the_statement() {
 }
 
 #[tokio::test]
-async fn an_erase_during_the_host_call_keeps_nothing() {
+async fn an_erase_during_the_host_call_closes_nothing_even_when_the_host_stores() {
     let rig = Rig::new(json!(["n-atlas"]), true).await;
     let id = rig.only().id;
     *rig.host.erase.lock().unwrap() = Some(rig.suggest.store().clone());
+    *rig.host.ignores_go.lock().unwrap() = true;
+    let said = rig.host.statements.lock().unwrap().len();
     assert!(rig.suggest.add_item(&id).is_err());
-    assert!(rig.suggest.store().open_ones().is_empty());
+    // The host was reached and stored, so only the agent's own check stops the keep.
+    assert_eq!(rig.host.statements.lock().unwrap().len(), said + 1);
+    assert!(rig.suggest.store().all().is_empty());
+}
+
+#[tokio::test]
+async fn an_erase_while_the_profile_is_read_writes_nothing_to_memory() {
+    let rig = Rig::new(json!(["n-atlas"]), true).await;
+    let id = rig.only().id;
+    *rig.host.erase.lock().unwrap() = Some(rig.suggest.store().clone());
+    *rig.host.erase_on_read.lock().unwrap() = true;
+    *rig.host.ignores_go.lock().unwrap() = true;
+    assert!(rig.suggest.add_item(&id).is_err());
+    assert!(rig.host.statements.lock().unwrap().is_empty());
+    assert!(rig.host.commitments.lock().unwrap().is_empty());
     assert!(rig.suggest.store().all().is_empty());
 }
