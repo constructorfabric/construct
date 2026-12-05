@@ -112,6 +112,21 @@ jobs:
         env: *postgresql-download
         run: cargo test --locked
 
+  host-tests:
+    name: Agent host tests
+    # The bundled PostgreSQL needs glibc 2.36, which Ubuntu 22.04 lacks.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *protobuf-packages
+      - *protobuf-compiler
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test the agent with the real PostgreSQL and the Construct gear
+        env: *postgresql-download
+        run: cargo test --locked -p construct-agent --test manage_host -- --ignored
+
   app:
     name: App
     runs-on: ubuntu-22.04
