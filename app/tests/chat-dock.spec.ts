@@ -49,7 +49,7 @@ test('the empty chat shows the two starter cards that the app can answer, and th
   // Beside another page the head names the chat, and one button opens it as the page again.
   await sidebar(page).getByRole('button', { name: 'Memory', exact: true }).click();
   await expect(dock(page)).toHaveAttribute('data-mode', 'side');
-  await expect(dock(page).getByRole('heading', { level: 2, name: 'New chat' }).first()).toBeVisible();
+  await expect(dock(page).locator('header')).toContainText('New chat');
   await screenshotBothThemes(page, 'chat-empty-beside-page');
   await page.locator('#chat-expand').click();
   await expect(dock(page)).toHaveAttribute('data-mode', 'page');

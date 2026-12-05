@@ -46,7 +46,7 @@ export function ChatDock({
       {mode === 'page' && banner ? <div className={styles.banner}>{banner}</div> : null}
       {mode === 'side' ? (
         <header className={styles.head}>
-          <h2 className={styles.title}>{title === '' ? t('ConversationList.New') : title}</h2>
+          <span className={styles.title}>{title === '' ? t('ConversationList.New') : title}</span>
           <div className={styles.actions}>
             <Tooltip>
               <TooltipTrigger
