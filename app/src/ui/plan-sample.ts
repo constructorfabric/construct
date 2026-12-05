@@ -2,7 +2,6 @@ import { addDays, format, startOfDay } from 'date-fns';
 import { mondayOf } from './dashboard-period';
 import type { TrackerView } from './time-tracker';
 
-/** A goal of a day or of a week. */
 export interface Goal {
   readonly id: string;
   readonly text: string;
@@ -18,7 +17,6 @@ export interface PlanTask {
   readonly dueIn: number;
 }
 
-/** A project of the placeholder page. */
 export interface SampleProject {
   readonly id: string;
   readonly name: string;
@@ -57,7 +55,7 @@ export function goalsOf(view: TrackerView): readonly Goal[] {
 }
 
 /** The date a task is due, from the day the page is opened on. */
-export function dueDate(task: PlanTask, today: Date): Date {
+function dueDate(task: PlanTask, today: Date): Date {
   return addDays(startOfDay(today), task.dueIn);
 }
 

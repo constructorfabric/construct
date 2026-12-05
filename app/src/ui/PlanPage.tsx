@@ -33,7 +33,9 @@ export function PlanPage(): ReactNode {
           value={[view]}
           onValueChange={([next]) => {
             if (next === 'day' || next === 'week') {
+              // A period of the other kind starts from today, as in the Time tracker.
               setView(next);
+              setDay(today);
             }
           }}
           aria-label={t('TimeTracker.View')}
@@ -95,7 +97,7 @@ export function PlanPage(): ReactNode {
         <ul id="plan-goals" className={styles.planList}>
           {goals.map((goal) => (
             <li key={goal.id} className={styles.planRow}>
-              <input type="checkbox" checked={goal.done} readOnly aria-label={goal.text} />
+              <input type="checkbox" checked={goal.done} disabled aria-label={goal.text} />
               <span className={goal.done ? styles.planDone : undefined}>{goal.text}</span>
             </li>
           ))}
