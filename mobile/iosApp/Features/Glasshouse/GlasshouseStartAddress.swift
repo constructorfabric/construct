@@ -1,7 +1,8 @@
 import Foundation
 
 /// The address the Glasshouse page opens first. It is part of the build, set with `GLASSHOUSE_START_ADDRESS` in
-/// `project.yml`, and not a setting of the app. There is no built-in one: the page says so and the person types one.
+/// `project.yml`, and not a setting of the app. A build that sets it empty has none: the page says so and the person
+/// types one.
 enum GlasshouseStartAddress {
     static let infoKey = "ConstructGlasshouseStartAddress"
 

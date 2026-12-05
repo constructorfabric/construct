@@ -46,8 +46,9 @@ android {
         // The chat core is built for these two only; this keeps the 32-bit libraries of the JNA AAR out, so
         // a device of another ABI cannot install an app whose core would not load.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
-        // The address the Glasshouse page opens first. Empty means none: the page says so and the person types
-        // one. A build sets it with -PconstructGlasshouseStartAddress=<https address>; it is not a setting.
+        // The address the Glasshouse page opens first; `gradle.properties` holds the default. Empty means none: the
+        // page says so and the person types one. A build sets it with -PconstructGlasshouseStartAddress=<https
+        // address>; it is not a setting.
         val glasshouseStart = providers.gradleProperty("constructGlasshouseStartAddress").orElse("").get()
         buildConfigField(
             "String",

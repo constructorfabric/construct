@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Runs the Glasshouse page tests of the Android app on a disposable emulator, against the test server on this computer.
 
-Build the app and its tests first, so that the build has made the test certificates:
+Build the app and its tests first, so that the build has made the test certificates. The tests start on a page with
+no address, so the build sets an empty start address instead of the default one:
 
-    ./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest
+    ./gradlew -PconstructGlasshouseStartAddress= :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest
 
 then start an emulator and run:
 

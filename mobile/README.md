@@ -202,7 +202,8 @@ its address bar takes their place.
   bar, and a swipe from the edge of the screen goes back and forward too.
 - **Start address.** `GLASSHOUSE_START_ADDRESS` in `iosApp/project.yml` puts it into the build: the Info.plist key
   `ConstructGlasshouseStartAddress`, which `iosApp/GlasshouseInfo.plist` adds to the generated Info.plist (Xcode adds only
-  the keys it knows by itself). It is empty, so the page says there is none and the person types an address. It is not a
+  the keys it knows by itself). It is `https://studio-test.cfabric.org/`, the page of the test stand, so the page opens it
+  with no address typed; an empty value means none, and then the page says so and the person types an address. It is not a
   setting of the app. To build for an environment of your own without changing the file, give
   `GLASSHOUSE_START_ADDRESS=https://...` in the environment of `scripts/build-ios.sh`: it is passed to Xcode as a build
   setting, for the Simulator build and for the archive. A debug build takes `CONSTRUCT_GLASSHOUSE_START_ADDRESS` from its
@@ -324,8 +325,10 @@ sync: its address bar takes their place.
 - **Address bar.** One rounded bar with the lock (only for an `https` page that opened), the host and reload. Tapped,
   it shows the whole address and a clear button, and the keyboard's Go key opens it. A refused address stays in the bar
   and the message is under it. The system back goes back in the page while it can.
-- **Start address.** `-PconstructGlasshouseStartAddress=<https address>` (`gradle.properties`) puts it into the build.
-  It is empty, so the page says there is none and the person types an address. It is not a setting of the app.
+- **Start address.** `constructGlasshouseStartAddress` in `gradle.properties` puts it into the build. It is
+  `https://studio-test.cfabric.org/`, the page of the test stand, so the page opens it with no address typed.
+  `-PconstructGlasshouseStartAddress=<https address>` builds for an environment of your own, and an empty value means
+  none: the page says so and the person types an address. It is not a setting of the app.
 - **User-Agent.** `Construct/<version>` goes last on the web view's own User-Agent, where `<version>` is the app's
   `versionName`; it is set before the first load, so the page, its scripts and its pictures all carry it.
 - **Cookies.** The web views of an app share one `CookieManager` jar, kept in the app's own data, so it is not the
@@ -375,10 +378,11 @@ debug resources, and `src/debug/res/xml/network_security_config.xml` trusts it t
 that is not debuggable ignores. The second certificate is trusted by nothing and stands for a site that cannot be trusted.
 `scripts/glasshouse_test_server.py` serves the made-up pages with them and logs what it was asked for; the tests read
 that log through the same connection. To run everything on an emulator that is yours alone (the tests turn its network
-off and on), and to take a screenshot of each state in both themes:
+off and on), and to take a screenshot of each state in both themes. The tests start on a page with no address, so the
+build for them sets an empty start address instead of the default one:
 
 ```sh
-./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest
+./gradlew -PconstructGlasshouseStartAddress= :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest
 python3 scripts/test-glasshouse.py --device emulator-5554 --screenshots <folder>
 ```
 
