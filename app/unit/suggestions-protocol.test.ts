@@ -11,6 +11,8 @@ import {
   parseDismissReply,
   parseSuggestionsReply,
   replyLine,
+  chooseLine,
+  isOptionId,
   withReplying,
 } from '../src/suggestions-protocol';
 import type { Suggestion } from '../src/suggestions-protocol';
@@ -176,6 +178,17 @@ describe('the page model', () => {
     });
   });
 
+  it('puts an option in a command: Add as my item by its own, any other as one JSON line', () => {
+    expect(chooseLine('00000000000000aa', 'add_item')).toBe('suggestion-add-item 00000000000000aa');
+    expect(chooseLine('00000000000000aa', 'do_it')).toBe(
+      'suggestion-run {"id":"00000000000000aa","option":"do_it"}',
+    );
+    expect(['do_it', 'create_task', 'add_item'].every(isOptionId)).toBe(true);
+    for (const option of ['', 'Do it', 'do it\nsettings-get', '1x', 'a'.repeat(40), 7, undefined]) {
+      expect(isOptionId(option)).toBe(false);
+    }
+  });
+
   it('keeps the final message of a done run', () => {
     const [done] = read(one('open', '1', { status: 'done', message: 'The deck is ready.' }));
     expect(done?.run).toEqual({ status: 'done', message: 'The deck is ready.' });
@@ -203,5 +216,12 @@ describe('the page model', () => {
     expect(groupOf(shown[0] as Suggestion)).toBe('running');
     expect(shown[1]).toBe(all[1]);
     expect(canReply(shown[0] as Suggestion)).toBe(false);
+  });
+
+  it('shows a suggestion with no run yet as running while its first run is answered', () => {
+    const all = read(one('open', '1'), one('open', '2'));
+    const shown = withReplying(all, new Set(['1']));
+    expect(groupOf(shown[0] as Suggestion)).toBe('running');
+    expect(groupOf(shown[1] as Suggestion)).toBe('new');
   });
 });
