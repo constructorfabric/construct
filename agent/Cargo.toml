@@ -58,6 +58,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { version = "1", features = ["derive"] }
 figment = "0.10"
 tokio-util = "0.7"
+# The warnings of the host's gears go to the agent's log; the one copy the gear crates build.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 futures-util = "0.3"
 # The local time zone for the days of the dashboard tool: `time` refuses to read the local offset in
 # a process with several threads, and `chrono` reads it for every date.

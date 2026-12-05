@@ -173,6 +173,7 @@ impl Host {
         model: Option<(&Settings, &ModelState)>,
         abort: &CancellationToken,
     ) -> anyhow::Result<Self> {
+        log_gear_warnings();
         let connection_file = paths.connection_file();
         create_private_dir(&paths.runtime_dir)?;
         // A file left by a host that is gone names a dead port next to a token nobody serves.
@@ -288,6 +289,18 @@ impl Host {
             }
         }
     }
+}
+
+/// Send the warnings and errors of the gears to the agent's log. The toolkit's runtime installs
+/// no log of its own when it is started like this, so without one a gear that fails again and
+/// again (an erasure that never ends, for one) leaves nothing to read. A second call changes
+/// nothing: the first subscriber stays.
+fn log_gear_warnings() {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+        .with_writer(io::stderr)
+        .with_ansi(false)
+        .try_init();
 }
 
 /// The toolkit configuration of the host, built in memory.
