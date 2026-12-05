@@ -302,8 +302,12 @@ impl Suggestions {
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn keep_item(&self, id: &str, links: &[Link]) -> io::Result<Option<Suggestion>> {
-        let epoch = self.epoch();
+    pub fn keep_item(
+        &self,
+        epoch: u64,
+        id: &str,
+        links: &[Link],
+    ) -> io::Result<Option<Suggestion>> {
         self.change(epoch, id, |s| {
             if s.state != State::Open {
                 return false;

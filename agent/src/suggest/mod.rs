@@ -158,11 +158,14 @@ impl Suggester {
         let Some(profile) = self.inner.profile.get().cloned() else {
             return Vec::new();
         };
-        tokio::task::spawn_blocking(move || profile.things())
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+        // The finder sees the first things by kind; Add as my item reads them all.
+        tokio::task::spawn_blocking(move || {
+            let mut things = profile.things().unwrap_or_default();
+            things.truncate(profile::MAX_THINGS);
+            things
+        })
+        .await
+        .unwrap_or_default()
     }
 
     #[must_use]
@@ -565,8 +568,14 @@ impl Suggester {
                 }
             }
         }
-        let settings = &self.inner.settings;
-        profile.remember(&[statement_of(&now)], &|| settings.collection_on())?;
+        // An erase that starts changes the epoch: nothing more is written or kept after it.
+        let (settings, store) = (&self.inner.settings, &self.inner.store);
+        let epoch = store.epoch();
+        let go = || settings.collection_on() && store.epoch() == epoch;
+        let stored = profile.remember(&[statement_of(&now)], &go)?;
+        if !go() {
+            return Err("collection was switched off or erased meanwhile".into());
+        }
         let after = profile.things().ok_or("Memory cannot be read now")?;
         // The commitment is the one that is new; failing that, one the profile already had in
         // these words. A fact that is no commitment (a person alone) keeps nothing.
@@ -581,7 +590,12 @@ impl Suggester {
             .iter()
             .find(|t| flat(&t.name).to_lowercase() == wanted)
             .copied()
-            .or_else(|| if let [one] = new[..] { Some(one) } else { None })
+            // Only one new commitment is this statement's when the host stored something; with
+            // another writer's among them there are two, and none is guessed.
+            .or_else(|| match new[..] {
+                [one] if stored > 0 => Some(one),
+                _ => None,
+            })
             .or_else(|| {
                 after
                     .iter()
@@ -590,8 +604,9 @@ impl Suggester {
             })
             .cloned()
             .ok_or("Memory did not keep it as a commitment")?;
+        now.links.retain(|l| l.id != commitment.id);
         now.links.push(commitment);
-        match self.inner.store.keep_item(id, &now.links) {
+        match self.inner.store.keep_item(epoch, id, &now.links) {
             Ok(Some(kept)) => Ok(kept),
             Ok(None) => Err("no open suggestion has this id".into()),
             Err(_) => Err("the suggestions file could not be written".into()),
@@ -754,7 +769,13 @@ fn statement_of(suggestion: &Suggestion) -> String {
             .join(", ")
     };
     let what = flat(&suggestion.what);
+    // `keep` stores "someone" when the message names no one.
     let from = flat(&suggestion.from);
+    let from = if from.eq_ignore_ascii_case("someone") {
+        String::new()
+    } else {
+        from
+    };
     let mut out = match suggestion.kind {
         Kind::Request if !from.is_empty() => {
             format!("I have a commitment to {what}, asked by {from}.")

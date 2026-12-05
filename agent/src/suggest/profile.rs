@@ -58,7 +58,6 @@ pub fn things_of(body: &Value) -> Vec<Link> {
     }
     // The nodes a suggestion links to first, so a long list of commitments cannot push them out.
     out.sort_by_key(|t| KINDS.iter().position(|k| *k == t.kind));
-    out.truncate(MAX_THINGS);
     out
 }
 

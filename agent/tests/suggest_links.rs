@@ -64,6 +64,12 @@ struct Host {
     rewords: Mutex<bool>,
     /// Nodes the person has forgotten since the finder saw them.
     gone: Mutex<Vec<String>>,
+    /// Profile nodes besides the fixed ones, as a long profile has.
+    filler: Mutex<usize>,
+    /// Another writer's commitment lands next to this statement's.
+    two: Mutex<bool>,
+    /// The person erases their data while the host works on the statement.
+    erase: Mutex<Option<construct_agent::suggest::store::Suggestions>>,
 }
 
 impl Profile for Host {
@@ -71,10 +77,14 @@ impl Profile for Host {
         if *self.down.lock().unwrap() {
             return None;
         }
-        Some(things_of(&profile_body(
-            &self.commitments.lock().unwrap(),
-            &self.gone.lock().unwrap(),
-        )))
+        let mut extra: Vec<Value> = (0..*self.filler.lock().unwrap())
+            .map(|i| {
+                json!({ "fact_id": format!("f-{i}"), "entity_kind": "person",
+                        "value": { "name": format!("Filler {i}") } })
+            })
+            .collect();
+        extra.extend(self.commitments.lock().unwrap().iter().cloned());
+        Some(things_of(&profile_body(&extra, &self.gone.lock().unwrap())))
     }
 
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Result<u64, String> {
@@ -85,6 +95,9 @@ impl Profile for Host {
             .lock()
             .unwrap()
             .extend(lines.iter().cloned());
+        if let Some(store) = self.erase.lock().unwrap().as_ref() {
+            store.erase().unwrap();
+        }
         if *self.keeps_nothing.lock().unwrap() || !go() {
             return Ok(0);
         }
@@ -101,6 +114,13 @@ impl Profile for Host {
             "value": { "kind": "action", "text": text },
             "owner": "n-atlas", "stored_at": "2026-12-05T10:00:00Z",
         }));
+        if *self.two.lock().unwrap() {
+            self.commitments.lock().unwrap().push(json!({
+                "fact_id": "n-other", "entity_kind": "commitment", "property": "commitment",
+                "value": { "kind": "action", "text": "Water the plants" },
+                "stored_at": "2026-12-05T10:00:01Z",
+            }));
+        }
         Ok(1)
     }
 }
@@ -396,4 +416,39 @@ fn the_command_is_served_over_the_socket() {
     let kept = ask(&format!("suggestion-add-item {id}"));
     assert_eq!(kept["suggestion"]["state"], "closed", "{kept}");
     assert_eq!(kept["suggestion"]["links"][1]["id"], "n-commitment");
+}
+
+#[tokio::test]
+async fn a_commitment_past_a_long_profile_is_still_found_and_linked() {
+    let rig = Rig::new(json!(["n-anna", "n-atlas"]), true).await;
+    *rig.host.filler.lock().unwrap() = 400;
+    let kept = rig.suggest.add_item(&rig.only().id).unwrap();
+    assert_eq!(ids(&kept.links), ["n-anna", "n-atlas", "n-commitment"]);
+}
+
+#[tokio::test]
+async fn two_new_commitments_with_none_in_our_words_keep_nothing() {
+    let rig = Rig::new(json!(["n-atlas"]), true).await;
+    *rig.host.rewords.lock().unwrap() = true;
+    *rig.host.two.lock().unwrap() = true;
+    assert!(rig.suggest.add_item(&rig.only().id).is_err());
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn a_sender_nobody_named_is_left_out_of_the_statement() {
+    let rig = Rig::new_from("someone", json!(["n-atlas"]), true).await;
+    rig.suggest.add_item(&rig.only().id).unwrap();
+    let said = rig.host.statements.lock().unwrap().clone();
+    assert!(!said[0].contains("asked by"), "{}", said[0]);
+}
+
+#[tokio::test]
+async fn an_erase_during_the_host_call_keeps_nothing() {
+    let rig = Rig::new(json!(["n-atlas"]), true).await;
+    let id = rig.only().id;
+    *rig.host.erase.lock().unwrap() = Some(rig.suggest.store().clone());
+    assert!(rig.suggest.add_item(&id).is_err());
+    assert!(rig.suggest.store().open_ones().is_empty());
+    assert!(rig.suggest.store().all().is_empty());
 }
