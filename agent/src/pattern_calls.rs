@@ -63,6 +63,10 @@ pub struct Pattern {
     pub id: String,
     pub text: String,
     pub quotes: Vec<Quote>,
+    /// The call gave no usable answer, so this is the guess as it stands: the next read that has a
+    /// new session writes it again, whatever that session touches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fallback: bool,
 }
 
 /// What a read leaves.
@@ -79,8 +83,11 @@ pub struct State {
 pub struct Report {
     /// The sessions that were new, or had new turns.
     pub new_sessions: usize,
-    /// The ids of the patterns that were written again, one call each.
+    /// The ids of the patterns the model wrote again, one call each.
     pub rewritten: Vec<String>,
+    /// The ids of the patterns whose call gave no usable answer; they are the guess as it stands
+    /// and are tried again by the next read that has a new session.
+    pub fell_back: Vec<String>,
     /// The read was stopped; nothing was kept.
     pub stopped: bool,
 }
@@ -221,6 +228,7 @@ fn read_answer(
         id: guess.id.clone(),
         text,
         quotes,
+        fallback: false,
     })
 }
 
@@ -242,6 +250,7 @@ fn fallback(guess: &Guess) -> Pattern {
         id: guess.id.clone(),
         text: cut(&guess.text),
         quotes: own_quotes(guess),
+        fallback: true,
     }
 }
 
@@ -342,7 +351,7 @@ pub async fn read_new(
             .iter()
             .any(|e| touched.contains(&e.session));
         match state.patterns.iter().find(|p| p.id == guess.id) {
-            Some(pattern) if !hit => patterns.push(pattern.clone()),
+            Some(pattern) if !hit && !pattern.fallback => patterns.push(pattern.clone()),
             _ => again.push(guess),
         }
     }
@@ -359,7 +368,11 @@ pub async fn read_new(
         )
         .await;
         for pattern in written {
-            report.rewritten.push(pattern.id.clone());
+            if pattern.fallback {
+                report.fell_back.push(pattern.id.clone());
+            } else {
+                report.rewritten.push(pattern.id.clone());
+            }
             patterns.push(pattern);
         }
     }
@@ -788,5 +801,59 @@ mod tests {
         assert!(report.stopped);
         assert_eq!(fake.calls("pattern").len(), 1);
         assert_eq!(load(&stand.workspace), State::default());
+    }
+
+    #[tokio::test]
+    async fn a_pattern_that_fell_back_is_written_again_by_the_next_read_with_a_new_session() {
+        let stand = Stand::new("retry");
+        let down = Reply(|| Answer::Unavailable);
+        let listed = [
+            stand.session("a", 1, 1, "person: put the deck in markdown first"),
+            stand.session("b", 2, 2, "person: the deck again, markdown first"),
+        ];
+        // The guess check needs the model; only the pattern call is down, so this reads as the
+        // pattern phase of a read does.
+        let guesses = Fake::default();
+        let first = {
+            let ask = Split {
+                guesses: &guesses,
+                patterns: &down,
+            };
+            stand.read(&listed, &ask).await
+        };
+        assert!(first.rewritten.is_empty());
+        assert_eq!(first.fell_back, [id_of(DECKS)]);
+        let kept = load(&stand.workspace);
+        assert!(kept.patterns[0].fallback);
+        stand.end_run();
+
+        // No new session: nothing is asked, the fallback stays.
+        assert_eq!(stand.read(&listed, &guesses).await, Report::default());
+
+        // A new session about tests, not decks: the model is up now, and the decks pattern is
+        // written for real.
+        let mut next = listed.to_vec();
+        next.push(stand.session("c", 3, 3, "person: run the test suite before the push"));
+        let report = stand.read(&next, &guesses).await;
+        assert!(report.fell_back.is_empty());
+        assert_eq!(report.rewritten, [id_of(DECKS)]);
+        assert!(!load(&stand.workspace).patterns[0].fallback);
+    }
+
+    /// Answers the pattern calls with one model and everything else with another.
+    struct Split<'a> {
+        guesses: &'a dyn Ask,
+        patterns: &'a dyn Ask,
+    }
+
+    #[async_trait]
+    impl Ask for Split<'_> {
+        async fn ask(&self, system: &str, user: &str) -> Answer {
+            if system == INSTRUCTION {
+                self.patterns.ask(system, user).await
+            } else {
+                self.guesses.ask(system, user).await
+            }
+        }
     }
 }
