@@ -28,7 +28,6 @@ import type { ChatMode } from './ChatDock';
 import { ChatPage } from './ChatPage';
 import type { ThreadPositions } from './ChatPage';
 import styles from './app.module.css';
-import { ConsentDialog } from './ConsentDialog';
 import { AgentStatusLine } from './components/AgentStatusLine';
 import { ConnectorIndicators } from './components/ConnectorIndicators';
 import { MenuItem } from './components/MenuItem';
@@ -40,6 +39,7 @@ import { GlasshousePage } from './GlasshousePage';
 import { LinkPanel } from './LinkPanel';
 import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
+import { Onboarding } from './Onboarding';
 import { SettingsPage } from './SettingsPage';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
@@ -49,6 +49,7 @@ import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
 import { useSuggestions } from './useSuggestions';
+import { useOnboarding } from './useOnboarding';
 
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
 type Page = 'dashboard' | 'memory' | 'suggestions' | 'glasshouse' | 'status' | 'settings';
@@ -110,8 +111,14 @@ export function App(): ReactNode {
   const erasing = useErasing(chat.reload);
   // A link of a chat answer opens beside the chat; the page stays while another page is open.
   const linkPanel = useLinkPanel();
-  // On first start nothing is collected until the person answers; allowing opens the Time tracker.
+  // On first start the chat walks the person through the tools, connecting them and the first
+  // read. Nothing is collected until the first step is answered; the end opens Memory.
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
+  const onboarding = useOnboarding(consent.sources, consent.switchOn, status);
+  const openMemory = (): void => {
+    consent.done();
+    openPage('memory');
+  };
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
     if (chatMode !== 'closed') {
@@ -284,6 +291,16 @@ export function App(): ReactNode {
               userName={userName}
               focusToken={focusToken}
               asPage={chatIsPage}
+              onboarding={
+                consent.sources === null ? null : (
+                  <Onboarding
+                    onboarding={onboarding}
+                    status={status}
+                    onOpenMemory={openMemory}
+                    onClose={consent.done}
+                  />
+                )
+              }
               onScreen={chatMode !== 'closed'}
               onOpenSettings={() => {
                 openPage('settings');
@@ -333,19 +350,6 @@ export function App(): ReactNode {
           <AskBar onOpen={() => showChat('side')} />
         ) : null}
       </SidebarInset>
-      {consent.sources === null ? null : (
-        <ConsentDialog
-          sources={consent.sources}
-          switchOn={consent.switchOn}
-          status={status}
-          onAnswered={(collecting) => {
-            consent.done();
-            if (collecting) {
-              openPage('dashboard');
-            }
-          }}
-        />
-      )}
     </SidebarProvider>
   );
 }

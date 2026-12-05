@@ -1026,3 +1026,21 @@
   justify-content: space-between;
   gap: var(--space-4);
 }
+
+.onboarding {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.onboardingStep {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.onboardingActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
