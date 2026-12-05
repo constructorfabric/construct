@@ -1,9 +1,21 @@
 import { isRecord, parseLine, replyError } from './agent-json';
 
-/** Where a suggestion stands, as the agent names it: `open` is new, `running` has a run going. */
-export type SuggestionState = 'open' | 'running' | 'closed' | 'dismissed';
+/** Where a suggestion stands, as the agent names it. */
+export type SuggestionState = 'open' | 'closed' | 'dismissed';
 
-const states: readonly SuggestionState[] = ['open', 'running', 'closed', 'dismissed'];
+const states: readonly SuggestionState[] = ['open', 'closed', 'dismissed'];
+
+/** How the run of an option stands, as the agent names it. */
+export type RunStatus = 'running' | 'done' | 'failed';
+
+const runStatuses: readonly RunStatus[] = ['running', 'done', 'failed'];
+
+/** The last run of an option on a suggestion; the agent sends none for a suggestion with no run. */
+export interface SuggestionRun {
+  readonly status: RunStatus;
+  /** One line of why while the run failed. */
+  readonly message: string;
+}
 
 export interface SuggestionChoice {
   readonly id: string;
@@ -34,6 +46,7 @@ export interface Suggestion {
   /** Empty until the agent links suggestions to the profile. */
   readonly links: readonly SuggestionLink[];
   readonly state: SuggestionState;
+  readonly run: SuggestionRun | null;
 }
 
 export type SuggestionsResult =
@@ -84,6 +97,14 @@ function parseLink(value: unknown): SuggestionLink | null {
   return { id: value.id, name: value.name };
 }
 
+function parseRun(value: unknown): SuggestionRun | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const status = runStatuses.find((known) => known === value.status);
+  return status === undefined ? null : { status, message: text(value.message) };
+}
+
 function parseSuggestion(value: unknown): Suggestion {
   if (
     !isRecord(value) ||
@@ -107,6 +128,7 @@ function parseSuggestion(value: unknown): Suggestion {
     choices: choices.map(parseChoice).filter((choice) => choice !== null),
     links: links.map(parseLink).filter((link) => link !== null),
     state: value.state as SuggestionState,
+    run: parseRun(value.run),
   };
 }
 
@@ -137,15 +159,44 @@ export function parseDismissReply(line: string): SuggestionDismissResult {
 }
 
 /** The groups of the page, in the order they show. */
-export const stateOrder: readonly SuggestionState[] = ['open', 'running', 'closed', 'dismissed'];
+export type SuggestionGroup = 'new' | 'running' | 'done' | 'dismissed';
 
-/** The suggestions of each state, in the order the agent gave them (newest first). */
-export function groupByState(
+export const groupOrder: readonly SuggestionGroup[] = ['new', 'running', 'done', 'dismissed'];
+
+/**
+ * The group a suggestion shows in. An open one is new until a run starts; a run that failed puts
+ * it back among the new ones, with its options to choose again. A run that ended, or a suggestion
+ * the person closed, is done.
+ */
+export function groupOf(suggestion: Suggestion): SuggestionGroup {
+  if (suggestion.state === 'dismissed') {
+    return 'dismissed';
+  }
+  if (suggestion.state === 'closed') {
+    return 'done';
+  }
+  switch (suggestion.run?.status) {
+    case 'running':
+      return 'running';
+    case 'done':
+      return 'done';
+    default:
+      return 'new';
+  }
+}
+
+/** How many suggestions are new; the sidebar shows it. */
+export function newCount(suggestions: readonly Suggestion[]): number {
+  return suggestions.filter((s) => groupOf(s) === 'new').length;
+}
+
+/** The suggestions of each group, in the order the agent gave them (newest first). */
+export function groupSuggestions(
   suggestions: readonly Suggestion[],
-): readonly { readonly state: SuggestionState; readonly items: readonly Suggestion[] }[] {
-  return stateOrder
-    .map((state) => ({ state, items: suggestions.filter((s) => s.state === state) }))
-    .filter((group) => group.items.length > 0);
+): readonly { readonly group: SuggestionGroup; readonly items: readonly Suggestion[] }[] {
+  return groupOrder
+    .map((group) => ({ group, items: suggestions.filter((s) => groupOf(s) === group) }))
+    .filter((entry) => entry.items.length > 0);
 }
 
 /** The options of a suggestion with Dismiss last. */

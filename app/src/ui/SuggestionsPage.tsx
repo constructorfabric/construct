@@ -14,11 +14,12 @@ import {
   Text,
 } from '@gears-frontx/ui-kit';
 import type { ReactNode } from 'react';
-import { groupByState, orderedChoices } from '../suggestions-protocol';
+import { groupOf, groupSuggestions, orderedChoices } from '../suggestions-protocol';
 import type { Suggestion } from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
+import { connectorName } from './connector-name';
 import { agoText } from './memory-model';
 import type { SuggestionsState } from './useSuggestions';
 
@@ -39,12 +40,9 @@ function SuggestionCard({
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
   const choices = orderedChoices(suggestion.choices);
+  const group = groupOf(suggestion);
   return (
-    <Card
-      className={styles.suggestionCard}
-      data-suggestion={suggestion.id}
-      data-state={suggestion.state}
-    >
+    <Card className={styles.suggestionCard} data-suggestion={suggestion.id} data-group={group}>
       <CardHeader>
         <CardTitle render={<h3 />}>{suggestion.what}</CardTitle>
         <Text typography="meta" tone="muted">
@@ -57,7 +55,7 @@ function SuggestionCard({
         {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
         <Text typography="meta" tone="muted">
           {t('SuggestionsPage.Where', {
-            source: suggestion.source,
+            source: connectorName(suggestion.source),
             time: whenText(suggestion.time),
           })}
         </Text>
@@ -82,16 +80,23 @@ function SuggestionCard({
             ))}
           </div>
         )}
-        {suggestion.state === 'open' && choices.length > 0 && (
+        {group === 'running' && (
+          <Text typography="meta" tone="muted" id={`suggestion-${suggestion.id}-running`}>
+            {t('SuggestionsPage.Running')}
+          </Text>
+        )}
+        {group === 'new' && suggestion.run?.status === 'failed' && (
+          <Text typography="meta" tone="muted" id={`suggestion-${suggestion.id}-failed`}>
+            {t('SuggestionsPage.RunFailed', { reason: suggestion.run.message })}
+          </Text>
+        )}
+        {group === 'new' && choices.length > 0 && (
           <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
-            {choices.map((choice) => {
-              const available = choice.id === 'dismiss';
-              return (
+            {choices.map((choice) =>
+              choice.id === 'dismiss' ? (
                 <li key={choice.id} data-option={choice.id}>
                   <Button
-                    variant={available ? 'outline' : 'secondary'}
-                    disabled={!available}
-                    title={available ? undefined : t('SuggestionsPage.Soon')}
+                    variant="outline"
                     onClick={() => {
                       onDismiss(suggestion.id);
                     }}
@@ -102,8 +107,18 @@ function SuggestionCard({
                     {choice.does}
                   </Text>
                 </li>
-              );
-            })}
+              ) : (
+                // The agent has no command yet that starts the run of an option from the app.
+                <li key={choice.id} data-option={choice.id}>
+                  <Button variant="secondary" disabled title={t('SuggestionsPage.Soon')}>
+                    {choice.label}
+                  </Button>
+                  <Text typography="meta" tone="muted" render={<span />}>
+                    {choice.does}
+                  </Text>
+                </li>
+              ),
+            )}
           </ul>
         )}
         {failure !== null && (
@@ -126,7 +141,7 @@ export function SuggestionsPage({
   readonly onDismiss: (id: string) => void;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
-  const groups = state.kind === 'ready' ? groupByState(state.suggestions) : [];
+  const groups = state.kind === 'ready' ? groupSuggestions(state.suggestions) : [];
   return (
     <>
       <Heading typography="display" render={<h1 />}>
@@ -153,13 +168,13 @@ export function SuggestionsPage({
         {state.kind === 'ready' &&
           groups.map((group) => (
             <section
-              key={group.state}
+              key={group.group}
               className={styles.suggestionGroup}
-              aria-labelledby={`suggestions-${group.state}`}
-              data-group={group.state}
+              aria-labelledby={`suggestions-${group.group}`}
+              data-group={group.group}
             >
-              <Heading typography="heading-2" render={<h2 id={`suggestions-${group.state}`} />}>
-                {t(`SuggestionsPage.Group.${group.state}`)}{' '}
+              <Heading typography="heading-2" render={<h2 id={`suggestions-${group.group}`} />}>
+                {t(`SuggestionsPage.Group.${group.group}`)}{' '}
                 <Badge variant="secondary">{group.items.length}</Badge>
               </Heading>
               {group.items.map((suggestion) => (

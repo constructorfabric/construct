@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   dismissLine,
-  groupByState,
+  groupOf,
+  groupSuggestions,
   isSuggestionId,
+  newCount,
   orderedChoices,
   parseDismissReply,
   parseSuggestionsReply,
 } from '../src/suggestions-protocol';
+import type { Suggestion } from '../src/suggestions-protocol';
 
-const one = (state: string, id = '00000000000000aa') => ({
+const one = (state: string, id = '00000000000000aa', run?: unknown) => ({
   id,
   kind: 'request',
   from: 'Anna',
@@ -23,7 +26,16 @@ const one = (state: string, id = '00000000000000aa') => ({
     { id: 'do_it', label: 'Do it', does: 'Runs it.' },
   ],
   state,
+  ...(run === undefined ? {} : { run }),
 });
+
+function read(...suggestions: unknown[]): readonly Suggestion[] {
+  const parsed = parseSuggestionsReply(JSON.stringify({ suggestions }));
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+  return parsed.suggestions;
+}
 
 describe('the suggestions reply', () => {
   it('is read with its options, and no links when the agent sends none', () => {
@@ -51,6 +63,21 @@ describe('the suggestions reply', () => {
   it('refuses a suggestion with a state it does not know', () => {
     expect(() => parseSuggestionsReply(JSON.stringify({ suggestions: [one('lost')] }))).toThrow();
     expect(() => parseSuggestionsReply('{"nothing":1}')).toThrow();
+    // A run is not a state of the suggestion: the agent keeps it beside the state.
+    expect(() =>
+      parseSuggestionsReply(JSON.stringify({ suggestions: [one('running')] })),
+    ).toThrow();
+  });
+
+  it('keeps the status of a run, and no run for one the agent does not describe', () => {
+    const [failed, plain, odd] = read(
+      one('open', '1', { option: 'do_it', status: 'failed', message: 'stopped by the person' }),
+      one('open', '2'),
+      one('open', '3', { status: 'lost' }),
+    );
+    expect(failed?.run).toEqual({ status: 'failed', message: 'stopped by the person' });
+    expect(plain?.run).toBeNull();
+    expect(odd?.run).toBeNull();
   });
 });
 
@@ -68,20 +95,43 @@ describe('the dismiss reply', () => {
 
 describe('the page model', () => {
   it('groups new first, then running, done and dismissed, and skips empty groups', () => {
-    const parsed = parseSuggestionsReply(
-      JSON.stringify({
-        suggestions: [
-          one('dismissed', '1'),
-          one('open', '2'),
-          one('closed', '3'),
-          one('open', '4'),
-        ],
-      }),
+    const groups = groupSuggestions(
+      read(one('dismissed', '1'), one('open', '2'), one('closed', '3'), one('open', '4')),
     );
-    if (!parsed.ok) throw new Error('not ok');
-    const groups = groupByState(parsed.suggestions);
-    expect(groups.map((g) => g.state)).toEqual(['open', 'closed', 'dismissed']);
+    expect(groups.map((g) => g.group)).toEqual(['new', 'done', 'dismissed']);
     expect(groups[0]?.items.map((s) => s.id)).toEqual(['2', '4']);
+    expect(groupSuggestions([])).toEqual([]);
+  });
+
+  it('puts an open suggestion by its run: running, done, or new again after a failure', () => {
+    const [none, running, done, failed, closed, dismissed] = read(
+      one('open', '1'),
+      one('open', '2', { status: 'running' }),
+      one('open', '3', { status: 'done', message: 'Sent.' }),
+      one('open', '4', { status: 'failed', message: 'no folder' }),
+      one('closed', '5', { status: 'done' }),
+      one('dismissed', '6', { status: 'failed' }),
+    );
+    expect([none, running, done, failed, closed, dismissed].map((s) => s && groupOf(s))).toEqual([
+      'new',
+      'running',
+      'done',
+      'new',
+      'done',
+      'dismissed',
+    ]);
+  });
+
+  it('counts only the new ones, for the sidebar', () => {
+    const all = read(
+      one('open', '1'),
+      one('open', '2', { status: 'running' }),
+      one('open', '3', { status: 'failed', message: 'x' }),
+      one('closed', '4'),
+      one('dismissed', '5'),
+    );
+    expect(newCount(all)).toBe(2);
+    expect(newCount([])).toBe(0);
   });
 
   it('puts Dismiss last among the options', () => {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { newCount as countNew } from '../suggestions-protocol';
 import type { Suggestion } from '../suggestions-protocol';
 
 /** How often the app asks for the suggestions while the agent runs, so the count stays current. */
@@ -65,7 +66,6 @@ export function useSuggestions(running: boolean): Suggestions {
     },
     [read],
   );
-  const newCount =
-    state.kind === 'ready' ? state.suggestions.filter((s) => s.state === 'open').length : 0;
+  const newCount = state.kind === 'ready' ? countNew(state.suggestions) : 0;
   return { state, newCount, dismiss };
 }
