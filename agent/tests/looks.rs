@@ -709,6 +709,7 @@ fn the_list_of_the_agents_own_stores_reaches_the_looks() {
         None,
         Some(&rig.times),
         None,
+        None,
         runtime.handle(),
     );
     let failed = stores.erase();

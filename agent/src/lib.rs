@@ -76,6 +76,8 @@ pub mod session_files;
 pub mod session_notes;
 #[cfg(unix)]
 pub mod settings;
+#[cfg(unix)]
+pub mod suggest;
 mod sync;
 #[cfg(unix)]
 pub mod workspace;
