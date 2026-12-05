@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::sync::lock;
 
 const FILE: &str = "suggestions.json";
+/// The extension a file that does not parse is renamed to.
+const BROKEN: &str = "broken";
 /// The most suggestions kept, whatever their state.
 pub const MAX_SUGGESTIONS: usize = 500;
 /// The most other places one suggestion remembers it was seen in.
@@ -128,10 +130,15 @@ impl Suggestions {
     #[must_use]
     pub fn open(data_dir: &Path) -> Self {
         let path = data_dir.join(FILE);
-        let list = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let list = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+                // A file that does not parse is kept aside, not overwritten by the next write: it
+                // holds the ids of the dismissed suggestions. `erase` removes it too.
+                let _ = fs::rename(&path, path.with_extension(BROKEN));
+                Vec::new()
+            }),
+            Err(_) => Vec::new(),
+        };
         Self {
             path: Some(path),
             inner: Arc::new(Mutex::new(Inner { list, epoch: 0 })),
@@ -209,26 +216,22 @@ impl Suggestions {
 
     /// Moves an open suggestion to `state`. A dismissed or closed one stays as it is.
     ///
+    /// Returns the suggestion after the change, `None` when no open one has this id.
+    ///
     /// # Errors
     /// When the file cannot be written.
-    ///
-    /// Returns the suggestion after the change, `None` when no open one has this id.
     pub fn settle(&self, id: &str, state: State) -> io::Result<Option<Suggestion>> {
         let epoch = self.epoch();
         let mut done = None;
-        self.change(epoch, id, |s| {
+        let changed = self.change(epoch, id, |s| {
             if s.state != State::Open {
                 return false;
             }
             s.state = state;
+            done = Some(s.clone());
             true
         })?;
-        for s in &lock(&self.inner).list {
-            if s.id == id && s.state == state {
-                done = Some(s.clone());
-            }
-        }
-        Ok(done)
+        Ok(if changed { done } else { None })
     }
 
     fn change(
@@ -253,10 +256,10 @@ impl Suggestions {
         Ok(true)
     }
 
-    /// Removes the file and forgets every suggestion.
+    /// Removes the files and forgets every suggestion.
     ///
     /// # Errors
-    /// When the file cannot be removed.
+    /// When a file cannot be removed.
     pub fn erase(&self) -> io::Result<()> {
         let mut inner = lock(&self.inner);
         inner.epoch += 1;
@@ -264,11 +267,20 @@ impl Suggestions {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
+        // The file, what a failed write left, and what an unreadable file was moved to.
+        let mut failed = None;
+        for file in [
+            path.clone(),
+            path.with_extension("tmp"),
+            path.with_extension(BROKEN),
+        ] {
+            match fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => failed = Some(e),
+            }
         }
+        failed.map_or(Ok(()), Err)
     }
 
     fn write(&self, list: &[Suggestion]) -> io::Result<()> {

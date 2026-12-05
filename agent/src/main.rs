@@ -756,14 +756,7 @@ fn combined_observer(
         .into_iter()
         .chain(suggest.map(construct_agent::suggest::Suggester::observer))
         .collect();
-    if observers.is_empty() {
-        return None;
-    }
-    Some(std::sync::Arc::new(move |turn: &connectors::Turn| {
-        for observer in &observers {
-            observer(turn);
-        }
-    }))
+    construct_agent::follow::combine(observers)
 }
 
 /// Starts the follower of the session files of every known tool, on the agent's data directory.

@@ -13,6 +13,8 @@ use async_trait::async_trait;
 use connectors::{Author, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::erase::{OwnStore, OwnStores};
+use construct_agent::follow;
+use construct_agent::ipc::{Server, request as socket_request};
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::store::{Kind, State, Suggestions};
 use construct_agent::suggest::{Config, Outcome, Suggester};
@@ -505,4 +507,272 @@ async fn the_commands_list_the_open_suggestions() {
     assert_eq!(closed["suggestion"]["state"], "closed");
     let listed: Value = serde_json::from_str(&rig.suggest.list_line()).unwrap();
     assert!(listed["suggestions"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_unreachable_answerer_after_an_erasure_or_a_marked_session_requeues_nothing() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 3, ASK));
+    rig.fake.says_answer(Answer::Unavailable);
+    let erasing = rig.suggest.clone();
+    *rig.fake.during.lock().unwrap() = Some(Box::new(move || {
+        erasing.erase().unwrap();
+    }));
+    assert!(rig.suggest.pass().await.unavailable);
+    *rig.fake.during.lock().unwrap() = None;
+    let calls = rig.fake.calls();
+    assert_eq!(rig.suggest.pass().await, Outcome::default());
+    assert_eq!(rig.fake.calls(), calls);
+
+    // A session marked while the call was out is not asked about again either.
+    rig.suggest.offer(&turn("claude-code", "run-3", 3, ASK));
+    rig.fake.says_answer(Answer::Unavailable);
+    let marking = rig.suggest.clone();
+    *rig.fake.during.lock().unwrap() =
+        Some(Box::new(move || marking.ignore("claude-code", "run-3")));
+    assert!(rig.suggest.pass().await.unavailable);
+    *rig.fake.during.lock().unwrap() = None;
+    let calls = rig.fake.calls();
+    assert_eq!(rig.suggest.pass().await, Outcome::default());
+    assert_eq!(rig.fake.calls(), calls);
+}
+
+#[tokio::test]
+async fn a_session_marked_while_the_call_was_out_keeps_no_suggestion() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "run-4", 3, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    let marking = rig.suggest.clone();
+    *rig.fake.during.lock().unwrap() =
+        Some(Box::new(move || marking.ignore("claude-code", "run-4")));
+    rig.suggest.pass().await;
+    assert!(rig.suggest.store().all().is_empty());
+}
+
+#[tokio::test]
+async fn a_done_only_closes_an_open_idea_that_a_later_record_did() {
+    let rig = Rig::new();
+    // An open idea, a request and a dismissed idea, all kept.
+    rig.suggest.offer(&turn(
+        "claude-code",
+        "s1",
+        90,
+        "Let's do the invoice export tomorrow",
+    ));
+    rig.suggest.offer(&turn("claude-code", "s1", 89, ASK));
+    rig.suggest.offer(&turn(
+        "claude-code",
+        "s1",
+        88,
+        "Let's also do the report page",
+    ));
+    rig.fake.says(&json!({ "suggestions": [
+        idea(0, "Do the invoice export", &json!({})),
+        request(1, "Anna", "Send the Q3 numbers", "Q3"),
+        idea(2, "Do the report page", &json!({})),
+    ] }));
+    rig.suggest.pass().await;
+    let all = rig.suggest.store().all();
+    assert_eq!(all.len(), 3);
+    let (open_idea, a_request, dismissed) = (&all[0].id, &all[1].id, &all[2].id);
+    let _ = rig.suggest.settle_line(dismissed, State::Dismissed);
+
+    // A record that is earlier than the idea, in this batch, does not close it; a request and a
+    // dismissed idea are not closed by a later one.
+    rig.suggest
+        .offer(&turn("claude-code", "s0", 200, "Old note about the export"));
+    rig.suggest.offer(&turn(
+        "claude-code",
+        "s2",
+        1,
+        "Start the invoice export module",
+    ));
+    rig.fake.says(&json!({ "done": [
+        { "id": open_idea, "by": 0 },
+        { "id": a_request, "by": 1 },
+        { "id": dismissed, "by": 1 },
+        { "id": open_idea, "by": 9 },
+    ] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(outcome.closed, 0);
+    let states: Vec<State> = rig.suggest.store().all().iter().map(|s| s.state).collect();
+    assert_eq!(states, [State::Open, State::Open, State::Dismissed]);
+
+    // The later record closes the idea.
+    rig.suggest.offer(&turn(
+        "claude-code",
+        "s2",
+        1,
+        "Start the invoice export module",
+    ));
+    rig.fake
+        .says(&json!({ "done": [{ "id": open_idea, "by": 0 }] }));
+    assert_eq!(rig.suggest.pass().await.closed, 1);
+    assert_eq!(rig.suggest.store().all()[0].state, State::Closed);
+}
+
+#[tokio::test]
+async fn settling_what_is_not_open_is_an_error_and_counts_nothing() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    rig.suggest.pass().await;
+    let id = rig.suggest.store().all()[0].id.clone();
+    assert!(
+        rig.suggest
+            .settle_line(&id, State::Dismissed)
+            .contains("suggestion")
+    );
+    assert!(
+        rig.suggest
+            .settle_line(&id, State::Dismissed)
+            .contains("no open suggestion")
+    );
+    assert!(
+        rig.suggest
+            .settle_line(&id, State::Closed)
+            .contains("no open suggestion")
+    );
+    assert_eq!(rig.suggest.store().all()[0].state, State::Dismissed);
+}
+
+#[tokio::test]
+async fn a_file_that_does_not_parse_is_kept_aside_and_erase_removes_it_and_a_failed_write_leftover()
+{
+    let rig = Rig::new();
+    std::fs::create_dir_all(rig.root.join("data")).unwrap();
+    std::fs::write(rig.file(), "{ not json").unwrap();
+    let again = rig.reopened();
+    assert!(again.store().all().is_empty());
+    assert!(!rig.file().exists());
+    let aside = rig.file().with_extension("broken");
+    assert!(aside.exists(), "the unreadable file is not overwritten");
+    let leftover = rig.file().with_extension("tmp");
+    std::fs::write(&leftover, "quotes").unwrap();
+    assert!(again.erase().is_ok());
+    assert!(!aside.exists() && !leftover.exists());
+}
+
+#[tokio::test]
+async fn a_suggestion_that_cannot_be_written_is_counted_as_not_kept() {
+    let rig = Rig::new();
+    // The data directory is a file, so the store cannot write.
+    std::fs::write(rig.root.join("data"), "x").unwrap();
+    rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.dropped), (0, 1));
+    assert!(rig.suggest.store().all().is_empty());
+}
+
+#[tokio::test]
+async fn the_answerer_is_shown_every_open_suggestion_and_the_newest_settled_ones() {
+    let rig = Rig::new();
+    // 70 open requests, one pass each would be slow: one answer gives ten at most, so go in steps.
+    for round in 0..7 {
+        rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
+        let items: Vec<Value> = (0..10)
+            .map(|n| request(0, "Anna", &format!("Ask number {round} {n}"), "Q3"))
+            .collect();
+        rig.fake.says(&json!({ "suggestions": items }));
+        rig.suggest.pass().await;
+    }
+    assert_eq!(rig.suggest.store().open_ones().len(), 70);
+    let oldest = rig.suggest.store().all()[0].id.clone();
+    rig.suggest.offer(&turn("claude-code", "s1", 1, "One more"));
+    rig.suggest.pass().await;
+    assert!(
+        rig.fake
+            .asked
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains(&oldest)
+    );
+}
+
+#[tokio::test]
+async fn a_stored_turn_reaches_the_suggester_through_the_observer_and_the_combined_one() {
+    let rig = Rig::new();
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counter = seen.clone();
+    let both = follow::combine(vec![
+        rig.suggest.observer(),
+        Arc::new(move |_: &Turn| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    ])
+    .unwrap();
+    both(&turn("claude-code", "s1", 2, ASK));
+    assert_eq!(seen.load(Ordering::SeqCst), 1);
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    assert_eq!(rig.suggest.pass().await.added, 1);
+    assert!(follow::combine(Vec::new()).is_none());
+}
+
+#[tokio::test]
+async fn run_fires_a_pass_on_its_pause() {
+    let mut rig = Rig::new();
+    rig.suggest = Suggester::new(
+        Suggestions::open(&rig.root.join("data")),
+        rig.settings.clone(),
+        rig.fake.clone(),
+        Config {
+            every: std::time::Duration::from_millis(20),
+        },
+    );
+    rig.suggest.offer(&turn("claude-code", "s1", 2, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    let task = tokio::spawn(rig.suggest.clone().run());
+    for _ in 0..100 {
+        if !rig.suggest.store().all().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    task.abort();
+    assert_eq!(rig.suggest.store().all().len(), 1);
+}
+
+#[test]
+fn the_commands_are_served_over_the_socket() {
+    let rig = Rig::new();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
+    rt.block_on(rig.suggest.pass());
+    let path = rig.root.join("run").join("agent.sock");
+    let server = Server::bind(&path)
+        .unwrap()
+        .with_suggest(rig.suggest.clone());
+    std::thread::spawn(move || server.serve());
+    let ask = |line: &str| -> Value {
+        serde_json::from_str(
+            &socket_request(&path, line, std::time::Duration::from_secs(5)).unwrap(),
+        )
+        .unwrap()
+    };
+    let listed = ask("suggestions-list");
+    let id = listed["suggestions"][0]["id"].as_str().unwrap().to_owned();
+    // The list takes no argument.
+    assert!(ask("suggestions-list x")["error"].is_string());
+    assert!(ask("suggestion-dismiss")["error"].is_string());
+    let closed = ask(&format!("suggestion-close {id}"));
+    assert_eq!(closed["suggestion"]["state"], "closed");
+    assert!(
+        ask("suggestions-list")["suggestions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // Dismissing what is closed fails; dismissing the other way round is its own state.
+    assert!(ask(&format!("suggestion-dismiss {id}"))["error"].is_string());
+    assert_eq!(rig.suggest.store().all()[0].state, State::Closed);
 }

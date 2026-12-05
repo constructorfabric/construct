@@ -115,6 +115,16 @@ fn route_calls(host: &FakeHost) -> Vec<String> {
         .collect()
 }
 
+/// An answerer that has nothing to say.
+struct Silent;
+
+#[async_trait::async_trait]
+impl construct_agent::activity::label::Ask for Silent {
+    async fn ask(&self, _: &str, _: &str) -> construct_agent::activity::label::Answer {
+        construct_agent::activity::label::Answer::Unavailable
+    }
+}
+
 struct Stand {
     root: PathBuf,
     home: PathBuf,
@@ -124,6 +134,7 @@ struct Stand {
     chat: Chat,
     erase: Erase,
     screen_texts: ScreenTexts,
+    suggest: construct_agent::suggest::Suggester,
     host: FakeHost,
     /// Runs the chat's answers; kept alive with the stand.
     _rt: tokio::runtime::Runtime,
@@ -166,6 +177,12 @@ impl Stand {
         let feed = Feed::new();
         feed.set_urgent(construct_agent::activity::urgent::Urgent::open(&data));
         let screen_texts = ScreenTexts::new(&data);
+        let suggest = construct_agent::suggest::Suggester::new(
+            construct_agent::suggest::store::Suggestions::open(&data),
+            settings.clone(),
+            Arc::new(Silent),
+            construct_agent::suggest::Config::default(),
+        );
         manage.set_own_stores(own_stores(
             &erase,
             Some(&chat),
@@ -175,7 +192,7 @@ impl Stand {
             None,
             None,
             Some(&screen_texts),
-            None,
+            Some(&suggest),
             rt.handle(),
         ));
         // Codex's own switch is on again for the tests that read both tools.
@@ -191,6 +208,7 @@ impl Stand {
             chat,
             erase,
             screen_texts,
+            suggest,
             host,
             _rt: rt,
             stats: Stats::default(),
@@ -1115,4 +1133,38 @@ fn a_dashboard_setup_run_reads_every_recent_session_again_once_collection_is_swi
     // The model is not reachable, so the run fails after it has written the session files:
     // all six sessions were there to read.
     assert_eq!(sessions_read(&setup), 6);
+}
+
+#[test]
+fn the_erase_command_removes_the_suggestions_and_the_turns_waiting_for_a_look() {
+    use construct_agent::suggest::store::{Kind, State, Suggestion};
+    let (addr, _) = provider(vec![Scripted::Text("the answer")]);
+    let stand = Stand::new(&format!("http://{addr}/v1"));
+    let store = stand.suggest.store();
+    store
+        .put(
+            store.epoch(),
+            Suggestion {
+                id: "s1".to_owned(),
+                kind: Kind::Request,
+                from: "Anna".to_owned(),
+                what: "Send the numbers".to_owned(),
+                line: String::new(),
+                source: "claude-code".to_owned(),
+                session: "s1".to_owned(),
+                time: "2026-11-12T10:00:00Z".to_owned(),
+                quote: "the Q3 numbers".to_owned(),
+                also: Vec::new(),
+                choices: Vec::new(),
+                state: State::Open,
+            },
+        )
+        .unwrap();
+    assert!(stand.data.join("suggestions.json").exists());
+
+    let answer = stand.erase_command();
+
+    assert_eq!(answer["erasure"], "started", "{answer}");
+    assert!(!stand.data.join("suggestions.json").exists());
+    assert!(stand.suggest.store().all().is_empty());
 }

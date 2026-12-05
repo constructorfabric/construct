@@ -9,15 +9,12 @@
 //! the time and a quote), one line of what Construct would do, and the options that fit, each
 //! with a line of what it does; Dismiss is always one of them.
 //!
-//! The same request seen again is the same suggestion: it has one id, made from its kind, who
-//! asked and what, and the answerer is shown the suggestions kept so that it can name the one a
-//! new request repeats. A dismissed or closed suggestion keeps its id, so it does not come back.
-//!
-//! A turn of a session the agent runs itself (see [`Suggester::ignore`]), a turn typed by no
-//! person, and the agent's own calls (they are in a folder the readers skip) are never offered.
-//! The answerer's text is never trusted as it is: an option must be one of the known four, a
-//! quote must be in the record it names, and "a later session did it" must name a later turn of
-//! the batch. Nothing of a record's text goes to a log, an error or the status.
+//! The same request seen again is the same suggestion (one id, from its kind, who asked and what;
+//! the answerer is shown the known ones to name a repeat). A dismissed or closed one stays, so it
+//! does not come back. Turns of runs ([`Suggester::ignore`]), turns typed by no person and the
+//! agent's own calls are never offered. The answerer's text is not trusted: an option must be one
+//! of the known four, a quote not found in the record is replaced by its start, and "a later
+//! session did it" must name a later turn. No record text goes to a log, an error or the status.
 
 pub mod store;
 
@@ -54,8 +51,10 @@ const MAX_QUOTE: usize = 300;
 const MAX_TEXT: usize = 240;
 /// The most suggestions of one answer that are kept.
 const MAX_PER_ANSWER: usize = 10;
-/// The most known suggestions the answerer is shown.
-const MAX_KNOWN: usize = 60;
+/// The most open suggestions the answerer is shown, to name a repeat.
+const MAX_KNOWN_OPEN: usize = 200;
+/// The most settled (dismissed, closed) suggestions it is shown, so they do not come back.
+const MAX_KNOWN_SETTLED: usize = 60;
 /// Turns older than this, in days, are history: they are not offered.
 const MAX_AGE_DAYS: i64 = 7;
 
@@ -101,6 +100,8 @@ pub struct Outcome {
     pub unreadable: bool,
     /// The answerer could not be reached; the turns wait for the next pass.
     pub unavailable: bool,
+    /// Suggestions found and not kept: the file is full or could not be written.
+    pub dropped: usize,
 }
 
 struct Inner {
@@ -170,6 +171,13 @@ impl Suggester {
         queue.push_back(turn.clone());
     }
 
+    /// Whether `turn` may still be asked about or kept: its source is on and its session is not
+    /// one of the agent's own runs.
+    fn allowed(&self, turn: &Turn) -> bool {
+        self.inner.settings.collects(&turn.tool)
+            && !lock(&self.inner.own).contains(&(turn.tool.clone(), turn.session.clone()))
+    }
+
     /// One look: the queued turns go to one call, and what it finds is kept. With nothing queued
     /// nothing is asked.
     pub async fn pass(&self) -> Outcome {
@@ -204,10 +212,14 @@ impl Suggester {
             Answer::Unavailable => {
                 // Nobody could answer: the turns wait, ahead of the newer ones.
                 outcome.unavailable = true;
-                let mut queue = lock(&inner.queue);
-                for turn in batch.into_iter().rev() {
-                    if queue.len() < MAX_QUEUED {
-                        queue.push_front(turn);
+                // After an erasure the batch is gone with the rest; a session marked meanwhile
+                // or a source switched off is not asked about either.
+                if inner.store.epoch() == epoch {
+                    let mut queue = lock(&inner.queue);
+                    for turn in batch.into_iter().rev() {
+                        if queue.len() < MAX_QUEUED && self.allowed(&turn) {
+                            queue.push_front(turn);
+                        }
                     }
                 }
                 return outcome;
@@ -249,7 +261,7 @@ impl Suggester {
             }
         }
         for item in found.suggestions.into_iter().take(MAX_PER_ANSWER) {
-            let Some(turn) = batch.get(item.record) else {
+            let Some(turn) = batch.get(item.record).filter(|t| self.allowed(t)) else {
                 continue;
             };
             let Some(kind) = item.kind else { continue };
@@ -309,7 +321,7 @@ impl Suggester {
                     let _ = store.seen_again(epoch, &id, seen);
                 }
                 Ok(Put::Erased) => return,
-                Ok(Put::Full) | Err(_) => {}
+                Ok(Put::Full) | Err(_) => outcome.dropped += 1,
             }
         }
     }
@@ -319,13 +331,14 @@ impl Suggester {
         loop {
             tokio::time::sleep(self.inner.config.every).await;
             let o = self.pass().await;
-            if o.added + o.known + o.closed > 0 || o.unreadable || o.unavailable {
+            if o.added + o.known + o.closed + o.dropped > 0 || o.unreadable || o.unavailable {
                 eprintln!(
-                    "suggestions: {} turns, {} new, {} seen before, {} closed{}{}",
+                    "suggestions: {} turns, {} new, {} seen before, {} closed, {} not kept{}{}",
                     o.asked,
                     o.added,
                     o.known,
                     o.closed,
+                    o.dropped,
                     if o.unreadable {
                         ", answer unreadable"
                     } else {
@@ -542,7 +555,17 @@ fn system_text() -> String {
 
 fn user_text(batch: &[Turn], known: &[Suggestion]) -> String {
     let mut out = String::from("Known suggestions:\n");
-    let shown: Vec<&Suggestion> = known.iter().rev().take(MAX_KNOWN).collect();
+    // Every open one (to name a repeat), and the newest settled ones (so they do not come back).
+    let newest = || known.iter().rev();
+    let shown: Vec<&Suggestion> = newest()
+        .filter(|s| s.state == State::Open)
+        .take(MAX_KNOWN_OPEN)
+        .chain(
+            newest()
+                .filter(|s| s.state != State::Open)
+                .take(MAX_KNOWN_SETTLED),
+        )
+        .collect();
     if shown.is_empty() {
         out.push_str("(none)\n");
     }
