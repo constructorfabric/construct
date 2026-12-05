@@ -1,6 +1,7 @@
 /**
- * The pages of the app that a `construct://` address names. A chat answer links to one, and the
- * panel beside the chat shows it, with the same back, forward and close as a web page has.
+ * The pages of the app that a `construct://` address names. A chat answer links to one: the panel
+ * beside the chat shows it, with the same back, forward and close as a web page has, except
+ * Glasshouse, which has a browser of its own and opens as its page.
  */
 export type ConstructPage = 'plan' | 'time-tracker' | 'projects' | 'glasshouse';
 

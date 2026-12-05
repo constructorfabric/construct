@@ -18,7 +18,7 @@ const hidePanel = (): void => {
 
 /**
  * The page a link of a chat answer opened, beside the chat: back, forward, reload, the address,
- * the system browser and close above it. A web page is a view of the main process that this
+ * the system browser and close above it (a page of the app has neither reload nor the browser). A web page is a view of the main process that this
  * component only gives a box to; a `construct://` page is one of the app's own, drawn in `page`,
  * which is `null` for a page the app does not have yet.
  */
@@ -54,14 +54,16 @@ export function LinkPanel({
           onClick={step('forward')}
           icon={<ArrowRight />}
         />
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label={t('LinkPanel.Reload')}
-          onClick={step('reload')}
-          icon={<RotateCw />}
-        />
+        {own ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={t('LinkPanel.Reload')}
+            onClick={step('reload')}
+            icon={<RotateCw />}
+          />
+        )}
         <span
           id="link-panel-address"
           className={styles.address}
@@ -118,12 +120,14 @@ export function LinkPanel({
 const placeholders = {
   plan: ['LinkPanel.Plan', 'LinkPanel.Plan.Text'],
   projects: ['LinkPanel.Projects', 'LinkPanel.Projects.Text'],
-  'time-tracker': ['App.Dashboard', 'LinkPanel.NotAvailable.Text'],
-  glasshouse: ['App.Glasshouse', 'LinkPanel.NotAvailable.Text'],
-} as const satisfies Record<ConstructPage, readonly [string, string]>;
+} as const satisfies Partial<Record<ConstructPage, readonly [string, string]>>;
 
 /** A page of the app that has no screen yet: its name and what it will hold. */
 function ConstructPlaceholder({ page }: { readonly page: ConstructPage }): ReactNode {
+  if (page !== 'plan' && page !== 'projects') {
+    // The other pages are drawn by the app or have a page of their own; none comes here.
+    return null;
+  }
   const [title, text] = placeholders[page];
   return (
     <div className={styles.placeholder}>

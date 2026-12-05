@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { constructAddress, constructPage } from '../src/construct-pages';
-import { webAddress } from '../src/ui/markdown/web-address';
 
 describe('the pages a construct:// address names', () => {
   it('knows the pages of the app and nothing else', () => {
@@ -23,10 +22,5 @@ describe('the pages a construct:// address names', () => {
 
   it('gives the address of a page in one form', () => {
     expect(constructAddress('glasshouse')).toBe('construct://glasshouse');
-  });
-
-  it('lets an answer link to a page of the app, as it does to a web address', () => {
-    expect(webAddress('construct://Plan/')).toBe('construct://plan');
-    expect(webAddress('construct://nowhere')).toBeNull();
   });
 });

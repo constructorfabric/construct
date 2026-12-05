@@ -20,7 +20,7 @@ import {
   Settings,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
 import { constructPage } from '../construct-pages';
@@ -113,13 +113,18 @@ export function App(): ReactNode {
   // A link of a chat answer opens beside the chat; the page stays while another page is open.
   const linkPanel = useLinkPanel();
   // Glasshouse is a page with a browser of its own, so its address goes to the page, not the panel.
-  const openLink = (address: string): void => {
+  // The function keeps its identity: the answers of the chat are not drawn again for a new one.
+  const openLinkNow = useRef<(address: string) => void>(() => undefined);
+  openLinkNow.current = (address) => {
     if (constructPage(address) === 'glasshouse') {
       openPage('glasshouse');
     } else {
       linkPanel.openAddress(address);
     }
   };
+  const openLink = useCallback((address: string): void => {
+    openLinkNow.current(address);
+  }, []);
   // On first start the chat walks the person through the tools, connecting them and the first
   // read. Nothing is collected until the first step is answered; the end opens Memory.
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);

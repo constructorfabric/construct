@@ -533,7 +533,6 @@
   "LinkPanel.Plan.Text": "Your plan for the day and week.",
   "LinkPanel.Projects": "Projects",
   "LinkPanel.Projects.Text": "Ledgers for your projects.",
-  "LinkPanel.NotAvailable.Text": "This page is not available here.",
   "LinkPanel.DownloadRefused": "Downloads are not saved here. Open the page in the system browser to download.",
   "Browser.Leave.Message": "Leave this page?",
   "Browser.Leave.Detail": "Changes you made on it may not be saved.",

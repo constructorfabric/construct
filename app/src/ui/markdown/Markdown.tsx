@@ -15,7 +15,7 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { highlight } from './highlight';
 import styles from './markdown.module.css';
-import { constructPage } from '../../construct-pages';
+import { constructAddress, constructPage } from '../../construct-pages';
 import { webAddress } from './web-address';
 
 const plugins = [remarkGfm];
@@ -25,22 +25,34 @@ function urlTransform(url: string): string {
   return constructPage(url) === null ? defaultUrlTransform(url) : url;
 }
 
+/** The address a link goes to: a web address, or a page of the app where the reader opens pages. */
+function linkAddress(href: unknown, pages: boolean): string | null {
+  const page = pages ? constructPage(href) : null;
+  return page === null ? webAddress(href) : constructAddress(page);
+}
+
 /** What the renderer needs from the app: where a link goes, and its words. */
 interface Setup {
   readonly onOpenLink: (address: string) => void;
   readonly imageLabel: string;
+  /** Whether `onOpenLink` also opens the app's own pages (`construct://plan`). */
+  readonly pages: boolean;
 }
 
-const SetupContext = createContext<Setup>({ onOpenLink: () => undefined, imageLabel: '' });
+const SetupContext = createContext<Setup>({
+  onOpenLink: () => undefined,
+  imageLabel: '',
+  pages: false,
+});
 
 /** Whether what is drawn sits inside a link: a link cannot hold another one. */
 const InsideLink = createContext(false);
 
 /** A link of an answer: a web address goes where the app sends it, any other is plain text. */
 function AnswerLink({ href, children }: { readonly href?: string; readonly children?: ReactNode }) {
-  const { onOpenLink } = useContext(SetupContext);
+  const { onOpenLink, pages } = useContext(SetupContext);
   const inside = useContext(InsideLink);
-  const address = webAddress(href);
+  const address = linkAddress(href, pages);
   if (address === null || inside) {
     return <span>{children}</span>;
   }
@@ -136,13 +148,16 @@ export const Markdown = memo(function Markdown({
   text,
   onOpenLink,
   imageLabel,
+  pages = false,
 }: {
   readonly text: string;
   readonly onOpenLink: (address: string) => void;
   /** The word for an image that is not shown. */
   readonly imageLabel: string;
+  /** Set where `onOpenLink` opens the app's own pages too; elsewhere such a link is plain text. */
+  readonly pages?: boolean;
 }): ReactNode {
-  const setup = useMemo(() => ({ onOpenLink, imageLabel }), [onOpenLink, imageLabel]);
+  const setup = useMemo(() => ({ onOpenLink, imageLabel, pages }), [onOpenLink, imageLabel, pages]);
   return (
     <SetupContext value={setup}>
       <div className={`typeset typeset-chat ${styles.markdown}`}>

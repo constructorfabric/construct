@@ -421,6 +421,7 @@ test('a construct:// page opens beside the chat with its own history, and a web 
   await openFromChat(page, provider, [
     { name: 'tracker', href: 'construct://time-tracker' },
     { name: 'plan', href: 'construct://plan' },
+    { name: 'projects', href: 'construct://projects' },
     { name: 'ticket', href: `${site.url}/second` },
   ]);
   const body = page.locator('#link-panel-page');
@@ -438,6 +439,14 @@ test('a construct:// page opens beside the chat with its own history, and a web 
   await expect(address(page)).toHaveText('construct://time-tracker');
   await panel(page).getByRole('button', { name: 'Forward' }).click();
   await expect(address(page)).toHaveText('construct://plan');
+  await expect(panel(page).getByRole('button', { name: 'Forward' })).toBeDisabled();
+  await expect(panel(page).getByRole('button', { name: 'Reload' })).toHaveCount(0);
+  // A new page after Back drops what was ahead.
+  await panel(page).getByRole('button', { name: 'Back' }).click();
+  await assistant(page).getByRole('link', { name: 'projects' }).click();
+  await expect(address(page)).toHaveText('construct://projects');
+  await expect(body.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: 'Forward' })).toBeDisabled();
 
   // A ticket link takes the panel from the page of the app.
   await assistant(page).getByRole('link', { name: 'ticket' }).click();
@@ -455,6 +464,7 @@ test('a link to an address the app does not have stays plain text', async ({ pag
   provider.script = { chunks: ['[nowhere](construct://nowhere)'], pauseMs: 0 };
   await configure(page, { address: provider.url });
   await ask(page, 'where');
+  await expect(assistant(page).getByText('nowhere')).toBeVisible();
   await expect(assistant(page).getByRole('link', { name: 'nowhere' })).toHaveCount(0);
   await expect(panel(page)).toHaveCount(0);
 });

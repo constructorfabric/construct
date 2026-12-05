@@ -103,7 +103,7 @@ export function ChatPage({
   /** Whether the Construct gear can give the profile; `false` only when the agent says so. */
   readonly profileAvailable: boolean;
   readonly onOpenSettings: () => void;
-  /** Opens an address of an answer beside the chat; the window itself never leaves its page. */
+  /** Opens an address of an answer beside the chat: a web address or a page of the app. */
   readonly onOpenLink: (address: string) => void;
 }): ReactNode {
   const thread = activeThread(chat.state);
@@ -256,6 +256,7 @@ export function ChatPage({
                                 <Markdown
                                   text={message.text}
                                   onOpenLink={onOpenLink}
+                                  pages
                                   imageLabel={t('Markdown.Image')}
                                 />
                               </BubbleContent>
@@ -432,7 +433,9 @@ function EmptyChat({
   return (
     <Empty id="chat-empty" className={styles.empty}>
       <EmptyHeader>
-        <EmptyTitle render={asPage ? <h1 /> : <h2 />}>{greeting(new Date().getHours(), userName)}</EmptyTitle>
+        <EmptyTitle render={asPage ? <h1 /> : <h2 />}>
+          {greeting(new Date().getHours(), userName)}
+        </EmptyTitle>
         {userName === '' ? null : <Text tone="muted">{t('EmptyChat.Sub')}</Text>}
       </EmptyHeader>
       <EmptyActions>
