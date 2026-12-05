@@ -7,8 +7,8 @@
 #                                         [--until <date>] [--map <remote path>=<local path>]...
 #                                         [--dry-run]
 #
-#   --host     the ssh host (default: geoolekom-vps, or $HISTORY_HOST); the login must work with no
-#              password prompt and the remote shell must be a POSIX shell with perl and base64
+#   --host     the ssh host (or $HISTORY_HOST, one of the two is needed); the login must work with
+#              no password prompt and the remote shell must be a POSIX shell with perl and base64
 #   --days     sessions changed in the last n days (default 30)
 #   --since    sessions changed on or after this date (YYYY-MM-DD, in the time zone of the remote);
 #              it replaces --days
@@ -37,6 +37,18 @@
 #                             are the Mac's own and are not copied.
 # The product still reads every session it finds; this limits only what is copied.
 #
+# What the copy does not do:
+#   - It does not look inside a file. A token that the person pasted into a prompt, or that a tool
+#     printed into a result, is copied with the rest of the session: only the file names of
+#     credentials are screened. The copy goes over ssh to the person's own machine, and no more
+#     of it leaves that machine than the setup read sends on its own.
+#   - The folder name of a session loses the difference between `-` and `/` (Claude Code's own
+#     rule: every character that is not a letter or a digit becomes `-`), so a folder of
+#     `/projects/x-y` and one of `/projects-x/y` get one name. The rule here works on bytes, so
+#     for a character of several bytes the number of dashes can differ from Claude Code's.
+#   - It does not use `rsync`, which renames a temporary file over the place; see the hard link
+#     below.
+#
 # A file is chosen by its place, name and extension, so no credential (`.credentials.json`,
 # `auth.json`, a key, an `.env`, a keychain) is ever listed, and a name that looks like one is
 # dropped as well. A file that exists on this Mac is never overwritten: it is skipped, and a copy is
@@ -53,7 +65,7 @@ die() {
   exit 1
 }
 
-host=${HISTORY_HOST:-geoolekom-vps}
+host=${HISTORY_HOST:-}
 days=30
 since=
 until=
@@ -71,6 +83,10 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+[ -n "$host" ] || {
+  echo "name the ssh host with --host or HISTORY_HOST" >&2
+  exit 2
+}
 case $days in '' | *[!0-9]*) echo "--days must be a number" >&2; exit 2 ;; esac
 date_pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 for date in "$since" "$until"; do
@@ -96,6 +112,9 @@ MAPS=''
 backslash=\\
 for m in "${maps[@]}"; do
   case $m in *=*) ;; *) die "--map wants <remote path>=<local path>: $m" ;; esac
+  if [ -z "${m%%=*}" ] || [ -z "${m#*=}" ]; then
+    die "--map wants both a remote path and a local path: $m"
+  fi
   # The local path goes into JSON text as it is.
   case ${m#*=} in *'"'* | *"$backslash"* | *$'\n'*) die "a local path with a quote, a backslash or a newline: ${m#*=}" ;; esac
   MAPS="$MAPS$m"$'\n'
@@ -302,9 +321,16 @@ while (defined(my $line = <$in>)) {
     # The staging folder is on another volume: copy to a new name next to the place, then link.
     my ($fh, $part) = File::Temp::tempfile('.copy-history-XXXXXX', DIR => $dir);
     close $fh;
-    File::Copy::copy($src, $part) or die "$target: $!";
-    if (link $part, $target) { $copied++ } else { $!{EEXIST} or die "$target: $!"; $skipped++ }
+    my $made = eval {
+      File::Copy::copy($src, $part) or die "$target: $!\n";
+      # Keep the modification time, as the link of the same volume does.
+      utime((stat $src)[8, 9], $part) or die "$target: $!\n";
+      link $part, $target;
+    };
+    my $error = $@ || ($made || $!{EEXIST} ? '' : "$target: $!\n");
     unlink $part;
+    die $error if $error;
+    $made ? $copied++ : $skipped++;
   } else {
     die "$target: $!";
   }

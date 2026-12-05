@@ -150,6 +150,21 @@ grep -q '^copied 0 files' "$base/run3.out" || { cat "$base/run3.out"; fail "a ru
 [ "$(find "$mac" -type f -exec cksum {} + | sort | cksum)" = "$sum_before" ] || fail "a run changed the files"
 ok "a run after the copy copies nothing"
 
+# --- a run needs a host, and a map needs both of its sides; neither is a copy
+sum_before=$(find "$mac" -type f -exec cksum {} + | sort | cksum)
+if env -u HISTORY_HOST HOME="$mac" FAKE_REMOTE_HOME="$remote" PATH="$base/bin:$PATH" "$script" >"$base/nohost.out" 2>&1; then
+  fail "a run with no host was not an error"
+fi
+grep -q 'name the ssh host' "$base/nohost.out" || { cat "$base/nohost.out"; fail "a run with no host did not say so"; }
+for map in =x x= '='; do
+  if run --map "$map" >"$base/map.out" 2>&1; then
+    fail "the map '$map' was not an error"
+  fi
+  grep -q 'wants both a remote path and a local path' "$base/map.out" || { cat "$base/map.out"; fail "the map '$map' did not say so"; }
+done
+[ "$(find "$mac" -type f -exec cksum {} + | sort | cksum)" = "$sum_before" ] || fail "a refused run changed the files"
+ok "a run with no host or an empty side of a map stops before it copies"
+
 # --- a failure of the remote is an error
 printf '#!/usr/bin/env bash\nexit 255\n' >"$base/bin/ssh"
 if HOME=$mac PATH="$base/bin:$PATH" HISTORY_HOST=fake "$script" >/dev/null 2>&1; then
