@@ -38,7 +38,7 @@ test('the sidebar collapses to a rail of icons that keeps every page, and expand
   expect((await status.boundingBox())?.width).toBe(32);
   const shown = page.getByText('Status', { exact: true });
   await expect(shown).toHaveCount(1);
-  await page.getByRole('button', { name: 'Memory', exact: true }).focus();
+  await page.getByRole('button', { name: 'Suggestions', exact: true }).focus();
   await page.keyboard.press('Tab');
   await expect(status).toBeFocused();
   await expect(shown).toHaveCount(2);

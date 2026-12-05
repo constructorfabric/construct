@@ -14,6 +14,7 @@ test('the sidebar lists Chat, Glasshouse and the pages in their order, then New 
     'Glasshouse',
     'My tracker',
     'Memory',
+    'Suggestions',
     'Status',
     'Settings',
   ]);
