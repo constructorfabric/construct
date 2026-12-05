@@ -229,6 +229,12 @@ fn run() -> std::io::Result<()> {
     if let Some(times) = &look_times {
         times.set_observer(activity.look_observer());
     }
+    // One reader of the front window for the looks and for the text reads: a read made a moment ago
+    // serves the other, so the two never walk one window at the same moment.
+    let window_text: std::sync::Arc<dyn construct_agent::looks::WindowText> =
+        std::sync::Arc::new(construct_agent::screen_reads::SharedText::new(
+            construct_agent::looks::platform_window_text(),
+        ));
     let looks_alive = settings
         .as_ref()
         .zip(look_times.as_ref())
@@ -236,16 +242,31 @@ fn run() -> std::io::Result<()> {
             construct_agent::looks::Looks::new(
                 settings.clone(),
                 construct_agent::screen::platform_signals(),
-                construct_agent::looks::platform_window_text(),
+                std::sync::Arc::clone(&window_text),
                 std::sync::Arc::clone(&chats),
                 times.clone(),
             )
             .spawn()
         });
-    // The window texts in the record store, which `memory-erase` clears.
+    // The window texts in the record store, and the reader that keeps them: it reads the window in
+    // front only while the person has the screen switch on and is at the computer.
+    let mut screen_reads_alive = None;
     let screen_texts = construct_agent::records::data_dir()
         .ok()
         .map(|dir| construct_agent::screen_text::ScreenTexts::new(&dir));
+    let server = match (&settings, &screen_texts) {
+        (Some(settings), Some(store)) => {
+            let reads = construct_agent::screen_reads::ScreenReads::new(
+                settings.clone(),
+                construct_agent::screen::platform_signals(),
+                std::sync::Arc::clone(&window_text),
+                store.clone(),
+            );
+            screen_reads_alive = Some(reads.spawn());
+            server.with_screen_reads(reads)
+        }
+        _ => server,
+    };
     // What `memory-erase` clears besides the host's copy; the follower is given the handle below.
     let follow_erase = construct_agent::records::data_dir().ok().map(|dir| {
         let names = construct_agent::follow::source_names(&connectors::Registry::builtin());
@@ -389,6 +410,7 @@ fn run() -> std::io::Result<()> {
     drop(follow_alive);
     drop(screen_alive);
     drop(looks_alive);
+    drop(screen_reads_alive);
     result
 }
 
