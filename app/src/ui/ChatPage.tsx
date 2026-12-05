@@ -6,10 +6,6 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  Empty,
-  EmptyActions,
-  EmptyHeader,
-  EmptyTitle,
   InputGroup,
   InputGroupAddon,
   InputGroupTextarea,
@@ -29,7 +25,7 @@ import {
   useMessageScroller,
   useMessageScrollerScrollable,
 } from '@gears-frontx/ui-kit';
-import { ArrowUp, ChevronDown, ChevronRight, Square } from 'lucide-react';
+import { ArrowUp, Brain, ChevronDown, ChevronRight, Code, Square } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { t } from '../translation';
@@ -37,6 +33,7 @@ import styles from './app.module.css';
 import { reasonText } from './chat-reasons';
 import { activeThread, isAnswering, isMoving, isWaiting, threadRows } from './chat-state';
 import type { Failed } from './chat-state';
+import symbol from './components/construct-symbol.png';
 import { useDelayedLoader } from './components/useDelayedLoader';
 import { greeting } from './greeting';
 import { Markdown } from './markdown';
@@ -71,7 +68,18 @@ function failureId(base: string, index: number): string {
   return index === 0 ? base : `${base}-${String(index + 1)}`;
 }
 
-const exampleKeys = ['EmptyChat.ExampleKnow', 'EmptyChat.ExampleRust'] as const;
+/**
+ * The starter cards. A card is here only when the app can do what it says: both ask the agent about
+ * what it remembers of the person, which it does with no other source connected.
+ */
+const starters = [
+  { title: 'EmptyChat.ExampleKnow', why: 'EmptyChat.KnowWhy', icon: <Brain aria-hidden /> },
+  { title: 'EmptyChat.ExampleRust', why: 'EmptyChat.RustWhy', icon: <Code aria-hidden /> },
+] as const;
+
+function today(): string {
+  return new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+}
 
 export function ChatPage({
   chat,
@@ -244,7 +252,8 @@ export function ChatPage({
                       >
                         <MessageContent>
                           <Bubble
-                            variant={message.role === 'user' ? 'outline' : 'ghost'}
+                            variant={message.role === 'user' ? 'default' : 'outline'}
+                            className={message.role === 'user' ? undefined : styles.answerBubble}
                             align={message.role === 'user' ? 'end' : 'start'}
                           >
                             {message.role === 'user' ? (
@@ -430,28 +439,46 @@ function EmptyChat({
   readonly userName: string;
   readonly asPage: boolean;
 }): ReactNode {
+  // Only the chat as the page has the heading of the window.
+  const Title = asPage ? 'h1' : 'h2';
   return (
-    <Empty id="chat-empty" className={styles.empty}>
-      <EmptyHeader>
-        <EmptyTitle render={asPage ? <h1 /> : <h2 />}>
-          {greeting(new Date().getHours(), userName)}
-        </EmptyTitle>
-        {userName === '' ? null : <Text tone="muted">{t('EmptyChat.Sub')}</Text>}
-      </EmptyHeader>
-      <EmptyActions>
-        {exampleKeys.map((key) => (
-          <Button
-            key={key}
-            variant="outline"
-            onClick={() => {
-              onExample(t(key));
-            }}
-          >
-            {t(key)}
-          </Button>
-        ))}
-      </EmptyActions>
-    </Empty>
+    <div id="chat-empty" className={styles.empty}>
+      <div className={styles.emptyIn}>
+        <img className={styles.emptyMark} src={symbol} alt="" />
+        <Text typography="meta" tone="muted" className={styles.emptyDate} render={<p />}>
+          {today()}
+        </Text>
+        <Title className={styles.emptyTitle}>{greeting(new Date().getHours(), userName)}</Title>
+        {userName === '' ? null : (
+          <Text tone="muted" className={styles.emptySub} render={<p />}>
+            {t('EmptyChat.Sub')}
+          </Text>
+        )}
+        <div className={styles.starters} role="list" aria-label={t('EmptyChat.Suggestions')}>
+          {starters.map(({ title, why, icon }) => (
+            <div key={title} role="listitem" className={styles.starterItem}>
+              <button
+                type="button"
+                className={styles.starter}
+                onClick={() => {
+                  onExample(t(title));
+                }}
+              >
+                <span className={styles.starterIcon}>{icon}</span>
+                <span className={styles.starterText}>
+                  <Text typography="label" render={<span />}>
+                    {t(title)}
+                  </Text>
+                  <Text typography="meta" tone="muted" render={<span />}>
+                    {t(why)}
+                  </Text>
+                </span>
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -547,7 +574,7 @@ function Composer({
   };
 
   return (
-    <InputGroup>
+    <InputGroup className={styles.composerGroup}>
       <InputGroupTextarea
         id="chat-input"
         ref={input}
@@ -561,7 +588,7 @@ function Composer({
         placeholder={t('Composer.Placeholder')}
         aria-label={t('Composer.Message')}
       />
-      <InputGroupAddon align="block-end">
+      <InputGroupAddon align="block-end" className={styles.composerAddon}>
         <div className={styles.composerActions}>
           {answering ? (
             <Button
