@@ -310,6 +310,20 @@ fn run() -> std::io::Result<()> {
                 .map_err(|_| "the paired phones could not be told".to_owned())
         }));
     }
+    // `memory-erase` asks this loop to stop the host, remove the gear's stores and start it again.
+    let (reset_tx, mut reset_rx) =
+        tokio::sync::mpsc::unbounded_channel::<std::sync::mpsc::Sender<Result<(), String>>>();
+    if let Some(manage) = &manage {
+        manage.set_gear_reset(std::sync::Arc::new(move || {
+            let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+            reset_tx
+                .send(reply_tx)
+                .map_err(|_| "the agent is stopping".to_owned())?;
+            reply_rx
+                .recv()
+                .map_err(|_| "the agent is stopping".to_owned())?
+        }));
+    }
     eprintln!(
         "construct-agent {} listening on {}",
         env!("CARGO_PKG_VERSION"),
@@ -319,7 +333,7 @@ fn run() -> std::io::Result<()> {
         Some(manage) => server.with_manage(manage.clone()),
         None => server,
     };
-    let (served_tx, served_rx) = tokio::sync::oneshot::channel();
+    let (served_tx, mut served_rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let _ = served_tx.send(server.serve());
     });
@@ -405,19 +419,40 @@ fn run() -> std::io::Result<()> {
         if let Some(host) = &host {
             link.set(host.connection().clone());
         }
-        let watch = watch_database(database.as_ref(), &health);
-        let watch_host = watch_construct(host.as_mut(), &construct_health);
-        let result = tokio::select! {
-            sig = &mut stop_signal => {
-                eprintln!("{sig}: stopping");
-                Ok(())
-            }
-            res = served_rx => match res {
-                Ok(r) => r,
-                Err(_) => Err(std::io::Error::other("the socket server stopped")),
-            },
-            () = watch => Ok(()),
-            () = watch_host => Ok(()),
+        let model = settings.as_ref().map(|s| (s, &model_state));
+        // A mark left by an erasure of an older start is finished at once, on a thread of its
+        // own: it asks this loop for the reset below.
+        if let Some(manage) = manage.clone() {
+            drop(tokio::task::spawn_blocking(move || {
+                manage.heal_leftover_erasure()
+            }));
+        }
+        let result = loop {
+            let watch = watch_database(database.as_ref(), &health);
+            let watch_host = watch_construct(host.as_mut(), &construct_health);
+            let reset = tokio::select! {
+                sig = &mut stop_signal => {
+                    eprintln!("{sig}: stopping");
+                    break Ok(());
+                }
+                res = &mut served_rx => break match res {
+                    Ok(r) => r,
+                    Err(_) => Err(std::io::Error::other("the socket server stopped")),
+                },
+                () = watch => break Ok(()),
+                () = watch_host => break Ok(()),
+                Some(reply) = reset_rx.recv() => reply,
+            };
+            let done = reset_construct(
+                &mut host,
+                database.as_ref(),
+                &host_paths,
+                &construct_health,
+                model,
+                &link,
+            )
+            .await;
+            let _ = reset.send(done);
         };
         stop_activity(activity_task).await;
         stop_all(host, database.as_ref()).await;
@@ -902,6 +937,55 @@ async fn start_construct(
             eprintln!("construct failed: {e:#}");
             None
         }
+    }
+}
+
+/// Stops the Construct host, removes the gear's stores of the person (its own tables and the
+/// graph database) and starts the host again, empty. The callers have switched collection off,
+/// so nothing writes meanwhile. An error is a fixed plain reason; the host is then not running.
+#[cfg(unix)]
+async fn reset_construct(
+    host: &mut Option<construct_agent::host::Host>,
+    db: Option<&construct_agent::database::Database>,
+    paths: &construct_agent::host::Paths,
+    health: &construct_agent::database::Health,
+    model: Option<(
+        &construct_agent::settings::Settings,
+        &construct_agent::model::ModelState,
+    )>,
+    link: &construct_agent::chat::Link,
+) -> Result<(), String> {
+    use construct_agent::database::State;
+    use construct_agent::host::GRAPH_DBNAME;
+
+    let Some(db) = db else {
+        return Err("the database is not running".into());
+    };
+    link.clear();
+    if let Some(old) = host.take()
+        && let Err(e) = old.stop().await
+    {
+        eprintln!("construct: {e:#}");
+    }
+    health.set(State::Starting);
+    if let Err(e) = paths.erase_gear_files() {
+        health.fail(construct_agent::database::reason::GEAR_START);
+        eprintln!("construct: the gear's files were not removed: {e}");
+        return Err("the gear's files could not be removed".into());
+    }
+    if let Err(e) = db.reset_database(GRAPH_DBNAME).await {
+        health.fail(construct_agent::database::reason::GRAPH_DATABASE);
+        eprintln!("construct: {e}");
+        return Err("the graph database could not be emptied".into());
+    }
+    let abort = tokio_util::sync::CancellationToken::new();
+    match start_construct(db, paths, health, model, &abort).await {
+        Some(started) => {
+            link.set(started.connection().clone());
+            *host = Some(started);
+            Ok(())
+        }
+        None => Err("the Construct host did not start again".into()),
     }
 }
 

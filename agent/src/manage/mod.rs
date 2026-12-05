@@ -221,10 +221,17 @@ struct Inner {
     own: OnceLock<OwnStores>,
     /// Tells the paired phones that everything was erased; set once at start (see `erase`).
     phones: OnceLock<PhoneReset>,
+    /// Erases the gear's own stores of the person at once; set once at start (see `erase`).
+    gear: OnceLock<GearReset>,
 }
 
 /// What `memory-erase` calls to tell the paired phones. An error is a fixed plain reason.
 pub type PhoneReset = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// What `memory-erase` calls to erase the gear's stores of the person: it stops the host,
+/// removes the stores and starts the host again with an empty profile. It returns when the new
+/// host is up. An error is a fixed plain reason.
+pub type GearReset = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 /// The journal of the sent prompts as a store the person can have erased.
 struct JournalStore(Arc<Mutex<Journal>>);
@@ -286,6 +293,7 @@ impl Manager {
                 erasures: AtomicU64::new(0),
                 own: OnceLock::new(),
                 phones: OnceLock::new(),
+                gear: OnceLock::new(),
             }),
         })
     }
@@ -305,6 +313,44 @@ impl Manager {
     /// How `memory-erase` tells the paired phones. Set once; a second call is ignored.
     pub fn set_phone_reset(&self, reset: PhoneReset) {
         let _ = self.inner.phones.set(reset);
+    }
+
+    /// How `memory-erase` erases the gear's own stores. Set once; a second call is ignored.
+    /// Without it, the host is asked to erase and does it in the background.
+    pub fn set_gear_reset(&self, reset: GearReset) {
+        let _ = self.inner.gear.set(reset);
+    }
+
+    /// Finishes an erasure that an older start left marked in the host, the way `memory-erase`
+    /// does now: the gear's stores go at once. Collection is off after such an erasure, so
+    /// nothing writes. Returns whether a leftover mark was found. Does nothing without a host
+    /// that answers or without the gear reset.
+    pub fn heal_leftover_erasure(&self) -> bool {
+        let _held = lock(&self.inner.person);
+        let Some(connection) = self.inner.link.get() else {
+            return false;
+        };
+        let Some(reset) = self.inner.gear.get() else {
+            return false;
+        };
+        match person::read(&connection) {
+            Ok(gear) if gear.erasure_in_progress => {
+                // The agent's own copies go with it, as they would have with the press.
+                if self.set_collection(false).is_err() {
+                    return false;
+                }
+                self.inner.erasures.fetch_add(1, Ordering::SeqCst);
+                let _ = self.inner.own.get().map(OwnStores::erase);
+                match reset() {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        eprintln!("construct: a leftover erasure could not be finished: {reason}");
+                        false
+                    }
+                }
+            }
+            _ => false,
+        }
     }
 
     /// Whether everything about the person is being erased now: `memory-erase` is running, or
@@ -376,9 +422,10 @@ impl Manager {
         }
     }
 
-    /// The `memory-erase` command: collection goes off, then the host is asked to erase the
-    /// person. The host answers at once and erases in the background. While an erasure runs,
-    /// the request changes nothing. The answer is one JSON line.
+    /// The `memory-erase` command: collection goes off, then the gear's stores of the person
+    /// are erased (see [`Manager::set_gear_reset`]; without it the host is asked to erase and
+    /// does it in the background). While an erasure runs, the request changes nothing. The
+    /// answer is one JSON line.
     #[must_use]
     pub fn erase(&self) -> String {
         let _held = lock(&self.inner.person);
@@ -418,7 +465,12 @@ impl Manager {
             .get()
             .map(OwnStores::erase)
             .unwrap_or_default();
-        let host = person::request_erasure(&connection);
+        // The gear's own stores go at once when the agent can do it: collection is off and the
+        // writers are stopped, so the gear's wait for writes of other instances protects nothing.
+        let host = match self.inner.gear.get() {
+            Some(reset) => reset(),
+            None => person::request_erasure(&connection),
+        };
         match (host, left.as_slice()) {
             (Ok(()), []) => {
                 json!({ "erasure": "started", "collection_enabled": false }).to_string()
