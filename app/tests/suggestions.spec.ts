@@ -785,7 +785,9 @@ test('the preview lists the skills and the preferences the run will use, or says
             usesOfRun.preferences,
           );
         }
-        await request.scrollIntoViewIfNeeded();
+        await preview.evaluate((element) => {
+          element.scrollIntoView({ block: 'center' });
+        });
         await screenshotBothThemes(page, name);
       },
     );
