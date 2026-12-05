@@ -124,6 +124,24 @@ pub fn write(
         used: HashSet::new(),
         within: None,
     };
+    // A failure midway still leaves an index that says the copy is not whole.
+    let done = copy_all(&mut job, roots, folders);
+    if done.is_err() {
+        job.truncated = true;
+    }
+    let copies: Vec<String> = job.entries.iter().map(|e| e.copy.clone()).collect();
+    let json = serde_json::to_string_pretty(&Index {
+        truncated: job.truncated,
+        files: job.entries,
+    })
+    .map_err(|_| Error::NotText)?;
+    workspace.write(RULES_INDEX, &json)?;
+    done?;
+    Ok(copies)
+}
+
+/// Copies the repositories' files first, then the user's.
+fn copy_all(job: &mut Copier<'_>, roots: &Roots, folders: &[String]) -> Result<(), Error> {
     for (n, folder) in folders.iter().enumerate() {
         let path = Path::new(folder);
         if !path.is_absolute() {
@@ -134,15 +152,17 @@ pub fn write(
             continue;
         }
         let into = format!("{RULES_DIR}/repositories/{:03}-{}", n + 1, plain(folder));
-        for name in ["CLAUDE.md", "AGENTS.md"] {
-            if !(roots.claude_on || roots.codex_on) {
-                break;
+        for (name, tool, on) in [
+            ("CLAUDE.md", "claude-code", roots.claude_on),
+            ("AGENTS.md", "codex", roots.codex_on),
+        ] {
+            if on {
+                job.file(
+                    &path.join(name),
+                    &format!("{into}/{name}"),
+                    ("repository", tool, "rules", folder),
+                )?;
             }
-            job.file(
-                &path.join(name),
-                &format!("{into}/{name}"),
-                ("repository", "", "rules", folder),
-            )?;
         }
         if !roots.claude_on {
             continue;
@@ -191,14 +211,7 @@ pub fn write(
             0,
         )?;
     }
-    let copies: Vec<String> = job.entries.iter().map(|e| e.copy.clone()).collect();
-    let json = serde_json::to_string_pretty(&Index {
-        truncated: job.truncated,
-        files: job.entries,
-    })
-    .map_err(|_| Error::NotText)?;
-    workspace.write(RULES_INDEX, &json)?;
-    Ok(copies)
+    Ok(())
 }
 
 type Label<'a> = (&'static str, &'static str, &'static str, &'a str);
@@ -231,7 +244,10 @@ impl Copier<'_> {
         let mut n = 1;
         while !self.used.insert(dest.clone()) {
             n += 1;
-            dest = format!("{to}-{n}");
+            dest = match to.rsplit_once('.') {
+                Some((stem, ext)) if !stem.ends_with('/') => format!("{stem}-{n}.{ext}"),
+                _ => format!("{to}-{n}"),
+            };
         }
         let to = dest.as_str();
         let text = mask_secrets(&text.replace('\0', ""));
@@ -507,5 +523,92 @@ mod tests {
         roots.claude_on = false;
         let copies = write(&workspace, &roots, &folders).unwrap();
         assert_eq!(copies.len(), 1, "{copies:?}");
+    }
+
+    fn roots(dir: &Path, claude_on: bool, codex_on: bool) -> Roots {
+        Roots {
+            claude: dir.join("c"),
+            codex: dir.join("x"),
+            claude_on,
+            codex_on,
+        }
+    }
+
+    #[test]
+    fn each_repository_file_follows_its_own_tool_and_the_index_names_it() {
+        let dir = temp();
+        let repo = dir.0.join("repo");
+        put(&repo.join("CLAUDE.md"), "claude\n");
+        put(&repo.join("AGENTS.md"), "codex\n");
+        let workspace = Workspace::open(&dir.0.join("data")).unwrap();
+        let folders = [repo.display().to_string()];
+        for (claude_on, codex_on, want) in [(true, false, "claude\n"), (false, true, "codex\n")] {
+            let copies = write(&workspace, &roots(&dir.0, claude_on, codex_on), &folders).unwrap();
+            assert_eq!(copies.len(), 1, "{copies:?}");
+            assert_eq!(workspace.read_whole(&copies[0], 1 << 20).unwrap(), want);
+        }
+        let none = write(&workspace, &roots(&dir.0, false, false), &folders).unwrap();
+        assert!(none.is_empty());
+        let both = write(&workspace, &roots(&dir.0, true, true), &folders).unwrap();
+        assert_eq!(both.len(), 2);
+        let index: serde_json::Value =
+            serde_json::from_str(&workspace.read_whole(RULES_INDEX, 1 << 20).unwrap()).unwrap();
+        let tools: Vec<&str> = index["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["tool"].as_str().unwrap())
+            .collect();
+        assert_eq!(tools, ["claude-code", "codex"]);
+    }
+
+    #[test]
+    fn a_linked_folder_out_of_the_repository_a_repeat_and_the_cap() {
+        let dir = temp();
+        let repo = dir.0.join("repo");
+        let outside = dir.0.join("outside");
+        put(&outside.join("secret.md"), "private\n");
+        fs::create_dir_all(repo.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join(".claude/skills")).unwrap();
+        put(&repo.join("CLAUDE.md"), "own\n");
+        let workspace = Workspace::open(&dir.0.join("data")).unwrap();
+        // The same folder twice, and a link to it: one copy.
+        let link = dir.0.join("link");
+        std::os::unix::fs::symlink(&repo, &link).unwrap();
+        let folders = [
+            repo.display().to_string(),
+            repo.display().to_string(),
+            link.display().to_string(),
+        ];
+        let copies = write(&workspace, &roots(&dir.0, true, true), &folders).unwrap();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+
+        // More files than the cap: the copy stops and says so.
+        let many = dir.0.join("many");
+        for i in 0..=MAX_FILES {
+            put(&many.join(format!("c/skills/s/{i}.md")), "x\n");
+        }
+        let all = roots(&dir.0.join("many"), true, false);
+        let copies = write(&workspace, &all, &[]).unwrap();
+        assert_eq!(copies.len(), MAX_FILES);
+        let index: serde_json::Value =
+            serde_json::from_str(&workspace.read_whole(RULES_INDEX, 1 << 20).unwrap()).unwrap();
+        assert_eq!(index["truncated"], true);
+    }
+
+    #[test]
+    fn a_twin_name_keeps_its_extension() {
+        let dir = temp();
+        let claude = dir.0.join("c");
+        put(&claude.join("skills/a/\u{43f}.md"), "one\n");
+        put(&claude.join("skills/a/\u{44f}.md"), "two\n");
+        let workspace = Workspace::open(&dir.0.join("data")).unwrap();
+        let copies = write(&workspace, &roots(&dir.0, true, false), &[]).unwrap();
+        assert!(
+            copies
+                .iter()
+                .all(|c| Path::new(c).extension().is_some_and(|e| e == "md")),
+            "{copies:?}"
+        );
     }
 }
