@@ -5,20 +5,6 @@
 //! 30 seconds on average. Both times are in the settings file (`screen_text` in the config, see
 //! [`Settings::screen_text_hold`] and [`Settings::screen_text_mean`]).
 //!
-//! * The window is told by the signals: the front application, the title of its window and the
-//!   open tab of a browser ([`Signals::read`]). A change of any of them is a switch, and a window
-//!   that was left before the hold is over is never read.
-//! * The moments of the later reads are those of a Poisson process, drawn the way the screenshots
-//!   and the looks draw theirs ([`Schedule`]), counted from the first read of the window.
-//! * Every read is stored except one whose text is exactly the text of the last read of the same
-//!   window, and a read that shows no text.
-//! * Nothing is read when the switch is off, when the screen is locked or the person is away, or
-//!   when a permission is missing: the status row ([`ScreenReads::status`]) says why. A read
-//!   that does not answer in time ([`READ_LIMIT`]) is given up.
-//! * The reader of the window may be shared with the Time tracker's looks ([`SharedText`]): a read
-//!   that was made a moment ago serves the other one, so two readers never walk one window at the
-//!   same moment.
-//!
 //! The text goes from the reader into the store and nowhere else. No code here logs it, puts it
 //! in an error, or sends it over the socket: the status row has fixed texts and a time only.
 
@@ -33,10 +19,10 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::follow::rfc3339;
-use crate::looks::WindowText;
+use crate::looks::{self, TEXT_REASONS, WindowText};
 use crate::screen::{
-    self, App, Clock, Failure, Reading, Reasons, SIGNALS_REASONS, Signals, SystemClock, Tab,
-    at_computer, bounded_call,
+    self, App, Clock, Failure, Reading, SIGNALS_REASONS, Signals, SystemClock, Tab, at_computer,
+    bounded_call,
 };
 use crate::screen_text::ScreenTexts;
 use crate::screenshots::{MAX_STUCK, Random, Schedule, SystemRandom};
@@ -47,19 +33,12 @@ use crate::sync::lock;
 pub const POLL: Duration = Duration::from_secs(1);
 /// The longest a call to the signals may take.
 pub const SIGNALS_LIMIT: Duration = screen::CALL_LIMIT;
-/// The longest the reading of a window may take.
-pub const READ_LIMIT: Duration = Duration::from_secs(3);
+/// The longest the reading of a window may take: the Time tracker's.
+pub const READ_LIMIT: Duration = looks::READ_LIMIT;
 /// How long a read of a window serves another reader of the same window ([`SharedText`]).
 pub const SHARE_FOR: Duration = Duration::from_secs(2);
 /// How many windows' last texts are remembered, to leave out a read that shows the same.
 const REMEMBERED: usize = 8;
-
-/// The reasons of a call to the reader of the text of a window.
-const TEXT_REASONS: Reasons = Reasons {
-    stuck: "the reader of the window is still stuck",
-    late: "the reader of the window did not answer in time",
-    stopped: "the reader of the window stopped unexpectedly",
-};
 
 /// A reader of the window that lets the others use its last answer for [`SharedText::ttl`]: it
 /// reads one window at a time, and a read that is asked for while another is on its way waits for
@@ -100,8 +79,11 @@ impl WindowText for SharedText {
         {
             return answer.clone();
         }
+        // Stamped with the moment the read began: the text is of the window in front then, and a
+        // slow read must not look fresher than it is to a window that came after.
+        let began = Instant::now();
         let answer = self.inner.read();
-        *last = Some((Instant::now(), answer.clone()));
+        *last = Some((began, answer.clone()));
         answer
     }
 }
@@ -284,18 +266,11 @@ impl ScreenReads {
     /// Why nothing is read as far as the switches go; none while it is.
     fn off_reason(&self) -> Option<&'static str> {
         let inner = &self.0;
-        let c = inner.settings.collection();
-        if !(inner.signals.supported() && inner.text.supported()) {
-            Some("not supported on this computer")
-        } else if !inner.settings.answered() {
-            Some("collection is not agreed to yet")
-        } else if !c.enabled {
-            Some("all collection is off")
-        } else if !c.screen {
-            Some("switched off")
-        } else {
-            None
-        }
+        screen::off_reason(
+            inner.signals.supported() && inner.text.supported(),
+            &inner.settings,
+            connectors::SCREEN_TEXT,
+        )
     }
 
     /// One step, at `now`: looks at the window in front and reads it when it is due. Meant for one
@@ -334,6 +309,9 @@ impl ScreenReads {
         let inner = &self.0;
         if !self.collecting() {
             self.forget();
+            // The switch is off (as `memory-erase` makes it before it erases): the texts that were
+            // remembered to leave out a repeat go too.
+            lock(&inner.watch).last.clear();
             return Outcome::Off;
         }
         let reading = match self.signals() {

@@ -479,6 +479,28 @@ struct Inner {
     observer: Mutex<Option<Observer>>,
 }
 
+/// Why nothing is collected from `source` now, or `None` when the computer supports it and the
+/// person's switches are on. A computer that cannot says so first, whatever the switches are, so
+/// the app can tell it from a switch the person turned off.
+pub(crate) fn off_reason(
+    supported: bool,
+    settings: &Settings,
+    source: &str,
+) -> Option<&'static str> {
+    let c = settings.collection();
+    if !supported {
+        Some("not supported on this computer")
+    } else if !settings.answered() {
+        Some("collection is not agreed to yet")
+    } else if !c.enabled {
+        Some("all collection is off")
+    } else if !settings.collects(source) {
+        Some("switched off")
+    } else {
+        None
+    }
+}
+
 /// The sampler and the store of the screen samples. Clones are the same sampler.
 #[derive(Clone)]
 pub struct Screen(Arc<Inner>);
@@ -542,22 +564,9 @@ impl Screen {
     }
 
     /// Why nothing is sampled now, or `None` when the computer supports it and the person's
-    /// switches are on. A computer that cannot sample says so first, whatever the switches are,
-    /// so the app can tell it from a switch the person turned off.
+    /// switches are on. See [`off_reason`].
     fn off_reason(&self) -> Option<&'static str> {
-        let inner = &self.0;
-        let c = inner.settings.collection();
-        if !inner.signals.supported() {
-            Some("not supported on this computer")
-        } else if !inner.settings.answered() {
-            Some("collection is not agreed to yet")
-        } else if !c.enabled {
-            Some("all collection is off")
-        } else if !inner.settings.collects(SOURCE) {
-            Some("switched off")
-        } else {
-            None
-        }
+        off_reason(self.0.signals.supported(), &self.0.settings, SOURCE)
     }
 
     /// Runs `f` on a thread of its own and waits for it at most the limit. The error is a fixed

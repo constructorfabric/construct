@@ -113,6 +113,8 @@ struct FakeWindow {
     shows: Mutex<Result<String, Failure>>,
     reads: AtomicUsize,
     hung: AtomicBool,
+    /// Runs once during the next read, to change what is in front while the window is read.
+    during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FakeWindow {
@@ -121,6 +123,7 @@ impl FakeWindow {
             shows: Mutex::new(Ok(text.to_owned())),
             reads: AtomicUsize::new(0),
             hung: AtomicBool::new(false),
+            during: Mutex::new(None),
         })
     }
 
@@ -140,6 +143,10 @@ impl WindowText for FakeWindow {
 
     fn read(&self) -> Result<String, Failure> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        let during = self.during.lock().unwrap().take();
+        if let Some(during) = during {
+            during();
+        }
         while self.hung.load(Ordering::SeqCst) {
             thread::sleep(Duration::from_millis(5));
         }
@@ -167,8 +174,18 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with_file("")
+}
+
+/// A rig whose settings file starts as `file` (nothing when empty).
+fn rig_with_file(file: &str) -> Rig {
     let dirs = Dirs::new();
-    let settings = Settings::open(&dirs.0.join("config")).unwrap();
+    let config = dirs.0.join("config");
+    if !file.is_empty() {
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join(construct_agent::settings::FILE_NAME), file).unwrap();
+    }
+    let settings = Settings::open(&config).unwrap();
     set(&settings, r#"{"answered":true}"#);
     set(&settings, r#"{"collection":{"screen":true}}"#);
     let signals = FakeSignals::new(true);
@@ -468,4 +485,56 @@ fn one_read_serves_two_readers_of_the_same_window() {
     let _ = fresh.read();
     let _ = fresh.read();
     assert_eq!(window.reads(), 3);
+}
+
+#[test]
+fn a_text_read_while_the_window_changed_is_let_go() {
+    let rig = rig();
+    rig.step(0);
+    let signals = Arc::clone(&rig.signals);
+    *rig.window.during.lock().unwrap() = Some(Box::new(move || signals.front("Mail", "Inbox")));
+    assert_eq!(rig.step(5), Outcome::Changed);
+    assert!(rig.kept().is_empty());
+}
+
+#[test]
+fn a_window_returned_to_is_remembered_with_its_last_text() {
+    let rig = rig();
+    assert_eq!(rig.stored_at(0, 10), vec![5]);
+    rig.signals.front("Mail", "Inbox");
+    rig.window.show("mail text");
+    assert_eq!(rig.stored_at(11, 20), vec![16]);
+    // Back to the first window, which shows what it showed: not stored a second time.
+    rig.signals.front("Notes", "Plan");
+    rig.window.show(WORDS);
+    assert!(rig.stored_at(21, 30).is_empty());
+    assert!(rig.window.reads() >= 3, "it was read, and found the same");
+    assert_eq!(rig.kept().len(), 2);
+}
+
+#[test]
+fn the_hold_and_the_mean_come_from_the_settings() {
+    let rig = rig_with_file(r#"{"screen_text":{"mean_seconds":45,"hold_seconds":8}}"#);
+    rig.step(0);
+    assert_eq!(rig.step(7), Outcome::Waiting);
+    assert_eq!(rig.step(8), Outcome::Stored);
+    // A gap of 45 s times ln 2, 31.2 s, from the first read.
+    for second in 9..39 {
+        assert_eq!(rig.step(second), Outcome::Waiting, "second {second}");
+    }
+    assert_eq!(rig.window.reads(), 1);
+    assert_eq!(rig.step(40), Outcome::Same);
+    assert_eq!(rig.window.reads(), 2);
+}
+
+#[test]
+fn a_switch_turned_off_makes_the_agent_forget_the_texts_it_remembered() {
+    let rig = rig();
+    assert_eq!(rig.stored_at(0, 10), vec![5]);
+    // `memory-erase` turns the switch off before it erases: the memory goes with the switch.
+    set(&rig.settings, r#"{"collection":{"screen":false}}"#);
+    assert_eq!(rig.step(11), Outcome::Off);
+    rig.store.erase().unwrap();
+    set(&rig.settings, r#"{"collection":{"screen":true}}"#);
+    assert_eq!(rig.stored_at(12, 30).len(), 1);
 }

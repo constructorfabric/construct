@@ -57,7 +57,7 @@ pub const SIGNALS_LIMIT: Duration = screen::CALL_LIMIT;
 pub const READ_LIMIT: Duration = Duration::from_secs(3);
 
 /// The reasons of a call to the reader of the text of a window.
-const TEXT_REASONS: Reasons = Reasons {
+pub(crate) const TEXT_REASONS: Reasons = Reasons {
     stuck: "the reader of the window is still stuck",
     late: "the reader of the window did not answer in time",
     stopped: "the reader of the window stopped unexpectedly",
