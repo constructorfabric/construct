@@ -219,6 +219,10 @@ type Label<'a> = (&'static str, &'static str, &'static str, &'a str);
 impl Copier<'_> {
     /// Copies one file when it is a readable text file and the limits allow.
     fn file(&mut self, from: &Path, to: &str, label: Label<'_>) -> Result<(), Error> {
+        // Once the limits stopped the copy, nothing more is opened.
+        if self.truncated {
+            return Ok(());
+        }
         // The real path: a link out of the repository is not a rule of it, and one file is
         // copied once however many ways lead to it.
         let Ok(real) = from.canonicalize() else {
@@ -612,6 +616,7 @@ mod tests {
         put(&claude.join("skills/a/\u{44f}.md"), "two\n");
         let workspace = Workspace::open(&dir.0.join("data")).unwrap();
         let copies = write(&workspace, &roots(&dir.0, true, false), &[]).unwrap();
+        assert_eq!(copies.len(), 2, "{copies:?}");
         assert!(
             copies
                 .iter()
@@ -638,5 +643,50 @@ mod tests {
             serde_json::from_str(&workspace.read_whole(RULES_INDEX, 1 << 20).unwrap()).unwrap();
         assert_eq!(index["truncated"], true);
         assert!(!index["files"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_file_that_is_not_copied_after_the_cap_does_not_mark_the_copy_truncated() {
+        let dir = temp();
+        // Exactly the cap of copyable files, then one that is not text and a repeat by link.
+        for i in 0..MAX_FILES {
+            put(&dir.0.join(format!("c/skills/s/{i:04}.md")), "x\n");
+        }
+        fs::write(dir.0.join("c/skills/s/zzzz.md"), [0xff, 0xfe, 0x00]).unwrap();
+        std::os::unix::fs::symlink(
+            dir.0.join("c/skills/s/0000.md"),
+            dir.0.join("c/skills/s/zzzz-link.md"),
+        )
+        .unwrap();
+        let workspace = Workspace::open(&dir.0.join("data")).unwrap();
+        let copies = write(&workspace, &roots(&dir.0, true, false), &[]).unwrap();
+        assert_eq!(copies.len(), MAX_FILES);
+        let index: serde_json::Value =
+            serde_json::from_str(&workspace.read_whole(RULES_INDEX, 1 << 20).unwrap()).unwrap();
+        assert_eq!(index["truncated"], false);
+    }
+
+    #[test]
+    fn the_counter_goes_into_the_file_name_not_a_dotted_folder() {
+        let dir = temp();
+        put(&dir.0.join("one"), "1\n");
+        put(&dir.0.join("two"), "2\n");
+        let workspace = Workspace::open(&dir.0.join("data")).unwrap();
+        let mut job = Copier {
+            workspace: &workspace,
+            entries: Vec::new(),
+            bytes: 0,
+            truncated: false,
+            seen: HashSet::new(),
+            used: HashSet::new(),
+            within: None,
+        };
+        let label = ("user", "claude-code", "rules", "");
+        job.file(&dir.0.join("one"), "001-my.repo/README", label)
+            .unwrap();
+        job.file(&dir.0.join("two"), "001-my.repo/README", label)
+            .unwrap();
+        let copies: Vec<&str> = job.entries.iter().map(|e| e.copy.as_str()).collect();
+        assert_eq!(copies, ["001-my.repo/README", "001-my.repo/README-2"]);
     }
 }
