@@ -1,0 +1,464 @@
+//! The run of an option: the person's coding agent does the work of a suggestion. The `claude` is a
+//! script that records how it was started; a second, in-memory agent stands for any other.
+#![cfg(unix)]
+// Test code: a failed `unwrap` is a failed test.
+#![allow(clippy::unwrap_used)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use connectors::{Author, Role, Turn};
+use construct_agent::activity::label::{Answer, Ask};
+use construct_agent::claude_code::Search;
+use construct_agent::settings::{Settings, Update};
+use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo};
+use construct_agent::suggest::store::{RunStatus, State, Suggestions};
+use construct_agent::suggest::{Config, Suggester};
+use serde_json::json;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio_util::sync::CancellationToken;
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// The scripted answerer of the finder: one request.
+struct Finder;
+
+#[async_trait]
+impl Ask for Finder {
+    async fn ask(&self, _system: &str, _user: &str) -> Answer {
+        Answer::Text(
+            json!({ "suggestions": [{
+                "record": 0, "kind": "request", "from": "Anna",
+                "what": "Fix the export, see https://github.com/acme/atlas/issues/7",
+                "quote": "please fix the export https://github.com/acme/atlas/issues/7",
+                "line": "I would fix the export and open a pull request.",
+                "options": [
+                    { "id": "do_it", "does": "Fixes the export and opens a pull request." },
+                    { "id": "add_item", "does": "Adds it to your list." },
+                ],
+            }] })
+            .to_string(),
+        )
+    }
+}
+
+struct Rig {
+    root: PathBuf,
+    /// The folder with the git remote of the linked repository.
+    atlas: PathBuf,
+    /// The folder of a more recent session on something else.
+    other: PathBuf,
+    suggest: Suggester,
+    id: String,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn now() -> String {
+    OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&Rfc3339)
+        .unwrap()
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "cb-suggest-run-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let atlas = root.join("work/atlas");
+        let other = root.join("work/other");
+        std::fs::create_dir_all(atlas.join(".git")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            atlas.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:acme/atlas.git\n",
+        )
+        .unwrap();
+        let settings = Settings::open(&root.join("config")).unwrap();
+        settings
+            .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
+            .unwrap();
+        let suggest = Suggester::new(
+            Suggestions::open(&root.join("data")),
+            settings,
+            Arc::new(Finder),
+            Config::default(),
+        );
+        suggest.offer(&Turn {
+            tool: "claude-code".into(),
+            session: "s1".into(),
+            time: now(),
+            folder: "/w".into(),
+            branch: String::new(),
+            role: Role::User,
+            author: Author::Person,
+            text: "Anna: please fix the export https://github.com/acme/atlas/issues/7".into(),
+            tools: Vec::new(),
+        });
+        suggest.pass().await;
+        let id = suggest.store().open_ones()[0].id.clone();
+        Self {
+            root,
+            atlas,
+            other,
+            suggest,
+            id,
+        }
+    }
+
+    fn context(&self) -> Context {
+        Context {
+            // The most recent session is on something else; the linked repository is older.
+            folders: vec![
+                FolderInfo {
+                    folder: self.other.to_string_lossy().into_owned(),
+                    remotes: vec!["https://github.com/acme/other.git".into()],
+                },
+                FolderInfo {
+                    folder: self.atlas.to_string_lossy().into_owned(),
+                    remotes: vec!["git@github.com:acme/atlas.git".into()],
+                },
+            ],
+            memory: "Atlas is the export service; Anna owns it.".into(),
+            patterns: vec!["Opens a pull request with a short description.".into()],
+        }
+    }
+
+    fn claude(&self, mode: &str) -> ClaudeCode {
+        let bin = self.root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join("claude");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+d="$FAKE_DIR"
+printf '%s|%s|mds=%s|key=%s|chatvar=%s\n' "$*" "$(pwd -P)" "${CLAUDE_CODE_DISABLE_CLAUDE_MDS-unset}" "${ANTHROPIC_API_KEY-unset}" "${CLAUDECODE-unset}" >> "$d/calls"
+cat > "$d/stdin"
+n=$(wc -l < "$d/calls")
+case "$(cat "$d/mode")" in
+  hang) sleep 30 ;;
+  fail) printf '%s\n' '{"type":"result","is_error":true,"result":"Not signed in\nrun claude login"}' ;;
+  *) echo '{"type":"system","subtype":"init"}'; echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"Final report $n\"}" ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(self.root.join("mode"), mode).unwrap();
+        let env = |k: &str, v: &str| (k.into(), v.into());
+        ClaudeCode::new(Search {
+            path: None,
+            home: None,
+            system: false,
+            env: vec![
+                env("PATH", "/usr/bin:/bin"),
+                env("FAKE_DIR", &self.root.to_string_lossy()),
+                // What must never reach the run:
+                env("ANTHROPIC_API_KEY", "sk-secret"),
+                env("CLAUDECODE", "1"),
+                env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+            ],
+        })
+        .with_program(script)
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.root.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn stdin(&self) -> String {
+        std::fs::read_to_string(self.root.join("stdin")).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_run_gets_the_persons_setup_auto_mode_and_the_folder_of_the_linked_repository() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("ok");
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &claude)
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(run.message, "Final report 1");
+    let call = &rig.calls()[0];
+    let (args, rest) = call.split_once('|').unwrap();
+    assert!(args.contains("--permission-mode auto"), "{args}");
+    assert!(
+        args.contains(&format!("--session-id {}", run.session)),
+        "{args}"
+    );
+    for kept in [
+        "--strict-mcp-config",
+        "--setting-sources",
+        "--bare",
+        "--settings",
+    ] {
+        assert!(!args.contains(kept), "{args}");
+    }
+    // The folder of the repository the request links to, not the most recent session's.
+    assert!(
+        rest.starts_with(&format!("{}|", rig.atlas.display())),
+        "{rest}"
+    );
+    // The person's CLAUDE.md files stay on; no key and no parent variable is passed.
+    assert!(
+        rest.contains("|mds=unset|key=unset|chatvar=unset"),
+        "{rest}"
+    );
+}
+
+#[tokio::test]
+async fn the_prompt_holds_the_instruction_the_quote_the_linked_things_and_the_patterns() {
+    let rig = Rig::new().await;
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let prompt = rig.stdin();
+    for part in [
+        "Fixes the export and opens a pull request.",
+        "please fix the export https://github.com/acme/atlas/issues/7",
+        "- https://github.com/acme/atlas/issues/7",
+        "Atlas is the export service; Anna owns it.",
+        "Opens a pull request with a short description.",
+        "end with a short final report",
+        "Anna asked",
+    ] {
+        assert!(
+            prompt.contains(part) || prompt.to_lowercase().contains(part),
+            "{part}\n{prompt}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reply_resumes_the_same_session_and_its_message_replaces_the_old_one() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("ok");
+    let first = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &claude)
+        .await
+        .unwrap();
+    let second = rig
+        .suggest
+        .reply(&rig.id, "Also add a test.", &claude)
+        .await
+        .unwrap();
+    let calls = rig.calls();
+    assert!(
+        calls[1].contains(&format!("--resume {}", first.session)),
+        "{}",
+        calls[1]
+    );
+    assert!(calls[1].contains("--permission-mode auto"));
+    // The same folder: Claude Code finds a session by its folder.
+    assert!(calls[1].contains(&format!("|{}|", rig.atlas.display())));
+    assert!(rig.stdin().contains("Also add a test."));
+    assert_eq!(
+        (second.session.as_str(), second.message.as_str()),
+        (first.session.as_str(), "Final report 2")
+    );
+    let kept = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (kept.status, kept.message.as_str()),
+        (RunStatus::Done, "Final report 2")
+    );
+}
+
+#[tokio::test]
+async fn a_failed_run_says_so_in_one_line_and_the_option_can_be_chosen_again() {
+    let rig = Rig::new().await;
+    let failed = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("fail"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (failed.status, failed.message.as_str()),
+        (RunStatus::Failed, "Not signed in")
+    );
+    let kept = rig.suggest.store().open_ones().remove(0);
+    assert_eq!(kept.state, State::Open);
+    assert_eq!(kept.run.unwrap().status, RunStatus::Failed);
+    // Again, with the agent signed in.
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+    assert_ne!(again.session, failed.session);
+}
+
+#[tokio::test]
+async fn a_stopped_run_says_so_in_one_line_and_the_option_can_be_chosen_again() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let stopping = async {
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if rig.calls().len() == 1 && rig.suggest.stop_run(&rig.id) {
+                return;
+            }
+        }
+        panic!("the run never started");
+    };
+    let (run, ()) = tokio::join!(running, stopping);
+    let run = run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Stopped")
+    );
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+}
+
+#[tokio::test]
+async fn a_running_suggestion_takes_no_second_run_and_only_agent_options_run() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    assert_eq!(
+        rig.suggest
+            .run_option(&rig.id, "add_item", &context, &rig.claude("ok"))
+            .await
+            .unwrap_err(),
+        "this option does not run the agent"
+    );
+    assert_eq!(
+        rig.suggest
+            .run_option("nope", "do_it", &context, &rig.claude("ok"))
+            .await
+            .unwrap_err(),
+        "no open suggestion has this id"
+    );
+    assert!(rig.calls().is_empty());
+    let none = Context::default();
+    assert_eq!(
+        rig.suggest
+            .run_option(&rig.id, "do_it", &none, &rig.claude("ok"))
+            .await
+            .unwrap_err(),
+        "no folder to work in"
+    );
+}
+
+#[tokio::test]
+async fn the_session_of_a_run_is_never_offered_as_a_suggestion() {
+    let rig = Rig::new().await;
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    // The run's own session is read back by the Claude Code reader like any session.
+    rig.suggest.offer(&Turn {
+        tool: "claude-code".into(),
+        session: run.session,
+        time: now(),
+        folder: rig.atlas.to_string_lossy().into_owned(),
+        branch: String::new(),
+        role: Role::User,
+        author: Author::Person,
+        text: "Anna asked: also fix the import https://github.com/acme/atlas/issues/8".into(),
+        tools: Vec::new(),
+    });
+    assert_eq!(rig.suggest.pass().await.asked, 0);
+}
+
+/// Another agent is one more implementation; this one stands for it, in memory.
+#[derive(Default)]
+struct Double {
+    seen: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Agent for Double {
+    fn tool(&self) -> &'static str {
+        "codex"
+    }
+    fn new_session(&self) -> String {
+        "sess-1".into()
+    }
+    async fn start(
+        &self,
+        session: &str,
+        folder: &Path,
+        prompt: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        self.seen.lock().unwrap().push(format!(
+            "start {session} {} {}",
+            folder.display(),
+            prompt.contains("Fixes the export")
+        ));
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        session: &str,
+        _: &Path,
+        reply: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("resume {session} {}", reply.contains("again")));
+        Ok("second".into())
+    }
+}
+
+#[tokio::test]
+async fn the_interface_is_not_tied_to_claude_code() {
+    let rig = Rig::new().await;
+    let double = Double::default();
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &double)
+        .await
+        .unwrap();
+    assert_eq!(
+        (run.tool.as_str(), run.message.as_str()),
+        ("codex", "first")
+    );
+    let run = rig
+        .suggest
+        .reply(&rig.id, "again please", &double)
+        .await
+        .unwrap();
+    assert_eq!(run.message, "second");
+    assert_eq!(
+        *double.seen.lock().unwrap(),
+        [
+            format!("start sess-1 {} true", rig.atlas.display()),
+            "resume sess-1 true".to_owned()
+        ]
+    );
+}

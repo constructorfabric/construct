@@ -16,9 +16,10 @@
 //! of the known four, a quote not found in the record is replaced by its start, and "a later
 //! session did it" must name a later turn. No record text goes to a log, an error or the status.
 
+pub mod run;
 pub mod store;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -111,6 +112,8 @@ struct Inner {
     config: Config,
     queue: std::sync::Mutex<VecDeque<Turn>>,
     own: std::sync::Mutex<HashSet<(String, String)>>,
+    /// What stops the run going on a suggestion, by the suggestion's id.
+    runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
 }
 
 /// Finds suggestions in the records. Cheap to clone.
@@ -130,6 +133,7 @@ impl Suggester {
                 config,
                 queue: std::sync::Mutex::new(VecDeque::new()),
                 own: std::sync::Mutex::new(HashSet::new()),
+                runs: std::sync::Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -313,6 +317,7 @@ impl Suggester {
                 also: Vec::new(),
                 choices: choices(&item.options),
                 state: State::Open,
+                run: None,
             };
             match store.put(epoch, suggestion) {
                 Ok(Put::Added) => outcome.added += 1,
@@ -350,6 +355,134 @@ impl Suggester {
         }
     }
 
+    /// The `suggestion-run` command: runs the person's coding agent for `option` of the open
+    /// suggestion `id`, and returns when it ends. The suggestion keeps the run's status and final
+    /// message. The folder is chosen from `context`; its session is skipped by the finder. A run
+    /// that failed or was stopped says so in one line, and the option can be chosen again.
+    ///
+    /// # Errors
+    /// One line of why nothing ran: no such open suggestion, an option that is no work for the
+    /// agent, a run going already, no folder to work in.
+    pub async fn run_option(
+        &self,
+        id: &str,
+        option: &str,
+        context: &run::Context,
+        agent: &dyn run::Agent,
+    ) -> Result<store::Run, String> {
+        let id = id.trim();
+        let suggestion = self
+            .inner
+            .store
+            .open_ones()
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or("no open suggestion has this id")?;
+        let choice = suggestion
+            .choices
+            .iter()
+            .find(|c| c.id == option)
+            .filter(|c| c.id != ADD_ITEM && c.id != DISMISS)
+            .ok_or("this option does not run the agent")?;
+        let folder = run::choose_folder(&suggestion, context).ok_or("no folder to work in")?;
+        let instruction = if choice.does.is_empty() {
+            suggestion.line.clone()
+        } else {
+            format!("{} {}", choice.label, choice.does)
+        };
+        let prompt = run::prompt(&suggestion, &instruction, context);
+        let session = agent.new_session();
+        let started = store::Run {
+            option: option.to_owned(),
+            tool: agent.tool().to_owned(),
+            session: session.clone(),
+            folder: folder.to_string_lossy().into_owned(),
+            status: store::RunStatus::Running,
+            message: String::new(),
+        };
+        match self.inner.store.begin_run(id, started.clone()) {
+            Ok(store::Begin::Started) => {}
+            Ok(store::Begin::Busy) => return Err("a run is going on this suggestion".into()),
+            Ok(store::Begin::Missing) => return Err("no open suggestion has this id".into()),
+            Err(_) => return Err("the suggestions file could not be written".into()),
+        }
+        self.ignore(agent.tool(), &session);
+        let stop = self.token_for(id);
+        let outcome = agent.start(&session, &folder, &prompt, &stop).await;
+        Ok(self.end(id, started, outcome))
+    }
+
+    /// The `suggestion-reply` command: the person's `reply` goes to the same session of the
+    /// finished run of the open suggestion `id`, and the new final message replaces the old one.
+    ///
+    /// # Errors
+    /// One line of why nothing ran: no open suggestion with a finished run, or an empty reply.
+    pub async fn reply(
+        &self,
+        id: &str,
+        reply: &str,
+        agent: &dyn run::Agent,
+    ) -> Result<store::Run, String> {
+        let id = id.trim();
+        if reply.trim().is_empty() {
+            return Err("a reply is needed".into());
+        }
+        let current = self
+            .inner
+            .store
+            .open_ones()
+            .into_iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.run)
+            .filter(|r| r.tool == agent.tool())
+            .ok_or("no finished run to reply to")?;
+        let Ok(Some(run)) = self.inner.store.resume_run(id) else {
+            return Err("no finished run to reply to".into());
+        };
+        let _ = current;
+        self.ignore(&run.tool, &run.session);
+        let stop = self.token_for(id);
+        let outcome = agent
+            .resume(
+                &run.session,
+                std::path::Path::new(&run.folder),
+                &run::reply_prompt(reply),
+                &stop,
+            )
+            .await;
+        Ok(self.end(id, run, outcome))
+    }
+
+    /// The `suggestion-stop` command: stops the run going on `id`. Whether one was.
+    #[must_use]
+    pub fn stop_run(&self, id: &str) -> bool {
+        lock(&self.inner.runs)
+            .remove(id.trim())
+            .map(|t| t.cancel())
+            .is_some()
+    }
+
+    fn token_for(&self, id: &str) -> tokio_util::sync::CancellationToken {
+        let token = tokio_util::sync::CancellationToken::new();
+        lock(&self.inner.runs).insert(id.to_owned(), token.clone());
+        token
+    }
+
+    /// Keeps how a run ended: its final message, or one line of why it has none. A reply that
+    /// fails leaves the earlier message in place as the run's, with the failure noted instead:
+    /// the status is `Failed`, and the option can be chosen again.
+    fn end(&self, id: &str, mut run: store::Run, outcome: Result<String, String>) -> store::Run {
+        lock(&self.inner.runs).remove(id);
+        let (status, message) = match outcome {
+            Ok(text) => (store::RunStatus::Done, text),
+            Err(reason) => (store::RunStatus::Failed, reason),
+        };
+        let _ = self.inner.store.end_run(id, status, &message);
+        run.status = status;
+        run.message = message;
+        run
+    }
+
     /// The `suggestions-list` command: the open suggestions, newest first, as one JSON line.
     #[must_use]
     pub fn list_line(&self) -> String {
@@ -380,6 +513,9 @@ impl OwnStore for Suggester {
 
     fn erase(&self) -> Result<(), String> {
         lock(&self.inner.queue).clear();
+        for (_, stop) in lock(&self.inner.runs).drain() {
+            stop.cancel();
+        }
         self.inner
             .store
             .erase()
