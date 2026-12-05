@@ -69,7 +69,7 @@ class DeviceLogCheck(unittest.TestCase):
 
 
 class DashboardSessionsCheck(unittest.TestCase):
-    """The sessions of the Dashboard test, and what the test must find for them, whatever day the test runs."""
+    """The sessions of the Tracker test, and what the test must find for them, whatever day the test runs."""
 
     @staticmethod
     def facts(year, month, day):

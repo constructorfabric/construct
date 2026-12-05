@@ -58,22 +58,16 @@ struct ComputerSettingsRow: View {
     let status: ComputerStatus
 
     var body: some View {
-        HStack(spacing: ConstructTheme.Space.small) {
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.extraSmall) {
-                Text("Computer")
-                    .foregroundStyle(ConstructTheme.color(.foreground))
-                if let endpoint = status.endpoint {
-                    Text(endpoint)
-                        .font(.system(size: ConstructTheme.TextSize.caption))
-                        .foregroundStyle(ConstructTheme.color(.mutedForeground))
-                }
+        DesignRow(
+            title: "Computer",
+            sub: status.endpoint,
+            lead: { DesignTile(icon: "desktopcomputer", tint: .catBlue, solid: true) },
+            trail: {
+                StatusDot(role: status.dot)
+                TrailText(status.label)
+                RowChevron()
             }
-            Spacer()
-            StatusDot(role: status.dot)
-            Text(status.label)
-                .font(.system(size: ConstructTheme.TextSize.secondary))
-                .foregroundStyle(ConstructTheme.color(.mutedForeground))
-        }
+        )
         .accessibilityElement(children: .combine)
     }
 }

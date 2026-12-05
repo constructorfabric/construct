@@ -7,6 +7,7 @@ struct RootView: View {
     let composition: Composition
     @Environment(\.scenePhase) private var scenePhase
     @State private var selected = Page.chat
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @StateObject private var connection: ConnectionModel
     @StateObject private var sync: SyncModel
     @StateObject private var glasshouse: GlasshouseModel
@@ -26,6 +27,7 @@ struct RootView: View {
     var body: some View {
         let copying = firstCopy
         frame
+            .preferredColorScheme(appearance.colorScheme)
             .accessibilityHidden(copying != nil)
             .overlay {
                 // On top of the tabs, not instead of them: the page the person was on is still there when the copy
@@ -80,17 +82,19 @@ struct RootView: View {
                     openSettings: { selected = .settings }
                 )
             case .memory: MemoryPage(construct: composition.construct, copy: composition.copy)
-            case .dashboard:
+            case .tracker:
                 // The computer's Time tracker from the copy, as on Android.
                 TimeTrackerPage(
                     construct: composition.construct,
-                    copy: composition.copy,
-                    lastSynced: sync.state.value.lastSyncedAt
+                    record: composition.syncRecord,
+                    lastSynced: sync.state.value.lastSyncedAt,
+                    extras: DesignExtras.tracker
                 )
             case .glasshouse: GlasshousePage(model: glasshouse)
             case .settings:
                 SettingsPage(
                     settings: composition.modelSettings,
+                    extras: DesignExtras.settings,
                     status: computerStatus(connection.state.value, sync.state.value),
                     onCommit: { composition.modelSettingsDidCommit.send(()) },
                     computer: {

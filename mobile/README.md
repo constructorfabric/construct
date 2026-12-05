@@ -400,7 +400,7 @@ the copy for those. What follows from that:
 - The numbers hold no text of a message, and the page keeps it so.
 
 `DashboardHolderTest` shows each of these with a fake copy, and `DashboardFormatTests` how the iPhone words time and days.
-The iPhone page is tested against the computer's test program in the shared Simulator
+The iPhone Tracker tab is tested against the computer's test program in the shared Simulator
 (`scripts/test-phone-pairing.py --dashboard`, like `--sync`; the script asks the program for sessions on four days
 counted from today and tells the test what to look for).
 

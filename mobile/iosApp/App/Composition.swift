@@ -13,6 +13,8 @@ final class Composition: ObservableObject {
     let modelSettingsDidCommit = PassthroughSubject<Void, Never>()
     let phoneConnection: PhoneConnection
     let copy: CopyStore
+    /// What the copy remembers of the computer: its time zone and when the copy was last brought up to date.
+    let syncRecord: () -> SyncRecord
     /// Copies from the paired computer into `copy`, and how often and how long the app lets it show.
     let syncer: Syncer
     let syncTiming: SyncTiming
@@ -51,7 +53,8 @@ final class Composition: ObservableObject {
             defaults.set(true, forKey: "sampleCopySeeded")
         }
         copy = store
-        construct = PhoneConstruct(store: store, settings: settings, dispatcher: BackgroundKt.backgroundDispatcher())
+        syncRecord = Self.record(store)
+        construct = Self.construct(store: store, settings: settings)
         // Pairing records the computer in the copy (the same computer keeps what the phone holds of it, another one
         // empties it); that call stays inside Kotlin, see `iosPhoneConnection`.
         phoneConnection = IosPhoneConnectionKt.iosPhoneConnection(
@@ -71,6 +74,31 @@ final class Composition: ObservableObject {
         syncer = sync.syncer
         syncTiming = sync.timing
         network.start(queue: DispatchQueue(label: "Construct network"))
+    }
+
+    /// The phone's copy as `Construct`, or in the Simulator's screenshot run (`--design-shots`) `FakeConstruct`, which
+    /// has a Time tracker and ticket to show without a computer.
+    private static func construct(store: CopyStore, settings: ModelSettingsStore) -> Construct {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--design-shots") {
+            return FakeConstruct(scope: UiScope(), deltaDelayMillis: 0)
+        }
+        #endif
+        return PhoneConstruct(store: store, settings: settings, dispatcher: BackgroundKt.backgroundDispatcher())
+    }
+
+    /// The copy's record, or in the screenshot run a record of a computer that has sent its Time tracker.
+    private static func record(_ store: CopyStore) -> () -> SyncRecord {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--design-shots") {
+            let sample = SyncRecord(
+                computer: "sample", resetMarker: nil, factsToken: nil, chatsToken: nil, dashboardToken: "sample",
+                zone: TimeZone.current.identifier, firstCopyDone: true, syncedAt: nil
+            )
+            return { sample }
+        }
+        #endif
+        return { store.syncRecord() }
     }
 
     /// The sync with its timing: the app's own, or, for the sync test of the Simulator, a sync that waits before each

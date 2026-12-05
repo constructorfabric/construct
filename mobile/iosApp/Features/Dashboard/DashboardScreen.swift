@@ -71,7 +71,7 @@ struct DashboardContent: View {
 private struct DashboardEmpty: View {
     var body: some View {
         VStack(spacing: ConstructTheme.Space.medium) {
-            Image(Page.dashboard.icon)
+            Image(Page.tracker.icon)
                 .resizable()
                 .scaledToFit()
                 .frame(width: ConstructTheme.ControlSize.iconLarge, height: ConstructTheme.ControlSize.iconLarge)

@@ -7,6 +7,8 @@ struct TaskRow: View {
     let index: Int
     /// Opens the sessions behind the task.
     let open: () -> Void
+    /// Opens the page of the ticket, when the page holds its details.
+    var details: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.medium) {
@@ -22,6 +24,12 @@ struct TaskRow: View {
                 Text(meta)
                     .font(.system(size: ConstructTheme.TextSize.caption))
                     .foregroundColor(ConstructTheme.color(.mutedForeground))
+                if let details {
+                    Button("Open \(task.ticket)", action: details)
+                        .font(.system(size: ConstructTheme.TextSize.caption, weight: .semibold))
+                        .foregroundColor(ConstructTheme.color(.linkForeground))
+                        .accessibilityIdentifier("tracker-ticket-\(index)")
+                }
             }
             Spacer(minLength: ConstructTheme.Space.medium)
             Text(TimeTrackerText.minutes(task.minutes))

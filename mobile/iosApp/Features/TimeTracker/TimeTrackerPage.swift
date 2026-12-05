@@ -7,14 +7,16 @@ import SwiftUI
 struct TimeTrackerPage: View {
     @StateObject private var model: TimeTrackerModel
     private let lastSynced: String?
+    private let extras: TrackerExtras?
 
-    init(construct: Construct, copy: CopyStore, lastSynced: String?) {
-        _model = StateObject(wrappedValue: TimeTrackerModel(construct: construct, copy: copy))
+    init(construct: Construct, record: @escaping () -> SyncRecord, lastSynced: String?, extras: TrackerExtras?) {
+        _model = StateObject(wrappedValue: TimeTrackerModel(construct: construct, record: record))
         self.lastSynced = lastSynced
+        self.extras = extras
     }
 
     var body: some View {
-        TimeTrackerScreen(state: model.state, actions: model.actions)
+        TimeTrackerScreen(state: model.state, actions: model.actions, extras: extras)
             .onAppear(perform: model.refresh)
             .onChange(of: lastSynced) { _ in model.refresh() }
     }
@@ -40,8 +42,8 @@ final class TimeTrackerModel: ObservableObject {
     private let holder: TimeTrackerHolder
     private let scope = UiScope()
 
-    init(construct: Construct, copy: CopyStore) {
-        holder = TimeTrackerHolder(construct: construct, record: { copy.syncRecord() }, scope: scope)
+    init(construct: Construct, record: @escaping () -> SyncRecord) {
+        holder = TimeTrackerHolder(construct: construct, record: record, scope: scope)
         state = FlowState(holder.state)
     }
 

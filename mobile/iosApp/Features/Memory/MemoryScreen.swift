@@ -92,11 +92,10 @@ struct MemoryContent: View {
     }
 
     private var spaces: some View {
-        Picker("Space", selection: Binding(get: { state.space }, set: actions.chooseSpace)) {
-            Text(MemoryText.space(.work)).tag(MemorySpace.work)
-            Text(MemoryText.space(.personal)).tag(MemorySpace.personal)
-        }
-        .pickerStyle(.segmented)
+        DesignSegmented(
+            options: [(MemorySpace.work, MemoryText.space(.work)), (MemorySpace.personal, MemoryText.space(.personal))],
+            selection: Binding(get: { state.space }, set: actions.chooseSpace)
+        )
         .padding(.horizontal, ConstructTheme.Space.large)
         .padding(.vertical, ConstructTheme.Space.small)
         .accessibilityIdentifier("memory-space")
@@ -105,9 +104,9 @@ struct MemoryContent: View {
     private func tabs(_ kind: String) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ConstructTheme.Space.large) {
+                HStack(spacing: ConstructTheme.Space.small) {
                     ForEach(state.tabs, id: \.kind) { tab in
-                        MemoryTabButton(
+                        DesignChip(
                             title: "\(MemoryText.tab(tab.kind, space: state.space)) \(tab.count)",
                             selected: tab.kind == kind
                         ) { actions.chooseKind(tab.kind) }
@@ -143,28 +142,6 @@ struct MemoryContent: View {
             .padding(ConstructTheme.Space.extraLarge)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("memory-message")
-    }
-}
-
-/// One tab: its name and count, with a line under the open one.
-private struct MemoryTabButton: View {
-    let title: String
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: ConstructTheme.ControlSize.rowGap) {
-                Text(title)
-                    .font(.system(size: ConstructTheme.TextSize.body, weight: selected ? .semibold : .regular))
-                    .foregroundColor(ConstructTheme.color(selected ? .foreground : .mutedForeground))
-                    .frame(minHeight: ConstructTheme.ControlSize.touch - ConstructTheme.ControlSize.focusStroke)
-                Rectangle()
-                    .fill(selected ? ConstructTheme.color(.linkForeground) : Color.clear)
-                    .frame(height: ConstructTheme.ControlSize.focusStroke)
-            }
-        }
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

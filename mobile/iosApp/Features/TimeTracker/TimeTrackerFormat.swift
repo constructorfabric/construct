@@ -23,7 +23,6 @@ enum TimeTrackerText {
 
     static let activitiesTitle = "Activities"
     static let needsReview = "Needs review"
-    static let title = "Time tracker"
     static let spent = "Time spent"
     static let tasksTitle = "Tasks"
     static let noTasks = "No tasks in this period."

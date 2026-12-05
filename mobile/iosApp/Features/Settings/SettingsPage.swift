@@ -4,21 +4,24 @@ import SwiftUI
 struct SettingsPage<Computer: View>: View {
     @StateObject private var model: SettingsModel
     let status: ComputerStatus
+    let extras: SettingsExtras?
     let computer: Computer
 
     init(
         settings: ModelSettingsStore,
+        extras: SettingsExtras?,
         status: ComputerStatus,
         onCommit: @escaping () -> Void,
         @ViewBuilder computer: () -> Computer
     ) {
         _model = StateObject(wrappedValue: SettingsModel(settings: settings, onCommit: onCommit))
         self.status = status
+        self.extras = extras
         self.computer = computer()
     }
 
     var body: some View {
-        SettingsScreen(state: model.state, actions: model.actions, status: status, computer: computer)
+        SettingsScreen(state: model.state, actions: model.actions, status: status, extras: extras, computer: computer)
     }
 }
 
