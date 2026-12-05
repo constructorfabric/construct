@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Copy the Claude Code and Codex history, the memory notes and the rules files of a person's work
-# on another machine (a VPS) to this Mac, so that the setup read of Construct sees it as it sees the
-# work done here.
+# Copy the sessions a person worked in themselves with Claude Code and Codex on another machine (a
+# VPS), and all the memory notes and rules files there, to this Mac, so that the setup read of
+# Construct sees them as it sees the work done here.
 #
 # usage: scripts/copy-history-from-vps.sh [--host <ssh host>] [--days <n> | --since <date>]
 #                                         [--until <date>] [--map <remote path>=<local path>]...
 #                                         [--dry-run]
 #
 #   --host     the ssh host (default: geoolekom-vps, or $HISTORY_HOST); the login must work with no
-#              password prompt
+#              password prompt and the remote shell must be a POSIX shell with perl and base64
 #   --days     sessions changed in the last n days (default 30)
 #   --since    sessions changed on or after this date (YYYY-MM-DD, in the time zone of the remote);
 #              it replaces --days
@@ -19,21 +19,39 @@
 #   --dry-run  say what would be copied and write nothing
 #
 # What is copied, and only this:
-#   Claude Code sessions      <remote>/.claude/projects/<folder>/*.jsonl, the folder renamed for
-#                             the mapped path as Claude Code names it
-#   Claude Code memory notes  <remote>/.claude/projects/<folder>/memory/** (*.md, *.markdown, *.txt)
-#   Codex sessions            <remote>/.codex/sessions/**/*.jsonl
+#   Claude Code sessions      <remote>/.claude/projects/<folder>/<id>.jsonl of a session that has at
+#                             least one prompt of the person (a line whose top-level `origin` is
+#                             {"kind":"human"}), with the `subagents` folder of that session
+#                             (<folder>/<id>/subagents/*.jsonl and *.json). Sessions the automation
+#                             ran (every prompt from a peer or a task notification) are left out, and
+#                             so are the tool results of a session. The folder is renamed for the
+#                             mapped path the way Claude Code names it.
+#   Claude Code memory notes  <remote>/.claude/projects/<folder>/memory/** (*.md, *.markdown, *.txt),
+#                             all of them, whatever the window
+#   Codex sessions            <remote>/.codex/sessions/**/*.jsonl whose first line says an
+#                             `originator` other than `codex_exec` (a session that `codex exec` ran
+#                             has that one)
 #   rules files               CLAUDE.md and AGENTS.md of the repositories under <remote
 #                             home>/projects, where this Mac has the folder of the repository
 #                             already. The rules of the user (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md)
 #                             are the Mac's own and are not copied.
+# The product still reads every session it finds; this limits only what is copied.
+#
 # A file is chosen by its place, name and extension, so no credential (`.credentials.json`,
 # `auth.json`, a key, an `.env`, a keychain) is ever listed, and a name that looks like one is
-# dropped as well. A file that exists on this Mac is never overwritten: it is skipped. A session
-# changed in the last five minutes is still being written and waits for the next run. The remote
-# paths in the text of every copy (a session's `cwd`, a path in a note) are rewritten with the same
-# map, nothing else in it is changed, and the modification time of the file is kept.
+# dropped as well. A file that exists on this Mac is never overwritten: it is skipped, and a copy is
+# put in place with a hard link, which fails if the place is taken, so a file that turned up there
+# after the check is safe too. A session changed in the last five minutes is still being written and
+# waits for the next run. The remote paths in the text of every copy (a session's `cwd`, a path in a
+# note) are rewritten with the same map, nothing else in it is changed, and the modification time of
+# the file is kept. Any failure stops the run with a message and a non-zero status; a file is put in
+# place whole or not at all.
 set -euo pipefail
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
 
 host=${HISTORY_HOST:-geoolekom-vps}
 days=30
@@ -65,20 +83,96 @@ done
 ssh_run() { ssh -o BatchMode=yes -o ConnectTimeout=20 "$host" "$@"; }
 
 # shellcheck disable=SC2016 # $HOME is the one of the remote machine
-REMOTE_HOME=$(ssh_run 'printf %s "$HOME"')
+REMOTE_HOME=$(ssh_run 'printf %s "$HOME"') || die "cannot log in to $host"
+case $REMOTE_HOME in
+  /* | '') ;;
+  *) die "the home of the remote machine is not an absolute path: $REMOTE_HOME" ;;
+esac
+case $REMOTE_HOME in *"'"* | *$'\n'*) die "the home of the remote machine has a quote or a newline" ;; esac
 if [ ${#maps[@]} -eq 0 ]; then
   maps=("$REMOTE_HOME/projects=$HOME/agent/projects" "$REMOTE_HOME=$HOME")
 fi
 MAPS=''
-for m in "${maps[@]}"; do MAPS="$MAPS$m"$'\n'; done
+backslash=\\
+for m in "${maps[@]}"; do
+  case $m in *=*) ;; *) die "--map wants <remote path>=<local path>: $m" ;; esac
+  # The local path goes into JSON text as it is.
+  case ${m#*=} in *'"'* | *"$backslash"* | *$'\n'*) die "a local path with a quote, a backslash or a newline: ${m#*=}" ;; esac
+  MAPS="$MAPS$m"$'\n'
+done
 export MAPS REMOTE_HOME
+
+# Runs on the remote machine. Reads the NUL-separated list of the paths of one source on its standard
+# input (`mode` is its argument) and writes to its standard output those to copy, NUL-separated.
+#   claude: a session whose file has a line that is a JSON object with origin.kind "human", then
+#           the files of its `subagents` folder
+#   codex:  a session whose first line says an originator other than `codex_exec`
+# The counts go to the standard error.
+select_sessions=$(
+  cat <<'PERL'
+use strict;
+use warnings;
+use File::Find ();
+use JSON::PP ();
+my $mode = shift @ARGV;
+my $json = JSON::PP->new;
+my $cheap = '"origin"';
+sub human {
+  my $file = shift;
+  open my $fh, '<:raw', $file or die "$file: $!\n";
+  local $/ = "\n";
+  while (my $line = <$fh>) {
+    next if index($line, $cheap) < 0;
+    my $obj = eval { $json->decode($line) };
+    next unless ref $obj eq 'HASH' && ref $obj->{origin} eq 'HASH';
+    return 1 if ($obj->{origin}{kind} // '') eq 'human';
+  }
+  return 0;
+}
+sub not_exec {
+  my $file = shift;
+  open my $fh, '<:raw', $file or die "$file: $!\n";
+  local $/ = "\n";
+  my $first = <$fh>;
+  return 0 unless defined $first;
+  return $first =~ /"originator"\s*:\s*"codex_exec"/ ? 0 : 1;
+}
+$/ = "\0";
+my ($seen, $picked, $extra) = (0, 0, 0);
+while (defined(my $path = <STDIN>)) {
+  chomp $path;
+  $path =~ s{^\./}{};
+  next unless length $path;
+  $seen++;
+  if ($mode eq 'claude') {
+    next unless human($path);
+    $picked++;
+    print "$path\0";
+    (my $dir = $path) =~ s/\.jsonl$//;
+    next unless -d "$dir/subagents";
+    File::Find::find({ no_chdir => 1, wanted => sub {
+      return unless -f $_ && !-l $_ && /\.jsonl?$/;
+      $extra++;
+      print "$_\0";
+    } }, "$dir/subagents");
+  } else {
+    next unless not_exec($path);
+    $picked++;
+    print "$path\0";
+  }
+}
+print STDERR "$mode: $seen sessions in the window, $picked chosen"
+  . ($mode eq 'claude' ? " (+$extra subagent files)" : "") . "\n";
+PERL
+)
+select_b64=$(printf '%s' "$select_sessions" | base64 | tr -d '\n')
 
 # Reads the NUL-separated list of the remote paths of one source, writes the ones to copy to `want`
 # (for tar) and to `map` (the path, then where it goes on this Mac), and prints the counts: listed,
 # to copy, skipped, dropped. `mode` says where a path goes: `claude` (under `root`, the folder of
-# the project renamed the way Claude Code names it, every `/` and `.` of the path becomes `-`),
-# `codex` (under `root` as it is) or `rules` (the remote home mapped as a path). The longest map
-# applies first.
+# the project renamed the way Claude Code names it: every character that is not a letter or a digit
+# becomes `-`), `codex` (under `root` as it is) or `rules` (the remote home mapped as a path). The
+# longest map applies first.
 classify=$(
   cat <<'PERL'
 use strict;
@@ -86,7 +180,7 @@ use warnings;
 my ($mode, $root, $list, $want, $map, $folder_must_exist) = @ARGV;
 my @maps = sort { length($b->[0]) <=> length($a->[0]) }
   map { [split /=/, $_, 2] } grep { length } split /\n/, $ENV{MAPS};
-sub enc { my $s = shift; $s =~ tr{/.}{--}; return $s }
+sub enc { my $s = shift; $s =~ tr/a-zA-Z0-9/-/c; return $s }
 sub map_path {
   my $p = shift;
   for my $m (@maps) {
@@ -113,7 +207,9 @@ $/ = "\0";
 my ($total, $keep, $skipped, $dropped) = (0, 0, 0, 0);
 while (defined(my $line = <$in>)) {
   chomp $line;
+  $line =~ s{^\./}{};
   next unless length $line;
+  die "an unsafe path from the remote: $line\n" if $line =~ m{(?:^|/)\.\.(?:/|$)} || $line =~ m{^/};
   $total++;
   my $name = (split m{/}, $line)[-1];
   if ($name =~ $credential) { $dropped++; next }
@@ -142,25 +238,36 @@ PERL
 )
 
 # Rewrites the remote paths in the files given as arguments to the paths on this Mac: one pass with
-# one pattern, the longest path first, so a text is never rewritten twice. A file with no remote
-# path is not touched; one that has is written back with the time it had.
+# one pattern, the longest path first, so a text is never rewritten twice. A path is taken when it
+# does not continue another path before it (a letter, a digit, `.`, `-` or `/`, except after the `\n`,
+# `\r` or `\t` of a JSON string) and does not continue into a longer name after it (a letter, a
+# digit, `_`, `-`, or a `.` and a letter), so `/mnt/<home>/x` and `<home>-old` stay. A file with no
+# remote path is not touched; one that has is written back with the time it had.
 rewrite=$(
   cat <<'PERL'
 use strict;
 use warnings;
 my %to = map { split /=/, $_, 2 } grep { length } split /\n/, $ENV{MAPS};
 my $re = join '|', map { quotemeta } sort { length($b) <=> length($a) } keys %to;
+my $path = qr{(?:(?<![\w.\-/])|(?<=\\[nrt]))($re)(?![\w\-]|\.\w)};
 for my $file (@ARGV) {
   my ($atime, $mtime) = (stat $file)[8, 9];
-  open my $in, '<', $file or die "$file: $!";
-  local $/;
-  my $text = <$in>;
+  my $part = "$file.rewrite";
+  open my $in, '<:raw', $file or die "$file: $!";
+  open my $out, '>:raw', $part or die "$part: $!";
+  my $changed = 0;
+  while (my $line = <$in>) {
+    $changed += ($line =~ s{$path}{$to{$1}}g);
+    print {$out} $line;
+  }
   close $in;
-  next unless $text =~ s{($re)(?![\w.-])}{$to{$1}}g;
-  open my $out, '>', $file or die "$file: $!";
-  print {$out} $text;
-  close $out or die "$file: $!";
-  utime $atime, $mtime, $file;
+  close $out or die "$part: $!";
+  if ($changed) {
+    utime $atime, $mtime, $part;
+    rename $part, $file or die "$file: $!";
+  } else {
+    unlink $part;
+  }
 }
 PERL
 )
@@ -173,6 +280,7 @@ use strict;
 use warnings;
 use File::Copy ();
 use File::Path qw(make_path);
+use File::Temp ();
 my ($stage, $map) = @ARGV;
 open my $in, '<', $map or die "$map: $!";
 $/ = "\0";
@@ -191,9 +299,11 @@ while (defined(my $line = <$in>)) {
   } elsif ($!{EEXIST}) {
     $skipped++;
   } elsif ($!{EXDEV}) {
-    my $part = "$target.part";
+    # The staging folder is on another volume: copy to a new name next to the place, then link.
+    my ($fh, $part) = File::Temp::tempfile('.copy-history-XXXXXX', DIR => $dir);
+    close $fh;
     File::Copy::copy($src, $part) or die "$target: $!";
-    if (link $part, $target) { $copied++ } else { $skipped++ }
+    if (link $part, $target) { $copied++ } else { $!{EEXIST} or die "$target: $!"; $skipped++ }
     unlink $part;
   } else {
     die "$target: $!";
@@ -213,31 +323,53 @@ window="$window ! -mmin -5"
 work=$(mktemp -d "${TMPDIR:-/tmp}/copy-history.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
+# The command of the remote machine for one source: list with find, then (for a session source) keep
+# the sessions to copy. The find runs into a file, so its failure is seen.
+remote_template=$(
+  cat <<'SH'
+test -d @DIR@ || exit 0
+cd @DIR@ || exit 2
+t=$(mktemp) || exit 2
+trap 'rm -f "$t"' EXIT
+find @FIND@ >"$t" || exit 2
+@FILTER@
+SH
+)
+
 copied=0
 skipped=0
 dropped=0
 
-# One source: lists the files below `remote_dir` that `find_args` names, keeps those that have no
-# copy on this Mac yet, and moves them over. `mode` and `root` are those of `classify`;
-# `folder_must_exist` is 1 for the rules files.
+# One source: lists the files below `remote_dir` that `find_args` names (a list of NUL-terminated
+# paths, so it ends in -print0), keeps those that have no copy on this Mac yet, and moves them over.
+# `mode` and `root` are those of `classify`; `folder_must_exist` is 1 for the rules files; `filter`
+# is `claude` or `codex` to keep only the sessions of the person.
 transfer() {
-  local kind=$1 mode=$2 root=$3 remote_dir=$4 find_args=$5 folder_must_exist=${6:-0}
+  local kind=$1 mode=$2 root=$3 remote_dir=$4 find_args=$5 folder_must_exist=${6:-0} filter=${7:-}
   local list="$work/$kind.list" want="$work/$kind.want" map="$work/$kind.map" stage="$work/$kind"
-  local counts total keep skip drop
-  # shellcheck disable=SC2029 # the command is built here on purpose
-  ssh_run "test -d '$remote_dir' || exit 0; cd '$remote_dir' && $find_args" >"$list"
-  counts=$(perl -e "$classify" -- "$mode" "$root" "$list" "$want" "$map" "$folder_must_exist")
+  local q="'" cmd counts total keep skip drop
+  cmd=${remote_template//@DIR@/$q$remote_dir$q}
+  cmd=${cmd//@FIND@/$find_args}
+  if [ -n "$filter" ]; then
+    cmd=${cmd//@FILTER@/perl -e \"\$(echo $select_b64 | base64 -d)\" $filter <\"\$t\"}
+  else
+    cmd=${cmd//@FILTER@/cat \"\$t\"}
+  fi
+  ssh_run "$cmd" >"$list" || die "$kind: cannot list the files on $host"
+  counts=$(perl -e "$classify" -- "$mode" "$root" "$list" "$want" "$map" "$folder_must_exist") ||
+    die "$kind: cannot sort the list of files"
   read -r total keep skip drop <<<"$counts"
-  echo "$kind: $total on the remote, $keep to copy, $skip on the Mac already, $drop credential names dropped"
+  echo "$kind: $total files on the remote, $keep to copy, $skip on the Mac already, $drop credential names dropped"
   skipped=$((skipped + skip))
   dropped=$((dropped + drop))
-  if [ "$keep" -eq 0 ] || $dry_run; then return; fi
+  if [ "$keep" -eq 0 ] || $dry_run; then return 0; fi
   mkdir -p "$stage"
   # tar exits 1 when a file changed while it was read: the copy is what it was then, not an error.
-  # shellcheck disable=SC2029
-  ssh_run "cd '$remote_dir' || exit 2; tar -czf - --null -T -; test \$? -le 1" <"$want" | tar -xzf - -C "$stage"
-  find "$stage" -type f -print0 | xargs -0 perl -e "$rewrite" --
-  counts=$(perl -e "$place" -- "$stage" "$map")
+  # shellcheck disable=SC2029 # the command is built here on purpose
+  { ssh_run "cd '$remote_dir' || exit 2; tar -czf - --null -T -; test \$? -le 1" <"$want" | tar -xzf - -C "$stage"; } ||
+    die "$kind: cannot copy the files from $host"
+  find "$stage" -type f -print0 | xargs -0 perl -e "$rewrite" -- || die "$kind: cannot rewrite the paths"
+  counts=$(perl -e "$place" -- "$stage" "$map") || die "$kind: cannot put the files in place"
   read -r total skip <<<"$counts"
   copied=$((copied + total))
   skipped=$((skipped + skip))
@@ -246,13 +378,13 @@ transfer() {
 }
 
 transfer claude-sessions claude "$HOME/.claude/projects" "$REMOTE_HOME/.claude/projects" \
-  "find . -mindepth 2 -maxdepth 2 -type f -name '*.jsonl' $window -printf '%P\\0'"
+  ". -mindepth 2 -maxdepth 2 -type f -name '*.jsonl' $window -print0" 0 claude
 transfer claude-memory claude "$HOME/.claude/projects" "$REMOTE_HOME/.claude/projects" \
-  "find . -mindepth 3 -maxdepth 6 -type f -path './*/memory/*' \\( -name '*.md' -o -name '*.markdown' -o -name '*.txt' \\) -printf '%P\\0'"
+  ". -mindepth 3 -maxdepth 6 -type f -path './*/memory/*' \\( -name '*.md' -o -name '*.markdown' -o -name '*.txt' \\) -print0"
 transfer codex-sessions codex "$HOME/.codex/sessions" "$REMOTE_HOME/.codex/sessions" \
-  "find . -type f -name '*.jsonl' $window -printf '%P\\0'"
+  ". -type f -name '*.jsonl' $window -print0" 0 codex
 transfer rules rules "" "$REMOTE_HOME" \
-  "find projects -maxdepth 6 \\( -name node_modules -o -name .git -o -path '*/.claude/worktrees' -o -name target \\) -prune -o -type f \\( -name CLAUDE.md -o -name AGENTS.md \\) -print0" \
+  "projects -maxdepth 6 \\( -name node_modules -o -name .git -o -path '*/.claude/worktrees' -o -name target \\) -prune -o -type f \\( -name CLAUDE.md -o -name AGENTS.md \\) -print0" \
   1
 
 if $dry_run; then
