@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   dismissLine,
+  failureWhileNew,
   groupOf,
   groupSuggestions,
   isSuggestionId,
@@ -131,6 +132,27 @@ describe('the page model', () => {
     );
     expect(newCount(all)).toBe(2);
     expect(newCount([])).toBe(0);
+  });
+
+  it('tells a failed Dismiss only while its suggestion is still new', () => {
+    const failure = { id: '1', reason: 'not available' };
+    const stillNew = read(one('open', '1'), one('open', '2'));
+    expect(failureWhileNew(stillNew, failure)).toBe(failure);
+    // Failed run: back among the new ones, so the failure still has a card to sit on.
+    expect(
+      failureWhileNew(read(one('open', '1', { status: 'failed', message: 'x' })), failure),
+    ).toBe(failure);
+    // The suggestion moved on another way, or is gone, or nothing failed.
+    for (const moved of [
+      read(one('closed', '1')),
+      read(one('dismissed', '1')),
+      read(one('open', '1', { status: 'running' })),
+      read(one('open', '2')),
+      [],
+    ]) {
+      expect(failureWhileNew(moved, failure)).toBeNull();
+    }
+    expect(failureWhileNew(stillNew, null)).toBeNull();
   });
 
   it('puts only an id of the agent’s shape in a command', () => {

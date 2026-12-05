@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { groupOf, newCount as countNew } from '../suggestions-protocol';
-import type { Suggestion } from '../suggestions-protocol';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { failureWhileNew, newCount as countNew } from '../suggestions-protocol';
+import type { DismissFailure, Suggestion } from '../suggestions-protocol';
 
 /** How often the app asks for the suggestions while the agent runs, so the count stays current. */
 const pollMs = 5000;
 
-/** Whether the agent can be asked: not known yet (the app has not heard from it), yes, or no. */
+/**
+ * Whether the agent can be asked: not known yet (the app has not heard from it, or could not tell),
+ * yes, or no (it is stopped).
+ */
 export type AgentReach = 'waiting' | 'running' | 'absent';
 
 /** What the app knows of the suggestions. */
@@ -18,7 +21,7 @@ export type SuggestionsState =
       readonly kind: 'ready';
       readonly suggestions: readonly Suggestion[];
       /** Why the last dismiss failed, for the suggestion it was about. */
-      readonly dismissFailed: { readonly id: string; readonly reason: string } | null;
+      readonly dismissFailed: DismissFailure | null;
     };
 
 export interface Suggestions {
@@ -30,35 +33,43 @@ export interface Suggestions {
 
 export function useSuggestions(agent: AgentReach): Suggestions {
   const [state, setState] = useState<SuggestionsState>({ kind: 'reading' });
+  // Moves on whenever the agent's reach changes. A read or a Dismiss that began before the move
+  // finds it changed when its answer comes and says nothing: an answer of an agent that has since
+  // stopped must not bring its list back or turn "not running" into a failure.
+  const epoch = useRef(0);
   const read = useCallback(async (): Promise<void> => {
+    const began = epoch.current;
+    let next: (current: SuggestionsState) => SuggestionsState;
     try {
       const result = await window.constructAgent.getSuggestions();
-      setState((current) => {
-        if (!result.ok) {
-          return { kind: 'failed', reason: result.error };
-        }
-        // A failed dismiss is told only while its suggestion is still new.
-        const failed = current.kind === 'ready' ? current.dismissFailed : null;
-        const stillNew =
-          failed !== null &&
-          result.suggestions.some((s) => s.id === failed.id && groupOf(s) === 'new');
-        return {
-          kind: 'ready',
-          suggestions: result.suggestions,
-          dismissFailed: stillNew ? failed : null,
-        };
-      });
+      next = (current) =>
+        result.ok
+          ? {
+              kind: 'ready',
+              suggestions: result.suggestions,
+              dismissFailed: failureWhileNew(
+                result.suggestions,
+                current.kind === 'ready' ? current.dismissFailed : null,
+              ),
+            }
+          : { kind: 'failed', reason: result.error };
     } catch {
-      setState({ kind: 'failed', reason: 'the app could not ask the agent' });
+      next = () => ({ kind: 'failed', reason: 'the app could not ask the agent' });
+    }
+    if (epoch.current === began) {
+      setState(next);
     }
   }, []);
   useEffect(() => {
+    epoch.current += 1;
     if (agent === 'absent') {
       setState({ kind: 'absent' });
     }
     if (agent !== 'running') {
       return;
     }
+    // The agent is back: the page reads again rather than keep saying it is not running.
+    setState((current) => (current.kind === 'absent' ? { kind: 'reading' } : current));
     void read();
     const timer = setInterval(() => void read(), pollMs);
     return () => {
@@ -67,6 +78,7 @@ export function useSuggestions(agent: AgentReach): Suggestions {
   }, [agent, read]);
   const dismiss = useCallback(
     (id: string): void => {
+      const began = epoch.current;
       // A new try starts clean: the failure of the last one is not told beside the next.
       setState((current) =>
         current.kind === 'ready' ? { ...current, dismissFailed: null } : current,
@@ -80,9 +92,14 @@ export function useSuggestions(agent: AgentReach): Suggestions {
           reason = 'the app could not ask the agent';
         }
         await read();
-        if (reason !== null) {
+        if (reason !== null && epoch.current === began) {
           setState((current) =>
-            current.kind === 'ready' ? { ...current, dismissFailed: { id, reason } } : current,
+            current.kind === 'ready'
+              ? {
+                  ...current,
+                  dismissFailed: failureWhileNew(current.suggestions, { id, reason }),
+                }
+              : current,
           );
         }
       })();

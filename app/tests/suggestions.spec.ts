@@ -1,4 +1,6 @@
+import { rmSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
+import { agentSocketPath } from '../src/agent-socket';
 import { settingsReply } from './dashboard-shared';
 import { closeChat, expect, test, withStandIn } from './fixtures';
 import { ago, fillOnboarding, newHost, priya, project, withHostAndAgent } from './memory-host';
@@ -151,6 +153,12 @@ const sidebarCount = (page: Page) => openSuggestions(page).locator('[data-row-co
 
 const group = (page: Page, name: string) => page.locator(`section[data-group="${name}"]`);
 
+/**
+ * The headings of the groups on the page. Not `main h2`: the chat is mounted inside `main` even
+ * when it is closed, and its empty state has an h2 of its own.
+ */
+const groupHeadings = (page: Page) => page.locator('section[data-group] > h2');
+
 const card = (page: Page, n: number) => page.locator(`[data-suggestion="${id(n)}"]`);
 
 /** The ids of the options of a card, in the order shown. */
@@ -174,7 +182,7 @@ test('with no suggestion the page says so, and the sidebar shows no count', asyn
       await showSuggestions(page);
       await expect(page.getByRole('heading', { name: 'Suggestions', level: 1 })).toBeVisible();
       await expect(page.locator('#suggestions-empty')).toContainText('No suggestions');
-      await expect(page.locator('main h2')).toHaveCount(0);
+      await expect(groupHeadings(page)).toHaveCount(0);
       await expect(sidebarCount(page)).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-empty');
     },
@@ -191,7 +199,7 @@ test('new suggestions show who, what, where, their links and their options with 
       // The count is there before the page is opened, and no system notification is made for it.
       await expect(sidebarCount(page)).toHaveText('2');
       await showSuggestions(page);
-      await expect(page.locator('main h2')).toHaveText(['New 2']);
+      await expect(groupHeadings(page)).toHaveText(['New 2']);
 
       const request = card(page, 1);
       await expect(request.getByRole('heading', { name: requestWhat })).toBeVisible();
@@ -232,7 +240,7 @@ test('one of each state: new first, then running, done and dismissed, and a fail
       // The failed run is new again, so three are new: the two found and the one that failed.
       await expect(sidebarCount(page)).toHaveText('3');
       await showSuggestions(page);
-      await expect(page.locator('main h2')).toHaveText([
+      await expect(groupHeadings(page)).toHaveText([
         'New 3',
         'Running 1',
         'Done 2',
@@ -300,7 +308,7 @@ test('Dismiss sends one command, moves the suggestion to Dismissed and lowers th
       await expect(sidebarCount(page)).toHaveText('2');
       await showSuggestions(page);
       await card(page, 1).getByRole('button', { name: 'Dismiss' }).click();
-      await expect(page.locator('main h2')).toHaveText(['New 1', 'Dismissed 1']);
+      await expect(groupHeadings(page)).toHaveText(['New 1', 'Dismissed 1']);
       await expect(group(page, 'dismissed').locator(`[data-suggestion="${id(1)}"]`)).toBeVisible();
       await expect(sidebarCount(page)).toHaveText('1');
       expect(asked).toEqual([`suggestion-dismiss ${id(1)}`]);
@@ -321,7 +329,7 @@ test('a Dismiss the agent refuses says why on the suggestion and leaves it new, 
       await expect(card(page, 1).getByRole('alert')).toHaveText(
         'The suggestion could not be dismissed: suggestions are not available',
       );
-      await expect(page.locator('main h2')).toHaveText(['New 2']);
+      await expect(groupHeadings(page)).toHaveText(['New 2']);
       await expect(sidebarCount(page)).toHaveText('2');
 
       // The person did it another way: the next read finds it closed and the alert goes with it.
@@ -330,24 +338,34 @@ test('a Dismiss the agent refuses says why on the suggestion and leaves it new, 
         throw new Error('the list has no first suggestion');
       }
       first.state = 'closed';
-      await expect(page.locator('main h2')).toHaveText(['New 1', 'Done 1'], { timeout: 15_000 });
+      await expect(groupHeadings(page)).toHaveText(['New 1', 'Done 1'], { timeout: 15_000 });
       await expect(card(page, 1).getByRole('alert')).toHaveCount(0);
     },
   );
 });
 
-test('with the agent stopped the page says so instead of waiting, with no count', async ({
+test('with the agent stopped the page drops its list and its count and says so', async ({
   session,
-  page,
 }) => {
-  await showSuggestions(page);
-  session.agent.kill('SIGTERM');
-  // The window learns that the agent stopped within its status poll.
-  await expect(page.locator('#suggestions-absent')).toContainText('The agent is not running', {
-    timeout: 20_000,
-  });
-  await expect(page.locator('#suggestions-reading')).toHaveCount(0);
-  await expect(sidebarCount(page)).toHaveCount(0);
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone(fresh)),
+    async (page) => {
+      await expect(sidebarCount(page)).toHaveText('2');
+      await showSuggestions(page);
+      await expect(groupHeadings(page)).toHaveText(['New 2']);
+
+      // Nobody is on the socket any more: the next connection finds no file.
+      rmSync(agentSocketPath(session.env, process.platform), { force: true });
+      // The window learns that the agent stopped within its status poll.
+      await expect(page.locator('#suggestions-absent')).toContainText('The agent is not running', {
+        timeout: 20_000,
+      });
+      await expect(page.locator('#suggestions-reading')).toHaveCount(0);
+      await expect(groupHeadings(page)).toHaveCount(0);
+      await expect(sidebarCount(page)).toHaveCount(0);
+    },
+  );
 });
 
 test('a suggestion the agent cannot give says so, with no count', async ({ session }) => {

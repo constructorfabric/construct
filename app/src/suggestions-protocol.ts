@@ -190,6 +190,25 @@ export function newCount(suggestions: readonly Suggestion[]): number {
   return suggestions.filter((s) => groupOf(s) === 'new').length;
 }
 
+/** Why a Dismiss of one suggestion did not go through. */
+export interface DismissFailure {
+  readonly id: string;
+  readonly reason: string;
+}
+
+/**
+ * A failed Dismiss is told only while its suggestion is still new: once the suggestion has moved
+ * to another group (the person closed it another way), the failure is about nothing on the page.
+ */
+export function failureWhileNew(
+  suggestions: readonly Suggestion[],
+  failure: DismissFailure | null,
+): DismissFailure | null {
+  return failure !== null && suggestions.some((s) => s.id === failure.id && groupOf(s) === 'new')
+    ? failure
+    : null;
+}
+
 /** The suggestions of each group, in the order the agent gave them (newest first). */
 export function groupSuggestions(
   suggestions: readonly Suggestion[],

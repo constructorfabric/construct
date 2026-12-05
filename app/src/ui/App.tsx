@@ -99,9 +99,11 @@ export function App(): ReactNode {
   const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
-  // Until the first status comes in nothing is known; then the agent is there or it is not.
+  // The list is dropped only when the agent is known to be stopped. Before the first status, and
+  // when one status call could not tell (`unknown`), the app keeps what it has and asks again
+  // when the next status says which.
   const suggestions = useSuggestions(
-    status === null ? 'waiting' : status.state === 'running' ? 'running' : 'absent',
+    status?.state === 'running' ? 'running' : status?.state === 'stopped' ? 'absent' : 'waiting',
   );
   // Where each conversation was scrolled to, kept here because the chat page is gone on other pages.
   const threadPositions = useRef<ThreadPositions>(new Map());
