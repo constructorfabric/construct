@@ -28,8 +28,9 @@ use crate::chat::Counter;
 use crate::session_files::Listed;
 use crate::workspace::{Error as WorkspaceError, Workspace};
 
-/// The folder of the notes, next to the folder of the session files.
-pub const DIR: &str = "notes";
+/// The folder of the notes, next to the folder of the session files. Its name is the setup's: the
+/// setup session may read it and never writes it, and nothing of the person's own is kept there.
+pub const DIR: &str = "setup-notes";
 /// The most bytes of session text one call is given.
 pub const CALL_BYTES: usize = 100_000;
 /// How many calls run together.
@@ -126,6 +127,7 @@ pub async fn read_in_rounds(
     meter: &Counter,
 ) -> Result<Report, Error> {
     let done = done_units(workspace);
+    let mut read_any = !done.is_empty();
     let mut report = Report::default();
     let mut order: Vec<&Listed> = listed.iter().collect();
     // Oldest first; a stable sort keeps the order of the files for sessions that began together.
@@ -202,9 +204,12 @@ pub async fn read_in_rounds(
         if unavailable {
             return Err(Error::Unavailable);
         }
-        if noted == 0 && !refused.is_empty() {
-            // Nothing in the round was read: the model is the wrong one, or cannot take a call
-            // this size. The refusals are not journaled, so a run with another model reads them.
+        read_any |= noted > 0;
+        if !read_any && !refused.is_empty() {
+            // Nothing was read yet, in this run or an earlier one: the model is the wrong one, or
+            // cannot take a call this size. The refusals are not journaled, so a run with another
+            // model reads them. Once something was read the refusals stay: the model works, and a
+            // unit it refuses alone is one it cannot read.
             for name in &refused {
                 workspace.remove_all(name)?;
             }
@@ -346,7 +351,7 @@ fn units_of(
     let key = format!("{}/{}@{}", session.tool, session.session, session.last);
     let whole = format!("{key}#0");
     // A session that fits a call is one unit, known without opening its file.
-    if session.bytes + frame(&whole).len() <= call && done.contains(&whole) {
+    if session.bytes <= room(&key, call) && done.contains(&whole) {
         report.skipped += 1;
         return Ok(Vec::new());
     }
@@ -379,12 +384,19 @@ fn frame(key: &str) -> String {
     format!("=== {} ===\n", key.replace('\n', " "))
 }
 
+/// The bytes of a session's text one unit of the call may hold: what is left of `call` after the
+/// frame, the `part N of M` line and a newline, with room for big numbers. A session that is no
+/// longer than this is one unit; the same bound decides it when a session is read and when a
+/// finished one is skipped, so a session cut in parts is never taken for a whole one.
+fn room(key: &str, call: usize) -> usize {
+    let overhead = frame(&format!("{key}#999999")).len() + "part 999999 of 999999\n\n".len();
+    call.saturating_sub(overhead).max(1)
+}
+
 /// `text` cut so that each part with its frame is at most `call` bytes: the whole when it fits,
 /// else parts at line breaks, each after the first with the header of the session again.
 fn parts_of(key: &str, text: &str, call: usize) -> Vec<String> {
-    // The frame, the `part N of M` line and a newline, with room for big numbers.
-    let overhead = frame(&format!("{key}#999999")).len() + "part 999999 of 999999\n\n".len();
-    let room = call.saturating_sub(overhead).max(1);
+    let room = room(key, call);
     if text.len() <= room {
         return vec![text.to_owned()];
     }
@@ -832,6 +844,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_last_round_after_good_ones_does_not_fail_the_run() {
+        let stand = Stand::new("late");
+        let listed = vec![
+            stand.session("a", 0, &"x".repeat(100)),
+            stand.session("b", 1, &"y".repeat(400)),
+        ];
+        // One call to a round; the second session alone is too long for the model.
+        let fake = Fake {
+            refuse_over: Some(500),
+            ..Fake::default()
+        };
+        let limits = Limits {
+            call: 1000,
+            round: 1,
+        };
+
+        let report = stand.read(&listed, &fake, limits).await.unwrap();
+
+        assert_eq!(report.units, 2);
+        assert!(
+            stand
+                .notes()
+                .iter()
+                .any(|note| note.contains("/b@") && note.contains(REFUSED))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_just_over_the_bound_of_a_whole_one_is_not_skipped_for_its_first_part() {
+        let stand = Stand::new("window");
+        let call = 600;
+        let empty = stand.session("w", 0, "");
+        let key = format!("claude-code/w@{}", empty.last);
+        // One byte over what a single unit may hold, and still under what a whole `#0` frame
+        // would let a fast skip believe.
+        let body = room(&key, call) + 1 - empty.bytes;
+        let listed = vec![stand.session("w", 0, &"z\n".repeat(body / 2 + 1))];
+        assert!(listed[0].bytes > room(&key, call));
+        // An earlier run was stopped after the first part.
+        stand
+            .workspace
+            .write(
+                &format!("{DIR}/earlier.md"),
+                &format!("unit: {key}#0\n\nnotes\n"),
+            )
+            .unwrap();
+        let fake = Fake::default();
+
+        let report = stand
+            .read(&listed, &fake, Limits { call, round: 1 })
+            .await
+            .unwrap();
+
+        assert_eq!(report.skipped, 1);
+        let again = ids(&fake.asked.lock().unwrap());
+        assert!(
+            !again.is_empty() && again.iter().all(|k| !k.ends_with("#0")),
+            "{again:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn an_empty_answer_is_no_reading() {
         struct Empty;
         #[async_trait]
@@ -852,7 +926,10 @@ mod tests {
     #[test]
     fn the_notes_are_removed_by_remove() {
         let stand = Stand::new("remove");
-        stand.workspace.write("notes/a.md", "unit: x\n\nn").unwrap();
+        stand
+            .workspace
+            .write(&format!("{DIR}/a.md"), "unit: x\n\nn")
+            .unwrap();
         remove(&stand.workspace).unwrap();
         assert!(stand.notes().is_empty());
     }

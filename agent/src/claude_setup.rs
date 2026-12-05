@@ -25,6 +25,7 @@ const SETUP_RULES: Rules = Rules {
     denied: &[
         (".claude", &["Read", "Glob", "Grep", "Edit", "Write"]),
         ("history", &["Edit", "Write"]),
+        (crate::session_notes::DIR, &["Edit", "Write"]),
     ],
 };
 

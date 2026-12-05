@@ -922,7 +922,8 @@ const ERASE_WAIT: Duration = Duration::from_secs(60);
 
 /// The job keeps things about the person in the data directory that the files of the workspace do
 /// not: the dashboard the last run left, and the files a run keeps aside while it goes. An erase
-/// stops a run that goes, waits for it, and removes these and the state of the last run. The files
+/// stops a run that goes, waits for it, and removes these, the notes a stopped or failed run kept,
+/// and the state of the last run. The files
 /// of the workspace (the dashboard, the findings, the report) are the person's own and stay, as
 /// the workspace does for the erase of the rest. Files a run kept aside are put back before they
 /// are removed; when that fails they stay, and the store is reported as not erased.
@@ -961,6 +962,10 @@ impl OwnStore for SetupJob {
                     Err(_) => return Err("a file of the setup could not be removed".into()),
                 }
             }
+        }
+        // The notes of a run that stopped or failed hold the person's quotes: they go too.
+        if session_notes::remove(&inner.workspace).is_err() {
+            return Err("the notes of the sessions could not be removed".into());
         }
         *lock(&inner.run) = Run::default();
         Ok(())

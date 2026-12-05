@@ -1111,6 +1111,71 @@ fn a_run_whose_model_gives_no_answer_for_the_notes_fails_and_leaves_no_session_f
 }
 
 #[test]
+fn a_failed_run_keeps_its_notes_the_next_run_reads_nothing_again_and_a_done_run_removes_them() {
+    // The first run's session fails; the second one's builds the dashboard.
+    let mut turns = vec![Turn::Error];
+    turns.extend(run_of(&dashboard(&["lab"], &json!({}))));
+    let stand = Stand::new(turns);
+    // A file of the person's own in a folder with a plain name.
+    stand
+        .rig
+        .workspace
+        .write("notes/todo.txt", "buy milk")
+        .unwrap();
+    let notes_dir = stand
+        .base
+        .join("data/workspace")
+        .join(construct_agent::session_notes::DIR);
+    let first = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(first.clone());
+    let _ = job.start("");
+    wait_for_job(&job, "failed");
+    assert!(!first.asked.lock().unwrap().is_empty());
+    // The session files are gone and the notes are kept.
+    assert!(!stand.base.join("data/workspace/history").exists());
+    assert!(notes_dir.is_dir() && std::fs::read_dir(&notes_dir).unwrap().count() > 0);
+
+    let second = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(second.clone());
+    let _ = job.start("");
+    wait_for_job(&job, "done");
+    assert!(
+        second.asked.lock().unwrap().is_empty(),
+        "every session had its notes"
+    );
+    assert!(!notes_dir.exists());
+    assert!(!stand.base.join("data/workspace/history").exists());
+    assert_eq!(stand.read("notes/todo.txt").as_deref(), Some("buy milk"));
+}
+
+#[test]
+fn an_erase_removes_the_notes_a_failed_run_kept() {
+    let stand = Stand::new(vec![Turn::Error]);
+    let notes = Arc::new(Notes {
+        asked: std::sync::Mutex::new(Vec::new()),
+        unavailable: false,
+    });
+    let job = stand.rig.job_with_notes(notes);
+    let _ = job.start("");
+    wait_for_job(&job, "failed");
+    let notes_dir = stand
+        .base
+        .join("data/workspace")
+        .join(construct_agent::session_notes::DIR);
+    assert!(notes_dir.is_dir());
+
+    job.erase().unwrap();
+
+    assert!(!notes_dir.exists());
+}
+
+#[test]
 fn a_period_without_sessions_fails_the_run() {
     let stand = Stand::with(Vec::new(), |data| {
         for tool in ["claude-code", "codex"] {

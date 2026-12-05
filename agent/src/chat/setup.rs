@@ -350,11 +350,12 @@ impl Chat {
     }
 }
 
-/// The folder of the session files. The session reads it and never writes it: the tools that read
-/// the user's machine take the folders they may read from a file in it.
-const READ_ONLY_DIR: &str = "history";
+/// The folders of the session files and of their notes. The session reads them and never writes
+/// them: the tools that read the user's machine take the folders they may read from a file in the
+/// first.
+const READ_ONLY_DIRS: [&str; 2] = ["history", crate::session_notes::DIR];
 
-/// `tool` for the setup session: `Write` and `Edit` refuse a path in [`READ_ONLY_DIR`]; every other
+/// `tool` for the setup session: `Write` and `Edit` refuse a path in [`READ_ONLY_DIRS`]; every other
 /// tool is as it is.
 pub(super) fn guarded(tool: Arc<dyn ChatTool>, workspace: &Arc<Workspace>) -> Arc<dyn ChatTool> {
     if matches!(tool.name(), "Write" | "Edit") {
@@ -381,9 +382,11 @@ fn in_read_only_dir(path: &str) -> bool {
         }
     }
     parts.first().is_some_and(|first| {
-        first
-            .to_str()
-            .is_some_and(|first| first.eq_ignore_ascii_case(READ_ONLY_DIR))
+        first.to_str().is_some_and(|first| {
+            READ_ONLY_DIRS
+                .iter()
+                .any(|dir| first.eq_ignore_ascii_case(dir))
+        })
     })
 }
 
@@ -412,7 +415,8 @@ impl ChatTool for Guarded {
         // Arguments that are not valid are answered by the tool itself.
         if serde_json::from_str::<Path>(arguments).is_ok_and(|a| in_read_only_dir(&a.file_path)) {
             return Err(format!(
-                "the folder {READ_ONLY_DIR} is only for reading in this session"
+                "the folders history and {} are only for reading in this session",
+                crate::session_notes::DIR
             ));
         }
         let result = self.0.run(arguments);
