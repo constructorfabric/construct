@@ -127,6 +127,8 @@ impl SessionFile {
             Record::Turn(t) => self.turns.contains(&turn_key(t)),
             Record::ToolCall(c) => self.turns.contains(&tool_key(record, &c.call_id)),
             Record::ToolResult(r) => self.turns.contains(&tool_key(record, &r.call_id)),
+            // Nothing replays a window text, so none is checked against the file.
+            Record::ScreenText(_) => false,
         }
     }
 
@@ -161,6 +163,7 @@ impl SessionFile {
             Record::ToolResult(r) => {
                 self.turns.insert(tool_key(record, &r.call_id));
             }
+            Record::ScreenText(_) => {}
         }
     }
 }
@@ -295,7 +298,10 @@ impl FileSink {
         read_records(&self.session_path(tool, session))
     }
 
-    /// Every session file of every source, in no particular order.
+    /// Every session file of every source except the screen, screenshot, look and window-text
+    /// folders, in no particular order. The window texts are left out because no reader of this
+    /// list has a use for them and a day of them is large. A reader of the texts names the source,
+    /// as for any other: [`FileSink::list_sessions`] and [`FileSink::read_session`].
     ///
     /// # Errors
     /// Fails when a directory cannot be read.
@@ -308,11 +314,14 @@ impl FileSink {
         let mut files = Vec::new();
         for source in sources {
             let source = source?.path();
-            // The screen samples, the times of the screenshots and the looks are not session
-            // records.
+            // The screen samples, the times of the screenshots, the looks and the window texts
+            // are not records of conversations.
             if source.is_dir()
                 && source.file_name().is_none_or(|n| {
-                    n != SCREEN_SOURCE && n != SCREENSHOT_SOURCE && n != LOOK_SOURCE
+                    n != SCREEN_SOURCE
+                        && n != SCREENSHOT_SOURCE
+                        && n != LOOK_SOURCE
+                        && n != connectors::SCREEN_TEXT
                 })
             {
                 files.extend(jsonl_files(&source)?);
@@ -611,7 +620,8 @@ impl FileSink {
     /// `None` when the session holds it already. [`Sink::append`] adds the tellings.
     fn write(&mut self, record: &Record) -> io::Result<Option<Record>> {
         let path = self.session_path(record.tool(), record.session());
-        if !self.sessions.contains_key(&path) {
+        // The file of a day of window texts is large and nothing replays one: it is not read.
+        if !matches!(record, Record::ScreenText(_)) && !self.sessions.contains_key(&path) {
             let mut known = SessionFile {
                 marked: HashMap::new(),
                 turns: HashSet::new(),
@@ -784,8 +794,41 @@ mod tests {
         })
     }
 
+    fn window_text(time: &str) -> Record {
+        Record::ScreenText(connectors::ScreenText {
+            time: time.into(),
+            application: "Safari".into(),
+            title: "Issue 7".into(),
+            address: None,
+            private: false,
+            text: "what the window showed".into(),
+        })
+    }
+
     fn texts(turns: &[Turn]) -> Vec<&str> {
         turns.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    #[test]
+    fn writing_a_window_text_does_not_read_the_file_of_its_day() {
+        let dir = temp("window-text-not-read");
+        FileSink::new(&dir)
+            .append(&window_text("2026-12-03T10:00:00Z"))
+            .unwrap();
+
+        // A sink that starts later finds the day's file there and keeps nothing of it.
+        let mut sink = FileSink::new(&dir);
+        sink.append(&window_text("2026-12-03T10:00:30Z")).unwrap();
+        assert!(sink.sessions.is_empty());
+        let day = sink
+            .read_session(connectors::SCREEN_TEXT, "2026-12-03")
+            .unwrap();
+        assert_eq!(day.len(), 2);
+
+        // A turn's file is read, to find what a replay would store twice.
+        sink.append(&turn("claude-code", "s", "2026-12-03T10:00:00Z", "q"))
+            .unwrap();
+        assert_eq!(sink.sessions.len(), 1);
     }
 
     #[test]

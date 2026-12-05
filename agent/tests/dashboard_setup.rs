@@ -1755,6 +1755,7 @@ fn memory_erase_reaches_the_job_through_the_list_of_the_agents_own_stores() {
         Some(&stand.rig.job),
         None,
         None,
+        None,
         stand.runtime.handle(),
     );
     let failed = stores.erase();

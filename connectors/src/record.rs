@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +106,52 @@ pub struct ToolResult {
     pub text: String,
 }
 
+/// The source of the text of the windows the person reads. It has no session log to read: the
+/// agent reads the text from the screen and stores each read as one [`ScreenText`] record.
+pub const SCREEN_TEXT: &str = "screen-text";
+
+/// One read of the text of the window in front. It belongs to the source [`SCREEN_TEXT`], and its
+/// session is its [`day`](ScreenText::day): one file for each day.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenText {
+    /// RFC 3339, UTC.
+    pub time: String,
+    /// The name of the application the window belongs to.
+    pub application: String,
+    /// The title of the window; empty when it has none.
+    pub title: String,
+    /// The address of the open tab when the window is a browser's and the agent has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The window is a private browser window.
+    #[serde(default)]
+    pub private: bool,
+    pub text: String,
+}
+
+impl ScreenText {
+    /// The day the text was read on (`2026-11-11`, UTC).
+    #[must_use]
+    pub fn day(&self) -> &str {
+        self.time.get(..10).unwrap_or(&self.time)
+    }
+}
+
+// Never prints the application, the title, the address or the text: only whether each is there
+// and how long the text is, so that a log line or a failed assertion cannot leak what was read.
+impl fmt::Debug for ScreenText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScreenText")
+            .field("time", &self.time)
+            .field("application", &!self.application.is_empty())
+            .field("title", &!self.title.is_empty())
+            .field("address", &self.address.is_some())
+            .field("private", &self.private)
+            .field("text_chars", &self.text.chars().count())
+            .finish()
+    }
+}
+
 /// What a line of a session file turns into. On disk the variant is the `kind` field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -113,6 +160,7 @@ pub enum Record {
     Mark(Mark),
     ToolCall(ToolCall),
     ToolResult(ToolResult),
+    ScreenText(ScreenText),
 }
 
 impl Record {
@@ -123,6 +171,7 @@ impl Record {
             Record::Mark(m) => &m.tool,
             Record::ToolCall(c) => &c.tool,
             Record::ToolResult(r) => &r.tool,
+            Record::ScreenText(_) => SCREEN_TEXT,
         }
     }
 
@@ -133,6 +182,7 @@ impl Record {
             Record::Mark(m) => &m.session,
             Record::ToolCall(c) => &c.session,
             Record::ToolResult(r) => &r.session,
+            Record::ScreenText(s) => s.day(),
         }
     }
 
@@ -143,6 +193,7 @@ impl Record {
             Record::Mark(m) => &m.time,
             Record::ToolCall(c) => &c.time,
             Record::ToolResult(r) => &r.time,
+            Record::ScreenText(s) => &s.time,
         }
     }
 }
@@ -240,6 +291,71 @@ mod tests {
         assert_eq!(t.author, Author::Unknown);
         assert_eq!((t.role, t.text.as_str()), (Role::User, "hi"));
         assert_eq!(t.time, "2026-11-11T10:00:00Z");
+    }
+}
+
+#[cfg(test)]
+mod screen_text_tests {
+    use super::*;
+
+    fn read() -> ScreenText {
+        ScreenText {
+            time: "2026-11-11T10:15:30Z".into(),
+            application: "Safari".into(),
+            title: "Issue 7".into(),
+            address: Some("https://example.org/issues/7".into()),
+            private: true,
+            text: "first line\nsecond \"line\"".into(),
+        }
+    }
+
+    #[test]
+    fn a_read_is_one_json_line_of_the_source_and_reads_back_the_same() {
+        let record = Record::ScreenText(read());
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(!json.contains('\n') && json.contains(r#""kind":"screentext""#));
+        assert!(json.contains(r#""private":true"#));
+        assert_eq!(serde_json::from_str::<Record>(&json).unwrap(), record);
+        assert_eq!(record.tool(), SCREEN_TEXT);
+        assert_eq!(SCREEN_TEXT, "screen-text");
+        assert_eq!(record.time(), "2026-11-11T10:15:30Z");
+    }
+
+    #[test]
+    fn its_session_is_the_day_it_was_read_on() {
+        let record = Record::ScreenText(read());
+        assert_eq!(record.session(), "2026-11-11");
+        let torn = Record::ScreenText(ScreenText {
+            time: "2026".into(),
+            ..read()
+        });
+        assert_eq!(torn.session(), "2026");
+    }
+
+    #[test]
+    fn a_read_without_an_address_leaves_the_field_out_and_a_line_without_it_reads_as_none() {
+        let read = ScreenText {
+            address: None,
+            private: false,
+            ..read()
+        };
+        let json = serde_json::to_string(&Record::ScreenText(read.clone())).unwrap();
+        assert!(!json.contains("address") && json.contains(r#""private":false"#));
+        let bare = r#"{"kind":"screentext","time":"2026-11-11T10:15:30Z","application":"Mail","title":"","text":"hi"}"#;
+        let Record::ScreenText(parsed) = serde_json::from_str::<Record>(bare).unwrap() else {
+            panic!("not a screen text")
+        };
+        assert_eq!((parsed.address, parsed.private), (None, false));
+        assert_eq!(parsed.text, "hi");
+    }
+
+    #[test]
+    fn what_was_read_is_never_printed() {
+        let shown = format!("{:?}", Record::ScreenText(read()));
+        for secret in ["Safari", "Issue 7", "example.org", "first line"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+        assert!(shown.contains("text_chars: 24"), "{shown}");
     }
 }
 

@@ -122,7 +122,7 @@ fn visible(record: &Record) -> bool {
     match record {
         Record::Turn(_) => true,
         Record::ToolCall(c) => !handoff::hidden(&c.name),
-        Record::ToolResult(_) | Record::Mark(_) => false,
+        Record::ToolResult(_) | Record::Mark(_) | Record::ScreenText(_) => false,
     }
 }
 
@@ -181,6 +181,8 @@ fn moved(record: &Record, id: &str) -> Record {
         Record::ToolCall(r) => r.session = id.into(),
         Record::ToolResult(r) => r.session = id.into(),
         Record::Mark(r) => r.session = id.into(),
+        // Its session is its day, and no conversation holds one.
+        Record::ScreenText(_) => {}
     }
     record
 }
@@ -224,7 +226,7 @@ fn earlier_part(records: &[Record]) -> Vec<&Record> {
             Record::Turn(_) => true,
             Record::ToolCall(c) => !handoff::hidden(&c.name),
             Record::ToolResult(t) => calls.contains(t.call_id.as_str()),
-            Record::Mark(_) => false,
+            Record::Mark(_) | Record::ScreenText(_) => false,
         })
         .collect()
 }

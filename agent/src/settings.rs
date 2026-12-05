@@ -589,7 +589,7 @@ impl Settings {
                 "codex" => c.codex,
                 "chatgpt" => c.chatgpt,
                 connectors::CLAUDE_APP => c.claude_app,
-                crate::screen::SOURCE => c.screen,
+                crate::screen::SOURCE | connectors::SCREEN_TEXT => c.screen,
                 crate::chat::SOURCE => true,
                 _ => false,
             }
@@ -955,9 +955,12 @@ mod tests {
         s.apply(update(r#"{"collection":{"screen":true}}"#))
             .unwrap();
         assert!(s.collects("screen"));
+        // The window texts follow the same switch.
+        assert!(s.collects(connectors::SCREEN_TEXT));
         s.apply(update(r#"{"collection":{"enabled":false}}"#))
             .unwrap();
         assert!(!s.collects("screen"));
+        assert!(!s.collects(connectors::SCREEN_TEXT));
         assert!(Settings::open(&dir).unwrap().collection().screen);
         let _ = fs::remove_dir_all(dir);
     }

@@ -126,7 +126,7 @@ pub(super) fn session(records: &[Record]) -> Option<String> {
     let unseen = after.iter().any(|r| match r {
         Record::Turn(_) => true,
         Record::ToolCall(c) => !hidden(&c.name),
-        Record::ToolResult(_) | Record::Mark(_) => false,
+        Record::ToolResult(_) | Record::Mark(_) | Record::ScreenText(_) => false,
     });
     if answered && !unseen {
         marked_session(&call.arguments)
