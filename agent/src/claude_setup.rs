@@ -2,8 +2,8 @@
 //! chosen Claude Code (the `claude-code` harness).
 //!
 //! The session's first message holds the setup's instruction and its start. Claude Code works with
-//! its own `Read`, `Glob`, `Grep`, `Write` and `Edit`, in the workspace folder only, with `history`
-//! closed to writes and its own `.claude` closed to all of them, with no shell and no sub-agents,
+//! its own `Read`, `Glob`, `Grep`, `Write` and `Edit`, in the workspace folder only, with `history` and
+//! `setup-notes` closed to writes and its own `.claude` closed to all of them, with no shell and no sub-agents,
 //! and keeps its own context. When its turn ends the app checks the files; what the check finds is
 //! told to the same session, at most [`FIXES`] times. The sessions run in the workspace folder, which the Claude Code reader
 //! skips, and no settings file of the person is read.

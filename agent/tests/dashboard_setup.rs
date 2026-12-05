@@ -329,7 +329,7 @@ fn run_on_claude_code(model_kept: bool) {
     let blocks = message["message"]["content"].as_array().unwrap();
     assert_eq!(blocks[0]["text"], CLAUDE_INSTRUCTION);
     assert_eq!(blocks[1]["text"], "Set up my dashboard.");
-    // Its rules: the file tools in the workspace folder only, `history` closed to writes and its
+    // Its rules: the file tools in the workspace folder only, `history` and `setup-notes` closed to writes and its
     // own `.claude` to every tool, no shell, no sub-agents, and no settings file of the person.
     let args = stand.claude_args(1);
     let root = std::fs::canonicalize(stand.base.join("data/workspace")).unwrap();
@@ -348,6 +348,8 @@ fn run_on_claude_code(model_kept: bool) {
         "Agent".to_string(),
         format!("Write(//{root}/history/**)"),
         format!("Edit(//{root}/history/**)"),
+        format!("Write(//{root}/setup-notes/**)"),
+        format!("Edit(//{root}/setup-notes/**)"),
         format!("Read(//{root}/.claude/**)"),
         format!("Glob(//{root}/.claude/**)"),
         format!("Grep(//{root}/.claude/**)"),
@@ -1093,7 +1095,7 @@ fn a_run_with_notes_reads_every_session_in_time_order_then_builds_the_dashboard_
     // The dashboard is built, and neither the session files nor the notes are left.
     assert!(stand.read(ACTIVITY_FILE).is_some());
     assert!(!stand.base.join("data/workspace/history").exists());
-    assert!(!stand.base.join("data/workspace/notes").exists());
+    assert!(!stand.base.join("data/workspace/setup-notes").exists());
 }
 
 #[test]

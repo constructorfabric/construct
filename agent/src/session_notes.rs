@@ -848,9 +848,11 @@ mod tests {
         let stand = Stand::new("late");
         let listed = vec![
             stand.session("a", 0, &"x".repeat(100)),
-            stand.session("b", 1, &"y".repeat(400)),
+            stand.session("b", 1, &"y".repeat(700)),
         ];
-        // One call to a round; the second session alone is too long for the model.
+        // The two sessions do not fit one call, so the second is a round of its own, and the
+        // model refuses it whole: a round with nothing noted, after a round that noted. The run
+        // stays alive only because the check is over the whole run, not over the round.
         let fake = Fake {
             refuse_over: Some(500),
             ..Fake::default()
@@ -863,6 +865,7 @@ mod tests {
         let report = stand.read(&listed, &fake, limits).await.unwrap();
 
         assert_eq!(report.units, 2);
+        assert_eq!(report.calls, 2, "{report:?}");
         assert!(
             stand
                 .notes()
