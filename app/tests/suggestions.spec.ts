@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { settingsReply } from './dashboard-shared';
-import { expect, test, withStandIn } from './fixtures';
+import { closeChat, expect, test, withStandIn } from './fixtures';
 import { ago, fillOnboarding, newHost, priya, project, withHostAndAgent } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
 
@@ -137,6 +137,15 @@ function agentAnswer(
 
 const openSuggestions = (page: Page) => page.getByRole('button', { name: /^Suggestions/ });
 
+/**
+ * Opens the page and closes the chat that comes beside it, as the other pages' specs do, so a
+ * screenshot shows the page and not the page squeezed by a column.
+ */
+async function showSuggestions(page: Page): Promise<void> {
+  await openSuggestions(page).click();
+  await closeChat(page);
+}
+
 /** The number beside Suggestions in the sidebar. */
 const sidebarCount = (page: Page) => openSuggestions(page).locator('[data-row-count]');
 
@@ -162,7 +171,7 @@ test('with no suggestion the page says so, and the sidebar shows no count', asyn
     session,
     agentAnswer(() => []),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await expect(page.getByRole('heading', { name: 'Suggestions', level: 1 })).toBeVisible();
       await expect(page.locator('#suggestions-empty')).toContainText('No suggestions');
       await expect(page.locator('main h2')).toHaveCount(0);
@@ -181,7 +190,7 @@ test('new suggestions show who, what, where, their links and their options with 
     async (page) => {
       // The count is there before the page is opened, and no system notification is made for it.
       await expect(sidebarCount(page)).toHaveText('2');
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await expect(page.locator('main h2')).toHaveText(['New 2']);
 
       const request = card(page, 1);
@@ -222,7 +231,7 @@ test('one of each state: new first, then running, done and dismissed, and a fail
     async (page) => {
       // The failed run is new again, so three are new: the two found and the one that failed.
       await expect(sidebarCount(page)).toHaveText('3');
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await expect(page.locator('main h2')).toHaveText([
         'New 3',
         'Running 1',
@@ -289,7 +298,7 @@ test('Dismiss sends one command, moves the suggestion to Dismissed and lowers th
     agentAnswer(() => all, asked),
     async (page) => {
       await expect(sidebarCount(page)).toHaveText('2');
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await card(page, 1).getByRole('button', { name: 'Dismiss' }).click();
       await expect(page.locator('main h2')).toHaveText(['New 1', 'Dismissed 1']);
       await expect(group(page, 'dismissed').locator(`[data-suggestion="${id(1)}"]`)).toBeVisible();
@@ -299,22 +308,46 @@ test('Dismiss sends one command, moves the suggestion to Dismissed and lowers th
   );
 });
 
-test('a Dismiss the agent refuses says why on the suggestion and leaves it new', async ({
+test('a Dismiss the agent refuses says why on the suggestion and leaves it new, until it is not new', async ({
   session,
 }) => {
+  const all = structuredClone(fresh);
   await withStandIn(
     session,
-    agentAnswer(() => structuredClone(fresh), [], 'suggestions are not available'),
+    agentAnswer(() => all, [], 'suggestions are not available'),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await card(page, 1).getByRole('button', { name: 'Dismiss' }).click();
       await expect(card(page, 1).getByRole('alert')).toHaveText(
         'The suggestion could not be dismissed: suggestions are not available',
       );
       await expect(page.locator('main h2')).toHaveText(['New 2']);
       await expect(sidebarCount(page)).toHaveText('2');
+
+      // The person did it another way: the next read finds it closed and the alert goes with it.
+      const [first] = all;
+      if (first === undefined) {
+        throw new Error('the list has no first suggestion');
+      }
+      first.state = 'closed';
+      await expect(page.locator('main h2')).toHaveText(['New 1', 'Done 1'], { timeout: 15_000 });
+      await expect(card(page, 1).getByRole('alert')).toHaveCount(0);
     },
   );
+});
+
+test('with the agent stopped the page says so instead of waiting, with no count', async ({
+  session,
+  page,
+}) => {
+  await showSuggestions(page);
+  session.agent.kill('SIGTERM');
+  // The window learns that the agent stopped within its status poll.
+  await expect(page.locator('#suggestions-absent')).toContainText('The agent is not running', {
+    timeout: 20_000,
+  });
+  await expect(page.locator('#suggestions-reading')).toHaveCount(0);
+  await expect(sidebarCount(page)).toHaveCount(0);
 });
 
 test('a suggestion the agent cannot give says so, with no count', async ({ session }) => {
@@ -325,7 +358,7 @@ test('a suggestion the agent cannot give says so, with no count', async ({ sessi
         ? JSON.stringify({ error: 'suggestions are not available' })
         : agentAnswer(() => [])(line),
     async (page) => {
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await expect(page.locator('#suggestions-failed')).toContainText(
         'Suggestions are not available: suggestions are not available',
       );
@@ -343,7 +376,7 @@ test('a link of a suggestion opens its page in Memory', async ({ session }) => {
     agentAnswer(() => structuredClone(fresh)),
     async (page) => {
       host.announce();
-      await openSuggestions(page).click();
+      await showSuggestions(page);
       await card(page, 1).getByRole('button', { name: 'Priya Shah' }).click();
       await expect(
         page.locator('#memory-thing').getByRole('heading', { name: 'Priya Shah', level: 1 }),

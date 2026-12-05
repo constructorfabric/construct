@@ -198,11 +198,3 @@ export function groupSuggestions(
     .map((group) => ({ group, items: suggestions.filter((s) => groupOf(s) === group) }))
     .filter((entry) => entry.items.length > 0);
 }
-
-/** The options of a suggestion with Dismiss last. */
-export function orderedChoices(choices: readonly SuggestionChoice[]): readonly SuggestionChoice[] {
-  return [
-    ...choices.filter((c) => c.id !== 'dismiss'),
-    ...choices.filter((c) => c.id === 'dismiss'),
-  ];
-}

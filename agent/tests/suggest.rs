@@ -696,6 +696,52 @@ async fn the_answerer_is_shown_every_open_suggestion_and_the_newest_settled_ones
 }
 
 #[tokio::test]
+async fn all_gives_every_state_newest_first() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
+    rig.fake.says(&json!({ "suggestions": [
+        request(0, "Anna", "First ask", "Q3"),
+        request(0, "Anna", "Second ask", "Q3"),
+        request(0, "Anna", "Third ask", "Q3"),
+    ] }));
+    rig.suggest.pass().await;
+    let found: Vec<String> = rig
+        .suggest
+        .store()
+        .all()
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    assert_eq!(found.len(), 3);
+    // The oldest is closed and the middle one dismissed; the newest stays open.
+    assert!(
+        rig.suggest
+            .settle_line(&found[0], State::Closed)
+            .contains("closed")
+    );
+    assert!(
+        rig.suggest
+            .settle_line(&found[1], State::Dismissed)
+            .contains("dismissed")
+    );
+    let all: Value = serde_json::from_str(&rig.suggest.all_line()).unwrap();
+    let listed: Vec<(&str, &str)> = all["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["what"].as_str().unwrap(), s["state"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Third ask", "open"),
+            ("Second ask", "dismissed"),
+            ("First ask", "closed"),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_stored_turn_reaches_the_suggester_through_the_observer_and_the_combined_one() {
     let rig = Rig::new();
     let seen = Arc::new(AtomicUsize::new(0));

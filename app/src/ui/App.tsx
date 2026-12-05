@@ -99,7 +99,10 @@ export function App(): ReactNode {
   const { status, refresh } = useAgentStatus();
   const state = status?.state ?? 'unknown';
   const chat = useChat(state === 'running');
-  const suggestions = useSuggestions(state === 'running');
+  // Until the first status comes in nothing is known; then the agent is there or it is not.
+  const suggestions = useSuggestions(
+    status === null ? 'waiting' : status.state === 'running' ? 'running' : 'absent',
+  );
   // Where each conversation was scrolled to, kept here because the chat page is gone on other pages.
   const threadPositions = useRef<ThreadPositions>(new Map());
   const erasing = useErasing(chat.reload);

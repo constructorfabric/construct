@@ -14,7 +14,7 @@ import {
   Text,
 } from '@gears-frontx/ui-kit';
 import type { ReactNode } from 'react';
-import { groupOf, groupSuggestions, orderedChoices } from '../suggestions-protocol';
+import { groupOf, groupSuggestions } from '../suggestions-protocol';
 import type { Suggestion } from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
@@ -39,7 +39,7 @@ function SuggestionCard({
   readonly onDismiss: (id: string) => void;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
-  const choices = orderedChoices(suggestion.choices);
+  const { choices } = suggestion;
   const group = groupOf(suggestion);
   return (
     <Card className={styles.suggestionCard} data-suggestion={suggestion.id} data-group={group}>
@@ -149,6 +149,11 @@ export function SuggestionsPage({
       {state.kind === 'failed' && (
         <Alert id="suggestions-failed" variant="destructive">
           {t('SuggestionsPage.Unavailable', { reason: state.reason })}
+        </Alert>
+      )}
+      {state.kind === 'absent' && (
+        <Alert id="suggestions-absent" variant="destructive">
+          {t('SuggestionsPage.Unavailable.Agent')}
         </Alert>
       )}
       <DelayedLoader

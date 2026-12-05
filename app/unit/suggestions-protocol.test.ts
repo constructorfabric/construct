@@ -5,7 +5,6 @@ import {
   groupSuggestions,
   isSuggestionId,
   newCount,
-  orderedChoices,
   parseDismissReply,
   parseSuggestionsReply,
 } from '../src/suggestions-protocol';
@@ -132,11 +131,6 @@ describe('the page model', () => {
     );
     expect(newCount(all)).toBe(2);
     expect(newCount([])).toBe(0);
-  });
-
-  it('puts Dismiss last among the options', () => {
-    const choices = one('open').choices;
-    expect(orderedChoices(choices).map((c) => c.id)).toEqual(['do_it', 'dismiss']);
   });
 
   it('puts only an id of the agent’s shape in a command', () => {
