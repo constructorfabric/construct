@@ -1471,7 +1471,8 @@ impl Chat {
                     "call_id": r.call_id,
                     "text": r.text,
                 })],
-                Record::Mark(_) => Vec::new(),
+                // The text of a window is not part of a conversation and never goes to its window.
+                Record::Mark(_) | Record::ScreenText(_) => Vec::new(),
             })
             .map(|v| v.to_string())
             .collect()
@@ -1671,7 +1672,7 @@ fn set_time(record: &mut Record, time: String) {
         Record::Turn(r) => r.time = time,
         Record::ToolCall(r) => r.time = time,
         Record::ToolResult(r) => r.time = time,
-        Record::Mark(_) => {}
+        Record::Mark(_) | Record::ScreenText(_) => {}
     }
 }
 
