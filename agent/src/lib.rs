@@ -68,6 +68,8 @@ pub mod screenshots;
 #[cfg(unix)]
 pub mod session_files;
 #[cfg(unix)]
+pub mod session_notes;
+#[cfg(unix)]
 pub mod settings;
 mod sync;
 #[cfg(unix)]
