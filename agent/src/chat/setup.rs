@@ -45,7 +45,7 @@ macro_rules! labelling {
         "`findings.json` has also `tasks`: for each session that is work, an object with `tool` and `session` (copy \
 them from the `tool:` and `session:` lines at the top of its file in `history`, never from the file name), `name` (a short name of \
 the task in your own words, three to eight words, never a quote or a copied sentence of a message), `product` (the product it is for, only when the \
-files show it, else leave it out), `epic` and `story` (the epic and the story of a tracker the work belongs to, by the name the files give, only when they show it, else leave them out) and `activity`. `activity` is what the person did and never their role. \
+files show it, else leave it out), `ticket` (the id of the tracker ticket this piece of work is for, like ABC-123, only when the person's messages about it name one, else leave it out; never the ticket of another piece of work of the session), `epic` and `story` (the epic and the story of a tracker the work belongs to, by the name the files give, only when they show it, else leave them out) and `activity`. `activity` is what the person did and never their role. \
 The file `activities.json` in the workspace folder is the common list of activities, in groups with a description and a \
 target frequency, and each activity with a definition and examples of its tasks: write the name of the activity exactly as the list does. \
 A session splits into tasks. A new task starts only when the person works toward a different result or on a different object \

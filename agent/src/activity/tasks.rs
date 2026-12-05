@@ -45,6 +45,12 @@ pub struct Task {
     pub name: String,
     pub product: String,
     pub activity: String,
+    /// The ticket the work is for, when the person's messages about it name one: an id, or empty.
+    /// A task without one takes the ticket of its session.
+    pub ticket: String,
+    /// The address that opens [`Task::ticket`] in its tracker; set where the findings are known,
+    /// never read from the labels, and empty when the task has no ticket of its own.
+    pub ticket_url: String,
     /// The epic the work belongs to, as the session names it; empty when it names none.
     pub epic: String,
     /// The story the work belongs to; empty when the session names none.
@@ -144,6 +150,13 @@ pub fn parse(root: &Value) -> Tasks {
         let task = Task {
             name: text(entry, "name"),
             product: capitalized(&text(entry, "product")),
+            // A ticket that is not in the form of an id is dropped, not trusted.
+            ticket: entry
+                .get("ticket")
+                .and_then(Value::as_str)
+                .and_then(super::assign::ticket_id)
+                .unwrap_or_default(),
+            ticket_url: String::new(),
             epic: text(entry, "epic"),
             story: text(entry, "story"),
             // A label that is none of the list and the types is a label the model was unsure of.
@@ -189,6 +202,16 @@ impl Task {
     pub fn key(&self, ticket: &str) -> String {
         let ticket = if ticket.is_empty() { NO_TICKET } else { ticket };
         format!("{} · {} · {ticket}", self.name_key(), self.product_key())
+    }
+
+    /// The ticket a report groups by: the task's own, else the `session`'s; empty when neither.
+    #[must_use]
+    pub fn ticket_or<'a>(&'a self, session: &'a str) -> &'a str {
+        if self.ticket.is_empty() {
+            session
+        } else {
+            &self.ticket
+        }
     }
 
     /// The epic a report groups by, [`UNASSIGNED`] when the work has none.
@@ -276,6 +299,27 @@ mod tests {
         let capped = parse(&json!({ "tasks": many }));
         assert_eq!(capped[&key].len(), MAX_TASKS);
         assert_eq!(capped[&key][0].name, "task 0");
+    }
+
+    #[test]
+    fn a_ticket_of_a_task_is_kept_only_in_the_form_of_an_id() {
+        let ticket = |t: &str| {
+            parse(&json!({ "tasks": [
+                { "tool": "t", "session": "s", "name": "n", "ticket": t, "activity": "Development" }
+            ]}))[&("t".to_owned(), "s".to_owned())][0]
+                .ticket
+                .clone()
+        };
+        assert_eq!(ticket("ABC-123"), "ABC-123");
+        assert_eq!(ticket(" ABC-123 "), "ABC-123");
+        assert_eq!(ticket("the login ticket"), "");
+        assert_eq!(ticket("ABC-123 and more"), "");
+        assert_eq!(ticket("https://t.example/issue/ABC-1"), "");
+        assert_eq!(ticket("abc-1"), "");
+        assert_eq!(ticket("UTF-8"), "");
+        assert_eq!(ticket(""), "");
+        let none = parse(&json!({ "tasks": [{ "tool": "t", "session": "s", "ticket": 5 }] }));
+        assert_eq!(none[&("t".to_owned(), "s".to_owned())][0].ticket, "");
     }
 
     #[test]

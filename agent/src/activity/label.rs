@@ -475,6 +475,7 @@ impl State {
                     list.iter().map(move |t| {
                         let mut entry = json!({ "tool": tool, "session": session, "name": t.name,
                                 "product": t.product, "activity": t.activity,
+                                "ticket": t.ticket, "epic": t.epic, "story": t.story,
                                 "unclear": t.unclear });
                         if t.from != 0 || t.to != 0 {
                             entry["from"] = json!(t.from);
@@ -888,5 +889,30 @@ impl Labeller {
             }
             tokio::time::sleep(EVERY).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_labels_file_keeps_the_ticket_epic_and_story_of_a_task() {
+        let state = State::parse(
+            &json!({ "tasks": [
+                { "tool": "t", "session": "s", "name": "n", "activity": "Development",
+                  "ticket": "ABC-12", "epic": "Growth", "story": "Sign-up" },
+                { "tool": "t", "session": "s", "name": "m", "activity": "Planning",
+                  "ticket": "not an id" }
+            ] })
+            .to_string(),
+        );
+        let written = State::parse(&state.text(usize::MAX, None));
+        let list = &written.tasks[&("t".to_owned(), "s".to_owned())];
+        assert_eq!(list[0].ticket, "ABC-12");
+        assert_eq!(list[0].epic, "Growth");
+        assert_eq!(list[0].story, "Sign-up");
+        assert_eq!(list[1].ticket, "");
+        assert_eq!(written.tasks, state.tasks);
     }
 }

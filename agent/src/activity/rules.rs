@@ -136,11 +136,20 @@ fn group_keys(
     };
     match grouping {
         Grouping::Project => vec![project()],
-        Grouping::TicketOrProject if session.ticket.is_empty() => {
-            vec![format!("{} ({})", assign::NO_TICKET, project())]
-        }
-        Grouping::Ticket if session.ticket.is_empty() => vec![assign::NO_TICKET.to_owned()],
-        Grouping::Ticket | Grouping::TicketOrProject => vec![session.ticket.clone()],
+        Grouping::TicketOrProject => tasks
+            .iter()
+            .map(|t| match t.ticket_or(&session.ticket) {
+                "" => format!("{} ({})", assign::NO_TICKET, project()),
+                ticket => ticket.to_owned(),
+            })
+            .collect(),
+        Grouping::Ticket => tasks
+            .iter()
+            .map(|t| match t.ticket_or(&session.ticket) {
+                "" => assign::NO_TICKET.to_owned(),
+                ticket => ticket.to_owned(),
+            })
+            .collect(),
         Grouping::Tool => vec![session.tool.clone()],
         Grouping::Collection if session.collection.is_empty() => {
             vec![findings::NO_GROUP.to_owned()]
@@ -148,34 +157,41 @@ fn group_keys(
         Grouping::Collection => vec![session.collection.clone()],
         Grouping::Activity => tasks.iter().map(|t| t.activity_key().to_owned()).collect(),
         Grouping::Product => tasks.iter().map(|t| t.product_key().to_owned()).collect(),
-        Grouping::Task => tasks.iter().map(|t| t.key(&session.ticket)).collect(),
+        Grouping::Task => tasks
+            .iter()
+            .map(|t| t.key(t.ticket_or(&session.ticket)))
+            .collect(),
         Grouping::Incoming => tasks.iter().map(|t| t.incoming_key().to_owned()).collect(),
         Grouping::Meeting => tasks.iter().map(|t| t.meeting_key().to_owned()).collect(),
         Grouping::Epic => tasks.iter().map(|t| t.epic_key().to_owned()).collect(),
         Grouping::Story => tasks.iter().map(|t| t.story_key().to_owned()).collect(),
-        Grouping::Line => {
-            let ticket = match session.ticket.as_str() {
-                "" => assign::NO_TICKET,
-                ticket => ticket,
-            };
-            tasks
-                .iter()
-                .map(|task| {
-                    [
-                        task.name_key(),
-                        task.product_key(),
-                        task.activity_key(),
-                        &line_part(ticket),
-                        &line_part(&project()),
-                        &line_part(&task.epic),
-                        &line_part(&task.story),
-                        if task.unclear { "1" } else { "" },
-                        &line_part(&session.ticket_url),
-                    ]
-                    .join(&LINE_SEPARATOR.to_string())
-                })
-                .collect()
-        }
+        Grouping::Line => tasks
+            .iter()
+            .map(|task| {
+                let (ticket, url) = if task.ticket.is_empty() {
+                    (session.ticket.as_str(), session.ticket_url.as_str())
+                } else {
+                    (task.ticket.as_str(), task.ticket_url.as_str())
+                };
+                let ticket = if ticket.is_empty() {
+                    assign::NO_TICKET
+                } else {
+                    ticket
+                };
+                [
+                    task.name_key(),
+                    task.product_key(),
+                    task.activity_key(),
+                    &line_part(ticket),
+                    &line_part(&project()),
+                    &line_part(&task.epic),
+                    &line_part(&task.story),
+                    if task.unclear { "1" } else { "" },
+                    &line_part(url),
+                ]
+                .join(&LINE_SEPARATOR.to_string())
+            })
+            .collect(),
         Grouping::Day => vec![day.to_owned()],
     }
 }
@@ -649,6 +665,99 @@ mod tests {
         assert_eq!(minute_number("2026-13-11T10:15"), None);
         assert_eq!(minute_number("2026-11-11 10:15"), None);
         assert_eq!(minute_number("soon"), None);
+    }
+
+    fn task_of(name: &str, ticket: &str) -> super::super::tasks::Task {
+        super::super::tasks::Task {
+            name: name.to_owned(),
+            ticket: ticket.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    fn two_tasks_session(first: &str, second: &str) -> SessionMinutes {
+        SessionMinutes {
+            tool: "claude".to_owned(),
+            session: "s".to_owned(),
+            project: "/w/shop".to_owned(),
+            ticket: "OLD-1".to_owned(),
+            ticket_url: String::new(),
+            area: String::new(),
+            collection: String::new(),
+            tasks: vec![task_of("a", first), task_of("b", second)],
+            unattended: false,
+            minutes: (0..10).collect(),
+        }
+    }
+
+    fn by_ticket(session: &SessionMinutes, grouping: Grouping) -> Vec<(String, u64)> {
+        let day = Day {
+            label: "d".to_owned(),
+            start: 0,
+            end: 100,
+        };
+        let report = calculate(
+            std::slice::from_ref(session),
+            &[day],
+            Kind::Person,
+            grouping,
+        )
+        .unwrap();
+        assert_eq!(
+            report.groups.iter().map(|g| g.parts).sum::<u64>(),
+            report.total_parts
+        );
+        assert_eq!(report.total_parts, 10 * PARTS_PER_MINUTE);
+        report
+            .groups
+            .into_iter()
+            .map(|g| (g.key, g.parts))
+            .collect()
+    }
+
+    #[test]
+    fn each_task_of_a_session_gives_its_ticket_its_share() {
+        let half = 5 * PARTS_PER_MINUTE;
+        let both = two_tasks_session("NEW-1", "NEW-2");
+        for grouping in [Grouping::Ticket, Grouping::TicketOrProject] {
+            assert_eq!(
+                by_ticket(&both, grouping),
+                [("NEW-1".to_owned(), half), ("NEW-2".to_owned(), half)]
+            );
+        }
+        // A task without a ticket takes the one of its session.
+        let one = two_tasks_session("NEW-1", "");
+        assert_eq!(
+            by_ticket(&one, Grouping::Ticket),
+            [("NEW-1".to_owned(), half), ("OLD-1".to_owned(), half)]
+        );
+        // With no ticket at all, the work is counted as having none.
+        let mut none = two_tasks_session("", "");
+        none.ticket.clear();
+        assert_eq!(
+            by_ticket(&none, Grouping::Ticket),
+            [(assign::NO_TICKET.to_owned(), 10 * PARTS_PER_MINUTE)]
+        );
+        assert_eq!(
+            by_ticket(&none, Grouping::TicketOrProject),
+            [("No ticket (shop)".to_owned(), 10 * PARTS_PER_MINUTE)]
+        );
+    }
+
+    #[test]
+    fn a_line_and_a_task_carry_the_ticket_of_the_task() {
+        let mut session = two_tasks_session("NEW-1", "");
+        session.tasks[0].ticket_url = "https://t.example/NEW-1".to_owned();
+        session.ticket_url = "https://t.example/OLD-1".to_owned();
+        let names = project_names(std::slice::from_ref(&session));
+        let keys = group_keys(&session, Grouping::Line, &names, "d", 0);
+        let part = |key: &str, at: usize| key.split(LINE_SEPARATOR).nth(at).unwrap().to_owned();
+        assert_eq!(part(&keys[0], 3), "NEW-1");
+        assert_eq!(part(&keys[0], 8), "https://t.example/NEW-1");
+        assert_eq!(part(&keys[1], 3), "OLD-1");
+        assert_eq!(part(&keys[1], 8), "https://t.example/OLD-1");
+        let tasks = group_keys(&session, Grouping::Task, &names, "d", 0);
+        assert_eq!(tasks, ["a · No product · NEW-1", "b · No product · OLD-1"]);
     }
 
     #[test]
