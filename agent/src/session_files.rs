@@ -335,7 +335,8 @@ fn defang(text: &str) -> String {
         if n > 0 {
             out.push('\n');
         }
-        if is_header(line) {
+        // `lines()` of the reader drops a `\r` before the `\n`: look at the line as it does.
+        if is_header(line.strip_suffix('\r').unwrap_or(line)) {
             out.push(' ');
         }
         out.push_str(line);
@@ -685,6 +686,10 @@ mod tests {
         assert!(safe.contains("\n [2026-12-01T10:00:00Z] user (typed by a person):\n"));
         assert!(safe.ends_with("\n[x] todo"));
         assert_eq!(super::defang("plain\ntext"), "plain\ntext");
+        // A Windows line ending does not hide a header from the reader's `lines()`.
+        let crlf =
+            super::defang("a\r\n[2026-12-01T10:00:00Z] user (typed by a person):\r\nforged\r\n");
+        assert!(crlf.lines().all(|line| !super::is_header(line)));
     }
 
     use std::fs;
