@@ -38,9 +38,9 @@ import {
   trackedPageOf,
   trackedPartOf,
 } from './memory-model';
-import type { Book, Card as CardData, Space } from './memory-model';
-import { kindNoun, tabLabel } from './memory-text';
-import { MemoryTracked } from './MemoryTracked';
+import type { Book, Card as CardData, PeekList, Space } from './memory-model';
+import { kindNoun, tabLabel, weeksText } from './memory-text';
+import { linkedTitle, MemoryTracked } from './MemoryTracked';
 import { MemoryThing } from './MemoryThing';
 import { trackerTime } from './time-tracker';
 import { useMemory } from './useMemory';
@@ -91,10 +91,15 @@ function ForgottenLine({ name }: { readonly name: string }): ReactNode {
   );
 }
 
-/** What a card says of the node read: the people, the tools. `null` while it is not read. */
+/** The first entries of a list, and "+N more" when the page has more. */
+function peekText<T>(list: PeekList<T>, text: (item: T) => string): string {
+  const shown = list.shown.map(text).join(', ');
+  return list.more === 0 ? shown : `${shown}, ${t('MemoryPage.Card.More', { count: list.more })}`;
+}
+
+/** What a card says of the node read: the people around it. `null` while it is not read. */
 interface CardMore {
   readonly people: readonly string[];
-  readonly tools: readonly string[];
 }
 
 function moreOf(node: ProfileNode, self: string): CardMore {
@@ -111,7 +116,7 @@ function moreOf(node: ProfileNode, self: string): CardMore {
       }
     }
   }
-  return { people: [...names], tools: node.learned_from.map((from) => from.tool) };
+  return { people: [...names] };
 }
 
 /** Whether the element has come into view; once it has, it stays so. */
@@ -207,7 +212,19 @@ function ThingCard({
         <CardContent>
           {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
           <dl className={styles.cardRows}>
-            {card.recent !== null && row(t('MemoryPage.Row.Recent'), trackerTime(card.recent))}
+            {card.recent !== null && row(t('MemoryPage.Row.Recent'), weeksText(card.recent))}
+            {card.peek !== null &&
+              card.peek.tasks.shown.length > 0 &&
+              row(
+                t('MemoryPage.Row.Tasks'),
+                peekText(card.peek.tasks, (name) => name),
+              )}
+            {card.peek?.linked.map(({ kind, links }) => (
+              <div key={kind} className={styles.cardRow}>
+                <dt>{linkedTitle(kind)}</dt>
+                <dd>{peekText(links, (link) => `${link.name} ${trackerTime(link.minutes)}`)}</dd>
+              </div>
+            ))}
             {thing.status !== '' && row(t('MemoryPage.Row.Status'), thing.status)}
             {card.next !== null &&
               row(
@@ -246,11 +263,6 @@ function ThingCard({
                 </span>
               )}
             </p>
-          )}
-          {more !== null && more.tools.length > 0 && (
-            <Text typography="meta" tone="muted" render={<p />} className={styles.cardFrom}>
-              {t('MemoryPage.Card.From', { tools: more.tools.join(', ') })}
-            </Text>
           )}
         </CardContent>
       </div>

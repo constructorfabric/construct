@@ -467,11 +467,6 @@
   margin: var(--space-3) 0 0;
 }
 
-.cardFrom {
-  margin: var(--space-2) 0 0;
-  text-align: end;
-}
-
 .mark_overdue,
 .text_overdue {
   color: var(--danger-foreground);

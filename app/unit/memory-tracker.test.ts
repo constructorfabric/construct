@@ -3,6 +3,7 @@ import type { TaskRow } from '../src/dashboard-protocol';
 import type { ProfileCategory } from '../src/memory-protocol';
 import {
   buildBook,
+  cardOf,
   matchRequestOf,
   recentMinutes,
   tabsOf,
@@ -142,7 +143,10 @@ describe('Memory in line with the Time tracker', () => {
       ['Construct', 'd1'],
     ]);
     const [, construct] = things;
-    expect(construct === undefined ? null : recentMinutes(book, construct)).toBe(30);
+    expect(construct === undefined ? null : recentMinutes(book, construct)).toEqual({
+      thisWeek: 0,
+      lastWeek: 30,
+    });
   });
 
   it('leaves the personal space and the other kinds alone', () => {
@@ -163,14 +167,21 @@ describe('Memory in line with the Time tracker', () => {
     expect(tabsOf(book, 'work').map((tab) => tab.kind)).toEqual(['person']);
   });
 
-  it('gives a counted thing its time of the week', () => {
-    const book = buildBook(categories, week);
-    const time = (name: string): number | null => {
+  it('gives a counted thing its time of each week', () => {
+    const book = buildBook(
+      categories,
+      trackedOf([
+        { ...task('Billing', 'Planning', 90), thisWeek: 60 },
+        task('Billing', 'Code review', 45),
+        { ...task('rolos', 'Code review', 30), thisWeek: 30 },
+      ]),
+    );
+    const time = (name: string) => {
       const thing = book.things.find((one) => one.name === name && one.kind === 'project');
       return thing === undefined ? null : recentMinutes(book, thing);
     };
-    expect(time('Billing')).toBe(135);
-    expect(time('rolos')).toBe(30);
+    expect(time('Billing')).toEqual({ thisWeek: 60, lastWeek: 75 });
+    expect(time('rolos')).toEqual({ thisWeek: 30, lastWeek: 0 });
     expect(time('Old idea')).toBeNull();
   });
 });
@@ -363,53 +374,48 @@ describe('reading what the Time tracker counted', () => {
     vi.unstubAllGlobals();
   });
 
-  it('asks the block of tasks for the last fourteen days, today the last', async () => {
-    const asked = agent({
-      document: { ok: true, document },
-      numbers: {
-        ok: true,
-        totalMinutes: 30,
-        groups: [
-          {
-            key: 'a',
-            minutes: 30,
-            share: 1,
-            sessions: 1,
-            task: task('Billing', 'Planning'),
-          },
-        ],
-      },
+  it('asks the block of tasks for last week and this week, and counts a task of both once', async () => {
+    const counted = (minutes: number, ...rows: TaskRow[]) => ({
+      ok: true,
+      totalMinutes: minutes * rows.length,
+      groups: rows.map((row) => ({ key: row.name, minutes, share: 1, sessions: 1, task: row })),
     });
-    // Wednesday 26 Nov 2026: the days are Thursday 13 to Wednesday 26.
+    const asked = agent({ document: { ok: true, document } });
+    asked
+      .mockResolvedValueOnce(counted(30, task('Billing', 'Planning'), task('Mobile', 'Testing')))
+      .mockResolvedValueOnce(counted(20, task('Billing', 'Planning')));
+    // Thursday 26 Nov 2026: last week is Monday 16 to Sunday 22, this week Monday 23 to Sunday 29.
     const read = await readTracked(new Date(2026, 10, 26, 12));
+    const row = (project: string, activity: string, minutes: number, thisWeek: number) => ({
+      name: `${project} ${activity}`,
+      project,
+      activity,
+      product: '',
+      ticket: '',
+      ticketUrl: '',
+      minutes,
+      thisWeek,
+      unclear: false,
+    });
     expect(read).toEqual({
       kind: 'tracked',
       tracked: {
-        projects: ['Billing'],
-        activities: ['Planning'],
+        projects: ['Billing', 'Mobile'],
+        activities: ['Planning', 'Testing'],
         products: [],
-        tasks: [
-          {
-            name: 'Billing Planning',
-            project: 'Billing',
-            activity: 'Planning',
-            product: '',
-            ticket: '',
-            ticketUrl: '',
-            minutes: 30,
-            unclear: false,
-          },
-        ],
+        tasks: [row('Billing', 'Planning', 50, 20), row('Mobile', 'Testing', 30, 0)],
       },
     });
-    const [[input]] = asked.mock.calls as unknown as [
-      [{ widget: string; days: { label: string }[] }],
-    ];
-    expect(input.widget).toBe('tasks');
-    const labels = input.days.map((day) => day.label);
-    expect(labels).toHaveLength(14);
-    expect(labels[0]).toBe('2026-11-13');
-    expect(labels.at(-1)).toBe('2026-11-26');
+    const weeks = (
+      asked.mock.calls as unknown as [{ widget: string; days: { label: string }[] }][]
+    ).map(([input]) => {
+      expect(input.widget).toBe('tasks');
+      return [input.days[0]?.label, input.days.at(-1)?.label, input.days.length];
+    });
+    expect(weeks).toEqual([
+      ['2026-11-16', '2026-11-22', 7],
+      ['2026-11-23', '2026-11-29', 7],
+    ]);
   });
 
   it('says there is nothing to count when the page has no block of tasks', async () => {
@@ -430,5 +436,55 @@ describe('reading what the Time tracker counted', () => {
   ])('says it failed, not that nothing was counted, when %s', async (_name, reply, reason) => {
     agent(reply);
     expect(await readTracked(new Date())).toEqual({ kind: 'failed', reason });
+  });
+});
+
+describe('the card of a thing only the Time tracker counted', () => {
+  const now = new Date('2026-12-05T12:00:00');
+  const tracked = trackedOf([
+    task('Mobile', 'Planning', 50),
+    task('Mobile', 'Code review', 40, 'Atlas'),
+    task('Mobile', 'Testing', 30),
+    task('Mobile', 'Writing', 20),
+    { ...task('Mobile', 'Planning', 10), ticket: 'MOB-1' },
+    task('Billing', 'Planning', 5),
+  ]);
+  const cardFor = (id: string, profile: ProfileCategory[] = []) => {
+    const book = buildBook(profile, tracked);
+    const thing = book.things.find((one) => one.id === id);
+    return thing === undefined ? null : cardOf(thing, book, now);
+  };
+
+  it('shows its three longest tasks, each name once, and three links of each kind, with how many more', () => {
+    expect(cardFor('time-tracker:project:Mobile')?.peek).toEqual({
+      tasks: { shown: ['Mobile Planning', 'Mobile Code review', 'Mobile Testing'], more: 1 },
+      linked: [
+        {
+          kind: 'activity',
+          links: {
+            shown: [
+              { name: 'Planning', minutes: 60, id: 'time-tracker:activity:Planning' },
+              { name: 'Code review', minutes: 40, id: 'time-tracker:activity:Code review' },
+              { name: 'Testing', minutes: 30, id: 'time-tracker:activity:Testing' },
+            ],
+            more: 1,
+          },
+        },
+        {
+          kind: 'product',
+          links: {
+            shown: [{ name: 'Atlas', minutes: 40, id: 'time-tracker:product:Atlas' }],
+            more: 0,
+          },
+        },
+      ],
+    });
+  });
+
+  it('shows nothing of the Time tracker on the card of a profile entry', () => {
+    const profile: ProfileCategory[] = [
+      { entity_kind: 'project', facts: [node('p1', 'project', 'Billing')] },
+    ];
+    expect(cardFor('p1', profile)?.peek).toBeNull();
   });
 });

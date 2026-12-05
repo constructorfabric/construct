@@ -152,14 +152,47 @@ describe('the card of a thing', () => {
     );
     const [thing] = book.things;
     const card = cardOf(thing as NonNullable<typeof thing>, book, now);
-    // The earliest open one is the overdue one.
+    // The earliest open one that is fresh: "Old" is overdue by more than two weeks, so it is left
+    // to the page and the counts.
     expect(card.next).toEqual({
-      text: 'Old',
-      mark: { tone: 'overdue', text: 'Overdue · was due 1 Nov' },
+      text: 'Send the interview script',
+      mark: { tone: 'soon', text: 'Due in 2 days · 28 Nov' },
     });
     expect(card.decided).toEqual({ text: 'New decision', day: '23 Nov' });
     expect(card.counts).toEqual({ overdue: 1, dueSoon: 1 });
     expect(card.changed.toISOString()).toBe('2026-11-26T11:30:00.000Z');
+  });
+
+  it('takes as next one overdue by up to two weeks, or the newest without a day stored in them', () => {
+    const next = (...facts: ProfileNodeFact[]) => {
+      const book = buildBook(categories(project, ...facts));
+      return cardOf(book.things[0] as NonNullable<(typeof book.things)[0]>, book, now).next?.text;
+    };
+    const undated = (id: string, text: string, stored: string) =>
+      fact(id, 'commitment', { text, kind: 'action' }, 'p', stored);
+    expect(
+      next(
+        fact(
+          'c1',
+          'commitment',
+          { text: 'Two weeks late', kind: 'action', due: '2026-11-12' },
+          'p',
+        ),
+      ),
+    ).toBe('Two weeks late');
+    expect(
+      next(
+        undated('c1', 'Older', '2026-11-20T10:00:00Z'),
+        undated('c2', 'Newer', '2026-11-25T10:00:00Z'),
+        undated('c3', 'Stale', '2026-11-01T10:00:00Z'),
+      ),
+    ).toBe('Newer');
+    expect(
+      next(
+        undated('c1', 'Stale', '2026-11-01T10:00:00Z'),
+        fact('c2', 'commitment', { text: 'Long late', kind: 'action', due: '2026-11-11' }, 'p'),
+      ),
+    ).toBeUndefined();
   });
 
   it('has no next and no decision for a thing that owns nothing', () => {

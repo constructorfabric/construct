@@ -64,7 +64,7 @@ export interface Thing {
    * the Time tracker counted.
    */
   readonly unstored?: boolean;
-  /** Counted by the Time tracker in its last days (`TRACKED_DAYS`). */
+  /** Counted by the Time tracker last week or this week. */
   readonly counted?: boolean;
   /**
    * In the profile, of a kind the Time tracker counts, and not counted in its last days: the lists
@@ -253,7 +253,10 @@ export function countDue(commitments: readonly Commitment[], now: Date): Counts 
   return { overdue, dueSoon };
 }
 
-/** Open ones first, the earliest due day first, then the done ones, the newest first. */
+/**
+ * Open ones first, the earliest due day first and those without one after them, the newest first;
+ * then the done ones, the newest first.
+ */
 export function byUrgency(commitments: readonly Commitment[]): Commitment[] {
   return sorted(commitments, (first, second) => {
     if (first.done !== second.done) {
@@ -265,8 +268,29 @@ export function byUrgency(commitments: readonly Commitment[]): Commitment[] {
     if (first.due !== null && second.due !== null) {
       return first.due.getTime() - second.due.getTime();
     }
-    return first.due === null ? (second.due === null ? 0 : 1) : -1;
+    if (first.due === null && second.due === null) {
+      return second.storedAt.getTime() - first.storedAt.getTime();
+    }
+    return first.due === null ? 1 : -1;
   });
+}
+
+/** How many days old an open commitment may be, past its due day or since it was stored without one, to be a card's next. */
+export const FRESH_DAYS = 14;
+
+/**
+ * Whether an open commitment is fresh enough to be a card's next: due at most [`FRESH_DAYS`] days
+ * ago, or without a due day and stored in the last [`FRESH_DAYS`] days. An older one stays on the
+ * page and in the card's counts.
+ */
+export function isFresh(commitment: Commitment, now: Date): boolean {
+  if (commitment.done) {
+    return false;
+  }
+  const today = startOfDay(now);
+  return commitment.due === null
+    ? differenceInCalendarDays(today, commitment.storedAt) <= FRESH_DAYS
+    : differenceInCalendarDays(today, commitment.due) <= FRESH_DAYS;
 }
 
 /** The newest first. */
@@ -400,12 +424,24 @@ function tasksOfThing(tracked: Tracked, thing: Thing): TrackedTask[] {
     : [];
 }
 
+/** The time the Time tracker counted for a thing, each week on its own. */
+export interface Weeks {
+  readonly thisWeek: number;
+  readonly lastWeek: number;
+}
+
+function weeksOf(tasks: readonly TrackedTask[]): Weeks {
+  const minutes = tasks.reduce((sum, task) => sum + task.minutes, 0);
+  const thisWeek = tasks.reduce((sum, task) => sum + task.thisWeek, 0);
+  return { thisWeek, lastWeek: minutes - thisWeek };
+}
+
 /** The time the Time tracker counted for a thing; `null` for a thing it did not count. */
-export function recentMinutes(book: Book, thing: Thing): number | null {
+export function recentMinutes(book: Book, thing: Thing): Weeks | null {
   if (book.tracked === null || thing.counted !== true) {
     return null;
   }
-  return tasksOfThing(book.tracked, thing).reduce((sum, task) => sum + task.minutes, 0);
+  return weeksOf(tasksOfThing(book.tracked, thing));
 }
 
 /** A thing linked to a counted one, with the time of their tasks; `id` opens its page. */
@@ -424,6 +460,7 @@ export interface TrackedLinks {
 /** What the Time tracker counted for a thing: its time, the things it links to and its tasks. */
 export interface TrackedPart {
   readonly minutes: number;
+  readonly weeks: Weeks;
   /** Per kind the schema links the thing to, the kinds with no link left out. */
   readonly linked: readonly TrackedLinks[];
   /** The longest first. */
@@ -474,7 +511,12 @@ function partOf(book: Book, thing: Thing): TrackedPart | null {
     );
     return links.length === 0 ? [] : [{ kind: other, links }];
   });
-  return { minutes: tasks.reduce((sum, task) => sum + task.minutes, 0), linked, tasks };
+  return {
+    minutes: tasks.reduce((sum, task) => sum + task.minutes, 0),
+    weeks: weeksOf(tasks),
+    linked,
+    tasks,
+  };
 }
 
 /** What the Time tracker counted for one of its things the profile lacks; `null` for any other. */
@@ -588,8 +630,43 @@ export interface Card {
   readonly counts: Counts;
   /** The latest time the thing or one of its entries changed. */
   readonly changed: Date;
-  /** The time the Time tracker counted in its last days; `null` for a thing it did not count. */
-  readonly recent: number | null;
+  /** The time the Time tracker counted, each week on its own; `null` for a thing it did not count. */
+  readonly recent: Weeks | null;
+  /**
+   * For a thing only the Time tracker knows, the longest of what its page lists, so the card is
+   * not empty; `null` for any other.
+   */
+  readonly peek: Peek | null;
+}
+
+/** The first [`PEEK_SIZE`] of a list a card shows, and how many more the page has. */
+export interface PeekList<T> {
+  readonly shown: readonly T[];
+  readonly more: number;
+}
+
+/** What the card of a thing only the Time tracker knows shows of its page. */
+export interface Peek {
+  /** Task names, each once, the longest first. */
+  readonly tasks: PeekList<string>;
+  readonly linked: readonly { readonly kind: CountedKind; readonly links: PeekList<TrackedLink> }[];
+}
+
+/** How many tasks and links of each kind a card shows. */
+export const PEEK_SIZE = 3;
+
+function peekList<T>(items: readonly T[]): PeekList<T> {
+  return { shown: items.slice(0, PEEK_SIZE), more: Math.max(0, items.length - PEEK_SIZE) };
+}
+
+function peekOf(book: Book, thing: Thing): Peek | null {
+  const part = thing.unstored === true ? partOf(book, thing) : null;
+  return part === null
+    ? null
+    : {
+        tasks: peekList([...new Set(part.tasks.map((task) => task.name))]),
+        linked: part.linked.map(({ kind, links }) => ({ kind, links: peekList(links) })),
+      };
 }
 
 /** What the card of a thing shows, from the profile read alone. */
@@ -603,7 +680,7 @@ export function cardOf(thing: Thing, book: Book, now: Date): Card {
     const decision = node.entity_kind === 'decision' ? decisionOf(node) : null;
     return decision === null ? [] : [decision];
   });
-  const [next] = byUrgency(commitments.filter((commitment) => !commitment.done));
+  const [next] = byUrgency(commitments.filter((commitment) => isFresh(commitment, now)));
   const [decision] = newestDecisions(decisions);
   const changed = owned.reduce(
     (latest, node) => Math.max(latest, Date.parse(node.stored_at)),
@@ -619,6 +696,7 @@ export function cardOf(thing: Thing, book: Book, now: Date): Card {
     counts: countDue(commitments, now),
     changed: new Date(changed),
     recent: recentMinutes(book, thing),
+    peek: peekOf(book, thing),
   };
 }
 
