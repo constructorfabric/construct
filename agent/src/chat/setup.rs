@@ -368,9 +368,9 @@ pub(super) fn guarded(tool: Arc<dyn ChatTool>, workspace: &Arc<Workspace>) -> Ar
 /// A file tool of the setup session: it notes what it leaves in the workspace.
 struct Guarded(Arc<dyn ChatTool>, Arc<Workspace>);
 
-/// Whether `path`, as the workspace would resolve it, is in the read-only folder. The names are
+/// The read-only folder `path`, as the workspace would resolve it, is in, if any. The names are
 /// compared whatever their case, since a file system may not tell them apart.
-fn in_read_only_dir(path: &str) -> bool {
+fn in_read_only_dir(path: &str) -> Option<&'static str> {
     let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
     for part in std::path::Path::new(path).components() {
         match part {
@@ -381,13 +381,10 @@ fn in_read_only_dir(path: &str) -> bool {
             _ => {}
         }
     }
-    parts.first().is_some_and(|first| {
-        first.to_str().is_some_and(|first| {
-            READ_ONLY_DIRS
-                .iter()
-                .any(|dir| first.eq_ignore_ascii_case(dir))
-        })
-    })
+    let first = parts.first()?.to_str()?;
+    READ_ONLY_DIRS
+        .into_iter()
+        .find(|dir| first.eq_ignore_ascii_case(dir))
 }
 
 impl ChatTool for Guarded {
@@ -413,10 +410,11 @@ impl ChatTool for Guarded {
             file_path: String,
         }
         // Arguments that are not valid are answered by the tool itself.
-        if serde_json::from_str::<Path>(arguments).is_ok_and(|a| in_read_only_dir(&a.file_path)) {
+        if let Ok(Path { file_path }) = serde_json::from_str::<Path>(arguments)
+            && let Some(dir) = in_read_only_dir(&file_path)
+        {
             return Err(format!(
-                "the folders history and {} are only for reading in this session",
-                crate::session_notes::DIR
+                "the folder {dir} is only for reading in this session"
             ));
         }
         let result = self.0.run(arguments);
