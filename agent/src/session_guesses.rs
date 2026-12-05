@@ -25,6 +25,7 @@ use connectors::compare_times;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::session_files::is_header;
 use crate::workspace::{Error, Workspace};
 
 /// The folder of the checked answers, inside the folder of the notes: a run that is stopped keeps
@@ -185,28 +186,6 @@ fn person_turns(text: &str) -> String {
         }
     }
     out
-}
-
-/// A line that opens a block of a session file, as `session_files` writes them: `[time] ` and
-/// a turn label (`user (typed by a person):`, `user (unattended):`, `user:` for an unknown
-/// author, `assistant:`), a `tools used: ` line or a `window text, ` line. A line of the
-/// person's own that starts with `[` (`[x] todo`) is not one.
-fn is_header(line: &str) -> bool {
-    const LABELS: [&str; 4] = [
-        "user (typed by a person):",
-        "user (unattended):",
-        "user:",
-        "assistant:",
-    ];
-    let Some(rest) = line.strip_prefix('[') else {
-        return false;
-    };
-    rest.split_once("] ").is_some_and(|(time, label)| {
-        time.len() <= 40
-            && (LABELS.contains(&label)
-                || label.starts_with("tools used: ")
-                || (label.starts_with("window text, ") && label.ends_with(':')))
-    })
 }
 
 /// Remove the guess journal and the merged list, so that a run with another model reads again

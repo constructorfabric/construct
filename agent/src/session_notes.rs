@@ -1531,8 +1531,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wrong_model_run_that_refuses_everything_leaves_no_closed_guesses() {
-        let stand = Stand::new("wrong-model");
+    async fn a_rules_unit_closed_in_a_wrong_model_run_is_read_by_the_next_run() {
+        let stand = Stand::new("wrong-model-rules");
+        stand
+            .workspace
+            .write("history/rules/user/CLAUDE.md", "Always answer briefly.\n")
+            .unwrap();
+        stand
+            .workspace
+            .write(
+                crate::rules_files::RULES_INDEX,
+                r#"{"truncated": false, "files": [{"copy": "history/rules/user/CLAUDE.md"}]}"#,
+            )
+            .unwrap();
         let listed = vec![stand.session("s0", 0, &typed("keep it short please"))];
         let result = read_in_rounds(
             &stand.workspace,
@@ -1545,9 +1556,19 @@ mod tests {
         )
         .await;
         assert_eq!(result.err(), Some(Error::Refused));
-        // Another model reads the unit again, for the notes and for the guesses.
-        let ask = Script::new(|_| new_guess(SHORT, "keep it short"));
-        assert_eq!(guess_read(&stand, &listed, &ask).await.len(), 1);
+        let ask = Script::new(|prompt| {
+            if prompt.contains("Always answer briefly") {
+                new_guess("The person wants brief answers.", "Always answer briefly.")
+            } else {
+                "{}".to_owned()
+            }
+        });
+        let guesses = guess_read(&stand, &listed, &ask).await;
+        assert!(
+            guesses
+                .iter()
+                .any(|g| g.text == "The person wants brief answers.")
+        );
     }
 
     #[tokio::test]
