@@ -8,13 +8,11 @@ const askBar = (page: Page) => page.locator('#ask-bar textarea');
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Pages' });
 const shortcut = process.platform === 'darwin' ? 'Meta+j' : 'Control+j';
 
-test('the sidebar lists Chat, Glasshouse and the pages in their order, then New chat', async ({ page }) => {
-  await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText([
-    'Chat',
+test('the sidebar has New chat first, then Glasshouse and the pages in their order', async ({ page }) => {
+  await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText(['New chat']);
+  await expect(sidebar(page).getByRole('list').nth(1).getByRole('button')).toHaveText([
     'Glasshouse',
     'My tracker',
-    'Plan',
-    'Projects',
     'Memory',
     'Suggestions',
     'Status',
@@ -78,8 +76,8 @@ test('the chat is a column beside a page, closes to the Ask Construct bar and op
   await expect(dock(page)).toHaveAttribute('data-mode', 'side');
   await expect(input(page)).toBeFocused();
 
-  // Chat in the menu is the whole page again.
-  await sidebar(page).getByRole('button', { name: 'Chat', exact: true }).click();
+  // The open chat's row in Recents is the whole page again.
+  await page.locator('#chat-conversations li').first().getByRole('button').first().click();
   await expect(dock(page)).toHaveAttribute('data-mode', 'page');
   await expect(assistant(page)).toContainText('Hello from the agent.');
 });
@@ -115,7 +113,7 @@ test('New chat and a recent chat open a closed chat with the cursor in its box',
   await sidebar(page).getByRole('button', { name: 'Status', exact: true }).click();
   await page.locator('#chat-close').click();
   await page.locator('#chat-conversations li').first().getByRole('button').first().click();
-  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
   await expect(input(page)).toBeFocused();
   await expect(assistant(page)).toContainText('Hello from the agent.');
 });

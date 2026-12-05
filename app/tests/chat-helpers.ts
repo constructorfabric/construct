@@ -18,7 +18,7 @@ export async function configure(
   await page.getByLabel('API key', { exact: true }).fill(fields.key ?? goodKey);
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('#model-outcome')).toContainText('Saved');
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
 }
 
 export const rows = (page: Page) => page.locator('#chat-conversations li');

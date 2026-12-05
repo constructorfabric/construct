@@ -1,6 +1,7 @@
 {
   "App.Navigation": "Pages",
   "App.Chat": "Chat",
+  "App.Name": "Construct Browser",
   "App.Status": "Status",
   "App.Dashboard": "My tracker",
   "App.Settings": "Settings",
@@ -204,6 +205,9 @@
   "CheckList.WrongAnswer": "the model did not answer from the result of the tool",
   "ConversationList.Title": "Conversations",
   "ConversationList.New": "New chat",
+  "ConversationList.Recents": "Recents",
+  "ConversationList.ShowMore": "Show more",
+  "ConversationList.ShowLess": "Show less",
   "ConversationList.Untitled": "Untitled",
   "ConversationList.Delete": "Delete conversation: {{title}}",
   "ConversationList.Notice": "Not done: {{reason}}",

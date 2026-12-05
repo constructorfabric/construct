@@ -53,7 +53,7 @@ async function openDashboard(page: Page): Promise<void> {
 }
 
 async function openChat(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
 }
 
 /** The top edge of a widget on the page. */
