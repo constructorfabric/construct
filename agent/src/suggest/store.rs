@@ -337,13 +337,15 @@ impl Suggestions {
         Ok(found)
     }
 
-    /// Ends the running run of `id` with `status` and `message`.
+    /// Ends the running run of `id` with `status` and `message`. The run ends in memory even when
+    /// the file cannot be written, so the suggestion is never left `Running` for good; the write
+    /// error is returned.
     ///
     /// # Errors
     /// When the file cannot be written.
     pub fn end_run(&self, id: &str, status: RunStatus, message: &str) -> io::Result<()> {
         let epoch = self.epoch();
-        self.change(epoch, id, |s| match s.run.as_mut() {
+        self.change_with(epoch, id, true, |s| match s.run.as_mut() {
             Some(r) if r.status == RunStatus::Running => {
                 r.status = status;
                 message.clone_into(&mut r.message);
@@ -360,6 +362,17 @@ impl Suggestions {
         id: &str,
         edit: impl FnOnce(&mut Suggestion) -> bool,
     ) -> io::Result<bool> {
+        self.change_with(epoch, id, false, edit)
+    }
+
+    /// `keep` keeps the change in memory when the file cannot be written.
+    fn change_with(
+        &self,
+        epoch: u64,
+        id: &str,
+        keep: bool,
+        edit: impl FnOnce(&mut Suggestion) -> bool,
+    ) -> io::Result<bool> {
         let mut inner = lock(&self.inner);
         if inner.epoch != epoch {
             return Ok(false);
@@ -371,9 +384,11 @@ impl Suggestions {
         if !edit(found) {
             return Ok(false);
         }
-        self.write(&next)?;
-        inner.list = next;
-        Ok(true)
+        let written = self.write(&next);
+        if written.is_ok() || keep {
+            inner.list = next;
+        }
+        written.map(|()| true)
     }
 
     /// Removes the files and forgets every suggestion.

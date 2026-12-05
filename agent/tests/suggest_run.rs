@@ -564,3 +564,85 @@ async fn a_run_left_going_by_a_restart_is_failed_when_the_file_is_read() {
         (RunStatus::Failed, "Interrupted")
     );
 }
+
+/// An agent whose run breaks the suggestions file, so the end of the run cannot be written.
+struct Breaker {
+    file: std::path::PathBuf,
+}
+
+#[async_trait]
+impl Agent for Breaker {
+    fn tool(&self) -> &'static str {
+        "codex"
+    }
+    fn new_session(&self) -> String {
+        "sess-3".into()
+    }
+    async fn start(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        std::fs::remove_file(&self.file).unwrap();
+        std::fs::create_dir(&self.file).unwrap();
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        Ok("second".into())
+    }
+}
+
+#[tokio::test]
+async fn a_run_whose_end_cannot_be_written_is_not_left_running() {
+    let rig = Rig::new().await;
+    let breaker = Breaker {
+        file: rig.root.join("data/suggestions.json"),
+    };
+    let result = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &breaker)
+        .await;
+    assert_eq!(
+        result.unwrap_err(),
+        "the suggestions file could not be written"
+    );
+    let run = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Done, "first")
+    );
+    assert!(!rig.suggest.stop_run(&rig.id));
+}
+
+#[tokio::test]
+async fn dismissing_a_suggestion_stops_its_run() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let dismissing = async {
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if rig.calls().len() == 1 {
+                let line = rig.suggest.settle_line(&rig.id, State::Dismissed);
+                assert!(line.contains("suggestion"), "{line}");
+                return;
+            }
+        }
+        panic!("the run never started");
+    };
+    let (run, ()) = tokio::join!(running, dismissing);
+    let run = run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Stopped")
+    );
+}
