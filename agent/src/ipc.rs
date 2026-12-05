@@ -235,6 +235,7 @@ mod unix {
         details: Option<Details>,
         setup: Option<SetupJob>,
         screen: Option<Screen>,
+        screen_reads: Option<crate::screen_reads::ScreenReads>,
         phones: Option<Phones>,
     }
 
@@ -276,6 +277,7 @@ mod unix {
                 details: None,
                 setup: None,
                 screen: None,
+                screen_reads: None,
                 phones: None,
             })
         }
@@ -395,6 +397,13 @@ mod unix {
             self
         }
 
+        /// Show the reads of the window text as the `text` part of the `screen` row of `status`.
+        #[must_use]
+        pub fn with_screen_reads(mut self, reads: crate::screen_reads::ScreenReads) -> Self {
+            self.screen_reads = Some(reads);
+            self
+        }
+
         #[must_use]
         pub fn path(&self) -> &Path {
             &self.path
@@ -422,6 +431,7 @@ mod unix {
                         let details = self.details.clone();
                         let setup = self.setup.clone();
                         let screen = self.screen.clone();
+                        let screen_reads = self.screen_reads.clone();
                         let phones = self.phones.clone();
                         thread::spawn(move || {
                             let shared = Shared {
@@ -439,6 +449,7 @@ mod unix {
                                 details: details.as_ref(),
                                 setup: setup.as_ref(),
                                 screen: screen.as_ref(),
+                                screen_reads: screen_reads.as_ref(),
                                 phones: phones.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
@@ -567,7 +578,20 @@ mod unix {
         details: Option<&'a Details>,
         setup: Option<&'a SetupJob>,
         screen: Option<&'a Screen>,
+        screen_reads: Option<&'a crate::screen_reads::ScreenReads>,
         phones: Option<&'a Phones>,
+    }
+
+    /// The `screen` row of `status`, with the state of the window text reads as its `text` part.
+    fn screen_row(
+        screen: Option<&Screen>,
+        reads: Option<&crate::screen_reads::ScreenReads>,
+    ) -> Option<serde_json::Value> {
+        let mut row = screen.map(Screen::status);
+        if let Some(reads) = reads {
+            row.get_or_insert_with(|| serde_json::json!({}))["text"] = reads.status();
+        }
+        row
     }
 
     /// The model name and the `chat` field of `status`: which harness the chat runs on. Claude
@@ -641,7 +665,7 @@ mod unix {
                     (shared.service)(),
                     shared.manage.map(Manager::status),
                     shared.activity.map(Feed::to_json),
-                    shared.screen.map(Screen::status),
+                    screen_row(shared.screen, shared.screen_reads),
                 )
             }
             ("backfill", _) => shared.manage.map_or_else(

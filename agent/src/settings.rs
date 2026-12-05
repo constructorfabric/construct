@@ -189,6 +189,53 @@ fn lenient_mean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error>
     Ok(value.as_u64().unwrap_or(DEFAULT_SCREENSHOT_MEAN_SECONDS))
 }
 
+/// The mean time between two reads of a window that stays in front, in seconds, when the file has
+/// none.
+pub const DEFAULT_SCREEN_TEXT_MEAN_SECONDS: u64 = 30;
+/// The shortest and the longest mean time between two reads of a window, in seconds, that is used.
+pub const SCREEN_TEXT_MEAN_SECONDS: std::ops::RangeInclusive<u64> = 5..=3600;
+/// How long a window has to stay in front before it is read, in seconds, when the file has none.
+pub const DEFAULT_SCREEN_TEXT_HOLD_SECONDS: u64 = 5;
+/// The shortest and the longest hold that is used.
+pub const SCREEN_TEXT_HOLD_SECONDS: std::ops::RangeInclusive<u64> = 1..=300;
+
+/// The settings of the reads of the window text. Like the screenshots', they are not in the answer
+/// and not changed over the socket: the file is the config.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct ScreenTextTimes {
+    /// The mean time between two reads of a window that stays in front, in seconds.
+    #[serde(deserialize_with = "lenient_screen_text_mean")]
+    mean_seconds: u64,
+    /// How long a window has to stay in front before it is read, in seconds.
+    #[serde(deserialize_with = "lenient_screen_text_hold")]
+    hold_seconds: u64,
+}
+
+impl Default for ScreenTextTimes {
+    fn default() -> Self {
+        Self {
+            mean_seconds: DEFAULT_SCREEN_TEXT_MEAN_SECONDS,
+            hold_seconds: DEFAULT_SCREEN_TEXT_HOLD_SECONDS,
+        }
+    }
+}
+
+/// A whole number of seconds as the file holds it; anything else reads as `default`, so the file
+/// stays readable.
+fn lenient_seconds<'de, D: serde::Deserializer<'de>>(d: D, default: u64) -> Result<u64, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_u64().unwrap_or(default))
+}
+
+fn lenient_screen_text_mean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    lenient_seconds(d, DEFAULT_SCREEN_TEXT_MEAN_SECONDS)
+}
+
+fn lenient_screen_text_hold<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    lenient_seconds(d, DEFAULT_SCREEN_TEXT_HOLD_SECONDS)
+}
+
 /// The content of the file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -198,6 +245,7 @@ struct Data {
     chat: Chat,
     collection: Collection,
     screenshots: Screenshots,
+    screen_text: ScreenTextTimes,
     /// Set when the file was unreadable and the agent started with collection off; cleared when
     /// the user sets `collection.enabled`. The app shows an information badge while it is set.
     #[serde(skip_serializing_if = "is_false")]
@@ -222,6 +270,7 @@ impl Default for Data {
             chat: Chat::default(),
             collection: Collection::default(),
             screenshots: Screenshots::default(),
+            screen_text: ScreenTextTimes::default(),
             recovered: false,
             answered: false,
             answered_at: None,
@@ -555,6 +604,28 @@ impl Settings {
         ))
     }
 
+    /// The mean time between two reads of a window that stays in front, held to
+    /// [`SCREEN_TEXT_MEAN_SECONDS`].
+    #[must_use]
+    pub fn screen_text_mean(&self) -> Duration {
+        let seconds = self.lock().screen_text.mean_seconds;
+        Duration::from_secs(seconds.clamp(
+            *SCREEN_TEXT_MEAN_SECONDS.start(),
+            *SCREEN_TEXT_MEAN_SECONDS.end(),
+        ))
+    }
+
+    /// How long a window has to stay in front before it is read, held to
+    /// [`SCREEN_TEXT_HOLD_SECONDS`].
+    #[must_use]
+    pub fn screen_text_hold(&self) -> Duration {
+        let seconds = self.lock().screen_text.hold_seconds;
+        Duration::from_secs(seconds.clamp(
+            *SCREEN_TEXT_HOLD_SECONDS.start(),
+            *SCREEN_TEXT_HOLD_SECONDS.end(),
+        ))
+    }
+
     /// Whether the person has answered the first-start question. Until then nothing is collected.
     #[must_use]
     pub fn answered(&self) -> bool {
@@ -740,6 +811,67 @@ mod tests {
         for odd in ["-5", "1.5", "\"soon\"", "null", "true", "[30]", "{}"] {
             assert_eq!(mean("mean-odd", odd), Duration::from_secs(60), "{odd}");
         }
+    }
+
+    #[test]
+    fn the_screen_text_times_are_what_the_file_says_held_to_the_limits() {
+        let times = |name: &str, file: &str| {
+            let dir = scratch(name);
+            fs::write(dir.join(FILE_NAME), file).unwrap();
+            let s = Settings::open(&dir).unwrap();
+            assert!(!dir.join("settings.json.corrupt").exists(), "{file}");
+            let _ = fs::remove_dir_all(dir);
+            (
+                s.screen_text_mean().as_secs(),
+                s.screen_text_hold().as_secs(),
+            )
+        };
+        assert_eq!(times("st-none", "{}"), (30, 5));
+        assert_eq!(
+            times(
+                "st-set",
+                r#"{"screen_text":{"mean_seconds":45,"hold_seconds":8}}"#
+            ),
+            (45, 8)
+        );
+        assert_eq!(
+            times(
+                "st-low",
+                r#"{"screen_text":{"mean_seconds":0,"hold_seconds":0}}"#
+            ),
+            (5, 1)
+        );
+        assert_eq!(
+            times(
+                "st-high",
+                r#"{"screen_text":{"mean_seconds":99999,"hold_seconds":99999}}"#
+            ),
+            (3600, 300)
+        );
+        assert_eq!(
+            times(
+                "st-odd",
+                r#"{"screen_text":{"mean_seconds":"soon","hold_seconds":-1}}"#
+            ),
+            (30, 5)
+        );
+    }
+
+    #[test]
+    fn a_change_of_the_switches_keeps_the_screen_text_times() {
+        let dir = scratch("st-kept");
+        fs::write(
+            dir.join(FILE_NAME),
+            r#"{"screen_text":{"mean_seconds":45,"hold_seconds":8}}"#,
+        )
+        .unwrap();
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"collection":{"screen":true}}"#))
+            .unwrap();
+        let again = Settings::open(&dir).unwrap();
+        assert_eq!(again.screen_text_mean(), Duration::from_secs(45));
+        assert_eq!(again.screen_text_hold(), Duration::from_secs(8));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -63,6 +63,8 @@ pub mod phone;
 pub mod records;
 #[cfg(unix)]
 pub mod screen;
+#[cfg(unix)]
+pub mod screen_reads;
 pub mod screen_text;
 #[cfg(unix)]
 pub mod screenshots;
