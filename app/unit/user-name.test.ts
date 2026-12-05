@@ -10,21 +10,18 @@ describe('firstName', () => {
 
 describe('readUserName', () => {
   it('uses the full name of the account on a Mac', () => {
-    expect(readUserName('darwin', () => 'Ada Lovelace\n', () => 'alovelace')).toBe('Ada');
+    expect(readUserName('darwin', () => 'Ada Lovelace\n')).toBe('Ada');
   });
 
-  it('falls back to the account name when the full name cannot be read', () => {
+  it('gives nothing when the Mac tells no full name or the command fails', () => {
     const fail = (): string => {
       throw new Error('no id');
     };
-    expect(readUserName('darwin', fail, () => 'alovelace')).toBe('Alovelace');
-    expect(readUserName('linux', fail, () => 'ada')).toBe('Ada');
+    expect(readUserName('darwin', fail)).toBe('');
+    expect(readUserName('darwin', () => '\n')).toBe('');
   });
 
-  it('gives nothing when the system tells no name', () => {
-    const fail = (): string => {
-      throw new Error('none');
-    };
-    expect(readUserName('linux', fail, fail)).toBe('');
+  it('gives nothing on another system, and never runs the command there', () => {
+    expect(readUserName('linux', () => 'Ada Lovelace')).toBe('');
   });
 });

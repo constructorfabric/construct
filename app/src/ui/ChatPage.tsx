@@ -87,8 +87,11 @@ export function ChatPage({
   userName,
   focusToken,
   asPage,
+  onScreen,
 }: {
   readonly chat: Chat;
+  /** Whether the chat is on screen. A hidden chat loses its scroll offset, so it is put back on show. */
+  readonly onScreen: boolean;
   /** Whether the chat is the page itself: only then its greeting is the heading of the window. */
   readonly asPage: boolean;
   /** The person's first name for the greeting of the empty chat; empty when it is not known. */
@@ -180,6 +183,15 @@ export function ChatPage({
       restore.current = null;
     }
   }, [active, loading]);
+  // A hidden element has no layout, and Chromium drops its scroll offset: the chat comes back
+  // where the reader left it, or at the end if the reader was there while answers streamed in.
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (onScreen && element !== null && !loading) {
+      element.scrollTop = position.atBottom ? element.scrollHeight : position.top;
+    }
+    // Only a change of `onScreen` matters; the thread's own restore is above.
+  }, [onScreen]);
 
   return (
     <div className={styles.chat}>

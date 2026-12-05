@@ -56,12 +56,12 @@ test('every page keeps its content the same distance from the edge of the window
   await resize(app, page, 720, 480);
 
   const starts: Record<string, { left: number; top?: number }> = {};
+  // The chat stands beside a page as a column; the pages are measured without it, and once it is
+  // closed it stays closed as the pages change.
+  await openPage(page, 'My tracker');
+  await closeChat(page);
   for (const name of ['My tracker', 'Memory', 'Status', 'Settings']) {
     await openPage(page, name);
-    // The chat stands beside a page as a column; the pages are measured without it.
-    if (await page.locator('#chat-close').isVisible()) {
-      await page.locator('#chat-close').click();
-    }
     const heading = page.locator('main h1');
     await expect(heading).toBeVisible();
     starts[name] = await offset(page, heading);

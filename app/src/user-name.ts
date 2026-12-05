@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { userInfo } from 'node:os';
 
 /** The first word of a full name, with its first letter in capitals: "ada lovelace" is "Ada". */
 export function firstName(full: string): string {
@@ -8,27 +7,20 @@ export function firstName(full: string): string {
 }
 
 /**
- * The first name of the person using the Mac: the full name of their account, or else the account
- * name. Empty when the system tells neither, and then the greeting goes without a name.
+ * The first name of the person using the Mac, from the full name of their account. Empty on any
+ * other system and when the Mac tells none: a login name is no name to greet, and then the
+ * greeting is the plain question.
  */
 export function readUserName(
   platform: string,
   run: (command: string, args: readonly string[]) => string = (command, args) =>
     execFileSync(command, [...args], { encoding: 'utf8', timeout: 2000 }),
-  account: () => string = () => userInfo().username,
 ): string {
-  if (platform === 'darwin') {
-    try {
-      const name = firstName(run('id', ['-F']));
-      if (name !== '') {
-        return name;
-      }
-    } catch {
-      // Falls back to the account name below.
-    }
+  if (platform !== 'darwin') {
+    return '';
   }
   try {
-    return firstName(account());
+    return firstName(run('id', ['-F']));
   } catch {
     return '';
   }

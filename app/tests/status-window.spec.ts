@@ -293,7 +293,7 @@ test('the window cannot navigate away or open another window', async ({ app, pag
   expect(app.windows()).toHaveLength(1);
 });
 
-test('the sidebar switches between the Chat, Dashboard, Status and Settings pages', async ({
+test('the sidebar switches between the Chat, My tracker, Status and Settings pages', async ({
   page,
 }) => {
   const sidebar = page.getByRole('navigation', { name: 'Pages' });

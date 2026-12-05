@@ -82,10 +82,7 @@
 .askField textarea {
   cursor: text;
   resize: none;
-}
-
-/* One line, as the chat's own box is before anything is typed. */
-.askField textarea {
+  /* One line, as the chat's own box is before anything is typed. */
   field-sizing: fixed;
   height: 2.75rem;
   min-height: 0;

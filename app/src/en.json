@@ -598,6 +598,5 @@
   "EmptyChat.Morning": "Good morning, {{name}}",
   "EmptyChat.Afternoon": "Good afternoon, {{name}}",
   "EmptyChat.Evening": "Good evening, {{name}}",
-  "EmptyChat.Sub": "What can I take off your plate today?",
-  "App.You": "You"
+  "EmptyChat.Sub": "What can I take off your plate today?"
 }

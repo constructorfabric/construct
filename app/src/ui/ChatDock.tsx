@@ -7,9 +7,10 @@ import styles from './chat-dock.module.css';
 /** How the chat stands in the window: the whole page area, a column left of a page, or not shown. */
 export type ChatMode = 'page' | 'side' | 'closed';
 
-/** The key the chat opens and closes with, as the person reads it. */
-export const shortcutLabel = (platform: string): string =>
-  platform.includes('Mac') ? '⌘J' : 'Ctrl+J';
+/** Whether the window runs on a Mac, where the chat's key is ⌘J and elsewhere Ctrl+J. */
+export const onMac = (): boolean => navigator.platform.includes('Mac');
+
+const shortcutLabel = (): string => (onMac() ? '⌘J' : 'Ctrl+J');
 
 /**
  * The place of the chat. It is always in the tree, so the chat is never mounted again and an answer
@@ -27,7 +28,7 @@ export function ChatDock({
   readonly onClose: () => void;
   readonly children: ReactNode;
 }): ReactNode {
-  const label = t('ChatDock.Close', { shortcut: shortcutLabel(navigator.platform) });
+  const label = t('ChatDock.Close', { shortcut: shortcutLabel() });
   return (
     <section
       id="chat-dock"
@@ -74,7 +75,7 @@ export function AskBar({ onOpen }: { readonly onOpen: () => void }): ReactNode {
           readOnly
           placeholder={t('AskBar.Placeholder')}
           aria-label={t('AskBar.Label')}
-          title={`${t('AskBar.Label')} (${shortcutLabel(navigator.platform)})`}
+          title={`${t('AskBar.Label')} (${shortcutLabel()})`}
           onFocus={onOpen}
         />
       </InputGroup>

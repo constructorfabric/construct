@@ -8,7 +8,7 @@ import { MenuItem } from './components/MenuItem';
 import { activeThread, answeringConversations } from './chat-state';
 import type { Chat } from './useChat';
 
-/** The sidebar part of the chat page: New chat and the conversations. */
+/** New chat and the recent conversations, in the sidebar on every page. */
 export function ConversationList({
   chat,
   onNewChat,

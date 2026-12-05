@@ -15,7 +15,7 @@ import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
-import { AskBar, ChatDock } from './ChatDock';
+import { AskBar, ChatDock, onMac } from './ChatDock';
 import type { ChatMode } from './ChatDock';
 import { ChatPage } from './ChatPage';
 import type { ThreadPositions } from './ChatPage';
@@ -43,7 +43,7 @@ import { useLinkPanel } from './useLinkPanel';
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
 type Page = 'dashboard' | 'memory' | 'glasshouse' | 'status' | 'settings';
 
-// The design's order. Chat comes first in the menu and is not a page, see `ChatMode`.
+// Chat comes first in the menu and is not a page, see `ChatMode`.
 const pages = [
   { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
   { page: 'dashboard', icon: ChartColumn, label: 'App.Dashboard' },
@@ -111,7 +111,8 @@ export function App(): ReactNode {
   const [pairingCloseFailed, setPairingCloseFailed] = useState(false);
   useEffect(() => {
     void window.constructAgent.getNeedsMove().then(setNeedsMove);
-    void window.constructAgent.getUserName().then(setUserName);
+    // Without a name the greeting stays the plain question.
+    void window.constructAgent.getUserName().then(setUserName, () => undefined);
   }, []);
   // ⌘J (Ctrl+J elsewhere) closes the chat and opens it again, from any page.
   const toggleChat = useRef<() => void>(() => undefined);
@@ -124,9 +125,8 @@ export function App(): ReactNode {
   };
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      const mac = navigator.platform.includes('Mac');
-      const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (modifier && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j') {
+      const modifier = onMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (modifier && !event.repeat && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j') {
         event.preventDefault();
         toggleChat.current();
       }
@@ -213,10 +213,7 @@ export function App(): ReactNode {
               onNewChat={() => {
                 showChat('page');
               }}
-              onOpenChat={() => {
-                // A chosen conversation shows where the chat is, or beside the page if it was closed.
-                showChat(chatMode === 'closed' ? 'side' : chatMode);
-              }}
+              onOpenChat={openChat}
             />
           )}
         </SidebarContent>
@@ -262,6 +259,7 @@ export function App(): ReactNode {
               userName={userName}
               focusToken={focusToken}
               asPage={chatIsPage}
+              onScreen={chatMode !== 'closed'}
               onOpenSettings={() => {
                 openPage('settings');
               }}

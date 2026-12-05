@@ -8,7 +8,7 @@ const askBar = (page: Page) => page.locator('#ask-bar textarea');
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Pages' });
 const shortcut = process.platform === 'darwin' ? 'Meta+j' : 'Control+j';
 
-test('the sidebar lists the pages in the design order, then New chat', async ({ page }) => {
+test('the sidebar lists Chat, Glasshouse and the pages in their order, then New chat', async ({ page }) => {
   await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText([
     'Chat',
     'Glasshouse',
@@ -20,15 +20,19 @@ test('the sidebar lists the pages in the design order, then New chat', async ({ 
   await expect(page.locator('#chat-new')).toBeVisible();
 });
 
-test('the empty chat greets the person by name, and asks the plain question without one', async ({
+test('the empty chat greets the person by name at the hour of the day, and asks the plain question without one', async ({
   page,
 }) => {
   const title = page.locator('#chat-empty h1');
   const name = await page.evaluate(() => window.constructAgent.getUserName());
-  if (name === '') {
-    await expect(title).toHaveText('What can I help with?');
-  } else {
-    await expect(title).toHaveText(new RegExp(`^Good (morning|afternoon|evening), ${name}$`));
+  for (const [hour, greeting] of [
+    [9, 'Good morning'],
+    [14, 'Good afternoon'],
+    [21, 'Good evening'],
+  ] as const) {
+    await page.clock.setFixedTime(new Date(2026, 11, 5, hour, 0, 0));
+    await page.reload();
+    await expect(title).toHaveText(name === '' ? 'What can I help with?' : `${greeting}, ${name}`);
   }
 });
 
@@ -87,4 +91,57 @@ test('an answer goes on in the column while the person moves between pages', asy
   await sidebar(page).getByRole('button', { name: 'Status', exact: true }).click();
   await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(assistant(page)).toContainText('One, two, three.');
+});
+
+test('New chat and a recent chat open a closed chat with the cursor in its box', async ({
+  page,
+  provider,
+}) => {
+  provider.script = { chunks: ['Hello from the agent.'], pauseMs: 0 };
+  await configure(page, { address: provider.url });
+  await ask(page, 'first question');
+  await expect(assistant(page)).toContainText('Hello from the agent.');
+  await sidebar(page).getByRole('button', { name: 'Status', exact: true }).click();
+  await page.locator('#chat-close').click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'closed');
+
+  await page.locator('#chat-new').click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
+  await expect(input(page)).toBeFocused();
+
+  await sidebar(page).getByRole('button', { name: 'Status', exact: true }).click();
+  await page.locator('#chat-close').click();
+  await page.locator('#chat-conversations li').first().getByRole('button').first().click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect(input(page)).toBeFocused();
+  await expect(assistant(page)).toContainText('Hello from the agent.');
+});
+
+test('a thread scrolled up stays where it was while the chat is closed', async ({
+  page,
+  provider,
+}) => {
+  const lines = Array.from({ length: 60 }, (_, index) => `Line ${String(index)}\n\n`);
+  provider.script = { chunks: lines, pauseMs: 0 };
+  await configure(page, { address: provider.url });
+  await ask(page, 'a long answer');
+  await expect(assistant(page)).toContainText('Line 59');
+  const thread = page.locator('#chat-thread');
+  await thread.evaluate((element) => {
+    element.scrollTop = 200;
+  });
+  await expect.poll(() => thread.evaluate((element) => element.scrollTop)).toBe(200);
+
+  await sidebar(page).getByRole('button', { name: 'Status', exact: true }).click();
+  await page.locator('#chat-close').click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'closed');
+  await page.keyboard.press(shortcut);
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect.poll(() => thread.evaluate((element) => element.scrollTop)).toBe(200);
+});
+
+test('Glasshouse closes the chat', async ({ page }) => {
+  await sidebar(page).getByRole('button', { name: 'Glasshouse', exact: true }).click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'closed');
+  await expect(page.locator('#ask-bar')).toHaveCount(0);
 });
