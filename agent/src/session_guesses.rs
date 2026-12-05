@@ -172,7 +172,7 @@ impl Source {
 
 /// The bodies of the turns of a session file that the person typed: those under a
 /// `[time] user (typed by a person):` line, up to the next `[time] ` line.
-fn person_turns(text: &str) -> String {
+pub(crate) fn person_turns(text: &str) -> String {
     let mut out = String::new();
     let mut typed = false;
     for line in text.lines() {
