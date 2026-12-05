@@ -40,7 +40,7 @@ prop() {
   sed -n "s/^ *$1: *//p" "$spec" | head -n 1 | tr -d '"'
 }
 
-# The address the Glasshouse page opens first is part of the build, and the committed spec leaves it empty.
+# The address the Glasshouse page opens first is part of the build, and the committed spec holds the default.
 # To build for an environment of your own, give it in the environment: GLASSHOUSE_START_ADDRESS=https://...
 start_address=()
 if [ -n "${GLASSHOUSE_START_ADDRESS:-}" ]; then

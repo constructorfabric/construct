@@ -35,7 +35,8 @@ object GlasshouseAddress {
 
     /**
      * The start address out of what the app's build configuration holds: [typed] of it, or null when it
-     * is missing, empty or not a web address. There is no built-in address to fall back to.
+     * is missing, empty or not a web address. This code has no address of its own to fall back to: the default is
+     * in the build configuration of each app.
      */
     fun start(configured: String?): String? = configured?.let(::typed)
 }

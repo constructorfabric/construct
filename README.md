@@ -145,6 +145,38 @@ command, so a test can change it while the program runs. Stop it with Ctrl-C (or
 and start it again with the same `--dir` and a fixed port in `--bind`, for example `--bind 0.0.0.0:47821`: it keeps its
 certificate and its paired phones, so a paired phone connects again to the same address.
 
+## The Glasshouse page
+
+The Glasshouse page of the app, and of the iPhone and Android apps, opens `https://studio-test.cfabric.org/` with no
+address typed. On the Mac, `CONSTRUCT_GLASSHOUSE_URL` in the environment of the app replaces it, and an empty value means no
+start address; `CONSTRUCT_GLASSHOUSE_URL=https://… npm run make` puts another address into a build. On the phones,
+`GLASSHOUSE_START_ADDRESS` (iPhone) and `-PconstructGlasshouseStartAddress` (Android) do the same; see
+[mobile/README.md](mobile/README.md).
+
+On the Mac the page is hidden from screenshots and screen sharing, and a release build always hides it: it never reads
+the setting below. Copying out of the page, downloads, printing, PDF and developer tools stay blocked in every build.
+
+### Demo build
+
+A demo build lets one Mac setting turn the hiding off, so that the page shows in a screen share. The build says so when it is
+made, and the flag is fixed in the package. Make one on a Mac with `CONSTRUCT_DEMO_BUILD=1 npm run make`, or run the
+`release` workflow by hand (`workflow_dispatch`) with `demo` ticked: it makes a signed `*-demo.dmg` artifact beside the normal
+build and publishes nothing. A demo build hides the page until the setting is turned on.
+
+Protection off (the page shows in a screen share):
+
+```bash
+defaults write cf.construct.browser GlasshouseAllowsCapture -bool true && osascript -e 'quit app "Construct Browser"' && sleep 2 && open -a "Construct Browser"
+```
+
+Protection on again:
+
+```bash
+defaults delete cf.construct.browser GlasshouseAllowsCapture; osascript -e 'quit app "Construct Browser"' && sleep 2 && open -a "Construct Browser"
+```
+
+The app reads the setting once, when it starts, so it is restarted after each line.
+
 ## Size and memory
 
 Measured on Linux x86_64 with the release build (`make build`): the agent is one 118 MB file, with the
