@@ -404,7 +404,7 @@ impl Store {
         done: &AtomicU64,
     ) -> Result<usize, Error> {
         let files = sink
-            .session_files()
+            .conversation_files()
             .map_err(|e| err("list the record files", e))?;
         let mut tx = self.pool.begin().await.map_err(|e| err("begin", e))?;
         lock_store(&mut tx).await?;

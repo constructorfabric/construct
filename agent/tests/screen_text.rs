@@ -1,12 +1,11 @@
 //! The window texts in the record store: a text kept and read back, found with the other sources'
-//! files, and left out of what names a chat and of what the live facts sender hears.
+//! files, and left out of what names a chat.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use connectors::{Author, Record, Role, SCREEN_TEXT, ScreenText, Turn};
 use construct_agent::chat_match::{ChatIndex, second_of};
@@ -51,6 +50,19 @@ fn read(time: &str, text: &str) -> ScreenText {
     }
 }
 
+/// The texts of a UTC day, read as the store of any source reads a session.
+fn day(data: &Path, day: &str) -> Vec<ScreenText> {
+    FileSink::new(data)
+        .read_session(SCREEN_TEXT, day)
+        .unwrap()
+        .into_iter()
+        .map(|record| match record {
+            Record::ScreenText(text) => text,
+            other => panic!("not a window text: {other:?}"),
+        })
+        .collect()
+}
+
 fn user_turn(time: &str, text: &str) -> Turn {
     Turn {
         tool: "claude-code".into(),
@@ -84,21 +96,21 @@ fn a_text_kept_is_read_back_the_same_by_its_day() {
         store.keep(kept.clone()).unwrap();
     }
 
-    assert_eq!(store.day("2026-12-03").unwrap(), [first.clone(), second]);
-    assert_eq!(store.day("2026-12-04").unwrap(), [next_day]);
-    assert!(store.day("2026-12-05").unwrap().is_empty());
-    // The same records, read as the store of any source reads them, from the file of the day.
-    let sink = FileSink::new(&data.0);
-    assert_eq!(
-        sink.read_session(SCREEN_TEXT, "2026-12-03").unwrap()[0],
-        Record::ScreenText(first)
-    );
+    assert_eq!(day(&data.0, "2026-12-03"), [first, second]);
+    assert_eq!(day(&data.0, "2026-12-04"), [next_day]);
+    assert!(day(&data.0, "2026-12-05").is_empty());
     assert!(
         data.0
             .join("records/screen-text/2026-12-03.jsonl")
             .is_file()
     );
-    assert_eq!(sink.list_sessions(SCREEN_TEXT).unwrap().len(), 2);
+    assert_eq!(
+        FileSink::new(&data.0)
+            .list_sessions(SCREEN_TEXT)
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -113,9 +125,7 @@ fn a_torn_last_line_does_not_hide_the_texts_kept_after_it() {
 
     store.keep(read("2026-12-03T10:01:00Z", "after")).unwrap();
 
-    let texts: Vec<String> = store
-        .day("2026-12-03")
-        .unwrap()
+    let texts: Vec<String> = day(&data.0, "2026-12-03")
         .into_iter()
         .map(|kept| kept.text)
         .collect();
@@ -135,22 +145,28 @@ fn a_reader_of_all_sources_finds_the_texts_with_no_case_of_its_own() {
         .keep(read("2026-12-03T10:00:00Z", WORDS))
         .unwrap();
 
-    let mut sources: Vec<String> = sink
-        .session_files()
-        .unwrap()
-        .iter()
-        .map(|path| {
-            path.parent()
-                .unwrap()
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .into()
-        })
-        .collect();
-    sources.sort();
+    let sources = |files: Vec<PathBuf>| -> Vec<String> {
+        let mut sources: Vec<String> = files
+            .iter()
+            .map(|path| {
+                path.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into()
+            })
+            .collect();
+        sources.sort();
+        sources
+    };
 
-    assert_eq!(sources, ["claude-code", "screen-text"]);
+    assert_eq!(
+        sources(sink.session_files().unwrap()),
+        ["claude-code", "screen-text"]
+    );
+    // What reads what is said in conversations has no use for the texts, and a day of them is large.
+    assert_eq!(sources(sink.conversation_files().unwrap()), ["claude-code"]);
 }
 
 #[test]
@@ -179,26 +195,6 @@ fn a_text_that_shows_the_words_of_a_chat_is_not_a_chat_and_does_not_hide_it() {
 }
 
 #[test]
-fn a_text_is_no_user_turn_for_the_live_facts_sender() {
-    let data = Data::new();
-    let heard = Arc::new(Mutex::new(0_usize));
-    let counter = Arc::clone(&heard);
-    let mut sink = FileSink::new(&data.0).with_observer(Arc::new(move |_| {
-        *counter.lock().unwrap() += 1;
-    }));
-
-    sink.append(&Record::ScreenText(read("2026-12-03T10:00:00Z", WORDS)))
-        .unwrap();
-    assert_eq!(*heard.lock().unwrap(), 0);
-    assert!(sink.user_turns(SCREEN_TEXT).unwrap().is_empty());
-
-    // The same sink tells of a user turn, so the silence above is the record's, not the sink's.
-    sink.append(&Record::Turn(user_turn("2026-12-03T10:01:00Z", "asked")))
-        .unwrap();
-    assert_eq!(*heard.lock().unwrap(), 1);
-}
-
-#[test]
 fn erasing_leaves_no_text_and_the_next_text_is_kept_again() {
     let data = Data::new();
     let store = ScreenTexts::new(&data.0);
@@ -214,9 +210,9 @@ fn erasing_leaves_no_text_and_the_next_text_is_kept_again() {
     OwnStore::erase(&store).unwrap();
 
     assert!(!data.0.join("records/screen-text").exists());
-    assert!(store.day("2026-12-03").unwrap().is_empty());
+    assert!(day(&data.0, "2026-12-03").is_empty());
     // Another source is left alone.
     assert_eq!(sink.session_files().unwrap().len(), 1);
     store.keep(read("2026-12-03T11:00:00Z", "three")).unwrap();
-    assert_eq!(store.day("2026-12-03").unwrap().len(), 1);
+    assert_eq!(day(&data.0, "2026-12-03").len(), 1);
 }

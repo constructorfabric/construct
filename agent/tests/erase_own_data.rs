@@ -459,7 +459,6 @@ fn the_erase_command_removes_the_window_texts() {
 
     let answer = stand.erase_command();
 
-    // Removing the store from the list makes this test fail.
     assert_eq!(answer["erasure"], "started", "{answer}");
     assert!(stand.records().is_empty());
     assert!(!stand.data.join("records/screen-text").exists());

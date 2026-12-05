@@ -303,6 +303,19 @@ impl FileSink {
     /// # Errors
     /// Fails when a directory cannot be read.
     pub fn session_files(&self) -> io::Result<Vec<PathBuf>> {
+        self.source_files(true)
+    }
+
+    /// Like [`FileSink::session_files`], without the window texts: a reader of what is said in
+    /// conversations has no use for a window's text, and a day of them is large.
+    ///
+    /// # Errors
+    /// Fails when a directory cannot be read.
+    pub fn conversation_files(&self) -> io::Result<Vec<PathBuf>> {
+        self.source_files(false)
+    }
+
+    fn source_files(&self, with_window_texts: bool) -> io::Result<Vec<PathBuf>> {
         let sources = match fs::read_dir(self.dir.join("records")) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -315,7 +328,10 @@ impl FileSink {
             // records.
             if source.is_dir()
                 && source.file_name().is_none_or(|n| {
-                    n != SCREEN_SOURCE && n != SCREENSHOT_SOURCE && n != LOOK_SOURCE
+                    n != SCREEN_SOURCE
+                        && n != SCREENSHOT_SOURCE
+                        && n != LOOK_SOURCE
+                        && (with_window_texts || n != connectors::SCREEN_TEXT)
                 })
             {
                 files.extend(jsonl_files(&source)?);
@@ -788,8 +804,41 @@ mod tests {
         })
     }
 
+    fn window_text(time: &str) -> Record {
+        Record::ScreenText(connectors::ScreenText {
+            time: time.into(),
+            application: "Safari".into(),
+            title: "Issue 7".into(),
+            address: None,
+            private: false,
+            text: "what the window showed".into(),
+        })
+    }
+
     fn texts(turns: &[Turn]) -> Vec<&str> {
         turns.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    #[test]
+    fn writing_a_window_text_does_not_read_the_file_of_its_day() {
+        let dir = temp("window-text-not-read");
+        FileSink::new(&dir)
+            .append(&window_text("2026-12-03T10:00:00Z"))
+            .unwrap();
+
+        // A sink that starts later finds the day's file there and keeps nothing of it.
+        let mut sink = FileSink::new(&dir);
+        sink.append(&window_text("2026-12-03T10:00:30Z")).unwrap();
+        assert!(sink.sessions.is_empty());
+        let day = sink
+            .read_session(connectors::SCREEN_TEXT, "2026-12-03")
+            .unwrap();
+        assert_eq!(day.len(), 2);
+
+        // A turn's file is read, to find what a replay would store twice.
+        sink.append(&turn("claude-code", "s", "2026-12-03T10:00:00Z", "q"))
+            .unwrap();
+        assert_eq!(sink.sessions.len(), 1);
     }
 
     #[test]

@@ -1,15 +1,6 @@
 //! The texts read from the windows, kept in the record store as the source
-//! [`SCREEN_TEXT`](connectors::SCREEN_TEXT): each read is one [`ScreenText`] record, and the
-//! records of a UTC day are one file, `records/screen-text/<day>.jsonl`, user-only like the rest of
-//! the data directory.
-//!
-//! The store keeps and reads records; nothing here reads a window. A reader of all sources (the
-//! setup read, [`FileSink::session_files`]) gets these files like any source's, with no case of
-//! its own. What counts AI time (the activity feed) and what indexes chats (the chat matching)
-//! skip them, and so does the live facts sender, which hears of user turns only.
-//!
-//! No code here logs a text, puts it in an error, or sends it anywhere. Erasing the data removes
-//! the whole folder.
+//! [`SCREEN_TEXT`](connectors::SCREEN_TEXT): the records of a UTC day are one file,
+//! `records/screen-text/<day>.jsonl`. A text is not logged and not put in an error.
 
 use std::io;
 use std::path::Path;
@@ -41,22 +32,6 @@ impl ScreenTexts {
         let mut sink = lock(&self.0);
         Sink::append(&mut *sink, &Record::ScreenText(read))?;
         sink.flush_session(SCREEN_TEXT, &day)
-    }
-
-    /// The texts of `day` (`YYYY-MM-DD`, UTC) in the order they were kept; none when the day has
-    /// none. A torn line is skipped.
-    ///
-    /// # Errors
-    /// Fails when the file cannot be read.
-    pub fn day(&self, day: &str) -> io::Result<Vec<ScreenText>> {
-        Ok(lock(&self.0)
-            .read_session(SCREEN_TEXT, day)?
-            .into_iter()
-            .filter_map(|record| match record {
-                Record::ScreenText(read) => Some(read),
-                _ => None,
-            })
-            .collect())
     }
 }
 

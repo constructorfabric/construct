@@ -241,8 +241,7 @@ fn run() -> std::io::Result<()> {
             )
             .spawn()
         });
-    // The window texts in the record store: nothing reads a window yet, so the store only waits for
-    // records and `memory-erase` clears it.
+    // The window texts in the record store, which `memory-erase` clears.
     let screen_texts = construct_agent::records::data_dir()
         .ok()
         .map(|dir| construct_agent::screen_text::ScreenTexts::new(&dir));

@@ -191,7 +191,7 @@ impl ChatIndex {
     /// changed for [`KEEP_SECONDS`] holds nothing a window can show. A file that cannot be read is
     /// left out: the index is then short of that chat, and a window of it names none.
     pub fn load(&self, sink: &FileSink) {
-        let Ok(files) = sink.session_files() else {
+        let Ok(files) = sink.conversation_files() else {
             return;
         };
         let oldest = SystemTime::now() - Duration::from_secs(KEEP_SECONDS.unsigned_abs());
