@@ -74,7 +74,6 @@ pub trait Agent: Send + Sync {
 pub struct ClaudeCode {
     program: Option<PathBuf>,
     search: Search,
-    idle: Duration,
 }
 
 impl ClaudeCode {
@@ -84,7 +83,6 @@ impl ClaudeCode {
         Self {
             program: None,
             search,
-            idle: IDLE_LIMIT,
         }
     }
 
@@ -92,12 +90,6 @@ impl ClaudeCode {
     #[must_use]
     pub fn with_program(mut self, path: PathBuf) -> Self {
         self.program = Some(path);
-        self
-    }
-
-    #[must_use]
-    pub fn with_idle(mut self, idle: Duration) -> Self {
-        self.idle = idle;
         self
     }
 
@@ -148,7 +140,7 @@ impl ClaudeCode {
         let stopped = loop {
             tokio::select! {
                 () = stop.cancelled() => break true,
-                next = timeout(self.idle, lines.next_line()) => match next {
+                next = timeout(IDLE_LIMIT, lines.next_line()) => match next {
                     Ok(Ok(Some(line))) => {
                         if let Some(done) = result_of(&line) {
                             result = Some(done);
@@ -257,16 +249,6 @@ pub struct FolderInfo {
     pub remotes: Vec<String>,
 }
 
-/// The working folders of the newest sessions of `sources` in the record store, the most recent
-/// first, with their git remotes: what [`choose_folder`] picks from.
-#[must_use]
-pub fn recent_folders(sink: &crate::records::FileSink, sources: &[&str]) -> Vec<FolderInfo> {
-    crate::session_files::recent_folders(sink, sources)
-        .into_iter()
-        .map(|(folder, remotes)| FolderInfo { folder, remotes })
-        .collect()
-}
-
 /// What the prompt of a run is built from, besides the suggestion.
 #[derive(Clone, Debug, Default)]
 pub struct Context {
@@ -293,20 +275,40 @@ fn links_in(text: &str) -> Vec<String> {
     out
 }
 
-/// `host/owner/repo` of a remote URL (`https://h/o/r.git`, `git@h:o/r.git`), lower case.
+/// `host/path` of a remote or a link, lower case: no scheme, user, port, query, fragment or
+/// `.git`. The path is whole, so a nested group (`h/g/sub/r`) keeps all its parts.
 fn repo_of(url: &str) -> Option<String> {
-    let rest = url.trim();
-    let rest = rest.split_once("://").map_or(rest, |(_, r)| r);
+    let url = url.trim();
+    let (has_scheme, rest) = url
+        .split_once("://")
+        .map_or((false, url), |(_, r)| (true, r));
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
     let rest = rest
         .split_once('@')
         .filter(|(user, _)| !user.contains('/'))
         .map_or(rest, |(_, r)| r);
-    let rest = rest.replace(':', "/");
-    let mut parts = rest.split('/').filter(|p| !p.is_empty());
-    let host = parts.next()?;
-    let owner = parts.next()?;
-    let repo = parts.next()?.trim_end_matches(".git");
-    Some(format!("{host}/{owner}/{repo}").to_lowercase())
+    let (host, path) = if has_scheme {
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        (authority.split(':').next().unwrap_or(authority), path)
+    } else {
+        // `host:path` of the scp form, or `host/path`.
+        let cut = rest.find([':', '/'])?;
+        (&rest[..cut], &rest[cut + 1..])
+    };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    if host.is_empty() || path.is_empty() {
+        return None;
+    }
+    Some(format!("{host}/{path}").to_lowercase())
+}
+
+/// Whether the link `link` (a `repo_of` value) is the repository `repo` or a page inside it.
+fn is_inside(link: &str, repo: &str) -> bool {
+    link == repo
+        || link
+            .strip_prefix(repo)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Where the agent works: a folder whose git remote is one of the repositories the request links
@@ -328,7 +330,7 @@ pub fn choose_folder(suggestion: &Suggestion, context: &Context) -> Option<PathB
             f.remotes
                 .iter()
                 .filter_map(|r| repo_of(r))
-                .any(|r| linked.contains(&r))
+                .any(|r| linked.iter().any(|l| is_inside(l, &r)))
         })
         .or_else(|| context.folders.iter().find(there))
         .map(|f| PathBuf::from(&f.folder))
@@ -418,6 +420,31 @@ mod tests {
             repo_of("https://user:tok@github.com/org/repo").as_deref(),
             Some("github.com/org/repo")
         );
+    }
+
+    #[test]
+    fn a_port_and_a_nested_group_do_not_mangle_the_repository() {
+        assert_eq!(
+            repo_of("ssh://git@git.example.com:2222/grp/sub/repo.git").as_deref(),
+            Some("git.example.com/grp/sub/repo")
+        );
+        assert_eq!(
+            repo_of("https://git.example.com:8443/grp/sub/repo/-/merge_requests/4?x=1#y")
+                .as_deref(),
+            Some("git.example.com/grp/sub/repo/-/merge_requests/4")
+        );
+        assert!(is_inside(
+            "git.example.com/grp/sub/repo/-/merge_requests/4",
+            "git.example.com/grp/sub/repo"
+        ));
+        assert!(!is_inside(
+            "github.com/org/repo-two/pull/1",
+            "github.com/org/repo"
+        ));
+        assert!(!is_inside(
+            "git.example.com/grp/sub/other",
+            "git.example.com/grp/sub/repo"
+        ));
     }
 
     #[test]

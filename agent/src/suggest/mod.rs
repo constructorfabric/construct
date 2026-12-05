@@ -408,8 +408,10 @@ impl Suggester {
         }
         self.ignore(agent.tool(), &session);
         let stop = self.token_for(id);
+        let mut guard = RunGuard::new(self, id, store::RunStatus::Failed, "Stopped".to_owned());
         let outcome = agent.start(&session, &folder, &prompt, &stop).await;
-        Ok(self.end(id, started, outcome))
+        guard.finish();
+        self.end(id, started, outcome)
     }
 
     /// The `suggestion-reply` command: the person's `reply` goes to the same session of the
@@ -427,21 +429,13 @@ impl Suggester {
         if reply.trim().is_empty() {
             return Err("a reply is needed".into());
         }
-        let current = self
-            .inner
-            .store
-            .open_ones()
-            .into_iter()
-            .find(|s| s.id == id)
-            .and_then(|s| s.run)
-            .filter(|r| r.tool == agent.tool())
-            .ok_or("no finished run to reply to")?;
-        let Ok(Some(run)) = self.inner.store.resume_run(id) else {
+        let Ok(Some(run)) = self.inner.store.resume_run(id, |r| r.tool == agent.tool()) else {
             return Err("no finished run to reply to".into());
         };
-        let _ = current;
         self.ignore(&run.tool, &run.session);
         let stop = self.token_for(id);
+        // A reply that fails, or is dropped, leaves the earlier message in place as the run's.
+        let mut guard = RunGuard::new(self, id, store::RunStatus::Done, run.message.clone());
         let outcome = agent
             .resume(
                 &run.session,
@@ -450,7 +444,15 @@ impl Suggester {
                 &stop,
             )
             .await;
-        Ok(self.end(id, run, outcome))
+        guard.finish();
+        match outcome {
+            Ok(text) => self.end(id, run, Ok(text)),
+            Err(reason) => {
+                let kept = run.message.clone();
+                self.settle_run(id, store::RunStatus::Done, &kept)?;
+                Err(reason)
+            }
+        }
     }
 
     /// The `suggestion-stop` command: stops the run going on `id`. Whether one was.
@@ -468,19 +470,29 @@ impl Suggester {
         token
     }
 
-    /// Keeps how a run ended: its final message, or one line of why it has none. A reply that
-    /// fails leaves the earlier message in place as the run's, with the failure noted instead:
-    /// the status is `Failed`, and the option can be chosen again.
-    fn end(&self, id: &str, mut run: store::Run, outcome: Result<String, String>) -> store::Run {
-        lock(&self.inner.runs).remove(id);
+    /// Keeps how a run ended: its final message, or one line of why it has none.
+    fn end(
+        &self,
+        id: &str,
+        mut run: store::Run,
+        outcome: Result<String, String>,
+    ) -> Result<store::Run, String> {
         let (status, message) = match outcome {
             Ok(text) => (store::RunStatus::Done, text),
             Err(reason) => (store::RunStatus::Failed, reason),
         };
-        let _ = self.inner.store.end_run(id, status, &message);
+        self.settle_run(id, status, &message)?;
         run.status = status;
         run.message = message;
-        run
+        Ok(run)
+    }
+
+    fn settle_run(&self, id: &str, status: store::RunStatus, message: &str) -> Result<(), String> {
+        lock(&self.inner.runs).remove(id);
+        self.inner
+            .store
+            .end_run(id, status, message)
+            .map_err(|_| "the suggestions file could not be written".to_owned())
     }
 
     /// The `suggestions-list` command: the open suggestions, newest first, as one JSON line.
@@ -501,6 +513,42 @@ impl Suggester {
             Ok(Some(done)) => json!({ "suggestion": done }).to_string(),
             Ok(None) => error_response("no open suggestion has this id"),
             Err(_) => error_response("the suggestions file could not be written"),
+        }
+    }
+}
+
+/// Ends a run that was dropped before it finished (the command was cancelled): the suggestion
+/// must not stay `Running`, which would block every later run on it.
+struct RunGuard<'a> {
+    suggester: &'a Suggester,
+    id: String,
+    status: store::RunStatus,
+    message: String,
+    done: bool,
+}
+
+impl<'a> RunGuard<'a> {
+    fn new(suggester: &'a Suggester, id: &str, status: store::RunStatus, message: String) -> Self {
+        Self {
+            suggester,
+            id: id.to_owned(),
+            status,
+            message,
+            done: false,
+        }
+    }
+
+    fn finish(&mut self) {
+        self.done = true;
+    }
+}
+
+impl Drop for RunGuard<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self
+                .suggester
+                .settle_run(&self.id, self.status, &self.message);
         }
     }
 }

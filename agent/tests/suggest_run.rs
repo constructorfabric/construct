@@ -462,3 +462,105 @@ async fn the_interface_is_not_tied_to_claude_code() {
         ]
     );
 }
+
+/// An agent that fails a reply, or never ends.
+struct Flaky {
+    hang: bool,
+}
+
+#[async_trait]
+impl Agent for Flaky {
+    fn tool(&self) -> &'static str {
+        "codex"
+    }
+    fn new_session(&self) -> String {
+        "sess-2".into()
+    }
+    async fn start(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        Err("Agent stopped unexpectedly".into())
+    }
+}
+
+#[tokio::test]
+async fn a_failed_reply_keeps_the_earlier_message_and_can_be_tried_again() {
+    let rig = Rig::new().await;
+    let flaky = Flaky { hang: false };
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &flaky)
+        .await
+        .unwrap();
+    let failed = rig.suggest.reply(&rig.id, "more", &flaky).await;
+    assert_eq!(failed.unwrap_err(), "Agent stopped unexpectedly");
+    let kept = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (kept.status, kept.message.as_str()),
+        (RunStatus::Done, "first")
+    );
+    // The run is Done again, so the person can reply once more.
+    let ok = rig.suggest.reply(&rig.id, "more", &Double::default()).await;
+    assert_eq!(ok.unwrap().message, "second");
+}
+
+#[tokio::test]
+async fn a_run_dropped_midway_does_not_block_the_suggestion() {
+    let rig = Rig::new().await;
+    let hang = Flaky { hang: true };
+    let context = rig.context();
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(200),
+        rig.suggest.run_option(&rig.id, "do_it", &context, &hang),
+    )
+    .await;
+    assert!(cancelled.is_err());
+    let run = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(run.status, RunStatus::Failed);
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &Flaky { hang: false })
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+}
+
+#[tokio::test]
+async fn a_run_left_going_by_a_restart_is_failed_when_the_file_is_read() {
+    let rig = Rig::new().await;
+    let hang = Flaky { hang: true };
+    let context = rig.context();
+    let _ = tokio::time::timeout(
+        Duration::from_millis(100),
+        rig.suggest.run_option(&rig.id, "do_it", &context, &hang),
+    )
+    .await;
+    // As if the process died with the run going: the file says Running.
+    let file = rig.root.join("data/suggestions.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("\"failed\"", "\"running\"")).unwrap();
+    let reopened = Suggestions::open(&rig.root.join("data"));
+    let run = reopened.open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Interrupted")
+    );
+}
