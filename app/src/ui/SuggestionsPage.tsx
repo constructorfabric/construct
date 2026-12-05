@@ -81,25 +81,34 @@ function SuggestionCard({
           </div>
         )}
         {group === 'running' && (
-          <Text typography="meta" tone="muted" id={`suggestion-${suggestion.id}-running`}>
+          <Text typography="meta" tone="muted">
             {t('SuggestionsPage.Running')}
           </Text>
         )}
         {group === 'new' && suggestion.run?.status === 'failed' && (
-          <Text typography="meta" tone="muted" id={`suggestion-${suggestion.id}-failed`}>
+          <Text typography="meta" tone="muted">
             {t('SuggestionsPage.RunFailed', { reason: suggestion.run.message })}
           </Text>
         )}
         {group === 'new' && choices.length > 0 && (
           <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
-            {choices.map((choice) =>
-              choice.id === 'dismiss' ? (
+            {choices.map((choice) => {
+              // The agent has no command yet that starts the run of an option from the app, so
+              // only Dismiss can be chosen.
+              const available = choice.id === 'dismiss';
+              return (
                 <li key={choice.id} data-option={choice.id}>
                   <Button
-                    variant="outline"
-                    onClick={() => {
-                      onDismiss(suggestion.id);
-                    }}
+                    variant={available ? 'outline' : 'secondary'}
+                    disabled={!available}
+                    title={available ? undefined : t('SuggestionsPage.Soon')}
+                    onClick={
+                      available
+                        ? () => {
+                            onDismiss(suggestion.id);
+                          }
+                        : undefined
+                    }
                   >
                     {choice.label}
                   </Button>
@@ -107,18 +116,8 @@ function SuggestionCard({
                     {choice.does}
                   </Text>
                 </li>
-              ) : (
-                // The agent has no command yet that starts the run of an option from the app.
-                <li key={choice.id} data-option={choice.id}>
-                  <Button variant="secondary" disabled title={t('SuggestionsPage.Soon')}>
-                    {choice.label}
-                  </Button>
-                  <Text typography="meta" tone="muted" render={<span />}>
-                    {choice.does}
-                  </Text>
-                </li>
-              ),
-            )}
+              );
+            })}
           </ul>
         )}
         {failure !== null && (

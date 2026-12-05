@@ -20,12 +20,15 @@ const options = [
 
 const id = (n: number): string => n.toString(16).padStart(16, '0');
 
+/** What the default suggestion says to do; the tests look for it as a heading. */
+const requestWhat = 'Create the deck on time tracking for Anastasia';
+
 function suggestion(n: number, fields: Fields): Fields {
   return {
     id: id(n),
     kind: 'request',
     from: 'Anastasia Berseneva',
-    what: 'Create the deck on time tracking for Anastasia',
+    what: requestWhat,
     line: 'Construct would make the deck from your time tracking notes and send it to her.',
     source: 'claude-code',
     session: `session-${n}`,
@@ -182,7 +185,7 @@ test('new suggestions show who, what, where, their links and their options with 
       await expect(page.locator('main h2')).toHaveText(['New 2']);
 
       const request = card(page, 1);
-      await expect(request.getByRole('heading', { name: fresh[0]?.what as string })).toBeVisible();
+      await expect(request.getByRole('heading', { name: requestWhat })).toBeVisible();
       await expect(request).toContainText('From Anastasia Berseneva');
       await expect(request).toContainText('Seen in Claude Code, 2 h ago');
       await expect(request.locator('blockquote')).toHaveText(
