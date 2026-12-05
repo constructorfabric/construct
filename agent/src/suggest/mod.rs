@@ -126,6 +126,45 @@ struct Inner {
     profile: std::sync::OnceLock<Arc<dyn Profile>>,
     /// What runs the person's coding agent, when the host has one.
     runner: std::sync::OnceLock<Runner>,
+    /// What the last passes did, newest last: counts and times only.
+    passes: std::sync::Mutex<VecDeque<Pass>>,
+    /// What every pass since the start did, summed.
+    totals: std::sync::Mutex<Totals>,
+}
+
+/// The passes `status` remembers.
+const MAX_PASSES: usize = 10;
+
+/// One pass in the history: when it ran and what it did; no text of a record.
+#[derive(Clone, Debug)]
+struct Pass {
+    at: String,
+    outcome: Outcome,
+}
+
+/// The sum of the passes since the agent started.
+#[derive(Clone, Copy, Debug, Default)]
+struct Totals {
+    passes: usize,
+    asked: usize,
+    added: usize,
+    known: usize,
+    closed: usize,
+    unreadable: usize,
+    unavailable: usize,
+    dropped: usize,
+}
+
+fn outcome_json(o: &Outcome) -> Value {
+    json!({
+        "asked": o.asked,
+        "new": o.added,
+        "known": o.known,
+        "closed": o.closed,
+        "unreadable": usize::from(o.unreadable),
+        "missing": usize::from(o.unavailable),
+        "dropped": o.dropped,
+    })
 }
 
 /// What a run of a suggestion needs besides the suggestion: the runtime it goes on, the person's
@@ -182,6 +221,8 @@ impl Suggester {
                 runs: std::sync::Mutex::new(HashMap::new()),
                 profile: std::sync::OnceLock::new(),
                 runner: std::sync::OnceLock::new(),
+                passes: std::sync::Mutex::new(VecDeque::new()),
+                totals: std::sync::Mutex::new(Totals::default()),
             }),
         }
     }
@@ -263,6 +304,65 @@ impl Suggester {
     /// One look: the queued turns go to one call, and what it finds is kept. With nothing queued
     /// nothing is asked.
     pub async fn pass(&self) -> Outcome {
+        let outcome = self.look().await;
+        self.record(outcome);
+        outcome
+    }
+
+    /// Notes what a pass did, with the time it ended.
+    fn record(&self, outcome: Outcome) {
+        let at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        {
+            let mut passes = lock(&self.inner.passes);
+            if passes.len() >= MAX_PASSES {
+                passes.pop_front();
+            }
+            passes.push_back(Pass { at, outcome });
+        }
+        let mut t = lock(&self.inner.totals);
+        t.passes += 1;
+        t.asked += outcome.asked;
+        t.added += outcome.added;
+        t.known += outcome.known;
+        t.closed += outcome.closed;
+        t.unreadable += usize::from(outcome.unreadable);
+        t.unavailable += usize::from(outcome.unavailable);
+        t.dropped += outcome.dropped;
+    }
+
+    /// The `suggestions` part of the agent's `status`: what the last passes did, as counts and
+    /// times. `last` is the latest pass (`null` before the first), `recent` the passes it
+    /// remembers, newest first, and `totals` the sum since the start. `asked` is the turns given
+    /// to the answerer, `new`, `known` and `closed` what it found, `unreadable` and `missing`
+    /// (0 or 1 for a pass) an answer that was bad or not there. No record text is in it.
+    #[must_use]
+    pub fn status(&self) -> Value {
+        let passes = lock(&self.inner.passes);
+        let entry = |p: &Pass| {
+            let mut v = outcome_json(&p.outcome);
+            v["at"] = p.at.clone().into();
+            v
+        };
+        let t = *lock(&self.inner.totals);
+        json!({
+            "last": passes.back().map(entry),
+            "recent": passes.iter().rev().map(entry).collect::<Vec<_>>(),
+            "totals": {
+                "passes": t.passes,
+                "asked": t.asked,
+                "new": t.added,
+                "known": t.known,
+                "closed": t.closed,
+                "unreadable": t.unreadable,
+                "missing": t.unavailable,
+                "dropped": t.dropped,
+            },
+        })
+    }
+
+    async fn look(&self) -> Outcome {
         let inner = &self.inner;
         let mut outcome = Outcome::default();
         let epoch = inner.store.epoch();
