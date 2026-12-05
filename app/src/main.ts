@@ -67,6 +67,8 @@ import {
   GLASSHOUSE_SELECT_TAB_CHANNEL,
   GLASSHOUSE_SHOW_CHANNEL,
   GLASSHOUSE_STEP_CHANNEL,
+  captureAllowedBy,
+  demoBuild,
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
 import {
@@ -378,7 +380,9 @@ function startApp(): void {
       process.env,
       process.platform,
       process.platform === 'darwin' &&
-        systemPreferences.getUserDefault(CAPTURE_USER_DEFAULT, 'boolean'),
+        captureAllowedBy(demoBuild, () =>
+          systemPreferences.getUserDefault(CAPTURE_USER_DEFAULT, 'boolean'),
+        ),
     );
     ipcMain.handle(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => glasshouse.show(bounds));
     ipcMain.handle(GLASSHOUSE_HIDE_CHANNEL, () => {

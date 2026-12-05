@@ -7,6 +7,8 @@ import {
   screenshotModeOf,
   withSandbox,
   builtInStartAddress,
+  captureAllowedBy,
+  demoBuild,
   glasshouseUserAgent,
   packagedStartAddress,
   problemOf,
@@ -73,8 +75,8 @@ describe('the start address', () => {
   });
 
   it('is the built-in address, a web address, when the environment says nothing', () => {
-    expect(builtInStartAddress).toBe('http://constructorfabric.com/');
-    expect(startAddress({})).toBe('http://constructorfabric.com/');
+    expect(builtInStartAddress).toBe('https://studio-test.cfabric.org/');
+    expect(startAddress({})).toBe('https://studio-test.cfabric.org/');
   });
 });
 
@@ -88,7 +90,7 @@ describe('the start address given when the app is packaged', () => {
   it('gives way to the public address when it is empty or not a web address', () => {
     for (const packaged of [undefined, '', '   ', 'file:///x', 'two words', 5]) {
       expect(packagedStartAddress(packaged), String(packaged)).toBe(
-        'http://constructorfabric.com/',
+        'https://studio-test.cfabric.org/',
       );
     }
   });
@@ -113,6 +115,27 @@ describe('what a failed load means', () => {
     expect(problemOf(-102).kind).toBe('refused');
     expect(problemOf(-106).kind).toBe('offline');
     expect(problemOf(-7).kind).toBe('other');
+  });
+});
+
+describe('which build reads the capture setting', () => {
+  it('is a release build when the build has no flag, as in these tests', () => {
+    expect(demoBuild).toBe(false);
+  });
+
+  it('never reads the setting in a release build, whatever it says', () => {
+    let reads = 0;
+    const setting = () => {
+      reads += 1;
+      return true;
+    };
+    expect(captureAllowedBy(false, setting)).toBe(false);
+    expect(reads).toBe(0);
+  });
+
+  it('follows the setting in a demo build, and is protected until it is turned on', () => {
+    expect(captureAllowedBy(true, () => false)).toBe(false);
+    expect(captureAllowedBy(true, () => true)).toBe(true);
   });
 });
 
