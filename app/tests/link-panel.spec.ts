@@ -426,7 +426,7 @@ test('a construct:// page opens beside the chat with its own history, and a web 
   const body = page.locator('#link-panel-page');
   await expect(address(page)).toHaveText('construct://time-tracker');
   await expect(body).toBeVisible();
-  await expect(body.getByText('Time spent').first()).toBeVisible();
+  await expect(body.getByRole('heading', { name: 'Time tracker' })).toBeVisible();
   await expect(panel(page).getByRole('button', { name: 'Back' })).toBeDisabled();
   await expect(panel(page).getByRole('button', { name: 'Open in system browser' })).toHaveCount(0);
   await screenshotBothThemes(page, 'link-panel-construct-page');
