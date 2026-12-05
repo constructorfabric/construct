@@ -2,7 +2,7 @@ import { StatusDot, VisuallyHidden } from '@gears-frontx/ui-kit';
 import type { ComponentProps, ReactNode } from 'react';
 import styles from './components.module.css';
 
-/** One row of the sidebar's status area: a dot, a name and the state in words beside it. */
+/** One status row, in the sidebar and in the onboarding's connect step: a dot, a name and the state in words. */
 export function StatusRow({
   id,
   state,

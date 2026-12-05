@@ -434,9 +434,7 @@ function EmptyChat({
   return (
     <Empty id="chat-empty" className={styles.empty}>
       <EmptyHeader>
-        <EmptyTitle render={asPage ? <h1 /> : <h2 />}>
-          {greeting(new Date().getHours(), userName)}
-        </EmptyTitle>
+        <EmptyTitle render={asPage ? <h1 /> : <h2 />}>{greeting(new Date().getHours(), userName)}</EmptyTitle>
         {userName === '' ? null : <Text tone="muted">{t('EmptyChat.Sub')}</Text>}
       </EmptyHeader>
       <EmptyActions>
