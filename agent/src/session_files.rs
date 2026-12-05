@@ -51,6 +51,8 @@ pub struct SessionFiles<'a> {
     workspace: &'a Workspace,
     files: Vec<String>,
     listed: Vec<Listed>,
+    /// The working folders of the sessions, as `folders.json` lists them.
+    folders: Vec<String>,
     /// The bytes of text in the session files.
     bytes: u64,
     removed: bool,
@@ -118,6 +120,7 @@ impl<'a> SessionFiles<'a> {
             workspace,
             files: Vec::new(),
             listed: Vec::new(),
+            folders: Vec::new(),
             bytes: 0,
             removed: false,
         };
@@ -163,6 +166,7 @@ impl<'a> SessionFiles<'a> {
                 run.files.push(name);
             }
         }
+        run.folders = folders.iter().cloned().collect();
         let list = Folders {
             folders: folders
                 .into_iter()
@@ -178,6 +182,16 @@ impl<'a> SessionFiles<'a> {
             return Ok(None);
         }
         Ok(Some(run))
+    }
+
+    /// Copies the rules files of the person's agents into the run's folder (see
+    /// [`crate::rules_files`]); the folder goes with the rest of `history`. Returns how many
+    /// files were copied.
+    ///
+    /// # Errors
+    /// The workspace cannot be written.
+    pub fn add_rules(&self, roots: &crate::rules_files::Roots) -> Result<usize, Error> {
+        crate::rules_files::write(self.workspace, roots, &self.folders).map(|copies| copies.len())
     }
 
     /// How many sessions were written.
