@@ -298,24 +298,14 @@ impl FileSink {
         read_records(&self.session_path(tool, session))
     }
 
-    /// Every session file of every source, in no particular order.
+    /// Every session file of the sources of conversations, in no particular order. The window
+    /// texts are not among them: no reader of this list has a use for them, and a day of them is
+    /// large. A reader of the texts names the source, as for any other: [`FileSink::list_sessions`]
+    /// and [`FileSink::read_session`].
     ///
     /// # Errors
     /// Fails when a directory cannot be read.
     pub fn session_files(&self) -> io::Result<Vec<PathBuf>> {
-        self.source_files(true)
-    }
-
-    /// Like [`FileSink::session_files`], without the window texts: a reader of what is said in
-    /// conversations has no use for a window's text, and a day of them is large.
-    ///
-    /// # Errors
-    /// Fails when a directory cannot be read.
-    pub fn conversation_files(&self) -> io::Result<Vec<PathBuf>> {
-        self.source_files(false)
-    }
-
-    fn source_files(&self, with_window_texts: bool) -> io::Result<Vec<PathBuf>> {
         let sources = match fs::read_dir(self.dir.join("records")) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -324,14 +314,14 @@ impl FileSink {
         let mut files = Vec::new();
         for source in sources {
             let source = source?.path();
-            // The screen samples, the times of the screenshots and the looks are not session
-            // records.
+            // The screen samples, the times of the screenshots, the looks and the window texts
+            // are not records of conversations.
             if source.is_dir()
                 && source.file_name().is_none_or(|n| {
                     n != SCREEN_SOURCE
                         && n != SCREENSHOT_SOURCE
                         && n != LOOK_SOURCE
-                        && (with_window_texts || n != connectors::SCREEN_TEXT)
+                        && n != connectors::SCREEN_TEXT
                 })
             {
                 files.extend(jsonl_files(&source)?);

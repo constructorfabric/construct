@@ -455,12 +455,18 @@ fn the_erase_command_removes_the_window_texts() {
             })
             .unwrap();
     }
-    assert_eq!(stand.records().len(), 2);
+    let days = || {
+        FileSink::new(&stand.data)
+            .list_sessions(connectors::SCREEN_TEXT)
+            .unwrap()
+            .len()
+    };
+    assert_eq!(days(), 2);
 
     let answer = stand.erase_command();
 
     assert_eq!(answer["erasure"], "started", "{answer}");
-    assert!(stand.records().is_empty());
+    assert_eq!(days(), 0);
     assert!(!stand.data.join("records/screen-text").exists());
 }
 

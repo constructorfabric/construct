@@ -133,7 +133,7 @@ fn a_torn_last_line_does_not_hide_the_texts_kept_after_it() {
 }
 
 #[test]
-fn a_reader_of_all_sources_finds_the_texts_with_no_case_of_its_own() {
+fn the_session_files_leave_out_the_texts_and_a_reader_gets_them_by_the_name_of_the_source() {
     let data = Data::new();
     let mut sink = FileSink::new(&data.0);
     sink.append(&Record::Turn(user_turn(
@@ -141,32 +141,26 @@ fn a_reader_of_all_sources_finds_the_texts_with_no_case_of_its_own() {
         "a question",
     )))
     .unwrap();
-    ScreenTexts::new(&data.0)
-        .keep(read("2026-12-03T10:00:00Z", WORDS))
-        .unwrap();
+    let kept = read("2026-12-03T10:00:00Z", WORDS);
+    ScreenTexts::new(&data.0).keep(kept.clone()).unwrap();
 
-    let sources = |files: Vec<PathBuf>| -> Vec<String> {
-        let mut sources: Vec<String> = files
-            .iter()
-            .map(|path| {
-                path.parent()
-                    .unwrap()
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into()
-            })
-            .collect();
-        sources.sort();
-        sources
-    };
-
+    // What reads the session files (the rebuild of the activity store, the index of the chats) has
+    // no use for the texts, and a day of them is large.
+    let files = sink.session_files().unwrap();
+    assert_eq!(files.len(), 1);
     assert_eq!(
-        sources(sink.session_files().unwrap()),
-        ["claude-code", "screen-text"]
+        files[0].parent().unwrap().file_name().unwrap(),
+        "claude-code"
     );
-    // What reads what is said in conversations has no use for the texts, and a day of them is large.
-    assert_eq!(sources(sink.conversation_files().unwrap()), ["claude-code"]);
+
+    // A reader that names the source gets them like those of any source.
+    let sessions = sink.list_sessions(SCREEN_TEXT).unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(
+        sink.read_session(SCREEN_TEXT, &sessions[0].session)
+            .unwrap(),
+        [Record::ScreenText(kept)]
+    );
 }
 
 #[test]
