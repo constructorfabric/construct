@@ -18,5 +18,9 @@ export function kindNoun(kind: string, space: Space): string {
 /** The label of a tab: "Projects", "Colleagues". */
 export function tabLabel(kind: string, space: Space): string {
   const key = kind === 'person' ? `MemoryPage.Tab.person.${space}` : `MemoryPage.Tab.${kind}`;
-  return known(key) ? t(key) : fieldName(kind);
+  if (known(key)) {
+    return t(key);
+  }
+  const noun = fieldName(kind);
+  return noun.endsWith('s') ? noun : `${noun}s`;
 }

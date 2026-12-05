@@ -14,6 +14,7 @@ import {
   thingsOf,
   withOwned,
 } from '../src/ui/memory-model';
+import type { Thing } from '../src/ui/memory-model';
 
 /** Noon on Wednesday 26 Nov 2026, local time. */
 const now = new Date(2026, 10, 26, 12, 0, 0);
@@ -46,6 +47,64 @@ function categories(...facts: ProfileNodeFact[]): ProfileCategory[] {
 const project = fact('p', 'project', { name: 'Construct Browser onboarding', status: 'Active' });
 const priya = fact('priya', 'person', { name: 'Priya Shah', space: 'work' });
 
+describe('a kind a read added, besides the tabs', () => {
+  it('names a node by its title, label or text when it has no name', () => {
+    const book = buildBook(
+      categories(
+        fact('t', 'preference', { text: 'Prefers small pull requests' }),
+        fact('l', 'habit', { label: 'Morning review', space: 'personal' }),
+      ),
+    );
+    expect(book.things.map((thing) => thing.name).sort()).toEqual([
+      'Morning review',
+      'Prefers small pull requests',
+    ]);
+  });
+
+  it('keeps a node an unlisted kind owns as an entry of its owner, not as a thing', () => {
+    const book = buildBook(
+      categories(project, fact('n', 'note', { name: 'Remember' }, 'p', '2026-11-27T10:00:00Z')),
+    );
+    expect(book.things).toHaveLength(1);
+    expect(book.entries.get('p')?.map((one) => one.fact_id)).toEqual(['n']);
+    expect(cardOf(book.things[0] as Thing, book, now).changed).toEqual(
+      new Date('2026-11-27T10:00:00Z'),
+    );
+  });
+
+  it('gives the work kinds a tab in Personal after the personal ones', () => {
+    const book = buildBook(
+      categories(
+        fact('h', 'project', { name: 'Hike', space: 'personal' }),
+        fact('t', 'team', { name: 'Band', space: 'personal' }),
+        fact('c', 'club', { name: 'Chess', space: 'personal' }),
+      ),
+    );
+    expect(tabsOf(book, 'personal').map((tab) => tab.kind)).toEqual(['project', 'club', 'team']);
+  });
+
+  it('lists a related thing of an added kind on the page of a thing', () => {
+    const node: ProfileNode = {
+      node: project,
+      owned: [],
+      neighbours: [
+        {
+          link: 'prefers',
+          neighbours: [
+            {
+              direction: 'out',
+              fields: {},
+              node: fact('b', 'preference', { name: 'Small pull requests' }),
+            },
+          ],
+        },
+      ],
+      learned_from: [],
+    };
+    expect(pageOf(node, now).related.map((one) => one.name)).toEqual(['Small pull requests']);
+  });
+});
+
 describe('a kind a read added', () => {
   const book = buildBook(
     categories(
@@ -53,7 +112,7 @@ describe('a kind a read added', () => {
       fact('b', 'preference', { name: 'Small pull requests', summary: 'Keep each one reviewable' }),
       fact('a', 'habit', { name: 'Morning review', space: 'personal' }),
       fact('z', 'ritual', { name: 'Friday demo' }),
-      fact('n', 'note', { text: 'No name, so nothing to list' }),
+      fact('n', 'note', { size: '3' }),
       fact('c', 'commitment', { text: 'Send it' }, 'p'),
     ),
   );
@@ -70,7 +129,7 @@ describe('a kind a read added', () => {
     ]);
   });
 
-  it('never lists an entry or a node with no name as a thing', () => {
+  it('never lists an entry, a source or a node with no name as a thing', () => {
     expect(isThingKind('preference')).toBe(true);
     expect(isThingKind('commitment')).toBe(false);
     expect(isThingKind('me')).toBe(false);
@@ -347,5 +406,15 @@ describe('days', () => {
     '',
   ])('reads %s as no day, not as another day', (text) => {
     expect(parseDay(text)).toBeNull();
+  });
+});
+
+describe('the label of a kind the page has no name for', () => {
+  it('is the kind with a capital, and a plural on the tab', async () => {
+    const { kindNoun, tabLabel } = await import('../src/ui/memory-text');
+    expect(kindNoun('ritual', 'work')).toBe('Ritual');
+    expect(tabLabel('ritual', 'work')).toBe('Rituals');
+    expect(tabLabel('news', 'work')).toBe('News');
+    expect(tabLabel('preference', 'work')).toBe('Preferences');
   });
 });

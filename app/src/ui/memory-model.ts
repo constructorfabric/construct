@@ -23,21 +23,41 @@ export const tabKinds: Readonly<Record<Space, readonly string[]>> = {
   personal: ['person', 'project', 'activity'],
 };
 
-/** The kinds of the entries a thing owns, which show on its page, not as things. */
-const entryKinds: ReadonlySet<string> = new Set(['commitment', 'decision', 'question', 'metric']);
+/** The kinds of the entries a thing owns, and of the sources, which show on its page, not as things. */
+const entryKinds: ReadonlySet<string> = new Set([
+  'commitment',
+  'decision',
+  'question',
+  'metric',
+  'source',
+]);
 
-/** The kinds of the things the person works with, which a page of their own opens: every kind but the entries and the person themself. */
+/** The kinds of the things the person works with, which a page of their own opens: all but the entries and `me`. */
 export function isThingKind(kind: string): boolean {
   return kind !== 'me' && !entryKinds.has(kind);
 }
 
 const knownKinds: ReadonlySet<string> = new Set([...tabKinds.work, ...tabKinds.personal]);
 
-/** A node of a kind the page does not know lists as a thing only when it has a name to show. */
+/** The fields a node of a kind the page does not know may name itself by, in order. */
+const nameFields = ['name', 'title', 'label', 'text'] as const;
+
+/** The name of a node: its `name`, else the first other field of a name's kind that has text. */
+function nameOf(fields: NodeFields): string {
+  for (const key of nameFields) {
+    const text = textOf(fields, key);
+    if (text !== '') {
+      return text;
+    }
+  }
+  return '';
+}
+
+/** A node of a kind the page does not know and that no thing owns lists as a thing when it has a name. */
 function isListed(fact: ProfileNodeFact): boolean {
   return (
     isThingKind(fact.entity_kind) &&
-    (knownKinds.has(fact.entity_kind) || textOf(fact.value, 'name') !== '')
+    (knownKinds.has(fact.entity_kind) || (fact.owner === undefined && nameOf(fact.value) !== ''))
   );
 }
 
@@ -76,7 +96,7 @@ export function thingOf(node: ProfileNodeFact): Thing {
   return {
     id: node.fact_id,
     kind: node.entity_kind,
-    name: textOf(value, 'name'),
+    name: nameOf(value),
     space: spaceOf(node),
     // A person has no status: what they do is the line under their name.
     status: textOf(value, 'status') || textOf(value, 'profession'),
@@ -346,7 +366,7 @@ export function buildBook(
     for (const fact of category.facts) {
       if (isListed(fact)) {
         things.push(thingOf(fact));
-      } else if (fact.owner !== undefined && !isThingKind(fact.entity_kind)) {
+      } else if (fact.owner !== undefined) {
         const list = entries.get(fact.owner) ?? [];
         list.push(fact);
         entries.set(fact.owner, list);
@@ -356,7 +376,7 @@ export function buildBook(
   return { things: tracked === null ? things : inLineWith(things, tracked), entries };
 }
 
-/** The tabs of a space: the kinds it has things of, with their counts. The known kinds come first, in the page's order, then the others by name. */
+/** The tabs of a space: the kinds it has things of, with counts; known kinds first, then the others by name. */
 export function tabsOf(
   book: Book,
   space: Space,
@@ -560,6 +580,9 @@ export function pageOf(node: ProfileNode, now: Date): ThingPage {
   const rows: { label: string; value: string }[] = Object.entries(node.node.value).flatMap(
     ([key, value]) => {
       const text = shownFields.has(key) ? '' : scalarText(value);
+      if (text === thing.name) {
+        return [];
+      }
       return text === '' ? [] : [{ label: fieldName(key), value: text }];
     },
   );

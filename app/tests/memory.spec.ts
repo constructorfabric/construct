@@ -410,6 +410,10 @@ test('a kind a read added, such as preference, has a tab with its nodes, in Work
     await expect(card(page, 'Tests before code')).toContainText('Strong');
     await expect(page.locator('#memory-cards')).not.toContainText('Quiet mornings');
     await screenshotBothThemes(page, 'memory-added-kind');
+    await page.getByRole('searchbox', { name: 'Search preferences' }).fill('nothing');
+    await expect(page.locator('#memory-no-match')).toContainText('No preferences match “nothing”');
+    await screenshotBothThemes(page, 'memory-added-kind-no-match');
+    await page.getByRole('searchbox', { name: 'Search preferences' }).fill('');
     await page.getByRole('button', { name: 'Personal', exact: true }).click();
     await expect(page.getByRole('tab')).toHaveCount(1);
     await expect(card(page, 'Quiet mornings')).toContainText('No meetings before 11.');
