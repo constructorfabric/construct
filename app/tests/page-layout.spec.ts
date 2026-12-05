@@ -129,10 +129,15 @@ test('the fields, buttons and switches of Settings share their edges and widths'
       expect(one.x + one.width, `${size.name} switch right`).toBeCloseTo(fieldRight, 1);
       expect(one.width, `${size.name} switch width`).toBeCloseTo(switches[0]?.width ?? 0, 1);
     }
-    // The buttons of "Your data" end where the switches do.
+    // The buttons of "Your data" end where the tab's column does; the tab may have no scrollbar
+    // where another has one, so the column is its own measure.
     await showTab('Your data');
+    const column = await box(page.locator('[role=tabpanel]'));
     const erase = await box(page.locator('#erase-everything'));
-    expect(erase.x + erase.width, `${size.name} button right`).toBeCloseTo(fieldRight, 1);
+    expect(erase.x + erase.width, `${size.name} button right`).toBeCloseTo(
+      column.x + column.width,
+      1,
+    );
 
     await screenshotBothThemes(page, `settings-${size.name}`);
   }
