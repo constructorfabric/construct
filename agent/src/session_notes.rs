@@ -181,15 +181,20 @@ pub async fn read_in_rounds(
             if batch.is_empty() {
                 break;
             }
+            // Rules files are read in rounds of their own, so the sessions that follow see the
+            // guesses they gave.
+            let kind_ends = carried
+                .last()
+                .is_some_and(|next| next.rule != batch[0].rule);
             batches.push(batch);
+            if kind_ends {
+                break;
+            }
         }
         if batches.is_empty() {
             break;
         }
-        let check = match guessing {
-            Some(guessing) => Some((guessing, session_guesses::merge(workspace)?)),
-            None => None,
-        };
+        let check = merged(workspace, guessing)?;
         let check = check.as_ref().map(|(g, list)| Check {
             guessing: g,
             guesses: list,
@@ -309,54 +314,85 @@ fn rule_copies(workspace: &Workspace) -> Vec<String> {
         .collect()
 }
 
-/// One call that checks the guesses against `units`, and its answers that count kept. Returns
-/// the bytes sent. A refusal, or an answer that is no JSON, keeps nothing and is said in a log line
-/// (without any text): the units are not done and the next run asks again.
+/// With guessing: it and the list of guesses as the answers kept so far make it.
+fn merged<'a>(
+    workspace: &Workspace,
+    guessing: Option<&'a Guessing>,
+) -> Result<Option<(&'a Guessing, Vec<Guess>)>, Error> {
+    Ok(match guessing {
+        Some(guessing) => Some((guessing, session_guesses::merge(workspace)?)),
+        None => None,
+    })
+}
+
+/// The texts of `units`, for checking quotes.
+fn sources_of(units: &[Unit]) -> Vec<Source> {
+    units
+        .iter()
+        .map(|unit| {
+            Source::new(
+                &unit.key,
+                unit.session.clone(),
+                &unit.first,
+                unit.rule,
+                &unit.text,
+            )
+        })
+        .collect()
+}
+
+/// The calls that check the guesses against `units`, and their answers that count kept. A call
+/// that is refused or gives no JSON for several units is asked again unit by unit, so each unit
+/// costs at most one more call. A unit that is refused alone is closed (no run asks it again);
+/// one that gives no JSON alone is only logged, and the next run asks it again. Returns the
+/// number of calls and the bytes sent.
 async fn guess_call(
     workspace: &Workspace,
     units: &[Unit],
     ask: &dyn Ask,
     meter: &Counter,
     check: &Check<'_>,
-) -> Result<usize, Error> {
-    let sessions = units
-        .iter()
-        .map(|unit| unit.text.as_str())
-        .collect::<String>();
-    let user = session_guesses::prompt(check.guessing, check.guesses, &sessions);
-    let sent = session_guesses::INSTRUCTION.len() + user.len();
-    meter.sent(sent);
-    match ask.ask(session_guesses::INSTRUCTION, &user).await {
-        Answer::Text(answer) => {
-            meter.received(answer.len());
-            let sources: Vec<Source> = units
-                .iter()
-                .map(|unit| {
-                    Source::new(
-                        &unit.key,
-                        unit.session.clone(),
-                        &unit.first,
-                        unit.rule,
-                        &unit.text,
-                    )
-                })
-                .collect();
-            let keys: Vec<&str> = units.iter().map(|unit| unit.key.as_str()).collect();
-            let known = session_guesses::ids(check.guesses);
-            if session_guesses::keep(workspace, &keys, &answer, &known, &sources)?.is_none() {
-                eprintln!(
-                    "setup: a call about the guesses answered no JSON; its units are asked again next run"
-                );
+) -> Result<(usize, usize), Error> {
+    let known = session_guesses::ids(check.guesses);
+    let (mut calls, mut sent) = (0, 0);
+    let mut pending: Vec<&[Unit]> = vec![units];
+    while let Some(units) = pending.pop() {
+        let sessions = units
+            .iter()
+            .map(|unit| unit.text.as_str())
+            .collect::<String>();
+        let user = session_guesses::prompt(check.guessing, check.guesses, &sessions);
+        calls += 1;
+        sent += session_guesses::INSTRUCTION.len() + user.len();
+        meter.sent(session_guesses::INSTRUCTION.len() + user.len());
+        let sources = sources_of(units);
+        let keys: Vec<&str> = units.iter().map(|unit| unit.key.as_str()).collect();
+        let kept = match ask.ask(session_guesses::INSTRUCTION, &user).await {
+            Answer::Text(answer) => {
+                meter.received(answer.len());
+                session_guesses::keep(workspace, &keys, &answer, &known, &sources)?.is_some()
             }
+            Answer::Refused if units.len() == 1 => {
+                eprintln!("setup: the model refused a unit for the guesses; it is closed");
+                session_guesses::close(workspace, &keys, &sources)?;
+                continue;
+            }
+            Answer::Refused => false,
+            Answer::Unavailable => return Err(Error::Unavailable),
+        };
+        if kept {
+            continue;
         }
-        Answer::Refused => {
+        if units.len() > 1 {
+            // Oldest first again: `pop` takes from the end.
+            pending.extend(units.chunks(1).rev());
+        } else {
             eprintln!(
-                "setup: the model refused a call about the guesses; its units are asked again next run"
+                "setup: a call about the guesses answered no JSON; its unit is asked again next run"
             );
         }
-        Answer::Unavailable => return Err(Error::Unavailable),
     }
-    Ok(sent)
+    Ok((calls, sent))
 }
 
 /// What the calls for one batch cost.
@@ -406,8 +442,9 @@ async fn read_batch(
     if batch.first().is_some_and(|unit| unit.rule) {
         // A rules file has no notes, only the guesses its text holds.
         if let Some(check) = check {
-            spent.calls += 1;
-            spent.sent += guess_call(workspace, batch, ask, meter, check).await?;
+            let (n, bytes) = guess_call(workspace, batch, ask, meter, check).await?;
+            spent.calls += n;
+            spent.sent += bytes;
         }
         return Ok(spent);
     }
@@ -431,8 +468,9 @@ async fn read_batch(
                 // The checked answers are written before the notes, which are the journal: a
                 // unit that its notes list was checked too.
                 if let Some(check) = check {
-                    spent.calls += 1;
-                    spent.sent += guess_call(workspace, units, ask, meter, check).await?;
+                    let (n, bytes) = guess_call(workspace, units, ask, meter, check).await?;
+                    spent.calls += n;
+                    spent.sent += bytes;
                 }
                 write_notes(workspace, units, &notes)?;
                 spent.noted += units.len();
@@ -441,7 +479,15 @@ async fn read_batch(
                 // Oldest first again: `pop` takes from the end.
                 pending.extend(units.chunks(1).rev());
             }
-            Answer::Refused => spent.refused.push(write_notes(workspace, units, REFUSED)?),
+            Answer::Refused => {
+                spent.refused.push(write_notes(workspace, units, REFUSED)?);
+                if check.is_some() {
+                    // A unit the model cannot read for the notes is closed for the guesses too,
+                    // or it would be asked again by every run.
+                    let keys: Vec<&str> = units.iter().map(|u| u.key.as_str()).collect();
+                    session_guesses::close(workspace, &keys, &sources_of(units))?;
+                }
+            }
             Answer::Unavailable => return Err(Error::Unavailable),
         }
     }
@@ -1130,7 +1176,10 @@ mod tests {
         async fn ask(&self, system: &str, user: &str) -> Answer {
             if system == session_guesses::INSTRUCTION {
                 self.guess_calls.lock().unwrap().push(user.to_owned());
-                Answer::Text((self.script)(user))
+                match (self.script)(user).as_str() {
+                    "REFUSE" => Answer::Refused,
+                    text => Answer::Text(text.to_owned()),
+                }
             } else {
                 Answer::Text("notes".into())
             }
@@ -1449,5 +1498,76 @@ mod tests {
         // Both sessions hold the same words; the frame line says which one the answer is from.
         assert_eq!(guesses[0].evidence.len(), 1);
         assert!(guesses[0].evidence[0].session.ends_with("/s1"));
+    }
+
+    #[tokio::test]
+    async fn a_unit_the_model_refuses_alone_is_closed_for_the_guesses_too() {
+        let stand = Stand::new("closed");
+        let listed = vec![stand.session("s0", 0, &typed("keep it short please"))];
+        let refuse = Script::new(|_| "REFUSE".to_owned());
+        assert!(guess_read(&stand, &listed, &refuse).await.is_empty());
+        // Neither the notes nor the guesses ask for it again.
+        let none = Script::new(|_| panic!("asked again"));
+        assert!(guess_read(&stand, &listed, &none).await.is_empty());
+        assert!(none.guess_calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_call_for_several_units_is_asked_again_unit_by_unit() {
+        let stand = Stand::new("split");
+        let listed = vec![
+            stand.session("s0", 0, &typed("keep it short please")),
+            stand.session("s1", 1, &typed("a long one, truly long")),
+        ];
+        let ask = Script::new(|prompt| {
+            let sessions = prompt.split("Sessions:").nth(1).unwrap_or_default();
+            if sessions.contains("/s0@") && sessions.contains("/s1@") {
+                "REFUSE".to_owned()
+            } else if sessions.contains("/s0@") {
+                new_guess(SHORT, "keep it short")
+            } else {
+                "{}".to_owned()
+            }
+        });
+        let both = Limits {
+            call: 1000,
+            round: 1,
+        };
+        let guesses = guess_read_with(&stand, &listed, &ask, both).await;
+        assert_eq!(guesses.len(), 1);
+        assert_eq!(ask.guess_calls.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn the_rules_are_read_in_a_round_before_the_sessions_that_see_their_guesses() {
+        let stand = Stand::new("rules-round");
+        stand
+            .workspace
+            .write("history/rules/user/CLAUDE.md", "Always answer briefly.\n")
+            .unwrap();
+        stand
+            .workspace
+            .write(
+                crate::rules_files::RULES_INDEX,
+                r#"{"truncated": false, "files": [{"copy": "history/rules/user/CLAUDE.md"}]}"#,
+            )
+            .unwrap();
+        let listed = vec![stand.session("s0", 0, &typed("keep it short please"))];
+        let ask = Script::new(|prompt| {
+            if prompt.contains("Always answer briefly") {
+                new_guess("The person wants brief answers.", "Always answer briefly.")
+            } else {
+                "{}".to_owned()
+            }
+        });
+        // Several calls to a round, and room for both in one: still two rounds.
+        let wide = Limits {
+            call: 1000,
+            round: 4,
+        };
+        guess_read_with(&stand, &listed, &ask, wide).await;
+        let calls = ask.guess_calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1].contains("The person wants brief answers."));
     }
 }

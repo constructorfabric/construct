@@ -19,6 +19,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use connectors::compare_times;
 use serde::{Deserialize, Serialize};
@@ -174,8 +175,7 @@ fn person_turns(text: &str) -> String {
     let mut out = String::new();
     let mut typed = false;
     for line in text.lines() {
-        let is_header = line.starts_with('[') && line.find("] ").is_some_and(|at| at <= 40);
-        if is_header {
+        if is_header(line) {
             typed = line.ends_with("] user (typed by a person):");
             continue;
         }
@@ -185,6 +185,21 @@ fn person_turns(text: &str) -> String {
         }
     }
     out
+}
+
+/// A line that opens a turn: `[time] ` and one of the three labels, whole. A line of the
+/// person's own that starts with `[` (`[x] todo`) is not one.
+fn is_header(line: &str) -> bool {
+    const LABELS: [&str; 3] = [
+        "user (typed by a person):",
+        "user (unattended):",
+        "assistant:",
+    ];
+    let Some(rest) = line.strip_prefix('[') else {
+        return false;
+    };
+    rest.split_once("] ")
+        .is_some_and(|(time, label)| time.len() <= 40 && LABELS.contains(&label))
 }
 
 /// The id of a guess: the same words give the same id on every run.
@@ -206,6 +221,32 @@ fn cut(text: &str) -> String {
     text.trim().chars().take(MAX_TEXT).collect()
 }
 
+/// The guesses a call is given, patterns first and then those seen in more sessions, so that a
+/// cut leaves the least known; and whether the list was cut at [`MAX_LIST`] bytes. A broken guess
+/// is not given.
+fn shown(guesses: &[Guess]) -> (Vec<&Guess>, bool) {
+    let mut all: Vec<&Guess> = guesses
+        .iter()
+        .filter(|g| g.status != Status::Broken)
+        .collect();
+    all.sort_by_key(|g| {
+        (
+            g.status != Status::Pattern,
+            std::cmp::Reverse(g.evidence.len()),
+        )
+    });
+    let mut size = 0;
+    let mut kept = Vec::new();
+    for guess in all.iter().copied() {
+        size += guess.id.len() + guess.text.len() + 4;
+        if size > MAX_LIST {
+            return (kept, true);
+        }
+        kept.push(guess);
+    }
+    (kept, false)
+}
+
 /// The user message of a call: the profile, the guesses, then the sessions.
 #[must_use]
 pub fn prompt(guessing: &Guessing, guesses: &[Guess], sessions: &str) -> String {
@@ -217,25 +258,14 @@ pub fn prompt(guessing: &Guessing, guesses: &[Guess], sessions: &str) -> String 
         text.push('\n');
     }
     text.push_str("\nGuesses so far:\n");
-    let mut shown: Vec<&Guess> = guesses
-        .iter()
-        .filter(|g| g.status != Status::Broken)
-        .collect();
-    // Patterns first, then those seen in more sessions, so a cut leaves the least known.
-    shown.sort_by_key(|g| {
-        (
-            g.status != Status::Pattern,
-            std::cmp::Reverse(g.evidence.len()),
-        )
-    });
-    let mut size = 0;
+    let (shown, cut) = shown(guesses);
     for guess in &shown {
-        let line = format!("[{}] {}\n", guess.id, guess.text.replace('\n', " "));
-        size += line.len();
-        if size > MAX_LIST {
-            break;
-        }
-        text.push_str(&line);
+        let _ = writeln!(text, "[{}] {}", guess.id, guess.text.replace('\n', " "));
+    }
+    if cut {
+        eprintln!(
+            "setup: the list of guesses is over {MAX_LIST} bytes; the least known are left out of the call"
+        );
     }
     if shown.is_empty() {
         text.push_str("(none yet)\n");
@@ -359,6 +389,25 @@ pub fn keep(
         return Ok(None);
     };
     let count = events.len();
+    write_answers(workspace, keys, events, sources)?;
+    Ok(Some(count))
+}
+
+/// Closes units that the model cannot read (a call for one unit that it refused): an answers file
+/// that lists them with no events, so that no later run asks for them again.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn close(workspace: &Workspace, keys: &[&str], sources: &[Source]) -> Result<(), Error> {
+    write_answers(workspace, keys, Vec::new(), sources)
+}
+
+fn write_answers(
+    workspace: &Workspace,
+    keys: &[&str],
+    events: Vec<Event>,
+    sources: &[Source],
+) -> Result<(), Error> {
     let body = Answers {
         units: keys.iter().map(|&k| k.to_owned()).collect(),
         events,
@@ -377,16 +426,13 @@ pub fn keep(
         })
         .unwrap_or_default();
     workspace.write(&format!("{DIR}/{when}-{hash}.json"), &json)?;
-    Ok(Some(count))
+    Ok(())
 }
 
-/// The ids of the guesses on `list` that a call is given.
+/// The ids of the guesses on `list` that a call is given: only those it can see.
 #[must_use]
 pub fn ids(list: &[Guess]) -> BTreeSet<String> {
-    list.iter()
-        .filter(|guess| guess.status != Status::Broken)
-        .map(|guess| guess.id.clone())
-        .collect()
+    shown(list).0.iter().map(|guess| guess.id.clone()).collect()
 }
 
 /// The keys of the units that an answers file lists.
@@ -543,5 +589,43 @@ mod tests {
 ```"#;
         let events = checked(answer, &BTreeSet::new(), &[source]).unwrap();
         assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn a_line_of_the_person_that_starts_with_a_bracket_is_not_a_turn_header() {
+        let text = "[2026-12-01T10:00:00Z] user (typed by a person):\n[x] todo: keep answers short\n\
+                    [2026-12-01T10:01:00Z] assistant:\nok\n";
+        let turns = person_turns(text);
+        assert!(turns.contains("[x] todo: keep answers short"));
+        assert!(!turns.contains("ok"));
+    }
+
+    #[test]
+    fn units_of_one_session_are_ordered_by_part_number_not_by_text() {
+        let a = "claude-code/s@2026-12-01T10:00:00Z#2";
+        let b = "claude-code/s@2026-12-01T10:00:00Z#10";
+        assert_eq!(compare_units(a, b), Ordering::Less);
+        // A resumed session (a later last time in its key) comes after the earlier one.
+        let resumed = "claude-code/s@2026-12-02T10:00:00Z#0";
+        assert_eq!(compare_units(b, resumed), Ordering::Less);
+        assert_eq!(compare_units(a, a), Ordering::Equal);
+    }
+
+    #[test]
+    fn a_long_list_is_cut_and_the_cut_guesses_are_not_known() {
+        let guesses: Vec<Guess> = (0..2000)
+            .map(|n| Guess {
+                id: format!("g{n:08x}"),
+                text: format!("The person likes thing number {n} very much indeed."),
+                kind: None,
+                status: Status::Seen,
+                evidence: Vec::new(),
+            })
+            .collect();
+        let known = ids(&guesses);
+        assert!(known.len() < guesses.len());
+        let text = prompt(&Guessing::default(), &guesses, "");
+        assert!(text.len() < MAX_LIST + 2_000);
+        assert!(known.iter().all(|id| text.contains(id.as_str())));
     }
 }
