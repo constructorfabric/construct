@@ -50,9 +50,25 @@ const MASK: &str = "[secret removed]";
 pub struct SessionFiles<'a> {
     workspace: &'a Workspace,
     files: Vec<String>,
+    listed: Vec<Listed>,
     /// The bytes of text in the session files.
     bytes: u64,
     removed: bool,
+}
+
+/// What the header of a written session file says, kept so a reader can order and name the
+/// sessions without opening each file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// The workspace path of the file.
+    pub path: String,
+    pub tool: String,
+    pub session: String,
+    /// The times of its first and last record, as the header gives them.
+    pub first: String,
+    pub last: String,
+    /// The bytes of text in the file.
+    pub bytes: usize,
 }
 
 #[derive(Serialize, serde::Deserialize)]
@@ -101,6 +117,7 @@ impl<'a> SessionFiles<'a> {
         let mut run = Self {
             workspace,
             files: Vec::new(),
+            listed: Vec::new(),
             bytes: 0,
             removed: false,
         };
@@ -135,6 +152,14 @@ impl<'a> SessionFiles<'a> {
                 );
                 workspace.write(&name, &text)?;
                 run.bytes += text.len() as u64;
+                run.listed.push(Listed {
+                    path: name.clone(),
+                    tool: (*source).to_owned(),
+                    session: info.session.clone(),
+                    first: header_value(&text, "first").to_owned(),
+                    last: header_value(&text, "last").to_owned(),
+                    bytes: text.len(),
+                });
                 run.files.push(name);
             }
         }
@@ -159,6 +184,12 @@ impl<'a> SessionFiles<'a> {
     #[must_use]
     pub fn sessions(&self) -> usize {
         self.files.len()
+    }
+
+    /// The session files, oldest session first within a source.
+    #[must_use]
+    pub fn listed(&self) -> &[Listed] {
+        &self.listed
     }
 
     /// The workspace paths of the session files, oldest session first within a source.
@@ -186,6 +217,14 @@ impl Drop for SessionFiles<'_> {
             let _ = self.workspace.remove_all(DIR);
         }
     }
+}
+
+/// The value of the header line `name` of a rendered session; empty when it has none.
+fn header_value<'t>(text: &'t str, name: &str) -> &'t str {
+    text.lines()
+        .take(6)
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(": "))
+        .unwrap_or("")
 }
 
 /// The oldest last-record time a session may have.

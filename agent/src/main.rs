@@ -172,6 +172,7 @@ fn run() -> std::io::Result<()> {
         manage.as_ref(),
         &activity,
         render_tool,
+        &model_state,
     );
     if let (Some(phones), Some(chat)) = (&phones, &chat) {
         let live = construct_agent::phone::live::Live {
@@ -491,6 +492,8 @@ fn open_dashboard(
 /// Serve the chat commands; without settings (the model comes from them) or without a data
 /// directory they answer an error. The chat is returned too, for the person's erasure.
 #[cfg(unix)]
+// One argument for each part the chat is built over; a struct would only move the list.
+#[allow(clippy::too_many_arguments)]
 fn with_chat(
     server: construct_agent::ipc::Server,
     settings: Option<&construct_agent::settings::Settings>,
@@ -499,6 +502,7 @@ fn with_chat(
     manage: Option<&construct_agent::manage::Manager>,
     activity: &construct_agent::activity::Feed,
     render_tool: Option<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
+    model_state: &construct_agent::model::ModelState,
 ) -> (
     construct_agent::ipc::Server,
     Option<construct_agent::chat::Chat>,
@@ -550,6 +554,7 @@ fn with_chat(
                 settings,
                 manage,
                 activity,
+                model_state,
             );
             (server, Some(chat), setup)
         }
@@ -570,6 +575,7 @@ fn with_setup_job(
     settings: &construct_agent::settings::Settings,
     manage: Option<&construct_agent::manage::Manager>,
     activity: &construct_agent::activity::Feed,
+    model_state: &construct_agent::model::ModelState,
 ) -> (
     construct_agent::ipc::Server,
     Option<construct_agent::dashboard_setup::SetupJob>,
@@ -586,6 +592,11 @@ fn with_setup_job(
         SetupJob::open(settings.clone(), chat.clone(), workspace, dir).with_feed(activity.clone());
     let job = match manage {
         Some(manage) => job.with_facts(manage.clone()),
+        None => job,
+    };
+    // The sessions are read for notes by the person's own model, or by their Claude Code.
+    let job = match construct_agent::activity::label::gateway(settings, model_state) {
+        Some(gateway) => job.with_notes(std::sync::Arc::new(gateway)),
         None => job,
     };
     (server.with_setup(job.clone()), Some(job))

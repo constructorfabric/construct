@@ -568,6 +568,7 @@ fn the_session_cannot_write_the_folder_list_or_any_session_file() {
             ),
             write("./History/folders.json", "{}"),
             write("dashboards/../history/0001-claude-code-shop.txt", "changed"),
+            write("setup-notes/a.md", "changed"),
             // These are not in the folder: the guard is not a ban on the word.
             write("history-notes.txt", "kept"),
             write("notes/history/a.txt", "kept"),
@@ -585,6 +586,10 @@ fn the_session_cannot_write_the_folder_list_or_any_session_file() {
             "Error: the folder history is only for reading in this session"
         );
     }
+    assert_eq!(
+        told[4],
+        "Error: the folder setup-notes is only for reading in this session"
+    );
     assert_eq!(stand.read(list), folders);
     assert_eq!(stand.read(SESSIONS[0].0), session);
     assert_eq!(stand.read("history-notes.txt"), "kept");

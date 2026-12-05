@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::activity::Feed;
+use crate::activity::label::Ask;
 use crate::chat::setup::{CONVERSATION, Outcome, SetupFiles};
 use crate::chat::{Chat, Counter, ToolCount};
 use crate::dashboard::{ACTIVITY_FILE, Violation, validate_activity};
@@ -49,6 +50,7 @@ use crate::manage::Manager;
 use crate::model::Target;
 use crate::records::FileSink;
 use crate::session_files::{self, SessionFiles};
+use crate::session_notes;
 use crate::settings::{Harness, Settings, TOOLS};
 use crate::sync::lock;
 use crate::workspace::{Error as WorkspaceError, Workspace};
@@ -266,6 +268,9 @@ struct Inner {
     tools: ToolCount,
     /// Whether the thread of a run is still at work, up to its last write.
     active: AtomicBool,
+    /// What reads the sessions for the notes: the model the person chose, whatever the harness.
+    /// Without it a run reads no notes and builds the dashboard as it always did.
+    notes: Option<Arc<dyn Ask>>,
 }
 
 /// The setup job. Cheap to clone.
@@ -304,6 +309,7 @@ impl SetupJob {
                 tool_wait: TOOLS_SETTLE,
                 tools: ToolCount::default(),
                 active: AtomicBool::new(false),
+                notes: None,
             }),
         };
         // Files kept aside are put back whatever the state says: a run that ended could not put
@@ -323,6 +329,17 @@ impl SetupJob {
         }
         *lock(&job.inner.run) = run;
         job
+    }
+
+    /// Read the sessions in rounds for notes (see [`crate::session_notes`]) through `ask`, before
+    /// the session builds the dashboard. `ask` must be the answerer the person chose: the text of
+    /// the sessions goes to it.
+    #[must_use]
+    pub fn with_notes(mut self, ask: Arc<dyn Ask>) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.notes = Some(ask);
+        }
+        self
     }
 
     /// Tell this feed to read the findings when a run is done.
@@ -638,6 +655,12 @@ impl Inner {
         if self.stopped() {
             return End::Cancelled;
         }
+        if let Some(ask) = &self.notes
+            && let Err(end) = self.read_notes(ask.as_ref(), &files)
+        {
+            let _ = files.close();
+            return end;
+        }
         let outcome = self.session(again);
         // A stopped session leaves the tool call it waited for running, and what that writes
         // lands later: it is waited for, so that the files are put back after it and the folder
@@ -664,10 +687,43 @@ impl Inner {
         // Only a run that is done moves the baseline, so that one that is undone leaves it as it
         // was, as it leaves the dashboard.
         self.keep_baseline(&left);
+        // The notes go with the session files, but only once the run is done: one that stopped or
+        // failed leaves them for the next run to go on from.
+        if self.notes.is_some() && session_notes::remove(&self.workspace).is_err() {
+            eprintln!("setup: the notes could not be removed");
+        }
         if let Some(feed) = &self.feed {
             feed.findings_changed();
         }
         End::Done
+    }
+
+    /// Reads the session files in rounds and writes their notes into the notes folder, which a
+    /// stopped or failed run keeps, so that the next run reads only the rest.
+    /// `Err` is how the run ends instead of going on.
+    fn read_notes(&self, ask: &dyn Ask, files: &SessionFiles<'_>) -> Result<(), End> {
+        let meter = lock(&self.meter).clone();
+        let read = self.chat.handle().block_on(session_notes::read_in_rounds(
+            &self.workspace,
+            files.listed(),
+            ask,
+            session_notes::Limits::default(),
+            &|| self.stopped(),
+            &meter,
+        ));
+        match read {
+            Ok(report) if report.stopped => Err(End::Cancelled),
+            Ok(_) => Ok(()),
+            Err(session_notes::Error::Unavailable) => Err(End::Failed(
+                "the model gave no answer while the sessions were read".into(),
+            )),
+            Err(session_notes::Error::Workspace) => Err(End::Failed(
+                "the notes of the sessions could not be written".into(),
+            )),
+            Err(session_notes::Error::Refused) => {
+                Err(End::Failed("the model refused to read the sessions".into()))
+            }
+        }
     }
 
     /// The setup session. While it runs the collection switch is looked at, and a session that
@@ -866,7 +922,8 @@ const ERASE_WAIT: Duration = Duration::from_secs(60);
 
 /// The job keeps things about the person in the data directory that the files of the workspace do
 /// not: the dashboard the last run left, and the files a run keeps aside while it goes. An erase
-/// stops a run that goes, waits for it, and removes these and the state of the last run. The files
+/// stops a run that goes, waits for it, and removes these, the notes a stopped or failed run kept,
+/// and the state of the last run. The files
 /// of the workspace (the dashboard, the findings, the report) are the person's own and stay, as
 /// the workspace does for the erase of the rest. Files a run kept aside are put back before they
 /// are removed; when that fails they stay, and the store is reported as not erased.
@@ -905,6 +962,10 @@ impl OwnStore for SetupJob {
                     Err(_) => return Err("a file of the setup could not be removed".into()),
                 }
             }
+        }
+        // The notes of a run that stopped or failed hold the person's quotes: they go too.
+        if session_notes::remove(&inner.workspace).is_err() {
+            return Err("the notes of the sessions could not be removed".into());
         }
         *lock(&inner.run) = Run::default();
         Ok(())

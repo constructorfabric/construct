@@ -290,6 +290,21 @@ impl Rig {
         )
     }
 
+    /// A job over this rig that also reads the sessions in rounds through `ask`.
+    pub fn job_with_notes(&self, ask: Arc<dyn construct_agent::activity::label::Ask>) -> SetupJob {
+        job_over(
+            &self.settings,
+            &self.chat,
+            &self.link,
+            &self.workspace,
+            &self.data,
+            &self.hold,
+            None,
+            None,
+        )
+        .with_notes(ask)
+    }
+
     pub fn read(&self, path: &str) -> Option<String> {
         self.workspace.read_whole(path, 1 << 20).ok()
     }
