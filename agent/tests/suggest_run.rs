@@ -1,0 +1,907 @@
+//! The run of an option: the person's coding agent does the work of a suggestion. The `claude` is a
+//! script that records how it was started; a second, in-memory agent stands for any other.
+#![cfg(unix)]
+// Test code: a failed `unwrap` is a failed test.
+#![allow(clippy::unwrap_used)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use connectors::{Author, Role, Turn};
+use construct_agent::activity::label::{Answer, Ask};
+use construct_agent::claude_code::Search;
+use construct_agent::erase::OwnStore;
+use construct_agent::settings::{Settings, Update};
+use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo};
+use construct_agent::suggest::store::{RunStatus, State, Suggestions};
+use construct_agent::suggest::{Config, Suggester};
+use serde_json::json;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio_util::sync::CancellationToken;
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// The scripted answerer of the finder: one request.
+struct Finder;
+
+#[async_trait]
+impl Ask for Finder {
+    async fn ask(&self, _system: &str, _user: &str) -> Answer {
+        Answer::Text(
+            json!({ "suggestions": [{
+                "record": 0, "kind": "request", "from": "Anna",
+                "what": "Fix the export, see https://github.com/acme/atlas/issues/7",
+                "quote": "please fix the export https://github.com/acme/atlas/issues/7",
+                "line": "I would fix the export and open a pull request.",
+                "options": [
+                    { "id": "do_it", "does": "Fixes the export and opens a pull request." },
+                    { "id": "add_item", "does": "Adds it to your list." },
+                ],
+            }] })
+            .to_string(),
+        )
+    }
+}
+
+struct Rig {
+    root: PathBuf,
+    /// The folder with the git remote of the linked repository.
+    atlas: PathBuf,
+    /// The folder of a more recent session on something else.
+    other: PathBuf,
+    suggest: Suggester,
+    id: String,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn now() -> String {
+    OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&Rfc3339)
+        .unwrap()
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "cb-suggest-run-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let atlas = root.join("work/atlas");
+        let other = root.join("work/other");
+        std::fs::create_dir_all(atlas.join(".git")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            atlas.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:acme/atlas.git\n",
+        )
+        .unwrap();
+        let settings = Settings::open(&root.join("config")).unwrap();
+        settings
+            .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
+            .unwrap();
+        let suggest = Suggester::new(
+            Suggestions::open(&root.join("data")),
+            settings,
+            Arc::new(Finder),
+            Config::default(),
+        );
+        suggest.offer(&Turn {
+            tool: "claude-code".into(),
+            session: "s1".into(),
+            time: now(),
+            folder: "/w".into(),
+            branch: String::new(),
+            role: Role::User,
+            author: Author::Person,
+            text: "Anna: please fix the export https://github.com/acme/atlas/issues/7".into(),
+            tools: Vec::new(),
+        });
+        suggest.pass().await;
+        let id = suggest.store().open_ones()[0].id.clone();
+        Self {
+            root,
+            atlas,
+            other,
+            suggest,
+            id,
+        }
+    }
+
+    fn context(&self) -> Context {
+        Context {
+            // The most recent session is on something else; the linked repository is older.
+            folders: vec![
+                FolderInfo {
+                    folder: self.other.to_string_lossy().into_owned(),
+                    remotes: vec!["https://github.com/acme/other.git".into()],
+                },
+                FolderInfo {
+                    folder: self.atlas.to_string_lossy().into_owned(),
+                    remotes: vec!["git@github.com:acme/atlas.git".into()],
+                },
+            ],
+            memory: "Atlas is the export service; Anna owns it.".into(),
+            patterns: vec!["Opens a pull request with a short description.".into()],
+        }
+    }
+
+    fn claude(&self, mode: &str) -> ClaudeCode {
+        let bin = self.root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join("claude");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+d="$FAKE_DIR"
+printf '%s|%s|mds=%s|key=%s|chatvar=%s\n' "$*" "$(pwd -P)" "${CLAUDE_CODE_DISABLE_CLAUDE_MDS-unset}" "${ANTHROPIC_API_KEY-unset}" "${CLAUDECODE-unset}" >> "$d/calls"
+# "deaf" never reads its input, as a stuck agent would not.
+[ "$(cat "$d/mode")" = deaf ] && exec sleep 30
+cat > "$d/stdin"
+n=$(wc -l < "$d/calls" | tr -d ' ')
+case "$(cat "$d/mode")" in
+  hang) sleep 30 & echo $! > "$d/child"; wait ;;
+  fail) printf '%s\n' '{"type":"result","is_error":true,"result":"Not signed in\nrun claude login"}' ;;
+  *) echo '{"type":"system","subtype":"init"}'; echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"Final report $n\"}" ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(self.root.join("mode"), mode).unwrap();
+        let env = |k: &str, v: &str| (k.into(), v.into());
+        ClaudeCode::new(Search {
+            path: None,
+            home: None,
+            system: false,
+            env: vec![
+                env("PATH", "/usr/bin:/bin"),
+                env("FAKE_DIR", &self.root.to_string_lossy()),
+                // What must never reach the run:
+                env("ANTHROPIC_API_KEY", "sk-secret"),
+                env("CLAUDECODE", "1"),
+                env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+            ],
+        })
+        .with_program(script)
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.root.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Waits until the fake `claude` has been started once.
+    async fn started(&self) {
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if self.calls().len() == 1 {
+                return;
+            }
+        }
+        panic!("the run never started");
+    }
+
+    fn stdin(&self) -> String {
+        std::fs::read_to_string(self.root.join("stdin")).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_run_gets_the_persons_setup_auto_mode_and_the_folder_of_the_linked_repository() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("ok");
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &claude)
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(run.message, "Final report 1");
+    let call = &rig.calls()[0];
+    let (args, rest) = call.split_once('|').unwrap();
+    assert!(args.contains("--permission-mode auto"), "{args}");
+    assert!(
+        args.contains(&format!("--session-id {}", run.session)),
+        "{args}"
+    );
+    for kept in [
+        "--strict-mcp-config",
+        "--setting-sources",
+        "--bare",
+        "--settings",
+    ] {
+        assert!(!args.contains(kept), "{args}");
+    }
+    // The folder of the repository the request links to, not the most recent session's.
+    assert!(
+        rest.starts_with(&format!("{}|", rig.atlas.display())),
+        "{rest}"
+    );
+    // The person's CLAUDE.md files stay on; no key and no parent variable is passed.
+    assert!(
+        rest.contains("|mds=unset|key=unset|chatvar=unset"),
+        "{rest}"
+    );
+}
+
+#[tokio::test]
+async fn the_prompt_holds_the_instruction_the_quote_the_linked_things_and_the_patterns() {
+    let rig = Rig::new().await;
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let prompt = rig.stdin();
+    for part in [
+        "Fixes the export and opens a pull request.",
+        "please fix the export https://github.com/acme/atlas/issues/7",
+        "- https://github.com/acme/atlas/issues/7",
+        "Atlas is the export service; Anna owns it.",
+        "Opens a pull request with a short description.",
+        "end with a short final report",
+        "Anna asked",
+    ] {
+        assert!(
+            prompt.contains(part) || prompt.to_lowercase().contains(part),
+            "{part}\n{prompt}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reply_resumes_the_same_session_and_its_message_replaces_the_old_one() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("ok");
+    let first = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &claude)
+        .await
+        .unwrap();
+    let second = rig
+        .suggest
+        .reply(&rig.id, "Also add a test.", &claude)
+        .await
+        .unwrap();
+    let calls = rig.calls();
+    assert!(
+        calls[1].contains(&format!("--resume {}", first.session)),
+        "{}",
+        calls[1]
+    );
+    assert!(calls[1].contains("--permission-mode auto"));
+    // The same folder: Claude Code finds a session by its folder.
+    assert!(calls[1].contains(&format!("|{}|", rig.atlas.display())));
+    assert!(rig.stdin().contains("Also add a test."));
+    assert_eq!(
+        (second.session.as_str(), second.message.as_str()),
+        (first.session.as_str(), "Final report 2")
+    );
+    let kept = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (kept.status, kept.message.as_str()),
+        (RunStatus::Done, "Final report 2")
+    );
+}
+
+#[tokio::test]
+async fn a_failed_run_says_so_in_one_line_and_the_option_can_be_chosen_again() {
+    let rig = Rig::new().await;
+    let failed = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("fail"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (failed.status, failed.message.as_str()),
+        (RunStatus::Failed, "Not signed in")
+    );
+    let kept = rig.suggest.store().open_ones().remove(0);
+    assert_eq!(kept.state, State::Open);
+    assert_eq!(kept.run.unwrap().status, RunStatus::Failed);
+    // Again, with the agent signed in.
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+    assert_ne!(again.session, failed.session);
+}
+
+#[tokio::test]
+async fn a_stopped_run_says_so_in_one_line_and_the_option_can_be_chosen_again() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let stopping = async {
+        rig.started().await;
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (run, ()) = tokio::join!(running, stopping);
+    let run = run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Stopped")
+    );
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+}
+
+#[tokio::test]
+async fn only_agent_options_run() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    assert_eq!(
+        rig.suggest
+            .run_option(&rig.id, "add_item", &context, &rig.claude("ok"))
+            .await
+            .unwrap_err(),
+        "this option does not run the agent"
+    );
+    assert_eq!(
+        rig.suggest
+            .run_option("nope", "do_it", &context, &rig.claude("ok"))
+            .await
+            .unwrap_err(),
+        "no open suggestion has this id"
+    );
+    assert!(rig.calls().is_empty());
+    let none = Context::default();
+    assert_eq!(
+        rig.suggest
+            .run_option(&rig.id, "do_it", &none, &rig.claude("ok"))
+            .await
+            .unwrap_err(),
+        "no folder to work in"
+    );
+}
+
+#[tokio::test]
+async fn the_session_of_a_run_is_never_offered_as_a_suggestion() {
+    let rig = Rig::new().await;
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    // The run's own session is read back by the Claude Code reader like any session.
+    rig.suggest.offer(&Turn {
+        tool: "claude-code".into(),
+        session: run.session,
+        time: now(),
+        folder: rig.atlas.to_string_lossy().into_owned(),
+        branch: String::new(),
+        role: Role::User,
+        author: Author::Person,
+        text: "Anna asked: also fix the import https://github.com/acme/atlas/issues/8".into(),
+        tools: Vec::new(),
+    });
+    assert_eq!(rig.suggest.pass().await.asked, 0);
+}
+
+/// Another agent is one more implementation; this one stands for it, in memory.
+#[derive(Default)]
+struct Double {
+    seen: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Agent for Double {
+    fn tool(&self) -> &'static str {
+        "codex"
+    }
+    fn new_session(&self) -> String {
+        "sess-1".into()
+    }
+    async fn start(
+        &self,
+        session: &str,
+        folder: &Path,
+        prompt: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        self.seen.lock().unwrap().push(format!(
+            "start {session} {} {}",
+            folder.display(),
+            prompt.contains("Fixes the export")
+        ));
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        session: &str,
+        _: &Path,
+        reply: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("resume {session} {}", reply.contains("again")));
+        Ok("second".into())
+    }
+}
+
+#[tokio::test]
+async fn the_interface_is_not_tied_to_claude_code() {
+    let rig = Rig::new().await;
+    let double = Double::default();
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &double)
+        .await
+        .unwrap();
+    assert_eq!(
+        (run.tool.as_str(), run.message.as_str()),
+        ("codex", "first")
+    );
+    let run = rig
+        .suggest
+        .reply(&rig.id, "again please", &double)
+        .await
+        .unwrap();
+    assert_eq!(run.message, "second");
+    assert_eq!(
+        *double.seen.lock().unwrap(),
+        [
+            format!("start sess-1 {} true", rig.atlas.display()),
+            "resume sess-1 true".to_owned()
+        ]
+    );
+}
+
+/// An agent that fails a reply, or never ends.
+struct Flaky {
+    hang: bool,
+}
+
+#[async_trait]
+impl Agent for Flaky {
+    fn tool(&self) -> &'static str {
+        "codex"
+    }
+    fn new_session(&self) -> String {
+        "sess-2".into()
+    }
+    async fn start(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        Err("Agent stopped unexpectedly".into())
+    }
+}
+
+#[tokio::test]
+async fn a_failed_reply_keeps_the_earlier_message_and_can_be_tried_again() {
+    let rig = Rig::new().await;
+    let flaky = Flaky { hang: false };
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &flaky)
+        .await
+        .unwrap();
+    let failed = rig.suggest.reply(&rig.id, "more", &flaky).await;
+    assert_eq!(failed.unwrap_err(), "Agent stopped unexpectedly");
+    let kept = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (kept.status, kept.message.as_str()),
+        (RunStatus::Done, "first")
+    );
+    // The run is Done again, so the person can reply once more.
+    let ok = rig.suggest.reply(&rig.id, "more", &Double::default()).await;
+    assert_eq!(ok.unwrap().message, "second");
+}
+
+#[tokio::test]
+async fn a_run_dropped_midway_does_not_block_the_suggestion() {
+    let rig = Rig::new().await;
+    let hang = Flaky { hang: true };
+    let context = rig.context();
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(200),
+        rig.suggest.run_option(&rig.id, "do_it", &context, &hang),
+    )
+    .await;
+    assert!(cancelled.is_err());
+    let run = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(run.status, RunStatus::Failed);
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &Flaky { hang: false })
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+}
+
+#[tokio::test]
+async fn a_run_left_going_by_a_restart_is_failed_when_the_file_is_read() {
+    let rig = Rig::new().await;
+    let hang = Flaky { hang: true };
+    let context = rig.context();
+    let _ = tokio::time::timeout(
+        Duration::from_millis(100),
+        rig.suggest.run_option(&rig.id, "do_it", &context, &hang),
+    )
+    .await;
+    // As if the process died with the run going: the file says Running.
+    let file = rig.root.join("data/suggestions.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("\"failed\"", "\"running\"")).unwrap();
+    let reopened = Suggestions::open(&rig.root.join("data"));
+    let run = reopened.open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Interrupted")
+    );
+}
+
+/// An agent whose run breaks the suggestions file, so the end of the run cannot be written.
+struct Breaker {
+    file: std::path::PathBuf,
+}
+
+#[async_trait]
+impl Agent for Breaker {
+    fn tool(&self) -> &'static str {
+        "codex"
+    }
+    fn new_session(&self) -> String {
+        "sess-3".into()
+    }
+    async fn start(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        std::fs::remove_file(&self.file).unwrap();
+        std::fs::create_dir(&self.file).unwrap();
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        Ok("second".into())
+    }
+}
+
+#[tokio::test]
+async fn a_run_whose_end_cannot_be_written_is_not_left_running() {
+    let rig = Rig::new().await;
+    let breaker = Breaker {
+        file: rig.root.join("data/suggestions.json"),
+    };
+    let result = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &breaker)
+        .await;
+    assert_eq!(
+        result.unwrap_err(),
+        "the suggestions file could not be written"
+    );
+    let run = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Done, "first")
+    );
+    assert!(!rig.suggest.stop_run(&rig.id));
+}
+
+#[tokio::test]
+async fn a_stop_kills_the_whole_process_group_of_the_agent() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let stopping = async {
+        rig.started().await;
+        // The script's child (`sleep 30`) writes its pid once it runs.
+        let file = rig.root.join("child");
+        let mut pid = String::new();
+        for _ in 0..200 {
+            pid = std::fs::read_to_string(&file).unwrap_or_default();
+            if pid.ends_with('\n') {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let pid = pid.trim().to_owned();
+        assert!(!pid.is_empty(), "the child never started");
+        let alive = || {
+            std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(alive());
+        assert!(rig.suggest.stop_run(&rig.id));
+        for _ in 0..200 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the child of the agent outlived the stop");
+    };
+    let (run, ()) = tokio::join!(running, stopping);
+    assert_eq!(run.unwrap().message, "Stopped");
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_run_whose_agent_does_not_read_its_input() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("deaf");
+    let stop = CancellationToken::new();
+    // Larger than a pipe holds (64 KB on Linux), so the write cannot finish unread.
+    let prompt = "x".repeat(512 * 1024);
+    let folder = rig.root.clone();
+    let running = claude.start("session", &folder, &prompt, &stop);
+    let stopping = async {
+        rig.started().await;
+        stop.cancel();
+    };
+    let both = async { tokio::join!(running, stopping) };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the stop was not seen while the text was written");
+    assert_eq!(result.unwrap_err(), "Stopped");
+}
+
+#[tokio::test]
+async fn dismissing_a_suggestion_stops_its_run() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let dismissing = async {
+        rig.started().await;
+        let line = rig.suggest.settle_line(&rig.id, State::Dismissed);
+        assert!(line.contains("suggestion"), "{line}");
+    };
+    let (run, ()) = tokio::join!(running, dismissing);
+    let run = run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Stopped")
+    );
+}
+
+/// An agent that, while it runs, has its own session read back by the finder.
+struct Probe {
+    suggest: Suggester,
+    asked: Mutex<Option<usize>>,
+    folder: String,
+}
+
+#[async_trait]
+impl Agent for Probe {
+    fn tool(&self) -> &'static str {
+        "claude-code"
+    }
+    fn new_session(&self) -> String {
+        "probe-session".into()
+    }
+    async fn start(
+        &self,
+        session: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        self.suggest.offer(&Turn {
+            tool: "claude-code".into(),
+            session: session.to_owned(),
+            time: now(),
+            folder: self.folder.clone(),
+            branch: String::new(),
+            role: Role::User,
+            author: Author::Person,
+            text: "Anna asked: also fix the import https://github.com/acme/atlas/issues/8".into(),
+            tools: Vec::new(),
+        });
+        *self.asked.lock().unwrap() = Some(self.suggest.pass().await.asked);
+        Ok("first".into())
+    }
+    async fn resume(
+        &self,
+        _: &str,
+        _: &Path,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<String, String> {
+        Ok("second".into())
+    }
+}
+
+#[tokio::test]
+async fn the_session_is_skipped_from_the_moment_the_agent_starts() {
+    let rig = Rig::new().await;
+    let probe = Probe {
+        suggest: rig.suggest.clone(),
+        asked: Mutex::new(None),
+        folder: rig.atlas.to_string_lossy().into_owned(),
+    };
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &probe)
+        .await
+        .unwrap();
+    assert_eq!(*probe.asked.lock().unwrap(), Some(0));
+}
+
+#[tokio::test]
+async fn a_second_run_on_a_running_or_finished_suggestion_is_refused() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    // A refused call never reaches the agent, so it gets one that records calls.
+    let double = Double::default();
+    let second = async {
+        rig.started().await;
+        let refused = rig
+            .suggest
+            .run_option(&rig.id, "do_it", &context, &double)
+            .await;
+        assert_eq!(refused.unwrap_err(), "a run is going on this suggestion");
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (run, ()) = tokio::join!(running, second);
+    assert_eq!(run.unwrap().message, "Stopped");
+    // Finished: replied to, not started again.
+    let done = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Done);
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &double)
+        .await;
+    assert_eq!(again.unwrap_err(), "a run is going on this suggestion");
+    assert!(double.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_goes_only_to_a_finished_run_of_an_open_suggestion() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    let claude = rig.claude("hang");
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let replying = async {
+        rig.started().await;
+        // Same mode as the running script, so the file it reads is unchanged.
+        let refused = rig
+            .suggest
+            .reply(&rig.id, "more", &rig.claude("hang"))
+            .await;
+        assert_eq!(refused.unwrap_err(), "no finished run to reply to");
+        assert_eq!(rig.calls().len(), 1);
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (run, ()) = tokio::join!(running, replying);
+    // A failed (stopped) run is not resumed.
+    assert_eq!(run.unwrap().status, RunStatus::Failed);
+    let ok = rig.claude("ok");
+    let refused = rig.suggest.reply(&rig.id, "more", &ok).await;
+    assert_eq!(refused.unwrap_err(), "no finished run to reply to");
+    assert_eq!(rig.calls().len(), 1);
+    // A dismissed suggestion's finished run is not resumed either.
+    rig.suggest
+        .run_option(&rig.id, "do_it", &context, &ok)
+        .await
+        .unwrap();
+    assert_eq!(rig.calls().len(), 2);
+    let _ = rig.suggest.settle_line(&rig.id, State::Dismissed);
+    let refused = rig.suggest.reply(&rig.id, "more", &ok).await;
+    assert!(refused.is_err());
+    assert_eq!(rig.calls().len(), 2);
+}
+
+#[tokio::test]
+async fn a_reply_needs_text_a_finished_run_and_the_same_tool() {
+    let rig = Rig::new().await;
+    let double = Double::default();
+    assert_eq!(
+        rig.suggest.reply(&rig.id, "  ", &double).await.unwrap_err(),
+        "a reply is needed"
+    );
+    assert_eq!(
+        rig.suggest.reply(&rig.id, "hi", &double).await.unwrap_err(),
+        "no finished run to reply to"
+    );
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    // The run is Claude Code's; another tool does not resume it.
+    assert_eq!(
+        rig.suggest.reply(&rig.id, "hi", &double).await.unwrap_err(),
+        "no finished run to reply to"
+    );
+    assert!(double.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_dropped_midway_leaves_the_run_done_with_its_message() {
+    let rig = Rig::new().await;
+    let flaky = Flaky { hang: false };
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &flaky)
+        .await
+        .unwrap();
+    let hang = Flaky { hang: true };
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(200),
+        rig.suggest.reply(&rig.id, "more", &hang),
+    )
+    .await;
+    assert!(cancelled.is_err());
+    let run = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Done, "first")
+    );
+    assert!(!rig.suggest.stop_run(&rig.id));
+}
+
+#[tokio::test]
+async fn erasing_the_data_stops_a_run() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let erasing = async {
+        rig.started().await;
+        rig.suggest.erase().unwrap();
+    };
+    let (run, ()) = tokio::join!(running, erasing);
+    assert_eq!(run.unwrap().message, "Stopped");
+    assert!(rig.suggest.store().all().is_empty());
+}

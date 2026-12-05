@@ -97,6 +97,45 @@ pub struct Suggestion {
     pub choices: Vec<Choice>,
     #[serde(default)]
     pub state: State,
+    /// The last run of an option on this suggestion, if one was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Run>,
+}
+
+/// How a run of an option stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunStatus {
+    Running,
+    Done,
+    /// It failed or was stopped; `message` says which, in one line. The option can be chosen again.
+    Failed,
+}
+
+/// A run of the person's coding agent for one option of a suggestion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    /// The option that was chosen.
+    pub option: String,
+    /// The agent's source name, as the record store knows its sessions.
+    pub tool: String,
+    /// The agent's session; a reply resumes it.
+    pub session: String,
+    /// The folder the agent works in; a reply resumes the session there.
+    pub folder: String,
+    pub status: RunStatus,
+    /// The agent's final message while `Done` (a reply replaces it); one line of why while `Failed`.
+    pub message: String,
+}
+
+/// What [`Suggestions::begin_run`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Begin {
+    Started,
+    /// A run is going on this suggestion.
+    Busy,
+    /// No open suggestion has this id.
+    Missing,
 }
 
 /// What [`Suggestions::put`] did.
@@ -139,6 +178,14 @@ impl Suggestions {
             }),
             Err(_) => Vec::new(),
         };
+        // A run cannot outlive the process that went with it.
+        let mut list: Vec<Suggestion> = list;
+        for run in list.iter_mut().filter_map(|s| s.run.as_mut()) {
+            if run.status == RunStatus::Running {
+                run.status = RunStatus::Failed;
+                "Interrupted".clone_into(&mut run.message);
+            }
+        }
         Self {
             path: Some(path),
             inner: Arc::new(Mutex::new(Inner { list, epoch: 0 })),
@@ -234,10 +281,96 @@ impl Suggestions {
         Ok(if changed { done } else { None })
     }
 
+    /// Notes that a run of `option` begins on the open suggestion `id`. A suggestion with no run, or
+    /// with a failed one, can start one; a running or finished one cannot (a finished one is
+    /// replied to, see [`Self::resume_run`]).
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn begin_run(&self, id: &str, run: Run) -> io::Result<Begin> {
+        let epoch = self.epoch();
+        let mut busy = false;
+        let changed = self.change(epoch, id, |s| {
+            if s.state != State::Open {
+                return false;
+            }
+            if s.run
+                .as_ref()
+                .is_some_and(|r| r.status != RunStatus::Failed)
+            {
+                busy = true;
+                return false;
+            }
+            s.run = Some(run);
+            true
+        })?;
+        Ok(if changed {
+            Begin::Started
+        } else if busy {
+            Begin::Busy
+        } else {
+            Begin::Missing
+        })
+    }
+
+    /// Notes that a reply goes to the finished run of the open suggestion `id`: it is running
+    /// again. Returns that run, `None` when the suggestion has no finished run to reply to.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn resume_run(&self, id: &str, allowed: impl Fn(&Run) -> bool) -> io::Result<Option<Run>> {
+        let epoch = self.epoch();
+        let mut found = None;
+        self.change(epoch, id, |s| {
+            if s.state != State::Open {
+                return false;
+            }
+            match s.run.as_mut() {
+                Some(r) if r.status == RunStatus::Done && allowed(r) => {
+                    r.status = RunStatus::Running;
+                    found = Some(r.clone());
+                    true
+                }
+                _ => false,
+            }
+        })?;
+        Ok(found)
+    }
+
+    /// Ends the running run of `id` with `status` and `message`. The run ends in memory even when
+    /// the file cannot be written, so the suggestion is never left `Running` for good; the write
+    /// error is returned.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn end_run(&self, id: &str, status: RunStatus, message: &str) -> io::Result<()> {
+        let epoch = self.epoch();
+        self.change_with(epoch, id, true, |s| match s.run.as_mut() {
+            Some(r) if r.status == RunStatus::Running => {
+                r.status = status;
+                message.clone_into(&mut r.message);
+                true
+            }
+            _ => false,
+        })
+        .map(|_| ())
+    }
+
     fn change(
         &self,
         epoch: u64,
         id: &str,
+        edit: impl FnOnce(&mut Suggestion) -> bool,
+    ) -> io::Result<bool> {
+        self.change_with(epoch, id, false, edit)
+    }
+
+    /// `keep` keeps the change in memory when the file cannot be written.
+    fn change_with(
+        &self,
+        epoch: u64,
+        id: &str,
+        keep: bool,
         edit: impl FnOnce(&mut Suggestion) -> bool,
     ) -> io::Result<bool> {
         let mut inner = lock(&self.inner);
@@ -251,9 +384,11 @@ impl Suggestions {
         if !edit(found) {
             return Ok(false);
         }
-        self.write(&next)?;
-        inner.list = next;
-        Ok(true)
+        let written = self.write(&next);
+        if written.is_ok() || keep {
+            inner.list = next;
+        }
+        written.map(|()| true)
     }
 
     /// Removes the files and forgets every suggestion.
