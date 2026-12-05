@@ -28,8 +28,18 @@ import type {
   SessionsResult,
   SummaryResult,
 } from './dashboard-protocol';
-import { SUGGESTIONS_DISMISS_CHANNEL, SUGGESTIONS_LIST_CHANNEL } from './suggestions-protocol';
-import type { SuggestionDismissResult, SuggestionsResult } from './suggestions-protocol';
+import {
+  SUGGESTIONS_CLOSE_CHANNEL,
+  SUGGESTIONS_DISMISS_CHANNEL,
+  SUGGESTIONS_LIST_CHANNEL,
+  SUGGESTIONS_REPLY_CHANNEL,
+} from './suggestions-protocol';
+import type {
+  SuggestionCloseResult,
+  SuggestionDismissResult,
+  SuggestionReplyResult,
+  SuggestionsResult,
+} from './suggestions-protocol';
 import {
   SETUP_CANCEL_CHANNEL,
   SETUP_START_CHANNEL,
@@ -158,6 +168,10 @@ const api: ConstructAgentApi = {
   getSuggestions: () => ipcRenderer.invoke(SUGGESTIONS_LIST_CHANNEL) as Promise<SuggestionsResult>,
   dismissSuggestion: (id) =>
     ipcRenderer.invoke(SUGGESTIONS_DISMISS_CHANNEL, id) as Promise<SuggestionDismissResult>,
+  closeSuggestion: (id) =>
+    ipcRenderer.invoke(SUGGESTIONS_CLOSE_CHANNEL, id) as Promise<SuggestionCloseResult>,
+  replyToSuggestion: (id, reply) =>
+    ipcRenderer.invoke(SUGGESTIONS_REPLY_CHANNEL, id, reply) as Promise<SuggestionReplyResult>,
   startDashboardSetup: () => ipcRenderer.invoke(SETUP_START_CHANNEL) as Promise<SetupResult>,
   getDashboardSetup: () => ipcRenderer.invoke(SETUP_STATUS_CHANNEL) as Promise<SetupResult>,
   cancelDashboardSetup: () => ipcRenderer.invoke(SETUP_CANCEL_CHANNEL) as Promise<SetupResult>,

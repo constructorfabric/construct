@@ -146,7 +146,13 @@ export function App(): ReactNode {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       const modifier = onMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (modifier && !event.repeat && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j') {
+      if (
+        modifier &&
+        !event.repeat &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'j'
+      ) {
         event.preventDefault();
         toggleChat.current();
       }
@@ -269,9 +275,7 @@ export function App(): ReactNode {
           }}
         >
           {/* The chat stays in the same place of the tree, so a page or a link never remounts it. */}
-          <div
-            className={linkPanel.open && chatIsPage ? splitStyles.split : splitStyles.single}
-          >
+          <div className={linkPanel.open && chatIsPage ? splitStyles.split : splitStyles.single}>
             <ChatPage
               chat={chat}
               positions={threadPositions.current}
@@ -304,6 +308,8 @@ export function App(): ReactNode {
               <SuggestionsPage
                 state={suggestions.state}
                 onDismiss={suggestions.dismiss}
+                onClose={suggestions.close}
+                onReply={suggestions.reply}
                 onOpenThing={(id) => {
                   openPage('memory');
                   setMemoryThing(id);

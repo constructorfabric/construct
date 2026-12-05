@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { failureWhileNew, newCount as countNew } from '../suggestions-protocol';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { failureWhileNew, newCount as countNew, withReplying } from '../suggestions-protocol';
 import type { DismissFailure, Suggestion } from '../suggestions-protocol';
 import { createReadOrder } from './read-order';
 
@@ -23,6 +23,10 @@ export type SuggestionsState =
       readonly suggestions: readonly Suggestion[];
       /** Why the last dismiss failed, for the suggestion it was about. */
       readonly dismissFailed: DismissFailure | null;
+      /** Why the last close or reply failed, for the suggestion it was about. */
+      readonly settleFailed: { readonly id: string; readonly reason: string } | null;
+      /** The suggestions whose reply is being answered: they show as running. */
+      readonly replying: ReadonlySet<string>;
     };
 
 export interface Suggestions {
@@ -30,6 +34,9 @@ export interface Suggestions {
   /** How many suggestions are new; the sidebar shows it. */
   readonly newCount: number;
   readonly dismiss: (id: string) => void;
+  readonly close: (id: string) => void;
+  /** Answers true when the agent took the reply, so the caller can drop the text it kept. */
+  readonly reply: (id: string, text: string) => Promise<boolean>;
 }
 
 export function useSuggestions(agent: AgentReach): Suggestions {
@@ -54,6 +61,8 @@ export function useSuggestions(agent: AgentReach): Suggestions {
                 result.suggestions,
                 current.kind === 'ready' ? current.dismissFailed : null,
               ),
+              settleFailed: current.kind === 'ready' ? current.settleFailed : null,
+              replying: current.kind === 'ready' ? current.replying : new Set<string>(),
             }
           : { kind: 'failed', reason: result.error };
     } catch {
@@ -110,6 +119,66 @@ export function useSuggestions(agent: AgentReach): Suggestions {
     },
     [read, order],
   );
-  const newCount = state.kind === 'ready' ? countNew(state.suggestions) : 0;
-  return { state, newCount, dismiss };
+  const closing = useRef(new Set<string>());
+  const close = useCallback(
+    (id: string): void => {
+      // A second click while the first is answered would send the command twice.
+      if (closing.current.has(id)) {
+        return;
+      }
+      closing.current.add(id);
+      void window.constructAgent
+        .closeSuggestion(id)
+        .catch(() => ({ ok: false as const, error: 'the app could not ask the agent' }))
+        .then(async (result) => {
+          await read();
+          closing.current.delete(id);
+          setState((current) =>
+            current.kind === 'ready'
+              ? { ...current, settleFailed: result.ok ? null : { id, reason: result.error } }
+              : current,
+          );
+        });
+    },
+    [read],
+  );
+  const reply = useCallback(
+    async (id: string, text: string): Promise<boolean> => {
+      setState((current) =>
+        current.kind === 'ready'
+          ? { ...current, settleFailed: null, replying: new Set(current.replying).add(id) }
+          : current,
+      );
+      // The answer comes when the run has ended; the polling shows it running meanwhile.
+      const result = await window.constructAgent
+        .replyToSuggestion(id, text)
+        .catch(() => ({ ok: false as const, error: 'the app could not ask the agent' }));
+      setState((current) =>
+        current.kind === 'ready'
+          ? { ...current, settleFailed: result.ok ? null : { id, reason: result.error } }
+          : current,
+      );
+      // The id stays replying until the read has the new state, so Send cannot start a second run.
+      await read();
+      setState((current) => {
+        if (current.kind !== 'ready') {
+          return current;
+        }
+        const replying = new Set(current.replying);
+        replying.delete(id);
+        return { ...current, replying };
+      });
+      return result.ok;
+    },
+    [read],
+  );
+  const shown = useMemo(
+    () =>
+      state.kind === 'ready'
+        ? { ...state, suggestions: withReplying(state.suggestions, state.replying) }
+        : state,
+    [state],
+  );
+  const newCount = shown.kind === 'ready' ? countNew(shown.suggestions) : 0;
+  return { state: shown, newCount, dismiss, close, reply };
 }

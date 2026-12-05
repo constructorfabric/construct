@@ -88,7 +88,12 @@ const oneOfEach = [
     line: 'Construct would write the script from the study notes.',
     time: ago(30 * 3_600_000),
     quote: 'We still need the interview script for the onboarding study.',
-    run: { option: 'do_it', status: 'done', message: 'The script is in the study folder.' },
+    run: {
+      option: 'do_it',
+      status: 'done',
+      message:
+        'The script is in the study folder.\n\n- Ten questions, about twenty minutes.\n- Saved as `onboarding-study-script.md`.',
+    },
   }),
   suggestion(6, {
     from: 'Priya Shah',
@@ -114,10 +119,28 @@ function agentAnswer(
   list: () => Fields[],
   asked: string[] = [],
   dismissError: string | null = null,
-): (line: string) => string {
+  reply: (line: string) => string | Promise<string> = () =>
+    JSON.stringify({ error: 'no finished run to reply to' }),
+  /** When given, a Close is answered only after it has settled. */
+  closeHeld: Promise<void> | null = null,
+): (line: string) => string | Promise<string> {
   return (line) => {
     if (line === 'suggestions-all') {
       return JSON.stringify({ suggestions: list() });
+    }
+    if (line.startsWith('suggestion-close ')) {
+      asked.push(line);
+      const found = list().find((s) => `suggestion-close ${String(s.id)}` === line);
+      if (found === undefined) {
+        return JSON.stringify({ error: 'no open suggestion has this id' });
+      }
+      found.state = 'closed';
+      const answer = JSON.stringify({ suggestion: found });
+      return closeHeld === null ? answer : closeHeld.then(() => answer);
+    }
+    if (line.startsWith('suggestion-reply ')) {
+      asked.push(line);
+      return reply(line);
     }
     if (line.startsWith('suggestion-dismiss ')) {
       asked.push(line);
@@ -437,6 +460,196 @@ test('a link of a suggestion opens its page in Memory', async ({ session }) => {
         page.locator('#memory-thing').getByRole('heading', { name: 'Priya Shah', level: 1 }),
       ).toBeVisible();
       await expect(page.locator('#memory-thing')).toContainText('Designs the onboarding screens.');
+    },
+  );
+});
+
+const finalOf = (page: Page, n: number) => card(page, n).locator(`#suggestion-${id(n)}-final`);
+const replyBox = (page: Page, n: number) => card(page, n).getByRole('textbox', { name: 'Reply' });
+
+/** A done suggestion, open: it has the final message, one reply field and Close. */
+const finished = (n: number, message: string, fields: Fields = {}): Fields =>
+  suggestion(n, {
+    what: 'Prepare the interview script for the onboarding study',
+    run: { option: 'do_it', status: 'done', message },
+    ...fields,
+  });
+
+test('a done run shows its final message, one reply field and Close, and no steps', async ({
+  session,
+}) => {
+  const all = [
+    finished(5, 'The script is in the study folder.\n\n- Ten questions.\n- About twenty minutes.'),
+    suggestion(4, { run: { option: 'do_it', status: 'running', message: 'step: reading files' } }),
+    suggestion(6, {
+      state: 'closed',
+      run: { option: 'do_it', status: 'done', message: 'Sent to Priya.' },
+    }),
+  ];
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone(all)),
+    async (page) => {
+      await openSuggestions(page).click();
+      const done = card(page, 5);
+      await expect(finalOf(page, 5)).toContainText('The script is in the study folder.');
+      await expect(finalOf(page, 5).locator('li')).toHaveCount(2);
+      await expect(replyBox(page, 5)).toBeVisible();
+      await expect(done.getByRole('textbox')).toHaveCount(1);
+      await expect(done.getByRole('button', { name: 'Close' })).toBeVisible();
+      await expect(done.locator('li[data-option]')).toHaveCount(0);
+      // A run that goes on shows its status alone: no message, no reply field, no Close.
+      const running = card(page, 4);
+      await expect(running).toContainText('Construct is working on it.');
+      await expect(running).not.toContainText('reading files');
+      await expect(running.getByRole('textbox')).toHaveCount(0);
+      await expect(running.getByRole('button', { name: 'Close' })).toHaveCount(0);
+      // A closed suggestion keeps its message to read, and cannot be replied to.
+      await expect(finalOf(page, 6)).toHaveText('Sent to Priya.');
+      await expect(card(page, 6).getByRole('textbox')).toHaveCount(0);
+      await showGroup(page, 'done');
+      await screenshotBothThemes(page, 'suggestions-final-message');
+    },
+  );
+});
+
+test('Close sends one command and keeps the final message to read, with no reply field', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [finished(5, 'The script is ready.')];
+  await withStandIn(
+    session,
+    agentAnswer(() => all, asked),
+    async (page) => {
+      await openSuggestions(page).click();
+      await card(page, 5).getByRole('button', { name: 'Close' }).click();
+      await expect(card(page, 5).getByRole('button', { name: 'Close' })).toHaveCount(0);
+      await expect(card(page, 5).getByRole('textbox')).toHaveCount(0);
+      await expect(finalOf(page, 5)).toHaveText('The script is ready.');
+      expect(asked).toEqual([`suggestion-close ${id(5)}`]);
+    },
+  );
+});
+
+test('a second click on Close while the first is answered sends nothing more', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [finished(5, 'The script is ready.')];
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await withStandIn(
+    session,
+    agentAnswer(() => all, asked, null, undefined, held),
+    async (page) => {
+      await openSuggestions(page).click();
+      const close = card(page, 5).getByRole('button', { name: 'Close' });
+      await close.click();
+      await expect.poll(() => asked.length).toBe(1);
+      // The agent has not answered, so the button is still there for the second click.
+      await close.click();
+      release();
+      await expect(close).toHaveCount(0);
+      expect(asked).toEqual([`suggestion-close ${id(5)}`]);
+    },
+  );
+});
+
+test('a reply shows the status at once, then the new final message in place of the old one', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [finished(5, 'The script is ready.')];
+  let finish: () => void = () => undefined;
+  const ended = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await withStandIn(
+    session,
+    agentAnswer(
+      () => all,
+      asked,
+      null,
+      async () => {
+        // The agent keeps the run Running while the session goes on.
+        const run = all[0]?.run as { status: string };
+        run.status = 'running';
+        await ended;
+        all[0] = finished(5, 'The script now has twelve questions.');
+        return JSON.stringify({ suggestion: all[0] });
+      },
+    ),
+    async (page) => {
+      await openSuggestions(page).click();
+      await replyBox(page, 5).fill('Please make it twelve questions.\nKeep it short.');
+      await replyBox(page, 5).press('Enter');
+      // The status again: no old message, no field, no Close, no steps.
+      await expect(page.locator('section[data-group] h2')).toHaveText(['Running 1']);
+      const running = card(page, 5);
+      await expect(running).toContainText('Construct is working on it.');
+      await expect(running).not.toContainText('The script is ready.');
+      await expect(running.getByRole('textbox')).toHaveCount(0);
+      await expect(running.getByRole('button', { name: 'Close' })).toHaveCount(0);
+      await screenshotBothThemes(page, 'suggestions-reply-running');
+      finish();
+      await expect(page.locator('section[data-group] h2')).toHaveText(['Done 1']);
+      await expect(finalOf(page, 5)).toHaveText('The script now has twelve questions.');
+      await expect(page.getByText('The script is ready.')).toHaveCount(0);
+      await expect(replyBox(page, 5)).toHaveValue('');
+      expect(asked).toHaveLength(1);
+      expect(JSON.parse((asked[0] as string).slice('suggestion-reply '.length))).toEqual({
+        id: id(5),
+        reply: 'Please make it twelve questions.\nKeep it short.',
+      });
+    },
+  );
+});
+
+test('a reply that fails says so and keeps the earlier final message with its field', async ({
+  session,
+}) => {
+  const all = [finished(5, 'The script is ready.')];
+  await withStandIn(
+    session,
+    agentAnswer(
+      () => all,
+      [],
+      null,
+      () => JSON.stringify({ error: 'Claude Code is not installed on this computer.' }),
+    ),
+    async (page) => {
+      await openSuggestions(page).click();
+      await replyBox(page, 5).fill('Please add a closing question.');
+      await card(page, 5).getByRole('button', { name: 'Send' }).click();
+      await expect(card(page, 5).getByRole('alert')).toHaveText(
+        'That did not work: Claude Code is not installed on this computer.',
+      );
+      await expect(finalOf(page, 5)).toHaveText('The script is ready.');
+      await expect(replyBox(page, 5)).toBeVisible();
+      // The text comes back with the field, to send again.
+      await expect(replyBox(page, 5)).toHaveValue('Please add a closing question.');
+      await showGroup(page, 'done');
+      await screenshotBothThemes(page, 'suggestions-reply-failed');
+    },
+  );
+});
+
+test('an empty reply cannot be sent', async ({ session }) => {
+  const asked: string[] = [];
+  const all = [finished(5, 'The script is ready.')];
+  await withStandIn(
+    session,
+    agentAnswer(() => all, asked),
+    async (page) => {
+      await openSuggestions(page).click();
+      await expect(card(page, 5).getByRole('button', { name: 'Send' })).toBeDisabled();
+      await replyBox(page, 5).fill('   ');
+      await replyBox(page, 5).press('Enter');
+      await expect(card(page, 5).getByRole('button', { name: 'Send' })).toBeDisabled();
+      expect(asked).toEqual([]);
     },
   );
 });

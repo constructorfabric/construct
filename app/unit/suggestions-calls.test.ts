@@ -69,4 +69,63 @@ describe('the suggestions handlers', () => {
       expect((await handlers.list()).ok).toBe(false);
     });
   });
+
+  it('close by an id of the agent’s shape', async () => {
+    await withFakeAgent(
+      '{"suggestion":{"id":"00000000000000aa","kind":"idea","state":"closed"}}',
+      async (handlers, lines) => {
+        expect(await handlers.close('00000000000000aa')).toEqual({ ok: true });
+        expect(lines).toEqual(['suggestion-close 00000000000000aa']);
+        expect((await handlers.close('x y')).ok).toBe(false);
+        expect(lines).toHaveLength(1);
+      },
+    );
+  });
+
+  it('send a reply as one line of JSON, and nothing for a bad id or an empty or long reply', async () => {
+    await withFakeAgent(
+      '{"suggestion":{"id":"00000000000000aa","kind":"idea","state":"open"}}',
+      async (handlers, lines) => {
+        expect(await handlers.reply('00000000000000aa', 'Yes\nplease')).toEqual({ ok: true });
+        expect(lines).toEqual([
+          'suggestion-reply {"id":"00000000000000aa","reply":"Yes\\nplease"}',
+        ]);
+        for (const [id, reply] of [
+          ['x y', 'Yes'],
+          ['00000000000000aa', '  '],
+          ['00000000000000aa', 7],
+          ['00000000000000aa', 'a'.repeat(4001)],
+        ] as const) {
+          expect((await handlers.reply(id, reply)).ok).toBe(false);
+        }
+        expect(lines).toHaveLength(1);
+      },
+    );
+  });
+
+  it('say why when the agent refuses a reply', async () => {
+    await withFakeAgent('{"error":"no finished run to reply to"}', async (handlers) => {
+      expect(await handlers.reply('00000000000000aa', 'Yes')).toEqual({
+        ok: false,
+        error: 'no finished run to reply to',
+      });
+    });
+  });
+
+  it('take an answer longer than the settings cap, as a run’s final message can be', async () => {
+    const message = 'm'.repeat(6000);
+    await withFakeAgent(
+      JSON.stringify({
+        suggestion: {
+          id: '00000000000000aa',
+          kind: 'idea',
+          state: 'open',
+          run: { status: 'done', message },
+        },
+      }),
+      async (handlers) => {
+        expect(await handlers.reply('00000000000000aa', 'Yes')).toEqual({ ok: true });
+      },
+    );
+  });
 });

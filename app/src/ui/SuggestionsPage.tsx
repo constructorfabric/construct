@@ -11,14 +11,20 @@ import {
   EmptyHeader,
   EmptyTitle,
   Heading,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupTextarea,
   Text,
 } from '@gears-frontx/ui-kit';
-import type { ReactNode } from 'react';
-import { groupOf, groupSuggestions } from '../suggestions-protocol';
+import { ArrowUp } from 'lucide-react';
+import { useState } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
+import { canReply, groupOf, groupSuggestions, maxReplyText } from '../suggestions-protocol';
 import type { Suggestion } from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
+import { Markdown } from './markdown/Markdown';
 import { connectorName } from './connector-name';
 import { agoText } from './memory-model';
 import type { SuggestionsState } from './useSuggestions';
@@ -28,15 +34,75 @@ function whenText(time: string): string {
   return Number.isNaN(at.getTime()) ? time : agoText(at, new Date());
 }
 
+/** The one field of a finished suggestion: Enter sends, Shift+Enter is a new line. */
+function ReplyField({
+  id,
+  draft,
+  onDraft,
+  onReply,
+}: {
+  readonly id: string;
+  /** Kept by the page, so a reply the agent refuses comes back with its text. */
+  readonly draft: string;
+  readonly onDraft: (id: string, text: string) => void;
+  readonly onReply: (id: string, text: string) => void;
+}): ReactNode {
+  const send = (): void => {
+    if (draft.trim() !== '') {
+      onReply(id, draft.trim());
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send();
+    }
+  };
+  return (
+    <InputGroup>
+      <InputGroupTextarea
+        id={`suggestion-${id}-reply`}
+        rows={2}
+        maxLength={maxReplyText}
+        value={draft}
+        onChange={(event) => {
+          onDraft(id, event.target.value);
+        }}
+        onKeyDown={onKeyDown}
+        placeholder={t('SuggestionsPage.ReplyPlaceholder')}
+        aria-label={t('SuggestionsPage.Reply')}
+      />
+      <InputGroupAddon align="block-end">
+        <Button
+          icon={<ArrowUp />}
+          aria-label={t('SuggestionsPage.Send')}
+          disabled={draft.trim() === ''}
+          onClick={send}
+        />
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
+
 function SuggestionCard({
   suggestion,
   failure,
+  settleFailure,
   onDismiss,
+  onClose,
+  draft,
+  onDraft,
+  onReply,
   onOpenThing,
 }: {
   readonly suggestion: Suggestion;
+  readonly draft: string;
+  readonly onDraft: (id: string, text: string) => void;
   readonly failure: string | null;
+  readonly settleFailure: string | null;
   readonly onDismiss: (id: string) => void;
+  readonly onClose: (id: string) => void;
+  readonly onReply: (id: string, text: string) => void;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
   const { choices } = suggestion;
@@ -84,6 +150,39 @@ function SuggestionCard({
           <Text typography="meta" tone="muted">
             {t('SuggestionsPage.Running')}
           </Text>
+        )}
+        {suggestion.run?.status === 'done' && suggestion.run.message !== '' && (
+          <div
+            className={styles.finalMessage}
+            id={`suggestion-${suggestion.id}-final`}
+            role="region"
+            aria-label={t('SuggestionsPage.FinalMessage')}
+          >
+            <Markdown
+              text={suggestion.run.message}
+              onOpenLink={(address) => void window.constructAgent.openLink(address)}
+              imageLabel={t('Markdown.Image')}
+            />
+          </div>
+        )}
+        {canReply(suggestion) && (
+          <div className={styles.suggestionReply}>
+            <ReplyField id={suggestion.id} draft={draft} onDraft={onDraft} onReply={onReply} />
+            <Button
+              variant="outline"
+              id={`suggestion-${suggestion.id}-close`}
+              onClick={() => {
+                onClose(suggestion.id);
+              }}
+            >
+              {t('SuggestionsPage.Close')}
+            </Button>
+          </div>
+        )}
+        {settleFailure !== null && (
+          <Alert variant="destructive" role="alert">
+            {t('SuggestionsPage.SettleFailed', { reason: settleFailure })}
+          </Alert>
         )}
         {group === 'new' && suggestion.run?.status === 'failed' && (
           <Text typography="meta" tone="muted">
@@ -134,12 +233,28 @@ function SuggestionCard({
 export function SuggestionsPage({
   state,
   onDismiss,
+  onClose,
+  onReply,
   onOpenThing,
 }: {
   readonly state: SuggestionsState;
   readonly onDismiss: (id: string) => void;
+  readonly onClose: (id: string) => void;
+  readonly onReply: (id: string, text: string) => Promise<boolean>;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const setDraft = (id: string, text: string): void => {
+    setDrafts((current) => ({ ...current, [id]: text }));
+  };
+  // The text stays until the agent has taken the reply, so a refused one can be sent again.
+  const reply = (id: string, text: string): void => {
+    void onReply(id, text).then((taken) => {
+      if (taken) {
+        setDraft(id, '');
+      }
+    });
+  };
   const groups = state.kind === 'ready' ? groupSuggestions(state.suggestions) : [];
   return (
     <>
@@ -188,7 +303,14 @@ export function SuggestionsPage({
                   failure={
                     state.dismissFailed?.id === suggestion.id ? state.dismissFailed.reason : null
                   }
+                  settleFailure={
+                    state.settleFailed?.id === suggestion.id ? state.settleFailed.reason : null
+                  }
                   onDismiss={onDismiss}
+                  onClose={onClose}
+                  draft={drafts[suggestion.id] ?? ''}
+                  onDraft={setDraft}
+                  onReply={reply}
                   onOpenThing={onOpenThing}
                 />
               ))}
