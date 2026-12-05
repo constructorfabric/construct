@@ -671,14 +671,18 @@ describe('parseSessionsReply', () => {
       offset: 0,
       limit: 2,
       next_offset: 2,
-      sessions: [row, row],
+      sessions: [row, { ...row, ticket: 'BIL-4', ticket_url: 'https://track.example/issue/BIL-4' }],
     });
+    // A row keeps the link of its ticket; one with no link has an empty one.
     expect(parseSessionsReply(reply)).toEqual({
       ok: true,
       total: 3,
       nextOffset: 2,
       kind: 'sessions',
-      rows: [row, row],
+      rows: [
+        { ...row, ticketUrl: '' },
+        { ...row, ticket: 'BIL-4', ticketUrl: 'https://track.example/issue/BIL-4' },
+      ],
     });
   });
 

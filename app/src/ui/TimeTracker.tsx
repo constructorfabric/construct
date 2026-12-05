@@ -193,9 +193,18 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                           <button
                             type="button"
                             className={by === 'ticket' ? styles.ticketLink : styles.openName}
-                            aria-label={t('TimeTracker.Ticket.Open', { name: shown })}
+                            aria-label={
+                              row.ticketUrl === ''
+                                ? t('TimeTracker.Ticket.Open', { name: shown })
+                                : t('TimeTracker.Ticket.OpenInTracker', { name: shown })
+                            }
                             onClick={() => {
-                              open(row.name);
+                              // A ticket with a link opens in its tracker; the rest open their sessions.
+                              if (row.ticketUrl === '') {
+                                open(row.name);
+                              } else {
+                                void window.constructAgent.openLink(row.ticketUrl);
+                              }
                             }}
                           >
                             {shown}

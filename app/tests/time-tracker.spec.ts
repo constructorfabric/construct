@@ -433,18 +433,22 @@ test('a ticket with an address opens in the browser and one without is plain tex
   });
 });
 
-test('a ticket in the Time spent rows opens the sessions of that ticket', async ({ session }) => {
+test('a ticket in the Time spent rows opens in its tracker, and one with no address opens its sessions', async ({
+  session,
+}) => {
   const agent = newAgent();
-  await withAgent(session, agent, async (page) => {
+  await withAgent(session, agent, async (page, app) => {
+    const opened = await recordOpenedLinks(app);
     await page.locator('#spent-by-ticket').click();
-    await page
-      .locator('#spent-time-spent')
-      .getByRole('button', { name: 'Open the sessions of MOB-214' })
-      .click();
-    await expect(page.getByRole('dialog')).toContainText('MOB-214');
-    await expect(page.locator('#drill-count')).toHaveText('0 of 3 sessions');
-    // The window asked for the sessions of that ticket, grouped by ticket.
-    expect(agent.sessionRequests[0]).toMatchObject({ group: 'MOB-214', group_by: 'ticket' });
+    const spent = page.locator('#spent-time-spent');
+    await spent.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
+    await expect.poll(opened).toEqual(['https://tracker.example/issue/MOB-214']);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(agent.sessionRequests).toEqual([]);
+    // PLAN-31 has no address: its row opens the sessions of that ticket, grouped by ticket.
+    await spent.getByRole('button', { name: 'Open the sessions of PLAN-31' }).click();
+    await expect(page.getByRole('dialog')).toContainText('PLAN-31');
+    expect(agent.sessionRequests[0]).toMatchObject({ group: 'PLAN-31', group_by: 'ticket' });
   });
 });
 

@@ -162,6 +162,7 @@ fn a_session_shows_its_time_in_the_users_offset_and_a_short_id_and_no_text() {
             "tool": "claude",
             "project": "shop",
             "ticket": "SHOP-7",
+            "ticket_url": "",
             "session": "shop-ses",
         })
     );

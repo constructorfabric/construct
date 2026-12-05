@@ -23,6 +23,8 @@ data class SpentRow(
     val percent: Int,
     /** The project of the row's tasks when they all have one, which a ticket row names under it; else empty. */
     val project: String,
+    /** For a ticket row, the link of the ticket in its tracker that a task of it has; else empty. */
+    val ticketUrl: String = "",
 )
 
 /** An activity of the common list with time in the period: its time, its occurrences and the work behind it. */

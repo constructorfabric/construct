@@ -69,6 +69,8 @@ export interface SpentRow {
   readonly tasks: number;
   /** The project of the first task, which a ticket row names under it. */
   readonly project: string;
+  /** For a ticket row, the link of the ticket in its tracker that a task of it has; else empty. */
+  readonly ticketUrl: string;
 }
 
 /** The agent's group key of the time with no ticket, which a by-ticket row opens by. */
@@ -155,7 +157,7 @@ function nameOf(task: Task, by: SpentBy): string {
 export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
   const rows = new Map<
     string,
-    { label: string; minutes: number; tasks: number; project: string }
+    { label: string; minutes: number; tasks: number; project: string; ticketUrl: string }
   >();
   for (const task of tasks) {
     const name = nameOf(task, by);
@@ -164,7 +166,11 @@ export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
       minutes: 0,
       tasks: 0,
       project: task.project,
+      ticketUrl: '',
     };
+    if (by === 'ticket' && row.ticketUrl === '') {
+      row.ticketUrl = task.ticketUrl;
+    }
     row.minutes += task.minutes;
     row.tasks += 1;
     rows.set(name, row);
