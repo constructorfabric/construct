@@ -12,6 +12,7 @@ export async function configure(
   fields: { address: string; model?: string; key?: string },
 ): Promise<void> {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Model', exact: true }).click();
   await page.getByLabel('Address').fill(fields.address);
   await page.getByLabel('Model name').fill(fields.model ?? goodModel);
   await page.getByLabel('API key', { exact: true }).fill(fields.key ?? goodKey);

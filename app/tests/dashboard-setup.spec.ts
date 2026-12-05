@@ -14,10 +14,12 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 /** The choice of the model at the top of the window, with the text that says what it answers. */
 async function shootChoice(page: Page, name: string): Promise<void> {
+  await page.getByRole('tab', { name: 'Model', exact: true }).click();
   await page.locator('#harness-section-title').evaluate((heading) => {
     heading.scrollIntoView({ block: 'start' });
   });
   await screenshotBothThemes(page, name);
+  await page.getByRole('tab', { name: 'Dashboard', exact: true }).click();
 }
 
 type Phase = 'idle' | 'writing_files' | 'reading_and_building' | 'done' | 'failed' | 'cancelled';
@@ -411,10 +413,12 @@ test('with Claude Code chosen and no model saved the dashboard is built on Claud
 }) => {
   const agent = newAgent({ modelSet: false, harness: 'claude-code' });
   await withAgent(session, agent, async (page) => {
+    await page.getByRole('tab', { name: 'Model', exact: true }).click();
     await expect(page.locator('#harness-section-title').locator('xpath=..')).toContainText(
       'writes the labels of your tasks and activities in the Time tracker',
     );
     // No model is asked for: the run is offered as with a model.
+    await page.getByRole('tab', { name: 'Dashboard', exact: true }).click();
     await expect(page.locator('#setup-no-model')).toHaveCount(0);
     await expect(start(page)).toHaveText('Enable my dashboard');
     await expect(start(page)).toBeEnabled();

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { Connector, ScreenCollection } from '../../agent-status';
 import { t } from '../../translation';
 import { connectorName } from '../connector-name';
+import { collectionProblems } from '../collection-problems';
 import { connectorTones, screenTones } from '../state-tones';
 import styles from './components.module.css';
 import { StatusRow } from './StatusRow';
@@ -29,9 +30,7 @@ export function ConnectorIndicators({
   if (connectors.length === 0 && screen === undefined) {
     return null;
   }
-  const problems =
-    connectors.filter((connector) => connector.state === 'failed').length +
-    (screen?.state === 'failed' || screen?.state === 'needs_permission' ? 1 : 0);
+  const problems = collectionProblems(connectors, screen);
   return (
     <Collapsible open={open} onOpenChange={onOpenChange} id="sidebar-collection">
       <CollapsibleTrigger className={styles.collectionTrigger}>

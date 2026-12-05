@@ -286,12 +286,14 @@ test('New chat, delete and Delete all work, and the newest conversation is on to
   // Delete all is not in the sidebar: it is in Settings, under "Your data".
   await expect(page.locator('#chat-delete-all')).toHaveCount(0);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await page.locator('#chat-delete-all').click();
   await expect(page.getByRole('alertdialog', { name: 'Delete all conversations?' })).toBeVisible();
   await page.locator('#chat-delete-all-cancel').click();
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(rows(page)).toHaveCount(2);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect(page.locator('#chat-delete-all')).toBeDisabled();
@@ -438,6 +440,7 @@ test('Delete all in Settings stops an answer that is running', async ({ page, pr
   await expect(assistant(page).last()).toContainText('Part');
 
   await goTo(page, 'Settings');
+  await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs * 2 }).toBe(1);
@@ -469,6 +472,7 @@ test('Delete all in Settings stops the answers of every conversation', async ({
   await expect(rows(page)).toHaveCount(2);
 
   await goTo(page, 'Settings');
+  await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs * 2 }).toBe(3);
@@ -570,6 +574,7 @@ test('neither the key nor the message is in the agent log, the status answer or 
     await expect(assistant(page)).toHaveText('An answer.');
     // A refused answer, where an error could repeat the request.
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Model', exact: true }).click();
     await page.getByLabel('API key', { exact: true }).fill('sk-wrong');
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('#model-outcome')).toContainText('Saved');

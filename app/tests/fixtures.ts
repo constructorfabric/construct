@@ -188,8 +188,27 @@ async function prepareWindow(
 }
 
 /** Opens the Settings page, once the section with this heading is there. */
+/** The settings tab that holds the section with each heading; Collection is the one shown first. */
+const settingsTabs: Readonly<Record<string, string>> = {
+  Collection: 'Collection',
+  Chat: 'Model',
+  Model: 'Model',
+  Dashboard: 'Dashboard',
+  'Your data': 'Your data',
+};
+
+/** Shows a tab of Settings that is already open. */
+export async function openSettingsTab(page: Page, tab: string): Promise<void> {
+  await page.getByRole('tab', { name: tab, exact: true }).click();
+}
+
+/** Opens Settings and, when the section of `heading` is on another tab, that tab. */
 export async function openSettings(page: Page, heading: string): Promise<void> {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const tab = settingsTabs[heading];
+  if (tab !== undefined) {
+    await page.getByRole('tab', { name: tab, exact: true }).click();
+  }
   await expect(page.getByRole('heading', { name: heading })).toBeVisible();
 }
 

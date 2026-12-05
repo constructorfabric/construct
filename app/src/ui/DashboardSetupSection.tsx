@@ -15,11 +15,18 @@ type ReadyView = Extract<SetupView, { kind: 'ready' }>;
 /** The steps of a run, in order. */
 const steps = ['writing_files', 'reading_and_building'] as const;
 
-/** Where the person goes to set a model: the first field of the model section. */
+/** What the page of Settings listens for to show the Model tab. */
+export const goToModelEvent = 'construct:go-to-model';
+
+/** Where the person goes to set a model: the first field of the model section, on its tab. */
 function goToModel(): void {
-  const field = document.getElementById('model-base-url');
-  field?.scrollIntoView({ block: 'center' });
-  field?.focus();
+  window.dispatchEvent(new Event(goToModelEvent));
+  // The tab mounts on the next render; its first field takes the focus then.
+  window.setTimeout(() => {
+    const field = document.getElementById('model-base-url');
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus();
+  }, 0);
 }
 
 /** One step: an icon and a word, so the colour is never the only sign. */

@@ -223,6 +223,8 @@ test('the switches can be reached and operated by keyboard', async ({ collection
   await expect(master(page)).toBeChecked();
 
   await page.keyboard.press('Tab');
+  await expect(page.locator('#collection-search')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(claude(page)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(codex(page)).toBeFocused();

@@ -1,7 +1,18 @@
 import type { Page } from '@playwright/test';
 import { rows } from './chat-helpers';
 import { settingsReply } from './dashboard-shared';
-import { expect, openSettings, test } from './fixtures';
+import { expect, openSettings, openSettingsTab, test } from './fixtures';
+
+/** Looks at the master switch of Collection and comes back to the Your data tab. */
+async function expectCollection(page: Page, on: boolean): Promise<void> {
+  await openSettingsTab(page, 'Collection');
+  if (on) {
+    await expect(page.locator('#collection-enabled')).toBeChecked();
+  } else {
+    await expect(page.locator('#collection-enabled')).not.toBeChecked();
+  }
+  await openSettingsTab(page, 'Your data');
+}
 import type { Session } from './fixtures';
 import { fillOnboarding, newHost, openMemory, withHostAndAgent } from './memory-host';
 import type { Host } from './memory-host';
@@ -246,8 +257,7 @@ test('Delete everything: Cancel keeps all; Confirm erases, waits for the gear an
     await rows(page).first().getByRole('button').first().click();
     await expect(page.locator('[data-role=user]')).toHaveText(['hello there']);
     await openSettings(page, 'Your data');
-    const collection = page.locator('#collection-enabled');
-    await expect(collection).toBeChecked();
+    await expectCollection(page, true);
 
     await page.locator('#erase-everything').click();
     const dialog = page.getByRole('alertdialog', { name: 'Delete everything?' });
@@ -263,7 +273,7 @@ test('Delete everything: Cancel keeps all; Confirm erases, waits for the gear an
     await expect(dialog).toHaveCount(0);
     expect(agent.lines).not.toContain('memory-erase');
     expect(agent.chats).toHaveLength(2);
-    await expect(collection).toBeChecked();
+    await expectCollection(page, true);
 
     await page.locator('#erase-everything').click();
     await page.locator('#erase-everything-confirm').click();
@@ -275,7 +285,7 @@ test('Delete everything: Cancel keeps all; Confirm erases, waits for the gear an
     expect(agent.lines.filter((line) => line === 'memory-erase')).toHaveLength(1);
     await expect.poll(() => settingsLooks(host)).toBeGreaterThan(1);
     await expect(page.locator('#erase-running')).toBeVisible();
-    await expect(collection).not.toBeChecked();
+    await expectCollection(page, false);
     await shoot(page, 'your-data-erasing');
 
     host.erasing = false;
@@ -357,7 +367,7 @@ test('chats the agent wiped before it refused to erase are gone from the list to
     await page.locator('#erase-everything').click();
     await page.locator('#erase-everything-confirm').click();
     await expect(page.locator('#erase-error')).toContainText('the erasure did not start');
-    await expect(page.locator('#collection-enabled')).not.toBeChecked();
+    await expectCollection(page, false);
     await openChat(page).click();
     await expect(rows(page)).toHaveCount(0);
   });

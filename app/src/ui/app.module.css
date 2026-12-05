@@ -1004,3 +1004,25 @@
 .suggestionReply > :first-child {
   width: 100%;
 }
+
+.permissions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+}
+
+/* The sections of a tab are as far apart as the blocks of a page. */
+.settingsPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.pageHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
