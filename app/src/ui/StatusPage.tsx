@@ -3,6 +3,7 @@ import {
   Card,
   CardAction,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
   Heading,
@@ -36,16 +37,19 @@ const partTones = { ready: 'success', starting: 'neutral', failed: 'danger' } as
 function PartCard({
   id,
   title,
+  description,
   part,
 }: {
   readonly id: string;
   readonly title: string;
+  readonly description: string;
   readonly part: Part;
 }): ReactNode {
   return (
     <Card>
       <CardHeader>
         <CardTitle render={<h2 />}>{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
         <CardAction className={styles.state}>
           <StatusDot tone={partTones[part.state]} />
           <Badge id={`${id}-state`} variant={partVariants[part.state]} data-state={part.state}>
@@ -192,11 +196,25 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
     answer?.state === 'running' &&
     (answer.database?.state === 'failed' || answer.construct?.state === 'failed');
   const status = skeletonShown && answer?.state === 'running' && !failedPart ? null : answer;
+  const allWorking =
+    status?.state === 'running' &&
+    status.database?.state !== 'failed' &&
+    status.construct?.state !== 'failed' &&
+    status.database?.state !== 'starting' &&
+    status.construct?.state !== 'starting' &&
+    (status.connectors ?? []).every((c) => c.state !== 'failed');
   return (
     <>
-      <Heading typography="display" render={<h1 />}>
-        {t('StatusPage.Title')}
-      </Heading>
+      <div className={styles.pageHead}>
+        <Heading typography="display" render={<h1 />}>
+          {t('StatusPage.Title')}
+        </Heading>
+        {status !== null && (
+          <Badge id="status-summary" variant={allWorking ? 'success' : 'warning'} dot>
+            {allWorking ? t('StatusPage.AllWorking') : t('StatusPage.NeedsAttention')}
+          </Badge>
+        )}
+      </div>
       <Card>
         <CardHeader>
           <CardTitle render={<h2 />}>{t('StatusPage.Agent')}</CardTitle>
@@ -245,10 +263,20 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
         </CardContent>
       </Card>
       {status?.state === 'running' && status.database !== undefined && (
-        <PartCard id="database" title={t('StatusPage.Database')} part={status.database} />
+        <PartCard
+          id="database"
+          title={t('StatusPage.Database')}
+          description={t('StatusPage.Database.Description')}
+          part={status.database}
+        />
       )}
       {status?.state === 'running' && status.construct !== undefined && (
-        <PartCard id="construct" title={t('StatusPage.Construct')} part={status.construct} />
+        <PartCard
+          id="construct"
+          title={t('StatusPage.Construct')}
+          description={t('StatusPage.Construct.Description')}
+          part={status.construct}
+        />
       )}
       {status?.state === 'running' &&
         ((status.connectors !== undefined && status.connectors.length > 0) ||
@@ -267,6 +295,7 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
         <Card>
           <CardHeader>
             <CardTitle render={<h2 />}>{t('StatusPage.StartAtLogin')}</CardTitle>
+            <CardDescription>{t('StatusPage.StartAtLogin.Description')}</CardDescription>
             <CardAction>
               <Badge
                 id="start-at-login"

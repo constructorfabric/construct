@@ -368,6 +368,7 @@ test('the key is nowhere but in the settings file and the request to the provide
       timeout: 10_000,
     });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('tab', { name: 'Model', exact: true }).click();
     await expect(page.getByLabel('API key', { exact: true })).toHaveValue('');
 
     // The key did reach the provider, so an empty search below means something.

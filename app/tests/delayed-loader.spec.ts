@@ -282,7 +282,7 @@ test('moving through the pages with an agent that answers at once shows no loade
       await expect(page.locator('#memory-empty')).toBeVisible();
 
       await go(page, 'Settings');
-      await expect(page.locator('#setup-section-title')).toBeVisible();
+      await expect(page.locator('#collection-section-title')).toBeVisible();
 
       expect(await loadersSeen(page)).toEqual([]);
     },
@@ -313,7 +313,7 @@ test('with an agent that answers late each page shows its loader under its headi
     await go(page, 'Settings');
     await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
     await expect(page.locator('#settings-loading')).toBeVisible();
-    await expect(page.locator('#setup-section-title')).toBeVisible();
+    await expect(page.locator('#collection-section-title')).toBeVisible();
 
     await go(page, 'Chat');
     await page.getByRole('button', { name: 'An earlier talk', exact: true }).click();
@@ -471,7 +471,7 @@ test('the Settings page waits for the state of the dashboard setup as well', asy
       await expect(page.locator('#settings-loading')).toBeVisible();
       expect(await page.locator('#setup-section-title').count()).toBe(0);
       setup.release();
-      await expect(page.locator('#setup-section-title')).toBeVisible();
+      await expect(page.locator('#collection-section-title')).toBeVisible();
       await expect(page.locator('#settings-loading')).toHaveCount(0);
     },
     { gates: { setup: setup.promise } },

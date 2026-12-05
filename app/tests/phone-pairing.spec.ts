@@ -35,7 +35,7 @@ function pairingAgent(extra: (line: string) => string | Promise<string> | undefi
 }
 
 async function openPairing(page: Page): Promise<void> {
-  await openSettings(page, 'Model');
+  await openSettings(page, 'Your data');
   await page.getByRole('button', { name: 'Pair a phone' }).click();
   await expect(page.getByRole('heading', { name: 'Pair a phone' })).toBeVisible();
   await expect(page.locator('#phone-pairing-code')).toHaveText(offer.code);
