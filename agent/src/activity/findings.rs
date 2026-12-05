@@ -329,6 +329,11 @@ impl Findings {
             session.ticket_url = self
                 .ticket_link(&session.project, &session.ticket)
                 .unwrap_or_default();
+            for task in session.tasks.iter_mut().filter(|t| !t.ticket.is_empty()) {
+                task.ticket_url = self
+                    .ticket_link(&session.project, &task.ticket)
+                    .unwrap_or_default();
+            }
         }
     }
 

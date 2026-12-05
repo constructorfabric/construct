@@ -111,6 +111,15 @@ pub fn tickets_in_text(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The id a text is as a whole (`ABC-123`, with spaces around it allowed), or `None` when it is
+/// anything else: a word, a link, an id with text around it.
+#[must_use]
+pub fn ticket_id(text: &str) -> Option<String> {
+    let text = text.trim();
+    let mut found = tickets_in_text(text);
+    (found.len() == 1 && found[0] == text).then(|| found.remove(0))
+}
+
 /// Every id a name (of a worktree folder or a branch) holds, in order.
 #[must_use]
 pub fn tickets_in_name(name: &str) -> Vec<String> {
