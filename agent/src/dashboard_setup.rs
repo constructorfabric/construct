@@ -1028,7 +1028,8 @@ impl Inner {
 
     /// Sends what the run found to the facts route: the findings, the profile the model built, the
     /// patterns that are new as facts, and a correction for each fact of a pattern that was written
-    /// again or no longer holds (the state of the read before the run is in `before`). A host that
+    /// again or no longer holds (the state of the read before the run is in `before`); the new
+    /// text of a replace that finds no fact to replace is sent as a fact. A host that
     /// does not take them does not undo the run: the reason is kept for the status. The state of
     /// the read is not true then, so it is removed, and the next read is a full one. Answers
     /// `false` when the run was stopped meanwhile.
@@ -1091,6 +1092,9 @@ impl Inner {
         let go = || !self.stopped();
         let mut sent = manager.correct(&corrections, &go);
         if sent.error.is_none() {
+            // A replace the route could not match has no old fact to take its place: its new text
+            // is a statement like the others.
+            lines.append(&mut sent.unmatched);
             let added = manager.remember(&lines, &go);
             sent.stored += added.stored;
             sent.error = added.error;

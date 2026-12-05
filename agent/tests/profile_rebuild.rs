@@ -608,6 +608,37 @@ fn a_read_after_the_full_one_takes_only_the_new_sessions_and_replaces_the_fact_o
 }
 
 #[test]
+fn a_pattern_written_again_is_kept_as_a_fact_when_the_profile_no_longer_holds_the_old_one() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    // The person deleted the fact of the review by hand: the route has nothing to replace.
+    stand
+        .host
+        .state
+        .lock()
+        .unwrap()
+        .facts
+        .retain(|fact| fact != REVIEW);
+    let rewritten = "I review every change before it is merged.";
+    stand
+        .model
+        .sentences
+        .lock()
+        .unwrap()
+        .insert(REVIEW.into(), rewritten.into());
+    stand.new_session("labsess-02");
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    assert!(done["facts"].get("error").is_none(), "{done}");
+    let state = stand.host.state.lock().unwrap();
+    assert!(!state.events.iter().any(|e| e == "replaced"));
+    assert_eq!(state.facts.iter().filter(|f| *f == rewritten).count(), 1);
+    assert!(!state.facts.contains(&REVIEW.to_string()));
+    // The read is kept: the next one starts from it.
+    assert!(stand.kept().is_some());
+}
+
+#[test]
 fn a_pattern_that_no_longer_holds_is_removed_from_the_profile() {
     let stand = patterns_stand();
     assert_eq!(stand.read()["state"], "done");

@@ -512,7 +512,10 @@ impl Manager {
     /// its own, said as the person would say it, so the model of the route replaces or removes the
     /// fact and does not add a second one. `go` is asked before each message, and the sending ends
     /// when it answers `false`. The route decides what it changes: a fact it does not hold stays
-    /// unchanged, and `stored` counts what it adds, which a change seldom does.
+    /// unchanged, and `stored` counts what it adds, which a change seldom does. The new text of a
+    /// replace that changed nothing is in `unmatched`, for the caller to say as a statement of its
+    /// own: the fact it was to replace is not in the profile (the person deleted it, or the route
+    /// did not find it), and the new text would be lost.
     #[must_use]
     pub fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
         self.inner.correct(changes, go)
@@ -618,6 +621,16 @@ impl Correction {
 pub struct Remembered {
     pub stored: u64,
     pub error: Option<String>,
+    /// The new texts of the replaces of [`Manager::correct`] that changed nothing.
+    pub unmatched: Vec<String>,
+}
+
+/// What the route did with one message of [`Manager::remember`] or [`Manager::correct`].
+enum Said {
+    /// It stored or changed facts; `added` of them are new.
+    Stored(u64),
+    /// It changed nothing.
+    Nothing,
 }
 
 /// Why a prompt did not go out.
@@ -1119,48 +1132,60 @@ impl Inner {
     }
 
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
-        self.send_each(&pack(lines), go)
+        self.send_each(&pack(lines), go).0
     }
 
     fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
         let messages: Vec<String> = changes.iter().map(Correction::message).collect();
-        self.send_each(&messages, go)
+        let (mut done, unchanged) = self.send_each(&messages, go);
+        done.unmatched = unchanged
+            .into_iter()
+            .filter_map(|at| match &changes[at] {
+                Correction::Replace { new, .. } => Some(new.clone()),
+                // A fact that is not there is gone, as the person said.
+                Correction::Remove { .. } => None,
+            })
+            .collect();
+        done
     }
 
-    /// Each of `messages` to the route, in order, until one fails or `go` answers `false`.
-    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool) -> Remembered {
+    /// Each of `messages` to the route, in order, until one fails or `go` answers `false`; and the
+    /// places of the messages after which the route changed nothing.
+    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool) -> (Remembered, Vec<usize>) {
         let mut done = Remembered::default();
+        let mut unchanged = Vec::new();
         if !self.settings.collects(crate::chat::SOURCE) {
             done.error = Some("collection is off".into());
-            return done;
+            return (done, unchanged);
         }
         let Some(connection) = self.link.get() else {
             done.error = Some("Construct is not running yet".into());
-            return done;
+            return (done, unchanged);
         };
-        for message in messages {
+        for (at, message) in messages.iter().enumerate() {
             if !go() {
                 done.error = Some("the sending was stopped".into());
                 break;
             }
             match self.say(&connection, message) {
-                Ok(added) => done.stored += added,
+                Ok(Said::Stored(added)) => done.stored += added,
+                Ok(Said::Nothing) => unchanged.push(at),
                 Err(reason) => {
                     done.error = Some(reason);
                     break;
                 }
             }
         }
-        done
+        (done, unchanged)
     }
 
     /// One message to the route, tried up to [`ATTEMPTS`] times when the host did not take it.
-    fn say(&self, connection: &Connection, message: &str) -> Result<u64, String> {
+    fn say(&self, connection: &Connection, message: &str) -> Result<Said, String> {
         let (message, conversation) = input(message, &[]);
         let body = json!({ "message": message, "conversation": conversation }).to_string();
         match self.call_again(connection, &body) {
-            Reply::Answered(Answer::Stored { added }) => Ok(added),
-            Reply::Answered(Answer::Nothing) => Ok(0),
+            Reply::Answered(Answer::Stored { added }) => Ok(Said::Stored(added)),
+            Reply::Answered(Answer::Nothing) => Ok(Said::Nothing),
             Reply::MaybeProcessed => Err("the host did not say whether it stored the facts".into()),
             Reply::HostRefused(reason)
             | Reply::PromptRefused(reason)
