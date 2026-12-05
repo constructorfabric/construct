@@ -80,7 +80,7 @@ pub enum Verdict {
 }
 
 /// What the list makes of a guess.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     /// Seen, not yet in two sessions.
@@ -109,7 +109,7 @@ pub struct Evidence {
 }
 
 /// A guess with what the sessions said about it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guess {
     pub id: String,
     pub text: String,
@@ -206,7 +206,7 @@ pub fn id_of(text: &str) -> String {
 
 /// `text` in lower case with runs of whitespace as one space, so that a quote that the model
 /// re-wrapped still matches.
-fn squeeze(text: &str) -> String {
+pub(crate) fn squeeze(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -429,6 +429,35 @@ fn write_answers(
 #[must_use]
 pub fn ids(list: &[Guess]) -> BTreeSet<String> {
     shown(list).0.iter().map(|guess| guess.id.clone()).collect()
+}
+
+/// Puts `guesses` kept from an earlier read back as one answers file that lists no unit, so that
+/// [`merge`] gives the same list again and a call can check new sessions against it.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn seed(workspace: &Workspace, guesses: &[Guess]) -> Result<(), Error> {
+    let events: Vec<Event> = guesses
+        .iter()
+        .flat_map(|guess| {
+            guess
+                .evidence
+                .iter()
+                .enumerate()
+                .map(|(at, evidence)| Event {
+                    guess: guess.id.clone(),
+                    text: (at == 0).then(|| guess.text.clone()),
+                    kind: if at == 0 { guess.kind.clone() } else { None },
+                    evidence: evidence.clone(),
+                })
+        })
+        .collect();
+    let body = Answers {
+        units: Vec::new(),
+        events,
+    };
+    let json = serde_json::to_string(&body).map_err(|_| Error::NotText)?;
+    workspace.write(&format!("{DIR}/00000000000000-seed.json"), &json)
 }
 
 /// The keys of the units that an answers file lists.
