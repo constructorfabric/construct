@@ -9,7 +9,7 @@ import type { AgentStatus } from '../agent-status';
  */
 export type OnboardingStage = 'pick' | 'connect' | 'read' | 'declined';
 
-export interface Onboarding {
+export interface OnboardingState {
   readonly stage: OnboardingStage;
   readonly sources: readonly string[];
   /** The sources switched on in the question; none is saved until the answer. */
@@ -27,16 +27,15 @@ export interface Onboarding {
 /**
  * The state of the first-run walk-through. It lives above the chat page, so the person can look at
  * another page and come back to the same step. `sources` is what the agent asks about, or null
- * while it asks nothing. Allow turns
- * the walk-through to `connect` only after the agent saved the answer; a decline ends it even when
- * the agent could not save it, since until it is saved the agent collects nothing and the question
- * comes back at the next start.
+ * while it asks nothing. Allow turns the walk-through to `connect` only after the agent saved the
+ * answer; a decline ends it even when the agent could not save it, since until it is saved the
+ * agent collects nothing and the question comes back at the next start.
  */
 export function useOnboarding(
   sources: readonly string[] | null,
   switchOn: boolean,
   status: AgentStatus | null,
-): Onboarding {
+): OnboardingState {
   const asked = sources ?? [];
   const [stage, setStage] = useState<OnboardingStage>('pick');
   // Every source starts on; only the ones the person switched are kept here.

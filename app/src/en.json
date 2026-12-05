@@ -643,6 +643,7 @@
   "Onboarding.Connect.Text": "These are the tools you chose. Each one shows how it stands.",
   "Onboarding.Connect.List": "The tools you chose",
   "Onboarding.Connect.Waiting": "connecting",
+  "Onboarding.Connect.NotInstalled": "not installed on this computer",
   "Onboarding.Connect.Next": "Continue",
   "Onboarding.Read.Title": "The first read",
   "Onboarding.Read.Text": "Construct reads your recent sessions and builds your first projects. This can take a few minutes, and you can skip it and go straight to Memory.",

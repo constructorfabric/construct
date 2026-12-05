@@ -14,10 +14,12 @@ import type { AgentStatus } from '../agent-status';
 import { isRunning } from '../dashboard-setup-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { StatusRow } from './components/StatusRow';
 import { SwitchRow } from './components/SwitchRow';
 import { connectorName } from './connector-name';
+import { connectorTones, screenTones } from './state-tones';
 import { OutcomeMessage } from './ModelSettingsForm';
-import type { Onboarding as OnboardingState } from './useOnboarding';
+import type { OnboardingState } from './useOnboarding';
 import { useDashboardSetup } from './useDashboardSetup';
 import { ScreenGrants } from './ScreenGrants';
 
@@ -122,7 +124,8 @@ function Connect({
   readonly status: AgentStatus | null;
 }): ReactNode {
   const kept = onboarding.sources.filter((source) => onboarding.chosen[source]);
-  const connectors = status?.state === 'running' ? (status.connectors ?? []) : [];
+  const running = status?.state === 'running' ? status : null;
+  const connectors = running?.connectors ?? [];
   return (
     <div id="onboarding-connect" className={styles.onboardingStep}>
       <Say>
@@ -130,25 +133,60 @@ function Connect({
         <br />
         {t('Onboarding.Connect.Text')}
       </Say>
-      <ul className={styles.checks} aria-label={t('Onboarding.Connect.List')}>
+      <div role="list" aria-label={t('Onboarding.Connect.List')}>
         {kept.map((source) => {
           const name = source.replaceAll('_', '-');
+          const label = isKnown(source) ? t(knownSources[source][0]) : connectorName(name);
+          // Apps and websites is not a connector: the agent reports it in a row of its own.
+          if (source === 'screen') {
+            const screen = running?.screen;
+            return (
+              <div key={source} role="listitem" data-source={name}>
+                <StatusRow
+                  id="onboarding-screen"
+                  state={screen?.state ?? 'connecting'}
+                  tone={screen === undefined ? 'neutral' : screenTones[screen.state]}
+                  name={label}
+                  word={
+                    screen === undefined
+                      ? t('Onboarding.Connect.Waiting')
+                      : t(`StatusPage.Screen.${screen.state}`)
+                  }
+                />
+                {screen?.state === 'needs_permission' ? <ScreenGrants status={status} /> : null}
+                {screen?.state === 'failed' && screen.reason !== undefined ? (
+                  <Text tone="muted" className={styles.detail}>
+                    {screen.reason}
+                  </Text>
+                ) : null}
+              </div>
+            );
+          }
           const connector = connectors.find((one) => one.name === name);
           return (
-            <li key={source} className={styles.check} data-source={name}>
-              <span className={styles.checkText}>
-                <span className={styles.checkName}>
-                  {isKnown(source) ? t(knownSources[source][0]) : connectorName(name)}
-                </span>
-                {t('DashboardSetup.Separator')}
-                {connector === undefined
-                  ? t('Onboarding.Connect.Waiting')
-                  : t(`StatusPage.Connector.${connector.state}`)}
-              </span>
-            </li>
+            <div key={source} role="listitem" data-source={name}>
+              <StatusRow
+                id={`onboarding-connector-${name}`}
+                state={connector?.state ?? 'connecting'}
+                tone={connector === undefined ? 'neutral' : connectorTones[connector.state]}
+                name={label}
+                word={
+                  connector === undefined
+                    ? t('Onboarding.Connect.Waiting')
+                    : connector.notInstalled
+                      ? t('Onboarding.Connect.NotInstalled')
+                      : t(`StatusPage.Connector.${connector.state}`)
+                }
+              />
+              {connector?.state === 'failed' && connector.reason !== undefined ? (
+                <Text tone="muted" className={styles.detail}>
+                  {connector.reason}
+                </Text>
+              ) : null}
+            </div>
           );
         })}
-      </ul>
+      </div>
       <div className={styles.onboardingActions}>
         <Button id="onboarding-to-read" onClick={onboarding.toRead}>
           {t('Onboarding.Connect.Next')}
@@ -237,9 +275,7 @@ export function Onboarding({
   return (
     <div id="onboarding" data-stage={onboarding.stage} className={styles.onboarding}>
       {onboarding.stage === 'pick' ? <Pick onboarding={onboarding} status={status} /> : null}
-      {onboarding.stage === 'connect' ? (
-        <Connect onboarding={onboarding} status={status} />
-      ) : null}
+      {onboarding.stage === 'connect' ? <Connect onboarding={onboarding} status={status} /> : null}
       {onboarding.stage === 'read' ? <Read onOpenMemory={onOpenMemory} /> : null}
       {onboarding.stage === 'declined' ? (
         <div id="onboarding-declined" className={styles.onboardingStep}>
