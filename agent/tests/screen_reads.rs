@@ -538,3 +538,11 @@ fn a_switch_turned_off_makes_the_agent_forget_the_texts_it_remembered() {
     set(&rig.settings, r#"{"collection":{"screen":true}}"#);
     assert_eq!(rig.stored_at(12, 30).len(), 1);
 }
+
+#[test]
+fn a_shared_answer_never_outlives_the_shortest_hold() {
+    // A read that began before a switch is older than the hold when the new window is due, so it
+    // is never served to it.
+    let shortest = *construct_agent::settings::SCREEN_TEXT_HOLD_SECONDS.start();
+    assert!(construct_agent::screen_reads::SHARE_FOR <= Duration::from_secs(shortest));
+}

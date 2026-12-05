@@ -36,7 +36,11 @@ pub const SIGNALS_LIMIT: Duration = screen::CALL_LIMIT;
 /// The longest the reading of a window may take: the Time tracker's.
 pub const READ_LIMIT: Duration = looks::READ_LIMIT;
 /// How long a read of a window serves another reader of the same window ([`SharedText`]).
-pub const SHARE_FOR: Duration = Duration::from_secs(2);
+///
+/// No longer than the shortest hold (1 s): a read is stamped with the moment it began, so a window
+/// whose read is due (a hold after it came to the front) never gets a text that began before it
+/// was in front.
+pub const SHARE_FOR: Duration = Duration::from_secs(1);
 /// How many windows' last texts are remembered, to leave out a read that shows the same.
 const REMEMBERED: usize = 8;
 
