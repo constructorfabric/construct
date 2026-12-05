@@ -75,8 +75,12 @@ class SyncProfileTest {
                 listOf(oldFact("old1"), fact("t1"), fact("t2"), link("t1", "t2"), learned("t1", "editor", 1))
             val seen = mutableListOf<StepProgress>()
             engine.sync { seen += it }
-            val last = seen.last { it.step == SyncStep.MEMORY }
-            assertEquals(StepProgress(SyncStep.MEMORY, 2, 2, done = true), last)
+            val memory = seen.filter { it.step == SyncStep.MEMORY }
+            assertEquals(StepProgress(SyncStep.MEMORY, 2, 2, done = true), memory.last())
+            // The count rises with the pages to the same number: the old fact, the link and the source add nothing.
+            val counts = memory.map { it.copied }
+            assertEquals(counts.sorted(), counts)
+            assertTrue(1 in counts, "the things are counted as their pages come")
         }
 
     @Test

@@ -25,6 +25,25 @@ class SyncTrackerTest {
     private val engine = SyncEngine(computer, copy, now = { "2026-11-10T12:00:00Z" })
 
     @Test
+    fun theDashboardStepCountsItsNumbersAndNotTheTimeTrackerBesideThem() =
+        runTest {
+            computer.numbers =
+                listOf(
+                    trackerItem("day", "2026-11-03", listOf("2026-11-03" to 30.0), listOf(trackerTask("One", 30.0))),
+                    trackerItem("day", "2026-11-04", listOf("2026-11-04" to 15.0), listOf(trackerTask("Two", 15.0))),
+                    numbersItem("total", "2026-11-03", 30),
+                    numbersItem("total", "2026-11-04", 15),
+                )
+            val seen = mutableListOf<StepProgress>()
+            assertEquals(SyncResult.Done, engine.sync { seen += it })
+            val dashboard = seen.filter { it.step == SyncStep.DASHBOARD }
+            assertEquals(StepProgress(SyncStep.DASHBOARD, 2, 2, done = true), dashboard.last())
+            // The count rises to the same number and never past it, so it does not go down at the end.
+            val counts = dashboard.map { it.copied }
+            assertEquals(counts.sorted(), counts)
+        }
+
+    @Test
     fun theTimeTrackerOfADayAndOfAWeekIsReadFromTheCopy() =
         runTest {
             computer.numbers =

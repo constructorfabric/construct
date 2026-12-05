@@ -127,23 +127,6 @@ class SyncEngineTest {
         }
 
     @Test
-    fun theMemoryStepCountsTheFactsAndNotTheProfileItemsBesideThem() =
-        runTest {
-            // As a computer sends them: its old facts first, then the things of the profile, their links and sources.
-            val ids = (1..12).map { "f$it" }
-            computer.facts = ids.map(::oldFact) + ids.map { fact(it) } + link("f1", "f2") + learned("f1", "editor", 1)
-            val seen = mutableListOf<StepProgress>()
-            assertEquals(SyncResult.Done, engine.sync { seen += it })
-            val memory = seen.filter { it.step == SyncStep.MEMORY }
-            assertEquals(StepProgress(SyncStep.MEMORY, 12, 12, done = true), memory.last())
-            // While the pages come the count rises to the same number and never past it.
-            val counts = memory.map { it.copied }
-            assertEquals(counts.sorted(), counts)
-            assertTrue(counts.all { it <= 12 })
-            assertTrue(counts.any { it in 1..11 }, "the facts are counted as their pages come")
-        }
-
-    @Test
     fun aCheckThatFindsNothingNewCopiesNothing() =
         runTest {
             serveSomething()

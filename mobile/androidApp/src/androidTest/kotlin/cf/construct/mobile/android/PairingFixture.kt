@@ -168,14 +168,9 @@ internal class PairingFixture(
     /** Waits until a node has this text in it. */
     fun waitForTextContaining(text: String) = waitUntil { shownContaining(text) }
 
-    /**
-     * The page is laid out again when the app comes back to the front, so wait until the text is on screen. With
-     * [substring] false only a node with exactly this text counts, for a text that is also the start of others.
-     */
-    fun waitUntilDisplayed(
-        text: String,
-        substring: Boolean = true,
-    ) = waitUntil { runCatching { compose.onNodeWithText(text, substring).assertIsDisplayed() }.isSuccess }
+    /** The page is laid out again when the app comes back to the front, so wait until the text is on screen. */
+    fun waitUntilDisplayed(text: String) =
+        waitUntil { runCatching { compose.onNodeWithText(text, substring = true).assertIsDisplayed() }.isSuccess }
 
     /** Waits until no node has this text in it. */
     fun waitUntilGone(

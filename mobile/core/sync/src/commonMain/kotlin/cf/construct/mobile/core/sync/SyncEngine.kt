@@ -260,8 +260,9 @@ class SyncEngine(
     ): DashboardUpdate {
         progress(StepProgress(SyncStep.DASHBOARD))
         val document = channel.document()
+        // The step counts the numbers, as it does at the end, and not the Time tracker items beside them.
         val read =
-            channel.pages("sync-dashboard", token = document.token) {
+            channel.pages("sync-dashboard", token = document.token, counted = { dashboardNumbers(it) != null }) {
                 progress(StepProgress(SyncStep.DASHBOARD, copied = it))
             }
         val numbers = read.items.mapNotNull(::dashboardNumbers)
