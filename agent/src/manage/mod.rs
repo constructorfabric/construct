@@ -64,6 +64,11 @@ const ERASURE_WAIT: Duration = Duration::from_secs(600);
 const ERASURE_POLL: Duration = Duration::from_millis(200);
 /// Prompts of a backfill that fail one after the other before the run stops.
 const MAX_FAILED_IN_A_ROW: u32 = 3;
+/// The longest message of the facts a setup run sends, in characters (about three statements). The
+/// route answers within 27 seconds, planner rounds included, and a round of Claude Code takes about
+/// 25 seconds for a message of [`input::MESSAGE_LIMIT`] characters and 7 to 10 seconds for three
+/// statements, so a longer one does not fit.
+const FACTS_MESSAGE_LIMIT: usize = 500;
 
 /// How long the thread waits and pauses; the tests make it short.
 #[derive(Clone, Copy, Debug)]
@@ -93,14 +98,14 @@ impl Default for Timing {
     }
 }
 
-/// `lines` joined into messages, each of at most [`input::MESSAGE_LIMIT`] characters when a line
-/// is short enough, and none empty.
+/// `lines` joined into messages, each of at most [`FACTS_MESSAGE_LIMIT`] characters when a line is
+/// short enough, and none empty.
 fn pack(lines: &[String]) -> Vec<String> {
     let mut messages: Vec<String> = Vec::new();
     for line in lines.iter().filter(|l| !l.trim().is_empty()) {
         match messages.last_mut() {
             Some(last)
-                if last.chars().count() + 1 + line.chars().count() <= input::MESSAGE_LIMIT =>
+                if last.chars().count() + 1 + line.chars().count() <= FACTS_MESSAGE_LIMIT =>
             {
                 last.push('\n');
                 last.push_str(line);
@@ -495,7 +500,7 @@ impl Manager {
 
     /// Sends what the user's own setup found out (one statement to a line) through the same route
     /// as a prompt, so it is kept as facts: the lines are packed into messages of at most
-    /// [`input::MESSAGE_LIMIT`] characters, and each is sent at once, not queued. `go` is asked
+    /// [`FACTS_MESSAGE_LIMIT`] characters, and each is sent at once, not queued. `go` is asked
     /// before each message, and the sending ends when it answers `false`. The route compares what
     /// it is sent with the facts it holds, so a statement sent again is not stored twice.
     #[must_use]
@@ -1263,7 +1268,7 @@ mod tests {
 
     #[test]
     fn lines_are_packed_into_messages_within_the_limit_and_empty_ones_are_dropped() {
-        let line = "x".repeat(input::MESSAGE_LIMIT / 2 - 1);
+        let line = "x".repeat(FACTS_MESSAGE_LIMIT / 2 - 1);
         let lines = vec![
             line.clone(),
             String::new(),
@@ -1273,7 +1278,7 @@ mod tests {
         ];
         let messages = pack(&lines);
         assert_eq!(messages.len(), 2);
-        assert!(messages[0].chars().count() <= input::MESSAGE_LIMIT);
+        assert!(messages[0].chars().count() <= FACTS_MESSAGE_LIMIT);
         assert_eq!(messages[0], format!("{line}\n{line}"));
         assert_eq!(messages[1], "last");
         assert!(pack(&[]).is_empty());
