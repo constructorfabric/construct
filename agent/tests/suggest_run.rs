@@ -148,6 +148,8 @@ impl Rig {
             r#"#!/bin/sh
 d="$FAKE_DIR"
 printf '%s|%s|mds=%s|key=%s|chatvar=%s\n' "$*" "$(pwd -P)" "${CLAUDE_CODE_DISABLE_CLAUDE_MDS-unset}" "${ANTHROPIC_API_KEY-unset}" "${CLAUDECODE-unset}" >> "$d/calls"
+# "deaf" never reads its input, as a stuck agent would not.
+[ "$(cat "$d/mode")" = deaf ] && exec sleep 30
 cat > "$d/stdin"
 n=$(wc -l < "$d/calls" | tr -d ' ')
 case "$(cat "$d/mode")" in
@@ -669,6 +671,26 @@ async fn a_stop_kills_the_whole_process_group_of_the_agent() {
     };
     let (run, ()) = tokio::join!(running, stopping);
     assert_eq!(run.unwrap().message, "Stopped");
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_run_whose_agent_does_not_read_its_input() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("deaf");
+    let stop = CancellationToken::new();
+    // Larger than a pipe holds (64 KB on Linux), so the write cannot finish unread.
+    let prompt = "x".repeat(512 * 1024);
+    let folder = rig.root.clone();
+    let running = claude.start("session", &folder, &prompt, &stop);
+    let stopping = async {
+        rig.started().await;
+        stop.cancel();
+    };
+    let both = async { tokio::join!(running, stopping) };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the stop was not seen while the text was written");
+    assert_eq!(result.unwrap_err(), "Stopped");
 }
 
 #[tokio::test]
