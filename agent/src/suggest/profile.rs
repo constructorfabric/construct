@@ -23,7 +23,7 @@ pub trait Profile: Send + Sync {
     ///
     /// # Errors
     /// One line of why the host did not take them.
-    fn remember(&self, lines: &[String]) -> Result<u64, String>;
+    fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Result<u64, String>;
 }
 
 /// The things of a profile read (the body of the host's profile route): the nodes of the kinds a
@@ -56,6 +56,8 @@ pub fn things_of(body: &Value) -> Vec<Link> {
             });
         }
     }
+    // The nodes a suggestion links to first, so a long list of commitments cannot push them out.
+    out.sort_by_key(|t| KINDS.iter().position(|k| *k == t.kind));
     out.truncate(MAX_THINGS);
     out
 }
@@ -81,8 +83,8 @@ impl Profile for HostProfile {
         Some(things_of(&body))
     }
 
-    fn remember(&self, lines: &[String]) -> Result<u64, String> {
-        let done = self.manager.remember(lines, &|| true);
+    fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Result<u64, String> {
+        let done = self.manager.remember(lines, go);
         match done.error {
             Some(error) => Err(error),
             None => Ok(done.stored),

@@ -549,19 +549,49 @@ impl Suggester {
             .filter(|s| s.choices.iter().any(|c| c.id == ADD_ITEM))
             .ok_or("no open suggestion with this option has this id")?;
         let profile = self.inner.profile.get().ok_or("Memory is not available")?;
-        let statement = statement_of(&suggestion);
-        let stored = profile.remember(&[statement])?;
-        // The commitment as the profile shows it, whether this call added it or it was kept before.
-        let wanted = clip(suggestion.what.trim(), MAX_TEXT);
-        let commitment = profile.things().and_then(|things| {
-            things
-                .into_iter()
-                .find(|t| t.kind == "commitment" && t.name.trim() == wanted)
-        });
-        if stored == 0 && commitment.is_none() {
-            return Err("Memory did not keep it as a commitment".into());
+        let before = profile.things().ok_or("Memory cannot be read now")?;
+        // The links as the profile has them now: a thing forgotten since is dropped, a renamed one
+        // is named as it is, and who asked is found by name when the finder could not.
+        let mut now = suggestion.clone();
+        now.links = suggestion
+            .links
+            .iter()
+            .filter_map(|l| before.iter().find(|t| t.id == l.id).cloned())
+            .collect();
+        if now.links.iter().all(|l| l.kind != "person") {
+            for l in links_of(now.kind, &now.from, &[], &before) {
+                if !now.links.iter().any(|k| k.id == l.id) {
+                    now.links.push(l);
+                }
+            }
         }
-        match self.inner.store.keep_item(id, commitment.as_ref()) {
+        let settings = &self.inner.settings;
+        profile.remember(&[statement_of(&now)], &|| settings.collection_on())?;
+        let after = profile.things().ok_or("Memory cannot be read now")?;
+        // The commitment is the one that is new; failing that, one the profile already had in
+        // these words. A fact that is no commitment (a person alone) keeps nothing.
+        let wanted = flat(&clip(suggestion.what.trim(), MAX_TEXT)).to_lowercase();
+        let is_commitment = |t: &&Link| t.kind == "commitment";
+        let new: Vec<&Link> = after
+            .iter()
+            .filter(is_commitment)
+            .filter(|t| !before.iter().any(|b| b.id == t.id))
+            .collect();
+        let commitment = new
+            .iter()
+            .find(|t| flat(&t.name).to_lowercase() == wanted)
+            .copied()
+            .or_else(|| if let [one] = new[..] { Some(one) } else { None })
+            .or_else(|| {
+                after
+                    .iter()
+                    .filter(is_commitment)
+                    .find(|t| flat(&t.name).to_lowercase() == wanted)
+            })
+            .cloned()
+            .ok_or("Memory did not keep it as a commitment")?;
+        now.links.push(commitment);
+        match self.inner.store.keep_item(id, &now.links) {
             Ok(Some(kept)) => Ok(kept),
             Ok(None) => Err("no open suggestion has this id".into()),
             Err(_) => Err("the suggestions file could not be written".into()),
@@ -695,7 +725,9 @@ fn links_of(kind: Kind, from: &str, named: &[String], things: &[Link]) -> Vec<Li
         }
     };
     if kind == Kind::Request {
-        let same = |t: &&Link| t.kind == "person" && t.name.trim().eq_ignore_ascii_case(from);
+        let same = |t: &&Link| {
+            t.kind == "person" && t.name.trim().to_lowercase() == from.trim().to_lowercase()
+        };
         let mut people = things.iter().filter(same);
         if let (Some(one), None) = (people.next(), people.next()) {
             add(one);
@@ -717,20 +749,18 @@ fn statement_of(suggestion: &Suggestion) -> String {
             .links
             .iter()
             .filter(|l| l.kind == kind)
-            .map(|l| l.name.as_str())
+            .map(|l| flat(&l.name))
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let what = flat(&suggestion.what);
+    let from = flat(&suggestion.from);
     let mut out = match suggestion.kind {
-        Kind::Request => format!(
-            "I have a commitment to {}, asked by {}.",
-            suggestion.what.trim(),
-            suggestion.from
-        ),
-        Kind::Idea => format!(
-            "I have a commitment: I said I would {}.",
-            suggestion.what.trim()
-        ),
+        Kind::Request if !from.is_empty() => {
+            format!("I have a commitment to {what}, asked by {from}.")
+        }
+        Kind::Request => format!("I have a commitment to {what}."),
+        Kind::Idea => format!("I have a commitment: I said I would {what}."),
     };
     let person = named("person");
     if !person.is_empty() {
@@ -750,6 +780,15 @@ fn statement_of(suggestion: &Suggestion) -> String {
         let _ = write!(out, " It is tracked in the ticket {ticket}.");
     }
     out
+}
+
+/// The text on one line, with no control characters: a newline in what a model took from a
+/// message must not start another statement of the person.
+fn flat(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -903,7 +942,7 @@ fn user_text(batch: &[Turn], known: &[Suggestion], things: &[Link]) -> String {
         out.push_str("(nothing)\n");
     }
     for t in things {
-        let _ = writeln!(out, "- id {} ({}): {}", t.id, t.kind, t.name);
+        let _ = writeln!(out, "- id {} ({}): {}", t.id, t.kind, flat(&t.name));
     }
     out.push_str("\nKnown suggestions:\n");
     // Every open one (to name a repeat), and the newest settled ones (so they do not come back).

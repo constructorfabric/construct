@@ -296,24 +296,20 @@ impl Suggestions {
         Ok(if changed { done } else { None })
     }
 
-    /// Closes the open suggestion `id` as kept in the profile, with `commitment` added to its links
-    /// when the profile shows one. Returns the suggestion after the change, `None` when no open
+    /// Closes the open suggestion `id` as kept in the profile, with `links` (the things as the
+    /// profile has them, and the commitment) as its links. Returns the suggestion after the change, `None` when no open
     /// one has this id.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn keep_item(&self, id: &str, commitment: Option<&Link>) -> io::Result<Option<Suggestion>> {
+    pub fn keep_item(&self, id: &str, links: &[Link]) -> io::Result<Option<Suggestion>> {
         let epoch = self.epoch();
         self.change(epoch, id, |s| {
             if s.state != State::Open {
                 return false;
             }
             s.state = State::Closed;
-            if let Some(link) = commitment
-                && !s.links.iter().any(|l| l.id == link.id)
-            {
-                s.links.push(link.clone());
-            }
+            s.links = links.to_vec();
             true
         })?;
         Ok(lock(&self.inner)
