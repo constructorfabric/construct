@@ -768,8 +768,19 @@ fn the_agent_erases_the_gears_stores_itself_and_does_not_ask_the_host_to_erase_i
     assert_eq!(answer["collection_enabled"], false);
     assert_eq!(resets.load(Ordering::SeqCst), 1);
     assert!(!stand.collecting());
-    // Only the look at the settings: no erasure request, so no 140 s wait and no mark.
-    assert_eq!(calls(&host), [("GET".to_string(), route("settings"))]);
+    // The look at the settings, then personalization off in the new host: no erasure request,
+    // so no 140 s wait and no mark.
+    assert_eq!(
+        calls(&host),
+        [
+            ("GET".to_string(), route("settings")),
+            ("PUT".to_string(), route("settings")),
+        ]
+    );
+    assert_eq!(
+        host.calls.lock().unwrap()[1].body["personalization_enabled"],
+        false
+    );
 }
 
 #[test]
@@ -803,7 +814,13 @@ fn a_mark_left_by_an_older_erasure_is_finished_when_the_agent_starts() {
     assert!(stand.manage.heal_leftover_erasure());
     assert_eq!(resets.load(Ordering::SeqCst), 1);
     assert!(!stand.collecting());
-    assert_eq!(calls(&host), [("GET".to_string(), route("settings"))]);
+    assert_eq!(
+        calls(&host),
+        [
+            ("GET".to_string(), route("settings")),
+            ("PUT".to_string(), route("settings")),
+        ]
+    );
 }
 
 #[test]

@@ -321,6 +321,19 @@ impl Manager {
         let _ = self.inner.gear.set(reset);
     }
 
+    /// Erases the gear's stores with `reset`, then leaves personalization off in the new host,
+    /// where an erasure always leaves it until the person turns collection on again. The host
+    /// is a new one, so its connection is read again.
+    fn reset_gear(&self, reset: &GearReset) -> Result<(), String> {
+        reset()?;
+        let connection = self
+            .inner
+            .link
+            .get()
+            .ok_or_else(person::unreachable_reason)?;
+        person::turn_personalization_off(&connection)
+    }
+
     /// Finishes an erasure that an older start left marked in the host, the way `memory-erase`
     /// does now: the gear's stores go at once. Collection is off after such an erasure, so
     /// nothing writes. Returns whether a leftover mark was found. Does nothing without a host
@@ -341,7 +354,7 @@ impl Manager {
                 }
                 self.inner.erasures.fetch_add(1, Ordering::SeqCst);
                 let _ = self.inner.own.get().map(OwnStores::erase);
-                match reset() {
+                match self.reset_gear(reset) {
                     Ok(()) => true,
                     Err(reason) => {
                         eprintln!("construct: a leftover erasure could not be finished: {reason}");
@@ -468,7 +481,7 @@ impl Manager {
         // The gear's own stores go at once when the agent can do it: collection is off and the
         // writers are stopped, so the gear's wait for writes of other instances protects nothing.
         let host = match self.inner.gear.get() {
-            Some(reset) => reset(),
+            Some(reset) => self.reset_gear(reset),
             None => person::request_erasure(&connection),
         };
         match (host, left.as_slice()) {
