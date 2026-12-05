@@ -371,7 +371,7 @@ test('an agent that started with collection off says why, and the master switch 
     await expect(page.locator('html')).toHaveAttribute('data-consent-question', 'none', {
       timeout: waitMs,
     });
-    await expect(page.locator('#consent-dialog')).toHaveCount(0);
+    await expect(page.locator('#onboarding')).toHaveCount(0);
     await openSettings(page, 'Collection');
     await expect(page.locator('#collection-notice')).toContainText('unreadable');
     await expect(master(page)).not.toBeChecked();

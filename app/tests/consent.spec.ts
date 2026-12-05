@@ -20,14 +20,15 @@ function saved(session: Session): Record<string, unknown> {
   return JSON.parse(readFileSync(session.settingsFile, 'utf8')) as Record<string, unknown>;
 }
 
-const dialog = (page: Page) => page.locator('#consent-dialog');
+/** The first step of the in-chat onboarding, where the question is asked. */
+const pick = (page: Page) => page.locator('#onboarding-pick');
 const sourceSwitch = (page: Page, name: string) =>
-  dialog(page).getByRole('switch', { name, exact: true });
-const timeTracker = (page: Page) => page.getByRole('heading', { name: 'Time tracker', level: 1 });
+  pick(page).getByRole('switch', { name, exact: true });
+const memory = (page: Page) => page.getByRole('heading', { name: 'Memory', level: 1 });
 /** Where the first-start question stands: `pending`, `asking` or `none`. */
 const question = (page: Page) => page.locator('html');
 
-/** The window is ready once it has decided whether to ask: the dialog is up, or it never will be. */
+/** The window is ready once it has decided whether to ask: the question is up, or it never will be. */
 async function decided(page: Page): Promise<void> {
   await expect(question(page)).toHaveAttribute('data-consent-question', /^(asking|none)$/, {
     timeout: waitMs,
@@ -39,7 +40,7 @@ function inApp(session: Session, check: (page: Page) => Promise<void>): Promise<
   return checkInApp(session, check, { ready: decided });
 }
 
-/** The coding sources the agent of this repository names, as the dialog labels them, in its order. */
+/** The coding sources the agent of this repository names, as the question labels them, in its order. */
 const coding = ['Claude Code', 'Codex', 'ChatGPT', 'Claude'] as const;
 /** The agent records apps and websites only on macOS, and asks about them only there. */
 const screenHere = process.platform === 'darwin';
@@ -52,9 +53,9 @@ test('on first start the question lists every source, each switched on, and noth
 }) => {
   await unanswered(session);
   await inApp(session, async (page) => {
-    await expect(dialog(page)).toBeVisible();
+    await expect(pick(page)).toBeVisible();
     await expect(question(page)).toHaveAttribute('data-consent-question', 'asking');
-    await expect(dialog(page).getByRole('switch')).toHaveCount(realSources.length);
+    await expect(pick(page).getByRole('switch')).toHaveCount(realSources.length);
     for (const source of realSources) {
       await expect(sourceSwitch(page, source)).toBeChecked();
     }
@@ -75,7 +76,9 @@ test('on first start the question lists every source, each switched on, and noth
   });
 });
 
-test('Allow saves exactly the sources kept on and opens the Time tracker', async ({ session }) => {
+test('Allow saves exactly the sources kept on, connects them and opens Memory', async ({
+  session,
+}) => {
   await unanswered(session);
   await inApp(session, async (page) => {
     await sourceSwitch(page, 'Codex').click();
@@ -83,8 +86,16 @@ test('Allow saves exactly the sources kept on and opens the Time tracker', async
     // On a new install the saved switch is on, so the agent takes the answer at once, host or not.
     await expect(page.locator('#consent-starting')).toHaveCount(0);
     await page.locator('#consent-allow').click();
-    await expect(dialog(page)).toBeHidden();
-    await expect(timeTracker(page)).toBeVisible();
+    await expect(pick(page)).toBeHidden();
+    await expect(page.locator('#onboarding-connect')).toBeVisible();
+    await expect(page.locator('#onboarding-connect [data-source="codex"]')).toHaveCount(0);
+    await expect(page.locator('#onboarding-connect [data-source="claude-code"]')).toBeVisible();
+    await page.locator('#onboarding-to-read').click();
+    await expect(page.locator('#onboarding-read')).toBeVisible();
+    // The first read starts only when the person presses its button.
+    await expect(page.locator('#onboarding-read-running')).toHaveCount(0);
+    await page.locator('#onboarding-skip-read').click();
+    await expect(memory(page)).toBeVisible();
     expect(saved(session)).toMatchObject({
       answered: true,
       collection: {
@@ -98,15 +109,24 @@ test('Allow saves exactly the sources kept on and opens the Time tracker', async
   });
 });
 
-/** Each way to decline: the Not now button, Escape and the dialog's close button. */
-const declines = [
-  ['Not now', (page: Page) => page.locator('#consent-not-now').click()],
-  ['Escape', (page: Page) => page.keyboard.press('Escape')],
-  [
-    'the close button',
-    (page: Page) => dialog(page).locator('button[aria-label="Not now"]').click(),
-  ],
-] as const;
+test('after the onboarding ran, a second start skips it', async ({ session }) => {
+  await unanswered(session);
+  await inApp(session, async (page) => {
+    await page.locator('#consent-allow').click();
+    await page.locator('#onboarding-to-read').click();
+    await page.locator('#onboarding-skip-read').click();
+    await expect(memory(page)).toBeVisible();
+    await expect(page.locator('#onboarding')).toHaveCount(0);
+  });
+  await inApp(session, async (page) => {
+    await expect(question(page)).toHaveAttribute('data-consent-question', 'none');
+    await expect(page.locator('#onboarding')).toHaveCount(0);
+    await expect(memory(page)).toBeHidden();
+  });
+});
+
+/** The way to decline: the Not now button. */
+const declines = [['Not now', (page: Page) => page.locator('#consent-not-now').click()]] as const;
 
 for (const [name, decline] of declines) {
   test(`${name} leaves everything off, and the question does not come back`, async ({
@@ -114,17 +134,18 @@ for (const [name, decline] of declines) {
   }) => {
     await unanswered(session);
     await inApp(session, async (page) => {
-      await expect(dialog(page)).toBeVisible();
+      await expect(pick(page)).toBeVisible();
       await decline(page);
-      await expect(dialog(page)).toBeHidden();
-      // The window stays on the page it was on: nothing to show in the Time tracker.
-      await expect(timeTracker(page)).toBeHidden();
+      await expect(pick(page)).toBeHidden();
+      await expect(page.locator('#onboarding-declined')).toBeVisible();
+      // The window stays on the page it was on: nothing to show in Memory.
+      await expect(memory(page)).toBeHidden();
     });
     expect(saved(session)).toMatchObject({ answered: true, collection: { enabled: false } });
 
     await inApp(session, async (page) => {
       await expect(question(page)).toHaveAttribute('data-consent-question', 'none');
-      await expect(dialog(page)).toHaveCount(0);
+      await expect(page.locator('#onboarding')).toHaveCount(0);
     });
   });
 }
@@ -132,7 +153,7 @@ for (const [name, decline] of declines) {
 test('a person who already answered is not asked', async ({ session }) => {
   await inApp(session, async (page) => {
     await expect(question(page)).toHaveAttribute('data-consent-question', 'none');
-    await expect(dialog(page)).toHaveCount(0);
+    await expect(pick(page)).toHaveCount(0);
   });
 });
 
@@ -218,7 +239,7 @@ async function withQuestion(
     session,
     (line) => standInReply(agent, line),
     async (page) => {
-      await expect(dialog(page)).toBeVisible({ timeout: waitMs });
+      await expect(pick(page)).toBeVisible({ timeout: waitMs });
       await check(page);
     },
   );
@@ -230,21 +251,24 @@ test('apps and websites shows its permissions while it is on, and Allow saves it
   const agent = standIn();
   await withQuestion(session, agent, async (page) => {
     await expect(sourceSwitch(page, 'Apps and websites')).toBeChecked();
-    await expect(dialog(page).locator('#screen-grants')).toBeVisible();
-    await expect(dialog(page).locator('#screen-grant-screen_recording-state')).toHaveAttribute(
+    await expect(pick(page).locator('#screen-grants')).toBeVisible();
+    await expect(pick(page).locator('#screen-grant-screen_recording-state')).toHaveAttribute(
       'data-state',
       'denied',
     );
-    await dialog(page).locator('#screen-grants').scrollIntoViewIfNeeded();
+    await pick(page).locator('#screen-grants').scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'consent-screen');
 
     await sourceSwitch(page, 'Apps and websites').click();
-    await expect(dialog(page).locator('#screen-grants')).toHaveCount(0);
+    await expect(pick(page).locator('#screen-grants')).toHaveCount(0);
     await sourceSwitch(page, 'Apps and websites').click();
-    await expect(dialog(page).locator('#screen-grants')).toBeVisible();
+    await expect(pick(page).locator('#screen-grants')).toBeVisible();
 
     await page.locator('#consent-allow').click();
-    await expect(dialog(page)).toBeHidden();
+    await expect(pick(page)).toBeHidden();
+    // Apps and websites is no connector: the connect step shows the state of the agent's screen row.
+    await expect(page.locator('#onboarding-screen')).toHaveAttribute('data-state', 'off');
+    await expect(page.locator('#onboarding-screen-word')).toHaveText('off');
   });
   expect(agent.sets).toEqual([
     {
@@ -267,7 +291,7 @@ test('a source the app does not know yet shows under the name the agent gives it
 }) => {
   await withQuestion(session, standIn(), async (page) => {
     await expect(sourceSwitch(page, 'new_tool')).toBeChecked();
-    await expect(dialog(page).getByRole('switch')).toHaveCount(6);
+    await expect(pick(page).getByRole('switch')).toHaveCount(6);
   });
 });
 
@@ -280,8 +304,8 @@ test('Allow with every source off keeps collection off and stays on the page', a
     await sourceSwitch(page, 'Codex').click();
     await expect(sourceSwitch(page, 'Codex')).not.toBeChecked();
     await page.locator('#consent-allow').click();
-    await expect(dialog(page)).toBeHidden();
-    await expect(timeTracker(page)).toBeHidden();
+    await expect(pick(page)).toBeHidden();
+    await expect(memory(page)).toBeHidden();
   });
   // The sources said no to are saved off, so Settings turning collection on later keeps them off.
   expect(agent.sets).toEqual([
@@ -296,14 +320,14 @@ test('an answer the agent refuses keeps Allow open with the error, and Not now s
   await withQuestion(session, agent, async (page) => {
     await page.locator('#consent-allow').click();
     await expect(page.locator('#consent-error')).toContainText('cannot be written');
-    await expect(dialog(page)).toBeVisible();
+    await expect(pick(page)).toBeVisible();
     await page.locator('#consent-error').scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'consent-error');
 
     // Declining needs no save to hold: until one lands the agent collects nothing.
     await page.locator('#consent-not-now').click();
-    await expect(dialog(page)).toBeHidden();
-    await expect(timeTracker(page)).toBeHidden();
+    await expect(pick(page)).toBeHidden();
+    await expect(memory(page)).toBeHidden();
   });
   expect(agent.sets).toHaveLength(2);
 });
@@ -326,7 +350,7 @@ test('with the saved switch off and the host starting, Allow waits and says why;
     await expect(page.locator('#consent-allow')).toBeEnabled({ timeout: waitMs });
     await expect(page.locator('#consent-starting')).toHaveCount(0);
     await page.locator('#consent-allow').click();
-    await expect(dialog(page)).toBeHidden();
+    await expect(pick(page)).toBeHidden();
   });
   expect(agent.sets).toHaveLength(1);
 });
@@ -343,7 +367,7 @@ test('settings the window cannot read are read again while the agent runs, and t
       await expect(question(page)).toHaveAttribute('data-consent-question', 'asking', {
         timeout: waitMs,
       });
-      await expect(dialog(page)).toBeVisible();
+      await expect(pick(page)).toBeVisible();
     },
   );
   expect(agent.oldReads).toBe(0);
@@ -356,7 +380,7 @@ test('with the saved switch on, as on a new install, Allow does not wait for the
   await withQuestion(session, agent, async (page) => {
     await expect(page.locator('#consent-starting')).toHaveCount(0);
     await page.locator('#consent-allow').click();
-    await expect(dialog(page)).toBeHidden();
+    await expect(pick(page)).toBeHidden();
   });
   expect(agent.sets).toHaveLength(1);
 });
@@ -382,7 +406,7 @@ test('the reads that failed are counted again from zero when another agent proce
       await expect(question(page)).toHaveAttribute('data-consent-question', 'asking', {
         timeout: waitMs,
       });
-      await expect(dialog(page)).toBeVisible();
+      await expect(pick(page)).toBeVisible();
     },
   );
 });
