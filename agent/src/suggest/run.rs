@@ -128,12 +128,24 @@ impl ClaudeCode {
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Err("Claude Code does not start".to_owned());
         };
-        let wrote = stdin.write_all(text.as_bytes()).await;
+        // A Stop is seen while the text is written too: a child that does not read cannot hold it.
+        let wrote = tokio::select! {
+            () = stop.cancelled() => None,
+            wrote = stdin.write_all(text.as_bytes()) => Some(wrote),
+        };
         drop(stdin);
-        if wrote.is_err() {
-            end_process(&mut child, &group, false).await;
-            group.disarm();
-            return Err("Claude Code stopped unexpectedly".to_owned());
+        match wrote {
+            Some(Ok(())) => {}
+            other => {
+                end_process(&mut child, &group, false).await;
+                group.disarm();
+                return Err(if other.is_none() {
+                    "Stopped"
+                } else {
+                    "Claude Code stopped unexpectedly"
+                }
+                .to_owned());
+            }
         }
         let mut lines = BufReader::new(stdout).lines();
         let mut result = None;
