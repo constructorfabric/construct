@@ -34,11 +34,8 @@ use crate::looks::WindowText;
 use crate::mac_signals::{AX_TIMEOUT_SECONDS, front_app};
 use crate::screen::Failure;
 use crate::sync::lock;
-use crate::window_walk::{Bounds, Node, walk};
+use crate::window_walk::{Bounds, MAX_ELEMENTS, Node, Stop, walk};
 
-/// The most elements of a window that are visited. A long topic of a chat or an issue with many
-/// comments has some ten thousand; the deadline, not this, is what holds a read up.
-const MAX_ELEMENTS: usize = 20_000;
 /// How long a walk over a window may take: inside the limit the sampler puts on a read.
 const WALK_BUDGET: Duration = Duration::from_millis(1_500);
 
@@ -110,7 +107,17 @@ impl WindowText for MacWindowText {
             chars: MAX_CHARS,
             deadline,
         };
-        Ok(walk(window, bounds).text)
+        let walked = walk(window, bounds);
+        if walked.stop != Stop::Done {
+            // The numbers only: the text is never logged.
+            eprintln!(
+                "screen text: a window was read in part, up to {}: {} elements, {} characters",
+                walked.stop,
+                walked.visited,
+                walked.text.chars().count()
+            );
+        }
+        Ok(walked.text)
     }
 }
 

@@ -18,6 +18,7 @@ use construct_agent::screen_reads::{Outcome, ScreenReads, SharedText, Timing};
 use construct_agent::screen_text::ScreenTexts;
 use construct_agent::screenshots::Random;
 use construct_agent::settings::{Settings, Update};
+use construct_agent::window_walk::{Bounds, MAX_ELEMENTS, Node, walk};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -545,4 +546,80 @@ fn a_shared_answer_never_outlives_the_shortest_hold() {
     // is never served to it.
     let shortest = *construct_agent::settings::SCREEN_TEXT_HOLD_SECONDS.start();
     assert!(construct_agent::screen_reads::SHARE_FOR <= Duration::from_secs(shortest));
+}
+
+/// A window of plain data, for the walk to read.
+#[derive(Clone)]
+struct Tree {
+    lines: Vec<String>,
+    below: Vec<Tree>,
+}
+
+impl Node for Tree {
+    fn lines(&self) -> Vec<String> {
+        self.lines.clone()
+    }
+
+    fn below(&self) -> Vec<Self> {
+        self.below.clone()
+    }
+}
+
+fn leaf(line: &str) -> Tree {
+    Tree {
+        lines: vec![line.to_owned()],
+        below: Vec::new(),
+    }
+}
+
+fn node(below: Vec<Tree>) -> Tree {
+    Tree {
+        lines: Vec::new(),
+        below,
+    }
+}
+
+/// A topic of a chat: a title, and per message a sender, a sentence with a piece in the middle of
+/// it, and a time.
+fn chat(pieces: &[&str]) -> Tree {
+    let message = |piece: &&str| {
+        node(vec![
+            leaf("Ann"),
+            node(vec![leaf("Read"), leaf(piece), leaf("again")]),
+            leaf("10:01"),
+        ])
+    };
+    Tree {
+        lines: vec!["Topic".to_owned()],
+        below: pieces.iter().map(message).collect(),
+    }
+}
+
+/// What the walk reads from a window, with the bounds of the agent.
+fn walked(tree: Tree) -> String {
+    let bounds = Bounds {
+        elements: MAX_ELEMENTS,
+        chars: 200_000,
+        deadline: Instant::now() + Duration::from_secs(60),
+    };
+    walk(tree, bounds).text
+}
+
+#[test]
+fn a_message_that_arrives_in_a_held_topic_is_in_the_text_the_walk_returns_and_is_stored() {
+    let rig = rig();
+    let mut pieces = vec!["walk()", "limit"];
+    rig.window.show(&walked(chat(&pieces)));
+    assert_eq!(rig.stored_at(0, 30), vec![5]);
+    // The title of the window does not change, as the person is reading the topic: only the
+    // read at a random moment can see the message.
+    pieces.push("the new message");
+    let text = walked(chat(&pieces));
+    assert!(text.ends_with("Read\nthe new message\nagain\n10:01\n"));
+    rig.window.show(&text);
+    assert_eq!(rig.stored_at(31, 60).len(), 1);
+    let kept = rig.kept();
+    assert_eq!(kept.len(), 2);
+    assert!(!kept[0].text.contains("the new message"));
+    assert!(kept[1].text.contains("the new message"));
 }

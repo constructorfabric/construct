@@ -5,18 +5,22 @@
 //! element's own strings, then everything under its first child, then everything under its second,
 //! and so on. A message of a chat, a comment of an issue, a sentence with a piece of code or a link
 //! in the middle of it, are one run of lines in the text, next to each other and in reading order.
-//! (A walk level by level puts the first line of every message first, then the second line of
-//! every message, and tears an inline piece away from its sentence; when its bounds then cut it
-//! short, every message loses its end alike.)
 //!
 //! The walk is bounded three ways: by the elements it visits, by the characters it keeps and by a
-//! deadline. A window that is bigger than the bounds is cut at its end, whole messages before it
-//! are kept. What the walk holds is the text of the window, so it is handed to the caller and
-//! kept nowhere here.
+//! deadline. Each bound is checked before an element is visited, so a window that is bigger than
+//! the bounds is cut at its end, which is the bottom of the window: in a chat, its newest message.
+//! The messages before the one the cut falls in are whole; that one is cut where the bound fell,
+//! so it can be partial. [`Walk::stop`] says which bound ended the walk. What the walk holds is the
+//! text of the window, so it is handed to the caller and kept nowhere here.
 //!
 //! This module knows nothing of the system: [`Node`] is what the platform's reader implements.
 
+use std::fmt;
 use std::time::Instant;
+
+/// The most elements of a window that are visited: a bound on a tree that has no end. A topic of
+/// 71 long chat messages is 9,404 elements.
+pub const MAX_ELEMENTS: usize = 20_000;
 
 /// One element of the tree of a window.
 pub trait Node: Sized {
@@ -50,6 +54,17 @@ pub enum Stop {
     Chars,
     /// The deadline came.
     Time,
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Done => "done",
+            Self::Elements => "the bound on elements",
+            Self::Chars => "the bound on characters",
+            Self::Time => "the deadline",
+        })
+    }
 }
 
 /// What a walk found.
@@ -140,13 +155,13 @@ mod tests {
     /// A window made of plain data.
     #[derive(Clone)]
     struct Fake {
-        lines: Vec<&'static str>,
+        lines: Vec<String>,
         below: Vec<Fake>,
     }
 
     impl Node for Fake {
         fn lines(&self) -> Vec<String> {
-            self.lines.iter().map(ToString::to_string).collect()
+            self.lines.clone()
         }
 
         fn below(&self) -> Vec<Self> {
@@ -154,17 +169,57 @@ mod tests {
         }
     }
 
-    fn leaf(line: &'static str) -> Fake {
+    fn leaf(line: &str) -> Fake {
         Fake {
-            lines: vec![line],
+            lines: vec![line.to_owned()],
             below: Vec::new(),
         }
     }
 
-    fn group(lines: &[&'static str], below: Vec<Fake>) -> Fake {
+    fn group(lines: &[&str], below: Vec<Fake>) -> Fake {
         Fake {
-            lines: lines.to_vec(),
+            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
             below,
+        }
+    }
+
+    /// A topic of `messages` messages. Each is a sender, a sentence of `parts` pieces and a time:
+    /// `parts + 4` elements, and every line is different.
+    fn topic(messages: usize, parts: usize) -> Fake {
+        let message = |n: usize| {
+            let pieces = (0..parts).map(|p| leaf(&format!("m{n} p{p}"))).collect();
+            group(
+                &[],
+                vec![
+                    leaf(&format!("sender {n}")),
+                    group(&[], pieces),
+                    leaf(&format!("time {n}")),
+                ],
+            )
+        };
+        group(&["Topic"], (0..messages).map(message).collect())
+    }
+
+    /// A window that is one chain of `last` levels, made as it is walked: no tree to build or drop.
+    struct Chain {
+        depth: usize,
+        last: usize,
+    }
+
+    impl Node for Chain {
+        fn lines(&self) -> Vec<String> {
+            vec![self.depth.to_string()]
+        }
+
+        fn below(&self) -> Vec<Self> {
+            if self.depth < self.last {
+                vec![Self {
+                    depth: self.depth + 1,
+                    last: self.last,
+                }]
+            } else {
+                Vec::new()
+            }
         }
     }
 
@@ -210,12 +265,19 @@ mod tests {
     }
 
     #[test]
-    fn an_element_is_read_before_what_is_under_it() {
+    fn what_is_under_an_element_is_read_before_the_next_element() {
+        // Level by level, "bar" would come before "row".
         let tree = group(
             &["window"],
-            vec![group(&["list", "a list"], vec![leaf("row")])],
+            vec![
+                group(&["list", "a list"], vec![leaf("row")]),
+                group(&["bar"], vec![leaf("button")]),
+            ],
         );
-        assert_eq!(walk(tree, roomy()).text, "window\nlist\na list\nrow\n");
+        assert_eq!(
+            walk(tree, roomy()).text,
+            "window\nlist\na list\nrow\nbar\nbutton\n"
+        );
     }
 
     #[test]
@@ -298,6 +360,63 @@ mod tests {
     }
 
     #[test]
+    fn the_bound_on_characters_cuts_the_message_it_falls_in_and_keeps_those_before_it_whole() {
+        // A message is 33 characters with its ends of line. The bound of 50 is passed by the
+        // second line of the second message.
+        let message = |n: u32| {
+            group(
+                &[],
+                vec![
+                    leaf(&format!("sender {n}")),
+                    leaf(&format!("first {n}")),
+                    leaf(&format!("second {n}")),
+                    leaf(&format!("time {n}")),
+                ],
+            )
+        };
+        let tree = group(&[], vec![message(1), message(2), message(3)]);
+        let bounds = Bounds {
+            chars: 50,
+            ..roomy()
+        };
+        let walk = walk(tree, bounds);
+        assert_eq!(
+            walk.text,
+            "sender 1\nfirst 1\nsecond 1\ntime 1\nsender 2\nfirst 2\n"
+        );
+        assert_eq!(walk.stop, Stop::Chars);
+    }
+
+    #[test]
+    fn a_topic_of_the_size_that_was_measured_is_read_whole() {
+        // 71 messages of 132 elements, and the topic's own element: 9,373.
+        let bounds = Bounds {
+            elements: MAX_ELEMENTS,
+            ..roomy()
+        };
+        let walk = walk(topic(71, 128), bounds);
+        assert_eq!(walk.visited, 9_373);
+        assert_eq!(walk.stop, Stop::Done);
+        assert!(walk.text.ends_with("m70 p127\ntime 70\n"));
+    }
+
+    #[test]
+    fn a_topic_over_the_bound_on_elements_is_cut_at_its_end() {
+        // 160 messages of 132 elements are 21,121.
+        let bounds = Bounds {
+            elements: MAX_ELEMENTS,
+            chars: usize::MAX,
+            ..roomy()
+        };
+        let walk = walk(topic(160, 128), bounds);
+        assert_eq!(walk.visited, MAX_ELEMENTS);
+        assert_eq!(walk.stop, Stop::Elements);
+        assert!(walk.text.starts_with("Topic\nsender 0\nm0 p0\n"));
+        assert!(walk.text.contains("sender 151\n"));
+        assert!(!walk.text.contains("time 159\n"));
+    }
+
+    #[test]
     fn characters_are_counted_not_bytes() {
         let tree = group(&[], vec![leaf("ёёёёё"), leaf("яяяяя"), leaf("юююю")]);
         let bounds = Bounds {
@@ -331,13 +450,31 @@ mod tests {
     }
 
     #[test]
-    fn a_deep_window_is_walked_without_recursion() {
-        let mut tree = leaf("bottom");
-        for _ in 0..300 {
-            tree = group(&["level"], vec![tree]);
-        }
-        let walk = walk(tree, roomy());
-        assert_eq!(walk.visited, 301);
-        assert!(walk.text.ends_with("bottom\n"));
+    fn a_window_fifty_thousand_levels_deep_is_walked_without_recursion() {
+        // A walk that calls itself once per level overflows the 2 MiB stack of a test thread at
+        // some thousands of levels (10,000 in a debug build).
+        let bounds = Bounds {
+            elements: 100_000,
+            chars: usize::MAX,
+            ..roomy()
+        };
+        let walk = walk(
+            Chain {
+                depth: 0,
+                last: 50_000,
+            },
+            bounds,
+        );
+        assert_eq!(walk.visited, 50_001);
+        assert_eq!(walk.stop, Stop::Done);
+        assert!(walk.text.ends_with("50000\n"));
+    }
+
+    #[test]
+    fn a_stop_is_named() {
+        assert_eq!(Stop::Chars.to_string(), "the bound on characters");
+        assert_eq!(Stop::Elements.to_string(), "the bound on elements");
+        assert_eq!(Stop::Time.to_string(), "the deadline");
+        assert_eq!(Stop::Done.to_string(), "done");
     }
 }
