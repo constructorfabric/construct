@@ -337,6 +337,20 @@ fn is_on(switch: Option<&Switch>, tool: &str) -> bool {
 /// turn is in the sink. It must not block.
 pub type Observer = Arc<dyn Fn(&Turn) + Send + Sync>;
 
+/// One observer that calls each of `observers`, or `None` when there is none (the sink has a
+/// single slot).
+#[must_use]
+pub fn combine(observers: Vec<Observer>) -> Option<Observer> {
+    if observers.is_empty() {
+        return None;
+    }
+    Some(Arc::new(move |turn: &Turn| {
+        for observer in &observers {
+            observer(turn);
+        }
+    }))
+}
+
 /// The names of the snapshot sources [`snapshots`] gives.
 pub const SNAPSHOT_SOURCES: [&str; 1] = [connectors::CLAUDE_APP];
 
