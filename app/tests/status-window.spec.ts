@@ -42,36 +42,44 @@ test('the window and its sidebar show running, then stopped within 10 seconds of
 }) => {
   const status = page.locator('#agent-status');
   const sidebarState = page.locator('#sidebar-agent-state');
-  await expect(status).toHaveText('running');
+  await expect(status).toHaveText('Running');
   await expect(sidebarState).toHaveAttribute('data-state', 'running');
 
   session.agent.kill('SIGTERM');
-  await expect(status).toHaveText('stopped', { timeout: refreshDeadlineMs });
+  await expect(status).toHaveText('Stopped', { timeout: refreshDeadlineMs });
   await expect(sidebarState).toHaveAttribute('data-state', 'stopped');
 });
 
-test('the Status page shows the state word in a badge, the version and the model', async ({
+test('the Status page shows the state word in a badge, the version, the process id and the model', async ({
   page,
 }) => {
   const badge = page.locator('#agent-status');
-  await expect(badge).toHaveText('running');
+  await expect(badge).toHaveText('Running');
   await expect(badge).toHaveAttribute('data-state', 'running');
-  await expect(page.locator('#agent-detail')).toContainText(/^version .+, pid \d+$/);
-  await expect(page.locator('#agent-model')).toHaveText('model not set');
+  await expect(page.locator('#agent-version')).toHaveText(/^\S+$/);
+  await expect(page.locator('#agent-pid')).toHaveText(/^\d+$/);
+  await expect(page.locator('#agent-model')).toHaveText('not set');
+  await expect(page.locator('#agent-detail')).toHaveCount(0);
 });
 
 test('the Status page shows stopped, with its reason, when no agent runs', async ({
   page,
   session,
 }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
   session.agent.kill('SIGTERM');
 
   const badge = page.locator('#agent-status');
-  await expect(badge).toHaveText('stopped', { timeout: refreshDeadlineMs });
+  await expect(badge).toHaveText('Stopped', { timeout: refreshDeadlineMs });
   await expect(badge).toHaveAttribute('data-state', 'stopped');
   await expect(page.locator('#agent-detail')).toContainText(/ENOENT|ECONNREFUSED/);
-  await expect(page.locator('#agent-model')).toHaveCount(0);
+  // Nothing is known of the agent, so each fact is a dash, as in the design.
+  for (const fact of ['model', 'version', 'pid']) {
+    await expect(page.locator(`#agent-${fact}`)).toHaveText('—');
+  }
+  for (const part of ['database', 'construct']) {
+    await expect(page.locator(`#${part}-state`)).toHaveText('Unknown');
+  }
 });
 
 test('the Status page shows unknown, with its reason, when the agent answers wrongly', async ({
@@ -81,7 +89,7 @@ test('the Status page shows unknown, with its reason, when the agent answers wro
   await withStandIn(session, '{"status":"confused"}', async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
     const badge = page.locator('#agent-status');
-    await expect(badge).toHaveText('unknown');
+    await expect(badge).toHaveText('Unknown');
     await expect(badge).toHaveAttribute('data-state', 'unknown');
     await expect(page.locator('#agent-detail')).toContainText('did not report running');
   });
@@ -92,9 +100,13 @@ test('the Status page shows the database and the Construct gear of the real agen
 }) => {
   // The first start unpacks PostgreSQL, which is longer than the default test timeout.
   test.setTimeout(150_000);
-  await expect(page.locator('#agent-status')).toHaveText('running');
-  await expect(page.getByRole('heading', { name: 'Database', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Construct gear', exact: true })).toBeVisible();
+  await expect(page.locator('#agent-status')).toHaveText('Running');
+  await expect(
+    page.locator('#component-database').getByText('Database', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.locator('#component-construct').getByText('Construct gear', { exact: true }),
+  ).toBeVisible();
   for (const part of ['database', 'construct']) {
     await expect(page.locator(`#${part}-state`)).toHaveAttribute(
       'data-state',
@@ -103,17 +115,17 @@ test('the Status page shows the database and the Construct gear of the real agen
   }
   if (process.platform === 'darwin') {
     // The agent has no pgvector for macOS yet: neither the database nor the gear can run.
-    await expect(page.locator('#database-state')).toHaveText('failed', {
+    await expect(page.locator('#database-state')).toHaveText('Failed', {
       timeout: refreshDeadlineMs,
     });
     await expect(page.locator('#database-reason')).toHaveText(
       'pgvector is not built for this platform yet',
     );
-    await expect(page.locator('#construct-state')).toHaveText('failed');
+    await expect(page.locator('#construct-state')).toHaveText('Failed');
     await expect(page.locator('#construct-reason')).toHaveText('the database is not running');
   } else {
     // Only the database is waited for: the gear's own start is covered by the Rust tests.
-    await expect(page.locator('#database-state')).toHaveText('ready', { timeout: 120_000 });
+    await expect(page.locator('#database-state')).toHaveText('Ready', { timeout: 120_000 });
     await expect(page.locator('#database-reason')).toHaveCount(0);
   }
   // A reason never shows a path.
@@ -135,10 +147,10 @@ test('the Status page shows each part with its state and, when it is not ready, 
   });
   await withStandIn(session, reply, async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#database-state')).toHaveText('ready');
+    await expect(page.locator('#database-state')).toHaveText('Ready');
     await expect(page.locator('#database-state')).toHaveAttribute('data-state', 'ready');
     await expect(page.locator('#database-reason')).toHaveCount(0);
-    await expect(page.locator('#construct-state')).toHaveText('failed');
+    await expect(page.locator('#construct-state')).toHaveText('Failed');
     await expect(page.locator('#construct-state')).toHaveAttribute('data-state', 'failed');
     await expect(page.locator('#construct-reason')).toHaveText(
       'the Construct gear did not start; the agent log has the details',
@@ -153,10 +165,10 @@ test('the Status page reads the plain states of an older agent and skips what it
   const reply = runningReply({ database: 'starting', construct: { state: 'asleep' } });
   await withStandIn(session, reply, async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#agent-status')).toHaveText('running');
-    await expect(page.locator('#database-state')).toHaveText('starting');
+    await expect(page.locator('#agent-status')).toHaveText('Running');
+    await expect(page.locator('#database-state')).toHaveText('Starting');
     await expect(page.locator('#database-reason')).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Construct gear' })).toHaveCount(0);
+    await expect(page.locator('#component-construct')).toHaveCount(0);
     await expect(page.locator('#construct-state')).toHaveCount(0);
     // An agent that does not tell the gear's state gives the Chat page no reason for a notice.
     await page.locator('#chat-new').click();
@@ -188,13 +200,13 @@ test('the Chat page says in one line that the profile is not available while the
 });
 
 test('a second launch exits at once and opens no window of its own', async ({ page, session }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
 
   expect(await launchSecondInstance(session)).toEqual({ code: 0, signal: null });
 });
 
 test('a second launch restores and focuses the first window', async ({ app, page, session }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
   // No window manager runs under the virtual display, so a window cannot really be
   // minimized or focused; record the calls the app makes on its window instead.
   await app.evaluate(({ BrowserWindow }) => {
@@ -224,7 +236,7 @@ test('the window runs with the isolation settings and the bridge, and without No
   app,
   page,
 }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
 
   // `getLastWebPreferences` is real but missing from Electron's typings, so it is reached by name.
   const preferences = await app.evaluate(({ BrowserWindow }) => {
@@ -263,7 +275,7 @@ test('the window runs with the isolation settings and the bridge, and without No
 });
 
 test('the window cannot navigate away or open another window', async ({ app, page }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
   // The app's own handler is registered first, so by the time this one runs the navigation
   // has been prevented or not.
   await app.evaluate(({ BrowserWindow }) => {
@@ -285,7 +297,7 @@ test('the window cannot navigate away or open another window', async ({ app, pag
   // Read the page directly: Playwright's locators wait on the navigation that was refused.
   expect(page.url()).toMatch(/\/index\.html$/);
   expect(await page.evaluate(() => document.getElementById('agent-status')?.textContent)).toBe(
-    'running',
+    'Running',
   );
   expect(app.windows()).toHaveLength(1);
 });
@@ -296,8 +308,8 @@ test('the sidebar switches between the new chat, My tracker, Status and Settings
   const sidebar = page.getByRole('navigation', { name: 'Pages' });
   await expect(sidebar).toBeVisible();
   expect((await sidebar.boundingBox())?.width).toBe(240);
-  await expect(page.locator('#agent-status')).toHaveText('running');
-  await expect(page.locator('#agent-detail')).toContainText(/^version .+, pid \d+$/);
+  await expect(page.locator('#agent-status')).toHaveText('Running');
+  await expect(page.locator('#agent-version')).toHaveText(/^\S+$/);
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
@@ -308,7 +320,7 @@ test('the sidebar switches between the new chat, My tracker, Status and Settings
   await expect(page.locator('#agent-status')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Status', exact: true }).click();
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
 
   await page.getByRole('button', { name: 'My tracker', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Time tracker', exact: true })).toBeVisible();
@@ -319,7 +331,7 @@ test('the sidebar switches between the new chat, My tracker, Status and Settings
 });
 
 test('the window opens at 960 by 640 with a 720 by 480 minimum', async ({ app, page }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
 
   const sizes = await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
@@ -329,7 +341,7 @@ test('the window opens at 960 by 640 with a 720 by 480 minimum', async ({ app, p
 });
 
 test('the theme follows the operating system', async ({ page }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
   const cdp = await page.context().newCDPSession(page);
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   // The page may be taller than the window (the real agent adds a card for each tool it collects
@@ -348,13 +360,13 @@ test('the theme follows the operating system', async ({ page }) => {
   expect(lightAgain).toBe(light);
 });
 
-test('the Start at login block shows not registered when nothing registered the agent', async ({
-  page,
-}) => {
+test('the Start at login row shows off when nothing registered the agent', async ({ page }) => {
   const block = page.locator('#start-at-login');
-  await expect(block).toHaveText('not registered');
+  await expect(block).toHaveText('Off');
   await expect(block).toHaveAttribute('data-state', 'not_registered');
-  await expect(page.getByRole('heading', { name: 'Start at login' })).toBeVisible();
+  await expect(
+    page.locator('#component-start-at-login').getByText('Start at login', { exact: true }),
+  ).toBeVisible();
 
   await screenshotBothThemes(page, 'start-at-login-not-registered');
 });
@@ -363,7 +375,7 @@ test('the window tells the user to move the app only when the app asks for it', 
   app,
   page,
 }) => {
-  await expect(page.locator('#agent-status')).toHaveText('running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
   await expect(page.locator('#needs-move')).toHaveCount(0);
 
   await app.evaluate(({ ipcMain }) => {
@@ -396,18 +408,18 @@ test('a turn stored a few seconds ago shows collecting for the tool on the page'
   await withStandIn(session, reply, async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
     await expect(
-      page.locator('#connector-chatgpt').getByRole('heading', { name: 'ChatGPT' }),
+      page.locator('#connector-chatgpt').getByText('ChatGPT', { exact: true }),
     ).toBeVisible();
     await expect(
-      page.locator('#connector-claude-app').getByRole('heading', { name: 'Claude', exact: true }),
+      page.locator('#connector-claude-app').getByText('Claude', { exact: true }),
     ).toBeVisible();
     const claude = page.locator('#connector-claude-code');
-    await expect(claude.getByRole('heading', { name: 'Claude Code' })).toBeVisible();
-    await expect(page.locator('#connector-claude-code-state')).toHaveText('collecting');
+    await expect(claude.getByText('Claude Code', { exact: true })).toBeVisible();
+    await expect(page.locator('#connector-claude-code-state')).toHaveText('Collecting');
     await expect(page.locator('#connector-claude-code-turns')).toHaveText('12 turns stored');
     await expect(page.locator('#connector-claude-code-last-turn')).toHaveText('last turn just now');
     await expect(page.locator('#connector-claude-code-reason')).toHaveCount(0);
-    await expect(page.locator('#connector-codex-state')).toHaveText('collecting');
+    await expect(page.locator('#connector-codex-state')).toHaveText('Collecting');
     await expect(page.locator('#connector-codex-last-turn')).toHaveText('no turn stored yet');
     await screenshotBothThemes(page, 'status-connectors-collecting');
   });
@@ -425,23 +437,23 @@ test('a connector with an error shows failed with its reason', async ({
   });
   await withStandIn(session, reply, async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#connector-claude-code-state')).toHaveText('failed');
+    await expect(page.locator('#connector-claude-code-state')).toHaveText('Failed');
     await expect(page.locator('#connector-claude-code-state')).toHaveAttribute(
       'data-state',
       'failed',
     );
     await expect(page.locator('#connector-claude-code-reason')).toHaveText(reason);
-    await expect(page.locator('#connector-codex-state')).toHaveText('collecting');
+    await expect(page.locator('#connector-codex-state')).toHaveText('Collecting');
     await screenshotBothThemes(page, 'status-connectors-failed');
   });
 });
 
 const quietStates = [
-  { name: 'off', extra: { off: true } },
-  { name: 'scanning', extra: { scanning: true } },
+  { name: 'off', word: 'Off', extra: { off: true } },
+  { name: 'scanning', word: 'Scanning', extra: { scanning: true } },
 ] as const;
 
-for (const { name, extra } of quietStates) {
+for (const { name, word, extra } of quietStates) {
   test(`collection that is ${name} shows ${name} on the page`, async ({
     session,
   }) => {
@@ -453,8 +465,8 @@ for (const { name, extra } of quietStates) {
     });
     await withStandIn(session, reply, async (page) => {
       await page.getByRole('button', { name: 'Status', exact: true }).click();
-      await expect(page.locator('#connector-claude-code-state')).toHaveText(name);
-      await expect(page.locator('#connector-codex-state')).toHaveText(name);
+      await expect(page.locator('#connector-claude-code-state')).toHaveText(word);
+      await expect(page.locator('#connector-codex-state')).toHaveText(word);
       await screenshotBothThemes(page, `status-connectors-${name}`);
     });
   });
@@ -478,9 +490,9 @@ test('the last turn reads in minutes, then as a date, and a tool the app has no 
     await expect(page.locator('#connector-codex-last-turn')).toHaveText(
       /^last turn \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/,
     );
-    await expect(page.locator('#connector-another-tool').getByRole('heading')).toHaveText(
-      'another-tool',
-    );
+    await expect(
+      page.locator('#connector-another-tool').getByText('another-tool', { exact: true }),
+    ).toBeVisible();
   });
 });
 
@@ -536,7 +548,7 @@ test('an agent that sends no connectors shows no collection group and no connect
 }) => {
   await withStandIn(session, runningReply({}), async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#agent-status')).toHaveText('running');
+    await expect(page.locator('#agent-status')).toHaveText('Running');
     await expect(page.locator('[id^="connector-"]')).toHaveCount(0);
   });
 });
@@ -599,7 +611,7 @@ for (const expected of screenCases) {
     await withStandIn(session, reply, async (page) => {
       await page.getByRole('button', { name: 'Status', exact: true }).click();
       await expect(
-        page.locator('#screen').getByRole('heading', { name: 'Apps and websites' }),
+        page.locator('#screen').getByText('Apps and websites', { exact: true }),
       ).toBeVisible();
       await expect(page.locator('#screen-state')).toHaveAttribute('data-state', expected.state);
       await expect(page.locator('#screen p')).toHaveText([...expected.lines]);
@@ -658,7 +670,7 @@ test('a computer that cannot collect shows no apps and websites row, and an agen
   });
   await withStandIn(session, runningReply({}), async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#agent-status')).toHaveText('running');
+    await expect(page.locator('#agent-status')).toHaveText('Running');
     await expect(page.locator('#screen')).toHaveCount(0);
   });
 });
