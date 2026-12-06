@@ -151,10 +151,15 @@ of the account. Run **Do it** on a Mac where the connected tools are ones you do
 This step did not work on the Mac of the run, and nothing was done to get around it.
 
 **Create a task** made no ticket. The run ended in 15 seconds with this final message (the name of the
-tracker is left out of the quote and of the picture):
+tracker is left out, and so is the text of the suggested task, marked with `[...]`):
 
-> Create the task above, using a ticket-creation skill or by hand in the tracker.
-> I asked no skill questions, because no skill ran.
+> I didn't create the task. This folder has no skill for creating a ticket, and you told me not to call the
+> tracker directly. [...]
+>
+> The tracker connection also failed: the server rejected its Authorization header with HTTP 401. That
+> would block a direct call even if I had made one.
+>
+> [...]
 >
 > What I need from you:
 >
@@ -163,13 +168,16 @@ tracker is left out of the quote and of the picture):
 
 ![The end of the final message of Create a task](suggestions-on-a-mac/create-task-result.png)
 
-Two things were missing or broken:
+The agent does what its prompt says here: to make a ticket it uses the person's own skill and no other
+way, and without such a skill it says so in its final message and does not call the tracker itself. So two
+things were missing or broken on this Mac:
 
 - **No ticket skill.** The agent looks for a skill with `create-ticket`, `create-task` or `create-issue`
-  in its name, in `~/.claude/skills` and in `.claude/skills` of the folder of the run. This Mac had none,
-  and the run made no ticket without one.
+  in its name, in `~/.claude/skills` and in `.claude/skills` of the folder of the run. This Mac had none
+  in either place.
 - **The tracker did not accept the connection.** The tracker connection of Claude Code on this Mac answered
-  with HTTP 401 (not authorised) in the run.
+  with HTTP 401 (not authorised) in the run. With a skill, the 401 would probably have stopped the ticket
+  too.
 
 What follows from this:
 
