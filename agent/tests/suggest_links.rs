@@ -9,16 +9,20 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod suggest_support;
+
 use async_trait::async_trait;
 use connectors::{Author, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::settings::{Settings, Update};
-use construct_agent::suggest::profile::{Profile, things_of};
+use construct_agent::suggest::profile::{Profile, names_of, things_of};
 use construct_agent::suggest::store::{Link, State, Suggestions};
 use construct_agent::suggest::{Config, Suggester};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+
+use suggest_support::{NAME, name_the_person};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -40,6 +44,7 @@ fn profile_body(extra: &[Value], gone: &[String]) -> Value {
             json!({ "name": "Anna", "space": "personal" }),
         ),
         node("n-bob", "person", json!({ "name": "Bob" })),
+        node("n-me", "me", json!({ "name": NAME })),
         node("n-atlas", "project", json!({ "name": "Atlas" })),
         node("n-t7", "ticket", json!({ "id": "ATL-7" })),
         node("n-tool", "tool", json!({ "name": "Vim" })),
@@ -77,6 +82,13 @@ struct Host {
 }
 
 impl Profile for Host {
+    fn names(&self) -> Vec<String> {
+        if *self.down.lock().unwrap() {
+            return Vec::new();
+        }
+        names_of(&profile_body(&[], &[]))
+    }
+
     fn things(&self) -> Option<Vec<Link>> {
         if *self.down.lock().unwrap() {
             return None;
@@ -150,7 +162,7 @@ impl Ask for Finder {
         user.clone_into(&mut self.seen.lock().unwrap());
         Answer::Text(
             json!({ "suggestions": [{
-                "record": 0, "kind": "request", "from": self.from,
+                "record": 0, "kind": "request", "from": self.from, "to": NAME,
                 "what": self.what, "quote": "please fix the export",
                 "line": "I would fix the export.",
                 "options": [{ "id": "add_item", "does": "Adds it to your list." }],
@@ -207,6 +219,7 @@ impl Rig {
             finder.clone(),
             Config::default(),
         );
+        name_the_person(&suggest);
         let host = Arc::new(Host::default());
         if with_host {
             suggest.set_profile(host.clone());
@@ -478,4 +491,80 @@ async fn an_erase_while_the_profile_is_read_writes_nothing_to_memory() {
     assert!(rig.host.statements.lock().unwrap().is_empty());
     assert!(rig.host.commitments.lock().unwrap().is_empty());
     assert!(rig.suggest.store().all().is_empty());
+}
+
+#[test]
+fn the_names_of_the_person_are_those_of_their_own_node_and_of_no_other() {
+    let me = |id: &str, kind: &str, name: &str| json!({ "fact_id": id, "entity_kind": kind, "value": { "name": name } });
+    let body = json!({ "categories": [
+        { "entity_kind": "all", "facts": [
+            me("a", "me", "  Yehor Komarov "),
+            me("b", "person", "Anna"),
+            me("c", "me", "Yehor Komarov"),
+            me("d", "me", "   "),
+        ] },
+        { "entity_kind": "me", "facts": [ { "fact_id": "e", "entity_kind": "me", "value": {} } ] },
+    ] });
+    assert_eq!(names_of(&body), ["Yehor Komarov"]);
+    assert!(names_of(&json!({})).is_empty());
+    // The things a suggestion links to are the others.
+    assert!(things_of(&body).iter().all(|t| t.kind == "person"));
+}
+
+#[tokio::test]
+async fn the_name_the_profile_gives_the_person_is_told_to_the_answerer_and_is_the_person() {
+    // The computer's user is called otherwise; only the profile knows the name the request has.
+    for (with_profile, kept) in [(true, 1), (false, 0)] {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "cb-suggest-links-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let settings = Settings::open(&root.join("config")).unwrap();
+        settings
+            .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
+            .unwrap();
+        let finder = Arc::new(Finder {
+            from: "Anna".to_owned(),
+            what: "Fix the export".to_owned(),
+            links: json!([]),
+            seen: Mutex::new(String::new()),
+        });
+        let suggest = Suggester::new(
+            Suggestions::open(&root.join("data")),
+            settings,
+            finder.clone(),
+            Config::default(),
+        );
+        suggest.set_user(vec!["kate".to_owned()]);
+        if with_profile {
+            suggest.set_profile(Arc::new(Host::default()));
+        }
+        suggest.offer(&Turn {
+            tool: "claude-code".into(),
+            session: "s1".into(),
+            time: OffsetDateTime::now_utc()
+                .replace_nanosecond(0)
+                .unwrap()
+                .format(&Rfc3339)
+                .unwrap(),
+            folder: "/w".into(),
+            branch: String::new(),
+            role: Role::User,
+            author: Author::Person,
+            text: "Anna: please fix the export".into(),
+            tools: Vec::new(),
+        });
+        suggest.pass().await;
+        assert_eq!(suggest.store().open_ones().len(), kept);
+        let seen = finder.seen.lock().unwrap().clone();
+        assert!(seen.contains("- name: kate"), "{seen}");
+        assert_eq!(
+            seen.contains(&format!("- name: {NAME}")),
+            with_profile,
+            "{seen}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

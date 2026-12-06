@@ -24,6 +24,9 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+mod suggest_support;
+use suggest_support::{NAME, name_the_person};
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// An answerer that gives the scripted text, and keeps what it was asked.
@@ -139,6 +142,7 @@ impl Rig {
             Config::default(),
         );
         suggester.set_clock(clock());
+        name_the_person(&suggester);
         suggester
     }
 
@@ -161,8 +165,8 @@ impl Rig {
 
 fn request(record: usize, from: &str, what: &str, quote: &str) -> Value {
     json!({
-        "record": record, "kind": "request", "from": from, "what": what, "quote": quote,
-        "line": "I would draft the reply and send the numbers.",
+        "record": record, "kind": "request", "from": from, "to": NAME, "what": what,
+        "quote": quote, "line": "I would draft the reply and send the numbers.",
         "options": [
             { "id": "do_it", "does": "Writes the numbers and drafts the reply." },
             { "id": "create_task", "does": "Creates a task in your tracker." },
@@ -174,7 +178,7 @@ fn request(record: usize, from: &str, what: &str, quote: &str) -> Value {
 
 fn idea(record: usize, what: &str, extra: &Value) -> Value {
     let mut v = json!({
-        "record": record, "kind": "idea", "from": "someone else", "what": what,
+        "record": record, "kind": "idea", "from": "you", "what": what,
         "quote": what, "line": "I would start it.",
         "options": [{ "id": "add_item", "does": "Adds it to your list." }],
     });
@@ -501,7 +505,7 @@ async fn an_unreadable_answer_adds_nothing_and_the_good_items_of_a_mixed_one_sta
         "```json\n{}\n```",
         json!({ "suggestions": [
             { "record": "x" },
-            { "record": 7, "kind": "request", "what": "out of range" },
+            { "record": 7, "kind": "request", "to": NAME, "what": "out of range" },
             { "record": 0, "kind": "other", "what": "unknown kind" },
             request(0, "Anna", "Send the numbers", "Q3"),
         ] })
@@ -790,6 +794,7 @@ async fn run_fires_a_pass_on_its_pause() {
         },
     );
     rig.suggest.set_clock(clock());
+    name_the_person(&rig.suggest);
     rig.suggest.offer(&turn("claude-code", "s1", 2, ASK));
     rig.fake
         .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
@@ -1254,4 +1259,122 @@ async fn a_suggestion_open_since_yesterday_stays_open_after_a_pass_with_nothing_
     rig.fake.says(&json!({}));
     suggest.pass().await;
     assert_eq!(suggest.store().open_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn the_answerer_is_told_the_names_of_the_person() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
+    rig.suggest.pass().await;
+    let asked = rig.fake.asked.lock().unwrap()[0].clone();
+    let who = asked.split_once("\nProfile:\n").unwrap().0;
+    assert!(who.contains(&format!("- name: {NAME}")), "{who}");
+}
+
+#[tokio::test]
+async fn a_request_to_someone_else_or_to_no_one_gives_none() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
+    let to = |what: &str, to: Option<&str>| {
+        let mut item = request(0, "Anna", what, "Q3");
+        match to {
+            Some(to) => item["to"] = json!(to),
+            None => {
+                item.as_object_mut().unwrap().remove("to");
+            }
+        }
+        item
+    };
+    rig.fake.says(&json!({ "suggestions": [
+        to("Bob, send Anna the Q3 numbers", Some("Bob")),
+        to("We need to send the Q3 numbers", None),
+        to("The team should send the Q3 numbers", Some("")),
+        to("Someone send the Q3 numbers", Some("the team")),
+        to("Yehor Petrov, send the Q3 numbers", Some("Yehor Petrov")),
+        to("You send the Q3 numbers", Some("you")),
+    ] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.added), (1, 0));
+    assert!(rig.suggest.store().all().is_empty());
+}
+
+#[tokio::test]
+async fn a_request_to_the_person_by_name_gives_one_that_says_who_asks() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn(
+        "claude-code",
+        "s1",
+        5,
+        "Anna: Yehor, can you send me the Q3 numbers by Friday?",
+    ));
+    let mut item = request(
+        0,
+        "Anna",
+        "Anna asks you to send the Q3 numbers by Friday",
+        "Q3",
+    );
+    // The first name, as the message says it, is the person.
+    item["to"] = json!("Yehor");
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    assert_eq!(rig.suggest.pass().await.added, 1);
+    let list = rig.suggest.store().open_ones();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].from, "Anna");
+    assert_eq!(
+        list[0].what,
+        "Anna asks you to send the Q3 numbers by Friday"
+    );
+}
+
+#[tokio::test]
+async fn a_mention_of_the_person_is_the_person() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
+    let mut item = request(0, "Anna", "Send the Q3 numbers", "Q3");
+    item["to"] = json!("@yehor");
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    assert_eq!(rig.suggest.pass().await.added, 1);
+}
+
+#[tokio::test]
+async fn an_idea_is_kept_only_when_it_is_the_persons_own() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn(
+        "claude-code",
+        "s1",
+        5,
+        "Anna: let's do the export tomorrow",
+    ));
+    let by = |what: &str, from: &str| idea(0, what, &json!({ "from": from }));
+    rig.fake.says(&json!({ "suggestions": [
+        by("Do the export", "Anna"),
+        by("Do the report", "you"),
+        by("Do the invoice", NAME),
+    ] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(outcome.added, 2);
+    let whats: Vec<String> = rig
+        .suggest
+        .store()
+        .open_ones()
+        .into_iter()
+        .map(|s| s.what)
+        .collect();
+    assert!(!whats.contains(&"Do the export".to_owned()), "{whats:?}");
+}
+
+#[tokio::test]
+async fn what_is_dropped_does_not_count_against_the_most_an_answer_may_add() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
+    let mut items: Vec<Value> = (0..12)
+        .map(|n| {
+            let mut item = request(0, "Anna", &format!("Send number {n}"), "Q3");
+            item["to"] = json!("Bob");
+            item
+        })
+        .collect();
+    items.push(request(0, "Anna", "Send the Q3 numbers", "Q3"));
+    rig.fake.says(&json!({ "suggestions": items }));
+    assert_eq!(rig.suggest.pass().await.added, 1);
 }

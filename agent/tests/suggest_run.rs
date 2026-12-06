@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod suggest_support;
+
 use async_trait::async_trait;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
@@ -22,6 +24,7 @@ use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo, Uses
 use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
 use serde_json::json;
+use suggest_support::{NAME, name_the_person};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio_util::sync::CancellationToken;
@@ -36,7 +39,7 @@ impl Ask for Finder {
     async fn ask(&self, _system: &str, _user: &str) -> Answer {
         Answer::Text(
             json!({ "suggestions": [{
-                "record": 0, "kind": "request", "from": "Anna",
+                "record": 0, "kind": "request", "from": "Anna", "to": NAME,
                 "what": "Fix the export, see https://github.com/acme/atlas/issues/7",
                 "quote": "please fix the export https://github.com/acme/atlas/issues/7",
                 "line": "I would fix the export and open a pull request.",
@@ -101,6 +104,7 @@ impl Rig {
             Arc::new(Finder),
             Config::default(),
         );
+        name_the_person(&suggest);
         suggest.offer(&Turn {
             tool: "claude-code".into(),
             session: "s1".into(),

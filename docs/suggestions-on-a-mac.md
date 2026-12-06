@@ -57,6 +57,11 @@ down the first poll that lists the new suggestion. That poll can be up to 2 seco
 Each way ends in a card on the **Suggestions** page. The card says where the request was seen
 (**Seen in Window text** or **Seen in Claude Code**), quotes it, and lists what can be done.
 
+The agent tells the finder who you are: the name of your own node in your profile and the name of the
+computer's user. A request starts a card only when it asks you: by your name, with a mention, in a
+message to you, or as a task assigned to you. "We need to do X" and a request to someone else start
+none, and the card says who asks you to do what. An idea starts a card only when it is your own.
+
 | Way in                                                   | Message shown or sent                       | Suggestion listed | Message to suggestion |
 | -------------------------------------------------------- | ------------------------------------------- | ----------------- | --------------------- |
 | Short request in a window (TextEdit)                     | window in front 09:34:56 UTC, read 09:35:06 | 09:35:31          | 35 s                  |
