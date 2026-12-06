@@ -6,14 +6,24 @@
 //! and so on. A message of a chat, a comment of an issue, a sentence with a piece of code or a link
 //! in the middle of it, are one run of lines in the text, next to each other and in reading order.
 //!
+//! The tree holds more than the person sees: the rows of a chat or a feed that are scrolled out of
+//! view are in it too, and so is anything outside the frame of the window. Only what is on the
+//! screen is read. The visible area of an element is the frame of the window cut by the frame of
+//! every clipping element above it (a scroll area, the page of a web view); an element that lies
+//! wholly outside that area is left out with everything under it. An element that does not say
+//! where it is, and a window that does not say where anything is, are read as before: the walk
+//! never gives an empty text for a tree that reports no frames. An element that is partly in view
+//! is kept, and what is under it is judged element by element.
+//!
 //! The walk is bounded three ways: by the elements it visits, by the characters it keeps and by a
 //! deadline. Each bound is checked between elements, before the next one is visited, so a window
 //! that is bigger than the bounds is cut at its end, which is the bottom of the window: in a chat,
 //! its newest message. The messages before the one the cut falls in are whole; that one ends with
 //! the last element visited, so it can be partial. An element is never cut inside: what it holds
 //! is kept whole, so the walk can hold more characters than the bound by the strings of one
-//! element (the text area of an editor, say). [`Walk::stop`] says which bound ended the walk. What
-//! the walk holds is the text of the window, so it is handed to the caller and kept nowhere here.
+//! element (the text area of an editor, say). The elements left out as off screen are not visited,
+//! so they cost none of the bounds. [`Walk::stop`] says which bound ended the walk. What the walk
+//! holds is the text of the window, so it is handed to the caller and kept nowhere here.
 //!
 //! This module knows nothing of the system: [`Node`] is what the platform's reader implements.
 
@@ -24,6 +34,41 @@ use std::time::Instant;
 /// 71 long chat messages is 9,404 elements.
 pub const MAX_ELEMENTS: usize = 20_000;
 
+/// Where an element is on the screen: a rectangle in points, with a width and a height above zero.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl Frame {
+    /// The frame of the rectangle with its top left corner at `x`, `y`. An element that reports no
+    /// number, an infinite one or no area says nothing of where it is, so there is no frame then.
+    #[must_use]
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Option<Self> {
+        let finite = [x, y, width, height].iter().all(|n| n.is_finite());
+        (finite && width > 0.0 && height > 0.0).then_some(Self {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
+    /// The area both frames hold, or `None` when they share none: frames that only touch along an
+    /// edge are apart.
+    #[must_use]
+    pub fn cut(self, other: Self) -> Option<Self> {
+        let left = self.x.max(other.x);
+        let top = self.y.max(other.y);
+        let right = (self.x + self.width).min(other.x + other.width);
+        let bottom = (self.y + self.height).min(other.y + other.height);
+        Self::new(left, top, right - left, bottom - top)
+    }
+}
+
 /// One element of the tree of a window.
 pub trait Node: Sized {
     /// The strings the element holds itself (its value, its title and its description), in the
@@ -32,6 +77,18 @@ pub trait Node: Sized {
 
     /// The elements under this one, in the order the window shows them.
     fn below(&self) -> Vec<Self>;
+
+    /// Where the element is on the screen, when it says. The default is an element that does not.
+    fn frame(&self) -> Option<Frame> {
+        None
+    }
+
+    /// Whether what is under the element shows only inside its frame: a scroll area, the page of a
+    /// web view. It is asked of an element that has elements under it. The default is one that
+    /// does not clip.
+    fn clips(&self) -> bool {
+        false
+    }
 }
 
 /// The bounds of one walk.
@@ -98,6 +155,9 @@ pub struct Walk {
     pub text: String,
     /// How many elements were visited.
     pub visited: usize,
+    /// How many elements were left out because they lie wholly outside what the person sees. What
+    /// is under such an element is left out with it and is not counted.
+    pub skipped: usize,
     /// Why the walk ended.
     pub stop: Stop,
 }
@@ -132,8 +192,19 @@ impl Lines {
     }
 }
 
+/// The area the elements under an element are seen in: what the element is seen in, cut by its own
+/// frame when it clips them. `None` is no limit: nothing above has said where it is.
+fn visible_under(area: Option<Frame>, frame: Option<Frame>) -> Option<Frame> {
+    match (area, frame) {
+        (Some(area), Some(frame)) => area.cut(frame).or(Some(area)),
+        (area, None) => area,
+        (None, frame) => frame,
+    }
+}
+
 /// The strings of the tree under `root` and `root` itself, one per line, in reading order, until
-/// the tree is done or a bound says stop.
+/// the tree is done or a bound says stop. The frame of `root`, the window, is the area it is
+/// seen in.
 pub fn walk<N: Node>(root: N, bounds: Bounds) -> Walk {
     let mut lines = Lines {
         text: String::new(),
@@ -141,31 +212,50 @@ pub fn walk<N: Node>(root: N, bounds: Bounds) -> Walk {
         last_start: 0,
     };
     let mut visited = 0;
+    let mut skipped = 0;
     let mut stop = Stop::Done;
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if visited >= bounds.elements {
-            stop = Stop::Elements;
-            break;
-        }
+    // Each element waits with the area it is seen in, which its parent decided.
+    let mut stack = vec![(root, None::<Frame>)];
+    while let Some((node, area)) = stack.pop() {
+        // The time is checked before the frame is read: a frame is a call to the program of the
+        // window, and a long row of elements that are all outside must not hold the walk up.
         if Instant::now() >= bounds.deadline {
             stop = Stop::Time;
+            break;
+        }
+        let frame = node.frame();
+        if let (Some(area), Some(frame)) = (area, frame)
+            && area.cut(frame).is_none()
+        {
+            skipped += 1;
+            continue;
+        }
+        if visited >= bounds.elements {
+            stop = Stop::Elements;
             break;
         }
         if lines.chars >= bounds.chars {
             stop = Stop::Chars;
             break;
         }
+        let is_window = visited == 0;
         visited += 1;
         for line in node.lines() {
             lines.push(&line);
         }
+        let below = node.below();
+        let under = if is_window || (!below.is_empty() && node.clips()) {
+            visible_under(area, frame)
+        } else {
+            area
+        };
         // The stack pops the last one pushed: the children go on it from the last to the first.
-        stack.extend(node.below().into_iter().rev());
+        stack.extend(below.into_iter().rev().map(|child| (child, under)));
     }
     Walk {
         text: lines.text,
         visited,
+        skipped,
         stop,
     }
 }
@@ -181,6 +271,8 @@ mod tests {
     struct Fake {
         lines: Vec<String>,
         below: Vec<Fake>,
+        frame: Option<Frame>,
+        clips: bool,
     }
 
     impl Node for Fake {
@@ -191,12 +283,36 @@ mod tests {
         fn below(&self) -> Vec<Self> {
             self.below.clone()
         }
+
+        fn frame(&self) -> Option<Frame> {
+            self.frame
+        }
+
+        fn clips(&self) -> bool {
+            self.clips
+        }
+    }
+
+    impl Fake {
+        /// The element at `x`, `y` with the size `width` by `height`.
+        fn at(mut self, x: f64, y: f64, width: f64, height: f64) -> Self {
+            self.frame = Frame::new(x, y, width, height);
+            self
+        }
+
+        /// The element is a scroll area: it shows what is under it only inside its frame.
+        fn clipping(mut self) -> Self {
+            self.clips = true;
+            self
+        }
     }
 
     fn leaf(line: &str) -> Fake {
         Fake {
             lines: vec![line.to_owned()],
             below: Vec::new(),
+            frame: None,
+            clips: false,
         }
     }
 
@@ -204,6 +320,8 @@ mod tests {
         Fake {
             lines: lines.iter().map(|line| (*line).to_owned()).collect(),
             below,
+            frame: None,
+            clips: false,
         }
     }
 
@@ -522,5 +640,261 @@ mod tests {
         // A whole walk ends the stay: the next cut is told again.
         assert!(!notice.should_tell(Stop::Done));
         assert!(notice.should_tell(Stop::Elements));
+    }
+
+    /// A chat window of 1000 by 800 points: a title bar down to y = 100, then a scroll area down to
+    /// y = 700 that holds `messages` messages of 100 points, the first at `top`, so a message
+    /// shows in the area when its `top + 100 * n` is from 100 to 600. Each is a sender and a text.
+    fn scrolled_chat(messages: u32, top: f64) -> Fake {
+        let message = |n: u32| {
+            let y = top + 100.0 * f64::from(n);
+            group(
+                &[],
+                vec![
+                    leaf(&format!("sender {n}")).at(0.0, y, 1000.0, 20.0),
+                    leaf(&format!("text {n}")).at(0.0, y + 20.0, 1000.0, 80.0),
+                ],
+            )
+            .at(0.0, y, 1000.0, 100.0)
+        };
+        let area = group(&["Messages"], (0..messages).map(message).collect())
+            .at(0.0, 100.0, 1000.0, 600.0)
+            .clipping();
+        group(
+            &["Window"],
+            vec![leaf("Title").at(0.0, 0.0, 1000.0, 100.0), area],
+        )
+        .at(0.0, 0.0, 1000.0, 800.0)
+    }
+
+    /// The text of the messages `first` to `last` of a [`scrolled_chat`], with the window's own
+    /// strings before them.
+    fn shown(first: u32, last: u32) -> String {
+        let rows: String = (first..=last)
+            .flat_map(|n| [format!("sender {n}\n"), format!("text {n}\n")])
+            .collect();
+        format!("Window\nTitle\nMessages\n{rows}")
+    }
+
+    #[test]
+    fn rows_scrolled_out_of_the_area_are_not_in_the_text() {
+        // Messages 0 to 2 are above the window, 3 is in the title bar's band (inside the window,
+        // outside the area), 10 starts where the area ends and 11 is below the window.
+        let walk = walk(scrolled_chat(12, -300.0), roomy());
+        assert_eq!(walk.text, shown(4, 9));
+        assert_eq!(walk.stop, Stop::Done);
+        assert_eq!(walk.skipped, 6);
+        // The window, the title and the area, and six messages of three elements.
+        assert_eq!(walk.visited, 3 + 6 * 3);
+    }
+
+    #[test]
+    fn the_same_page_scrolled_to_the_top_and_to_the_bottom_gives_different_texts() {
+        let at_the_top = walk(scrolled_chat(12, 100.0), roomy());
+        let at_the_bottom = walk(scrolled_chat(12, 100.0 - 600.0), roomy());
+        assert_eq!(at_the_top.text, shown(0, 5));
+        assert_eq!(at_the_bottom.text, shown(6, 11));
+        assert_ne!(at_the_top.text, at_the_bottom.text);
+    }
+
+    #[test]
+    fn a_page_over_the_bounds_keeps_what_is_on_screen_at_its_end() {
+        // 200 messages are 600 elements, and 40 are allowed, with 200 characters. The last six are
+        // in view. Read in full, the walk would stop in the first dozen messages and hold none.
+        let bounds = Bounds {
+            elements: 40,
+            chars: 200,
+            ..roomy()
+        };
+        let walk = walk(scrolled_chat(200, 100.0 - 100.0 * 194.0), bounds);
+        assert_eq!(walk.text, shown(194, 199));
+        assert_eq!(walk.stop, Stop::Done);
+        assert_eq!(walk.skipped, 194);
+    }
+
+    #[test]
+    fn an_element_outside_the_window_is_left_out_with_everything_under_it() {
+        let tree = group(
+            &["Window"],
+            vec![
+                leaf("in").at(10.0, 10.0, 50.0, 20.0),
+                group(&["panel"], vec![leaf("under it, with no frame of its own")])
+                    .at(500.0, 0.0, 100.0, 100.0),
+                leaf("after").at(10.0, 40.0, 50.0, 20.0),
+            ],
+        )
+        .at(0.0, 0.0, 200.0, 200.0);
+        let walk = walk(tree, roomy());
+        assert_eq!(walk.text, "Window\nin\nafter\n");
+        assert_eq!(walk.visited, 3);
+        assert_eq!(walk.skipped, 1);
+    }
+
+    #[test]
+    fn a_row_partly_in_view_is_kept_and_what_is_under_it_is_judged_one_by_one() {
+        let row = group(
+            &["row"],
+            vec![
+                leaf("above").at(0.0, 50.0, 1000.0, 20.0),
+                leaf("below the edge").at(0.0, 100.0, 1000.0, 50.0),
+            ],
+        )
+        .at(0.0, 50.0, 1000.0, 100.0);
+        let area = group(&["Messages"], vec![row])
+            .at(0.0, 100.0, 1000.0, 600.0)
+            .clipping();
+        let tree = group(&["Window"], vec![area]).at(0.0, 0.0, 1000.0, 800.0);
+        assert_eq!(
+            walk(tree, roomy()).text,
+            "Window\nMessages\nrow\nbelow the edge\n"
+        );
+    }
+
+    #[test]
+    fn a_tree_that_reports_no_frames_is_read_whole() {
+        // The scroll area is marked, but nothing in the tree says where it is.
+        let rows = (0..3).map(|n| leaf(&format!("row {n}"))).collect();
+        let tree = group(&["Window"], vec![group(&["Messages"], rows).clipping()]);
+        let walk = walk(tree, roomy());
+        assert_eq!(walk.text, "Window\nMessages\nrow 0\nrow 1\nrow 2\n");
+        assert_eq!(walk.skipped, 0);
+    }
+
+    #[test]
+    fn a_window_that_says_where_it_is_and_elements_that_do_not_are_read_whole() {
+        let tree = group(
+            &["Window"],
+            vec![group(&["Messages"], vec![leaf("a"), leaf("b")]).clipping()],
+        )
+        .at(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(walk(tree, roomy()).text, "Window\nMessages\na\nb\n");
+    }
+
+    #[test]
+    fn a_scroll_area_with_no_frame_but_a_window_with_one_cuts_by_the_window() {
+        let tree = group(
+            &["Window"],
+            vec![
+                group(
+                    &["Messages"],
+                    vec![
+                        leaf("in").at(0.0, 0.0, 10.0, 10.0),
+                        leaf("out").at(0.0, 500.0, 10.0, 10.0),
+                    ],
+                )
+                .clipping(),
+            ],
+        )
+        .at(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(walk(tree, roomy()).text, "Window\nMessages\nin\n");
+    }
+
+    #[test]
+    fn a_window_with_no_frame_is_cut_by_its_scroll_area() {
+        let tree = group(
+            &["Window"],
+            vec![
+                group(
+                    &["Messages"],
+                    vec![
+                        leaf("in").at(0.0, 0.0, 10.0, 10.0),
+                        leaf("out").at(0.0, 500.0, 10.0, 10.0),
+                    ],
+                )
+                .at(0.0, 0.0, 100.0, 100.0)
+                .clipping(),
+            ],
+        );
+        assert_eq!(walk(tree, roomy()).text, "Window\nMessages\nin\n");
+    }
+
+    #[test]
+    fn an_element_that_is_not_a_scroll_area_does_not_cut_what_is_under_it() {
+        // The group is ten points wide; its content, which a group may overflow, is in the window.
+        let tree = group(
+            &["Window"],
+            vec![
+                group(&["small"], vec![leaf("wide").at(50.0, 50.0, 40.0, 40.0)])
+                    .at(0.0, 0.0, 10.0, 10.0),
+            ],
+        )
+        .at(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(walk(tree, roomy()).text, "Window\nsmall\nwide\n");
+    }
+
+    #[test]
+    fn what_is_under_scroll_areas_is_seen_in_every_one_of_them() {
+        // The outer area shows y 0 to 300, the inner one y 200 to 500, so what is seen of the
+        // inner one is y 200 to 300.
+        let inner = group(
+            &["inner"],
+            vec![
+                leaf("only outer").at(0.0, 100.0, 10.0, 10.0),
+                leaf("both").at(0.0, 250.0, 10.0, 10.0),
+                leaf("only inner").at(0.0, 350.0, 10.0, 10.0),
+            ],
+        )
+        .at(0.0, 200.0, 100.0, 300.0)
+        .clipping();
+        let outer = group(
+            &["outer"],
+            vec![leaf("top").at(0.0, 50.0, 10.0, 10.0), inner],
+        )
+        .at(0.0, 0.0, 100.0, 300.0)
+        .clipping();
+        let tree = group(&["Window"], vec![outer]).at(0.0, 0.0, 100.0, 800.0);
+        assert_eq!(
+            walk(tree, roomy()).text,
+            "Window\nouter\ntop\ninner\nboth\n"
+        );
+    }
+
+    #[test]
+    fn a_scroll_area_outside_the_window_is_left_out_whole() {
+        let area = group(&["Messages"], vec![leaf("row").at(0.0, 0.0, 10.0, 10.0)])
+            .at(0.0, 900.0, 100.0, 100.0)
+            .clipping();
+        let tree = group(&["Window"], vec![area]).at(0.0, 0.0, 100.0, 800.0);
+        let walk = walk(tree, roomy());
+        assert_eq!(walk.text, "Window\n");
+        assert_eq!(walk.skipped, 1);
+    }
+
+    #[test]
+    fn an_element_with_a_frame_of_no_area_is_read_wherever_it_is() {
+        let tree = group(
+            &["Window"],
+            vec![
+                leaf("flat").at(500.0, 500.0, 0.0, 10.0),
+                leaf("empty").at(500.0, 500.0, 0.0, 0.0),
+                leaf("moved").at(f64::NAN, 0.0, 10.0, 10.0),
+            ],
+        )
+        .at(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(walk(tree, roomy()).text, "Window\nflat\nempty\nmoved\n");
+    }
+
+    #[test]
+    fn a_frame_needs_numbers_and_an_area() {
+        assert!(Frame::new(0.0, 0.0, 10.0, 10.0).is_some());
+        assert!(Frame::new(-300.0, -5.0, 10.0, 10.0).is_some());
+        assert!(Frame::new(0.0, 0.0, 0.0, 10.0).is_none());
+        assert!(Frame::new(0.0, 0.0, 10.0, -1.0).is_none());
+        assert!(Frame::new(f64::NAN, 0.0, 10.0, 10.0).is_none());
+        assert!(Frame::new(0.0, f64::INFINITY, 10.0, 10.0).is_none());
+        assert!(Frame::new(0.0, 0.0, f64::INFINITY, 10.0).is_none());
+    }
+
+    #[test]
+    fn frames_share_the_area_they_overlap_and_those_that_only_touch_are_apart() {
+        let frame = |x, y, width, height| Frame::new(x, y, width, height).expect("a frame");
+        let a = frame(0.0, 0.0, 100.0, 100.0);
+        let overlapping = frame(50.0, 80.0, 100.0, 100.0);
+        let touching = frame(0.0, 100.0, 100.0, 10.0);
+        let inside = frame(10.0, 10.0, 5.0, 5.0);
+        assert_eq!(a.cut(overlapping), Frame::new(50.0, 80.0, 50.0, 20.0));
+        assert_eq!(overlapping.cut(a), a.cut(overlapping));
+        assert_eq!(a.cut(touching), None);
+        assert_eq!(a.cut(inside), Some(inside));
     }
 }
