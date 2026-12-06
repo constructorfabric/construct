@@ -14,7 +14,6 @@ internal const val TRACKED_ONLY = "time-tracker:"
 
 internal const val NOT_CLASSIFIED = "Not classified"
 private const val OTHER_TASKS = "Other tasks"
-private const val OTHER = "Other"
 private const val NO_PRODUCT = "No product"
 private const val NO_TICKET = "No ticket"
 
@@ -91,8 +90,8 @@ internal fun List<TrackedTask>.weeks(): TrackedWeeks {
 
 /**
  * The tasks of both weeks, a task counted in both once, and the time of each activity. A week the computer did not
- * send counts as no time. Folded rows named "Other tasks" and activities "Other" and "Not classified" are no
- * project or activity of their own.
+ * send counts as no time. Folded rows named "Other tasks" are no task of their own, and "Not classified" is no
+ * activity.
  */
 internal fun trackedOf(
     last: TimeTrackerPeriod?,
@@ -122,7 +121,7 @@ internal fun trackedOf(
     val now = activityMinutes(current)
     val activities =
         (before.keys + now.keys)
-            .filter { it.isNotEmpty() && it != NOT_CLASSIFIED && it != OTHER }
+            .filter { it.isNotEmpty() && it != NOT_CLASSIFIED }
             .sorted()
             .associateWith { TrackedWeeks(thisWeek = now[it] ?: 0, lastWeek = before[it] ?: 0) }
     val projectsBefore = projectMinutes(last)
@@ -175,10 +174,14 @@ private const val KEY_PARTS = 5
 private const val TICKET_PART = 3
 private const val PROJECT_PART = 4
 
-/** The minutes of each activity of the period: the computer's totals, or the tasks' when it sent none. */
+/**
+ * The minutes of each activity of the period: its tasks' minutes, as the computer's page adds them, or the computer's
+ * totals when the list folded tasks it did not send whole.
+ */
 private fun activityMinutes(period: TimeTrackerPeriod?): Map<String, Int> {
     val totals = period?.byActivity.orEmpty()
-    return if (totals.isEmpty()) {
+    val folded = period?.tasks.orEmpty().any { it.name == OTHER_TASKS }
+    return if (totals.isEmpty() || !folded) {
         counted(period).groupBy { it.activity }.mapValues { (_, tasks) -> tasks.sumOf { it.minutes } }
     } else {
         totals.groupBy { it.activity }.mapValues { (_, same) -> same.sumOf { it.minutes } }

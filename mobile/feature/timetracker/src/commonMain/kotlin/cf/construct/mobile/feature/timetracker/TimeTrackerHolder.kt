@@ -286,13 +286,15 @@ class TimeTrackerHolder(
 
     private fun TimeTrackerState.withPeriod(period: TimeTrackerPeriod): TimeTrackerState {
         val tasks = period.tasks.sortedWith(compareBy({ -it.minutes }, { it.name }))
+        // A whole list adds up its tasks as the computer's page does; the totals stand in for tasks a folded one lacks.
+        val totals = if (tasks.any { it.name == OTHER_TASKS }) period.byActivity else emptyList()
         return copy(
             sent = true,
             totalMinutes = period.totalMinutes,
             sessionCount = period.sessionCount,
-            spent = spentRows(tasks, by, period.totalMinutes, period.byActivity),
+            spent = spentRows(tasks, by, period.totalMinutes, totals),
             tasks = tasks,
-            activities = activityGroups(tasks, period.activities, period.byActivity),
+            activities = activityGroups(tasks, period.activities, totals),
         )
     }
 

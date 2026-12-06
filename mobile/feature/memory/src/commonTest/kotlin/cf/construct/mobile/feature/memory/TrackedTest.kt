@@ -77,7 +77,7 @@ class TrackedTest {
     }
 
     @Test
-    fun theNamesLeaveOutFoldedRowsAndWorkNoActivityHolds() {
+    fun theNamesLeaveOutFoldedRowsAndNotClassifiedWork() {
         val tracked =
             trackedOf(
                 null,
@@ -92,7 +92,7 @@ class TrackedTest {
 
         // A project whose tasks were all folded still counts; the folded row gives no activity or product.
         assertEquals(listOf("Atlas", "Bravo", "No project"), tracked.names(PROJECT))
-        assertEquals(listOf("Planning"), tracked.names(ACTIVITY))
+        assertEquals(listOf("Other", "Planning"), tracked.names(ACTIVITY))
         assertEquals(listOf("Construct"), tracked.names(PRODUCT))
     }
 
@@ -117,19 +117,36 @@ class TrackedTest {
     }
 
     @Test
-    fun anActivityTakesTheTimeTheComputerTotalsEvenForTasksThePhoneWasNotSent() {
+    fun anActivityTakesTheTimeTheComputerTotalsForTasksTheFoldedListDidNotSend() {
         val tracked =
             trackedOf(
                 null,
                 week(
                     "2026-01-05",
                     task("Plan", "Atlas", "Planning", 30),
+                    task("Other tasks", "Atlas", "Other", 40),
                     byActivity = listOf(ActivityTotal("Planning", 50, 3, 4), ActivityTotal("Writing", 20, 1, 1)),
                 ),
             )
 
         assertEquals(listOf("Planning", "Writing"), tracked.names(ACTIVITY))
         assertEquals(TrackedWeeks(thisWeek = 50, lastWeek = 0), tracked.weeksOf(ACTIVITY, "Planning"))
+    }
+
+    @Test
+    fun anActivityOfAWholeListTakesTheMinutesOfItsTasksAsTheComputersPageAddsThem() {
+        val tracked =
+            trackedOf(
+                null,
+                week(
+                    "2026-01-05",
+                    task("Plan", "Atlas", "Planning", 30),
+                    task("Size", "Atlas", "Planning", 21),
+                    byActivity = listOf(ActivityTotal("Planning", 50, 2, 2)),
+                ),
+            )
+
+        assertEquals(TrackedWeeks(thisWeek = 51, lastWeek = 0), tracked.weeksOf(ACTIVITY, "Planning"))
     }
 
     private val linkedTracked =

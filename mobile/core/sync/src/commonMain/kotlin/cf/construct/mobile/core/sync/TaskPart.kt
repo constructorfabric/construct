@@ -35,11 +35,14 @@ internal fun TimeTrackerPeriod.withWholeTasks(parts: List<TaskPart>): TimeTracke
     return readOrNull { copy(tasks = tasksOf(mine.flatMap { it.tasks }, totalMinutes)) } ?: this
 }
 
-/** The tasks of a period, their minutes whole and adding up to its total. */
+/** The tasks of a period, their minutes whole and adding up to its total; a task of no whole minute is left out. */
 internal fun tasksOf(
     raw: List<JsonObject>,
     total: Int?,
 ): List<TrackerTask> {
     val whole = wholeMinutes(raw.map { it.decimal("minutes") ?: 0.0 }, total)
-    return raw.map(::trackerTask).mapIndexed { index, task -> task.copy(minutes = whole[index]) }
+    return raw.map(::trackerTask).mapIndexed { index, task -> task.copy(minutes = whole[index]) }.filter {
+        it.minutes >
+            0
+    }
 }

@@ -278,6 +278,35 @@ class TimeTrackerHolderTest {
         }
 
     @Test
+    fun theActivitiesAddUpTheirTasksWhenTheListIsWhole() =
+        runTest {
+            val copy = copy()
+            copy.held[TrackerSpan.DAY to "2026-11-18"] =
+                TimeTrackerPeriod(
+                    TrackerSpan.DAY,
+                    "2026-11-18",
+                    120,
+                    3,
+                    listOf(DayMinutes("2026-11-18", 120)),
+                    tasks,
+                    listOf(TrackerActivity("Market research", "Identify"), TrackerActivity("Planning", "Plan")),
+                    listOf(ActivityTotal("Planning", 91, 2, 3), ActivityTotal("Market research", 29, 1, 1)),
+                )
+            val holder = holder(copy)
+            runCurrent()
+
+            holder.showBy(SpentBy.ACTIVITY)
+            runCurrent()
+            val state = holder.state.value
+            assertEquals(listOf("Planning" to 90, "Market research" to 30), state.spent.map { it.name to it.minutes })
+            assertEquals(listOf(2, 1), state.spent.map { it.tasks })
+            assertEquals(
+                listOf("Market research" to 30, "Planning" to 90),
+                state.activities.flatMap { group -> group.rows.map { it.name to it.minutes } },
+            )
+        }
+
+    @Test
     fun aRowOrATaskOpensItsSessionsTheEarliestFirstAndSaysWhenNoneWereSent() =
         runTest {
             val copy = copy()

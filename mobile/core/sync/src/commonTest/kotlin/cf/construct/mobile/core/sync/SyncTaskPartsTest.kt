@@ -33,8 +33,9 @@ class SyncTaskPartsTest {
     )!!
 
     @Test
-    fun everyPartOfThePeriodReplacesItsFoldedListAndTheMinutesStillAddUp() {
-        val parts = listOf(part(1, task("Size", 9.8)), part(0, task("Plan", 10.4), task("Mail", 9.8)))
+    fun everyPartOfThePeriodReplacesItsFoldedListWithoutTasksOfNoMinuteAndTheMinutesStillAddUp() {
+        val parts =
+            listOf(part(1, task("Size", 9.8), task("Peek", 0.0)), part(0, task("Plan", 10.4), task("Mail", 9.8)))
         val whole = folded.withWholeTasks(parts)
 
         assertEquals(listOf("Plan", "Mail", "Size"), whole.tasks.map { it.name })
