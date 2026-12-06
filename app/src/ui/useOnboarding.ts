@@ -6,7 +6,8 @@ import type { AgentStatus } from '../agent-status';
  * Construct up now; nothing is collected. `later`: the answer was Later, nothing is saved and the
  * question comes back at the next start. `pick`: the question of what may be read, and nothing
  * is collected until it is answered. `read`: the answer was Allow; the tools it names are shown
- * with how they stand and the first read of the recent sessions starts by itself. `declined`: the answer was no, and the walk-through ends there.
+ * with how they stand and the first read of the recent sessions starts by itself. `declined`: the
+ * answer was no, and the walk-through ends there.
  */
 export type OnboardingStage = 'start' | 'later' | 'pick' | 'read' | 'declined';
 
@@ -31,9 +32,9 @@ export interface OnboardingState {
 /**
  * The state of the first-run walk-through. It lives above the chat page, so the person can look at
  * another page and come back to the same step. `sources` is what the agent asks about, or null
- * while it asks nothing. Either answer moves the walk-through on only after the agent saved it; when the
- * agent refuses, the question stays open with the error, so the text never promises what was
- * not saved.
+ * while it asks nothing. Either answer moves the walk-through on only after the agent saved it;
+ * when the agent refuses, the question stays open with the error, so the text never promises
+ * what was not saved.
  */
 export function useOnboarding(
   sources: readonly string[] | null,
@@ -80,7 +81,13 @@ export function useOnboarding(
     error,
     starting,
     answer,
-    begin: () => setStage('pick'),
-    later: () => setStage('later'),
+    begin: () => {
+      setError(null);
+      setStage('pick');
+    },
+    later: () => {
+      setError(null);
+      setStage('later');
+    },
   };
 }

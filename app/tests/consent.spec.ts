@@ -104,37 +104,45 @@ test('on first start the greeting asks whether to set up, then the question list
 test('Allow saves exactly the sources kept on, connects them and opens Memory', async ({
   session,
 }) => {
-  await unanswered(session);
-  await inApp(session, async (page) => {
-    await sayYes(page);
-    for (const source of ['claude_code', 'chatgpt', 'claude_app']) {
-      await tick(page, source);
-    }
-    await expect(sourceBox(page, 'codex')).not.toBeChecked();
-    // On a new install the saved switch is on, so the agent takes the answer at once, host or not.
-    await expect(page.locator('#consent-starting')).toHaveCount(0);
-    await page.locator('#consent-allow').click();
-    await expect(pick(page)).toBeHidden();
-    await expect(page.locator('#onboarding-connect')).toBeVisible();
-    await expect(page.locator('#onboarding-connect [data-source="codex"]')).toHaveCount(0);
-    await expect(page.locator('#onboarding-connect [data-source="claude-code"]')).toBeVisible();
-    // The person has agreed: the first read follows with no button to press.
-    await expect(page.locator('#onboarding-read')).toBeVisible();
-    await expect(page.locator('#onboarding-to-read')).toHaveCount(0);
-    await expect(page.locator('#onboarding-start-read')).toHaveCount(0);
-    await page.locator('#onboarding-skip-read').click();
-    await expect(memory(page)).toBeVisible();
-    expect(saved(session)).toMatchObject({
-      answered: true,
-      collection: {
-        enabled: true,
-        claude_code: true,
-        codex: false,
-        chatgpt: true,
-        claude_app: true,
-      },
-    });
-  });
+  const agent = standIn();
+  await withStandIn(
+    session,
+    (line) => standInReply(agent, line),
+    async (page) => {
+      await expect(start(page)).toBeVisible();
+      await answerStart(page, 'yes');
+      await expect(pick(page)).toBeVisible();
+      for (const source of ['claude_code', 'chatgpt', 'claude_app']) {
+        await tick(page, source);
+      }
+      await expect(sourceBox(page, 'codex')).not.toBeChecked();
+      // On a new install the saved switch is on, so the agent takes the answer at once, host or not.
+      await expect(page.locator('#consent-starting')).toHaveCount(0);
+      await page.locator('#consent-allow').click();
+      await expect(pick(page)).toBeHidden();
+      await expect(page.locator('#onboarding-connect')).toBeVisible();
+      await expect(page.locator('#onboarding-connect [data-source="codex"]')).toHaveCount(0);
+      await expect(page.locator('#onboarding-connect [data-source="claude-code"]')).toBeVisible();
+      // The person has agreed: the first read follows with no button to press.
+      await expect(page.locator('#onboarding-read')).toBeVisible();
+      await expect(page.locator('#onboarding-to-read')).toHaveCount(0);
+      await expect(page.locator('#onboarding-start-read')).toHaveCount(0);
+      await expect(page.locator('#onboarding-read-card')).toBeVisible();
+      expect(agent.starts).toHaveLength(1);
+      await page.locator('#onboarding-skip-read').click();
+      await expect(memory(page)).toBeVisible();
+      expect(agent.sets.at(-1)).toMatchObject({
+        answered: true,
+        collection: {
+          enabled: true,
+          claude_code: true,
+          codex: false,
+          chatgpt: true,
+          claude_app: true,
+        },
+      });
+    },
+  );
 });
 
 test('after the onboarding ran, a second start skips it', async ({ session }) => {
@@ -198,7 +206,9 @@ test('Later saves nothing, and the question comes back at the next start', async
   });
 });
 
-test('a Never the agent refuses shows the error and keeps the question', async ({ session }) => {
+test('a Never the agent refuses shows the error, keeps the question, and Yes then shows none', async ({
+  session,
+}) => {
   const agent = standIn({ refuse: true });
   await withStandIn(
     session,
@@ -209,6 +219,10 @@ test('a Never the agent refuses shows the error and keeps the question', async (
       await expect(page.locator('#consent-error')).toContainText('cannot be written');
       await expect(page.locator('#onboarding-declined')).toHaveCount(0);
       await expect(start(page)).toBeVisible();
+      agent.refuse = false;
+      await answerStart(page, 'yes');
+      await expect(pick(page)).toBeVisible();
+      await expect(page.locator('#consent-error')).toHaveCount(0);
     },
   );
 });
@@ -228,13 +242,15 @@ test('a person who already answered is not asked', async ({ session }) => {
  */
 interface StandIn {
   readonly sources: readonly string[];
-  readonly refuse: boolean;
+  refuse: boolean;
   readonly switchOn: boolean;
   oldReads: number;
   host: 'starting' | 'ready' | undefined;
   pid: number;
   /** The `settings-set` lines the window sent, parsed. */
   readonly sets: Record<string, unknown>[];
+  /** The `dashboard-setup-start` lines the window sent; the first read answers as running after one. */
+  readonly starts: string[];
 }
 
 function standIn(overrides: Partial<StandIn> = {}): StandIn {
@@ -246,6 +262,7 @@ function standIn(overrides: Partial<StandIn> = {}): StandIn {
     host: undefined,
     pid: 42,
     sets: [],
+    starts: [],
     ...overrides,
   };
 }
@@ -273,8 +290,19 @@ function standInReply(agent: StandIn, line: string): string {
       ? JSON.stringify({ error: 'the settings file cannot be written' })
       : settingsReply(true, { supported: true, on: true });
   }
+  if (line.startsWith('dashboard-setup-start')) {
+    agent.starts.push(line);
+    return JSON.stringify({
+      state: 'reading_and_building',
+      sessions: 0,
+      text_bytes: 0,
+      sent: 0,
+      received: 0,
+    });
+  }
   if (line === 'dashboard-setup-status') {
-    return JSON.stringify({ state: 'idle', sessions: 0, text_bytes: 0, sent: 0, received: 0 });
+    const state = agent.starts.length === 0 ? 'idle' : 'reading_and_building';
+    return JSON.stringify({ state, sessions: 0, text_bytes: 0, sent: 0, received: 0 });
   }
   return runningReply({
     pid: agent.pid,
