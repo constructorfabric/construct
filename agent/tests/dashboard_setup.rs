@@ -1358,8 +1358,9 @@ fn the_findings_are_kept_as_facts_through_the_route_of_the_prompts() {
 }
 
 #[test]
-fn facts_the_host_took_before_it_refused_are_counted_and_the_reason_is_shown() {
-    // Findings long enough for three messages; the host takes the first, then refuses.
+fn a_message_the_host_refuses_is_dropped_and_counted_and_the_ones_behind_it_are_sent() {
+    // Findings long enough for three messages; the host takes the first, refuses the second for
+    // itself, and takes the rest.
     let mut long = findings();
     long["mappings"] = json!(
         (0..40)
@@ -1380,12 +1381,14 @@ fn facts_the_host_took_before_it_refused_are_counted_and_the_reason_is_shown() {
     stand.rig.host.answer(422, "{}");
     stand.ask("dashboard-setup-start");
     let done = stand.wait_for_state("done");
-    assert_eq!(done["facts"]["stored"], 1, "{done}");
-    assert!(
-        done["facts"]["error"].as_str().unwrap().contains("422"),
-        "{done}"
-    );
-    assert_eq!(stand.rig.host.count(), 2);
+    let sent = stand.rig.host.count();
+    assert!(sent >= 3, "{sent}");
+    // Each message after the refused one is sent, and each is stored once.
+    assert_eq!(done["facts"]["stored"], (sent - 1) as u64, "{done}");
+    assert_eq!(done["facts"]["waiting"], 0, "{done}");
+    let error = done["facts"]["error"].as_str().unwrap();
+    assert!(error.contains("422"), "{done}");
+    assert!(error.contains("dropped"), "{done}");
 }
 
 #[test]
@@ -1747,6 +1750,12 @@ fn memory_erase_reaches_the_job_through_the_list_of_the_agents_own_stores() {
     let aside = json!({ "dashboard": stand.read(ACTIVITY_FILE), "findings": stand.read("findings.json"),
         "report": stand.read("setup-report.md") });
     std::fs::write(data.join("setup-before.json"), aside.to_string()).unwrap();
+    // Facts the host did not take, as a run that ended on a timeout would leave them.
+    std::fs::write(
+        data.join("setup-facts-waiting.json"),
+        json!({ "corrections": [], "lines": ["I run the tests before I push."] }).to_string(),
+    )
+    .unwrap();
 
     let manager = construct_agent::manage::Manager::open_with(
         data,
@@ -1771,7 +1780,12 @@ fn memory_erase_reaches_the_job_through_the_list_of_the_agents_own_stores() {
     );
     let failed = stores.erase();
     assert!(failed.is_empty(), "{failed:?}");
-    for file in ["setup-baseline.json", "setup-before.json", STATE_FILE] {
+    for file in [
+        "setup-baseline.json",
+        "setup-before.json",
+        "setup-facts-waiting.json",
+        STATE_FILE,
+    ] {
         assert!(!data.join(file).exists(), "{file}");
     }
 }

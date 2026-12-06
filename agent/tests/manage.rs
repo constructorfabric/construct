@@ -12,14 +12,14 @@ use std::time::{Duration, Instant};
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::chat::Link;
 use construct_agent::host::Connection;
-use construct_agent::manage::{CONTEXT_TURNS, Manager, Timing};
+use construct_agent::manage::{CONTEXT_TURNS, Correction, Manager, Timing};
 use construct_agent::records::{FileSink, Progress, Sink};
 use construct_agent::settings::{Settings, Update};
 use serde_json::{Value, json};
 
 mod common;
 
-use common::fake_host::{FakeHost, NO_CHANGE, TOKEN};
+use common::fake_host::{FakeHost, NO_CHANGE, STORED, TOKEN};
 use common::stand::{timing, wait_for};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1001,4 +1001,140 @@ fn a_call_that_timed_out_is_not_sent_again() {
     assert_eq!(host.count(), 1, "a call that may have run was sent again");
     assert_eq!(journal_marks(stand.data()), 1);
     assert_eq!(manage.status()["live"]["queued"], 0);
+}
+
+/// What the host answers when its model ran out of time: nothing stored, and the reason.
+const TIMEOUT: &str =
+    r#"{"outcome":"nothing_changed","reason":"timeout","added":0,"replaced":0,"removed":0}"#;
+
+/// A line of `size` characters that starts with `tag`; at 400 each fills a message of its own, at
+/// 240 two share one.
+fn line_of(tag: &str, size: usize) -> String {
+    format!("{tag}{}", "x".repeat(size - tag.len()))
+}
+
+fn lines_of(tags: &[&str], size: usize) -> Vec<String> {
+    tags.iter().map(|tag| line_of(tag, size)).collect()
+}
+
+#[test]
+fn a_message_the_host_refuses_for_itself_is_left_out_and_the_ones_behind_it_are_sent() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    host.answer(200, STORED);
+    host.answer(422, "{}");
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    let done = manage.remember(&lines_of(&["a", "b", "c"], 400), &|| true);
+    assert_eq!(done.error, None);
+    assert_eq!(done.stored, 2);
+    // The refused line is dealt with: the caller does not send it again.
+    assert_eq!(done.done, 3);
+    let refused = done.refused.unwrap();
+    assert_eq!(refused.count, 1);
+    assert!(refused.reason.contains("422"), "{}", refused.reason);
+    assert_eq!(host.count(), 3);
+}
+
+#[test]
+fn every_line_of_a_refused_message_is_counted_as_refused() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    host.answer(413, "{}");
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    // Two lines to a message, and a third in a message of its own.
+    let mut lines = lines_of(&["a", "b"], 240);
+    lines.push(line_of("c", 400));
+    let done = manage.remember(&lines, &|| true);
+    assert_eq!(done.done, 3);
+    assert_eq!(done.stored, 1);
+    assert_eq!(done.refused.unwrap().count, 2);
+    assert_eq!(host.count(), 2);
+}
+
+#[test]
+fn a_change_the_host_refuses_for_itself_is_left_out_and_the_ones_behind_it_are_sent() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    host.answer(422, "{}");
+    host.answer(200, NO_CHANGE);
+    host.answer(200, NO_CHANGE);
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    let changes = [
+        Correction::Replace {
+            old: "one".into(),
+            new: "two".into(),
+        },
+        Correction::Remove {
+            old: "three".into(),
+        },
+        Correction::Replace {
+            old: "four".into(),
+            new: "five".into(),
+        },
+    ];
+    let done = manage.correct(&changes, &|| true);
+    assert_eq!(done.error, None);
+    assert_eq!(done.done, 3);
+    assert_eq!(done.refused.unwrap().count, 1);
+    // The refused replace says nothing as a statement; the one that changed nothing does.
+    assert_eq!(done.unmatched, ["five"]);
+    assert_eq!(host.count(), 3);
+}
+
+#[test]
+fn a_timeout_inside_one_call_is_taken_by_the_lines_of_the_messages_before_it() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    host.answer(200, STORED);
+    host.answer(200, STORED);
+    // The third message times out on each of its tries.
+    for _ in 0..3 {
+        host.answer(200, TIMEOUT);
+    }
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    // Two lines to a message: the messages hold a and b, c and d, e.
+    let lines = lines_of(&["a", "b", "c", "d", "e"], 240);
+    let done = manage.remember(&lines, &|| true);
+    assert!(
+        done.error.as_deref().unwrap().contains("timeout"),
+        "{done:?}"
+    );
+    assert_eq!(done.stored, 2);
+    assert_eq!(done.done, 4);
+    assert_eq!(host.count(), 5);
+    assert_eq!(host.messages()[1], format!("{}\n{}", lines[2], lines[3]));
+    // The line left is sent alone when the caller sends the rest.
+    let rest = manage.remember(&lines[done.done..], &|| true);
+    assert_eq!(rest.error, None);
+    assert_eq!(rest.done, 1);
+    assert_eq!(host.messages().last().unwrap(), &lines[4]);
+}
+
+#[test]
+fn a_message_the_host_may_have_stored_is_not_taken_and_is_sent_again_with_the_rest() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    host.answer(200, STORED);
+    host.answer(
+        503,
+        r#"{"detail":"The write was sent, but its result is unknown: it may have been stored."}"#,
+    );
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    let lines = lines_of(&["a", "b"], 400);
+    let done = manage.remember(&lines, &|| true);
+    assert!(done.error.is_some(), "{done:?}");
+    // The first line is taken; the second is for the caller to send again.
+    assert_eq!(done.done, 1);
+    assert_eq!(done.refused, None);
+    let again = manage.remember(&lines[done.done..], &|| true);
+    assert_eq!(again.error, None);
+    assert_eq!(again.done, 1);
+    let said = host.messages();
+    assert_eq!(said.len(), 3);
+    assert_eq!(said[1], said[2]);
 }

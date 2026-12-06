@@ -84,9 +84,11 @@ impl Profile for HostProfile {
 
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Result<u64, String> {
         let done = self.manager.remember(lines, go);
-        match done.error {
-            Some(error) => Err(error),
-            None => Ok(done.stored),
+        // A line the host refused is not stored: it is no success.
+        match (done.error, done.refused) {
+            (Some(error), _) => Err(error),
+            (None, Some(refused)) => Err(refused.reason),
+            (None, None) => Ok(done.stored),
         }
     }
 }
