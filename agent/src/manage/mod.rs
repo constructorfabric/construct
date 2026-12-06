@@ -36,7 +36,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use connectors::{Registry, Role, Turn, compare_times};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::chat::Link;
@@ -99,18 +99,27 @@ impl Default for Timing {
 }
 
 /// `lines` joined into messages, each of at most [`FACTS_MESSAGE_LIMIT`] characters when a line is
-/// short enough, and none empty.
-fn pack(lines: &[String]) -> Vec<String> {
-    let mut messages: Vec<String> = Vec::new();
-    for line in lines.iter().filter(|l| !l.trim().is_empty()) {
+/// short enough, and none empty. Each message comes with how many of `lines`, counted from the
+/// first, it and the messages before it hold: an empty line that was dropped counts with the
+/// message before it.
+fn pack(lines: &[String]) -> Vec<(String, usize)> {
+    let mut messages: Vec<(String, usize)> = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if line.trim().is_empty() {
+            if let Some((_, upto)) = messages.last_mut() {
+                *upto = at + 1;
+            }
+            continue;
+        }
         match messages.last_mut() {
-            Some(last)
+            Some((last, upto))
                 if last.chars().count() + 1 + line.chars().count() <= FACTS_MESSAGE_LIMIT =>
             {
                 last.push('\n');
                 last.push_str(line);
+                *upto = at + 1;
             }
-            _ => messages.push(line.clone()),
+            _ => messages.push((line.clone(), at + 1)),
         }
     }
     messages
@@ -659,7 +668,8 @@ impl Manager {
 }
 
 /// A change to a fact the profile holds, for [`Manager::correct`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Correction {
     /// The fact `old` is now `new`.
     Replace { old: String, new: String },
@@ -686,6 +696,10 @@ impl Correction {
 pub struct Remembered {
     pub stored: u64,
     pub error: Option<String>,
+    /// How many of the lines or changes it was given, from the first, the route took: it stored
+    /// them or changed nothing. Without an `error` that is all of them; with one, the rest were
+    /// not sent, or the route may not have taken them, and are for the caller to send again.
+    pub done: usize,
     /// The new texts of the replaces of [`Manager::correct`] that changed nothing.
     pub unmatched: Vec<String>,
 }
@@ -1197,7 +1211,16 @@ impl Inner {
     }
 
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
-        self.send_each(&pack(lines), go).0
+        let packed = pack(lines);
+        let messages: Vec<String> = packed.iter().map(|(message, _)| message.clone()).collect();
+        let mut done = self.send_each(&messages, go).0;
+        // From the messages the route took to the lines they hold.
+        done.done = match (&done.error, done.done) {
+            (None, _) => lines.len(),
+            (Some(_), 0) => 0,
+            (Some(_), taken) => packed[taken - 1].1,
+        };
+        done
     }
 
     fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
@@ -1240,6 +1263,7 @@ impl Inner {
                     break;
                 }
             }
+            done.done = at + 1;
         }
         (done, unchanged)
     }
@@ -1368,9 +1392,24 @@ mod tests {
         ];
         let messages = pack(&lines);
         assert_eq!(messages.len(), 2);
-        assert!(messages[0].chars().count() <= FACTS_MESSAGE_LIMIT);
-        assert_eq!(messages[0], format!("{line}\n{line}"));
-        assert_eq!(messages[1], "last");
+        assert!(messages[0].0.chars().count() <= FACTS_MESSAGE_LIMIT);
+        assert_eq!(messages[0].0, format!("{line}\n{line}"));
+        assert_eq!(messages[1].0, "last");
         assert!(pack(&[]).is_empty());
+    }
+
+    #[test]
+    fn each_packed_message_says_how_many_lines_it_and_the_ones_before_it_hold() {
+        let line = "x".repeat(FACTS_MESSAGE_LIMIT / 2 - 1);
+        let lines = vec![
+            line.clone(),
+            String::new(),
+            line.clone(),
+            "last".to_owned(),
+            "  ".to_owned(),
+        ];
+        let upto: Vec<usize> = pack(&lines).into_iter().map(|(_, upto)| upto).collect();
+        // A dropped empty line counts with the message before it.
+        assert_eq!(upto, [3, 5]);
     }
 }

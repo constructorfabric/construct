@@ -1747,6 +1747,12 @@ fn memory_erase_reaches_the_job_through_the_list_of_the_agents_own_stores() {
     let aside = json!({ "dashboard": stand.read(ACTIVITY_FILE), "findings": stand.read("findings.json"),
         "report": stand.read("setup-report.md") });
     std::fs::write(data.join("setup-before.json"), aside.to_string()).unwrap();
+    // Facts the host did not take, as a run that ended on a timeout would leave them.
+    std::fs::write(
+        data.join("setup-facts-waiting.json"),
+        json!({ "corrections": [], "lines": ["I run the tests before I push."] }).to_string(),
+    )
+    .unwrap();
 
     let manager = construct_agent::manage::Manager::open_with(
         data,
@@ -1771,7 +1777,12 @@ fn memory_erase_reaches_the_job_through_the_list_of_the_agents_own_stores() {
     );
     let failed = stores.erase();
     assert!(failed.is_empty(), "{failed:?}");
-    for file in ["setup-baseline.json", "setup-before.json", STATE_FILE] {
+    for file in [
+        "setup-baseline.json",
+        "setup-before.json",
+        "setup-facts-waiting.json",
+        STATE_FILE,
+    ] {
         assert!(!data.join(file).exists(), "{file}");
     }
 }

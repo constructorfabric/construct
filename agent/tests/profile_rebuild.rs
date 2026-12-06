@@ -48,6 +48,11 @@ struct State {
     refused: u32,
     /// The `add_node_kind` changes taken, by kind name.
     added: Vec<String>,
+    /// A message that holds this text is answered as the host does when its model ran out of time:
+    /// nothing is stored, and the reason is `timeout`.
+    timeout_on: Option<String>,
+    /// Every message the route got, in order, the ones that timed out included.
+    messages: Vec<String>,
 }
 
 /// A host that holds a profile.
@@ -188,6 +193,18 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
                 return (409, "{}".into());
             }
             let message = body["message"].as_str().unwrap_or_default().to_owned();
+            state.messages.push(message.clone());
+            if state
+                .timeout_on
+                .as_deref()
+                .is_some_and(|text| message.contains(text))
+            {
+                return (
+                    200,
+                    r#"{"outcome":"nothing_changed","reason":"timeout","added":0,"replaced":0,"removed":0}"#
+                        .into(),
+                );
+            }
             if let Some(outcome) = correct(&mut state, &message) {
                 return (
                     200,
@@ -728,21 +745,268 @@ fn a_full_read_without_facts_reads_every_session_again() {
     assert_eq!(last["read"]["new_sessions"], 3, "{last}");
 }
 
+/// How many facts the status of a run says wait for a later run.
+fn waiting(status: &Value) -> u64 {
+    status["facts"]["waiting"].as_u64().unwrap()
+}
+
+/// A read of the stand while its host times out on every fact; how many facts wait after it. The
+/// session of the stand also finds trackers and repositories, which are facts of the same read.
+fn read_that_times_out(stand: &Stand) -> u64 {
+    time_out(stand);
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    let waiting = waiting(&done);
+    assert!(waiting >= 2, "{done}");
+    waiting
+}
+
+/// The file of the facts that wait, in the data directory.
+fn waiting_file(stand: &Stand) -> std::path::PathBuf {
+    stand.rig.data.join("setup-facts-waiting.json")
+}
+
+/// A host whose model runs out of time on every fact it is sent.
+fn time_out(stand: &Stand) {
+    stand.host.state.lock().unwrap().timeout_on = Some("I ".into());
+}
+
+fn take_again(stand: &Stand) {
+    stand.host.state.lock().unwrap().timeout_on = None;
+}
+
+fn erasures(stand: &Stand) -> usize {
+    let state = stand.host.state.lock().unwrap();
+    state
+        .events
+        .iter()
+        .filter(|e| *e == "erasure requested")
+        .count()
+}
+
 #[test]
-fn a_host_that_does_not_take_the_facts_leaves_no_state_so_the_next_read_is_a_full_one() {
+fn a_full_read_whose_facts_time_out_keeps_the_read_and_the_next_run_sends_them_without_the_model() {
+    let stand = patterns_stand();
+    time_out(&stand);
+    let first = stand.read();
+    assert_eq!(first["state"], "done", "{first}");
+    assert_eq!(first["read"]["full"], true, "{first}");
+    assert_eq!(first["facts"]["stored"], 0, "{first}");
+    assert!(
+        first["facts"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("timeout"),
+        "{first}"
+    );
+    let waited = waiting(&first);
+    assert!(waited >= 2, "{first}");
+    // The read stays, and the host has stored nothing.
+    let kept = stand.kept().unwrap();
+    assert!(waiting_file(&stand).exists());
+    {
+        let state = stand.host.state.lock().unwrap();
+        assert!(!state.facts.contains(&RULE.to_string()));
+        assert!(!state.facts.contains(&REVIEW.to_string()));
+    }
+
+    take_again(&stand);
+    let asked = stand.model.asked.lock().unwrap().len();
+    let next = stand.read();
+    assert_eq!(next["state"], "done", "{next}");
+    assert_eq!(next["read"]["full"], false, "{next}");
+    assert_eq!(next["read"]["new_sessions"], 0, "{next}");
+    // No call of the model: the facts that waited are all that is sent.
+    assert_eq!(stand.model.asked.lock().unwrap().len(), asked);
+    assert_eq!(next["facts"]["stored"], waited, "{next}");
+    assert!(next["facts"].get("error").is_none(), "{next}");
+    assert_eq!(waiting(&next), 0, "{next}");
+    assert!(!waiting_file(&stand).exists());
+    assert_eq!(stand.kept().unwrap(), kept);
+    // The profile was not wiped again, and each fact is there once.
+    assert_eq!(erasures(&stand), 1);
+    {
+        let state = stand.host.state.lock().unwrap();
+        assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+        assert_eq!(state.facts.iter().filter(|f| *f == REVIEW).count(), 1);
+    }
+
+    // Nothing waits any more: a run after it does not send the patterns again.
+    let idle = stand.read();
+    assert_eq!(idle["state"], "done", "{idle}");
+    assert_eq!(waiting(&idle), 0, "{idle}");
+    let state = stand.host.state.lock().unwrap();
+    assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+    assert_eq!(state.facts.iter().filter(|f| *f == REVIEW).count(), 1);
+}
+
+#[test]
+fn a_fact_the_host_did_not_take_waits_and_the_ones_it_took_are_not_sent_again() {
     let stand = patterns_stand();
     assert_eq!(stand.read()["state"], "done");
+    let kept = stand.kept().unwrap();
+    // The review is written again, and the tea is a pattern now. The host takes the correction of
+    // the review and runs out of time on the tea.
+    let rewritten = "I review every change before it is merged.";
+    stand
+        .model
+        .sentences
+        .lock()
+        .unwrap()
+        .insert(REVIEW.into(), rewritten.into());
+    stand.new_session("labsess-02");
+    stand.host.state.lock().unwrap().timeout_on = Some(TEA.into());
+    let second = stand.read();
+    assert_eq!(second["state"], "done", "{second}");
+    assert!(
+        second["facts"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("timeout"),
+        "{second}"
+    );
+    assert!(waiting(&second) >= 1, "{second}");
+    assert_ne!(stand.kept().unwrap(), kept);
+    {
+        let state = stand.host.state.lock().unwrap();
+        assert_eq!(state.events.iter().filter(|e| *e == "replaced").count(), 1);
+        assert!(!state.facts.contains(&TEA.to_string()));
+    }
+
+    take_again(&stand);
+    let asked = stand.model.asked.lock().unwrap().len();
+    let third = stand.read();
+    assert_eq!(third["state"], "done", "{third}");
+    assert_eq!(third["read"]["new_sessions"], 0, "{third}");
+    assert_eq!(stand.model.asked.lock().unwrap().len(), asked);
+    assert!(third["facts"]["stored"].as_u64().unwrap() >= 1, "{third}");
+    assert!(third["facts"].get("error").is_none(), "{third}");
+    assert_eq!(waiting(&third), 0, "{third}");
+    let state = stand.host.state.lock().unwrap();
+    // The correction the host took went once; the tea is a fact, once.
+    assert_eq!(state.events.iter().filter(|e| *e == "replaced").count(), 1);
+    assert_eq!(
+        state
+            .messages
+            .iter()
+            .filter(|m| m.starts_with("Correction"))
+            .count(),
+        1
+    );
+    assert!(!state.facts.contains(&REVIEW.to_string()));
+    assert_eq!(state.facts.iter().filter(|f| *f == rewritten).count(), 1);
+    assert_eq!(state.facts.iter().filter(|f| *f == TEA).count(), 1);
+    assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+}
+
+#[test]
+fn a_pattern_written_again_while_its_fact_waits_is_changed_where_it_waits() {
+    let stand = patterns_stand();
+    let waited = read_that_times_out(&stand);
+    // The host is still out of time when the review is written again and the tea is a pattern.
+    let rewritten = "I review every change before it is merged.";
+    stand
+        .model
+        .sentences
+        .lock()
+        .unwrap()
+        .insert(REVIEW.into(), rewritten.into());
+    stand.new_session("labsess-02");
+    let second = stand.read();
+    assert_eq!(second["state"], "done", "{second}");
+    // The review waits as it was written last, and the tea waits too.
+    assert_eq!(waiting(&second), waited + 1, "{second}");
+
+    take_again(&stand);
+    let third = stand.read();
+    assert_eq!(third["read"]["new_sessions"], 0, "{third}");
+    assert_eq!(waiting(&third), 0, "{third}");
+    let state = stand.host.state.lock().unwrap();
+    // The host never held the first sentence of the review: it gets the last one, and no change.
+    assert!(!state.facts.contains(&REVIEW.to_string()));
+    assert_eq!(state.facts.iter().filter(|f| *f == rewritten).count(), 1);
+    assert_eq!(state.facts.iter().filter(|f| *f == TEA).count(), 1);
+    assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+    assert!(
+        !state
+            .events
+            .iter()
+            .any(|e| e == "replaced" || e == "removed")
+    );
+}
+
+#[test]
+fn a_host_that_refuses_the_facts_keeps_the_read_and_gets_them_when_it_takes_them() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    let kept = stand.kept().unwrap();
     stand.new_session("labsess-02");
     // Personalization is off in the host: it refuses every fact.
     stand.host.state.lock().unwrap().personalization = false;
     let done = stand.read();
     assert_eq!(done["state"], "done", "{done}");
     assert!(done["facts"]["error"].is_string(), "{done}");
-    assert!(stand.kept().is_none());
-    // The next read starts from nothing: the profile is wiped and every session is read.
+    assert!(waiting(&done) >= 1, "{done}");
+    assert_ne!(stand.kept().unwrap(), kept);
+    // The host takes facts again: the next read is not a full one, and sends the tea.
+    stand.host.state.lock().unwrap().personalization = true;
     let next = stand.read();
-    assert_eq!(next["read"]["full"], true, "{next}");
-    assert_eq!(next["read"]["new_sessions"], 4, "{next}");
+    assert_eq!(next["read"]["full"], false, "{next}");
+    assert_eq!(next["read"]["new_sessions"], 0, "{next}");
+    assert!(next["facts"]["stored"].as_u64().unwrap() >= 1, "{next}");
+    assert_eq!(waiting(&next), 0, "{next}");
+    let state = stand.host.state.lock().unwrap();
+    assert_eq!(state.facts.iter().filter(|f| *f == TEA).count(), 1);
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|e| *e == "erasure requested")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_facts_that_wait_stay_in_the_status_of_a_run_that_fails_before_it_sends_them() {
+    let stand = patterns_stand();
+    let waited = read_that_times_out(&stand);
+    let kept = stand.kept().unwrap();
+    // The setup session of the next run cannot be reached.
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    use_provider(&stand.rig.settings, closed);
+    let failed = stand.read();
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert_eq!(waiting(&failed), waited, "{failed}");
+    assert!(
+        failed["facts"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("timeout"),
+        "{failed}"
+    );
+    assert!(waiting_file(&stand).exists());
+    assert_eq!(stand.kept().unwrap(), kept);
+}
+
+#[test]
+fn a_full_read_drops_the_facts_that_wait_and_builds_the_profile_from_what_it_finds() {
+    let stand = patterns_stand();
+    read_that_times_out(&stand);
+    take_again(&stand);
+    let again = stand.read_as(r#"{"full": true}"#);
+    assert_eq!(again["state"], "done", "{again}");
+    assert_eq!(again["read"]["full"], true, "{again}");
+    assert_eq!(again["read"]["new_sessions"], 3, "{again}");
+    assert_eq!(waiting(&again), 0, "{again}");
+    assert!(!waiting_file(&stand).exists());
+    assert_eq!(erasures(&stand), 2);
+    let state = stand.host.state.lock().unwrap();
+    assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+    assert_eq!(state.facts.iter().filter(|f| *f == REVIEW).count(), 1);
 }
 
 #[test]
@@ -752,4 +1016,15 @@ fn an_erase_removes_the_state_of_the_read() {
     assert!(stand.kept().is_some());
     stand.job.erase().unwrap();
     assert!(stand.kept().is_none());
+}
+
+#[test]
+fn an_erase_removes_the_facts_that_wait() {
+    let stand = patterns_stand();
+    read_that_times_out(&stand);
+    assert!(waiting_file(&stand).exists());
+    stand.job.erase().unwrap();
+    assert!(!waiting_file(&stand).exists());
+    assert!(stand.kept().is_none());
+    assert!(stand.job.status().get("facts").is_none());
 }
