@@ -48,7 +48,7 @@ function numbersFor(line: string): string {
     : JSON.stringify({ error: 'not a request of the Time tracker' });
 }
 
-const names = (page: Page) => page.locator('#memory-cards h2');
+const names = (page: Page) => page.locator('#memory-cards h3');
 
 test('Memory lists the projects and activities the Time tracker counted, under its names', async ({
   session,
@@ -85,6 +85,7 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await screenshotBothThemes(page, 'memory-in-line-time-tracker');
 
       await openMemory(page).click();
+      await page.getByRole('tab', { name: /^Projects/ }).click();
       await expect(page.getByRole('tab', { name: /^Projects/ })).toContainText('2');
       await expect(names(page)).toHaveText(['Mobile app', 'Roadmap']);
       await expect(page.locator('#memory-found')).toHaveText('Construct found 2 projects');

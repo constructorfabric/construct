@@ -372,7 +372,7 @@ export function App(): ReactNode {
             <PageFrame
               layout={page === 'glasshouse' ? 'chat' : 'page'}
               spacing={page === 'settings' ? 'wide' : 'normal'}
-              width={page === 'dashboard' ? 'broad' : 'normal'}
+              width={page === 'dashboard' || page === 'memory' ? 'broad' : 'normal'}
               banner={banner}
             >
               {page === 'status' ? (
