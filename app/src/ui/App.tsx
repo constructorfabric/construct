@@ -89,8 +89,11 @@ export function App(): ReactNode {
   const compact = page === 'glasshouse' && !chatIsPage ? glasshouseCollapsed : collapsed;
   // The thing of Memory a suggestion's link opened; the sidebar's own Memory item opens the list.
   const [memoryThing, setMemoryThing] = useState<string | null>(null);
+  // A ticket of the tracker is open in the browser window over the page, beside the chat column.
+  const [ticketOnPage, setTicketOnPage] = useState(false);
   const openPage = (target: Page): void => {
     setMemoryThing(null);
+    setTicketOnPage(false);
     if (target === 'glasshouse' && (page !== 'glasshouse' || chatIsPage)) {
       setGlasshouseCollapsed(true);
     }
@@ -99,6 +102,10 @@ export function App(): ReactNode {
     setChatMode((mode) => (target === 'glasshouse' ? 'closed' : mode === 'page' ? 'side' : mode));
   };
   const showChat = (mode: ChatMode): void => {
+    // As the page the chat has the window beside it itself.
+    if (mode === 'page') {
+      setTicketOnPage(false);
+    }
     setChatMode(mode);
     setFocusToken((token) => token + 1);
   };
@@ -133,6 +140,12 @@ export function App(): ReactNode {
   const openLink = useCallback((address: string): void => {
     openLinkNow.current(address);
   }, []);
+  // A ticket of the tracker opens in the browser window beside the chat: over the page when the
+  // chat is a column beside it, else in the panel the chat has.
+  const openTicket = (address: string): void => {
+    openLink(address);
+    setTicketOnPage(!chatIsPage && constructPage(address) !== 'glasshouse');
+  };
   // On first start the chat walks the person through the tools, connecting them and the first
   // read. Nothing is collected until the first step is answered; the end opens Memory.
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
@@ -343,7 +356,11 @@ export function App(): ReactNode {
                 panel={linkPanel}
                 page={
                   linkPanel.page === 'time-tracker' ? (
-                    <DashboardPage status={status} onOpenSettings={() => openPage('settings')} />
+                    <DashboardPage
+                      status={status}
+                      onOpenSettings={() => openPage('settings')}
+                      onOpenLink={openLink}
+                    />
                   ) : null
                 }
               />
@@ -351,41 +368,54 @@ export function App(): ReactNode {
           </div>
         </ChatDock>
         {chatIsPage ? null : (
-          <PageFrame
-            layout={page === 'glasshouse' ? 'chat' : 'page'}
-            spacing={page === 'settings' ? 'wide' : 'normal'}
-            banner={banner}
-          >
-            {page === 'status' ? (
-              <StatusPage status={status} />
-            ) : page === 'dashboard' ? (
-              <DashboardPage status={status} onOpenSettings={() => openPage('settings')} />
-            ) : page === 'glasshouse' ? (
-              <GlasshousePage />
-            ) : page === 'suggestions' ? (
-              <SuggestionsPage
-                state={suggestions.state}
-                onDismiss={suggestions.dismiss}
-                onClose={suggestions.close}
-                onChoose={suggestions.choose}
-                onReply={suggestions.reply}
-                onOpenThing={(id) => {
-                  openPage('memory');
-                  setMemoryThing(id);
-                }}
-              />
-            ) : page === 'memory' ? (
-              <MemoryPage onOpenSettings={() => openPage('settings')} thing={memoryThing} />
-            ) : (
-              <SettingsPage
-                chat={chat}
-                erasing={erasing}
-                status={status}
-                onOpenDashboard={() => openPage('dashboard')}
-                onPairingClosed={setPairingCloseFailed}
-              />
-            )}
-          </PageFrame>
+          <div className={styles.pageArea}>
+            <PageFrame
+              layout={page === 'glasshouse' ? 'chat' : 'page'}
+              spacing={page === 'settings' ? 'wide' : 'normal'}
+              width={page === 'dashboard' ? 'broad' : 'normal'}
+              banner={banner}
+            >
+              {page === 'status' ? (
+                <StatusPage status={status} />
+              ) : page === 'dashboard' ? (
+                <DashboardPage
+                  status={status}
+                  onOpenSettings={() => openPage('settings')}
+                  onOpenLink={openTicket}
+                />
+              ) : page === 'glasshouse' ? (
+                <GlasshousePage />
+              ) : page === 'suggestions' ? (
+                <SuggestionsPage
+                  state={suggestions.state}
+                  onDismiss={suggestions.dismiss}
+                  onClose={suggestions.close}
+                  onChoose={suggestions.choose}
+                  onReply={suggestions.reply}
+                  onOpenThing={(id) => {
+                    openPage('memory');
+                    setMemoryThing(id);
+                  }}
+                />
+              ) : page === 'memory' ? (
+                <MemoryPage onOpenSettings={() => openPage('settings')} thing={memoryThing} />
+              ) : (
+                <SettingsPage
+                  chat={chat}
+                  erasing={erasing}
+                  status={status}
+                  onOpenDashboard={() => openPage('dashboard')}
+                  onPairingClosed={setPairingCloseFailed}
+                />
+              )}
+            </PageFrame>
+            {/* The page stays under the window with its day and view: closing the window gives it back. */}
+            {ticketOnPage && page === 'dashboard' && linkPanel.open ? (
+              <div className={styles.ticketWindow}>
+                <LinkPanel panel={linkPanel} page={null} />
+              </div>
+            ) : null}
+          </div>
         )}
         {chatMode === 'closed' && page !== 'glasshouse' ? (
           <AskBar onOpen={() => showChat('side')} />
