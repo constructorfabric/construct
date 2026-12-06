@@ -300,6 +300,14 @@ export function App(): ReactNode {
         <ChatDock
           mode={chatMode}
           banner={banner}
+          title={
+            chat.state.conversations.find(
+              (conversation) => conversation.id === activeThread(chat.state).conversation,
+            )?.title ?? ''
+          }
+          onExpand={() => {
+            showChat('page');
+          }}
           onClose={() => {
             setChatMode('closed');
           }}

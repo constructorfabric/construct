@@ -1,5 +1,5 @@
 import { Button, InputGroup, InputGroupTextarea, Tooltip, TooltipContent, TooltipTrigger } from '@gears-frontx/ui-kit';
-import { PanelLeftClose } from 'lucide-react';
+import { Maximize2, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './chat-dock.module.css';
@@ -20,15 +20,22 @@ const shortcutLabel = (): string => (onMac() ? '⌘J' : 'Ctrl+J');
 export function ChatDock({
   mode,
   banner,
+  title,
+  onExpand,
   onClose,
   children,
 }: {
   readonly mode: ChatMode;
   readonly banner: ReactNode;
+  /** The name of the open chat, for the head of the column. */
+  readonly title: string;
+  /** Opens the chat as the page. */
+  readonly onExpand: () => void;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }): ReactNode {
-  const label = t('ChatDock.Close', { shortcut: shortcutLabel() });
+  const hint = t('ChatDock.Close', { shortcut: shortcutLabel() });
+  const expandLabel = t('ChatDock.Expand');
   return (
     <section
       id="chat-dock"
@@ -39,22 +46,39 @@ export function ChatDock({
       {mode === 'page' && banner ? <div className={styles.banner}>{banner}</div> : null}
       {mode === 'side' ? (
         <header className={styles.head}>
-          <span className={styles.title}>{t('ChatDock.Title')}</span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  id="chat-close"
-                  variant="ghost"
-                  size="sm"
-                  icon={<PanelLeftClose />}
-                  aria-label={label}
-                  onClick={onClose}
-                />
-              }
-            />
-            <TooltipContent side="bottom">{label}</TooltipContent>
-          </Tooltip>
+          <span className={styles.title}>{title === '' ? t('ConversationList.New') : title}</span>
+          <div className={styles.actions}>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    id="chat-expand"
+                    variant="ghost"
+                    size="sm"
+                    icon={<Maximize2 />}
+                    aria-label={expandLabel}
+                    onClick={onExpand}
+                  />
+                }
+              />
+              <TooltipContent side="bottom">{expandLabel}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    id="chat-close"
+                    variant="ghost"
+                    size="sm"
+                    icon={<X />}
+                    aria-label={t('ChatDock.CloseLabel')}
+                    onClick={onClose}
+                  />
+                }
+              />
+              <TooltipContent side="bottom">{hint}</TooltipContent>
+            </Tooltip>
+          </div>
         </header>
       ) : null}
       {children}

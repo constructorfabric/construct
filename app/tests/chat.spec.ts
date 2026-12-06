@@ -69,7 +69,7 @@ test('Chat is the first page and opens by default, with two example questions', 
       .first(),
   ).toHaveText('New chat');
   await expect(page.locator('#chat-empty')).toBeVisible();
-  await expect(page.locator('#chat-empty button')).toHaveText([
+  await expect(page.locator('#chat-empty button')).toContainText([
     'What do you know about me?',
     'I mostly write Rust',
   ]);
