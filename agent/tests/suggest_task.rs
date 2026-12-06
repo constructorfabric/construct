@@ -569,6 +569,109 @@ async fn create_a_task_records_the_task_and_implement_it_goes_on_in_the_same_fol
 }
 
 #[tokio::test]
+async fn with_no_link_create_a_task_and_implement_it_run_in_the_folder_that_has_the_ticket_skill() {
+    let rig = Rig::new();
+    rig.find("s1", request(&json!({}))).await;
+    let id = rig.only().id;
+    // The folder where the person works most has no ticket skill; the folder with the skills has
+    // fewer sessions. The request links to no repository.
+    let busy = rig.root.join("work/busy");
+    std::fs::create_dir_all(&busy).unwrap();
+    for name in ["create-ticket", "refine-task"] {
+        let skill = rig.atlas.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "# skill\n").unwrap();
+    }
+    let folder = |path: &std::path::Path, recent| FolderInfo {
+        folder: path.to_string_lossy().into_owned(),
+        remotes: Vec::new(),
+        recent,
+    };
+    let context = Context {
+        folders: vec![folder(&busy, 13), folder(&rig.atlas, 3)],
+        ..Context::default()
+    };
+    let claude = rig.claude();
+
+    let first = rig
+        .suggest
+        .run_option(&id, "create_task", &context, &claude)
+        .await
+        .unwrap();
+    assert_eq!(first.folder, rig.atlas.to_string_lossy());
+    assert!(
+        rig.prompt(1).contains("use the skill `create-ticket`"),
+        "{}",
+        rig.prompt(1)
+    );
+    // Implement it goes on in the folder that has the skill that refines a task.
+    let second = rig
+        .suggest
+        .run_option(&id, "implement", &context, &claude)
+        .await
+        .unwrap();
+    assert_eq!(second.folder, rig.atlas.to_string_lossy());
+    assert!(
+        rig.prompt(2).contains("use the skill `refine-task`"),
+        "{}",
+        rig.prompt(2)
+    );
+    // Do it needs no ticket skill: it stays where the person works most.
+    let other = Rig::new();
+    other.find("s1", request(&json!({}))).await;
+    let other_id = other.only().id;
+    let busy = other.root.join("work/busy");
+    std::fs::create_dir_all(&busy).unwrap();
+    for name in ["create-ticket", "refine-task"] {
+        let skill = other.atlas.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "# skill\n").unwrap();
+    }
+    let context = Context {
+        folders: vec![folder(&busy, 13), folder(&other.atlas, 3)],
+        ..Context::default()
+    };
+    let run = other
+        .suggest
+        .run_option(&other_id, "do_it", &context, &other.claude())
+        .await
+        .unwrap();
+    assert_eq!(run.folder, busy.to_string_lossy());
+}
+
+#[tokio::test]
+async fn with_no_folder_that_has_the_ticket_skill_the_run_goes_where_it_went_and_says_so() {
+    let rig = Rig::new();
+    rig.find("s1", request(&json!({}))).await;
+    let id = rig.only().id;
+    let busy = rig.root.join("work/busy");
+    std::fs::create_dir_all(&busy).unwrap();
+    let folder = |path: &std::path::Path, recent| FolderInfo {
+        folder: path.to_string_lossy().into_owned(),
+        remotes: Vec::new(),
+        recent,
+    };
+    let context = Context {
+        folders: vec![folder(&rig.atlas, 3), folder(&busy, 13)],
+        ..Context::default()
+    };
+    let run = rig
+        .suggest
+        .run_option(&id, "create_task", &context, &rig.claude())
+        .await
+        .unwrap();
+    assert_eq!(run.folder, busy.to_string_lossy());
+    // The run is told to say that the skill is missing, and not to go round it.
+    let prompt = rig.prompt(1);
+    for part in [
+        "This folder has no skill to create a ticket",
+        "say in your report that the skill is missing",
+    ] {
+        assert!(prompt.contains(part), "{part}\n{prompt}");
+    }
+}
+
+#[tokio::test]
 async fn implement_it_needs_a_task() {
     let rig = Rig::new();
     rig.find("s1", request(&json!({}))).await;

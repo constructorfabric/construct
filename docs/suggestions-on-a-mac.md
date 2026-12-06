@@ -223,7 +223,14 @@ A run starts in one folder. The agent chooses it in this order (`choose_place` i
 1. A folder whose git remote is a repository that the suggestion links to, in its text, its task or its
    facts.
 1. Else the folder in which most of the person's own sessions of the last 7 days ended. Sessions in which a
-   person typed a turn count; the agent's own runs and unattended sessions do not.
+   person typed a turn count; the agent's own runs and unattended sessions do not. When the option needs a
+   ticket skill, only the folders that have it are counted, if there is one: Create a task needs a skill whose
+   name has `create-ticket`, `create-task` or `create-issue` in it, and Implement it one with `refine-task`,
+   `refine-ticket`, `refine-issue` or `refine-story`. A folder has a skill when it is in the person's own
+   `~/.claude/skills`, which every folder shares, or in `.claude/skills` of the folder. Of two folders with the
+   skill, the one with more sessions wins, and the more recent of equals. When no folder has the skill, the
+   count decides as before, and the run is told to say in its report that the skill is missing. Do it and the
+   other options need no skill and keep the plain count.
 1. Else the generic folder.
 
 The sessions are counted from the agent's own records of Claude Code, not read from `~/.claude/projects`
@@ -244,10 +251,10 @@ the message on purpose, to reach that folder; no rule was changed.
 every 3 days, the folder with 13 sessions still wins (6.2 against 2.1), and so with 2 days (4.5 against 1.9).
 With 1 day, the folder of a test chat, with two sessions of today, comes out first (1.93 against 1.87), so a
 short weight gives the vote to a few new sessions, which is the worry. A few throwaway sessions can outvote a
-real folder under the present rule too, when the real folder has few sessions. What failed here is that the folder with the most sessions had no ticket skill while another folder of the
-person had one. I think a better rule is for Create a task, and for the other options that need a skill, to
-prefer a folder that has the skill, among the folders the person works in, and to fall back to the count. The
-rule is not changed in this change.
+real folder under the present rule too, when the real folder has few sessions. What failed here is that the
+folder with the most sessions had no ticket skill while another folder of the person had one. That is the
+reason for the skill rule above: Create a task and Implement it prefer a folder that has the skill among the
+folders the person works in, and fall back to the count. The recency weight stays out.
 
 To see where a run will go before you press a button, ask `suggestion-preview` for the option: its `folder`
 says where, and `generic` says whether it is the default.

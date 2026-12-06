@@ -797,7 +797,8 @@ impl Suggester {
             .find(|c| c.id == option)
             .filter(|c| c.id != ADD_ITEM && c.id != DISMISS)
             .ok_or("this option does not run the agent")?;
-        let folder = run::choose_folder(&suggestion, context).ok_or("no folder to work in")?;
+        let folder =
+            run::choose_folder(&suggestion, option, context).ok_or("no folder to work in")?;
         let implement = option == IMPLEMENT;
         let instruction = match &suggestion.task {
             Some(task) if implement => run::implement_instruction(task),
@@ -987,7 +988,7 @@ impl Suggester {
             return error_response("this option does not run the agent");
         }
         let context = self.run_context(runner, &suggestion);
-        let place = run::choose_place(&suggestion, &context);
+        let place = run::choose_place(&suggestion, &request.option, &context);
         let mut answer = json!({ "uses": context.uses(&suggestion, place.as_ref().map(|p| p.folder.as_path())) });
         // Where it would work, when there is a place: none is made up.
         if let Some(place) = place {
