@@ -815,6 +815,7 @@ impl Suggester {
             folder: folder.to_string_lossy().into_owned(),
             status: store::RunStatus::Running,
             message: String::new(),
+            skills: Vec::new(),
         };
         match self.inner.store.begin_run(id, started.clone()) {
             Ok(store::Begin::Started) => {}
@@ -867,7 +868,7 @@ impl Suggester {
             Ok(text) => self.end(id, run, Ok(text)),
             Err(reason) => {
                 let kept = run.message.clone();
-                self.settle_run(id, store::RunStatus::Done, &kept, None)?;
+                self.settle_run(id, store::RunStatus::Done, &kept, &[], None)?;
                 Err(reason)
             }
         }
@@ -1052,19 +1053,24 @@ impl Suggester {
         &self,
         id: &str,
         mut run: store::Run,
-        outcome: Result<String, String>,
+        outcome: Result<run::Report, String>,
     ) -> Result<store::Run, String> {
         // The last line of a report may name the task the run made; it goes on the suggestion.
-        let (status, message, task) = match outcome {
-            Ok(text) => {
-                let (task, message) = run::split_task(&text);
-                (store::RunStatus::Done, message, task)
+        let (status, message, skills, task) = match outcome {
+            Ok(report) => {
+                let (task, message) = run::split_task(&report.message);
+                (store::RunStatus::Done, message, report.skills, task)
             }
-            Err(reason) => (store::RunStatus::Failed, reason, None),
+            Err(reason) => (store::RunStatus::Failed, reason, Vec::new(), None),
         };
-        self.settle_run(id, status, &message, task.as_ref())?;
+        self.settle_run(id, status, &message, &skills, task.as_ref())?;
         run.status = status;
         run.message = message;
+        for skill in skills {
+            if !run.skills.contains(&skill) {
+                run.skills.push(skill);
+            }
+        }
         Ok(run)
     }
 
@@ -1073,12 +1079,13 @@ impl Suggester {
         id: &str,
         status: store::RunStatus,
         message: &str,
+        skills: &[String],
         task: Option<&Task>,
     ) -> Result<(), String> {
         lock(&self.inner.runs).remove(id);
         self.inner
             .store
-            .end_run(id, status, message, task)
+            .end_run(id, status, message, skills, task)
             .map_err(|_| "the suggestions file could not be written".to_owned())
     }
 
@@ -1169,7 +1176,7 @@ impl Suggester {
     #[must_use]
     pub fn add_item_line(&self, id: &str) -> String {
         match self.add_item(id) {
-            Ok(done) => json!({ "suggestion": done }).to_string(),
+            Ok(done) => suggestion_answer(&done),
             Err(reason) => error_response(&reason),
         }
     }
@@ -1180,13 +1187,12 @@ impl Suggester {
         json!({ "suggestions": self.inner.store.open_ones() }).to_string()
     }
 
-    /// The `suggestions-all` command: every suggestion in any state, newest first, as one JSON
-    /// line. The Suggestions page groups them by state.
+    /// The `suggestions-all` command: the open suggestions and the ones Construct did, newest
+    /// first, as one JSON line. Dismissed and irrelevant ones are in no list. The Suggestions page
+    /// groups them by state.
     #[must_use]
     pub fn all_line(&self) -> String {
-        let mut all = self.inner.store.all();
-        all.reverse();
-        json!({ "suggestions": all }).to_string()
+        json!({ "suggestions": self.inner.store.listed() }).to_string()
     }
 
     /// The `suggestion-dismiss` and `suggestion-close` commands: `id` is the argument. The answer
@@ -1201,12 +1207,22 @@ impl Suggester {
             Ok(Some(done)) => {
                 // A suggestion that is dismissed or closed has no run going on.
                 let _ = self.stop_run(id);
-                json!({ "suggestion": done }).to_string()
+                suggestion_answer(&done)
             }
             Ok(None) => error_response("no open suggestion has this id"),
             Err(_) => error_response("the suggestions file could not be written"),
         }
     }
+}
+
+/// The answer of a command that settles a suggestion. The page knows no state for one that is out
+/// of sight; to it, it is gone as a dismissed one is.
+fn suggestion_answer(done: &Suggestion) -> String {
+    let mut answer = json!({ "suggestion": done });
+    if done.state == State::Irrelevant {
+        answer["suggestion"]["state"] = json!("dismissed");
+    }
+    answer.to_string()
 }
 
 /// Ends a run that was dropped before it finished (the command was cancelled): the suggestion
@@ -1240,7 +1256,7 @@ impl Drop for RunGuard<'_> {
         if !self.done {
             let _ = self
                 .suggester
-                .settle_run(&self.id, self.status, &self.message, None);
+                .settle_run(&self.id, self.status, &self.message, &[], None);
         }
     }
 }
@@ -1673,6 +1689,7 @@ fn user_text(
             State::Open => "open",
             State::Dismissed => "dismissed",
             State::Closed => "closed",
+            State::Irrelevant => "not relevant",
         };
         let _ = write!(
             out,

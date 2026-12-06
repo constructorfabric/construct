@@ -68,7 +68,7 @@ pub trait Agent: Send + Sync {
         folder: &Path,
         prompt: &str,
         stop: &CancellationToken,
-    ) -> Result<String, String>;
+    ) -> Result<Report, String>;
 
     /// Resumes the session `session` in the same `folder` with the person's `reply`.
     async fn resume(
@@ -77,7 +77,30 @@ pub trait Agent: Send + Sync {
         folder: &Path,
         reply: &str,
         stop: &CancellationToken,
-    ) -> Result<String, String>;
+    ) -> Result<Report, String>;
+}
+
+/// What a finished run gives back: its final message and the skills it used.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub message: String,
+    /// The names of the skills the run used, in the order it first used each; none when it used none.
+    pub skills: Vec<String>,
+}
+
+impl From<String> for Report {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            skills: Vec::new(),
+        }
+    }
+}
+
+impl From<&str> for Report {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
 }
 
 /// Claude Code on this computer.
@@ -110,7 +133,7 @@ impl ClaudeCode {
         folder: &Path,
         text: &str,
         stop: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         if !folder.is_dir() {
             return Err("The folder to work in is not there".to_owned());
         }
@@ -159,11 +182,13 @@ impl ClaudeCode {
         }
         let mut lines = BufReader::new(stdout).lines();
         let mut result = None;
+        let mut skills = Vec::new();
         let stopped = loop {
             tokio::select! {
                 () = stop.cancelled() => break true,
                 next = timeout(IDLE_LIMIT, lines.next_line()) => match next {
                     Ok(Ok(Some(line))) => {
+                        note_skills(&line, &mut skills);
                         if let Some(done) = result_of(&line) {
                             result = Some(done);
                             break false;
@@ -179,7 +204,7 @@ impl ClaudeCode {
             return Err("Stopped".to_owned());
         }
         match result {
-            Some(Ok(message)) => Ok(message),
+            Some(Ok(message)) => Ok(Report { message, skills }),
             Some(Err(reason)) => Err(reason),
             None => Err("Claude Code stopped unexpectedly".to_owned()),
         }
@@ -202,7 +227,7 @@ impl Agent for ClaudeCode {
         folder: &Path,
         prompt: &str,
         stop: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         self.go(false, session, folder, prompt, stop).await
     }
 
@@ -212,7 +237,7 @@ impl Agent for ClaudeCode {
         folder: &Path,
         reply: &str,
         stop: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         self.go(true, session, folder, reply, stop).await
     }
 }
@@ -233,6 +258,39 @@ fn arguments(resume: bool, session: &str) -> Vec<String> {
     .to_vec();
     args.push(session.to_owned());
     args
+}
+
+/// Adds the skills a line of the stream calls: an `assistant` line whose content has `Skill` calls.
+fn note_skills(line: &str, skills: &mut Vec<String>) {
+    if !line.contains("\"Skill\"") {
+        return;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
+    if value.get("type").and_then(Value::as_str) != Some("assistant") {
+        return;
+    }
+    let calls = value
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for call in calls {
+        if call.get("type").and_then(Value::as_str) != Some("tool_use")
+            || call.get("name").and_then(Value::as_str) != Some("Skill")
+        {
+            continue;
+        }
+        let name = call
+            .pointer("/input/skill")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if !name.is_empty() && skills.len() < MAX_SKILLS && !skills.iter().any(|k| k == name) {
+            skills.push(name.to_owned());
+        }
+    }
 }
 
 /// The `result` line of the stream: the final message, or one line of why the run failed.
@@ -883,6 +941,22 @@ mod tests {
             links_in("see (https://github.com/o/r/pull/3), thanks"),
             vec!["https://github.com/o/r/pull/3"]
         );
+    }
+
+    #[test]
+    fn the_skill_calls_of_the_stream_are_the_skills_the_run_used() {
+        let mut skills = Vec::new();
+        for line in [
+            r#"{"type":"system","subtype":"init"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Skill"},{"type":"tool_use","id":"a","name":"Skill","input":{"skill":"zulip"}}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"ls"}}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c","name":"Skill","input":{"skill":"commit"}}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d","name":"Skill","input":{"skill":"zulip"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","name":"Skill"}]}}"#,
+        ] {
+            note_skills(line, &mut skills);
+        }
+        assert_eq!(skills, ["zulip", "commit"]);
     }
 
     #[test]
