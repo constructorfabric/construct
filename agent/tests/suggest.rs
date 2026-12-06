@@ -574,17 +574,15 @@ async fn a_session_marked_while_the_call_was_out_keeps_no_suggestion() {
     assert!(rig.suggest.store().all().is_empty());
 }
 
-#[tokio::test]
-async fn a_done_only_closes_an_open_idea_that_a_later_record_did() {
-    let rig = Rig::new();
-    // An open idea, a request and a dismissed idea, all kept.
+/// Two open suggestions (a request and an idea) and a dismissed idea, kept from three records.
+async fn three_kept(rig: &Rig) -> (String, String, String) {
     rig.suggest.offer(&turn(
         "claude-code",
         "s1",
         90,
         "Let's do the invoice export tomorrow",
     ));
-    rig.suggest.offer(&turn("claude-code", "s1", 89, ASK));
+    rig.suggest.offer(&turn("chatgpt", "z1", 89, ASK));
     rig.suggest.offer(&turn(
         "claude-code",
         "s1",
@@ -599,11 +597,22 @@ async fn a_done_only_closes_an_open_idea_that_a_later_record_did() {
     rig.suggest.pass().await;
     let all = rig.suggest.store().all();
     assert_eq!(all.len(), 3);
-    let (open_idea, a_request, dismissed) = (&all[0].id, &all[1].id, &all[2].id);
-    let _ = rig.suggest.settle_line(dismissed, State::Dismissed);
+    let ids = (all[0].id.clone(), all[1].id.clone(), all[2].id.clone());
+    let _ = rig.suggest.settle_line(&ids.2, State::Dismissed);
+    ids
+}
 
-    // A record that is earlier than the idea, in this batch, does not close it; a request and a
-    // dismissed idea are not closed by a later one.
+fn states(rig: &Rig) -> Vec<State> {
+    rig.suggest.store().all().iter().map(|s| s.state).collect()
+}
+
+#[tokio::test]
+async fn a_verdict_needs_a_known_open_suggestion_a_known_verdict_and_a_later_record() {
+    let rig = Rig::new();
+    let (idea_id, request_id, dismissed) = three_kept(&rig).await;
+
+    // An earlier record, a dismissed suggestion, an unknown id, an unknown verdict and a record
+    // that is not in the batch close nothing.
     rig.suggest
         .offer(&turn("claude-code", "s0", 200, "Old note about the export"));
     rig.suggest.offer(&turn(
@@ -613,17 +622,16 @@ async fn a_done_only_closes_an_open_idea_that_a_later_record_did() {
         "Start the invoice export module",
     ));
     rig.fake.says(&json!({ "done": [
-        { "id": open_idea, "by": 0 },
-        { "id": a_request, "by": 1 },
+        { "id": idea_id, "by": 0 },
         { "id": dismissed, "by": 1 },
-        { "id": open_idea, "by": 9 },
+        { "id": "no-such-id", "by": 1 },
+        { "id": request_id, "by": 1, "verdict": "burn_it" },
+        { "id": idea_id, "by": 9 },
     ] }));
-    let outcome = rig.suggest.pass().await;
-    assert_eq!(outcome.closed, 0);
-    let states: Vec<State> = rig.suggest.store().all().iter().map(|s| s.state).collect();
-    assert_eq!(states, [State::Open, State::Open, State::Dismissed]);
+    assert_eq!(rig.suggest.pass().await.closed, 0);
+    assert_eq!(states(&rig), [State::Open, State::Open, State::Dismissed]);
 
-    // The later record closes the idea.
+    // A later record closes an idea.
     rig.suggest.offer(&turn(
         "claude-code",
         "s2",
@@ -631,9 +639,148 @@ async fn a_done_only_closes_an_open_idea_that_a_later_record_did() {
         "Start the invoice export module",
     ));
     rig.fake
-        .says(&json!({ "done": [{ "id": open_idea, "by": 0 }] }));
+        .says(&json!({ "done": [{ "id": idea_id, "by": 0 }] }));
     assert_eq!(rig.suggest.pass().await.closed, 1);
     assert_eq!(rig.suggest.store().all()[0].state, State::Irrelevant);
+}
+
+#[tokio::test]
+async fn a_request_is_closed_by_a_record_of_another_source_and_an_unrelated_one_changes_nothing() {
+    let rig = Rig::new();
+    let (idea_id, request_id, _) = three_kept(&rig).await;
+    let before = rig.suggest.store().all();
+
+    // A record that is about neither: nothing is said about it.
+    rig.suggest
+        .offer(&turn("codex", "c1", 2, "Fix the typo in the readme"));
+    rig.fake.says(&json!({}));
+    assert_eq!(rig.suggest.pass().await.closed, 0);
+    assert_eq!(rig.suggest.store().all(), before);
+
+    // A session of another tool sends the numbers: the request is closed, the idea stays.
+    rig.suggest.offer(&turn(
+        "codex",
+        "c2",
+        1,
+        "I sent Anna the Q3 numbers just now",
+    ));
+    rig.fake
+        .says(&json!({ "done": [{ "id": request_id, "by": 0, "verdict": "done" }] }));
+    assert_eq!(rig.suggest.pass().await.closed, 1);
+    let all = rig.suggest.store().all();
+    assert_eq!(all[1].state, State::Irrelevant);
+    assert_eq!(all[0], before[0]);
+    assert_eq!(all[0].id, idea_id);
+    assert!(
+        rig.suggest
+            .store()
+            .open_ones()
+            .iter()
+            .all(|s| s.id == idea_id)
+    );
+}
+
+#[tokio::test]
+async fn a_request_replaced_or_refused_is_not_relevant_and_stays_out_of_every_list() {
+    let rig = Rig::new();
+    let (_, request_id, _) = three_kept(&rig).await;
+    rig.suggest.offer(&turn(
+        "chatgpt",
+        "z1",
+        1,
+        "Anna: never mind the Q3 numbers, Boris has them",
+    ));
+    rig.fake.says(&json!({ "done": [
+        { "id": request_id, "by": 0, "verdict": "not_relevant" },
+    ] }));
+    assert_eq!(rig.suggest.pass().await.closed, 1);
+    assert_eq!(rig.suggest.store().all()[1].state, State::Irrelevant);
+    let listed: Value = serde_json::from_str(&rig.suggest.list_line()).unwrap();
+    assert_eq!(listed["suggestions"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_changed_request_overwrites_the_suggestion_and_is_not_a_second_one() {
+    let rig = Rig::new();
+    let (_, request_id, _) = three_kept(&rig).await;
+    let first = rig.suggest.store().all()[1].clone();
+    rig.suggest.offer(&turn(
+        "chatgpt",
+        "z1",
+        1,
+        "Anna: the Q3 numbers are due on Monday instead",
+    ));
+    let mut changed = request(0, "Anna", "Send the Q3 numbers by Monday", "due on Monday");
+    changed["same_as"] = json!(request_id);
+    changed["changed"] = json!(true);
+    rig.fake.says(&json!({ "suggestions": [changed] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.known), (0, 1));
+    let all = rig.suggest.store().all();
+    assert_eq!(all.len(), 3);
+    let now = &all[1];
+    assert_eq!(now.id, request_id);
+    assert_eq!(now.what, "Send the Q3 numbers by Monday");
+    assert_eq!(now.state, State::Open);
+    assert_eq!(now.choices, first.choices);
+
+    // A repeat that does not say it changed leaves the text as it is.
+    rig.suggest.offer(&turn(
+        "chatgpt",
+        "z2",
+        0,
+        "Anna: reminder about the numbers",
+    ));
+    let mut repeat = request(0, "Anna", "Send the numbers, please", "reminder");
+    repeat["same_as"] = json!(request_id);
+    rig.fake.says(&json!({ "suggestions": [repeat] }));
+    rig.suggest.pass().await;
+    assert_eq!(
+        rig.suggest.store().all()[1].what,
+        "Send the Q3 numbers by Monday"
+    );
+}
+
+#[tokio::test]
+async fn an_item_the_text_shows_as_already_done_is_not_stored() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("chatgpt", "z1", 5, ASK));
+    rig.suggest.offer(&turn(
+        "chatgpt",
+        "z1",
+        1,
+        "Anna: thanks, got the Q3 numbers",
+    ));
+    let mut item = request(0, "Anna", "Send the Q3 numbers", "Q3");
+    item["done_by"] = json!(1);
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(outcome.added, 0);
+    assert!(rig.suggest.store().all().is_empty());
+}
+
+#[tokio::test]
+async fn a_record_of_a_source_the_finder_has_no_code_for_closes_a_suggestion() {
+    let rig = Rig::new();
+    let (_, request_id, _) = three_kept(&rig).await;
+    rig.suggest
+        .offer(&turn("claude-app", "m1", 1, "Sent the Q3 numbers to Anna"));
+    rig.fake
+        .says(&json!({ "done": [{ "id": request_id, "by": 0 }] }));
+    assert_eq!(rig.suggest.pass().await.closed, 1);
+    assert_eq!(rig.suggest.store().all()[1].state, State::Irrelevant);
+}
+
+#[tokio::test]
+async fn an_open_suggestion_nothing_came_about_stays_open() {
+    let rig = Rig::new();
+    let (_, _, _) = three_kept(&rig).await;
+    let before = rig.suggest.store().all();
+    rig.suggest
+        .offer(&turn("claude-code", "s9", 1, "Rename the build script"));
+    rig.fake.says(&json!({}));
+    rig.suggest.pass().await;
+    assert_eq!(rig.suggest.store().all(), before);
 }
 
 #[tokio::test]
