@@ -88,6 +88,7 @@ describe('the suggestions reply', () => {
       message: 'stopped by the person',
       option: 'do_it',
       folder: '',
+      skills: [],
     });
     expect(plain?.run).toBeNull();
     expect(odd?.run).toBeNull();
@@ -107,13 +108,13 @@ describe('the dismiss reply', () => {
 });
 
 describe('the page model', () => {
-  it('groups new first, then running, done and dismissed, and skips empty groups', () => {
+  it('groups new first, then running and done, keeps empty tabs and drops dismissed ones', () => {
     const groups = groupSuggestions(
       read(one('dismissed', '1'), one('open', '2'), one('closed', '3'), one('open', '4')),
     );
-    expect(groups.map((g) => g.group)).toEqual(['new', 'done', 'dismissed']);
-    expect(groups[0]?.items.map((s) => s.id)).toEqual(['2', '4']);
-    expect(groupSuggestions([])).toEqual([]);
+    expect(groups.map((g) => g.group)).toEqual(['new', 'running', 'done']);
+    expect(groups.map((g) => g.items.map((s) => s.id))).toEqual([['2', '4'], [], ['3']]);
+    expect(groupSuggestions([]).map((g) => g.items.length)).toEqual([0, 0, 0]);
   });
 
   it('puts an open suggestion by its run: running, done, or new again after a failure', () => {
@@ -131,7 +132,7 @@ describe('the page model', () => {
       'done',
       'new',
       'done',
-      'dismissed',
+      null,
     ]);
   });
 
@@ -203,7 +204,19 @@ describe('the page model', () => {
       message: 'The deck is ready.',
       option: '',
       folder: '',
+      skills: [],
     });
+  });
+
+  it('reads the skills of a run, empty when the agent names none', () => {
+    const [named, none, odd] = read(
+      one('open', '1', { status: 'done', skills: ['review', 'slides', '', 7] }),
+      one('open', '2', { status: 'done' }),
+      one('open', '3', { status: 'done', skills: 'review' }),
+    );
+    expect(named?.run?.skills).toEqual(['review', 'slides']);
+    expect(none?.run?.skills).toEqual([]);
+    expect(odd?.run?.skills).toEqual([]);
   });
 
   it('lets the person reply and close only an open suggestion whose run is done', () => {
@@ -299,7 +312,7 @@ describe('what Construct knows of the work, and its task', () => {
 
   it('keeps the option and the folder of a run', () => {
     const [s] = read(withTask());
-    expect(s?.run).toEqual(made);
+    expect(s?.run).toEqual({ ...made, skills: [] });
   });
 
   it('goes on with Implement it after a run that made the task, and only then', () => {
@@ -339,6 +352,7 @@ describe('what Construct knows of the work, and its task', () => {
       message: '',
       option: 'create_task',
       folder: '/work/atlas',
+      skills: [],
     });
   });
 
