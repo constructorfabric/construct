@@ -15,6 +15,10 @@ export interface SuggestionRun {
   readonly status: RunStatus;
   /** The final message while the run is done; one line of why while it failed. */
   readonly message: string;
+  /** The option the run was started for. */
+  readonly option: string;
+  /** The folder the run works in; empty until the agent has chosen one. */
+  readonly folder: string;
 }
 
 export interface SuggestionChoice {
@@ -28,6 +32,20 @@ export interface SuggestionChoice {
 export interface SuggestionLink {
   readonly id: string;
   readonly name: string;
+}
+
+/** One thing Construct knows about the work; the kinds are an open set. */
+export interface SuggestionFact {
+  readonly kind: string;
+  readonly name: string;
+  /** A web address of the thing, or empty. */
+  readonly link: string;
+}
+
+/** The task of the tracker the suggestion is about: the id, and its page when it is known. */
+export interface SuggestionTask {
+  readonly id: string;
+  readonly link: string;
 }
 
 export interface Suggestion {
@@ -45,6 +63,10 @@ export interface Suggestion {
   readonly choices: readonly SuggestionChoice[];
   /** Empty until the agent links suggestions to the profile. */
   readonly links: readonly SuggestionLink[];
+  /** What else Construct knows about the work: none when it knows nothing. */
+  readonly facts: readonly SuggestionFact[];
+  /** The task made for it or seen for it; `null` while there is none. */
+  readonly task: SuggestionTask | null;
   readonly state: SuggestionState;
   readonly run: SuggestionRun | null;
 }
@@ -71,8 +93,15 @@ export interface SuggestionUses {
   readonly preferences: readonly string[];
 }
 
+/** Where the run of an option would work. */
+export interface SuggestionPlace {
+  readonly folder: string;
+  /** The folder is the default one: nothing the suggestion knows points to it. */
+  readonly generic: boolean;
+}
+
 export type SuggestionPreviewResult =
-  | { readonly ok: true; readonly uses: SuggestionUses }
+  | { readonly ok: true; readonly uses: SuggestionUses; readonly place: SuggestionPlace | null }
   | { readonly ok: false; readonly error: string };
 
 export interface SuggestionsApi {
@@ -112,6 +141,9 @@ export function closeLine(id: string): string {
 
 /** The option that keeps the suggestion in Memory; every other option but Dismiss runs the agent. */
 export const ADD_ITEM_OPTION = 'add_item';
+
+/** The option that does the work of the task a suggestion has; it follows Create a task. */
+export const IMPLEMENT_OPTION = 'implement';
 
 /** The option comes from the window too: only the shape the agent gives its options is sent. */
 const optionShape = /^[a-z][a-z_]{0,31}$/;
@@ -162,7 +194,35 @@ function parseRun(value: unknown): SuggestionRun | null {
     return null;
   }
   const status = runStatuses.find((known) => known === value.status);
-  return status === undefined ? null : { status, message: text(value.message) };
+  return status === undefined
+    ? null
+    : {
+        status,
+        message: text(value.message),
+        option: text(value.option),
+        folder: text(value.folder),
+      };
+}
+
+/** Only a web address is a link: anything else the agent sends is shown as text, never opened. */
+function webLink(value: unknown): string {
+  return typeof value === 'string' && /^https?:\/\/\S+$/.test(value) ? value : '';
+}
+
+function parseFact(value: unknown): SuggestionFact | null {
+  if (!isRecord(value) || typeof value.kind !== 'string' || typeof value.name !== 'string') {
+    return null;
+  }
+  return value.kind.trim() === '' || value.name.trim() === ''
+    ? null
+    : { kind: value.kind, name: value.name, link: webLink(value.link) };
+}
+
+function parseTask(value: unknown): SuggestionTask | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || value.id.trim() === '') {
+    return null;
+  }
+  return { id: value.id, link: webLink(value.link) };
 }
 
 function parseSuggestion(value: unknown): Suggestion {
@@ -176,6 +236,7 @@ function parseSuggestion(value: unknown): Suggestion {
   }
   const choices = Array.isArray(value.choices) ? value.choices : [];
   const links = Array.isArray(value.links) ? value.links : [];
+  const facts = Array.isArray(value.facts) ? value.facts : [];
   return {
     id: value.id,
     kind: value.kind,
@@ -187,6 +248,8 @@ function parseSuggestion(value: unknown): Suggestion {
     quote: text(value.quote),
     choices: choices.map(parseChoice).filter((choice) => choice !== null),
     links: links.map(parseLink).filter((link) => link !== null),
+    facts: facts.map(parseFact).filter((fact) => fact !== null),
+    task: parseTask(value.task),
     state: value.state as SuggestionState,
     run: parseRun(value.run),
   };
@@ -240,6 +303,10 @@ export function parsePreviewReply(line: string): SuggestionPreviewResult {
   return {
     ok: true,
     uses: { skills: strings(reply.uses.skills), preferences: strings(reply.uses.preferences) },
+    place:
+      typeof reply.folder === 'string' && reply.folder !== ''
+        ? { folder: reply.folder, generic: reply.generic === true }
+        : null,
   };
 }
 
@@ -308,12 +375,38 @@ export function canReply(suggestion: Suggestion): boolean {
   return suggestion.state === 'open' && suggestion.run?.status === 'done';
 }
 
+/**
+ * The option a finished card goes on with: Implement it, once a run has made the task (or the task
+ * was seen) and the run that ended was not that one. `null` for any other card.
+ */
+export function followUp(suggestion: Suggestion): SuggestionChoice | null {
+  if (
+    suggestion.state !== 'open' ||
+    suggestion.run?.status !== 'done' ||
+    suggestion.run.option === IMPLEMENT_OPTION ||
+    suggestion.task === null
+  ) {
+    return null;
+  }
+  return suggestion.choices.find((choice) => choice.id === IMPLEMENT_OPTION) ?? null;
+}
+
 /** The suggestions as the page shows them while the runs and replies in `replying` go on. */
 export function withReplying(
   suggestions: readonly Suggestion[],
   replying: ReadonlySet<string>,
 ): readonly Suggestion[] {
   return suggestions.map((s) =>
-    replying.has(s.id) ? { ...s, run: { status: 'running', message: '' } } : s,
+    replying.has(s.id)
+      ? {
+          ...s,
+          run: {
+            status: 'running',
+            message: '',
+            option: s.run?.option ?? '',
+            folder: s.run?.folder ?? '',
+          },
+        }
+      : s,
   );
 }

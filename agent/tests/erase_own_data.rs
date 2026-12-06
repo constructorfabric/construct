@@ -1157,8 +1157,11 @@ fn the_erase_command_removes_the_suggestions_and_the_turns_waiting_for_a_look() 
                 also: Vec::new(),
                 choices: Vec::new(),
                 links: Vec::new(),
+                facts: Vec::new(),
+                task: None,
                 state: State::Open,
                 run: None,
+                earlier: Vec::new(),
             },
         )
         .unwrap();

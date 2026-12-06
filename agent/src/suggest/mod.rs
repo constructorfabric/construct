@@ -19,8 +19,9 @@
 //! the answerer is shown the known ones to name a repeat). A dismissed or closed one stays, so it
 //! does not come back. Turns of runs ([`Suggester::ignore`]), turns typed by no person and the
 //! agent's own calls are never offered. The answerer's text is not trusted: an option must be one
-//! of the known four, a quote not found in the record is replaced by its start, and "a later
-//! session did it" must name a later turn. No record text goes to a log, an error or the status.
+//! of the known ones (Implement it is the host's: a suggestion has it once it has a task), a quote
+//! not found in the record is replaced by its start, a task or a fact is kept only in the shape
+//! it must have, and "a later session did it" must name a later turn. No record text goes to a log, an error or the status.
 
 pub mod profile;
 pub mod run;
@@ -47,8 +48,8 @@ use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
 use store::{
-    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Kind, Link, Put, Seen, State, Suggestion,
-    Suggestions, label_of,
+    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, Kind, Link, Put, Seen, State,
+    Suggestion, Suggestions, Task, label_of, with_task,
 };
 
 /// The most turns waiting for a pass; the oldest go first when more come.
@@ -78,6 +79,11 @@ const MAX_KNOWN_SETTLED: usize = 60;
 const MAX_RUN_FOLDERS: usize = 50;
 /// The most things of the profile one suggestion is linked to.
 const MAX_LINKS: usize = 8;
+/// The most facts one suggestion keeps.
+const MAX_FACTS: usize = 8;
+/// The most characters of a fact's kind and of its name.
+const MAX_FACT_KIND: usize = 24;
+const MAX_FACT_NAME: usize = 120;
 /// Turns older than this, in days, are history: they are not offered.
 const MAX_AGE_DAYS: i64 = 7;
 
@@ -530,6 +536,34 @@ impl Suggester {
         outcome
     }
 
+    /// The id of a found suggestion. The same task is the same thread, whoever named it; else the
+    /// answerer's word for a repeat; else the request itself, unless that one belongs to another
+    /// task.
+    fn id_for(
+        &self,
+        kind: Kind,
+        from: &str,
+        what: &str,
+        task: Option<&Task>,
+        same_as: Option<&str>,
+        known: &[Suggestion],
+    ) -> String {
+        let store = &self.inner.store;
+        if let Some(id) = task.and_then(|t| store.by_task(t)) {
+            return id;
+        }
+        if let Some(id) = same_as.filter(|id| known.iter().any(|s| s.id == *id)) {
+            return id.to_owned();
+        }
+        let id = id_of(kind, from, what);
+        match task {
+            Some(task) if store.all().iter().any(|s| s.id == id && s.task.is_some()) => {
+                id_of(kind, from, &format!("{what}\n{}", task.id.to_lowercase()))
+            }
+            _ => id,
+        }
+    }
+
     fn keep(
         &self,
         epoch: u64,
@@ -592,11 +626,15 @@ impl Suggester {
             {
                 continue;
             }
-            let id = item
-                .same_as
-                .as_deref()
-                .filter(|id| known.iter().any(|s| s.id == *id))
-                .map_or_else(|| id_of(kind, &from, &what), str::to_owned);
+            let task = task_from(&item.task);
+            let id = self.id_for(
+                kind,
+                &from,
+                &what,
+                task.as_ref(),
+                item.same_as.as_deref(),
+                known,
+            );
             let seen = Seen {
                 source: turn.tool.clone(),
                 session: turn.session.clone(),
@@ -614,16 +652,23 @@ impl Suggester {
                 time: seen.time.clone(),
                 quote: quote_of(&item.quote, &turn.text),
                 links,
+                facts: facts_from(&item.facts),
+                task: task.clone(),
                 also: Vec::new(),
-                choices: choices(&item.options),
+                choices: choices(&item.options, task.as_ref()),
                 state: State::Open,
                 run: None,
+                earlier: Vec::new(),
             };
             match store.put(epoch, suggestion) {
                 Ok(Put::Added) => outcome.added += 1,
                 Ok(Put::Known) => {
                     outcome.known += 1;
                     let _ = store.seen_again(epoch, &id, seen);
+                    // A task seen for a suggestion that had none (made by hand, say) is its task.
+                    if let Some(task) = &task {
+                        let _ = store.set_task(epoch, &id, task);
+                    }
                 }
                 Ok(Put::Erased) => return,
                 Ok(Put::Full) | Err(_) => outcome.dropped += 1,
@@ -685,13 +730,15 @@ impl Suggester {
             .filter(|c| c.id != ADD_ITEM && c.id != DISMISS)
             .ok_or("this option does not run the agent")?;
         let folder = run::choose_folder(&suggestion, context).ok_or("no folder to work in")?;
-        let instruction = if choice.does.is_empty() {
-            suggestion.line.clone()
-        } else {
-            format!("{} {}", choice.label, choice.does)
+        let implement = option == IMPLEMENT;
+        let instruction = match &suggestion.task {
+            Some(task) if implement => run::implement_instruction(task),
+            _ if implement => return Err("this option does not run the agent".into()),
+            _ if choice.does.is_empty() => suggestion.line.clone(),
+            _ => format!("{} {}", choice.label, choice.does),
         };
         let uses = context.uses(Some(&folder));
-        let prompt = run::prompt(&suggestion, &instruction, context, &uses);
+        let prompt = run::prompt(&suggestion, &instruction, implement, context, &uses);
         let session = agent.new_session();
         let started = store::Run {
             option: option.to_owned(),
@@ -752,7 +799,7 @@ impl Suggester {
             Ok(text) => self.end(id, run, Ok(text)),
             Err(reason) => {
                 let kept = run.message.clone();
-                self.settle_run(id, store::RunStatus::Done, &kept)?;
+                self.settle_run(id, store::RunStatus::Done, &kept, None)?;
                 Err(reason)
             }
         }
@@ -798,7 +845,7 @@ impl Suggester {
             .store
             .all()
             .into_iter()
-            .filter_map(|s| s.run)
+            .flat_map(|s| s.run.into_iter().chain(s.earlier))
             .filter(|r| r.tool == tool)
             .map(|r| r.session)
             .collect();
@@ -871,8 +918,15 @@ impl Suggester {
             return error_response("this option does not run the agent");
         }
         let context = self.run_context(runner, &suggestion);
-        let folder = run::choose_folder(&suggestion, &context);
-        json!({ "uses": context.uses(folder.as_deref()) }).to_string()
+        let place = run::choose_place(&suggestion, &context);
+        let mut answer =
+            json!({ "uses": context.uses(place.as_ref().map(|p| p.folder.as_path())) });
+        // Where it would work, when there is a place: none is made up.
+        if let Some(place) = place {
+            answer["folder"] = place.folder.to_string_lossy().into_owned().into();
+            answer["generic"] = place.generic.into();
+        }
+        answer.to_string()
     }
 
     /// The `suggestion-reply` command as one JSON line, for a thread that is not on the runtime:
@@ -933,21 +987,31 @@ impl Suggester {
         mut run: store::Run,
         outcome: Result<String, String>,
     ) -> Result<store::Run, String> {
-        let (status, message) = match outcome {
-            Ok(text) => (store::RunStatus::Done, text),
-            Err(reason) => (store::RunStatus::Failed, reason),
+        // The last line of a report may name the task the run made; it goes on the suggestion.
+        let (status, message, task) = match outcome {
+            Ok(text) => {
+                let (task, message) = run::split_task(&text);
+                (store::RunStatus::Done, message, task)
+            }
+            Err(reason) => (store::RunStatus::Failed, reason, None),
         };
-        self.settle_run(id, status, &message)?;
+        self.settle_run(id, status, &message, task.as_ref())?;
         run.status = status;
         run.message = message;
         Ok(run)
     }
 
-    fn settle_run(&self, id: &str, status: store::RunStatus, message: &str) -> Result<(), String> {
+    fn settle_run(
+        &self,
+        id: &str,
+        status: store::RunStatus,
+        message: &str,
+        task: Option<&Task>,
+    ) -> Result<(), String> {
         lock(&self.inner.runs).remove(id);
         self.inner
             .store
-            .end_run(id, status, message)
+            .end_run(id, status, message, task)
             .map_err(|_| "the suggestions file could not be written".to_owned())
     }
 
@@ -1109,7 +1173,7 @@ impl Drop for RunGuard<'_> {
         if !self.done {
             let _ = self
                 .suggester
-                .settle_run(&self.id, self.status, &self.message);
+                .settle_run(&self.id, self.status, &self.message, None);
         }
     }
 }
@@ -1256,14 +1320,15 @@ fn quote_of(quote: &str, text: &str) -> String {
     }
 }
 
-/// The options named, only the known ones, once each, then Dismiss.
-fn choices(named: &[Named]) -> Vec<Choice> {
+/// The options named, only the known ones, once each, then Dismiss. Implement it is the host's,
+/// never the answerer's: it is there when the suggestion has a `task`, and Create a task is not.
+fn choices(named: &[Named], task: Option<&Task>) -> Vec<Choice> {
     let mut out: Vec<Choice> = Vec::new();
     for option in named {
         let Some(label) = label_of(&option.id) else {
             continue;
         };
-        if option.id == DISMISS || out.iter().any(|c| c.id == option.id) {
+        if option.id == DISMISS || option.id == IMPLEMENT || out.iter().any(|c| c.id == option.id) {
             continue;
         }
         out.push(Choice {
@@ -1277,6 +1342,54 @@ fn choices(named: &[Named]) -> Vec<Choice> {
         label: "Dismiss".to_owned(),
         does: "Forget this suggestion.".to_owned(),
     });
+    match task {
+        Some(task) => with_task(out, task),
+        None => out,
+    }
+}
+
+/// The task an item names: `{"id", "link"}`, or the id alone. An id that is no plain task id, or
+/// a link that is no `http(s)` address, is no task.
+fn task_from(value: &Value) -> Option<Task> {
+    match value {
+        Value::String(id) => run::task_of(id, ""),
+        Value::Object(map) => {
+            let text = |key: &str| map.get(key).and_then(Value::as_str).unwrap_or_default();
+            run::task_of(text("id"), text("link"))
+        }
+        _ => None,
+    }
+}
+
+/// The facts an item names, each once, at most [`MAX_FACTS`]. A kind is a lower case word or two;
+/// `task` and `folder` are the host's own and are not taken from the answerer; a link that is
+/// no `http(s)` address is left off the fact, not the fact.
+fn facts_from(value: &Value) -> Vec<Fact> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut out: Vec<Fact> = Vec::new();
+    for item in items {
+        let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+        let kind = clip(&flat(text("kind")).to_lowercase(), MAX_FACT_KIND);
+        let name = clip(&flat(text("name")), MAX_FACT_NAME);
+        if kind.is_empty() || name.is_empty() || kind == "task" || kind == "folder" {
+            continue;
+        }
+        let link = text("link").trim();
+        let link = if (link.starts_with("http://") || link.starts_with("https://"))
+            && link.len() <= run::MAX_TASK_LINK
+            && !link.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            link.to_owned()
+        } else {
+            String::new()
+        };
+        let same = |f: &Fact| f.kind == kind && f.name.to_lowercase() == name.to_lowercase();
+        if out.len() < MAX_FACTS && !out.iter().any(same) {
+            out.push(Fact { kind, name, link });
+        }
+    }
     out
 }
 
@@ -1305,6 +1418,12 @@ struct Item {
     options: Vec<Named>,
     #[serde(default)]
     links: Vec<String>,
+    /// Read by [`facts_from`], so that a fact in a shape of its own costs only itself.
+    #[serde(default)]
+    facts: Value,
+    /// Read by [`task_from`].
+    #[serde(default)]
+    task: Value,
     #[serde(default)]
     same_as: Option<String>,
     #[serde(default)]
@@ -1382,10 +1501,21 @@ fn system_text() -> String {
          sentence>\", \"quote\": \"<the words of the record>\", \"line\": \"<one line of what you \
          would do>\", \"options\": [{{\"id\": \"{DO_IT}\"|\"{CREATE_TASK}\"|\"{ADD_ITEM}\", \
          \"does\": \"<one line of what it does>\"}}], \"links\": [\"<id of a thing of the \
-         profile it is about>\"], \"same_as\": \"<id of a known suggestion this \
+         profile it is about>\"], \"facts\": [{{\"kind\": \"<one word>\", \"name\": \"<what \
+         it is>\", \"link\": \"<its address, or omit>\"}}], \"task\": {{\"id\": \"<its id in \
+         the tracker>\", \"link\": \"<its page>\"}}, \"same_as\": \"<id of a known suggestion this \
          repeats, or omit>\", \"done_by\": <number of a later record that did an idea, or omit>}}.\n\
          Use only the options that fit. The same request in another record is the same \
          suggestion: give its id in \"same_as\".\n\
+         \"facts\" lists what the record or the profile states about the work the suggestion is \
+         about: the project, the repository, the people, the activity, whatever else is there. \
+         Give a fact only when it is stated, never a guess, and leave \"facts\" out when there is \
+         none. The task and the folder are not facts.\n\
+         \"task\" names the task of a tracker (a ticket's page, its link or its id) that the \
+         record shows the request is or is about; leave it out when there is none. A known \
+         suggestion listed below with a task is the same suggestion as a record that shows \
+         that task: give its id in \"same_as\". A task made by hand for a known suggestion is \
+         given in \"task\", with that suggestion's id in \"same_as\".\n\
          \"links\" names, by id, the things of the profile below that the suggestion is about: \
          the person who asked, the project or product, the ticket, the commitment. Use only ids \
          from the profile; leave out what is not there.\n\
@@ -1428,11 +1558,15 @@ fn user_text(batch: &[Record], known: &[Suggestion], things: &[Link]) -> String 
             State::Dismissed => "dismissed",
             State::Closed => "closed",
         };
-        let _ = writeln!(
+        let _ = write!(
             out,
             "- id {} ({kind}, {state}, said {}) from {}: {}",
             s.id, s.time, s.from, s.what
         );
+        if let Some(task) = &s.task {
+            let _ = write!(out, " [task {} {}]", task.id, task.link);
+        }
+        out.push('\n');
     }
     out.push_str("\nRecords:\n");
     for (n, record) in batch.iter().enumerate() {

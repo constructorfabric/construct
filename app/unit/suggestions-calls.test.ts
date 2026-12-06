@@ -174,6 +174,7 @@ describe('the suggestions handlers', () => {
       expect(await handlers.preview('00000000000000aa', 'do_it')).toEqual({
         ok: true,
         uses: { skills: ['review', 'deploy'], preferences: ['I keep pull requests small.'] },
+        place: null,
       });
       expect(lines).toEqual(['suggestion-preview {"id":"00000000000000aa","option":"do_it"}']);
       // Keeping it in Memory runs nothing, so there is nothing to preview; bad ids go nowhere.
