@@ -1,4 +1,5 @@
 import { Alert, Button } from '@gears-frontx/ui-kit';
+import { Check, Plug, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { DEFAULT_BASE_URL, DEFAULT_MODEL } from '../agent-settings';
@@ -140,12 +141,15 @@ export function ModelSettingsForm({
   return (
     <Section
       titleId="model-section-title"
+      card
+      hideTitle
       title={t('ModelSettingsForm.Title')}
       onSubmit={(event) => void save(event)}
       actions={
         <>
           <Button
             id="model-save"
+            icon={<Check />}
             type="submit"
             loading={busy === 'saving'}
             disabled={busy !== null}
@@ -154,6 +158,7 @@ export function ModelSettingsForm({
           </Button>
           <Button
             id="model-test"
+            icon={<Plug />}
             type="button"
             variant="secondary"
             loading={busy === 'testing'}
@@ -165,6 +170,7 @@ export function ModelSettingsForm({
           {settings.apiKeySet && (
             <Button
               id="model-remove-key"
+              icon={<Trash2 />}
               type="button"
               variant="destructive"
               loading={busy === 'removing'}

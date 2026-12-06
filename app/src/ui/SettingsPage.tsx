@@ -1,4 +1,5 @@
 import { Alert, Button, Heading, Tabs, TabsList, TabsTrigger } from '@gears-frontx/ui-kit';
+import { Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
@@ -114,10 +115,11 @@ export function SettingsPage({
             <>
               <Section
                 titleId="phones-title"
+                card
                 title={t('PhonePairing.Title')}
                 description={t('PhonePairing.Description')}
                 actions={
-                  <Button id="phone-pairing-open" onClick={() => setPairing(true)}>
+                  <Button id="phone-pairing-open" icon={<Smartphone />} onClick={() => setPairing(true)}>
                     {t('PhonePairing.Open')}
                   </Button>
                 }
@@ -134,7 +136,7 @@ export function SettingsPage({
         showTab(value as SettingsTab);
       }}
     >
-      <TabsList variant="line" aria-label={t('SettingsPage.Tabs')}>
+      <TabsList variant="line" aria-label={t('SettingsPage.Tabs')} className={styles.settingsTabs}>
         {tabs.map((name) => (
           <TabsTrigger key={name} value={name} id={`settings-tab-${name}`}>
             {t(`SettingsPage.Tab.${name}`)}

@@ -54,6 +54,7 @@ export function ChatHarnessSection({
     <>
       <Section
         titleId="harness-section-title"
+        card
         title={t('ChatHarnessSection.Title')}
         description={t('ChatHarnessSection.Description')}
         after={
@@ -114,6 +115,7 @@ function ClaudeCodeBlock(): ReactNode {
   return (
     <Section
       titleId="claude-code-title"
+      card
       title={t('ClaudeCodeBlock.Title')}
       description={t('ClaudeCodeBlock.Description')}
       actions={

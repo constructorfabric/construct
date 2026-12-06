@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { configure, input, test } from './chat-helpers';
-import { closeChat, expect, withStandIn } from './fixtures';
+import { closeChat, expect, openToolGroups, withStandIn } from './fixtures';
 import type { OpenedApp, Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import { fillOnboarding, newHost, openMemory, withHostAndAgent } from './memory-host';
@@ -119,24 +119,35 @@ test('the fields, buttons and switches of Settings share their edges and widths'
 
     await showTab('Collection');
     await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
+    await openToolGroups(page);
     const switches = [
       await box(toggle(page, 'Collect from my coding tools')),
       await box(toggle(page, 'Claude Code')),
       await box(toggle(page, 'Codex')),
     ];
-    const fieldRight = (fields[0]?.x ?? 0) + (fields[0]?.width ?? 0);
+    // Switches sit in rows (an item of a card) while fields sit in a form, so their right edges
+    // differ by the item's padding; the switches share an edge and a width with each other.
     for (const one of switches) {
-      expect(one.x + one.width, `${size.name} switch right`).toBeCloseTo(fieldRight, 1);
       expect(one.width, `${size.name} switch width`).toBeCloseTo(switches[0]?.width ?? 0, 1);
     }
-    // The buttons of "Your data" end where the tab's column does; the tab may have no scrollbar
-    // where another has one, so the column is its own measure.
+    for (const one of switches.slice(1)) {
+      expect(one.x + one.width, `${size.name} tool switch right`).toBeCloseTo(
+        (switches[1]?.x ?? 0) + (switches[1]?.width ?? 0),
+        1,
+      );
+    }
+    // The buttons of "Your data" share their right edge, inside the card that holds them and
+    // so inside the tab's column.
     await showTab('Your data');
     const column = await box(page.locator('[role=tabpanel]'));
     const erase = await box(page.locator('#erase-everything'));
+    const deleteChats = await box(page.locator('#chat-delete-all'));
     expect(erase.x + erase.width, `${size.name} button right`).toBeCloseTo(
-      column.x + column.width,
+      deleteChats.x + deleteChats.width,
       1,
+    );
+    expect(erase.x + erase.width, `${size.name} button inside the column`).toBeLessThanOrEqual(
+      column.x + column.width,
     );
 
     await screenshotBothThemes(page, `settings-${size.name}`);
@@ -166,9 +177,8 @@ async function gaps(page: Page): Promise<number[]> {
 /** How long a page may take to show what the agent last said, or that it is gone. */
 const refreshDeadlineMs = 10_000;
 
-/** The space of a page's column between blocks, in pixels: `--space-4` and `--space-8`. */
+/** The space of a page's column between blocks, in pixels: `--space-4`. */
 const normalGap = 16;
-const wideGap = 32;
 
 /** The page has exactly `blocks` blocks, and every neighbouring pair is `gap` pixels apart. */
 async function expectBlocksApart(
@@ -311,12 +321,12 @@ test('the Status page keeps its blocks apart with a running agent', async ({ pag
   await expectBlocksApart(page, 10, normalGap, 'Status running');
 });
 
-test('the Settings page keeps its blocks wide apart with a running agent', async ({ page }) => {
+test('the Settings page keeps its blocks apart with a running agent', async ({ page }) => {
   await openPage(page, 'Settings');
   await closeChat(page);
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
   // The heading of the page, then the tabs with the one tab shown.
-  await expectBlocksApart(page, 2, wideGap, 'Settings');
+  await expectBlocksApart(page, 2, normalGap, 'Settings');
   // Phones and your data, the two blocks of the last tab.
   await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Pair a phone' })).toBeVisible();
@@ -327,7 +337,7 @@ test('the Settings page keeps its blocks wide apart with a running agent', async
       .filter((box) => box.height > 0);
     return boxes.slice(1).map((box, index) => box.top - (boxes[index]?.bottom ?? 0));
   });
-  expect(panelGaps, 'Settings: the space between phones and your data').toEqual([wideGap]);
+  expect(panelGaps, 'Settings: the space between phones and your data').toEqual([normalGap]);
 });
 
 test('the Status page keeps its blocks apart without an agent', async ({ page, session }) => {
@@ -337,7 +347,7 @@ test('the Status page keeps its blocks apart without an agent', async ({ page, s
   await expectBlocksApart(page, 3, normalGap, 'Status stopped');
 });
 
-test('the Settings page keeps its blocks wide apart without an agent', async ({
+test('the Settings page keeps its blocks apart without an agent', async ({
   page,
   session,
 }) => {
@@ -348,7 +358,7 @@ test('the Settings page keeps its blocks wide apart without an agent', async ({
   }
   await openPage(page, 'Settings');
   await expect(page.getByRole('alert').first()).toBeVisible({ timeout: refreshDeadlineMs });
-  await expectBlocksApart(page, 2, wideGap, 'Settings without an agent');
+  await expectBlocksApart(page, 2, normalGap, 'Settings without an agent');
 });
 
 /**

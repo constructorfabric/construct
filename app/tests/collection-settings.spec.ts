@@ -209,6 +209,25 @@ test('an app that is not on this computer says so, and stops saying it once it i
   await screenshotSection(page, 'collection-apps-installed');
 });
 
+test('the tools are in groups that open and close, and the search opens the matches', async ({
+  collectionPage: page,
+}) => {
+  const group = page.getByRole('button', { name: /^Coding tools/ });
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  await expect(claude(page)).toBeVisible();
+  await group.click();
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(claude(page)).toBeHidden();
+
+  await page.locator('#collection-search').fill('codex');
+  await expect(codex(page)).toBeVisible();
+  await expect(claude(page)).toBeHidden();
+  await expect(chatgpt(page)).toBeHidden();
+
+  await page.locator('#collection-search').fill('');
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('the switches can be reached and operated by keyboard', async ({ collectionPage: page }) => {
   await master(page).focus();
   await expect(master(page)).toBeFocused();
@@ -224,6 +243,9 @@ test('the switches can be reached and operated by keyboard', async ({ collection
 
   await page.keyboard.press('Tab');
   await expect(page.locator('#collection-search')).toBeFocused();
+  // Each group of tools has its own heading button, which comes before its switches.
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: /^Coding tools/ })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(claude(page)).toBeFocused();
   await page.keyboard.press('Tab');
@@ -232,6 +254,8 @@ test('the switches can be reached and operated by keyboard', async ({ collection
   await expect(codex(page)).not.toBeChecked();
   await expect(claude(page)).toBeChecked();
 
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: /^AI assistants/ })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(chatgpt(page)).toBeFocused();
   await page.keyboard.press('Tab');
