@@ -307,11 +307,13 @@ pub struct Uses {
 }
 
 impl Context {
-    /// What a run in `folder` uses. The skills are the folders with a `SKILL.md` in the person's
-    /// `skills` and in `skills` of the folder's `.claude`, by name, each once.
+    /// What a run of `suggestion` in `folder` uses. The skills are the folders with a `SKILL.md` in
+    /// the person's `skills` and in `skills` of the folder's `.claude`, by name, each once, and
+    /// only those that bear on the suggestion: a word of their name is in its text, or two
+    /// words of their description are. A preference is kept when a word of it is in the text too.
     #[must_use]
-    pub fn uses(&self, folder: Option<&Path>) -> Uses {
-        let mut skills: Vec<String> = Vec::new();
+    pub fn uses(&self, suggestion: &Suggestion, folder: Option<&Path>) -> Uses {
+        let mut skills: Vec<Skill> = Vec::new();
         let roots = self
             .claude_dir
             .iter()
@@ -320,16 +322,24 @@ impl Context {
         for root in roots {
             skills.extend(skills_in(&root));
         }
-        skills.sort();
-        skills.dedup();
-        let create_skill = skill_like(&skills, CREATE_SKILLS).map(str::to_owned);
-        let refine_skill = skill_like(&skills, REFINE_SKILLS).map(str::to_owned);
+        skills.sort_by(|a, b| a.name.cmp(&b.name));
+        skills.dedup_by(|a, b| a.name == b.name);
+        let names: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
+        let create_skill = skill_like(&names, CREATE_SKILLS).map(str::to_owned);
+        let refine_skill = skill_like(&names, REFINE_SKILLS).map(str::to_owned);
+        let request = request_words(suggestion);
+        let mut skills: Vec<String> = skills
+            .into_iter()
+            .filter(|s| s.bears_on(&request))
+            .map(|s| s.name)
+            .collect();
         skills.truncate(MAX_SKILLS);
         let preferences = self
             .patterns
             .iter()
             .map(|p| p.trim().to_owned())
             .filter(|p| !p.is_empty())
+            .filter(|p| words(p, 4).iter().any(|w| request.contains(w)))
             .take(MAX_PREFERENCES)
             .collect();
         Uses {
@@ -341,15 +351,93 @@ impl Context {
     }
 }
 
-/// The names of the skills in `root`: its folders that hold a `SKILL.md`.
-fn skills_in(root: &Path) -> Vec<String> {
+/// Words too common to show that a skill or a preference is about a request.
+const COMMON_WORDS: &[&str] = &[
+    "add", "all", "and", "any", "for", "from", "the", "with", "that", "this", "when", "use",
+    "using", "make", "new", "run", "fix", "update", "create", "check", "help", "your", "skill",
+    "skills", "tool", "task", "file", "files", "user", "work", "after", "before", "into", "then",
+    "also", "have", "will", "should", "usually", "always", "short", "need", "needs", "request",
+];
+
+/// The lower-case words of `text` of at least `min` letters, a plural `s` cut, without the common
+/// ones.
+fn words(text: &str, min: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        let mut word = word.to_lowercase();
+        if word.len() > min && word.ends_with('s') {
+            word.pop();
+        }
+        if word.chars().count() >= min
+            && !COMMON_WORDS.contains(&word.as_str())
+            && !out.contains(&word)
+        {
+            out.push(word);
+        }
+    }
+    out
+}
+
+/// The words a suggestion is about: what it says, its quote, and the task and facts it names.
+fn request_words(suggestion: &Suggestion) -> Vec<String> {
+    let mut text = format!(
+        "{} {} {}",
+        suggestion.what, suggestion.line, suggestion.quote
+    );
+    for part in suggestion
+        .task
+        .iter()
+        .map(|t| t.id.as_str())
+        .chain(suggestion.facts.iter().map(|f| f.name.as_str()))
+    {
+        text.push(' ');
+        text.push_str(part);
+    }
+    words(&text, 3)
+}
+
+/// A skill of the person: its name and what its `SKILL.md` says it is for.
+struct Skill {
+    name: String,
+    description: String,
+}
+
+impl Skill {
+    fn bears_on(&self, request: &[String]) -> bool {
+        words(&self.name, 3).iter().any(|w| request.contains(w))
+            || words(&self.description, 5)
+                .iter()
+                .filter(|w| request.contains(w))
+                .count()
+                >= 2
+    }
+}
+
+/// The `description` of a `SKILL.md`: its front matter line, or nothing.
+fn description_of(skill_md: &Path) -> String {
+    let text = std::fs::read_to_string(skill_md).unwrap_or_default();
+    text.lines()
+        .take(40)
+        .find_map(|l| l.strip_prefix("description:"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// The skills in `root`: its folders that hold a `SKILL.md`.
+fn skills_in(root: &Path) -> Vec<Skill> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     entries
         .filter_map(Result::ok)
         .filter(|e| e.path().join("SKILL.md").is_file())
-        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|e| {
+            Some(Skill {
+                description: description_of(&e.path().join("SKILL.md")),
+                name: e.file_name().into_string().ok()?,
+            })
+        })
         .collect()
 }
 

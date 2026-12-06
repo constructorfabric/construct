@@ -737,7 +737,7 @@ impl Suggester {
             _ if choice.does.is_empty() => suggestion.line.clone(),
             _ => format!("{} {}", choice.label, choice.does),
         };
-        let uses = context.uses(Some(&folder));
+        let uses = context.uses(&suggestion, Some(&folder));
         let prompt = run::prompt(&suggestion, &instruction, implement, context, &uses);
         let session = agent.new_session();
         let started = store::Run {
@@ -919,8 +919,7 @@ impl Suggester {
         }
         let context = self.run_context(runner, &suggestion);
         let place = run::choose_place(&suggestion, &context);
-        let mut answer =
-            json!({ "uses": context.uses(place.as_ref().map(|p| p.folder.as_path())) });
+        let mut answer = json!({ "uses": context.uses(&suggestion, place.as_ref().map(|p| p.folder.as_path())) });
         // Where it would work, when there is a place: none is made up.
         if let Some(place) = place {
             answer["folder"] = place.folder.to_string_lossy().into_owned().into();
