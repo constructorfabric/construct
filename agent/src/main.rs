@@ -799,6 +799,7 @@ fn open_suggest(
         )),
         data_dir: dir.clone(),
         claude_dir: construct_agent::rules_files::Roots::from_env().map(|r| r.claude),
+        generic_folder: std::env::home_dir(),
     });
     handle.spawn(suggest.clone().run());
     Some(suggest)
