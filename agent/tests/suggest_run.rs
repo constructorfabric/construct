@@ -1164,7 +1164,11 @@ async fn the_prompt_carries_the_list_the_preview_shows() {
     let uses = context.uses(&rig.suggestion(), Some(&rig.atlas));
     // Only the skill the request bears on: it is about the export.
     assert_eq!(uses.skills, ["atlas-export"]);
-    assert!(uses.preferences.is_empty());
+    // Its line says it opens a pull request, so that preference bears on it.
+    assert_eq!(
+        uses.preferences,
+        ["Opens a pull request with a short description."]
+    );
     rig.suggest
         .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
         .await
