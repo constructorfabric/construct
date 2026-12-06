@@ -47,6 +47,11 @@ impl Link {
         *lock(&self.0) = Some(connection);
     }
 
+    /// Forgets the connection: the host it named is gone.
+    pub fn clear(&self) {
+        *lock(&self.0) = None;
+    }
+
     pub(crate) fn get(&self) -> Option<Connection> {
         lock(&self.0).clone()
     }

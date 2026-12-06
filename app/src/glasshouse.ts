@@ -111,7 +111,7 @@ export function typedAddress(raw: unknown): string | null {
   return url.hostname === '' ? null : webAddress(url.href);
 }
 
-const publicStartAddress = 'http://constructorfabric.com/';
+const publicStartAddress = 'https://studio-test.cfabric.org/';
 
 /**
  * The address the page opens when the environment says nothing: the one given when the app was
@@ -180,9 +180,27 @@ export function problemOf(code: number): GlasshouseProblem {
  * The macOS user default that lets screenshots and screen recordings show the page, for a demo:
  * `defaults write cf.construct.browser GlasshouseAllowsCapture -bool true`, then restart the app.
  * That is the packaged app's domain; a development run reads `com.github.Electron`. Settings does
- * not show it; the rest of restricted mode stays on.
+ * not show it; the rest of restricted mode stays on. Only a demo build reads it: see
+ * `captureAllowedBy`.
  */
 export const CAPTURE_USER_DEFAULT = 'GlasshouseAllowsCapture';
+
+// Put in by `vite.main.config.mts`: true when `CONSTRUCT_DEMO_BUILD=1` was in the environment of the
+// build. It is not defined in the unit tests, nor in the bundles that do not use it.
+declare const __GLASSHOUSE_DEMO_BUILD__: boolean | undefined;
+
+/** Whether this is a demo build, the only kind that reads `CAPTURE_USER_DEFAULT`. */
+export const demoBuild: boolean =
+  typeof __GLASSHOUSE_DEMO_BUILD__ !== 'undefined' && __GLASSHOUSE_DEMO_BUILD__ === true;
+
+/**
+ * Whether the person's setting lets captures show the page. A release build ignores the setting:
+ * it is not even read, so protection is always on. A demo build asks `readSetting`, which is false
+ * until the person turns the setting on.
+ */
+export function captureAllowedBy(demo: boolean, readSetting: () => boolean): boolean {
+  return demo && readSetting();
+}
 
 /**
  * The screenshot handling of a system: macOS hides the window unless its user default allows

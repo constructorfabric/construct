@@ -11,7 +11,9 @@
 //! `claude-code` harness chosen (the `chat.harness` setting) it
 //! answers one line for Claude Code instead, without tokens (see `claude_code`): `result` is
 //! `works`, `not installed`, `not signed in` or `does not start`. `status` has a `chat` object
-//! with the `harness` and a `label` such as `Claude Code (Max)`.
+//! with the `harness` and a `label` such as `Claude Code (Max)`. With the suggester on, `status`
+//! has a `suggestions` object: what the last passes did, as counts and times (see
+//! `suggest::Suggester::status`).
 //! `backfill [JSON object]` sends the prompts of the past to Construct (see `manage`).
 //! `memory-erase` switches all collection off, has Construct erase everything about the person and
 //! erases the agent's own copies: the collected sessions, the chats and the activity time (see
@@ -68,6 +70,7 @@ pub fn status_response(
     facts: Option<serde_json::Value>,
     activity: Option<serde_json::Value>,
     screen: Option<serde_json::Value>,
+    suggestions: Option<serde_json::Value>,
 ) -> String {
     let mut reply = serde_json::json!({
         "status": "running",
@@ -88,6 +91,9 @@ pub fn status_response(
     }
     if let Some(screen) = screen {
         reply["screen"] = screen;
+    }
+    if let Some(suggestions) = suggestions {
+        reply["suggestions"] = suggestions;
     }
     if let Some(registered) = service_registered {
         reply["service"] = if registered {
@@ -680,6 +686,7 @@ mod unix {
                     shared.manage.map(Manager::status),
                     shared.activity.map(Feed::to_json),
                     screen_row(shared.screen, shared.screen_reads),
+                    shared.suggest.map(Suggester::status),
                 )
             }
             ("backfill", _) => shared.manage.map_or_else(
@@ -1039,6 +1046,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         );
         let v: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["status"], "running");
@@ -1062,6 +1070,7 @@ mod tests {
             "configured",
             &serde_json::json!({ "harness": "model" }),
             Some(true),
+            None,
             None,
             None,
             None,

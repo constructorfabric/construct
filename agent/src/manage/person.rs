@@ -31,11 +31,20 @@ pub(super) fn read(connection: &Connection) -> Result<Gear, String> {
 
 /// Turn personalization on in the host.
 pub(super) fn turn_personalization_on(connection: &Connection) -> Result<(), String> {
+    set_personalization(connection, true)
+}
+
+/// Turn personalization off in the host: where the person's erasure leaves it.
+pub(super) fn turn_personalization_off(connection: &Connection) -> Result<(), String> {
+    set_personalization(connection, false)
+}
+
+fn set_personalization(connection: &Connection, on: bool) -> Result<(), String> {
     let sent = loopback_agent(TIMEOUT)
         .put(&connection.subject_url("settings"))
         .header("Authorization", format!("Bearer {}", connection.token))
         .header("Content-Type", "application/json")
-        .send(json!({ "personalization_enabled": true }).to_string());
+        .send(json!({ "personalization_enabled": on }).to_string());
     status_only(sent, 200)
 }
 

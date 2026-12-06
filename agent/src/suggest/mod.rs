@@ -1,9 +1,15 @@
 //! Suggestions: what the agent finds in the records that came in, for the person to act on.
 //!
 //! Every [`Config::every`] (a minute by default) [`Suggester::pass`] gives the user turns that
-//! were stored since the last look, from every source, to **one call** on the answerer the person
-//! chose ([`Ask`](crate::activity::label::Ask): My model or Claude Code, whichever is the harness),
-//! and keeps what it finds in `suggestions.json` (see [`store`]). A suggestion is one of two
+//! were stored since the last look, and the texts read from the windows, from every source, to the
+//! answerer the person chose ([`Ask`](crate::activity::label::Ask): My model or Claude Code,
+//! whichever is the harness), and keeps what it finds in `suggestions.json` (see [`store`]).
+//!
+//! Nothing is cut before the answerer sees it. A call holds up to [`CALL_BYTES`] of records; what
+//! does not fit goes in the next call of the same pass, and a text that is longer than a call is
+//! split at line breaks into parts that are records of their own, in order, so that none of it is
+//! left out. A window text is one record, or the parts of one, with the application, the title
+//! and the address of the window in its header. A suggestion is one of two
 //! kinds: a request someone made to the person, or an idea the person said they would do and no
 //! later session did. It holds who asked, what, and where it was seen (the source, the session,
 //! the time and a quote), one line of what Construct would do, and the options that fit, each
@@ -26,7 +32,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use connectors::{Author, Role, Turn, compare_times};
+use connectors::{Author, Role, SCREEN_TEXT, ScreenText, Turn, compare_times};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -36,7 +42,7 @@ use crate::activity::label::{Answer, Ask};
 use crate::erase::OwnStore;
 use crate::ipc::error_response;
 use crate::records::{FileSink, fnv};
-use crate::session_files::recent_folders;
+use crate::session_files::work_folders;
 use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
@@ -47,10 +53,18 @@ use store::{
 
 /// The most turns waiting for a pass; the oldest go first when more come.
 const MAX_QUEUED: usize = 400;
-/// The most turns one call is given.
+/// The most records one call is given.
 pub const PER_PASS: usize = 40;
-/// The most characters of one turn the answerer is given.
-const MAX_TURN: usize = 1_500;
+/// The most bytes of records one call is given, the headers included: the size of a call that
+/// reads the history of the person's sessions. A pass makes as many calls as its records need.
+pub const CALL_BYTES: usize = 100_000;
+/// What the header of a record may take of a call (the application, the title and the address of
+/// a window are cut to fit); the text of a part takes the rest.
+const HEADER_BYTES: usize = 2_000;
+/// The name of this app's own windows. What they show is the suggestions and the status of the
+/// agent, so their text is never offered: a page that shows the last pass would change after
+/// every pass and start another.
+const OWN_APPLICATION: &str = "Construct Browser";
 /// The most characters kept of a quote, a request, a line.
 const MAX_QUOTE: usize = 300;
 const MAX_TEXT: usize = 240;
@@ -98,7 +112,7 @@ impl Config {
 /// What one pass did; counts only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
-    /// Turns given to the answerer.
+    /// Records given to the answerer: a turn, a window text, or a part of a long one.
     pub asked: usize,
     pub added: usize,
     /// Suggestions found that were kept already.
@@ -113,12 +127,25 @@ pub struct Outcome {
     pub dropped: usize,
 }
 
+impl Outcome {
+    /// Adds what another call of the same pass did.
+    fn add(&mut self, other: Self) {
+        self.asked += other.asked;
+        self.added += other.added;
+        self.known += other.known;
+        self.closed += other.closed;
+        self.unreadable |= other.unreadable;
+        self.unavailable |= other.unavailable;
+        self.dropped += other.dropped;
+    }
+}
+
 struct Inner {
     store: Suggestions,
     settings: Settings,
     ask: Arc<dyn Ask>,
     config: Config,
-    queue: std::sync::Mutex<VecDeque<Turn>>,
+    queue: std::sync::Mutex<VecDeque<Record>>,
     own: std::sync::Mutex<HashSet<(String, String)>>,
     /// What stops the run going on a suggestion, by the suggestion's id.
     runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
@@ -126,6 +153,53 @@ struct Inner {
     profile: std::sync::OnceLock<Arc<dyn Profile>>,
     /// What runs the person's coding agent, when the host has one.
     runner: std::sync::OnceLock<Runner>,
+    /// What the last passes did, newest last: counts and times only.
+    passes: std::sync::Mutex<VecDeque<Pass>>,
+    /// What every pass since the start did, summed.
+    totals: std::sync::Mutex<Totals>,
+}
+
+/// One record waiting for a pass: a turn, or one part of a text that is longer than a call.
+#[derive(Clone)]
+struct Record {
+    turn: Turn,
+    /// `(number, of)` of a part, from 1; none for a text that went whole.
+    part: Option<(usize, usize)>,
+}
+
+/// The passes `status` remembers.
+const MAX_PASSES: usize = 10;
+
+/// One pass in the history: when it ran and what it did; no text of a record.
+#[derive(Clone, Debug)]
+struct Pass {
+    at: String,
+    outcome: Outcome,
+}
+
+/// The sum of the passes since the agent started.
+#[derive(Clone, Copy, Debug, Default)]
+struct Totals {
+    passes: usize,
+    asked: usize,
+    added: usize,
+    known: usize,
+    closed: usize,
+    unreadable: usize,
+    unavailable: usize,
+    dropped: usize,
+}
+
+fn outcome_json(o: &Outcome) -> Value {
+    json!({
+        "asked": o.asked,
+        "new": o.added,
+        "known": o.known,
+        "closed": o.closed,
+        "unreadable": usize::from(o.unreadable),
+        "missing": usize::from(o.unavailable),
+        "dropped": o.dropped,
+    })
 }
 
 /// What a run of a suggestion needs besides the suggestion: the runtime it goes on, the person's
@@ -136,6 +210,9 @@ pub struct Runner {
     pub data_dir: PathBuf,
     /// The folder of the person's Claude Code, whose skills a run can use.
     pub claude_dir: Option<PathBuf>,
+    /// Where the person works when no project is known, such as their home directory. A run
+    /// with no session of the person's own in the last days goes there; `None` means it has none.
+    pub generic_folder: Option<PathBuf>,
 }
 
 /// The argument of `suggestion-preview`.
@@ -182,6 +259,8 @@ impl Suggester {
                 runs: std::sync::Mutex::new(HashMap::new()),
                 profile: std::sync::OnceLock::new(),
                 runner: std::sync::OnceLock::new(),
+                passes: std::sync::Mutex::new(VecDeque::new()),
+                totals: std::sync::Mutex::new(Totals::default()),
             }),
         }
     }
@@ -224,7 +303,7 @@ impl Suggester {
     /// Marks a session as the agent's own work (a run): none of its turns is ever offered.
     pub fn ignore(&self, tool: &str, session: &str) {
         lock(&self.inner.own).insert((tool.to_owned(), session.to_owned()));
-        lock(&self.inner.queue).retain(|t| !(t.tool == tool && t.session == session));
+        lock(&self.inner.queue).retain(|r| !(r.turn.tool == tool && r.turn.session == session));
     }
 
     /// What a record store calls with every new user turn. It never blocks.
@@ -246,11 +325,59 @@ impl Suggester {
         {
             return;
         }
+        let parts = parts_of(&turn.text, CALL_BYTES - HEADER_BYTES);
+        let of = parts.len();
         let mut queue = lock(&inner.queue);
-        if queue.len() >= MAX_QUEUED {
-            queue.pop_front();
+        for (n, text) in parts.into_iter().enumerate() {
+            if queue.len() >= MAX_QUEUED {
+                queue.pop_front();
+            }
+            let part = (of > 1).then_some((n + 1, of));
+            let turn = if part.is_some() {
+                Turn {
+                    tool: turn.tool.clone(),
+                    session: turn.session.clone(),
+                    time: turn.time.clone(),
+                    folder: turn.folder.clone(),
+                    branch: turn.branch.clone(),
+                    role: turn.role,
+                    author: turn.author,
+                    text: text.to_owned(),
+                    tools: Vec::new(),
+                }
+            } else {
+                turn.clone()
+            };
+            queue.push_back(Record { turn, part });
         }
-        queue.push_back(turn.clone());
+    }
+
+    /// What the store of the window texts calls with every text it keeps: queues it as one
+    /// record, or as the parts of one when it is longer than a call. A text of this app's own
+    /// windows is left out. It never blocks.
+    pub fn offer_window(&self, read: &ScreenText) {
+        if read.application == OWN_APPLICATION {
+            return;
+        }
+        self.offer(&Turn {
+            tool: SCREEN_TEXT.to_owned(),
+            session: place_of(read),
+            time: read.time.clone(),
+            folder: String::new(),
+            branch: String::new(),
+            // The person had it in front of them; the text says who wrote it.
+            role: Role::User,
+            author: Author::Unknown,
+            text: read.text.clone(),
+            tools: Vec::new(),
+        });
+    }
+
+    /// The observer to give the store of the window texts.
+    #[must_use]
+    pub fn screen_text_observer(&self) -> crate::screen_text::Observer {
+        let me = self.clone();
+        Arc::new(move |read: &ScreenText| me.offer_window(read))
     }
 
     /// Whether `turn` may still be asked about or kept: its source is on and its session is not
@@ -263,18 +390,105 @@ impl Suggester {
     /// One look: the queued turns go to one call, and what it finds is kept. With nothing queued
     /// nothing is asked.
     pub async fn pass(&self) -> Outcome {
+        let outcome = self.look().await;
+        self.record(outcome);
+        outcome
+    }
+
+    /// Notes what a pass did, with the time it ended.
+    fn record(&self, outcome: Outcome) {
+        let at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        {
+            let mut passes = lock(&self.inner.passes);
+            if passes.len() >= MAX_PASSES {
+                passes.pop_front();
+            }
+            passes.push_back(Pass { at, outcome });
+        }
+        let mut t = lock(&self.inner.totals);
+        t.passes += 1;
+        t.asked += outcome.asked;
+        t.added += outcome.added;
+        t.known += outcome.known;
+        t.closed += outcome.closed;
+        t.unreadable += usize::from(outcome.unreadable);
+        t.unavailable += usize::from(outcome.unavailable);
+        t.dropped += outcome.dropped;
+    }
+
+    /// The `suggestions` part of the agent's `status`: what the last passes did, as counts and
+    /// times. `last` is the latest pass (`null` before the first), `recent` the passes it
+    /// remembers, newest first, and `totals` the sum since the start. `asked` is the turns given
+    /// to the answerer, `new`, `known` and `closed` what it found, `unreadable` and `missing`
+    /// (0 or 1 for a pass) an answer that was bad or not there. No record text is in it.
+    #[must_use]
+    pub fn status(&self) -> Value {
+        let passes = lock(&self.inner.passes);
+        let entry = |p: &Pass| {
+            let mut v = outcome_json(&p.outcome);
+            v["at"] = p.at.clone().into();
+            v
+        };
+        let t = *lock(&self.inner.totals);
+        json!({
+            "last": passes.back().map(entry),
+            "recent": passes.iter().rev().map(entry).collect::<Vec<_>>(),
+            "totals": {
+                "passes": t.passes,
+                "asked": t.asked,
+                "new": t.added,
+                "known": t.known,
+                "closed": t.closed,
+                "unreadable": t.unreadable,
+                "missing": t.unavailable,
+                "dropped": t.dropped,
+            },
+        })
+    }
+
+    /// Asks for everything that is queued: one call after another, each with the records that fit
+    /// it, until the queue is empty or nobody answers (the rest waits for the next pass).
+    async fn look(&self) -> Outcome {
+        let mut total = Outcome::default();
+        while !lock(&self.inner.queue).is_empty() {
+            let one = self.call().await;
+            total.add(one);
+            if one.unavailable {
+                break;
+            }
+        }
+        total
+    }
+
+    /// The next records that fit a call, in the order they came: at most [`PER_PASS`] and
+    /// [`CALL_BYTES`], and always one.
+    fn next_batch(&self) -> Vec<Record> {
+        let mut queue = lock(&self.inner.queue);
+        let mut bytes = 0;
+        let mut batch = Vec::new();
+        while let Some(next) = queue.front() {
+            bytes += next.turn.text.len() + header(batch.len(), next).len() + 1;
+            if !batch.is_empty() && (batch.len() >= PER_PASS || bytes > CALL_BYTES) {
+                break;
+            }
+            let Some(next) = queue.pop_front() else { break };
+            batch.push(next);
+        }
+        batch
+    }
+
+    /// One call, with the next records that fit it.
+    async fn call(&self) -> Outcome {
         let inner = &self.inner;
         let mut outcome = Outcome::default();
         let epoch = inner.store.epoch();
-        let batch: Vec<Turn> = {
-            let mut queue = lock(&inner.queue);
-            let take = queue.len().min(PER_PASS);
-            queue.drain(..take).collect()
-        };
+        let batch = self.next_batch();
         // Collection may have gone off since a turn was queued.
-        let batch: Vec<Turn> = batch
+        let batch: Vec<Record> = batch
             .into_iter()
-            .filter(|t| inner.settings.collects(&t.tool))
+            .filter(|r| inner.settings.collects(&r.turn.tool))
             .collect();
         if batch.is_empty() {
             return outcome;
@@ -299,9 +513,9 @@ impl Suggester {
                 // or a source switched off is not asked about either.
                 if inner.store.epoch() == epoch {
                     let mut queue = lock(&inner.queue);
-                    for turn in batch.into_iter().rev() {
-                        if queue.len() < MAX_QUEUED && self.allowed(&turn) {
-                            queue.push_front(turn);
+                    for record in batch.into_iter().rev() {
+                        if queue.len() < MAX_QUEUED && self.allowed(&record.turn) {
+                            queue.push_front(record);
                         }
                     }
                 }
@@ -319,7 +533,7 @@ impl Suggester {
     fn keep(
         &self,
         epoch: u64,
-        batch: &[Turn],
+        batch: &[Record],
         known: &[Suggestion],
         things: &[Link],
         found: Found,
@@ -327,7 +541,7 @@ impl Suggester {
     ) {
         let store = &self.inner.store;
         for done in found.done.into_iter().take(MAX_PER_ANSWER) {
-            let Some(by) = batch.get(done.by) else {
+            let Some(by) = batch.get(done.by).map(|r| &r.turn) else {
                 continue;
             };
             let later = known.iter().find(|s| {
@@ -345,7 +559,11 @@ impl Suggester {
             }
         }
         for item in found.suggestions.into_iter().take(MAX_PER_ANSWER) {
-            let Some(turn) = batch.get(item.record).filter(|t| self.allowed(t)) else {
+            let Some(turn) = batch
+                .get(item.record)
+                .map(|r| &r.turn)
+                .filter(|t| self.allowed(t))
+            else {
                 continue;
             };
             let Some(kind) = item.kind else { continue };
@@ -370,7 +588,7 @@ impl Suggester {
                 && item
                     .done_by
                     .and_then(|n| batch.get(n))
-                    .is_some_and(|by| compare_times(&by.time, &turn.time).is_gt())
+                    .is_some_and(|by| compare_times(&by.turn.time, &turn.time).is_gt())
             {
                 continue;
             }
@@ -557,7 +775,7 @@ impl Suggester {
         let Some(suggestion) = self.inner.store.all().into_iter().find(|s| s.id == id) else {
             return error_response("no open suggestion has this id");
         };
-        let context = Self::run_context(runner, &suggestion);
+        let context = self.run_context(runner, &suggestion);
         let outcome = runner.handle.block_on(self.run_option(
             id,
             &request.option,
@@ -567,18 +785,49 @@ impl Suggester {
         self.run_answer(id, outcome)
     }
 
+    /// The folders of the person's own sessions of the last days: not the unattended ones, not
+    /// the agent's own runs (those this process started and those the store holds).
+    fn work_folders_of(&self, runner: &Runner) -> Vec<run::FolderInfo> {
+        let tool = runner.agent.tool();
+        let since = OffsetDateTime::now_utc()
+            .checked_sub(time::Duration::days(MAX_AGE_DAYS))
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_default();
+        let ran: HashSet<String> = self
+            .inner
+            .store
+            .all()
+            .into_iter()
+            .filter_map(|s| s.run)
+            .filter(|r| r.tool == tool)
+            .map(|r| r.session)
+            .collect();
+        let own = |session: &str| {
+            ran.contains(session)
+                || lock(&self.inner.own).contains(&(tool.to_owned(), session.to_owned()))
+        };
+        work_folders(
+            &FileSink::new(&runner.data_dir),
+            tool,
+            MAX_RUN_FOLDERS,
+            &since,
+            &own,
+        )
+        .into_iter()
+        .map(|f| run::FolderInfo {
+            folder: f.folder,
+            remotes: f.remotes,
+            recent: f.recent,
+        })
+        .collect()
+    }
+
     /// What a run of the suggestion is built from: where the person worked, what Memory holds
     /// about the things it links to, their patterns, and where their skills are.
-    fn run_context(runner: &Runner, suggestion: &Suggestion) -> run::Context {
+    fn run_context(&self, runner: &Runner, suggestion: &Suggestion) -> run::Context {
         run::Context {
-            folders: recent_folders(
-                &FileSink::new(&runner.data_dir),
-                runner.agent.tool(),
-                MAX_RUN_FOLDERS,
-            )
-            .into_iter()
-            .map(|(folder, remotes)| run::FolderInfo { folder, remotes })
-            .collect(),
+            folders: self.work_folders_of(runner),
+            generic: runner.generic_folder.clone(),
             memory: suggestion
                 .links
                 .iter()
@@ -621,7 +870,7 @@ impl Suggester {
         {
             return error_response("this option does not run the agent");
         }
-        let context = Self::run_context(runner, &suggestion);
+        let context = self.run_context(runner, &suggestion);
         let folder = run::choose_folder(&suggestion, &context);
         json!({ "uses": context.uses(folder.as_deref()) }).to_string()
     }
@@ -1119,6 +1368,14 @@ fn system_text() -> String {
          - \"idea\": the person says they will do something (\"let's do X tomorrow\") and no later \
          turn shows a session on X.\n\
          The person's own instructions to an assistant are neither. Say nothing for them.\n\
+         A record that says \"window text\" was not typed by the person: it is all the text of a \
+         window they had in front of them (a chat, a tracker page with its comments, a mail, a \
+         document), with the page's menus and other items in it. Read it for the same two kinds: a \
+         request counts when the text shows someone made it to the person (a message or comment \
+         addressed to them, a task assigned to them), and \"from\" is who wrote it, as the text \
+         names them. Say nothing for menus, headings, lists of other things, or a request made to \
+         someone else. A text too long for one call is given as parts, in order, each part a \
+         record.\n\
          Answer with one JSON object only: {{\"suggestions\": [...], \"done\": [...]}}.\n\
          Each suggestion: {{\"record\": <number of the record>, \"kind\": \"request\"|\"idea\", \
          \"from\": \"<who asked; \\\"you\\\" for an idea>\", \"what\": \"<what is asked, one \
@@ -1138,7 +1395,7 @@ fn system_text() -> String {
     )
 }
 
-fn user_text(batch: &[Turn], known: &[Suggestion], things: &[Link]) -> String {
+fn user_text(batch: &[Record], known: &[Suggestion], things: &[Link]) -> String {
     let mut out = String::from("Profile:\n");
     if things.is_empty() {
         out.push_str("(nothing)\n");
@@ -1178,17 +1435,81 @@ fn user_text(batch: &[Turn], known: &[Suggestion], things: &[Link]) -> String {
         );
     }
     out.push_str("\nRecords:\n");
-    for (n, turn) in batch.iter().enumerate() {
-        let _ = writeln!(
-            out,
-            "[{n}] {} in {} session {}:\n{}",
-            turn.time,
-            turn.tool,
-            turn.session,
-            clip(&turn.text, MAX_TURN)
-        );
+    for (n, record) in batch.iter().enumerate() {
+        let _ = writeln!(out, "{}\n{}", header(n, record), record.turn.text);
     }
     out
+}
+
+/// The line that opens record `n` in a call: when and where it was said, or read from which
+/// window, and which part it is when the text was split.
+fn header(n: usize, record: &Record) -> String {
+    let turn = &record.turn;
+    let part = record
+        .part
+        .map(|(number, of)| format!(" (part {number} of {of})"))
+        .unwrap_or_default();
+    if turn.tool == SCREEN_TEXT {
+        format!("[{n}] {} window text, {}{part}:", turn.time, turn.session)
+    } else {
+        format!(
+            "[{n}] {} in {} session {}{part}:",
+            turn.time, turn.tool, turn.session
+        )
+    }
+}
+
+/// What tells the window a text was read from, on one line: the application, the title, the
+/// address, and a note for a private window. It is the "session" of a window text, so that the
+/// same request seen in another window is another place and not the same one again.
+fn place_of(read: &ScreenText) -> String {
+    let mut place = clip(&flat(&read.application), 80);
+    let title = clip(&flat(&read.title), 120);
+    if !title.is_empty() {
+        let _ = write!(
+            place,
+            "{}\"{title}\"",
+            if place.is_empty() { "" } else { ", " }
+        );
+    }
+    if let Some(address) = read.address.as_deref().map(flat).filter(|a| !a.is_empty()) {
+        let _ = write!(place, " <{}>", clip(&address, 200));
+    }
+    if read.private {
+        place.push_str(" (private window)");
+    }
+    if place.trim().is_empty() {
+        "a window".to_owned()
+    } else {
+        place.trim().to_owned()
+    }
+}
+
+/// `text` in parts of at most `room` bytes, each cut after a line break when there is one in its
+/// second half, else at a character boundary. Together the parts are all of the text.
+fn parts_of(text: &str, room: usize) -> Vec<&str> {
+    let room = room.max(1);
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while rest.len() > room {
+        let mut cut = room;
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        if cut == 0 {
+            cut = rest.chars().next().map_or(rest.len(), char::len_utf8);
+        } else if let Some(at) = rest[..cut].rfind('\n').filter(|at| *at >= cut / 2) {
+            cut = at + 1;
+        }
+        let (part, later) = rest.split_at(cut);
+        parts.push(part);
+        rest = later;
+    }
+    // `rest` is empty only when the last cut took a whole character that did not fit the room.
+    if !rest.is_empty() || parts.is_empty() {
+        parts.push(rest);
+    }
+    parts
 }
 
 #[cfg(test)]
@@ -1221,5 +1542,48 @@ mod tests {
         // A project called like the person is no person.
         let things = [thing("p", "project", "Anna")];
         assert!(links_of(Kind::Request, "Anna", &[], &things).is_empty());
+    }
+
+    #[test]
+    fn a_text_that_fits_is_one_part_and_the_parts_of_a_long_one_are_all_of_it() {
+        assert_eq!(parts_of("", 10), [""]);
+        assert_eq!(parts_of("short", 10), ["short"]);
+        let text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+        let parts = parts_of(text, 12);
+        assert!(parts.len() > 1);
+        assert!(parts.iter().all(|p| p.len() <= 12));
+        // Cut after a line break: no line is torn when it fits a part.
+        assert!(parts[..parts.len() - 1].iter().all(|p| p.ends_with('\n')));
+        assert_eq!(parts.concat(), text);
+    }
+
+    #[test]
+    fn a_text_with_no_line_break_is_cut_at_a_character_and_loses_none() {
+        // Two-byte characters and room for an odd number of bytes: a cut cannot fall inside one.
+        let text = "é".repeat(50);
+        let parts = parts_of(&text, 7);
+        assert!(parts.iter().all(|p| p.len() <= 7));
+        assert_eq!(parts.concat(), text);
+        // Room smaller than a character still moves on, one character a part.
+        let parts = parts_of("日本語", 1);
+        assert_eq!(parts, ["日", "本", "語"]);
+    }
+
+    #[test]
+    fn the_place_of_a_window_is_one_line_and_says_when_it_is_private() {
+        let read = |application: &str, title: &str, address: Option<&str>, private| ScreenText {
+            time: "2026-11-11T10:00:00Z".into(),
+            application: application.into(),
+            title: title.into(),
+            address: address.map(Into::into),
+            private,
+            text: String::new(),
+        };
+        assert_eq!(
+            place_of(&read("Chrome", "A\nB", Some("https://x.test/a"), true)),
+            "Chrome, \"A B\" <https://x.test/a> (private window)"
+        );
+        assert_eq!(place_of(&read("Notes", "", None, false)), "Notes");
+        assert_eq!(place_of(&read("", "", None, false)), "a window");
     }
 }

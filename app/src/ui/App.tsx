@@ -10,7 +10,15 @@ import {
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
-import { Activity, Brain, ChartColumn, Globe, Lightbulb, Plus, Settings } from 'lucide-react';
+import {
+  Activity,
+  Brain,
+  ChartColumn,
+  Globe,
+  Lightbulb,
+  Plus,
+  Settings,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -46,7 +54,13 @@ import { useSuggestions } from './useSuggestions';
 import { useOnboarding } from './useOnboarding';
 
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
-type Page = 'dashboard' | 'memory' | 'suggestions' | 'glasshouse' | 'status' | 'settings';
+type Page =
+  | 'dashboard'
+  | 'memory'
+  | 'suggestions'
+  | 'glasshouse'
+  | 'status'
+  | 'settings';
 
 // New chat comes first in the menu and is not a page, see `ChatMode`. Plan and Projects have no
 // real data yet, so they are not in the menu.

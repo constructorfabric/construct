@@ -10,5 +10,7 @@ export function connectorName(name: string): string {
         ? t('StatusPage.Connector.chatgpt')
         : name === 'claude-app'
           ? t('StatusPage.Connector.claude-app')
-          : name;
+          : name === 'screen-text'
+            ? t('StatusPage.Connector.screen-text')
+            : name;
 }

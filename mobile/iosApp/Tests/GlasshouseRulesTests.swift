@@ -65,11 +65,17 @@ final class GlasshouseRulesTests: XCTestCase {
         XCTAssertEqual(GlasshouseModel.url(from: escaped)?.absoluteString, escaped)
     }
 
-    func testTheStartAddressComesFromTheBuildAndTheBuildHereSetsNone() throws {
-        // The build here sets none: the key is in the app's Info.plist, empty, and the page says there is no address.
-        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: GlasshouseStartAddress.infoKey) as? String, "")
-        XCTAssertNil(GlasshouseStartAddress.configured(environment: [:]))
-        XCTAssertNil(GlasshouseAddress.shared.start(configured: GlasshouseStartAddress.configured(environment: [:])))
+    func testTheStartAddressComesFromTheBuildAndTheBuildHereOpensTheTestStand() throws {
+        // The build here sets the default: the key is in the Info.plist, so the page opens it with no address typed.
+        let testStand = "https://studio-test.cfabric.org/"
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: GlasshouseStartAddress.infoKey) as? String, testStand)
+        XCTAssertEqual(GlasshouseStartAddress.configured(environment: [:]), testStand)
+        XCTAssertEqual(
+            GlasshouseAddress.shared.start(configured: GlasshouseStartAddress.configured(environment: [:])),
+            testStand
+        )
+        // A build that sets it empty has none, and the page says there is no address.
+        XCTAssertNil(GlasshouseAddress.shared.start(configured: ""))
         // A build that sets one puts it under the Info.plist key, and the page reads it from there.
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

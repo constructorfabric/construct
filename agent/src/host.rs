@@ -44,6 +44,8 @@ use crate::settings::Settings;
 
 /// Name of the file with the token, in the host's data directory.
 const TOKEN_FILE: &str = "token";
+/// The directory of the host's home where Construct keeps `construct.db`.
+const GEAR_DIR: &str = "construct";
 /// Name of the file the app reads: the port and the token, in the runtime directory.
 pub const CONNECTION_FILE: &str = "connection.json";
 /// Mode of the files that hold the token: the user only.
@@ -86,6 +88,24 @@ impl Paths {
             home_dir: data_home.join("construct").join("host"),
             runtime_dir: runtime_dir()?,
         })
+    }
+
+    /// The directory of Construct's own tables (the facts, the settings and the erasure mark).
+    #[must_use]
+    pub fn gear_dir(&self) -> PathBuf {
+        self.home_dir.join(GEAR_DIR)
+    }
+
+    /// Removes Construct's own tables of the person, with the erasure mark. The host must be
+    /// stopped. A missing directory is fine.
+    ///
+    /// # Errors
+    /// Fails when the directory cannot be removed.
+    pub fn erase_gear_files(&self) -> io::Result<()> {
+        match fs::remove_dir_all(self.gear_dir()) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     #[must_use]
@@ -520,6 +540,26 @@ mod tests {
         let a = generate_token().unwrap();
         assert!(is_token(&a), "{a}");
         assert_ne!(a, generate_token().unwrap());
+    }
+
+    #[test]
+    fn erasing_the_gear_files_removes_its_tables_and_keeps_the_token() {
+        let dir = scratch("gear-files");
+        let paths = Paths {
+            home_dir: dir.join("host"),
+            runtime_dir: dir.join("run"),
+        };
+        // Missing directory: fine.
+        paths.erase_gear_files().unwrap();
+        fs::create_dir_all(paths.gear_dir()).unwrap();
+        for name in ["construct.db", "construct.db-wal", "construct.db-shm"] {
+            fs::write(paths.gear_dir().join(name), "x").unwrap();
+        }
+        let token = read_or_create_token(&paths.token_file()).unwrap();
+        paths.erase_gear_files().unwrap();
+        assert!(!paths.gear_dir().exists());
+        assert_eq!(read_or_create_token(&paths.token_file()).unwrap(), token);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

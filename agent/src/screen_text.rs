@@ -5,7 +5,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use connectors::{Record, SCREEN_TEXT, ScreenText};
 
@@ -13,12 +13,16 @@ use crate::erase::OwnStore;
 use crate::records::{FileSink, Sink};
 use crate::sync::lock;
 
+/// Told of every text the store has kept. It must not block.
+pub type Observer = Arc<dyn Fn(&ScreenText) + Send + Sync>;
+
 /// The store of the window texts. Clones are the same store.
 #[derive(Clone)]
 pub struct ScreenTexts {
     sink: Arc<Mutex<FileSink>>,
     /// How many times the data was erased, so that a reader that remembers texts can forget them.
     erased: Arc<AtomicU64>,
+    observer: Arc<OnceLock<Observer>>,
 }
 
 impl ScreenTexts {
@@ -28,7 +32,14 @@ impl ScreenTexts {
         Self {
             sink: Arc::new(Mutex::new(FileSink::new(data_dir))),
             erased: Arc::new(AtomicU64::new(0)),
+            observer: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// Tells `observer` of every text this store keeps from now on, once the text is on the disk.
+    /// Set once, for all clones; a second call does nothing.
+    pub fn set_observer(&self, observer: Observer) {
+        let _ = self.observer.set(observer);
     }
 
     /// How many times the texts were erased since this store was made.
@@ -43,9 +54,18 @@ impl ScreenTexts {
     /// Fails when the record could not be written. The error holds no text.
     pub fn keep(&self, read: ScreenText) -> io::Result<()> {
         let day = read.day().to_owned();
-        let mut sink = lock(&self.sink);
-        Sink::append(&mut *sink, &Record::ScreenText(read))?;
-        sink.flush_session(SCREEN_TEXT, &day)
+        let record = Record::ScreenText(read);
+        {
+            let mut sink = lock(&self.sink);
+            Sink::append(&mut *sink, &record)?;
+            sink.flush_session(SCREEN_TEXT, &day)?;
+        }
+        // Told after the file is written and with the store unlocked: a text that was not kept is
+        // not told, and an observer cannot hold up the next write.
+        if let (Some(observer), Record::ScreenText(read)) = (self.observer.get(), &record) {
+            observer(read);
+        }
+        Ok(())
     }
 
     /// The texts of `day` (`YYYY-MM-DD`, UTC) in the order they were kept; none when the day has
