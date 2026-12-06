@@ -365,7 +365,8 @@ async fn an_open_idea_is_closed_when_a_later_session_did_it() {
     let outcome = rig.suggest.pass().await;
     assert_eq!(outcome.closed, 1);
     assert!(rig.suggest.store().open_ones().is_empty());
-    assert_eq!(rig.suggest.store().all()[0].state, State::Closed);
+    // No run of Construct did it: it is out of every list.
+    assert_eq!(rig.suggest.store().all()[0].state, State::Irrelevant);
 }
 
 #[tokio::test]
@@ -525,7 +526,9 @@ async fn the_commands_list_the_open_suggestions() {
     assert_eq!(listed["suggestions"].as_array().unwrap().len(), 1);
     let id = listed["suggestions"][0]["id"].as_str().unwrap().to_owned();
     let closed: Value = serde_json::from_str(&rig.suggest.settle_line(&id, State::Closed)).unwrap();
-    assert_eq!(closed["suggestion"]["state"], "closed");
+    // Done by the person, with no run: out of sight, which the page reads as gone.
+    assert_eq!(closed["suggestion"]["state"], "dismissed");
+    assert_eq!(rig.suggest.store().all()[0].state, State::Irrelevant);
     let listed: Value = serde_json::from_str(&rig.suggest.list_line()).unwrap();
     assert!(listed["suggestions"].as_array().unwrap().is_empty());
 }
@@ -630,7 +633,7 @@ async fn a_done_only_closes_an_open_idea_that_a_later_record_did() {
     rig.fake
         .says(&json!({ "done": [{ "id": open_idea, "by": 0 }] }));
     assert_eq!(rig.suggest.pass().await.closed, 1);
-    assert_eq!(rig.suggest.store().all()[0].state, State::Closed);
+    assert_eq!(rig.suggest.store().all()[0].state, State::Irrelevant);
 }
 
 #[tokio::test]
@@ -717,7 +720,7 @@ async fn the_answerer_is_shown_every_open_suggestion_and_the_newest_settled_ones
 }
 
 #[tokio::test]
-async fn all_gives_every_state_newest_first() {
+async fn all_gives_the_open_ones_newest_first_and_hides_the_dismissed_and_the_irrelevant() {
     let rig = Rig::new();
     rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
     rig.fake.says(&json!({ "suggestions": [
@@ -738,7 +741,7 @@ async fn all_gives_every_state_newest_first() {
     assert!(
         rig.suggest
             .settle_line(&found[0], State::Closed)
-            .contains("closed")
+            .contains("dismissed")
     );
     assert!(
         rig.suggest
@@ -752,14 +755,7 @@ async fn all_gives_every_state_newest_first() {
         .iter()
         .map(|s| (s["what"].as_str().unwrap(), s["state"].as_str().unwrap()))
         .collect();
-    assert_eq!(
-        listed,
-        [
-            ("Third ask", "open"),
-            ("Second ask", "dismissed"),
-            ("First ask", "closed"),
-        ]
-    );
+    assert_eq!(listed, [("Third ask", "open")]);
 }
 
 #[tokio::test]
@@ -834,20 +830,20 @@ fn the_commands_are_served_over_the_socket() {
     assert!(ask("suggestions-list x")["error"].is_string());
     assert!(ask("suggestion-dismiss")["error"].is_string());
     let closed = ask(&format!("suggestion-close {id}"));
-    assert_eq!(closed["suggestion"]["state"], "closed");
+    assert_eq!(closed["suggestion"]["state"], "dismissed");
     assert!(
         ask("suggestions-list")["suggestions"]
             .as_array()
             .unwrap()
             .is_empty()
     );
-    // `suggestions-all` still lists it, with its state; it takes no argument either.
+    // `suggestions-all` does not list it; it takes no argument either.
     let all = ask("suggestions-all");
-    assert_eq!(all["suggestions"][0]["state"], "closed");
+    assert!(all["suggestions"].as_array().unwrap().is_empty());
     assert!(ask("suggestions-all x")["error"].is_string());
-    // Dismissing what is closed fails; dismissing the other way round is its own state.
+    // Dismissing what is settled fails.
     assert!(ask(&format!("suggestion-dismiss {id}"))["error"].is_string());
-    assert_eq!(rig.suggest.store().all()[0].state, State::Closed);
+    assert_eq!(rig.suggest.store().all()[0].state, State::Irrelevant);
 }
 
 #[tokio::test]

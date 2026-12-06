@@ -42,8 +42,12 @@ pub enum State {
     Open,
     /// The person said no. It does not come back.
     Dismissed,
-    /// It was done (by a run, by the person, or by a later session).
+    /// Construct did it with an option (a finished run): it stays listed as done, with the final
+    /// message and the skills of its run.
     Closed,
+    /// It is not relevant any more: replaced, refused, withdrawn, or done by the person without
+    /// Construct. It is in no list, and stays in the file so the same request does not come back.
+    Irrelevant,
 }
 
 /// What can be done about a suggestion.
@@ -207,6 +211,34 @@ pub struct Run {
     pub status: RunStatus,
     /// The agent's final message while `Done` (a reply replaces it); one line of why while `Failed`.
     pub message: String,
+    /// The skills the run used, by name; empty when it used none. A reply adds its own.
+    #[serde(default)]
+    pub skills: Vec<String>,
+}
+
+impl Suggestion {
+    /// Whether an option of Construct did the work: its last run is finished.
+    fn done_by_run(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|r| r.status == RunStatus::Done)
+    }
+
+    /// The state that closing this suggestion leaves it in: done when a run finished, else out of
+    /// sight.
+    fn closed_state(&self) -> State {
+        if self.done_by_run() {
+            State::Closed
+        } else {
+            State::Irrelevant
+        }
+    }
+
+    /// Whether a list of the page shows it: an open suggestion, or one Construct did.
+    #[must_use]
+    pub fn is_listed(&self) -> bool {
+        matches!(self.state, State::Open | State::Closed)
+    }
 }
 
 /// What [`Suggestions::begin_run`] did.
@@ -267,6 +299,14 @@ impl Suggestions {
                 "Interrupted".clone_into(&mut run.message);
             }
         }
+        // A file from before the state existed: closed meant done by anyone. Only one with a
+        // finished run, or one kept in Memory as a commitment, was done by Construct; the others
+        // are out of sight.
+        for s in list.iter_mut().filter(|s| s.state == State::Closed) {
+            if !s.links.iter().any(|l| l.kind == "commitment") {
+                s.state = s.closed_state();
+            }
+        }
         Self {
             path: Some(path),
             inner: Arc::new(Mutex::new(Inner { list, epoch: 0 })),
@@ -290,6 +330,19 @@ impl Suggestions {
             .collect();
         open.reverse();
         open
+    }
+
+    /// The suggestions the page lists, newest first: the open ones and the ones Construct did.
+    #[must_use]
+    pub fn listed(&self) -> Vec<Suggestion> {
+        let mut listed: Vec<Suggestion> = lock(&self.inner)
+            .list
+            .iter()
+            .filter(|s| s.is_listed())
+            .cloned()
+            .collect();
+        listed.reverse();
+        listed
     }
 
     /// The number of erasures so far; a pass notes it before it asks.
@@ -355,7 +408,11 @@ impl Suggestions {
             if s.state != State::Open {
                 return false;
             }
-            s.state = state;
+            s.state = if state == State::Closed {
+                s.closed_state()
+            } else {
+                state
+            };
             done = Some(s.clone());
             true
         })?;
@@ -378,6 +435,7 @@ impl Suggestions {
             if s.state != State::Open {
                 return false;
             }
+            // Kept in Memory by Construct: it stays listed as done, with its commitment.
             s.state = State::Closed;
             s.links = links.to_vec();
             true
@@ -455,7 +513,7 @@ impl Suggestions {
         Ok(found)
     }
 
-    /// Ends the running run of `id` with `status` and `message`. A `task` the run named is kept on
+    /// Ends the running run of `id` with `status`, `message` and the `skills` it used. A `task` the run named is kept on
     /// the suggestion when it has none. The run ends in memory even when the file cannot be
     /// written, so the suggestion is never left `Running` for good; the write error is returned.
     ///
@@ -466,6 +524,7 @@ impl Suggestions {
         id: &str,
         status: RunStatus,
         message: &str,
+        skills: &[String],
         task: Option<&Task>,
     ) -> io::Result<()> {
         let epoch = self.epoch();
@@ -475,6 +534,11 @@ impl Suggestions {
             };
             r.status = status;
             message.clone_into(&mut r.message);
+            for skill in skills {
+                if !r.skills.contains(skill) {
+                    r.skills.push(skill.clone());
+                }
+            }
             if let Some(task) = task {
                 take_task(s, task);
             }

@@ -19,7 +19,7 @@ use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::claude_code::Search;
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
-use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo};
+use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo, Report};
 use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
 use serde_json::{Value, json};
@@ -712,7 +712,7 @@ async fn the_agent_trait_is_what_the_tasks_ride_on() {
             _folder: &std::path::Path,
             _prompt: &str,
             _stop: &tokio_util::sync::CancellationToken,
-        ) -> Result<String, String> {
+        ) -> Result<Report, String> {
             Ok("Made it.\n**Task:** [PRJ-9](https://tracker.example/issue/PRJ-9)".into())
         }
         async fn resume(
@@ -721,7 +721,7 @@ async fn the_agent_trait_is_what_the_tasks_ride_on() {
             _folder: &std::path::Path,
             _reply: &str,
             _stop: &tokio_util::sync::CancellationToken,
-        ) -> Result<String, String> {
+        ) -> Result<Report, String> {
             Err("no".into())
         }
     }
