@@ -581,9 +581,25 @@ pub fn earlier_default_activity() -> Value {
     })
 }
 
-/// `document` with the time on screen below its widgets, from `first_row`: a total, bars per day
-/// and a table by application, by site and by ticket.
+/// `document` with the time on screen below its widgets, from `first_row`, as the Time tracker's
+/// design has it: the apps and the sites Construct cannot read, side by side.
 fn with_screen(mut document: Value, first_row: u32) -> Value {
+    let screen = [
+        default_widget("screen-by-app", "table", Some("app"), [0, first_row, 6, 5]),
+        default_widget(
+            "screen-by-site",
+            "table",
+            Some("site"),
+            [6, first_row, 6, 5],
+        ),
+    ];
+    push_screen(&mut document, screen);
+    document
+}
+
+/// `document` with the time on screen below its widgets as builds before the design wrote it: a
+/// total, bars per day and a table by application, by site and by ticket.
+fn with_full_screen(mut document: Value, first_row: u32) -> Value {
     let screen = [
         default_widget("screen-total", "total", None, [0, first_row, 12, 2]),
         default_widget(
@@ -611,6 +627,11 @@ fn with_screen(mut document: Value, first_row: u32) -> Value {
             [8, first_row + 6, 4, 5],
         ),
     ];
+    push_screen(&mut document, screen);
+    document
+}
+
+fn push_screen<const N: usize>(document: &mut Value, screen: [Value; N]) {
     if let Some(widgets) = document
         .pointer_mut("/payload/widgets")
         .and_then(Value::as_array_mut)
@@ -620,7 +641,6 @@ fn with_screen(mut document: Value, first_row: u32) -> Value {
             widgets.push(widget);
         }
     }
-    document
 }
 
 /// [`default_activity`] with the time on screen below it. The document of a computer that
@@ -630,10 +650,17 @@ pub fn default_activity_with_screen() -> Value {
     with_screen(default_activity(), 17)
 }
 
+/// The Time tracker with the time on screen as builds before the design wrote it. A file that is
+/// still this one becomes [`default_activity_with_screen`] ([`migrate_earlier_default`]).
+#[must_use]
+pub fn earlier_tracker_with_screen() -> Value {
+    with_full_screen(default_activity(), 17)
+}
+
 /// [`earlier_default_activity`] with the time on screen below it, as earlier builds wrote it.
 #[must_use]
 pub fn earlier_default_activity_with_screen() -> Value {
-    with_screen(earlier_default_activity(), 14)
+    with_full_screen(earlier_default_activity(), 14)
 }
 
 fn write_document(workspace: &Workspace, document: &Value) -> Result<(), Error> {
@@ -703,7 +730,9 @@ pub fn migrate_earlier_default(
         } else {
             default_activity()
         }
-    } else if document == earlier_default_activity_with_screen() {
+    } else if document == earlier_default_activity_with_screen()
+        || document == earlier_tracker_with_screen()
+    {
         default_activity_with_screen()
     } else {
         return Ok(false);

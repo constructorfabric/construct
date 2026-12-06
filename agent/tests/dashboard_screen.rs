@@ -565,9 +565,7 @@ fn the_chat_tool_shows_the_widgets_of_the_time_on_screen_with_their_numbers() {
     );
     let shown = tool.run("").unwrap();
     assert!(
-        shown.contains(
-            "Widget screen-total (total, this_week, on screen)\n  Total: 1 h 27 min (6 blocks)"
-        ),
+        shown.contains("Widget screen-by-app (table, this_week, on screen, by app)\n  Total: 1 h 27 min (6 blocks)"),
         "{shown}"
     );
     assert!(shown.contains("Widget screen-by-app (table, this_week, on screen, by app)"));
@@ -666,7 +664,7 @@ fn a_request_asks_for_the_data_of_its_source_only() {
     let document = construct_agent::dashboard::default_activity_with_screen();
     for (widget, source) in [
         ("tasks", Source::AiSessions),
-        ("screen-total", Source::OnScreen),
+        ("screen-by-app", Source::OnScreen),
     ] {
         seen.set(None);
         let _ = respond(
