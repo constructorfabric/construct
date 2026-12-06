@@ -1,24 +1,26 @@
 import {
   Alert,
+  Button,
   NativeSelect,
   NativeSelectOption,
   ToggleGroup,
   ToggleGroupItem,
 } from '@gears-frontx/ui-kit';
-import { Clock, ListChecks } from 'lucide-react';
+import { Clock, Download, ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { CommonActivity, DashboardDocument, GroupBy, Widget } from '../dashboard-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { periodDays } from './dashboard-period';
+import { download } from './download';
 import { SessionsDialog } from './SessionsDialog';
 import { ActivityList } from './ActivityList';
 import { WidgetCard } from './WidgetCard';
 import type { WidgetNumbers } from './useDashboard';
 import type { SessionsSource } from './useSessions';
 import {
-  blockDays,
+  csvName,
   distinct,
   filterTasks,
   noTicket,
@@ -26,8 +28,8 @@ import {
   shownBy,
   spentByValues,
   spentRows,
+  tasksCsv,
   tasksOf,
-  trackerBlock,
   trackerPeriod,
   trackerTime,
   unassigned,
@@ -45,33 +47,6 @@ function tasksFrom(
   const { totalMinutes, groups, activities } = numbers.numbers;
   const tasks = tasksOf(groups, totalMinutes);
   return { tasks, total: tasks.reduce((sum, task) => sum + task.minutes, 0), activities };
-}
-
-/** What the exports of the page are made from: the block that lists the tasks, as it counted. */
-export interface TrackerExport {
-  readonly tasks: Task[];
-  readonly activities: readonly CommonActivity[];
-  /** The labels of the days the block counted, as it counted them. */
-  readonly days: readonly string[];
-}
-
-/** The tasks of the block of the page that lists them, for the exports; none while not counted. */
-export function exportBlock(
-  document: DashboardDocument,
-  numbers: ReadonlyMap<string, WidgetNumbers>,
-  view: TrackerView,
-  day: Date,
-): TrackerExport | null {
-  const widget = trackerBlock(document);
-  const counted = widget === undefined ? undefined : numbers.get(widget.id);
-  const from = counted === undefined ? null : tasksFrom(counted);
-  return widget === undefined || from === null
-    ? null
-    : {
-        tasks: from.tasks,
-        activities: from.activities,
-        days: blockDays(document, widget, day, view),
-      };
 }
 
 function CardBody({
@@ -297,41 +272,61 @@ export function TaskListCard(props: TrackerProps): ReactNode {
           return (
             <div className={styles.taskList}>
               <div className={styles.taskList} id={`tasks-${widget.id}`}>
-                <div className={styles.taskFilters}>
-                  <NativeSelect
-                    size="sm"
-                    aria-label={t('TimeTracker.Filter.Project')}
-                    value={useProject}
-                    onChange={(event) => {
-                      setProject(event.target.value);
-                    }}
-                  >
-                    <NativeSelectOption value="">
-                      {t('TimeTracker.Filter.AllProjects')}
-                    </NativeSelectOption>
-                    {projects.map((name) => (
-                      <NativeSelectOption key={name} value={name}>
-                        {name}
+                <div className={styles.taskTools}>
+                  <div className={styles.taskFilters}>
+                    <NativeSelect
+                      size="sm"
+                      aria-label={t('TimeTracker.Filter.Project')}
+                      value={useProject}
+                      onChange={(event) => {
+                        setProject(event.target.value);
+                      }}
+                    >
+                      <NativeSelectOption value="">
+                        {t('TimeTracker.Filter.AllProjects')}
                       </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                  <NativeSelect
-                    size="sm"
-                    aria-label={t('TimeTracker.Filter.Activity')}
-                    value={useActivity}
-                    onChange={(event) => {
-                      setActivity(event.target.value);
-                    }}
-                  >
-                    <NativeSelectOption value="">
-                      {t('TimeTracker.Filter.AllActivities')}
-                    </NativeSelectOption>
-                    {activities.map((name) => (
-                      <NativeSelectOption key={name} value={name}>
-                        {name}
+                      {projects.map((name) => (
+                        <NativeSelectOption key={name} value={name}>
+                          {name}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                    <NativeSelect
+                      size="sm"
+                      aria-label={t('TimeTracker.Filter.Activity')}
+                      value={useActivity}
+                      onChange={(event) => {
+                        setActivity(event.target.value);
+                      }}
+                    >
+                      <NativeSelectOption value="">
+                        {t('TimeTracker.Filter.AllActivities')}
                       </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                      {activities.map((name) => (
+                        <NativeSelectOption key={name} value={name}>
+                          {name}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                  <div className={styles.taskActions}>
+                    <Button
+                      id="tracker-export"
+                      variant="outline"
+                      icon={<Download />}
+                      title={t('TimeTracker.Export.Hint')}
+                      disabled={tasks.length === 0}
+                      onClick={() => {
+                        download(
+                          csvName(props.day, view),
+                          tasksCsv(tasks, props.day, view),
+                          'text/csv;charset=utf-8',
+                        );
+                      }}
+                    >
+                      {t('TimeTracker.Export')}
+                    </Button>
+                  </div>
                 </div>
                 {shown.length === 0 ? (
                   <p className={styles.tableEmpty}>
@@ -359,11 +354,6 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                             >
                               {task.name}
                             </button>
-                            {task.unclear && (
-                              <span className={styles.activityReview}>
-                                {t('TimeTracker.Activities.Review')}
-                              </span>
-                            )}
                           </span>
                           <span className={styles.taskMeta}>
                             {task.product === '' ? '' : `${task.product} · `}

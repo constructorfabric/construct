@@ -350,7 +350,7 @@ test('the sidebar switches between the new chat, My tracker, Status and Settings
   await expect(page.locator('#agent-status')).toHaveText('Running');
 
   await page.getByRole('button', { name: 'My tracker', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Time tracker', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'My tracker', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'My tracker', exact: true })).toHaveAttribute(
     'aria-current',
     'page',
