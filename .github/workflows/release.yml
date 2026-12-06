@@ -591,9 +591,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          old=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isPrerelease,isDraft,createdAt \
+          old=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isPrerelease,isDraft,publishedAt \
             --jq "[.[] | select(.isPrerelease and (.isDraft | not) and (.tagName | startswith(\"snapshot-\")))]
-              | sort_by(.createdAt) | reverse | .[$KEEP:][].tagName")
+              | sort_by(.publishedAt) | reverse | .[$KEEP:][].tagName")
           for tag in $old; do
             echo "Deleting $tag"
             gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
