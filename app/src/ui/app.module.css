@@ -813,6 +813,11 @@
 }
 
 .cardSummary {
+  margin: 0 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.cardAbout {
   -webkit-box-orient: vertical;
   display: -webkit-box;
   -webkit-line-clamp: 2;

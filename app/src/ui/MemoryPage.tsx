@@ -23,16 +23,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from '@gears-frontx/ui-kit';
-import {
-  Activity,
-  Building2,
-  Folder,
-  Handshake,
-  Package,
-  Target,
-  User,
-  Users,
-} from 'lucide-react';
+import { Activity, Building2, Folder, Handshake, Package, Target, User, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import type { ReactNode } from 'react';
@@ -250,22 +241,21 @@ function ThingCard({
           )}
         </CardHeader>
         <CardContent className={styles.cardBody}>
-          {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
+          {thing.summary !== '' && <p className={styles.cardAbout}>{thing.summary}</p>}
           {(thing.status !== '' ||
             card.active ||
             card.counts.overdue > 0 ||
             card.counts.dueSoon > 0) && (
             <p className={styles.cardTags}>
-              {thing.status !== '' ? (
+              {thing.status !== '' && (
                 <Badge size="xs" variant={statusVariant(thing.status)} dot>
                   {thing.status}
                 </Badge>
-              ) : (
-                card.active && (
-                  <Badge size="xs" variant="success" dot>
-                    {t('MemoryPage.Card.Active')}
-                  </Badge>
-                )
+              )}
+              {card.active && thing.status.trim().toLocaleLowerCase() !== 'active' && (
+                <Badge size="xs" variant="success" dot>
+                  {t('MemoryPage.Card.Active')}
+                </Badge>
               )}
               {card.counts.overdue > 0 && (
                 <span className={styles.mark_overdue}>
@@ -287,7 +277,7 @@ function ThingCard({
               <span>{card.lastWorked}</span>
             </p>
           )}
-          {more !== null && more.people.length > 0 && (
+          {thing.kind !== 'person' && more !== null && more.people.length > 0 && (
             <AvatarGroup
               className={styles.cardPeople}
               title={more.people.join(', ')}

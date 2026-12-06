@@ -64,7 +64,7 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
 
     const onboarding = card(page, 'Construct Browser onboarding');
     await expect(onboarding).toContainText('First-run chat that connects tools');
-    // One tag, the status; a card has one field, the last finished step, and no long lists.
+    // Tags; a card has one field, the last finished step, and no long lists.
     await expect(onboarding.getByText('Active', { exact: true })).toBeVisible();
     await expect(onboarding.getByText('Last worked on')).toBeVisible();
     await expect(onboarding).toContainText('Add sign-in to Glasshouse');
@@ -76,7 +76,9 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
     // The people come from the node read, after the card shows, as a footer of avatars.
     await expect(onboarding.getByLabel('People: Priya Shah')).toBeVisible();
     await expect(onboarding).not.toContainText('From Claude Code');
+    // The status stays, and "Active" comes next to it for a project changed lately.
     await expect(card(page, 'Q1 roadmap')).toContainText('Planning');
+    await expect(card(page, 'Q1 roadmap').getByText('Active', { exact: true })).toBeVisible();
     await screenshotBothThemes(page, 'memory-cards');
   });
 });
@@ -121,6 +123,8 @@ test('a tab lists its things, and Personal has its own', async ({
     await tab(page, /^Colleagues/).click();
     await expect(card(page, 'Priya Shah')).toContainText('Product designer');
     await expect(card(page, 'Priya Shah')).toContainText('Designs the onboarding screens.');
+    // The footer lists people, so a card of a person has none.
+    await expect(card(page, 'Priya Shah').getByLabel(/^People:/)).toHaveCount(0);
     await expect(page.locator('#memory-cards')).not.toContainText('Mia');
 
     await page.getByRole('button', { name: 'Personal', exact: true }).click();
