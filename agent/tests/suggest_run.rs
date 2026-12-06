@@ -19,7 +19,7 @@ use construct_agent::ipc::{Server, request as socket_request};
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo, Uses};
-use construct_agent::suggest::store::{RunStatus, State, Suggestions};
+use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
 use serde_json::json;
 use time::OffsetDateTime;
@@ -121,6 +121,15 @@ impl Rig {
             suggest,
             id,
         }
+    }
+
+    fn suggestion(&self) -> Suggestion {
+        self.suggest
+            .store()
+            .open_ones()
+            .into_iter()
+            .find(|s| s.id == self.id)
+            .unwrap()
     }
 
     fn context(&self) -> Context {
@@ -1152,8 +1161,10 @@ async fn the_prompt_carries_the_list_the_preview_shows() {
     skill(&rig.atlas.join(".claude"), "review");
     let mut context = rig.context();
     context.claude_dir = Some(claude_dir);
-    let uses = context.uses(Some(&rig.atlas));
-    assert_eq!(uses.skills, ["atlas-export", "deploy", "review"]);
+    let uses = context.uses(&rig.suggestion(), Some(&rig.atlas));
+    // Only the skill the request bears on: it is about the export.
+    assert_eq!(uses.skills, ["atlas-export"]);
+    // Its line says it opens a pull request, so that preference bears on it.
     assert_eq!(
         uses.preferences,
         ["Opens a pull request with a short description."]
@@ -1174,7 +1185,10 @@ async fn a_run_without_skills_or_preferences_has_neither_section() {
     let rig = Rig::new().await;
     let mut context = rig.context();
     context.patterns.clear();
-    assert_eq!(context.uses(Some(&rig.atlas)), Uses::default());
+    assert_eq!(
+        context.uses(&rig.suggestion(), Some(&rig.atlas)),
+        Uses::default()
+    );
     rig.suggest
         .run_option(&rig.id, "do_it", &context, &rig.claude("ok"))
         .await
@@ -1404,7 +1418,7 @@ async fn the_ticket_skills_are_found_even_when_the_list_is_cut() {
     }
     skill(&folder, "z-create-ticket");
     skill(&folder, "z-refine-task");
-    let uses = rig.context().uses(Some(&rig.atlas));
+    let uses = rig.context().uses(&rig.suggestion(), Some(&rig.atlas));
     assert!(!uses.skills.iter().any(|s| s.starts_with("z-")));
     rig.suggest
         .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
@@ -1417,4 +1431,31 @@ async fn the_ticket_skills_are_found_even_when_the_list_is_cut() {
     );
     assert!(prompt.contains("use the skill `z-refine-task`"), "{prompt}");
     assert!(!prompt.contains("has no skill"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_skill_and_a_preference_that_do_not_bear_on_the_request_are_not_listed() {
+    let rig = Rig::new().await;
+    let claude_dir = rig.root.join("claude");
+    for name in ["adoption-tracking", "agent-teams", "ct-fabric-deck"] {
+        skill(&claude_dir, name);
+    }
+    let mut context = rig.context();
+    context.claude_dir = Some(claude_dir);
+    context.patterns = vec![
+        "Exports go to a shared folder first.".into(),
+        "Opens a pull request with a short description.".into(),
+    ];
+    let mut suggestion = rig.suggestion();
+    suggestion.what = "Re-add the discovery statistics to the deck".into();
+    suggestion.line = String::new();
+    suggestion.quote = "the deck lost its statistics".into();
+    let uses = context.uses(&suggestion, Some(&rig.atlas));
+    assert_eq!(uses.skills, ["ct-fabric-deck"]);
+    assert!(uses.preferences.is_empty(), "{:?}", uses.preferences);
+    suggestion.what = "Fix the export".into();
+    suggestion.quote = String::new();
+    let uses = context.uses(&suggestion, Some(&rig.atlas));
+    assert!(uses.skills.is_empty());
+    assert_eq!(uses.preferences, ["Exports go to a shared folder first."]);
 }
