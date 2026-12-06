@@ -20,7 +20,17 @@ enum MemoryText {
     /// The label of a tab: a person is a colleague at work.
     static func tab(_ kind: String, space: MemorySpace) -> String {
         if kind == "person" { return space == .work ? "Colleagues" : "People" }
-        return tabLabels[kind] ?? kind
+        return tabLabels[kind] ?? otherKind(kind)
+    }
+
+    /// The label of a kind the page has no word for: its name in plain words, with an "s" unless it ends in one.
+    private static func otherKind(_ kind: String) -> String {
+        let spaced = kind
+            .replacingOccurrences(of: "[_-]+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        guard let first = spaced.first else { return kind }
+        let noun = first.uppercased() + String(spaced.dropFirst())
+        return noun.hasSuffix("s") ? noun : noun + "s"
     }
 
     static func searchHint(_ kind: String, space: MemorySpace) -> String {

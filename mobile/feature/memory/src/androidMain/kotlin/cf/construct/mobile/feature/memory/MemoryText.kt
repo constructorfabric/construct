@@ -26,8 +26,14 @@ internal fun tabLabel(
 ): String =
     when (kind) {
         "person" -> if (space == MemorySpace.WORK) "Colleagues" else "People"
-        else -> tabLabels[kind] ?: kind
+        else -> tabLabels[kind] ?: otherKindLabel(kind)
     }
+
+/** The label of a kind the page has no word for: its name in plain words, with an "s" unless it ends in one. */
+private fun otherKindLabel(kind: String): String {
+    val noun = fieldName(kind)
+    return if (noun.endsWith("s")) noun else noun + "s"
+}
 
 internal fun spaceLabel(space: MemorySpace): String = if (space == MemorySpace.WORK) "Work" else "Personal"
 

@@ -15,6 +15,15 @@ final class MemoryTextTests: XCTestCase {
         XCTAssertEqual(MemoryText.space(.personal), "Personal")
     }
 
+    func testAKindWithNoNameIsItsKindInWordsInThePlural() {
+        XCTAssertEqual(MemoryText.tab("workflow", space: .work), "Workflows")
+        XCTAssertEqual(MemoryText.tab("coding_standard", space: .work), "Coding standards")
+        XCTAssertEqual(MemoryText.tab("communication-style", space: .work), "Communication styles")
+        XCTAssertEqual(MemoryText.tab("autonomy_policy", space: .work), "Autonomy policys")
+        XCTAssertEqual(MemoryText.tab("open_source_hygiene", space: .work), "Open source hygienes")
+        XCTAssertEqual(MemoryText.tab("process", space: .work), "Process")
+    }
+
     func testTheDueWordsFollowTheDays() {
         func next(_ days: Int32, _ tone: DueTone, _ due: String) -> String {
             MemoryText.next(MemoryNext(text: "Send it", due: due, tone: tone, dueInDays: KotlinInt(int: days)))

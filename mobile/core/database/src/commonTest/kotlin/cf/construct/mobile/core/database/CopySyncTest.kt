@@ -460,6 +460,26 @@ class CopySyncTest {
         fun shown(value: kotlinx.serialization.json.JsonElement) = fact.copy(value = value).displayText()
         assertEquals("Priya", shown(buildJsonObject { put("name", "Priya") }))
         assertEquals("Lead", shown(buildJsonObject { put("title", "Lead") }))
+        assertEquals("Small commits", shown(buildJsonObject { put("label", "Small commits") }))
+        assertEquals("Ask first", shown(buildJsonObject { put("text", "Ask first") }))
+        assertEquals(
+            "Release",
+            shown(
+                buildJsonObject {
+                    put("name", "Release")
+                    put("title", "Lead")
+                },
+            ),
+        )
+        assertEquals(
+            "7",
+            shown(
+                buildJsonObject {
+                    put("name", "")
+                    put("label", 7)
+                },
+            ),
+        )
         assertEquals("plain", shown(JsonPrimitive("plain")))
         assertEquals("""{"status":"active"}""", shown(buildJsonObject { put("status", "active") }))
         assertEquals("3", shown(JsonPrimitive(3)))

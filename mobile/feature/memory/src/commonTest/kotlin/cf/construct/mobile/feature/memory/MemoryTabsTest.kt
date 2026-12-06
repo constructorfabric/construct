@@ -143,6 +143,94 @@ class MemoryTabsTest : MemoryTestBase() {
         }
 
     @Test
+    fun aKindThePageHasNoNameForIsListedWhenItsThingsAreNamedAndNotOwned() =
+        runTest {
+            val facts =
+                listOf(
+                    thing("w1", "workflow", "Release", space = null),
+                    thing("w2", "workflow", "Review", space = null),
+                    fields("l1", "coding_standard", "label" to "Small commits"),
+                    fields("t1", "autonomy_policy", "text" to "Ask before deleting"),
+                    fields("n1", "ticket", "status" to "Open"),
+                    fields("o1", "workflow", "name" to "Owned step", owner = "w1"),
+                    thing("m", "me", "Me"),
+                    thing("p1", "project", "Glasshouse beta"),
+                )
+            val (holder, _) = holder(facts)
+
+            assertEquals(
+                listOf(
+                    MemoryTab("project", 1),
+                    MemoryTab("autonomy_policy", 1),
+                    MemoryTab("coding_standard", 1),
+                    MemoryTab("workflow", 2),
+                ),
+                holder.state.value.tabs,
+            )
+            holder.chooseKind("workflow")
+            assertEquals(
+                listOf("Release", "Review"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+            holder.chooseKind("coding_standard")
+            assertEquals(
+                listOf("Small commits"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+            holder.chooseKind("autonomy_policy")
+            assertEquals(
+                listOf("Ask before deleting"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+            holder.chooseSpace(MemorySpace.PERSONAL)
+            assertTrue(
+                holder.state.value.tabs
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun theOtherKindsOfAPersonalSpaceFollowTheNamedOnesByName() =
+        runTest {
+            val facts =
+                listOf(
+                    thing("a", "workflow", "Morning run", space = "personal"),
+                    thing("b", "hobby", "Chess", space = "personal"),
+                    thing("c", "person", "Sam", space = "personal"),
+                    thing("d", "Garden", "Roses", space = "personal"),
+                )
+            val (holder, _) = holder(facts)
+            holder.chooseSpace(MemorySpace.PERSONAL)
+
+            assertEquals(
+                listOf(
+                    MemoryTab("person", 1),
+                    MemoryTab("Garden", 1),
+                    MemoryTab("hobby", 1),
+                    MemoryTab("workflow", 1),
+                ),
+                holder.state.value.tabs,
+            )
+        }
+
+    private fun fields(
+        id: String,
+        kind: String,
+        vararg values: Pair<String, String>,
+        owner: String? = null,
+    ) = MemoryFact(
+        id,
+        kind,
+        kind,
+        buildJsonObject { values.forEach { (key, value) -> put(key, value) } },
+        "2026-01-10T07:00:00Z",
+        owner = owner,
+    )
+
+    @Test
     fun chosenTabListsItsKindAndAnUnknownTabIsIgnored() =
         runTest {
             val (holder, _) = holder()
