@@ -210,3 +210,31 @@ fn erasing_leaves_no_text_and_the_next_text_is_kept_again() {
     store.keep(read("2026-12-03T11:00:00Z", "three")).unwrap();
     assert_eq!(day(&data.0, "2026-12-03").len(), 1);
 }
+
+#[test]
+fn the_observer_is_told_of_a_kept_text_once_it_is_on_the_disk_and_the_store_is_free() {
+    use std::sync::{Arc, Mutex};
+
+    let data = Data::new();
+    let texts = ScreenTexts::new(&data.0);
+    let told: Arc<Mutex<Vec<(String, usize)>>> = Arc::new(Mutex::new(Vec::new()));
+    let (seen, store) = (told.clone(), texts.clone());
+    texts.set_observer(Arc::new(move |text: &ScreenText| {
+        // The file has the text already, and the store can be read from here.
+        let on_disk = store.day(text.day()).unwrap().len();
+        seen.lock().unwrap().push((text.text.clone(), on_disk));
+    }));
+    texts.keep(read("2026-11-11T10:00:00Z", WORDS)).unwrap();
+    texts.keep(read("2026-11-11T10:01:00Z", "another")).unwrap();
+    // A second observer changes nothing.
+    texts.set_observer(Arc::new(|_: &ScreenText| panic!("replaced")));
+    texts.keep(read("2026-11-11T10:02:00Z", "third")).unwrap();
+    assert_eq!(
+        *told.lock().unwrap(),
+        [
+            (WORDS.to_owned(), 1),
+            ("another".to_owned(), 2),
+            ("third".to_owned(), 3)
+        ]
+    );
+}
