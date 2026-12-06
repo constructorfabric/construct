@@ -80,7 +80,11 @@
 //!   `U+001F`), each `[name, spans]` with a span `[session, first, last, minutes]`: the first and
 //!   last minute counted from `base`, the period's first minute, and the session's share of the
 //!   group. One over [`ITEM_MAX`] leaves out the tasks with the least time first and carries
-//!   `"cut": true`.
+//!   `"cut": true`. A `tracker` item that folds tasks is also followed by `tracker-tasks` items of
+//!   the same `period` and `start`, each with its `part` (from 0), the number of `parts` and a
+//!   share of the whole `tasks`, in the same order and shape as the item's: together they are
+//!   every task of the period, none folded. A period that needs more than [`TASK_PARTS`] of them
+//!   gets none.
 //!
 //! Every command that lists takes `after`, the `next` of the page before,
 //! and answers a page of about [`BUDGET`] bytes (and at least one item). `next` is a position in
@@ -411,6 +415,13 @@ fn token(part: &str, basis: &str) -> String {
 /// The most bytes of one item, before the eleven of its `"cut": true`. A line is at most
 /// `MAX_LINE` bytes and an answer adds about a hundred of its own, so an item of this size fits one.
 pub const ITEM_MAX: usize = 14 * 1024;
+
+/// The most `tracker-tasks` items of one period.
+pub const TASK_PARTS: usize = 32;
+
+/// The steps of an entry in the pages of `sync-dashboard`: its item, the sessions behind it, and
+/// the parts of its whole tasks.
+const ENTRY_STEPS: usize = 2 + TASK_PARTS;
 
 /// The keys whose text may be cut. A fact's `value` is one of them: a value that is an object is
 /// cut as its JSON text and then is a string.
@@ -1407,7 +1418,77 @@ impl Engine {
         item
     }
 
+    /// The whole tasks of a period whose `tracker` item folds some of them, in `tracker-tasks`
+    /// items that each fit a line, or none when the item holds them all or more than
+    /// [`TASK_PARTS`] items would be needed.
+    fn task_parts(&self, dash: &Dash, entry: &Entry) -> Vec<Value> {
+        let answer = self.entry_answer(dash, entry);
+        if Self::tracker_item(entry, &answer).to_string().len() <= ITEM_MAX {
+            return Vec::new();
+        }
+        let Some(tasks) = answer["tasks"].as_array() else {
+            return Vec::new();
+        };
+        let head = |part: usize, parts: usize, tasks: &[Value]| {
+            json!({
+                "kind": "tracker-tasks",
+                "period": if entry.week { "week" } else { "day" },
+                "start": entry.start.format("%Y-%m-%d").to_string(),
+                "part": part,
+                "parts": parts,
+                "tasks": tasks,
+            })
+        };
+        let base = head(TASK_PARTS, TASK_PARTS, &[]).to_string().len();
+        let mut chunks: Vec<Vec<Value>> = vec![Vec::new()];
+        let mut size = base;
+        for task in tasks {
+            let length = task.to_string().len() + 1;
+            if size + length > ITEM_MAX && chunks.last().is_some_and(|c| !c.is_empty()) {
+                chunks.push(Vec::new());
+                size = base;
+            }
+            size += length;
+            if let Some(chunk) = chunks.last_mut() {
+                chunk.push(task.clone());
+            }
+        }
+        if chunks.len() > TASK_PARTS {
+            return Vec::new();
+        }
+        let parts = chunks.len();
+        chunks
+            .iter()
+            .enumerate()
+            .map(|(part, tasks)| head(part, parts, tasks))
+            .collect()
+    }
+
+    fn tracker_item(entry: &Entry, answer: &Value) -> Value {
+        json!({
+            "kind": "tracker",
+            "period": if entry.week { "week" } else { "day" },
+            "start": entry.start.format("%Y-%m-%d").to_string(),
+            "answer": answer,
+        })
+    }
+
     fn numbers_item(&self, dash: &Dash, entry: &Entry) -> Value {
+        let answer = self.entry_answer(dash, entry);
+        if entry.tracker {
+            return Self::tracker_item(entry, &answer);
+        }
+        json!({
+            "kind": "numbers",
+            "period": if entry.week { "week" } else { "day" },
+            "widget": entry.widget,
+            "input": { "widget": entry.widget, "days": entry.days },
+            "answer": answer,
+        })
+    }
+
+    /// The answer of an entry, counted once and kept until the activity around it changes.
+    fn entry_answer(&self, dash: &Dash, entry: &Entry) -> Value {
         let input = json!({ "widget": entry.widget, "days": entry.days });
         let key = format!(
             "{}{}|{}|{}",
@@ -1423,7 +1504,7 @@ impl Engine {
                 .filter(|(stamp, _)| *stamp == entry.stamp)
                 .map(|(_, answer)| answer.clone())
         };
-        let answer = cached.unwrap_or_else(|| {
+        cached.unwrap_or_else(|| {
             self.counted
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if entry.tracker {
@@ -1443,21 +1524,6 @@ impl Engine {
                 serde_json::from_str(&line).unwrap_or_else(|_| failure("numbers unavailable"));
             self.keep(key, entry, &answer);
             answer
-        });
-        if entry.tracker {
-            return json!({
-                "kind": "tracker",
-                "period": if entry.week { "week" } else { "day" },
-                "start": entry.start.format("%Y-%m-%d").to_string(),
-                "answer": answer,
-            });
-        }
-        json!({
-            "kind": "numbers",
-            "period": if entry.week { "week" } else { "day" },
-            "widget": entry.widget,
-            "input": input,
-            "answer": answer,
         })
     }
 
@@ -1499,34 +1565,46 @@ impl Engine {
         let began = Instant::now();
         let mut items = Vec::new();
         let mut size = 0;
-        // Each entry is two steps: its item, then, for the Time tracker, the sessions behind it.
-        let steps = dash.entries.len() * 2;
-        let skipped = |at: usize| at % 2 == 1 && !dash.entries[at / 2].tracker;
+        // Each entry is its item, then, for the Time tracker, the sessions behind it and the parts
+        // of its whole tasks, one step each.
+        let steps = dash.entries.len() * ENTRY_STEPS;
+        let mut parts: Option<(usize, Vec<Value>)> = None;
+        let mut step = |at: usize| -> Option<Value> {
+            let (index, sub) = (at / ENTRY_STEPS, at % ENTRY_STEPS);
+            let entry = &dash.entries[index];
+            match sub {
+                0 => Some(limited(self.numbers_item(&dash, entry))),
+                _ if !entry.tracker => None,
+                1 => Some(Self::sessions_item(&dash, entry)),
+                _ => {
+                    if parts.as_ref().is_none_or(|(i, _)| *i != index) {
+                        parts = Some((index, self.task_parts(&dash, entry)));
+                    }
+                    parts.as_ref().and_then(|(_, p)| p.get(sub - 2).cloned())
+                }
+            }
+        };
         let mut at = ask.after;
+        let mut pending = None;
         while at < steps {
-            if skipped(at) {
+            let Some(item) = step(at) else {
                 at += 1;
                 continue;
-            }
-            if !items.is_empty() && began.elapsed() >= self.page_time {
-                break;
-            }
-            let entry = &dash.entries[at / 2];
-            let item = if at.is_multiple_of(2) {
-                limited(self.numbers_item(&dash, entry))
-            } else {
-                Self::sessions_item(&dash, entry)
             };
-            let length = item.to_string().len();
-            if !items.is_empty() && size + length > BUDGET {
+            if !items.is_empty()
+                && (began.elapsed() >= self.page_time || size + item.to_string().len() > BUDGET)
+            {
+                pending = Some(at);
                 break;
             }
-            size += length;
+            size += item.to_string().len();
             items.push(item);
             at += 1;
         }
-        while at < steps && skipped(at) {
-            at += 1;
+        if pending.is_none() {
+            while at < steps && step(at).is_none() {
+                at += 1;
+            }
         }
         let next = (at < steps).then_some(at);
         answer(&dash.token, &items, next)

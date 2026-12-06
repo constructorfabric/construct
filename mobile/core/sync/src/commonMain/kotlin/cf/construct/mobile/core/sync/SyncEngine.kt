@@ -260,9 +260,11 @@ class SyncEngine(
             }
         val numbers = read.items.mapNotNull(::dashboardNumbers)
         val behind = read.items.mapNotNull(::trackerSessions).toMap()
+        val parts = read.items.mapNotNull(::trackerTaskPart)
         val tracker =
             read.items.mapNotNull(::timeTrackerPeriod).map { period ->
-                behind[period.span to period.start]?.let { period.copy(sessions = it) } ?: period
+                val withSessions = behind[period.span to period.start]?.let { period.copy(sessions = it) } ?: period
+                withSessions.withWholeTasks(parts)
             }
         progress(StepProgress(SyncStep.DASHBOARD, numbers.size, numbers.size, done = true))
         return DashboardUpdate(

@@ -2386,7 +2386,13 @@ mod sync {
             d.sessions[1].ticket_url = "https://track.example/issue/AT-7".into();
         });
         let mut phone = rig.phone().await;
-        let tracker = pull_tracker(&mut phone).await;
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        // Every item holds all its tasks, so none comes again in parts.
+        assert!(items.iter().all(|i| i["kind"] != "tracker-tasks"));
+        let tracker: Vec<Value> = items
+            .into_iter()
+            .filter(|i| i["kind"] == "tracker")
+            .collect();
         // Two days and the week of Monday 2026-11-02 hold activity.
         assert_eq!(tracker.len(), 3);
         let find = |period: &str, start: &str| {
@@ -2537,7 +2543,8 @@ mod sync {
     }
 
     #[tokio::test]
-    async fn a_tracker_item_too_big_for_a_line_folds_its_last_tasks_and_still_adds_up() {
+    async fn a_tracker_item_too_big_for_a_line_folds_its_last_tasks_and_sends_them_whole_in_parts()
+    {
         let rig = rig().await;
         rig.fake.change(|d| {
             // 200 tasks of one day, each with a long name: more than one item holds.
@@ -2560,12 +2567,44 @@ mod sync {
                 .collect();
         });
         let mut phone = rig.phone().await;
-        let tracker = pull_tracker(&mut phone).await;
-        let day = tracker
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let day = items
             .iter()
-            .find(|t| t["period"] == "day" && t["start"] == "2026-11-02")
+            .find(|t| t["kind"] == "tracker" && t["period"] == "day" && t["start"] == "2026-11-02")
             .unwrap();
         assert_eq!(day["cut"], true);
+        let parts: Vec<&Value> = items
+            .iter()
+            .filter(|t| {
+                t["kind"] == "tracker-tasks" && t["period"] == "day" && t["start"] == "2026-11-02"
+            })
+            .collect();
+        assert!(parts.len() > 1);
+        assert!(parts.iter().all(|p| p.to_string().len() <= ITEM_MAX));
+        assert!(
+            parts
+                .iter()
+                .enumerate()
+                .all(|(i, p)| p["part"] == i && p["parts"] == parts.len())
+        );
+        let whole: Vec<&Value> = parts
+            .iter()
+            .flat_map(|p| p["tasks"].as_array().unwrap())
+            .collect();
+        assert_eq!(whole.len(), 200);
+        assert!(whole.iter().all(|t| t["name"] != OTHER_TASKS));
+        let whole_minutes: f64 = whole.iter().map(|t| t["minutes"].as_f64().unwrap()).sum();
+        assert!((whole_minutes - 200.0).abs() < 1e-6, "{whole_minutes}");
+        // Only a period whose item folded its tasks gets parts.
+        assert!(
+            items
+                .iter()
+                .filter(|t| t["kind"] == "tracker-tasks")
+                .all(|p| items.iter().any(|t| t["kind"] == "tracker"
+                    && t["period"] == p["period"]
+                    && t["start"] == p["start"]
+                    && t["cut"] == true))
+        );
         assert!(day.to_string().len() <= ITEM_MAX + 11);
         let tasks = day["answer"]["tasks"].as_array().unwrap();
         assert_eq!(tasks.last().unwrap()["name"], OTHER_TASKS);
