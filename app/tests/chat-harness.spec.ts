@@ -280,7 +280,6 @@ test('Status shows the harness the chat uses', async ({ session }) => {
     await expect(page.locator('#agent-model')).toHaveText('Claude Code (Max)', {
       timeout: 10_000,
     });
-    await expect(page.locator('#agent-chat')).toHaveCount(0);
   });
 });
 

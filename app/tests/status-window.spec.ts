@@ -177,6 +177,33 @@ test('the Status page reads the plain states of an older agent and skips what it
   });
 });
 
+test('the Status page leaves out the model of a running agent that sends none, and keeps the rest', async ({
+  session,
+}) => {
+  await withStandIn(session, runningReply({ model: undefined }), async (page) => {
+    await page.getByRole('button', { name: 'Status', exact: true }).click();
+    await expect(page.locator('#agent-status')).toHaveText('Running');
+    await expect(page.locator('#agent-version')).toHaveText('0.1.0');
+    await expect(page.locator('#agent-pid')).toHaveText('42');
+    await expect(page.locator('#agent-model')).toHaveCount(0);
+  });
+});
+
+test('the Status page leaves out the database and the Construct gear of an agent that reports neither', async ({
+  session,
+}) => {
+  const reply = runningReply({ database: undefined, construct: undefined });
+  await withStandIn(session, reply, async (page) => {
+    await page.getByRole('button', { name: 'Status', exact: true }).click();
+    await expect(page.locator('#agent-status')).toHaveText('Running');
+    await expect(page.locator('#component-start-at-login')).toBeVisible();
+    await expect(page.locator('#component-database')).toHaveCount(0);
+    await expect(page.locator('#database-state')).toHaveCount(0);
+    await expect(page.locator('#component-construct')).toHaveCount(0);
+    await expect(page.locator('#construct-state')).toHaveCount(0);
+  });
+});
+
 test('the Chat page says in one line that the profile is not available while the gear is not ready', async ({
   session,
 }) => {
