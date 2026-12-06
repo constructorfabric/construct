@@ -12,8 +12,8 @@ import { csvName, reachesToday, tasksCsv, trackerLabel } from './time-tracker';
 import type { TrackerView } from './time-tracker';
 
 /**
- * The head of the Time tracker: its name with the Day / Week switch, the period with its arrows,
- * the export of the period and the time the numbers were counted.
+ * The head of the Time tracker: its name, with the time the numbers were counted and the exports of
+ * the period at the other end, then the period with its arrows and the Day / Week switch.
  */
 export function TrackerToolbar({
   view,
@@ -43,61 +43,10 @@ export function TrackerToolbar({
   };
   return (
     <>
-      <div className={`${styles.toolbar} ${styles.trackerHead}`}>
+      <div className={styles.toolbar}>
         <Heading typography="display" render={<h1 />}>
           {t('TimeTracker.Title')}
         </Heading>
-        <ToggleGroup
-          spacing={0}
-          variant="outline"
-          value={[view]}
-          onValueChange={([next]) => {
-            if (next === 'day' || next === 'week') {
-              onView(next);
-            }
-          }}
-          aria-label={t('TimeTracker.View')}
-        >
-          <ToggleGroupItem value="day" id="tracker-view-day">
-            {t('TimeTracker.View.day')}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="week" id="tracker-view-week">
-            {t('TimeTracker.View.week')}
-          </ToggleGroupItem>
-        </ToggleGroup>
-      </div>
-      <div className={styles.toolbar}>
-        <div
-          className={styles.toolbarGroup}
-          role="group"
-          aria-label={t('DashboardPage.Navigation')}
-        >
-          <Button
-            id="tracker-previous"
-            variant="outline"
-            size="sm"
-            aria-label={t(`TimeTracker.Previous.${view}`)}
-            icon={<ChevronLeft />}
-            onClick={() => {
-              move(-step);
-            }}
-          />
-          <span id="dashboard-period" className={styles.toolbarPeriod}>
-            {trackerLabel(day, view, today)}
-          </span>
-          <Button
-            id="tracker-next"
-            variant="outline"
-            size="sm"
-            aria-label={t(`TimeTracker.Next.${view}`)}
-            title={current ? t('TimeTracker.NextNone') : t(`TimeTracker.Next.${view}`)}
-            icon={<ChevronRight />}
-            disabled={current}
-            onClick={() => {
-              move(step);
-            }}
-          />
-        </div>
         <div className={styles.toolbarGroup}>
           {updatedAt !== null && (
             <span id="tracker-updated" className={styles.toolbarPeriod}>
@@ -131,6 +80,58 @@ export function TrackerToolbar({
             {t('TimeTracker.Report')}
           </Button>
         </div>
+      </div>
+      <div className={styles.toolbar}>
+        <div
+          className={styles.toolbarGroup}
+          role="group"
+          aria-label={t('DashboardPage.Navigation')}
+        >
+          <Button
+            id="tracker-previous"
+            variant="outline"
+            size="sm"
+            aria-label={t(`TimeTracker.Previous.${view}`)}
+            icon={<ChevronLeft />}
+            onClick={() => {
+              move(-step);
+            }}
+          />
+          <span id="dashboard-period" className={styles.toolbarPeriod}>
+            {trackerLabel(day, view, today)}
+          </span>
+          <Button
+            id="tracker-next"
+            variant="outline"
+            size="sm"
+            aria-label={t(`TimeTracker.Next.${view}`)}
+            title={current ? t('TimeTracker.NextNone') : t(`TimeTracker.Next.${view}`)}
+            icon={<ChevronRight />}
+            disabled={current}
+            onClick={() => {
+              move(step);
+            }}
+          />
+        </div>
+        <ToggleGroup
+          spacing={0}
+          variant="default"
+          size="sm"
+          value={[view]}
+          onValueChange={([next]) => {
+            if (next === 'day' || next === 'week') {
+              onView(next);
+            }
+          }}
+          aria-label={t('TimeTracker.View')}
+        >
+          <ToggleGroupItem value="day" id="tracker-view-day">
+            {t('TimeTracker.View.day')}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="week" id="tracker-view-week">
+            {t('TimeTracker.View.week')}
+          </ToggleGroupItem>
+        </ToggleGroup>
       </div>
       {reporting && exported !== null && (
         <ReportDialog

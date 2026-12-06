@@ -12,6 +12,35 @@
   max-height: 100vh;
 }
 
+/* The area of the page beside a chat column; a ticket's window opens over it. */
+.pageArea {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+/* The browser window of a ticket covers two thirds of the page from the right; the page keeps its
+   width underneath. The page scrolls as a whole, so the window stays as tall as the screen. */
+.ticketWindow {
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 66.667%;
+  z-index: 5;
+}
+
+.ticketWindow > section {
+  background: var(--background);
+  box-shadow: 0 12px 40px -8px color-mix(in oklab, var(--foreground) 28%, transparent);
+  height: 100vh;
+  pointer-events: auto;
+  position: sticky;
+  top: 0;
+}
+
 /* The chat and the page side by side, right of the sidebar. */
 .workspace.workspace {
   display: flex;
@@ -512,7 +541,9 @@
 .toolbarGroup {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .toolbarPeriod {
@@ -548,6 +579,46 @@
   box-sizing: border-box;
   height: 100%;
   margin-top: 0;
+}
+
+/* The picture before a card's title, level with its text. */
+.widgetIcon {
+  display: inline-flex;
+  margin-inline-end: var(--space-2);
+  vertical-align: middle;
+}
+
+.widgetIcon > svg {
+  height: 1.125rem;
+  width: 1.125rem;
+}
+
+/*
+ * The cards of a Time tracker, as tall as what is in them and one under the other, as the
+ * document's rows run; the widgets of one row stand side by side by the document's columns.
+ * The grid of fixed rows would clip them or leave them empty.
+ */
+.flow {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  min-width: 0;
+  width: 100%;
+}
+
+.flowItem {
+  min-width: 0;
+}
+
+.flowItem > .widgetCard {
+  height: auto;
+}
+
+@container (max-width: 44rem) {
+  .flowItem {
+    grid-column: 1 / -1 !important;
+  }
 }
 
 .widgetBody {
@@ -854,7 +925,6 @@
   width: var(--icon-size-sm);
 }
 
-
 .deleteDone:focus {
   outline: none;
 }
@@ -971,21 +1041,50 @@
   gap: var(--space-4);
 }
 
+/* The total and what it is the total of, on one line. */
 .spentHead {
-  align-items: center;
+  align-items: baseline;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4);
-  justify-content: space-between;
-}
-
-.spentTotal {
-  font-size: var(--text-heading-size, 1.5rem);
-  font-weight: 600;
+  gap: var(--space-2);
   margin: 0;
 }
 
-.spentRows,
+.spentTotal {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.spentNote {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+}
+
+/* One bar for the whole period: each row is as wide as its time, so the widths add up to it. */
+.stack {
+  background: var(--muted);
+  border-radius: 999px;
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  overflow: hidden;
+}
+
+.stackSegment {
+  flex-basis: 0;
+  min-width: 3px;
+}
+
+/* The legend of the bar: the rows in as many columns as fit. */
+.spentRows {
+  display: grid;
+  gap: var(--space-3) var(--space-6);
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 .taskRows {
   display: flex;
   flex-direction: column;
@@ -995,21 +1094,24 @@
 }
 
 .spentRow {
-  align-items: center;
-  border-top: 1px solid var(--border);
+  align-items: baseline;
   display: grid;
-  gap: var(--space-4);
-  grid-template-columns: minmax(8rem, 1fr) minmax(6rem, 3fr) minmax(10rem, auto);
-  padding-block: var(--space-2);
+  gap: var(--space-2);
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
-.spentRow:first-child {
-  border-top: 0;
+.spentSwatch {
+  align-self: center;
+  border-radius: var(--radius-xs, 2px);
+  height: 10px;
+  width: 10px;
 }
 
 .spentName {
-  display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -1019,14 +1121,27 @@
   font-size: 0.875em;
 }
 
-.spentBar {
-  min-width: 0;
-}
-
 .spentNumber,
 .taskTime {
+  font-variant-numeric: tabular-nums;
   text-align: end;
   white-space: nowrap;
+}
+
+/* The name of a row that opens its sessions reads as text; it shows that it is a control on hover. */
+.rowName {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  padding: 0;
+  text-align: start;
+}
+
+.rowName:hover {
+  text-decoration: underline;
 }
 
 .ticketLink {
@@ -1035,13 +1150,13 @@
   color: var(--primary);
   cursor: pointer;
   font: inherit;
-  font-family: ui-monospace, monospace;
   padding: 0;
   text-align: start;
+  text-decoration: underline;
 }
 
 .ticketLink:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 .taskList {
@@ -1053,13 +1168,7 @@
 .taskFilters {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.taskFilter {
-  align-items: center;
-  display: flex;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .taskRow {
@@ -1068,14 +1177,16 @@
   display: flex;
   gap: var(--space-4);
   justify-content: space-between;
-  padding-block: var(--space-2);
+  padding-block: var(--space-3);
 }
 
 .taskHead {
   border-top: 0;
   color: var(--muted-foreground);
-  font-size: 0.875em;
+  font-size: 0.75em;
   font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .taskBody {
@@ -1152,6 +1263,7 @@
   padding: 0 var(--space-2);
 }
 
+/* The title keeps the place it has on every page; the switch sits level with its top. */
 /* The title keeps the place it has on every page; the switch sits level with its top. */
 .trackerHead {
   align-items: flex-start;

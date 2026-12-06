@@ -9,12 +9,15 @@ import styles from './components.module.css';
 export function PageFrame({
   layout = 'page',
   spacing = 'normal',
+  width = 'normal',
   banner,
   children,
 }: {
   readonly layout?: 'page' | 'chat';
   /** The space between the blocks of a `page`: `wide` is for a page of larger parts. */
   readonly spacing?: 'normal' | 'wide';
+  /** How far the column of a `page` reaches: `broad` is for a page of wide parts, as the tracker's. */
+  readonly width?: 'normal' | 'broad';
   /** A notice above the page, such as a warning that concerns the whole app. */
   readonly banner?: ReactNode;
   readonly children: ReactNode;
@@ -27,7 +30,13 @@ export function PageFrame({
         children
       ) : (
         <div
-          className={spacing === 'wide' ? `${styles.column} ${styles.columnWide}` : styles.column}
+          className={[
+            styles.column,
+            spacing === 'wide' ? styles.columnWide : '',
+            width === 'broad' ? styles.columnBroad : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
         >
           {children}
         </div>

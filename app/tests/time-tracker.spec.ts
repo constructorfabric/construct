@@ -413,42 +413,106 @@ test('the name of a task in the task list opens the sessions of its task', async
   });
 });
 
-test('a ticket with an address opens in the browser and one without is plain text', async ({
+const panel = (page: Page) => page.locator('#link-panel');
+
+test('a ticket with an address opens in a window beside the chat and one without is plain text', async ({
   session,
 }) => {
   const agent = newAgent();
   await withAgent(session, agent, async (page, app) => {
-    const opened = await recordOpenedLinks(app);
+    const outside = await recordOpenedLinks(app);
     const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
     // PLAN-31 has no address: its key is text, not a button.
     await expect(tasks.nth(1)).toContainText('PLAN-31');
     await expect(tasks.nth(1).getByRole('button', { name: /PLAN-31/ })).toHaveCount(0);
     await tasks.first().scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'time-tracker-ticket-link');
+    await expect(panel(page)).toHaveCount(0);
     await page.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
-    await expect.poll(opened).toEqual(['https://tracker.example/issue/MOB-214']);
-    // The sessions were not opened.
+    // The ticket is in the browser window over the page, and the chat is still beside it.
+    await expect(panel(page)).toBeVisible();
+    await expect(page.locator('#link-panel-address')).toHaveText(
+      'https://tracker.example/issue/MOB-214',
+    );
+    const chat = await page.locator('#chat-dock').boundingBox();
+    const opened = await panel(page).boundingBox();
+    expect(chat !== null && opened !== null && opened.x >= chat.x + chat.width).toBe(true);
+    // The page stays under the window on the same week.
+    await expect(page.locator('#dashboard-period')).toHaveText('This week · Nov 16 – Nov 22');
+    await screenshotBothThemes(page, 'time-tracker-ticket-window');
+    // The system browser and the sessions were not opened.
+    expect(await outside()).toEqual([]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(agent.sessionRequests).toEqual([]);
+    // Closing the window gives the page back.
+    await panel(page).getByRole('button', { name: 'Close' }).click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect(page.locator('#value-time-spent')).toHaveText('22 h');
   });
 });
 
-test('a ticket in the Time spent rows opens in its tracker, and one with no address opens its sessions', async ({
+test('a ticket in the Time spent rows opens beside the chat, and one with no address opens its sessions', async ({
   session,
 }) => {
   const agent = newAgent();
   await withAgent(session, agent, async (page, app) => {
-    const opened = await recordOpenedLinks(app);
+    const outside = await recordOpenedLinks(app);
     await page.locator('#spent-by-ticket').click();
     const spent = page.locator('#spent-time-spent');
     await spent.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
-    await expect.poll(opened).toEqual(['https://tracker.example/issue/MOB-214']);
+    await expect(panel(page)).toBeVisible();
+    await expect(page.locator('#link-panel-address')).toHaveText(
+      'https://tracker.example/issue/MOB-214',
+    );
+    expect(await outside()).toEqual([]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(agent.sessionRequests).toEqual([]);
-    // PLAN-31 has no address: its row opens the sessions of that ticket, grouped by ticket.
+    // The window covers the rows: close it, and PLAN-31, which has no address, opens its
+    // sessions, grouped by ticket.
+    await panel(page).getByRole('button', { name: 'Close' }).click();
     await spent.getByRole('button', { name: 'Open the sessions of PLAN-31' }).click();
     await expect(page.getByRole('dialog')).toContainText('PLAN-31');
     expect(agent.sessionRequests[0]).toMatchObject({ group: 'PLAN-31', group_by: 'ticket' });
+  });
+});
+
+test('the page shows the time spent as bars that add up to the total, in the Week and the Day view', async ({
+  session,
+}) => {
+  await withAgent(session, newAgent(), async (page) => {
+    const bar = page.locator('#spent-bar-time-spent');
+    /** The minutes each part of the bar stands for. */
+    const parts = () =>
+      bar
+        .locator('span')
+        .evaluateAll((spans) => spans.map((span) => Number((span as HTMLElement).style.flexGrow)));
+    const sum = (minutes: readonly number[]) => minutes.reduce((total, one) => total + one, 0);
+
+    // The week: 22 h by project, and by activity and by ticket, each way as long as the total.
+    await expect(page.locator('#value-time-spent')).toHaveText('22 h');
+    await expect(bar).toHaveAttribute('aria-label', 'Time spent, 22 h in total, by projects');
+    expect(await parts()).toEqual([570, 345, 240, 165]);
+    for (const by of ['activity', 'ticket']) {
+      await page.locator(`#spent-by-${by}`).click();
+      await expect.poll(async () => sum(await parts())).toBe(1320);
+    }
+    await page.locator('#spent-by-project').click();
+    // The parts fill the bar, in the proportion of their time.
+    const widths = await bar
+      .locator('span')
+      .evaluateAll((spans) => spans.map((span) => span.getBoundingClientRect().width));
+    const full = await bar.evaluate((element) => element.getBoundingClientRect().width);
+    expect(Math.abs(sum(widths) - full)).toBeLessThan(8);
+    expect(Math.abs((widths[0] as number) / sum(widths) - 570 / 1320)).toBeLessThan(0.01);
+    await screenshotBothThemes(page, 'time-tracker-bars-week');
+
+    // The day: 5 h 10 min, in the order of the rows under the bar.
+    await page.locator('#tracker-view-day').click();
+    await expect(page.locator('#value-time-spent')).toHaveText('5 h 10 min');
+    await expect.poll(parts).toEqual([130, 125, 30, 25]);
+    expect(sum(await parts())).toBe(310);
+    await expect(page.locator('#spent-time-spent li')).toHaveCount(4);
+    await screenshotBothThemes(page, 'time-tracker-bars-day');
   });
 });
 

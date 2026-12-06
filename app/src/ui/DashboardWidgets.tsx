@@ -334,6 +334,7 @@ export function DashboardWidget({
   day,
   view,
   onChange,
+  onOpenLink,
 }: {
   readonly document: DashboardDocument;
   readonly widget: Widget;
@@ -343,16 +344,32 @@ export function DashboardWidget({
   /** The Day / Week switch of the Time tracker, which its blocks count by. */
   readonly view: TrackerView;
   readonly onChange: (changes: readonly ProjectChange[]) => void;
+  /** Opens the address of a ticket beside the chat. */
+  readonly onOpenLink: (address: string) => void;
 }): ReactNode {
   const [drill, setDrill] = useState<SessionsSource | null>(null);
   if (widget.kind === 'time_spent') {
     return (
-      <TimeSpentCard document={document} widget={widget} numbers={numbers} day={day} view={view} />
+      <TimeSpentCard
+        document={document}
+        widget={widget}
+        numbers={numbers}
+        day={day}
+        view={view}
+        onOpenLink={onOpenLink}
+      />
     );
   }
   if (widget.kind === 'task_list') {
     return (
-      <TaskListCard document={document} widget={widget} numbers={numbers} day={day} view={view} />
+      <TaskListCard
+        document={document}
+        widget={widget}
+        numbers={numbers}
+        day={day}
+        view={view}
+        onOpenLink={onOpenLink}
+      />
     );
   }
   const period = t(`DashboardPage.Period.${widget.period ?? document.period}`);

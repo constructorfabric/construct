@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GroupMinutes } from '../src/dashboard-protocol';
+import type { SpentRow } from '../src/ui/time-tracker';
 import {
   activityGroups,
   csvName,
@@ -8,6 +9,7 @@ import {
   groupsWithTime,
   percent,
   reachesToday,
+  segmentColour,
   spentByValues,
   spentRows,
   tasksCsv,
@@ -137,6 +139,31 @@ describe('the tasks of the Time tracker', () => {
     const rows = spentRows(tasksOf(sample, total), 'ticket');
     expect(rows.at(-1)).toMatchObject({ name: 'No ticket', minutes: 215, tasks: 3 });
     expect(rows[0]).toMatchObject({ name: 'MOB-214', project: 'Mobile app' });
+  });
+
+  it('colours each row of the bar in turn, and the time that belongs to nothing in the neutral one', () => {
+    const tasks = tasksOf(sample, total);
+    const byProject = spentRows(tasks, 'project');
+    const colours = byProject.map((one, index) => segmentColour(index, one, 'project'));
+    // Four projects, four colours of the kit's chart series, none of them the neutral one.
+    expect(new Set(colours).size).toBe(4);
+    expect(colours.every((colour) => colour.startsWith('var(--chart-'))).toBe(true);
+    // The row with no ticket, or no epic, is the neutral colour wherever it stands.
+    const byTicket = spentRows(tasks, 'ticket');
+    expect(segmentColour(byTicket.length - 1, byTicket.at(-1) as SpentRow, 'ticket')).toBe(
+      'var(--border-strong)',
+    );
+    const byEpic = spentRows(tasks, 'epic');
+    expect(segmentColour(1, byEpic[1] as SpentRow, 'epic')).toBe('var(--border-strong)');
+    expect(segmentColour(0, byEpic[0] as SpentRow, 'epic')).toBe('var(--chart-category-blue)');
+    // More rows than colours start over, and the same row has the same colour in the bar and the legend.
+    const many = Array.from({ length: 20 }, (_, index) =>
+      row(`Task ${index}`, `Project ${index}`, 'Development', '', 20 - index),
+    );
+    const rows = spentRows(tasksOf(many, 210), 'project');
+    expect(segmentColour(0, rows[0] as SpentRow, 'project')).toBe(
+      segmentColour(7, rows[7] as SpentRow, 'project'),
+    );
   });
 
   it('filters the list by project and by activity and lists what a filter can pick', () => {
