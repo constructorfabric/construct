@@ -12,6 +12,7 @@ import {
   Button,
   Spinner,
 } from '@gears-frontx/ui-kit';
+import { Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
@@ -64,6 +65,8 @@ export function YourDataSection({
   return (
     <Section
       titleId="your-data-title"
+      card
+      hideTitle
       title={t('YourData.Title')}
       description={t('YourData.Hint')}
       after={
@@ -96,6 +99,7 @@ export function YourDataSection({
             render={
               <Button
                 id="chat-delete-all"
+                icon={<Trash2 />}
                 variant="outline"
                 aria-labelledby="your-data-chats-label"
                 disabled={busy || conversations.length === 0}
@@ -137,6 +141,7 @@ export function YourDataSection({
             render={
               <Button
                 id="erase-everything"
+                icon={<Trash2 />}
                 variant="destructive"
                 aria-labelledby="your-data-everything-label"
                 disabled={busy}

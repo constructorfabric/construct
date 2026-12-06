@@ -1,4 +1,4 @@
-import { Alert, FieldGroup, Heading, Text } from '@gears-frontx/ui-kit';
+import { Alert, Card, FieldGroup, Heading, Text } from '@gears-frontx/ui-kit';
 import type { FormEvent, ReactNode } from 'react';
 import { ButtonRow } from './ButtonRow';
 import styles from './components.module.css';
@@ -17,6 +17,8 @@ export function Section({
   actions,
   after,
   onSubmit,
+  card = false,
+  hideTitle = false,
   children,
 }: {
   /** The id of the heading, which names the section. */
@@ -28,6 +30,10 @@ export function Section({
   readonly actions?: ReactNode;
   readonly after?: ReactNode;
   readonly onSubmit?: (event: FormEvent) => void;
+  /** The section sits in a card, as the design draws a form. */
+  readonly card?: boolean;
+  /** The tab already names the section: the heading stays for a screen reader only. */
+  readonly hideTitle?: boolean;
   readonly children?: ReactNode;
 }): ReactNode {
   const body = (
@@ -36,9 +42,14 @@ export function Section({
       {actions === undefined ? null : <ButtonRow>{actions}</ButtonRow>}
     </>
   );
-  return (
-    <section aria-labelledby={titleId}>
-      <Heading id={titleId} typography="heading-1" render={<h2 />}>
+  const content = (
+    <>
+      <Heading
+        id={titleId}
+        typography="heading-1"
+        className={hideTitle ? styles.visuallyHidden : undefined}
+        render={<h2 />}
+      >
         {title}
       </Heading>
       {description === undefined ? null : <Text tone="muted">{description}</Text>}
@@ -55,6 +66,7 @@ export function Section({
         </form>
       )}
       {after}
-    </section>
+    </>
   );
+  return !card ? <section aria-labelledby={titleId}>{content}</section> : <Card render={<section aria-labelledby={titleId} />} className={styles.sectionCard}>{content}</Card>;
 }

@@ -1,7 +1,27 @@
-import { Badge, Heading, Input, Text } from '@gears-frontx/ui-kit';
-import { Search } from 'lucide-react';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Badge,
+  Card,
+  CardContent,
+  Input,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemFooter,
+  ItemGroup,
+  ItemMedia,
+  ItemSeparator,
+  ItemTitle,
+  Switch,
+  Text,
+} from '@gears-frontx/ui-kit';
+import { Code, Monitor, Search, Sparkles } from 'lucide-react';
 import { useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import type { CollectionInput, CollectionSettings } from '../agent-settings';
 import { t } from '../translation';
@@ -24,14 +44,28 @@ type ToolKey = 'claude-code' | 'codex' | 'chatgpt' | 'claude-app' | 'screen';
 /** The tools in the design's groups; the agent's own are the only ones listed. */
 type GroupKey = 'coding' | 'assistants' | 'computer';
 
+type Tone = 'blue' | 'purple' | 'teal';
+
+/** Each group has an icon in one of the design's category colours. */
 const groups: readonly {
   readonly key: GroupKey;
   readonly tools: readonly ToolKey[];
+  readonly icon: ComponentType;
+  readonly tone: Tone;
 }[] = [
-  { key: 'coding', tools: ['claude-code', 'codex'] },
-  { key: 'assistants', tools: ['chatgpt', 'claude-app'] },
-  { key: 'computer', tools: ['screen'] },
+  { key: 'coding', tools: ['claude-code', 'codex'], icon: Code, tone: 'blue' },
+  { key: 'assistants', tools: ['chatgpt', 'claude-app'], icon: Sparkles, tone: 'purple' },
+  { key: 'computer', tools: ['screen'], icon: Monitor, tone: 'teal' },
 ];
+
+/** The tool's own colour and mark, as the design draws its tile. */
+const brand: Record<ToolKey, { readonly color: string; readonly mark: string }> = {
+  'claude-code': { color: '#d97757', mark: 'CC' },
+  codex: { color: '#111827', mark: 'Cx' },
+  chatgpt: { color: '#10a37f', mark: 'GPT' },
+  'claude-app': { color: '#d97757', mark: 'C' },
+  screen: { color: '#1a73e8', mark: 'Aw' },
+};
 
 /** Whether a tool matches the search, by its name, its group or what it reads. */
 function matches(tool: ToolKey, group: GroupKey, query: string): boolean {
@@ -84,93 +118,127 @@ export function CollectionSettingsForm({
   };
 
   const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<readonly string[]>([]);
   const sample = sampleDataOn();
+  const off = !settings.enabled;
 
-  // What Construct reads is true of the tool; what it may not do is sample text until the agent says it.
-  const permissions = (tool: ToolKey): ReactNode => (
-    <div id={`collection-${tool}-permissions`} className={styles.permissions}>
-      <Badge variant="outline">{t('CollectionSettingsForm.ReadOnly')}</Badge>
-      <Text tone="muted" className={styles.detail}>
-        {t('CollectionSettingsForm.Reads', { what: t(`CollectionSettingsForm.Reads.${tool}`) })}
-      </Text>
-      {sample && (
-        <Text tone="muted" className={styles.detail}>
-          {t('CollectionSettingsForm.Sample.Cant', {
-            what: t(`CollectionSettingsForm.Sample.Cant.${tool}`),
-          })}
-        </Text>
-      )}
-    </div>
-  );
-
-  const row = (tool: ToolKey): ReactNode => {
-    const off = !settings.enabled;
+  // A tool's name, the note under it, and its own switch. Under a master switch that is off a tool
+  // shows off and cannot be changed; its own saved value stays.
+  const toolModel = (
+    tool: ToolKey,
+  ): {
+    readonly label: string;
+    readonly note?: string;
+    readonly checked: boolean;
+    readonly onChange: (on: boolean) => void;
+  } => {
     switch (tool) {
       case 'claude-code':
-        return (
-          <SwitchRow
-            id="collection-claude-code"
-            label={t('CollectionSettingsForm.ClaudeCode')}
-            checked={settings.enabled && settings.claudeCode}
-            disabled={off}
-            onChange={(claudeCode) => void save({ claudeCode })}
-          />
-        );
+        return {
+          label: t('CollectionSettingsForm.ClaudeCode'),
+          checked: settings.enabled && settings.claudeCode,
+          onChange: (claudeCode) => void save({ claudeCode }),
+        };
       case 'codex':
-        return (
-          <SwitchRow
-            id="collection-codex"
-            label={t('CollectionSettingsForm.Codex')}
-            checked={settings.enabled && settings.codex}
-            disabled={off}
-            onChange={(codex) => void save({ codex })}
-          />
-        );
+        return {
+          label: t('CollectionSettingsForm.Codex'),
+          checked: settings.enabled && settings.codex,
+          onChange: (codex) => void save({ codex }),
+        };
       case 'chatgpt':
-        return (
-          <SwitchRow
-            id="collection-chatgpt"
-            label={t('CollectionSettingsForm.ChatGpt')}
-            description={
-              notInstalled(status, 'chatgpt') ? t('CollectionSettingsForm.NotInstalled') : undefined
-            }
-            checked={settings.enabled && settings.chatgpt}
-            disabled={off}
-            onChange={(chatgpt) => void save({ chatgpt })}
-          />
-        );
+        return {
+          label: t('CollectionSettingsForm.ChatGpt'),
+          note: notInstalled(status, 'chatgpt') ? t('CollectionSettingsForm.NotInstalled') : undefined,
+          checked: settings.enabled && settings.chatgpt,
+          onChange: (chatgpt) => void save({ chatgpt }),
+        };
       case 'claude-app':
-        return (
-          <SwitchRow
-            id="collection-claude-app"
-            label={t('CollectionSettingsForm.ClaudeApp')}
-            description={
-              notInstalled(status, 'claude-app')
-                ? t('CollectionSettingsForm.NotInstalled')
-                : t('CollectionSettingsForm.ClaudeAppHint')
-            }
-            checked={settings.enabled && settings.claudeApp}
-            disabled={off}
-            onChange={(claudeApp) => void save({ claudeApp })}
-          />
-        );
+        return {
+          label: t('CollectionSettingsForm.ClaudeApp'),
+          note: notInstalled(status, 'claude-app')
+            ? t('CollectionSettingsForm.NotInstalled')
+            : t('CollectionSettingsForm.ClaudeAppHint'),
+          checked: settings.enabled && settings.claudeApp,
+          onChange: (claudeApp) => void save({ claudeApp }),
+        };
       case 'screen':
-        return (
-          <>
-            <SwitchRow
-              id="collection-screen"
-              label={t('CollectionSettingsForm.Screen')}
-              description={t('CollectionSettingsForm.ScreenHint')}
-              checked={settings.enabled && settings.screen}
-              disabled={off}
-              onChange={(screen) => void save({ screen })}
-            />
-            {settings.enabled && settings.screen && <ScreenGrants status={status} />}
-          </>
-        );
+        return {
+          label: t('CollectionSettingsForm.Screen'),
+          note: t('CollectionSettingsForm.ScreenHint'),
+          checked: settings.enabled && settings.screen,
+          onChange: (screen) => void save({ screen }),
+        };
     }
   };
 
+  // What Construct reads is true of the tool; what it may not do is sample text until the agent says it.
+  const card = (tool: ToolKey): ReactNode => {
+    const model = toolModel(tool);
+    const id = `collection-${tool}`;
+    return (
+      <div id={`${id}-tool`}>
+        <Item size="sm" className={styles.toolCard} data-idle={model.checked ? undefined : ''}>
+          <ItemMedia className={styles.toolTile}>
+            <span
+              className={styles.toolMark}
+              style={{ background: brand[tool].color }}
+              aria-hidden="true"
+            >
+              {brand[tool].mark}
+            </span>
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>
+              <span id={`${id}-label`}>{model.label}</span>
+              <Badge variant="outline">{t('CollectionSettingsForm.ReadOnly')}</Badge>
+            </ItemTitle>
+            {model.note === undefined ? null : (
+              <ItemDescription id={`${id}-hint`}>{model.note}</ItemDescription>
+            )}
+          </ItemContent>
+          <ItemActions>
+            <Switch
+              id={id}
+              checked={model.checked}
+              disabled={off}
+              aria-labelledby={`${id}-label`}
+              aria-describedby={model.note === undefined ? undefined : `${id}-hint`}
+              onCheckedChange={model.onChange}
+            />
+          </ItemActions>
+          <ItemFooter className={styles.toolFooter}>
+            <dl id={`${id}-permissions`} className={styles.permissions}>
+              <Text tone="muted" typography="meta" render={<dt />}>
+                {t('CollectionSettingsForm.ReadsLabel')}
+              </Text>
+              <Text typography="meta" render={<dd />}>
+                {t(`CollectionSettingsForm.Reads.${tool}`)}
+              </Text>
+              <Text tone="muted" typography="meta" render={<dt />}>
+                {t('CollectionSettingsForm.ActsLabel')}
+              </Text>
+              <Text tone="muted" typography="meta" render={<dd />}>
+                {t('CollectionSettingsForm.ActsNothing')}
+              </Text>
+              {sample && (
+                <>
+                  <Text tone="muted" typography="meta" render={<dt />}>
+                    {t('CollectionSettingsForm.CantLabel')}
+                  </Text>
+                  <Text typography="meta" render={<dd />}>
+                    {t(`CollectionSettingsForm.Sample.Cant.${tool}`)}
+                  </Text>
+                </>
+              )}
+            </dl>
+          </ItemFooter>
+        </Item>
+        {tool === 'screen' && settings.enabled && settings.screen && <ScreenGrants status={status} />}
+      </div>
+    );
+  };
+
+  const searching = query.trim() !== '';
   const shown = groups
     .map((group) => ({
       ...group,
@@ -179,10 +247,13 @@ export function CollectionSettingsForm({
       ),
     }))
     .filter((group) => group.tools.length > 0);
+  const countOn = (tools: readonly ToolKey[]): number =>
+    tools.filter((tool) => toolModel(tool).checked).length;
 
   return (
     <Section
       titleId="collection-section-title"
+      hideTitle
       title={t('CollectionSettingsForm.Title')}
       notice={notice}
       noticeId="collection-notice"
@@ -192,16 +263,21 @@ export function CollectionSettingsForm({
         )
       }
     >
-      <SwitchRow
-        id="collection-enabled"
-        label={t('CollectionSettingsForm.All')}
-        description={t('CollectionSettingsForm.AllHint')}
-        checked={settings.enabled}
-        onChange={(enabled) => void save({ enabled })}
-      />
+      <Card size="sm">
+        <CardContent>
+          <SwitchRow
+            id="collection-enabled"
+            label={t('CollectionSettingsForm.All')}
+            description={t('CollectionSettingsForm.AllHint')}
+            checked={settings.enabled}
+            onChange={(enabled) => void save({ enabled })}
+          />
+        </CardContent>
+      </Card>
       <Input
         id="collection-search"
         type="search"
+        className={styles.toolSearch}
         icon={<Search aria-hidden />}
         aria-label={t('CollectionSettingsForm.Search')}
         placeholder={t('CollectionSettingsForm.SearchPlaceholder')}
@@ -213,20 +289,67 @@ export function CollectionSettingsForm({
           {t('CollectionSettingsForm.NoMatch', { search: query.trim() })}
         </Text>
       )}
-      {shown.map((group) => (
-        <div key={group.key} className={styles.tools}>
-          <Heading typography="heading-2" render={<h3 />}>
-            {t(`CollectionSettingsForm.Group.${group.key}`)}
-          </Heading>
-          {/* Under a master switch that is off a tool shows off and cannot be changed; its own saved value stays. */}
-          {group.tools.map((tool) => (
-            <div key={tool} id={`collection-${tool}-tool`}>
-              {row(tool)}
-              {permissions(tool)}
-            </div>
-          ))}
-        </div>
-      ))}
+      {shown.length > 0 && (
+        <Card size="sm">
+          <CardContent className={styles.groupsBody}>
+            {/* While searching, every group with a match is open; otherwise the person's choice. */}
+            <Accordion
+              multiple
+              value={searching ? shown.map((group) => group.key) : [...open]}
+              onValueChange={(next) => {
+                if (!searching) {
+                  setOpen(next.map(String));
+                }
+              }}
+            >
+              {shown.map((group) => {
+                const Icon = group.icon;
+                const on = countOn(group.tools);
+                return (
+                  <AccordionItem key={group.key} value={group.key} id={`collection-${group.key}-group`}>
+                    <AccordionTrigger className={styles.groupTrigger}>
+                      <span className={styles.groupChip} data-tone={group.tone} aria-hidden="true">
+                        <Icon />
+                      </span>
+                      <span className={styles.groupTitle}>
+                        <Text typography="label" render={<span />}>
+                          {t(`CollectionSettingsForm.Group.${group.key}`)}
+                        </Text>
+                        <Text typography="meta" tone="muted" render={<span />}>
+                          {searching
+                            ? t('CollectionSettingsForm.Found', {
+                                count: group.tools.length,
+                                total: groups.find((g) => g.key === group.key)?.tools.length ?? 0,
+                              })
+                            : `${
+                                group.tools.length === 1
+                                  ? t('CollectionSettingsForm.OneTool')
+                                  : t('CollectionSettingsForm.Tools', { count: group.tools.length })
+                              } · ${
+                                on === 0
+                                  ? t('CollectionSettingsForm.NoneOn')
+                                  : t('CollectionSettingsForm.SomeOn', { count: on })
+                              }`}
+                        </Text>
+                      </span>
+                    </AccordionTrigger>
+                    <AccordionContent>
+                      <ItemGroup className={styles.toolList}>
+                        {group.tools.map((tool, index) => (
+                          <div key={tool}>
+                            {index > 0 && <ItemSeparator />}
+                            {card(tool)}
+                          </div>
+                        ))}
+                      </ItemGroup>
+                    </AccordionContent>
+                  </AccordionItem>
+                );
+              })}
+            </Accordion>
+          </CardContent>
+        </Card>
+      )}
     </Section>
   );
 }

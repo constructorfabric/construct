@@ -1,5 +1,5 @@
 import { Alert, Button, Card, CardContent, Heading, Spinner } from '@gears-frontx/ui-kit';
-import { Circle, CircleCheck } from 'lucide-react';
+import { ChartColumn, Circle, CircleCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { isRunning, setupDays } from '../dashboard-setup-protocol';
 import type { SetupStatus } from '../dashboard-setup-protocol';
@@ -206,6 +206,7 @@ function Starter({
       <ButtonRow>
         <Button
           id="setup-start"
+          icon={<ChartColumn />}
           type="button"
           loading={view.pending === 'start'}
           disabled={stopped !== null || view.pending !== null}
@@ -360,8 +361,13 @@ export function DashboardSetupSection({
   readonly onOpenDashboard: () => void;
 }): ReactNode {
   return (
-    <section aria-labelledby="setup-section-title">
-      <Heading id="setup-section-title" typography="heading-1" render={<h2 />}>
+    <Card render={<section aria-labelledby="setup-section-title" />} className={styles.formCard}>
+      <Heading
+        id="setup-section-title"
+        typography="heading-1"
+        className={styles.visuallyHidden}
+        render={<h2 />}
+      >
         {t('DashboardSetup.Title')}
       </Heading>
       <p className={styles.setupText}>{t('DashboardSetup.Intro')}</p>
@@ -374,6 +380,6 @@ export function DashboardSetupSection({
         onCancel={cancel}
         onOpenDashboard={onOpenDashboard}
       />
-    </section>
+    </Card>
   );
 }
