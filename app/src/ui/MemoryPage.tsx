@@ -20,8 +20,19 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from '@gears-frontx/ui-kit';
-import { Search } from 'lucide-react';
+import {
+  Activity,
+  Building2,
+  Folder,
+  Handshake,
+  Package,
+  Search,
+  Target,
+  User,
+  Users,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentType } from 'react';
 import type { ReactNode } from 'react';
 import { reasonAgentNotRunning, reasonNotReady } from '../memory-protocol';
 import type { NodeResult, ProfileNode } from '../memory-protocol';
@@ -29,7 +40,7 @@ import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
 import { agoText, buildBook, cardOf, tabsOf, thingsOf } from './memory-model';
-import type { Book, Card as CardData, Space } from './memory-model';
+import type { Book, Card as CardData, Space, Thing } from './memory-model';
 import { kindNoun, tabLabel } from './memory-text';
 import { MemoryThing } from './MemoryThing';
 import { useMemory } from './useMemory';
@@ -126,6 +137,34 @@ function useSeen(): readonly [React.RefObject<HTMLDivElement | null>, boolean] {
   return [ref, seen] as const;
 }
 
+const kindIcons: Readonly<Record<string, ComponentType<{ readonly 'aria-hidden'?: boolean }>>> = {
+  project: Folder,
+  product: Package,
+  activity: Activity,
+  team: Users,
+  competitor: Target,
+  person: User,
+  customer: Building2,
+  partner: Handshake,
+};
+
+/** The colour of a status badge: green for what is going, amber for what was dropped, grey for the rest. */
+function statusVariant(status: string): 'success' | 'warning' | 'info' | 'secondary' {
+  const word = status.trim().toLocaleLowerCase();
+  if (['active', 'live', 'ongoing'].includes(word)) {
+    return 'success';
+  }
+  if (['abandoned', 'cancelled', 'canceled', 'blocked'].includes(word)) {
+    return 'warning';
+  }
+  return word === 'paused' ? 'secondary' : 'info';
+}
+
+function KindIcon({ kind }: { readonly kind: string }): ReactNode {
+  const Icon = kindIcons[kind] ?? Folder;
+  return <Icon aria-hidden />;
+}
+
 function ThingCard({
   card,
   now,
@@ -167,10 +206,26 @@ function ThingCard({
     </div>
   );
   return (
-    <Card className={styles.thingCard} data-kind={thing.kind}>
+    <Card
+      className={
+        thing.unstored === true ? styles.thingCard : `${styles.thingCard} ${styles.thingCardOpen}`
+      }
+      data-kind={thing.kind}
+      // The title is the button for the keyboard; a click anywhere on the card opens the page too.
+      onClick={
+        thing.unstored === true
+          ? undefined
+          : () => {
+              onOpen(thing.id);
+            }
+      }
+    >
       <div ref={ref}>
         <CardHeader>
-          <CardTitle render={<h2 />} className={styles.cardTitle}>
+          <CardTitle render={<h3 />} className={styles.cardTitle}>
+            <span className={styles.cardIcon} aria-hidden>
+              <KindIcon kind={thing.kind} />
+            </span>
             {thing.unstored === true ? (
               thing.name
             ) : (
@@ -196,7 +251,13 @@ function ThingCard({
         <CardContent>
           {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
           <dl className={styles.cardRows}>
-            {thing.status !== '' && row(t('MemoryPage.Row.Status'), thing.status)}
+            {thing.status !== '' &&
+              row(
+                t('MemoryPage.Row.Status'),
+                <Badge size="xs" variant={statusVariant(thing.status)} dot>
+                  {thing.status}
+                </Badge>,
+              )}
             {card.next !== null &&
               row(
                 t('MemoryPage.Row.Next'),
@@ -255,6 +316,9 @@ function foundNoun(kind: string, space: Space, count: number): string {
 
 const spaces: readonly Space[] = ['work', 'personal'];
 
+/** The tab that lists every kind, one section after another. */
+const allKind = 'all';
+
 function List({
   book,
   profile,
@@ -275,9 +339,27 @@ function List({
 }): ReactNode {
   const { space, setSpace, kind, setKind, search, setSearch } = list;
   const tabs = tabsOf(book, space);
-  const current = tabs.find((tab) => tab.kind === kind) ?? tabs[0];
+  const total = tabs.reduce((sum, tab) => sum + tab.count, 0);
+  const isAll = kind === allKind || !tabs.some((tab) => tab.kind === kind);
+  const current = isAll ? undefined : tabs.find((tab) => tab.kind === kind);
   const things = current === undefined ? [] : thingsOf(book, space, current.kind, search);
-  const plural = current === undefined ? '' : tabLabel(current.kind, space).toLocaleLowerCase();
+  const sections = tabs.map((tab) => ({ tab, things: thingsOf(book, space, tab.kind, search) }));
+  const matched = sections.reduce((sum, section) => sum + section.things.length, 0);
+  const plural =
+    current === undefined
+      ? t('MemoryPage.Things')
+      : tabLabel(current.kind, space).toLocaleLowerCase();
+  const countShown = current === undefined ? total : current.count;
+  const cardOfThing = (thing: Thing): ReactNode => (
+    <ThingCard
+      key={thing.id}
+      card={cardOf(thing, book, now)}
+      now={now}
+      profile={profile}
+      readNode={readNode}
+      onOpen={onOpen}
+    />
+  );
   return (
     <>
       <div className={styles.memoryHead}>
@@ -309,7 +391,7 @@ function List({
         </ToggleGroup>
       </div>
       {banner}
-      {current === undefined ? (
+      {tabs.length === 0 ? (
         <Empty id="memory-space-empty">
           <EmptyHeader>
             <EmptyTitle render={<h2 />}>
@@ -324,16 +406,17 @@ function List({
         </Empty>
       ) : (
         <Tabs
-          value={current.kind}
+          value={current?.kind ?? allKind}
           onValueChange={(value) => {
             setKind(String(value));
           }}
         >
           <TabsList variant="line" aria-label={t('MemoryPage.Tabs')}>
+            <TabsTrigger value={allKind}>{t('MemoryPage.Tab.all')}</TabsTrigger>
             {tabs.map((tab) => (
               <TabsTrigger key={tab.kind} value={tab.kind}>
                 {tabLabel(tab.kind, space)}
-                <Badge size="xs" variant={tab.kind === current.kind ? 'info' : 'ghost'}>
+                <Badge size="xs" variant={tab.kind === current?.kind ? 'info' : 'ghost'}>
                   {tab.count}
                 </Badge>
               </TabsTrigger>
@@ -343,12 +426,15 @@ function List({
             <Text id="memory-found" tone="muted" render={<p />} role="status">
               {search.trim() === ''
                 ? t('MemoryPage.Found', {
-                    count: current.count,
-                    things: foundNoun(current.kind, space, current.count),
+                    count: countShown,
+                    things:
+                      current === undefined
+                        ? t(countShown === 1 ? 'MemoryPage.Thing' : 'MemoryPage.Things')
+                        : foundNoun(current.kind, space, current.count),
                   })
                 : t('MemoryPage.FoundOf', {
-                    count: things.length,
-                    total: current.count,
+                    count: current === undefined ? matched : things.length,
+                    total: countShown,
                     things: plural,
                   })}
             </Text>
@@ -363,22 +449,38 @@ function List({
               className={styles.memorySearch}
             />
           </div>
-          {things.length === 0 ? (
+          {(current === undefined ? matched : things.length) === 0 ? (
             <Text tone="muted" render={<p />} id="memory-no-match">
               {t('MemoryPage.NoMatch', { things: plural, search: search.trim() })}
             </Text>
+          ) : current === undefined ? (
+            <div id="memory-cards">
+              {sections
+                .filter((section) => section.things.length > 0)
+                .map((section) => (
+                  <section
+                    key={section.tab.kind}
+                    className={styles.memorySection}
+                    aria-labelledby={`memory-section-${section.tab.kind}`}
+                  >
+                    <Heading
+                      id={`memory-section-${section.tab.kind}`}
+                      typography="heading-2"
+                      render={<h2 />}
+                      className={styles.memorySectionTitle}
+                    >
+                      {tabLabel(section.tab.kind, space)}
+                      <Badge size="xs" variant="ghost">
+                        {section.things.length}
+                      </Badge>
+                    </Heading>
+                    <div className={styles.memoryCards}>{section.things.map(cardOfThing)}</div>
+                  </section>
+                ))}
+            </div>
           ) : (
             <div id="memory-cards" className={styles.memoryCards}>
-              {things.map((thing) => (
-                <ThingCard
-                  key={thing.id}
-                  card={cardOf(thing, book, now)}
-                  now={now}
-                  profile={profile}
-                  readNode={readNode}
-                  onOpen={onOpen}
-                />
-              ))}
+              {things.map(cardOfThing)}
             </div>
           )}
         </Tabs>
@@ -431,12 +533,12 @@ export function MemoryPage({
   const nameOf = (id: string | undefined): string =>
     book?.things.find((thing) => thing.id === id)?.name ?? '';
   const tabs = book === null ? [] : tabsOf(book, space);
-  const shownKind = tabs.find((tab) => tab.kind === kind)?.kind ?? tabs[0]?.kind ?? 'project';
+  const shownKind = tabs.find((tab) => tab.kind === kind)?.kind ?? allKind;
   const backLabel =
     openedFrom === undefined
       ? t('MemoryPage.Back.List', {
           space: t(`MemoryPage.Space.${space}`),
-          things: tabLabel(shownKind, space),
+          things: shownKind === allKind ? t('MemoryPage.Tab.all') : tabLabel(shownKind, space),
         })
       : t('MemoryPage.Back.Thing', { name: nameOf(openedFrom) });
   const banner =

@@ -751,12 +751,53 @@
   min-width: 0;
 }
 
+.thingCardOpen {
+  cursor: pointer;
+}
+
+.thingCardOpen:hover {
+  border-color: var(--ring);
+}
+
+.memorySection {
+  margin-bottom: var(--space-6);
+}
+
+.memorySectionTitle {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
 .cardTitle {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
   min-width: 0;
+}
+
+.cardIcon {
+  align-items: center;
+  background: var(--muted);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  display: inline-flex;
+  flex: none;
+  height: 1.75rem;
+  justify-content: center;
+  width: 1.75rem;
+}
+
+.cardIcon svg {
+  height: 1rem;
+  width: 1rem;
 }
 
 .cardOpen {
   color: var(--foreground);
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-body-size);
   font-weight: 600;
   height: auto;
@@ -767,6 +808,7 @@
 }
 
 .cardChanged {
+  flex: none;
   white-space: nowrap;
 }
 

@@ -53,7 +53,8 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
     await expect(tab(page, /^Colleagues/)).toContainText('1');
     await expect(tab(page, /^Products/)).toContainText('1');
     await expect(tab(page, /^Customers/)).toHaveCount(0);
-    await expect(page.getByRole('tab')).toHaveCount(4);
+    await expect(page.getByRole('tab')).toHaveCount(5);
+    await tab(page, /^Projects/).click();
     await expect(page.locator('#memory-found')).toHaveText('Construct found 2 projects');
 
     const onboarding = card(page, 'Construct Browser onboarding');
@@ -130,7 +131,7 @@ test('a tab lists its things, the search finds them by name, and Personal has it
     await page.getByRole('searchbox', { name: 'Search projects' }).fill('');
 
     await page.getByRole('button', { name: 'Personal', exact: true }).click();
-    await expect(page.getByRole('tab')).toHaveCount(1);
+    await expect(page.getByRole('tab')).toHaveCount(2);
     await expect(tab(page, /^People/)).toContainText('1');
     await expect(card(page, 'Mia')).toContainText('Runs on weekends.');
     await screenshotBothThemes(page, 'memory-personal');
@@ -152,7 +153,7 @@ test('the project page has the sections and shows Priya Shah and her promise', a
     await expect(
       thing.getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: /Back to Work · Projects/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Back to Work · All/ })).toBeVisible();
     await expect(thing).toContainText('Project · Active · 1 h ago');
     await expect(thing).toContainText('1 overdue');
     await expect(thing).toContainText('1 due in the next 2 days');
@@ -223,9 +224,35 @@ test('a linked thing opens its own page and Back returns, step by step', async (
         .locator('#memory-thing')
         .getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
     ).toBeVisible();
-    await page.getByRole('button', { name: /Back to Work · Projects/ }).click();
+    await page.getByRole('button', { name: /Back to Work · All/ }).click();
     await expect(page.locator('#memory-cards')).toBeVisible();
-    await expect(tab(page, /^Projects/)).toHaveAttribute('aria-selected', 'true');
+    await expect(tab(page, /^All/)).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+test('All lists every kind in its own section, and a click anywhere on a card opens its page', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await expect(tab(page, /^All/)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#memory-found')).toHaveText('Construct found 5 things');
+    for (const kind of ['Projects', 'Teams', 'Colleagues', 'Products']) {
+      await expect(
+        page.locator('#memory-cards').getByRole('heading', { name: kind, level: 2 }),
+      ).toBeVisible();
+    }
+    // The body of the card, not its title, is clicked.
+    await card(page, 'Q1 roadmap').getByText('Planning').click();
+    await expect(
+      page.locator('#memory-thing').getByRole('heading', { name: 'Q1 roadmap', level: 1 }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: /Back to Work · All/ }).click();
+    await expect(page.locator('#memory-cards')).toBeVisible();
+    await screenshotBothThemes(page, 'memory-all');
   });
 });
 
@@ -403,7 +430,7 @@ test('a kind a read added, such as preference, has a tab with its nodes, in Work
     await openMemory(page).click();
     await expect(tab(page, /^Projects/)).toContainText('1');
     // The known kinds come first; the added kind follows, named from its kind.
-    await expect(page.getByRole('tab')).toHaveText([/^Projects/, /^Preferences/]);
+    await expect(page.getByRole('tab')).toHaveText([/^All/, /^Projects/, /^Preferences/]);
     await expect(tab(page, /^Preferences/)).toContainText('2');
     await tab(page, /^Preferences/).click();
     await expect(page.locator('#memory-found')).toHaveText('Construct found 2 preferences');
@@ -416,7 +443,7 @@ test('a kind a read added, such as preference, has a tab with its nodes, in Work
     await screenshotBothThemes(page, 'memory-added-kind-no-match');
     await page.getByRole('searchbox', { name: 'Search preferences' }).fill('');
     await page.getByRole('button', { name: 'Personal', exact: true }).click();
-    await expect(page.getByRole('tab')).toHaveCount(1);
+    await expect(page.getByRole('tab')).toHaveCount(2);
     await expect(card(page, 'Quiet mornings')).toContainText('No meetings before 11.');
     await screenshotBothThemes(page, 'memory-added-kind-personal');
   });
@@ -455,7 +482,7 @@ test('a thing the gear no longer has says so on its page', async ({ session }) =
     host.nodes = host.nodes.filter((node) => node.id !== 'construct:t:project-roadmap');
     await card(page, 'Q1 roadmap').getByRole('button', { name: 'Q1 roadmap', exact: true }).click();
     await expect(page.locator('#memory-missing')).toContainText('not in your memory any more');
-    await page.getByRole('button', { name: /Back to Work · Projects/ }).click();
+    await page.getByRole('button', { name: /Back to Work · All/ }).click();
     await expect(page.locator('#memory-cards')).toBeVisible();
   });
 });
