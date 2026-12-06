@@ -5,7 +5,7 @@ import UIKit
 /// The iPhone theme. The colours come from the tokens both apps share and follow the light or dark
 /// appearance of the phone. The text sizes, radii and control sizes below are the agreed base look of
 /// the phone apps. The navigation bar and the tab bar keep the heights and the title size the system
-/// gives them.
+/// gives them, and the tab bar keeps the system's own look too.
 enum ConstructTheme {
     /// A shared colour role, in the light or the dark values depending on the appearance.
     static func color(_ role: ColorRole) -> Color {
@@ -27,30 +27,15 @@ enum ConstructTheme {
         )
     }
 
-    /// Paints the navigation bar and the tab bar with the surface colour and a hairline, in both
-    /// appearances. Their heights, the title size and the selected state stay the system's.
-    static func styleBars() {
-        let surface = UIColor(color(.surface))
-        let hairline = UIColor(color(.border))
-        let muted = UIColor(color(.mutedForeground))
-
+    /// Paints the navigation bar with the surface colour and a hairline, in both appearances. Its height, the
+    /// title size and the selected state stay the system's. The tab bar is not painted: it is the system's own bar.
+    static func styleNavigationBar() {
         let navigation = UINavigationBarAppearance()
         navigation.configureWithOpaqueBackground()
-        navigation.backgroundColor = surface
-        navigation.shadowColor = hairline
+        navigation.backgroundColor = UIColor(color(.surface))
+        navigation.shadowColor = UIColor(color(.border))
         UINavigationBar.appearance().standardAppearance = navigation
         UINavigationBar.appearance().scrollEdgeAppearance = navigation
-
-        let tabs = UITabBarAppearance()
-        tabs.configureWithOpaqueBackground()
-        tabs.backgroundColor = surface
-        tabs.shadowColor = hairline
-        for item in [tabs.stackedLayoutAppearance, tabs.inlineLayoutAppearance, tabs.compactInlineLayoutAppearance] {
-            item.normal.iconColor = muted
-            item.normal.titleTextAttributes = [.foregroundColor: muted]
-        }
-        UITabBar.appearance().standardAppearance = tabs
-        UITabBar.appearance().scrollEdgeAppearance = tabs
     }
 
     enum TextSize {
