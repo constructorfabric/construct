@@ -84,7 +84,8 @@ const MAX_FACTS: usize = 8;
 /// The most characters of a fact's kind and of its name.
 const MAX_FACT_KIND: usize = 24;
 const MAX_FACT_NAME: usize = 120;
-/// Turns older than this, in days, are history: they are not offered.
+/// How far back the folders of the person's own sessions are looked for, in days. Whether a turn
+/// is new is a question of the person's day, not of this.
 const MAX_AGE_DAYS: i64 = 7;
 
 /// How the suggester is set.
@@ -163,7 +164,12 @@ struct Inner {
     passes: std::sync::Mutex<VecDeque<Pass>>,
     /// What every pass since the start did, summed.
     totals: std::sync::Mutex<Totals>,
+    /// The person's clock, when the host sets one; else the machine's local time.
+    clock: std::sync::OnceLock<Clock>,
 }
+
+/// The current time in the person's own zone.
+pub type Clock = Arc<dyn Fn() -> chrono::DateTime<chrono::FixedOffset> + Send + Sync>;
 
 /// One record waiting for a pass: a turn, or one part of a text that is longer than a call.
 #[derive(Clone)]
@@ -267,6 +273,7 @@ impl Suggester {
                 runner: std::sync::OnceLock::new(),
                 passes: std::sync::Mutex::new(VecDeque::new()),
                 totals: std::sync::Mutex::new(Totals::default()),
+                clock: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -283,6 +290,20 @@ impl Suggester {
     /// are not available. Set once; a second call does nothing.
     pub fn set_runner(&self, runner: Runner) {
         let _ = self.inner.runner.set(runner);
+    }
+
+    /// Sets the clock that tells the person's day (tests, or a host that knows the person's zone).
+    /// Set once; a second call does nothing.
+    pub fn set_clock(&self, clock: Clock) {
+        let _ = self.inner.clock.set(clock);
+    }
+
+    /// Now, in the person's local time zone.
+    fn now(&self) -> chrono::DateTime<chrono::FixedOffset> {
+        self.inner
+            .clock
+            .get()
+            .map_or_else(|| chrono::Local::now().fixed_offset(), |clock| clock())
     }
 
     /// The things of the profile a suggestion can link to; none without a host or when it cannot
@@ -327,7 +348,7 @@ impl Suggester {
             || turn.text.trim().is_empty()
             || !inner.settings.collects(&turn.tool)
             || lock(&inner.own).contains(&(turn.tool.clone(), turn.session.clone()))
-            || !recent(&turn.time, OffsetDateTime::now_utc())
+            || !is_today(&turn.time, &self.now())
         {
             return;
         }
@@ -492,9 +513,11 @@ impl Suggester {
         let epoch = inner.store.epoch();
         let batch = self.next_batch();
         // Collection may have gone off since a turn was queued.
+        // A turn queued before midnight is yesterday's by now.
+        let now = self.now();
         let batch: Vec<Record> = batch
             .into_iter()
-            .filter(|r| inner.settings.collects(&r.turn.tool))
+            .filter(|r| inner.settings.collects(&r.turn.tool) && is_today(&r.turn.time, &now))
             .collect();
         if batch.is_empty() {
             return outcome;
@@ -504,7 +527,7 @@ impl Suggester {
         let things = self.things().await;
         let answer = inner
             .ask
-            .ask(&system_text(), &user_text(&batch, &known, &things))
+            .ask(&system_text(), &user_text(&batch, &known, &things, &now))
             .await;
         let text = match answer {
             Answer::Text(text) => text,
@@ -528,10 +551,19 @@ impl Suggester {
                 return outcome;
             }
         };
-        let Some(found) = read_answer(&text) else {
+        let Some(mut found) = read_answer(&text) else {
             outcome.unreadable = true;
             return outcome;
         };
+        // A message the answerer reads as dated before the person's day is not new; one that
+        // shows no date is in front of the person now.
+        let today = now.date_naive();
+        found.suggestions.retain(|item| {
+            item.date
+                .as_deref()
+                .and_then(date_of)
+                .is_none_or(|d| d >= today)
+        });
         self.keep(epoch, &batch, &known, &things, found, &mut outcome);
         outcome
     }
@@ -1195,14 +1227,15 @@ impl OwnStore for Suggester {
     }
 }
 
-fn recent(time: &str, now: OffsetDateTime) -> bool {
-    let Some(limit) = now
-        .checked_sub(time::Duration::days(MAX_AGE_DAYS))
-        .and_then(|t| t.format(&Rfc3339).ok())
-    else {
-        return false;
-    };
-    compare_times(time, &limit).is_ge()
+/// Whether `time` (RFC 3339) falls on the calendar day of `now`, in the zone of `now`, or later.
+fn is_today(time: &str, now: &chrono::DateTime<chrono::FixedOffset>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(time)
+        .is_ok_and(|t| t.with_timezone(now.offset()).date_naive() >= now.date_naive())
+}
+
+/// The day an answerer wrote as `YYYY-MM-DD`; none for anything else.
+fn date_of(text: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()
 }
 
 /// The id of a suggestion: its kind, who asked and what, in lower case words only.
@@ -1427,6 +1460,9 @@ struct Item {
     same_as: Option<String>,
     #[serde(default)]
     done_by: Option<usize>,
+    /// The date the message shows, `YYYY-MM-DD`, when it shows one.
+    #[serde(default)]
+    date: Option<String>,
 }
 
 fn kind_of<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Kind>, D::Error> {
@@ -1503,7 +1539,9 @@ fn system_text() -> String {
          profile it is about>\"], \"facts\": [{{\"kind\": \"<one word>\", \"name\": \"<what \
          it is>\", \"link\": \"<its address, or omit>\"}}], \"task\": {{\"id\": \"<its id in \
          the tracker>\", \"link\": \"<its page>\"}}, \"same_as\": \"<id of a known suggestion this \
-         repeats, or omit>\", \"done_by\": <number of a later record that did an idea, or omit>}}.\n\
+         repeats, or omit>\", \"done_by\": <number of a later record that did an idea, or omit>, \"date\": \"<the date the \
+         message shows, as YYYY-MM-DD, worked out from the person's current time given below when \
+         it says \\\"yesterday\\\" or a weekday; omit it when the message shows no date>\"}}.\n\
          Use only the options that fit. The same request in another record is the same \
          suggestion: give its id in \"same_as\".\n\
          \"facts\" lists what the record or the profile states about the work the suggestion is \
@@ -1524,8 +1562,18 @@ fn system_text() -> String {
     )
 }
 
-fn user_text(batch: &[Record], known: &[Suggestion], things: &[Link]) -> String {
-    let mut out = String::from("Profile:\n");
+fn user_text(
+    batch: &[Record],
+    known: &[Suggestion],
+    things: &[Link],
+    now: &chrono::DateTime<chrono::FixedOffset>,
+) -> String {
+    let mut out = format!(
+        "The person's current date and time: {} ({}, UTC{}).\n\nProfile:\n",
+        now.format("%Y-%m-%d %H:%M"),
+        now.format("%A"),
+        now.format("%:z")
+    );
     if things.is_empty() {
         out.push_str("(nothing)\n");
     }
