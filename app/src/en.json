@@ -674,7 +674,6 @@
   "MemoryPage.Learned.Times": "{{count}} times",
   "MemoryPage.Learned.Once": "1 time",
   "MemoryPage.Learned.Source.mcp.manage_facts": "Your AI tools, through Construct",
-  "MemoryPage.Learned.Open": "Open Settings → Collection for {{name}}",
   "MemoryPage.Learned.Settings": "What each tool may read is in Settings → Collection",
   "MemoryPage.Forget": "Forget",
   "MemoryPage.Forget.Aria": "Forget {{name}}",

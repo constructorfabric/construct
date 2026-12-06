@@ -24,7 +24,7 @@ import type { NodeResult } from '../memory-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
-import { isCollectedTool, learnedSourceName } from './connector-name';
+import { learnedSourceName } from './connector-name';
 import { agoText, dayText, dueMark, isThingKind, pageOf } from './memory-model';
 import type {
   Commitment,
@@ -197,20 +197,7 @@ function ThingBody({
           <ul className={styles.thingRows}>
             {page.learnedFrom.map((from) => (
               <li key={from.tool} className={styles.learnedRow}>
-                {isCollectedTool(from.tool) ? (
-                  <Button
-                    variant="link"
-                    size="sm"
-                    aria-label={t('MemoryPage.Learned.Open', {
-                      name: learnedSourceName(from.tool),
-                    })}
-                    onClick={onOpenSettings}
-                  >
-                    {learnedSourceName(from.tool)}
-                  </Button>
-                ) : (
-                  <span>{learnedSourceName(from.tool)}</span>
-                )}
+                <span>{learnedSourceName(from.tool)}</span>
                 <Text typography="meta" tone="muted" render={<span />}>
                   {from.count === 1
                     ? t('MemoryPage.Learned.Once')
@@ -426,7 +413,7 @@ export function MemoryThing({
                 }}
               />
             </div>
-            <div className={styles.thingMeta}>
+            <div id="memory-thing-meta" className={styles.thingMeta}>
               <Badge size="xs" variant="secondary">
                 {kindNoun(page.thing.kind, page.thing.space)}
               </Badge>

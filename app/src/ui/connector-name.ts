@@ -24,8 +24,3 @@ export function learnedSourceName(tool: string): string {
     ? t('MemoryPage.Learned.Source.mcp.manage_facts')
     : connectorName(tool);
 }
-
-/** Whether Settings → Collection has a switch for this source, so its row can link there. */
-export function isCollectedTool(tool: string): boolean {
-  return ['claude-code', 'codex', 'chatgpt', 'claude-app', 'screen-text'].includes(tool);
-}
