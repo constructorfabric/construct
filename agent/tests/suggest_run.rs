@@ -20,7 +20,7 @@ use construct_agent::erase::OwnStore;
 use construct_agent::ipc::{Server, request as socket_request};
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
-use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo, Uses};
+use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo, Report, Uses};
 use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
 use serde_json::json;
@@ -204,6 +204,7 @@ cat > "$d/stdin"
 n=$(wc -l < "$d/calls" | tr -d ' ')
 case "$(cat "$d/mode")" in
   hang) sleep 30 & echo $! > "$d/child"; wait ;;
+  skills) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Skill","input":{"skill":"zulip"}},{"type":"tool_use","id":"b","name":"Bash","input":{"command":"ls"}}]}}'; echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c","name":"Skill","input":{"skill":"commit"}}]}}'; echo '{"type":"result","is_error":false,"result":"Done with skills"}' ;;
   fail) printf '%s\n' '{"type":"result","is_error":true,"result":"Not signed in\nrun claude login"}' ;;
   *) echo '{"type":"system","subtype":"init"}'; echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"Final report $n\"}" ;;
 esac
@@ -471,7 +472,7 @@ impl Agent for Double {
         folder: &Path,
         prompt: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         self.seen.lock().unwrap().push(format!(
             "start {session} {} {}",
             folder.display(),
@@ -485,7 +486,7 @@ impl Agent for Double {
         _: &Path,
         reply: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         self.seen
             .lock()
             .unwrap()
@@ -541,7 +542,7 @@ impl Agent for Flaky {
         _: &Path,
         _: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         if self.hang {
             std::future::pending::<()>().await;
         }
@@ -553,7 +554,7 @@ impl Agent for Flaky {
         _: &Path,
         _: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         if self.hang {
             std::future::pending::<()>().await;
         }
@@ -643,7 +644,7 @@ impl Agent for Breaker {
         _: &Path,
         _: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         std::fs::remove_file(&self.file).unwrap();
         std::fs::create_dir(&self.file).unwrap();
         Ok("first".into())
@@ -654,7 +655,7 @@ impl Agent for Breaker {
         _: &Path,
         _: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         Ok("second".into())
     }
 }
@@ -783,7 +784,7 @@ impl Agent for Probe {
         _: &Path,
         _: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         self.suggest.offer(&Turn {
             tool: "claude-code".into(),
             session: session.to_owned(),
@@ -804,7 +805,7 @@ impl Agent for Probe {
         _: &Path,
         _: &str,
         _: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<Report, String> {
         Ok("second".into())
     }
 }
@@ -1462,4 +1463,99 @@ async fn a_skill_and_a_preference_that_do_not_bear_on_the_request_are_not_listed
     let uses = context.uses(&suggestion, Some(&rig.atlas));
     assert!(uses.skills.is_empty());
     assert_eq!(uses.preferences, ["Exports go to a shared folder first."]);
+}
+
+#[tokio::test]
+async fn a_run_keeps_the_two_skills_its_stream_called_and_the_lists_give_them() {
+    let rig = Rig::new().await;
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("skills"))
+        .await
+        .unwrap();
+    assert_eq!(run.skills, ["zulip", "commit"]);
+    let stored = rig.suggest.store().open_ones().remove(0);
+    assert_eq!(stored.run.unwrap().skills, ["zulip", "commit"]);
+    let listed: serde_json::Value = serde_json::from_str(&rig.suggest.list_line()).unwrap();
+    assert_eq!(
+        listed["suggestions"][0]["run"]["skills"],
+        json!(["zulip", "commit"])
+    );
+    // A run that used none says so with an empty list.
+    let other = Rig::new().await;
+    other
+        .suggest
+        .run_option(&other.id, "do_it", &other.context(), &other.claude("ok"))
+        .await
+        .unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&other.suggest.list_line()).unwrap();
+    assert_eq!(listed["suggestions"][0]["run"]["skills"], json!([]));
+}
+
+#[tokio::test]
+async fn a_done_suggestion_is_listed_with_its_message_and_skills_and_one_done_by_the_person_is_not()
+{
+    let rig = Rig::new().await;
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("skills"))
+        .await
+        .unwrap();
+    let line = rig.suggest.settle_line(&rig.id, State::Closed);
+    let closed: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(closed["suggestion"]["state"], "closed");
+    let all: serde_json::Value = serde_json::from_str(&rig.suggest.all_line()).unwrap();
+    let done = &all["suggestions"][0];
+    assert_eq!(done["state"], "closed");
+    assert_eq!(done["run"]["message"], "Done with skills");
+    assert_eq!(done["run"]["skills"], json!(["zulip", "commit"]));
+    // The person did the other one without Construct: no run, so it is in no list.
+    let other = Rig::new().await;
+    let _ = other.suggest.settle_line(&other.id, State::Closed);
+    let all: serde_json::Value = serde_json::from_str(&other.suggest.all_line()).unwrap();
+    assert_eq!(all["suggestions"], json!([]));
+    let open: serde_json::Value = serde_json::from_str(&other.suggest.list_line()).unwrap();
+    assert_eq!(open["suggestions"], json!([]));
+    assert_eq!(
+        other.suggest.store().all().len(),
+        1,
+        "it is kept out of sight"
+    );
+    // A dismissed one is in no list either.
+    let third = Rig::new().await;
+    let _ = third.suggest.settle_line(&third.id, State::Dismissed);
+    let all: serde_json::Value = serde_json::from_str(&third.suggest.all_line()).unwrap();
+    assert_eq!(all["suggestions"], json!([]));
+}
+
+#[tokio::test]
+async fn a_file_from_before_the_states_loads_closed_with_a_run_as_done_and_without_one_out_of_sight()
+ {
+    let rig = Rig::new().await;
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let file = rig.root.join("data/suggestions.json");
+    let mut list: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    // The old file: a closed suggestion whose run has no skills, and a closed one with no run.
+    let mut bare = list[0].clone();
+    bare["id"] = json!("bare");
+    bare.as_object_mut().unwrap().remove("run");
+    for s in [&mut list[0], &mut bare] {
+        s["state"] = json!("closed");
+    }
+    list[0]["run"].as_object_mut().unwrap().remove("skills");
+    list.as_array_mut().unwrap().push(bare);
+    std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+    let reopened = Suggestions::open(&rig.root.join("data"));
+    let states: Vec<_> = reopened
+        .all()
+        .iter()
+        .map(|s| (s.id.clone(), s.state))
+        .collect();
+    assert_eq!(states[0].1, State::Closed);
+    assert_eq!(states[1], ("bare".to_owned(), State::Irrelevant));
+    assert!(reopened.all()[0].run.as_ref().unwrap().skills.is_empty());
+    assert_eq!(reopened.listed().len(), 1);
 }
