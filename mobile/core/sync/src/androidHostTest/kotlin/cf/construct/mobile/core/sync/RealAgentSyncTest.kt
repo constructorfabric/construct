@@ -18,9 +18,7 @@ import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
-import cf.construct.mobile.core.model.GroupMinutes
 import cf.construct.mobile.core.model.TrackerSpan
-import cf.construct.mobile.core.model.WidgetKind
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -196,24 +194,11 @@ class RealAgentSyncTest {
         assertEquals("Looked up your profile", copy.messages("c1")?.get(1)?.text)
         assertEquals(ConversationOrigin.COMPUTER, copy.conversations().single().origin)
         val document = copy.document().document
-        assertNotNull(document, "the agent's default dashboard")
-        assertEquals(
-            listOf("total", "per-day", "by-project", "by-ticket", "end-of-day"),
-            document.widgets.map { it.id },
-        )
-        assertEquals(WidgetKind.TABLE, document.widgets[2].kind)
-        val counted = storedNumbers().filter { (input, _) -> (input as? DashboardInput.ForWidget)?.widget == "total" }
-        assertTrue(counted.isNotEmpty(), "the numbers of the days with activity")
-        assertTrue(counted.any { (_, numbers) -> numbers.totalMinutes > 0 })
-        // A week of the table by project, as the program counts it: seven days and one group.
-        val week =
-            storedNumbers()
-                .filter { (input, _) -> (input as? DashboardInput.ForWidget)?.widget == "by-project" }
-                .map { (_, numbers) -> numbers }
-                .single { it.days.size == 7 }
-        assertEquals(3, week.totalMinutes)
-        assertEquals(listOf("app"), week.groups.map { it.key })
-        assertEquals(GroupMinutes("app", 3, 1.0, 1), week.groups.single())
+        assertNotNull(document, "the agent's default dashboard: the Time tracker")
+        assertEquals("Time tracker", document.title)
+        // The widgets of the Time tracker are drawn from its own items below, so the phone's document holds none.
+        assertEquals(emptyList(), document.widgets.map { it.id })
+        assertTrue(storedNumbers().none { (input, _) -> input is DashboardInput.ForWidget })
         // The Time tracker as the program counts it: the same three minutes, in one task of the project.
         val day = copy.timeTracker(TrackerSpan.DAY, "2026-11-02")
         assertNotNull(day)
