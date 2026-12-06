@@ -25,7 +25,7 @@ use tokio::process::Command;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::store::{Suggestion, Task};
+use super::store::{CREATE_TASK, IMPLEMENT, Suggestion, Task};
 use crate::claude_chat::{Group, end_process};
 use crate::claude_code::{Search, find, scrubbed_env};
 
@@ -313,17 +313,7 @@ impl Context {
     /// words of their description are. A preference is kept when a word of it is in the text too.
     #[must_use]
     pub fn uses(&self, suggestion: &Suggestion, folder: Option<&Path>) -> Uses {
-        let mut skills: Vec<Skill> = Vec::new();
-        let roots = self
-            .claude_dir
-            .iter()
-            .map(|c| c.join("skills"))
-            .chain(folder.map(|f| f.join(".claude").join("skills")));
-        for root in roots {
-            skills.extend(skills_in(&root));
-        }
-        skills.sort_by(|a, b| a.name.cmp(&b.name));
-        skills.dedup_by(|a, b| a.name == b.name);
+        let skills = self.skills_of(folder);
         let names: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
         let create_skill = skill_like(&names, CREATE_SKILLS).map(str::to_owned);
         let refine_skill = skill_like(&names, REFINE_SKILLS).map(str::to_owned);
@@ -348,6 +338,37 @@ impl Context {
             create_skill,
             refine_skill,
         }
+    }
+}
+
+impl Context {
+    /// The skills a run in `folder` has: those of the person's Claude Code and those of the
+    /// folder's own `.claude`, by name, each once.
+    fn skills_of(&self, folder: Option<&Path>) -> Vec<Skill> {
+        let mut skills: Vec<Skill> = Vec::new();
+        let roots = self
+            .claude_dir
+            .iter()
+            .map(|c| c.join("skills"))
+            .chain(folder.map(|f| f.join(".claude").join("skills")));
+        for root in roots {
+            skills.extend(skills_in(&root));
+        }
+        skills.sort_by(|a, b| a.name.cmp(&b.name));
+        skills.dedup_by(|a, b| a.name == b.name);
+        skills
+    }
+
+    /// Whether a run in `folder` has a skill with one of `needles` in its name. Only the names
+    /// are read, not the skills.
+    fn has_skill(&self, folder: &Path, needles: &[&str]) -> bool {
+        let roots = self
+            .claude_dir
+            .iter()
+            .map(|c| c.join("skills"))
+            .chain([folder.join(".claude").join("skills")]);
+        let names: Vec<String> = roots.flat_map(|root| skill_names_in(&root)).collect();
+        skill_like(&names, needles).is_some()
     }
 }
 
@@ -424,19 +445,25 @@ fn description_of(skill_md: &Path) -> String {
         .to_owned()
 }
 
-/// The skills in `root`: its folders that hold a `SKILL.md`.
-fn skills_in(root: &Path) -> Vec<Skill> {
+/// The names of the skills in `root`: its folders that hold a `SKILL.md`.
+fn skill_names_in(root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     entries
         .filter_map(Result::ok)
         .filter(|e| e.path().join("SKILL.md").is_file())
-        .filter_map(|e| {
-            Some(Skill {
-                description: description_of(&e.path().join("SKILL.md")),
-                name: e.file_name().into_string().ok()?,
-            })
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect()
+}
+
+/// The skills in `root`: its folders that hold a `SKILL.md`.
+fn skills_in(root: &Path) -> Vec<Skill> {
+    skill_names_in(root)
+        .into_iter()
+        .map(|name| Skill {
+            description: description_of(&root.join(&name).join("SKILL.md")),
+            name,
         })
         .collect()
 }
@@ -500,12 +527,14 @@ pub struct Place {
     pub generic: bool,
 }
 
-/// Where the agent works. A folder whose git remote is one of the repositories the suggestion
-/// links to (in its text, its task and its facts) wins. Else the folder where most of the person's
-/// own sessions of the last days ended (the most recent of equals). Else the generic folder. Only a
-/// folder that is there counts.
+/// Where the agent works for `option`. A folder whose git remote is one of the repositories the
+/// suggestion links to (in its text, its task and its facts) wins. Else the folder where most of
+/// the person's own sessions of the last days ended (the most recent of equals); but when the
+/// option needs a ticket skill (Create a task needs the one that creates a ticket, Implement it
+/// the one that refines a task) and some of those folders have it, only those are counted. Else
+/// the generic folder. Only a folder that is there counts.
 #[must_use]
-pub fn choose_place(suggestion: &Suggestion, context: &Context) -> Option<Place> {
+pub fn choose_place(suggestion: &Suggestion, option: &str, context: &Context) -> Option<Place> {
     let mut text = format!(
         "{} {} {}",
         suggestion.what, suggestion.line, suggestion.quote
@@ -531,13 +560,21 @@ pub fn choose_place(suggestion: &Suggestion, context: &Context) -> Option<Place>
     });
     // `max_by_key` keeps the last of equals, so go over them oldest first.
     let mostly = || {
-        candidates
+        let busy: Vec<&FolderInfo> = candidates
             .by_ref()
             .filter(|f| f.recent > 0)
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
-            .max_by_key(|f| f.recent)
+            .collect();
+        let needs = needed_skills(option);
+        let with_skill = needs.and_then(|needles| {
+            busy.iter()
+                .copied()
+                .filter(|f| context.has_skill(Path::new(&f.folder), needles))
+                .max_by_key(|f| f.recent)
+        });
+        with_skill.or_else(|| busy.into_iter().max_by_key(|f| f.recent))
     };
     by_link
         .or_else(mostly)
@@ -559,8 +596,18 @@ pub fn choose_place(suggestion: &Suggestion, context: &Context) -> Option<Place>
 
 /// The folder of [`choose_place`].
 #[must_use]
-pub fn choose_folder(suggestion: &Suggestion, context: &Context) -> Option<PathBuf> {
-    choose_place(suggestion, context).map(|p| p.folder)
+pub fn choose_folder(suggestion: &Suggestion, option: &str, context: &Context) -> Option<PathBuf> {
+    choose_place(suggestion, option, context).map(|p| p.folder)
+}
+
+/// The names a ticket skill has to have for `option`, if it needs one: a run that makes a task
+/// needs the skill that creates a ticket, one that goes on with a task the skill that refines it.
+fn needed_skills(option: &str) -> Option<&'static [&'static str]> {
+    match option {
+        CREATE_TASK => Some(CREATE_SKILLS),
+        IMPLEMENT => Some(REFINE_SKILLS),
+        _ => None,
+    }
 }
 
 /// The task a final report names on its last line, `Task: <id> <link>`, and the report without
@@ -1021,7 +1068,7 @@ mod tests {
         };
         // Nothing links to a repository: the busiest folder.
         let plain = suggestion_with("Fix the export", None);
-        let place = choose_place(&plain, &context).unwrap();
+        let place = choose_place(&plain, "do_it", &context).unwrap();
         assert_eq!(
             (place.folder.as_path(), place.generic),
             (other.as_path(), false)
@@ -1031,7 +1078,7 @@ mod tests {
             "Fix the export",
             Some(task("#7", "https://github.com/acme/atlas/issues/7")),
         );
-        let place = choose_place(&linked, &context).unwrap();
+        let place = choose_place(&linked, "do_it", &context).unwrap();
         assert_eq!(
             (place.folder.as_path(), place.generic),
             (atlas.as_path(), false)
@@ -1043,19 +1090,183 @@ mod tests {
             name: "atlas".into(),
             link: "https://github.com/acme/atlas".into(),
         });
-        let place = choose_place(&fact, &context).unwrap();
+        let place = choose_place(&fact, "do_it", &context).unwrap();
         assert_eq!(place.folder, atlas);
         // No folder at all: the generic one, said to be so; none of that, none.
         let generic = Context {
             generic: Some(dir.clone()),
             ..Context::default()
         };
-        let place = choose_place(&plain, &generic).unwrap();
+        let place = choose_place(&plain, "do_it", &generic).unwrap();
         assert_eq!(
             (place.folder.as_path(), place.generic),
             (dir.as_path(), true)
         );
-        assert!(choose_place(&plain, &Context::default()).is_none());
+        assert!(choose_place(&plain, "do_it", &Context::default()).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A scratch directory with the folders `names`, each there, and a `SKILL.md` for each of the
+    /// `skills` of a folder (`(folder, skill)`).
+    fn folders_with_skills(tag: &str, names: &[&str], skills: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cb-skill-place-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in names {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        for (folder, skill) in skills {
+            let at = dir.join(folder).join(".claude/skills").join(skill);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("SKILL.md"), "# skill\n").unwrap();
+        }
+        dir
+    }
+
+    fn info(dir: &Path, name: &str, remote: &str, recent: usize) -> FolderInfo {
+        FolderInfo {
+            folder: dir.join(name).to_string_lossy().into_owned(),
+            remotes: if remote.is_empty() {
+                Vec::new()
+            } else {
+                vec![remote.to_owned()]
+            },
+            recent,
+        }
+    }
+
+    #[test]
+    fn an_option_that_needs_a_ticket_skill_goes_to_the_folder_that_has_it() {
+        let dir = folders_with_skills(
+            "needs",
+            &["busy", "docs", "quiet"],
+            &[("docs", "team-create-ticket"), ("docs", "team-refine-task")],
+        );
+        // The busy folder has no ticket skill; the folder with it has fewer sessions.
+        let context = Context {
+            folders: vec![
+                info(&dir, "quiet", "", 1),
+                info(&dir, "busy", "", 13),
+                info(&dir, "docs", "", 3),
+            ],
+            ..Context::default()
+        };
+        let request = suggestion_with("Make a task for the export", None);
+        let folder = |option: &str| choose_folder(&request, option, &context).unwrap();
+        // Create a task needs the skill that creates a ticket, Implement it the one that refines.
+        assert_eq!(folder("create_task"), dir.join("docs"));
+        assert_eq!(folder("implement"), dir.join("docs"));
+        // The other options keep the count: no skill is needed for them.
+        assert_eq!(folder("do_it"), dir.join("busy"));
+        let place = choose_place(&request, "create_task", &context).unwrap();
+        assert!(!place.generic);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn among_the_folders_that_have_the_skill_the_most_sessions_win() {
+        let dir = folders_with_skills(
+            "most",
+            &["busy", "old-docs", "docs", "same-as-docs", "idle"],
+            &[
+                ("old-docs", "create-ticket"),
+                ("docs", "create-ticket"),
+                ("same-as-docs", "create-ticket"),
+                // A skill in a folder with no session of the last days is not a place to work.
+                ("idle", "create-ticket"),
+            ],
+        );
+        // The most recent folder comes first in the list.
+        let context = Context {
+            folders: vec![
+                info(&dir, "same-as-docs", "", 3),
+                info(&dir, "busy", "", 13),
+                info(&dir, "docs", "", 3),
+                info(&dir, "old-docs", "", 2),
+                info(&dir, "idle", "", 0),
+            ],
+            ..Context::default()
+        };
+        let request = suggestion_with("Make a task for the export", None);
+        // Of two with the same count, the more recent one.
+        assert_eq!(
+            choose_folder(&request, "create_task", &context).unwrap(),
+            dir.join("same-as-docs")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_folder_that_has_the_skill_the_count_decides_as_before() {
+        let dir = folders_with_skills(
+            "none",
+            &["busy", "docs"],
+            // The folder has the skill that creates a ticket, not the one that refines a task.
+            &[("docs", "create-ticket")],
+        );
+        let context = Context {
+            folders: vec![info(&dir, "busy", "", 13), info(&dir, "docs", "", 3)],
+            ..Context::default()
+        };
+        let request = suggestion_with("Go on with the export", None);
+        assert_eq!(
+            choose_folder(&request, "implement", &context).unwrap(),
+            dir.join("busy")
+        );
+        // No skill anywhere: the busy folder, and no folder is made up.
+        let bare = Context {
+            folders: vec![info(&dir, "busy", "", 13)],
+            ..Context::default()
+        };
+        assert_eq!(
+            choose_folder(&request, "create_task", &bare).unwrap(),
+            dir.join("busy")
+        );
+        assert!(choose_folder(&request, "create_task", &Context::default()).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_skill_of_the_person_is_in_every_folder_so_the_count_still_decides() {
+        let dir = folders_with_skills("person", &["busy", "docs", "claude"], &[]);
+        // `claude` is the folder of the person's Claude Code: its `skills` serve every folder.
+        let skill = dir.join("claude/skills/create-ticket");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "# skill\n").unwrap();
+        let context = Context {
+            folders: vec![info(&dir, "docs", "", 3), info(&dir, "busy", "", 13)],
+            claude_dir: Some(dir.join("claude")),
+            ..Context::default()
+        };
+        let request = suggestion_with("Make a task for the export", None);
+        assert_eq!(
+            choose_folder(&request, "create_task", &context).unwrap(),
+            dir.join("busy")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_link_to_a_repository_still_wins_over_the_folder_with_the_skill() {
+        let dir = folders_with_skills("link", &["busy", "docs"], &[("docs", "create-ticket")]);
+        let context = Context {
+            folders: vec![
+                info(&dir, "docs", "https://github.com/acme/docs.git", 3),
+                info(&dir, "busy", "git@github.com:acme/atlas.git", 13),
+            ],
+            ..Context::default()
+        };
+        // The request links to the repository of the folder that has no skill.
+        let linked = suggestion_with(
+            "Make a task for the export",
+            Some(task("#7", "https://github.com/acme/atlas/issues/7")),
+        );
+        assert_eq!(
+            choose_folder(&linked, "create_task", &context).unwrap(),
+            dir.join("busy")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
