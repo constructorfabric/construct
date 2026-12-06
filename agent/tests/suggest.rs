@@ -81,10 +81,16 @@ impl Drop for Rig {
     }
 }
 
+/// The person's "now" in every test: late in a day, so that the minutes the tests go back stay
+/// on that day whatever the hour the suite runs at. The person's zone is UTC+2.
+const NOW: &str = "2026-12-06T23:00:00+02:00";
+
+fn clock() -> construct_agent::suggest::Clock {
+    Arc::new(|| chrono::DateTime::parse_from_rfc3339(NOW).unwrap())
+}
+
 fn ago(minutes: i64) -> String {
-    (OffsetDateTime::now_utc() - time::Duration::minutes(minutes))
-        .replace_nanosecond(0)
-        .unwrap()
+    (OffsetDateTime::parse(NOW, &Rfc3339).unwrap() - time::Duration::minutes(minutes))
         .format(&Rfc3339)
         .unwrap()
 }
@@ -126,12 +132,14 @@ impl Rig {
     }
 
     fn suggester(root: &std::path::Path, settings: &Settings, fake: &Arc<Fake>) -> Suggester {
-        Suggester::new(
+        let suggester = Suggester::new(
             Suggestions::open(&root.join("data")),
             settings.clone(),
             fake.clone(),
             Config::default(),
-        )
+        );
+        suggester.set_clock(clock());
+        suggester
     }
 
     /// Switches on the reading of the windows, which is off until the person asks for it.
@@ -781,6 +789,7 @@ async fn run_fires_a_pass_on_its_pause() {
             every: std::time::Duration::from_millis(20),
         },
     );
+    rig.suggest.set_clock(clock());
     rig.suggest.offer(&turn("claude-code", "s1", 2, ASK));
     rig.fake
         .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
@@ -1153,4 +1162,96 @@ async fn a_text_kept_by_the_store_reaches_the_suggester_and_a_blank_one_does_not
     let outcome = rig.suggest.pass().await;
     assert_eq!((outcome.asked, outcome.added), (1, 1));
     assert_eq!(rig.suggest.store().open_ones()[0].source, SCREEN_TEXT);
+}
+
+/// A turn said `hours` before the person's now, which is 23:00 of 6 December.
+fn turn_at(time: &str, text: &str) -> Turn {
+    let mut t = turn("claude-code", "s1", 0, text);
+    t.time = time.into();
+    t
+}
+
+#[tokio::test]
+async fn a_message_dated_before_today_gives_none_and_one_of_today_or_with_no_date_gives_one() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.suggest.offer_window(&window("Slack", "Anna", 1, ASK));
+    let mut old = request(0, "Anna", "Send the Q3 numbers", "Q3");
+    old["date"] = json!("2026-12-04");
+    rig.fake.says(&json!({ "suggestions": [old] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.added), (1, 0));
+    assert!(rig.suggest.store().all().is_empty());
+
+    // The same message dated today, and one that shows no date.
+    for (date, what) in [
+        (Some("2026-12-06"), "Send the Q3 numbers"),
+        (None, "Book the room"),
+    ] {
+        rig.suggest.offer_window(&window("Slack", "Anna", 1, ASK));
+        let mut item = request(0, "Anna", what, "Q3");
+        if let Some(date) = date {
+            item["date"] = json!(date);
+        }
+        rig.fake.says(&json!({ "suggestions": [item] }));
+        assert_eq!(rig.suggest.pass().await.added, 1);
+    }
+    assert_eq!(rig.suggest.store().open_ones().len(), 2);
+}
+
+#[tokio::test]
+async fn the_answerer_is_told_the_persons_date_time_and_zone() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
+    rig.suggest.pass().await;
+    let asked = rig.fake.asked.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        asked.contains("2026-12-06 23:00 (Sunday, UTC+02:00)"),
+        "{asked}"
+    );
+}
+
+#[tokio::test]
+async fn a_chat_turn_of_before_the_persons_day_starts_nothing_and_the_zone_decides_the_day() {
+    let rig = Rig::new();
+    // Last evening, and 00:30 of today in UTC+2 (22:30 of yesterday in UTC).
+    rig.suggest.offer(&turn_at(
+        "2026-12-05T20:00:00+02:00",
+        "Let's do the export tomorrow",
+    ));
+    rig.suggest.offer(&turn_at(
+        "2026-12-05T23:59:59+02:00",
+        "Let's do the report tomorrow",
+    ));
+    assert_eq!(rig.suggest.pass().await.asked, 0);
+    rig.suggest.offer(&turn_at(
+        "2026-12-05T22:30:00Z",
+        "Let's do the invoices tomorrow",
+    ));
+    rig.suggest.offer(&turn_at(
+        "2026-12-06T00:00:00+02:00",
+        "Let's do the page tomorrow",
+    ));
+    assert_eq!(rig.suggest.pass().await.asked, 2);
+}
+
+#[tokio::test]
+async fn a_suggestion_open_since_yesterday_stays_open_after_a_pass_with_nothing_about_it() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the Q3 numbers", "Q3")] }));
+    rig.suggest.pass().await;
+    // Move it to yesterday in the file, then a pass of an unrelated record.
+    let path = rig.file();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let before = ago(5);
+    assert!(text.contains(&before));
+    std::fs::write(&path, text.replace(&before, "2026-12-05T20:00:00+02:00")).unwrap();
+    let suggest = Rig::suggester(&rig.root, &rig.settings, &rig.fake);
+    assert_eq!(suggest.store().open_ones().len(), 1);
+    suggest.offer(&turn("claude-code", "s2", 2, "Rename the build script"));
+    rig.fake.says(&json!({}));
+    suggest.pass().await;
+    assert_eq!(suggest.store().open_ones().len(), 1);
 }
