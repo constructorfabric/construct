@@ -22,11 +22,17 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
   canReply,
+  followUp,
   groupOf,
   groupSuggestions,
   maxReplyText,
 } from '../suggestions-protocol';
-import type { Suggestion, SuggestionUses } from '../suggestions-protocol';
+import type {
+  Suggestion,
+  SuggestionChoice,
+  SuggestionPlace,
+  SuggestionUses,
+} from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
@@ -51,6 +57,7 @@ function runOption(suggestion: Suggestion): string | null {
  */
 function RunPreview({ id, option }: { readonly id: string; readonly option: string }): ReactNode {
   const [uses, setUses] = useState<SuggestionUses | null>(null);
+  const [place, setPlace] = useState<SuggestionPlace | null>(null);
   useEffect(() => {
     let current = true;
     void window.constructAgent
@@ -58,6 +65,7 @@ function RunPreview({ id, option }: { readonly id: string; readonly option: stri
       .then((result) => {
         if (current && result.ok) {
           setUses(result.uses);
+          setPlace(result.place);
         }
       })
       .catch(() => undefined);
@@ -77,6 +85,16 @@ function RunPreview({ id, option }: { readonly id: string; readonly option: stri
       <Text typography="meta" tone="muted">
         {t('SuggestionsPage.Preview.Title')}
       </Text>
+      {place !== null && (
+        <Text typography="meta" data-preview-folder={place.folder}>
+          {t(
+            place.generic
+              ? 'SuggestionsPage.Preview.FolderGeneric'
+              : 'SuggestionsPage.Preview.Folder',
+            { folder: place.folder },
+          )}
+        </Text>
+      )}
       <Text typography="meta" render={<strong />}>
         {t('SuggestionsPage.Preview.Skills')}
       </Text>
@@ -159,6 +177,98 @@ function ReplyField({
   );
 }
 
+/** One option of a card: its button, and in a line what it does. */
+function OptionItem({
+  choice,
+  onPick,
+}: {
+  readonly choice: SuggestionChoice;
+  readonly onPick: () => void;
+}): ReactNode {
+  return (
+    <li data-option={choice.id}>
+      <Button variant={choice.id === 'dismiss' ? 'outline' : 'secondary'} onClick={onPick}>
+        {choice.label}
+      </Button>
+      <Text typography="meta" tone="muted" render={<span />}>
+        {choice.does}
+      </Text>
+    </li>
+  );
+}
+
+/**
+ * What Construct knows about the work of a card: the task of the tracker, and each fact it has.
+ * Nothing is shown for what it does not know.
+ */
+function Knows({ suggestion }: { readonly suggestion: Suggestion }): ReactNode {
+  const { task, facts } = suggestion;
+  const folder = suggestion.run?.folder ?? '';
+  if (task === null && facts.length === 0 && folder === '') {
+    return null;
+  }
+  const open = (address: string): void => void window.constructAgent.openLink(address);
+  return (
+    <section
+      className={styles.suggestionKnows}
+      data-knows={suggestion.id}
+      aria-label={t('SuggestionsPage.Knows')}
+    >
+      <Text typography="meta" tone="muted">
+        {t('SuggestionsPage.Knows')}
+      </Text>
+      <ul>
+        {task !== null && (
+          <li data-fact="task">
+            <Text typography="meta" tone="muted" render={<span />}>
+              {t('SuggestionsPage.Task')}
+            </Text>{' '}
+            {task.link === '' ? (
+              task.id
+            ) : (
+              <Button
+                variant="link"
+                onClick={() => {
+                  open(task.link);
+                }}
+              >
+                {task.id}
+              </Button>
+            )}
+          </li>
+        )}
+        {folder !== '' && (
+          <li data-fact="folder">
+            <Text typography="meta" tone="muted" render={<span />}>
+              {t('SuggestionsPage.Folder')}
+            </Text>{' '}
+            {folder}
+          </li>
+        )}
+        {facts.map((fact) => (
+          <li key={`${fact.kind}:${fact.name}`} data-fact={fact.kind}>
+            <Text typography="meta" tone="muted" render={<span />}>
+              {fact.kind}
+            </Text>{' '}
+            {fact.link === '' ? (
+              fact.name
+            ) : (
+              <Button
+                variant="link"
+                onClick={() => {
+                  open(fact.link);
+                }}
+              >
+                {fact.name}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function SuggestionCard({
   suggestion,
   failure,
@@ -184,6 +294,7 @@ function SuggestionCard({
 }): ReactNode {
   const { choices } = suggestion;
   const group = groupOf(suggestion);
+  const next = followUp(suggestion);
   return (
     <Card className={styles.suggestionCard} data-suggestion={suggestion.id} data-group={group}>
       <CardHeader>
@@ -223,6 +334,7 @@ function SuggestionCard({
             ))}
           </div>
         )}
+        <Knows suggestion={suggestion} />
         {group === 'running' && (
           <Text typography="meta" tone="muted">
             {t('SuggestionsPage.Running')}
@@ -242,6 +354,17 @@ function SuggestionCard({
             />
           </div>
         )}
+        {next !== null && (
+          <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Next')}>
+            <OptionItem
+              choice={next}
+              onPick={() => {
+                onChoose(suggestion.id, next.id);
+              }}
+            />
+          </ul>
+        )}
+        {next !== null && <RunPreview id={suggestion.id} option={next.id} />}
         {canReply(suggestion) && (
           <div className={styles.suggestionReply}>
             <ReplyField id={suggestion.id} draft={draft} onDraft={onDraft} onReply={onReply} />
@@ -268,37 +391,19 @@ function SuggestionCard({
         )}
         {group === 'new' && choices.length > 0 && (
           <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
-            {choices.map((choice) =>
-              choice.id === 'dismiss' ? (
-                <li key={choice.id} data-option={choice.id}>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      onDismiss(suggestion.id);
-                    }}
-                  >
-                    {choice.label}
-                  </Button>
-                  <Text typography="meta" tone="muted" render={<span />}>
-                    {choice.does}
-                  </Text>
-                </li>
-              ) : (
-                <li key={choice.id} data-option={choice.id}>
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      onChoose(suggestion.id, choice.id);
-                    }}
-                  >
-                    {choice.label}
-                  </Button>
-                  <Text typography="meta" tone="muted" render={<span />}>
-                    {choice.does}
-                  </Text>
-                </li>
-              ),
-            )}
+            {choices.map((choice) => (
+              <OptionItem
+                key={choice.id}
+                choice={choice}
+                onPick={() => {
+                  if (choice.id === 'dismiss') {
+                    onDismiss(suggestion.id);
+                  } else {
+                    onChoose(suggestion.id, choice.id);
+                  }
+                }}
+              />
+            ))}
           </ul>
         )}
         {group === 'new' && runOption(suggestion) !== null && (

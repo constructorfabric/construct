@@ -4,11 +4,13 @@ import {
   closeLine,
   dismissLine,
   failureWhileNew,
+  followUp,
   groupOf,
   groupSuggestions,
   isSuggestionId,
   newCount,
   parseDismissReply,
+  parsePreviewReply,
   parseSuggestionsReply,
   replyLine,
   chooseLine,
@@ -81,7 +83,12 @@ describe('the suggestions reply', () => {
       one('open', '2'),
       one('open', '3', { status: 'lost' }),
     );
-    expect(failed?.run).toEqual({ status: 'failed', message: 'stopped by the person' });
+    expect(failed?.run).toEqual({
+      status: 'failed',
+      message: 'stopped by the person',
+      option: 'do_it',
+      folder: '',
+    });
     expect(plain?.run).toBeNull();
     expect(odd?.run).toBeNull();
   });
@@ -191,7 +198,12 @@ describe('the page model', () => {
 
   it('keeps the final message of a done run', () => {
     const [done] = read(one('open', '1', { status: 'done', message: 'The deck is ready.' }));
-    expect(done?.run).toEqual({ status: 'done', message: 'The deck is ready.' });
+    expect(done?.run).toEqual({
+      status: 'done',
+      message: 'The deck is ready.',
+      option: '',
+      folder: '',
+    });
   });
 
   it('lets the person reply and close only an open suggestion whose run is done', () => {
@@ -212,7 +224,7 @@ describe('the page model', () => {
       one('open', '2', { status: 'done', message: 'Another.' }),
     );
     const shown = withReplying(all, new Set(['1']));
-    expect(shown[0]?.run).toEqual({ status: 'running', message: '' });
+    expect(shown[0]?.run).toMatchObject({ status: 'running', message: '' });
     expect(groupOf(shown[0] as Suggestion)).toBe('running');
     expect(shown[1]).toBe(all[1]);
     expect(canReply(shown[0] as Suggestion)).toBe(false);
@@ -223,5 +235,128 @@ describe('the page model', () => {
     const shown = withReplying(all, new Set(['1']));
     expect(groupOf(shown[0] as Suggestion)).toBe('running');
     expect(groupOf(shown[1] as Suggestion)).toBe('new');
+  });
+});
+
+describe('what Construct knows of the work, and its task', () => {
+  const made = {
+    option: 'create_task',
+    status: 'done',
+    message: 'Made the task.',
+    folder: '/work/atlas',
+  };
+  const withTask = (extra: unknown = {}) => ({
+    ...one('open', '1', made),
+    choices: [
+      { id: 'do_it', label: 'Do it', does: 'Runs it.' },
+      { id: 'implement', label: 'Implement it', does: 'Does the work of the task.' },
+      { id: 'dismiss', label: 'Dismiss', does: 'Hides it.' },
+    ],
+    task: { id: 'PRJ-9', link: 'https://tracker.example/issue/PRJ-9' },
+    ...(extra as object),
+  });
+
+  it('has no facts and no task when the agent sends none', () => {
+    const [bare] = read(one('open'));
+    expect(bare?.facts).toEqual([]);
+    expect(bare?.task).toBeNull();
+  });
+
+  it('keeps the facts the agent sends, whatever their kind, and drops malformed ones', () => {
+    const [s] = read({
+      ...one('open'),
+      facts: [
+        { kind: 'project', name: 'Atlas', link: 'https://github.com/acme/atlas' },
+        { kind: 'anything new', name: 'Whatever it is' },
+        { kind: 'person', name: 'Anna', link: 'javascript:alert(1)' },
+        { kind: '', name: 'no kind' },
+        { kind: 'project', name: ' ' },
+        { kind: 'project' },
+        'x',
+        7,
+      ],
+    });
+    expect(s?.facts).toEqual([
+      { kind: 'project', name: 'Atlas', link: 'https://github.com/acme/atlas' },
+      { kind: 'anything new', name: 'Whatever it is', link: '' },
+      // A link that is no web address is never kept, so it is never opened.
+      { kind: 'person', name: 'Anna', link: '' },
+    ]);
+  });
+
+  it('reads the task, its link only when it is a web address', () => {
+    const [a, b, c, d] = read(
+      withTask(),
+      withTask({ task: { id: '#12', link: 'file:///etc/passwd' } }),
+      withTask({ task: { id: ' ' } }),
+      withTask({ task: 'PRJ-9' }),
+    );
+    expect(a?.task).toEqual({ id: 'PRJ-9', link: 'https://tracker.example/issue/PRJ-9' });
+    expect(b?.task).toEqual({ id: '#12', link: '' });
+    expect(c?.task).toBeNull();
+    expect(d?.task).toBeNull();
+  });
+
+  it('keeps the option and the folder of a run', () => {
+    const [s] = read(withTask());
+    expect(s?.run).toEqual(made);
+  });
+
+  it('goes on with Implement it after a run that made the task, and only then', () => {
+    const [a, running, failed, implemented, noTask, closed, noOption] = read(
+      withTask(),
+      withTask({ run: { ...made, status: 'running' } }),
+      withTask({ run: { ...made, status: 'failed', message: 'x' } }),
+      withTask({ run: { ...made, option: 'implement' } }),
+      withTask({ task: undefined }),
+      withTask({ state: 'closed' }),
+      withTask({
+        choices: [{ id: 'do_it', label: 'Do it', does: 'Runs it.' }],
+      }),
+    );
+    expect(a && followUp(a)?.id).toBe('implement');
+    expect(a && groupOf(a)).toBe('done');
+    // Not while a run is going, not after a failure (the card is new again, with its options),
+    // not after Implement it itself, not with no task, not for a closed card.
+    for (const other of [running, failed, implemented, noTask, closed, noOption]) {
+      expect(other && followUp(other)).toBeNull();
+    }
+    expect(failed && groupOf(failed)).toBe('new');
+  });
+
+  it('sends Implement it as a run of that option', () => {
+    expect(chooseLine('00000000000000aa', 'implement')).toBe(
+      'suggestion-run {"id":"00000000000000aa","option":"implement"}',
+    );
+    expect(isOptionId('implement')).toBe(true);
+  });
+
+  it('keeps the option and the folder of a run while a reply to it goes on', () => {
+    const all = read(withTask());
+    const [shown] = withReplying(all, new Set(['1']));
+    expect(shown?.run).toEqual({
+      status: 'running',
+      message: '',
+      option: 'create_task',
+      folder: '/work/atlas',
+    });
+  });
+
+  it('reads where the preview says the run would work, and none when it says nothing', () => {
+    const uses = { skills: [], preferences: [] };
+    expect(parsePreviewReply(JSON.stringify({ uses, folder: '/w/atlas', generic: false }))).toEqual(
+      { ok: true, uses, place: { folder: '/w/atlas', generic: false } },
+    );
+    expect(parsePreviewReply(JSON.stringify({ uses, folder: '/home/x', generic: true }))).toEqual({
+      ok: true,
+      uses,
+      place: { folder: '/home/x', generic: true },
+    });
+    expect(parsePreviewReply(JSON.stringify({ uses }))).toEqual({ ok: true, uses, place: null });
+    expect(parsePreviewReply(JSON.stringify({ uses, folder: '' }))).toEqual({
+      ok: true,
+      uses,
+      place: null,
+    });
   });
 });

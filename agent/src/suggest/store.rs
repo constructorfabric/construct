@@ -21,6 +21,8 @@ const BROKEN: &str = "broken";
 pub const MAX_SUGGESTIONS: usize = 500;
 /// The most other places one suggestion remembers it was seen in.
 pub const MAX_ALSO: usize = 5;
+/// The most earlier runs one suggestion remembers, so their sessions stay the agent's own.
+pub const MAX_EARLIER: usize = 10;
 
 /// What a suggestion is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,8 @@ pub const DO_IT: &str = "do_it";
 pub const CREATE_TASK: &str = "create_task";
 pub const ADD_ITEM: &str = "add_item";
 pub const DISMISS: &str = "dismiss";
+/// Goes on with the task a suggestion has: only a suggestion that has a task offers it.
+pub const IMPLEMENT: &str = "implement";
 
 /// The label the person sees for an option, or `None` for a name that is no option.
 #[must_use]
@@ -57,6 +61,7 @@ pub fn label_of(id: &str) -> Option<&'static str> {
         DO_IT => "Do it",
         CREATE_TASK => "Create a task in the tracker",
         ADD_ITEM => "Add as my item",
+        IMPLEMENT => "Implement it",
         DISMISS => "Dismiss",
         _ => return None,
     })
@@ -68,6 +73,58 @@ pub struct Choice {
     pub id: String,
     pub label: String,
     pub does: String,
+}
+
+/// The task of a tracker that a suggestion is about: one a run made, or one seen in the tracker's
+/// page or a window. Its id is what makes two sightings one thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    /// The id as the tracker names it (`PRJ-1`, `#12`).
+    pub id: String,
+    /// The task's page, an `http(s)` link; empty when it is not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link: String,
+}
+
+impl Task {
+    /// Whether `other` is the same task: the same id (case aside), and no other page. Two pages
+    /// are the same when only their query and fragment differ; a bare number (`#12`) is the same
+    /// only on the same page, since every repository has one.
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        if !self.id.eq_ignore_ascii_case(&other.id) {
+            return false;
+        }
+        if self.link.is_empty() || other.link.is_empty() {
+            return true;
+        }
+        let (mine, theirs) = (page_of(&self.link), page_of(&other.link));
+        mine == theirs || (!self.id.starts_with('#') && host_of(&mine) == host_of(&theirs))
+    }
+}
+
+/// The link in lower case without its scheme, query, fragment and trailing slash.
+fn page_of(link: &str) -> String {
+    let link = link.trim();
+    let rest = link.split_once("://").map_or(link, |(_, r)| r);
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    rest.trim_end_matches('/').to_lowercase()
+}
+
+fn host_of(page: &str) -> &str {
+    page.split('/').next().unwrap_or(page)
+}
+
+/// One thing Construct knows about the work of a suggestion. The kinds are not a fixed set:
+/// `project`, `person`, `repository`, `activity`, whatever the record or the profile shows. A
+/// suggestion has only the facts that are known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fact {
+    pub kind: String,
+    pub name: String,
+    /// Where the thing is, an `http(s)` link; empty when it is not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link: String,
 }
 
 /// Another place the same request was seen in.
@@ -110,11 +167,20 @@ pub struct Suggestion {
     /// suggestion was found.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
+    /// What else Construct knows about the work: an open set, empty when it knows nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<Fact>,
+    /// The task of the tracker this is about, once there is one: a run made it, or it was seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Task>,
     #[serde(default)]
     pub state: State,
     /// The last run of an option on this suggestion, if one was started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,
+    /// The runs before the last one, oldest first. Their sessions are the agent's own too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Run>,
 }
 
 /// How a run of an option stands.
@@ -325,7 +391,9 @@ impl Suggestions {
 
     /// Notes that a run of `option` begins on the open suggestion `id`. A suggestion with no run, or
     /// with a failed one, can start one; a running or finished one cannot (a finished one is
-    /// replied to, see [`Self::resume_run`]).
+    /// replied to, see [`Self::resume_run`]), except that Implement it follows a finished run of
+    /// another option once the suggestion has a task. The run it replaces is kept among the
+    /// earlier ones.
     ///
     /// # Errors
     /// When the file cannot be written.
@@ -336,12 +404,20 @@ impl Suggestions {
             if s.state != State::Open {
                 return false;
             }
-            if s.run
-                .as_ref()
-                .is_some_and(|r| r.status != RunStatus::Failed)
-            {
-                busy = true;
-                return false;
+            if let Some(last) = &s.run {
+                let goes_on = run.option == IMPLEMENT
+                    && last.option != IMPLEMENT
+                    && last.status == RunStatus::Done
+                    && s.task.is_some();
+                if last.status != RunStatus::Failed && !goes_on {
+                    busy = true;
+                    return false;
+                }
+            }
+            if let Some(last) = s.run.take() {
+                s.earlier.push(last);
+                let extra = s.earlier.len().saturating_sub(MAX_EARLIER);
+                s.earlier.drain(..extra);
             }
             s.run = Some(run);
             true
@@ -379,23 +455,52 @@ impl Suggestions {
         Ok(found)
     }
 
-    /// Ends the running run of `id` with `status` and `message`. The run ends in memory even when
-    /// the file cannot be written, so the suggestion is never left `Running` for good; the write
-    /// error is returned.
+    /// Ends the running run of `id` with `status` and `message`. A `task` the run named is kept on
+    /// the suggestion when it has none. The run ends in memory even when the file cannot be
+    /// written, so the suggestion is never left `Running` for good; the write error is returned.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn end_run(&self, id: &str, status: RunStatus, message: &str) -> io::Result<()> {
+    pub fn end_run(
+        &self,
+        id: &str,
+        status: RunStatus,
+        message: &str,
+        task: Option<&Task>,
+    ) -> io::Result<()> {
         let epoch = self.epoch();
-        self.change_with(epoch, id, true, |s| match s.run.as_mut() {
-            Some(r) if r.status == RunStatus::Running => {
-                r.status = status;
-                message.clone_into(&mut r.message);
-                true
+        self.change_with(epoch, id, true, |s| {
+            let Some(r) = s.run.as_mut().filter(|r| r.status == RunStatus::Running) else {
+                return false;
+            };
+            r.status = status;
+            message.clone_into(&mut r.message);
+            if let Some(task) = task {
+                take_task(s, task);
             }
-            _ => false,
+            true
         })
         .map(|_| ())
+    }
+
+    /// Notes that the suggestion `id` is about `task`, when it has none yet: its options then
+    /// offer Implement it and not Create a task. Returns whether it was changed.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn set_task(&self, epoch: u64, id: &str, task: &Task) -> io::Result<bool> {
+        self.change(epoch, id, |s| s.state == State::Open && take_task(s, task))
+    }
+
+    /// The id of the suggestion, in any state, that is about `task`: the same task is the same
+    /// thread.
+    #[must_use]
+    pub fn by_task(&self, task: &Task) -> Option<String> {
+        lock(&self.inner)
+            .list
+            .iter()
+            .find(|s| s.task.as_ref().is_some_and(|t| t.is_same(task)))
+            .map(|s| s.id.clone())
     }
 
     fn change(
@@ -468,5 +573,77 @@ impl Suggestions {
             crate::ipc::create_private_dir(dir)?;
         }
         crate::host::write_private(path, &serde_json::to_vec(list).map_err(io::Error::other)?)
+    }
+}
+
+/// Gives `s` the `task` it has none of yet, and the options that go with one.
+fn take_task(s: &mut Suggestion, task: &Task) -> bool {
+    if s.task.is_some() {
+        return false;
+    }
+    s.task = Some(task.clone());
+    s.choices = with_task(std::mem::take(&mut s.choices), task);
+    true
+}
+
+/// The options of a suggestion that has `task`: Create a task is gone, Implement it is there
+/// (where Create a task was, else before the last options).
+#[must_use]
+pub fn with_task(choices: Vec<Choice>, task: &Task) -> Vec<Choice> {
+    let mut out = choices;
+    let at = out.iter().position(|c| c.id == CREATE_TASK);
+    out.retain(|c| c.id != CREATE_TASK);
+    if !out.iter().any(|c| c.id == IMPLEMENT) {
+        let at = at
+            .or_else(|| out.iter().position(|c| c.id == ADD_ITEM || c.id == DISMISS))
+            .unwrap_or(out.len());
+        out.insert(
+            at,
+            Choice {
+                id: IMPLEMENT.to_owned(),
+                label: "Implement it".to_owned(),
+                does: format!("Does the work of the task {}.", task.id),
+            },
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(id: &str, link: &str) -> Task {
+        Task {
+            id: id.into(),
+            link: link.into(),
+        }
+    }
+
+    #[test]
+    fn the_same_id_on_the_same_site_is_the_same_task() {
+        let a = task("PRJ-9", "https://tracker.example/issue/PRJ-9");
+        // The case of the id, the query, the fragment, the scheme and a slash do not matter.
+        assert!(a.is_same(&task(
+            "prj-9",
+            "http://Tracker.example/issue/PRJ-9/?tab=1#c2"
+        )));
+        // Another page of the same tracker is the same task: it has the same id.
+        assert!(a.is_same(&task("PRJ-9", "https://tracker.example/browse/PRJ-9")));
+        // A link not known yet does not make it another.
+        assert!(a.is_same(&task("PRJ-9", "")));
+        assert!(task("PRJ-9", "").is_same(&a));
+        assert!(task("PRJ-9", "").is_same(&task("PRJ-9", "")));
+    }
+
+    #[test]
+    fn another_id_or_another_site_is_another_task() {
+        let a = task("PRJ-9", "https://tracker.example/issue/PRJ-9");
+        assert!(!a.is_same(&task("PRJ-10", "https://tracker.example/issue/PRJ-10")));
+        assert!(!a.is_same(&task("PRJ-9", "https://other.example/issue/PRJ-9")));
+        // A bare number is the same only on the same page: every repository has a #9.
+        let issue = task("#9", "https://github.com/acme/atlas/issues/9");
+        assert!(issue.is_same(&task("#9", "https://github.com/acme/atlas/issues/9?x=1")));
+        assert!(!issue.is_same(&task("#9", "https://github.com/acme/other/issues/9")));
     }
 }

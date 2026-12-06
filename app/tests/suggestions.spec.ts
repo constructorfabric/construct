@@ -135,13 +135,15 @@ function agentAnswer(
   /** When given, a Close is answered only after it has settled. */
   closeHeld: Promise<void> | null = null,
   uses: unknown = usesOfRun,
+  /** What else the preview says: where the run would work. */
+  place: Fields = {},
 ): (line: string) => string | Promise<string> {
   return (line) => {
     if (line === 'suggestions-all') {
       return JSON.stringify({ suggestions: list() });
     }
     if (line.startsWith('suggestion-preview ')) {
-      return JSON.stringify({ uses });
+      return JSON.stringify({ uses, ...place });
     }
     if (line.startsWith('suggestion-run ') || line.startsWith('suggestion-add-item ')) {
       asked.push(line);
@@ -789,6 +791,210 @@ test('the preview lists the skills and the preferences the run will use, or says
           element.scrollIntoView({ block: 'center' });
         });
         await screenshotBothThemes(page, name);
+      },
+    );
+  }
+});
+
+/** What Construct knows of the work behind the first card. */
+const knownFacts = [
+  {
+    kind: 'project',
+    name: 'Construct Browser onboarding',
+    link: 'https://github.com/acme/onboarding',
+  },
+  { kind: 'person', name: 'Priya Shah' },
+  { kind: 'activity', name: 'Interview script review' },
+];
+
+const taskPage = 'https://tracker.example/issue/PRJ-9';
+const workFolder = '/Users/anna/work/onboarding';
+
+/** The options once a task exists: Implement it stands where Create a task was. */
+const optionsWithTask = options.map((option) =>
+  option.id === 'create_task'
+    ? {
+        id: 'implement',
+        label: 'Implement it',
+        does: 'Does the work of the task PRJ-9 in the folder of the work.',
+      }
+    : option,
+);
+
+test('a card shows what Construct knows of the work, and nothing it does not know', async ({
+  session,
+}) => {
+  const all = [
+    suggestion(1, {
+      facts: knownFacts,
+      task: { id: 'PRJ-9', link: taskPage },
+      choices: optionsWithTask,
+      links,
+    }),
+    suggestion(2, { kind: 'idea', from: 'you', what: 'Write the design changes up as a ticket' }),
+  ];
+  await withStandIn(
+    session,
+    agentAnswer(() => all),
+    async (page) => {
+      await showSuggestions(page);
+      const knows = card(page, 1).locator('[data-knows]');
+      await expect(knows).toContainText('What Construct knows about the work');
+      await expect(knows.locator('[data-fact="task"]')).toContainText('Task PRJ-9');
+      await expect(knows.locator('[data-fact="task"] button')).toHaveText('PRJ-9');
+      await expect(knows.locator('[data-fact="project"]')).toContainText(
+        'project Construct Browser onboarding',
+      );
+      // A fact with a link is a button; one without is text.
+      await expect(knows.locator('[data-fact="project"] button')).toHaveCount(1);
+      await expect(knows.locator('[data-fact="person"]')).toContainText('person Priya Shah');
+      await expect(knows.locator('[data-fact="person"] button')).toHaveCount(0);
+      await expect(knows.locator('[data-fact="activity"]')).toContainText(
+        'activity Interview script review',
+      );
+      // With the task seen, Create a task is not offered; Implement it stands where it was.
+      expect(await optionIds(card(page, 1))).toEqual(['do_it', 'implement', 'add_item', 'dismiss']);
+      // Nothing known, nothing shown.
+      await expect(card(page, 2).locator('[data-knows]')).toHaveCount(0);
+      await card(page, 1).evaluate((element) => {
+        element.scrollIntoView({ block: 'start' });
+      });
+      await screenshotBothThemes(page, 'suggestions-knows');
+    },
+  );
+});
+
+test('Create a task puts the task on the card and offers Implement it, which runs on that task', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [suggestion(1, { facts: knownFacts, links })];
+  let finish: () => void = () => undefined;
+  const ended = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const withRun = (run: Fields): Fields =>
+    suggestion(1, {
+      facts: knownFacts,
+      links,
+      task: { id: 'PRJ-9', link: taskPage },
+      choices: optionsWithTask,
+      run,
+    });
+  await withStandIn(
+    session,
+    agentAnswer(
+      () => all,
+      asked,
+      null,
+      undefined,
+      async (line) => {
+        if (line.includes('"create_task"')) {
+          all[0] = withRun({
+            option: 'create_task',
+            status: 'done',
+            message: 'I made the task and put the interview questions in it.',
+            folder: workFolder,
+          });
+          return JSON.stringify({ suggestion: all[0] });
+        }
+        all[0] = withRun({
+          option: 'create_task',
+          status: 'running',
+          message: '',
+          folder: workFolder,
+        });
+        await ended;
+        all[0] = withRun({
+          option: 'implement',
+          status: 'done',
+          message: 'The interview script is in the study folder; it follows the task.',
+          folder: workFolder,
+        });
+        return JSON.stringify({ suggestion: all[0] });
+      },
+      null,
+      usesOfRun,
+      { folder: workFolder, generic: false },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const request = card(page, 1);
+      // Before: the facts, no task, Create a task offered, no Implement it.
+      await expect(request.locator('[data-fact="task"]')).toHaveCount(0);
+      expect(await optionIds(request)).toEqual(['do_it', 'create_task', 'add_item', 'dismiss']);
+      await expect(request.locator('[data-preview-folder]')).toContainText(
+        `It works in ${workFolder}.`,
+      );
+      await screenshotBothThemes(page, 'suggestions-before-task');
+
+      await request.getByRole('button', { name: 'Create a task in the tracker' }).click();
+      // After: done, the task is on the card, Create a task is gone, Implement it is there.
+      await expect(groupHeadings(page)).toHaveText(['Done 1']);
+      await expect(request.locator('[data-fact="task"]')).toContainText('Task PRJ-9');
+      await expect(request.locator('[data-fact="folder"]')).toContainText(workFolder);
+      await expect(finalOf(page, 1)).toContainText('I made the task');
+      expect(await optionIds(request)).toEqual(['implement']);
+      await expect(
+        request.getByRole('button', { name: 'Create a task in the tracker' }),
+      ).toHaveCount(0);
+      await expect(request.locator('li[data-option="implement"]')).toContainText(
+        'Does the work of the task PRJ-9',
+      );
+      await expect(request.locator('[data-preview-folder]')).toContainText(workFolder);
+      await expect(replyBox(page, 1)).toBeVisible();
+      await screenshotBothThemes(page, 'suggestions-task-made');
+
+      await request.getByRole('button', { name: 'Implement it' }).click();
+      await expect(groupHeadings(page)).toHaveText(['Running 1']);
+      await expect(request).toContainText('Construct is working on it.');
+      finish();
+      await expect(groupHeadings(page)).toHaveText(['Done 1']);
+      await expect(finalOf(page, 1)).toContainText('The interview script is in the study folder');
+      // It is done: Implement it is not offered a second time, and the task stays.
+      await expect(request.locator('li[data-option]')).toHaveCount(0);
+      await expect(request.locator('[data-fact="task"]')).toContainText('Task PRJ-9');
+      await screenshotBothThemes(page, 'suggestions-implemented');
+      expect(asked).toEqual([
+        `suggestion-run {"id":"${id(1)}","option":"create_task"}`,
+        `suggestion-run {"id":"${id(1)}","option":"implement"}`,
+      ]);
+    },
+  );
+});
+
+test('the preview says where the run works, and when that is the default folder', async ({
+  session,
+}) => {
+  for (const [place, text] of [
+    [{ folder: workFolder, generic: false }, `It works in ${workFolder}.`],
+    [
+      { folder: '/Users/anna', generic: true },
+      'Nothing points to a project, so it works in your default folder, /Users/anna.',
+    ],
+    [{}, null],
+  ] as const) {
+    await withStandIn(
+      session,
+      agentAnswer(
+        () => structuredClone(fresh),
+        [],
+        null,
+        undefined,
+        undefined,
+        null,
+        usesOfRun,
+        place,
+      ),
+      async (page) => {
+        await showSuggestions(page);
+        const preview = card(page, 1).locator('[data-preview]');
+        await expect(preview).toContainText('Construct runs it with your coding agent');
+        if (text === null) {
+          await expect(preview.locator('[data-preview-folder]')).toHaveCount(0);
+        } else {
+          await expect(preview.locator('[data-preview-folder]')).toHaveText(text);
+        }
       },
     );
   }
