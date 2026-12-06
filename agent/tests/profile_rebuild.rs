@@ -51,7 +51,9 @@ struct State {
     /// A message that holds this text is answered as the host does when its model ran out of time:
     /// nothing is stored, and the reason is `timeout`.
     timeout_on: Option<String>,
-    /// Every message the route got, in order, the ones that timed out included.
+    /// How many of the next messages are refused as the host refuses one body for itself: `422`.
+    refuse_next: u32,
+    /// Every message the route got, in order, the ones that timed out or were refused included.
     messages: Vec<String>,
 }
 
@@ -194,6 +196,10 @@ fn answer(shared: &Mutex<State>, request: &common::Request) -> (u16, String) {
             }
             let message = body["message"].as_str().unwrap_or_default().to_owned();
             state.messages.push(message.clone());
+            if state.refuse_next > 0 {
+                state.refuse_next -= 1;
+                return (422, "{}".into());
+            }
             if state
                 .timeout_on
                 .as_deref()
@@ -897,6 +903,107 @@ fn a_fact_the_host_did_not_take_waits_and_the_ones_it_took_are_not_sent_again() 
     assert_eq!(state.facts.iter().filter(|f| *f == rewritten).count(), 1);
     assert_eq!(state.facts.iter().filter(|f| *f == TEA).count(), 1);
     assert_eq!(state.facts.iter().filter(|f| *f == RULE).count(), 1);
+}
+
+/// The messages the host got that are corrections.
+fn corrections(stand: &Stand) -> usize {
+    let state = stand.host.state.lock().unwrap();
+    state
+        .messages
+        .iter()
+        .filter(|m| m.starts_with("Correction"))
+        .count()
+}
+
+#[test]
+fn a_correction_the_host_refuses_for_itself_is_dropped_and_the_facts_behind_it_are_sent() {
+    let stand = patterns_stand();
+    assert_eq!(stand.read()["state"], "done");
+    let kept = stand.kept().unwrap();
+    // The review is written again, and the tea is a pattern now. The host refuses the correction
+    // of the review, which is the first message of the run.
+    let rewritten = "I review every change before it is merged.";
+    stand
+        .model
+        .sentences
+        .lock()
+        .unwrap()
+        .insert(REVIEW.into(), rewritten.into());
+    stand.new_session("labsess-02");
+    stand.host.state.lock().unwrap().refuse_next = 1;
+    let second = stand.read();
+    assert_eq!(second["state"], "done", "{second}");
+    assert_eq!(corrections(&stand), 1);
+    // The tea behind the refused correction is sent, and nothing waits.
+    assert!(second["facts"]["stored"].as_u64().unwrap() >= 1, "{second}");
+    assert_eq!(waiting(&second), 0, "{second}");
+    let error = second["facts"]["error"].as_str().unwrap();
+    assert!(error.contains("refused 1 of the facts"), "{second}");
+    assert!(!waiting_file(&stand).exists());
+    // The read stays: the refusal is no reason to read everything again.
+    assert_ne!(stand.kept().unwrap(), kept);
+    {
+        let state = stand.host.state.lock().unwrap();
+        assert_eq!(state.facts.iter().filter(|f| *f == TEA).count(), 1);
+        assert!(!state.facts.contains(&rewritten.to_string()));
+    }
+
+    // The next run does not send the refused correction again.
+    let third = stand.read();
+    assert_eq!(third["state"], "done", "{third}");
+    assert_eq!(third["read"]["full"], false, "{third}");
+    assert_eq!(third["read"]["new_sessions"], 0, "{third}");
+    assert_eq!(corrections(&stand), 1);
+    assert_eq!(waiting(&third), 0, "{third}");
+    assert!(third["facts"].get("error").is_none(), "{third}");
+}
+
+#[test]
+fn a_statement_the_host_refuses_for_itself_does_not_hold_back_the_ones_behind_it() {
+    let stand = patterns_stand();
+    // Two patterns, each too long to share a message with the other.
+    let long = |tag: &str| format!("{tag} {}", "and so on ".repeat(30));
+    {
+        let mut sentences = stand.model.sentences.lock().unwrap();
+        sentences.insert(RULE.into(), long("I keep my code in git repositories"));
+        sentences.insert(
+            REVIEW.into(),
+            long("I review changes before they are merged"),
+        );
+    }
+    // The host refuses the first message of the full read, which holds what the findings say.
+    stand.host.state.lock().unwrap().refuse_next = 1;
+    let done = stand.read();
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["read"]["full"], true, "{done}");
+    {
+        let state = stand.host.state.lock().unwrap();
+        // The refused message, then at least one for each pattern.
+        assert!(state.messages.len() >= 3, "{:?}", state.messages);
+        for tag in ["I keep my code in git", "I review changes before"] {
+            let held = state.facts.iter().filter(|f| f.starts_with(tag)).count();
+            assert_eq!(held, 1, "{tag}: {:?}", state.facts);
+        }
+    }
+    assert!(done["facts"]["stored"].as_u64().unwrap() >= 2, "{done}");
+    assert_eq!(waiting(&done), 0, "{done}");
+    assert!(
+        done["facts"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("were dropped"),
+        "{done}"
+    );
+    assert!(!waiting_file(&stand).exists());
+    // The read stays, and the next run does not send the patterns again.
+    let next = stand.read();
+    assert_eq!(next["read"]["full"], false, "{next}");
+    assert_eq!(next["read"]["new_sessions"], 0, "{next}");
+    assert_eq!(waiting(&next), 0, "{next}");
+    let state = stand.host.state.lock().unwrap();
+    for tag in ["I keep my code in git", "I review changes before"] {
+        assert_eq!(state.facts.iter().filter(|f| f.starts_with(tag)).count(), 1);
+    }
 }
 
 #[test]

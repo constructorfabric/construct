@@ -125,6 +125,18 @@ fn pack(lines: &[String]) -> Vec<(String, usize)> {
     messages
 }
 
+/// What the host refused for itself: the count of lines or changes of each refused message with
+/// its reason, as one [`Refused`] with the first reason; none when nothing was refused.
+fn refusal(refused: impl Iterator<Item = (usize, String)>) -> Option<Refused> {
+    refused.fold(None, |sum, (count, reason)| match sum {
+        None => Some(Refused { count, reason }),
+        Some(sum) => Some(Refused {
+            count: sum.count + count,
+            ..sum
+        }),
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Prompt {
     tool: String,
@@ -576,7 +588,9 @@ impl Manager {
     /// as a prompt, so it is kept as facts: the lines are packed into messages of at most
     /// [`FACTS_MESSAGE_LIMIT`] characters, and each is sent at once, not queued. `go` is asked
     /// before each message, and the sending ends when it answers `false`. The route compares what
-    /// it is sent with the facts it holds, so a statement sent again is not stored twice.
+    /// it is sent with the facts it holds, so a statement sent again is not stored twice. A
+    /// message the host refuses for itself is left out and counted in `refused`, and the sending
+    /// goes on with the next.
     #[must_use]
     pub fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
         self.inner.remember(lines, go)
@@ -589,7 +603,8 @@ impl Manager {
     /// unchanged, and `stored` counts what it adds, which a change seldom does. The new text of a
     /// replace that changed nothing is in `unmatched`, for the caller to say as a statement of its
     /// own: the fact it was to replace is not in the profile (the person deleted it, or the route
-    /// did not find it), and the new text would be lost.
+    /// did not find it), and the new text would be lost. A change the host refuses for itself is
+    /// left out and counted in `refused`, and the sending goes on with the next.
     #[must_use]
     pub fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
         self.inner.correct(changes, go)
@@ -696,12 +711,26 @@ impl Correction {
 pub struct Remembered {
     pub stored: u64,
     pub error: Option<String>,
-    /// How many of the lines or changes it was given, from the first, the route took: it stored
-    /// them or changed nothing. Without an `error` that is all of them; with one, the rest were
-    /// not sent, or the route may not have taken them, and are for the caller to send again.
+    /// How many of the lines or changes it was given, from the first, the route dealt with: it
+    /// stored them, changed nothing, or the host refused them for themselves (see `refused`).
+    /// Without an `error` that is all of them; with one, the rest were not sent, or the route may
+    /// not have taken them, and are for the caller to send again.
     pub done: usize,
     /// The new texts of the replaces of [`Manager::correct`] that changed nothing.
     pub unmatched: Vec<String>,
+    /// What the host refused for itself, and the sending went on past: it would refuse the same
+    /// again, so it is not for the caller to send again, and it is in `done`.
+    pub refused: Option<Refused>,
+}
+
+/// The lines or changes the host refused for themselves (a body or a field it does not take, see
+/// `PROMPT_REFUSES`), not the whole call of the agent.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refused {
+    /// How many lines or changes.
+    pub count: usize,
+    /// What the host said about the first.
+    pub reason: String,
 }
 
 /// What the route did with one message of [`Manager::remember`] or [`Manager::correct`].
@@ -710,6 +739,17 @@ enum Said {
     Stored(u64),
     /// It changed nothing.
     Nothing,
+    /// The host refused this message for itself, with this reason.
+    Refused(String),
+}
+
+/// What [`Manager`]'s `send_each` did, by the place of each message.
+struct Round {
+    done: Remembered,
+    /// The messages after which the route changed nothing.
+    unchanged: Vec<usize>,
+    /// The messages the host refused for themselves, with its reason for each.
+    refused: Vec<(usize, String)>,
 }
 
 /// Why a prompt did not go out.
@@ -1213,20 +1253,26 @@ impl Inner {
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
         let packed = pack(lines);
         let messages: Vec<String> = packed.iter().map(|(message, _)| message.clone()).collect();
-        let mut done = self.send_each(&messages, go).0;
-        // From the messages the route took to the lines they hold.
+        let round = self.send_each(&messages, go);
+        let mut done = round.done;
+        // From the messages the route dealt with to the lines they hold.
         done.done = match (&done.error, done.done) {
             (None, _) => lines.len(),
             (Some(_), 0) => 0,
-            (Some(_), taken) => packed[taken - 1].1,
+            (Some(_), dealt) => packed[dealt - 1].1,
         };
+        let held =
+            |at: usize| packed[at].1 - at.checked_sub(1).map_or(0, |before| packed[before].1);
+        done.refused = refusal(round.refused.into_iter().map(|(at, why)| (held(at), why)));
         done
     }
 
     fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
         let messages: Vec<String> = changes.iter().map(Correction::message).collect();
-        let (mut done, unchanged) = self.send_each(&messages, go);
-        done.unmatched = unchanged
+        let round = self.send_each(&messages, go);
+        let mut done = round.done;
+        done.unmatched = round
+            .unchanged
             .into_iter()
             .filter_map(|at| match &changes[at] {
                 Correction::Replace { new, .. } => Some(new.clone()),
@@ -1234,50 +1280,63 @@ impl Inner {
                 Correction::Remove { .. } => None,
             })
             .collect();
+        // A refused change is dropped as it is: its new text is not said as a statement, because
+        // the fact it was to replace would stay beside it.
+        done.refused = refusal(round.refused.into_iter().map(|(_, why)| (1, why)));
         done
     }
 
-    /// Each of `messages` to the route, in order, until one fails or `go` answers `false`; and the
-    /// places of the messages after which the route changed nothing.
-    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool) -> (Remembered, Vec<usize>) {
-        let mut done = Remembered::default();
-        let mut unchanged = Vec::new();
+    /// Each of `messages` to the route, in order, until one fails or `go` answers `false`. A
+    /// message the host refuses for itself is left out and the sending goes on: it would be
+    /// refused again, and the messages behind it are not at fault.
+    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool) -> Round {
+        let mut round = Round {
+            done: Remembered::default(),
+            unchanged: Vec::new(),
+            refused: Vec::new(),
+        };
         if !self.settings.collects(crate::chat::SOURCE) {
-            done.error = Some("collection is off".into());
-            return (done, unchanged);
+            round.done.error = Some("collection is off".into());
+            return round;
         }
         let Some(connection) = self.link.get() else {
-            done.error = Some("Construct is not running yet".into());
-            return (done, unchanged);
+            round.done.error = Some("Construct is not running yet".into());
+            return round;
         };
         for (at, message) in messages.iter().enumerate() {
             if !go() {
-                done.error = Some("the sending was stopped".into());
+                round.done.error = Some("the sending was stopped".into());
                 break;
             }
             match self.say(&connection, message) {
-                Ok(Said::Stored(added)) => done.stored += added,
-                Ok(Said::Nothing) => unchanged.push(at),
+                Ok(Said::Stored(added)) => round.done.stored += added,
+                Ok(Said::Nothing) => round.unchanged.push(at),
+                Ok(Said::Refused(reason)) => round.refused.push((at, reason)),
                 Err(reason) => {
-                    done.error = Some(reason);
+                    round.done.error = Some(reason);
                     break;
                 }
             }
-            done.done = at + 1;
+            round.done.done = at + 1;
         }
-        (done, unchanged)
+        round
     }
 
     /// One message to the route, tried up to [`ATTEMPTS`] times when the host did not take it.
+    ///
+    /// A message the host may have run without saying so (`MaybeProcessed`) ends the sending as
+    /// not taken, although the call layer does not send a prompt again by itself: the caller
+    /// sends it again with the rest, and the route compares what it is sent with the facts it
+    /// holds, so a statement it did store is not stored twice.
     fn say(&self, connection: &Connection, message: &str) -> Result<Said, String> {
         let (message, conversation) = input(message, &[]);
         let body = json!({ "message": message, "conversation": conversation }).to_string();
         match self.call_again(connection, &body) {
             Reply::Answered(Answer::Stored { added }) => Ok(Said::Stored(added)),
             Reply::Answered(Answer::Nothing) => Ok(Said::Nothing),
+            Reply::PromptRefused(reason) => Ok(Said::Refused(reason)),
             Reply::MaybeProcessed => Err("the host did not say whether it stored the facts".into()),
             Reply::HostRefused(reason)
-            | Reply::PromptRefused(reason)
             | Reply::Answered(Answer::Failed(reason))
             | Reply::NotDelivered(reason) => Err(reason),
         }

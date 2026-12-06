@@ -1068,6 +1068,8 @@ impl Inner {
     ///
     /// A host that does not take them does not undo the run, and the read stays: what it did not
     /// take is kept (see [`outbox`]) for the next run, and the status says how many wait and why.
+    /// A fact the host refuses for itself is dropped and the rest goes on; the status says how
+    /// many were dropped.
     /// The state of the read is removed, and the next read is a full one, only when it is not true
     /// of the profile whatever is sent later: the profile or its kinds could not be built, or what
     /// waits could not be kept. Answers `false` when the run was stopped meanwhile; what waited
@@ -1120,17 +1122,12 @@ impl Inner {
         lines.extend(patterns);
         // A file of waiting facts that cannot be read is dropped, and nothing says what the read
         // lost: it starts again.
-        let (mut waiting, lost) = match Outbox::load(&self.data_dir) {
-            Ok(waiting) => (waiting, false),
-            Err(()) => (Outbox::default(), true),
-        };
-        if lost {
-            let _ = Outbox::clear(&self.data_dir);
-        }
         let mut problem = built_error;
-        if lost {
+        let mut waiting = Outbox::load(&self.data_dir).unwrap_or_else(|()| {
+            let _ = Outbox::clear(&self.data_dir);
             problem.get_or_insert_with(|| "the facts that were waiting could not be read".into());
-        }
+            Outbox::default()
+        });
         if lines.is_empty() && corrections.is_empty() && waiting.is_empty() {
             if let Some(error) = problem {
                 self.facts_failed(error);
@@ -1148,6 +1145,17 @@ impl Inner {
         let stopped = self.stopped();
         let mut forget = problem.is_some();
         let mut error = sent.error.or(problem);
+        if let Some(refused) = sent.refused {
+            // Dropped, and no reason to forget the read: a full read would be refused the same.
+            let noted = format!(
+                "the host refused {} of the facts and they were dropped: {}",
+                refused.count, refused.reason
+            );
+            error = Some(match error {
+                Some(error) => format!("{error}; {noted}"),
+                None => noted,
+            });
+        }
         if !stopped && waiting.keep(&self.data_dir).is_err() {
             // What waits cannot be sent later, so the read cannot be kept.
             error.get_or_insert_with(|| "the facts that wait could not be kept".into());

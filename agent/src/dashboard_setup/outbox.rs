@@ -13,14 +13,12 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::facts;
 use crate::host::write_private;
-use crate::manage::{Correction, Manager, Remembered};
+use crate::manage::{Correction, Manager, Refused, Remembered};
 
 /// The file of the outbox, in the data directory.
 pub(super) const FILE: &str = "setup-facts-waiting.json";
-
-/// What a pattern's line says after its text when the read gave the pattern a kind.
-const KIND_OPEN: &str = " [kind: ";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -122,19 +120,28 @@ impl Outbox {
     }
 
     /// Sends what waits through `manager`, the corrections first, and drops what the route took.
-    /// What the route did not take, or may not have, waits on. The new text of a replace that
-    /// changed nothing becomes a statement of its own, which is what the route would otherwise
-    /// lose. `stored` of the answer counts what the route added; its `error` is why the sending
-    /// ended before all was taken.
+    /// What the route did not take, or may not have, waits on. What the host refused for itself
+    /// is dropped too, and not retried, since it would be refused again; the sending goes on past
+    /// it, and `refused` of the answer says how many. The new text of a replace that changed
+    /// nothing becomes a statement of its own, which is what the route would otherwise lose.
+    /// `stored` of the answer counts what the route added; its `error` is why the sending ended
+    /// before all was dealt with.
     pub(super) fn send(&mut self, manager: &Manager, go: &dyn Fn() -> bool) -> Remembered {
         let mut sent = manager.correct(&self.corrections, go);
         drop_first(&mut self.corrections, sent.done);
-        self.lines.append(&mut sent.unmatched);
+        self.add(Vec::new(), std::mem::take(&mut sent.unmatched));
         if sent.error.is_none() {
             let said = manager.remember(&self.lines, go);
             drop_first(&mut self.lines, said.done);
             sent.stored += said.stored;
             sent.error = said.error;
+            sent.refused = match (sent.refused.take(), said.refused) {
+                (Some(first), Some(then)) => Some(Refused {
+                    count: first.count + then.count,
+                    ..first
+                }),
+                (first, then) => first.or(then),
+            };
         }
         sent
     }
@@ -143,7 +150,7 @@ impl Outbox {
 /// Whether `line` is the statement of the pattern whose text is `text`, with its kind or without.
 fn says(line: &str, text: &str) -> bool {
     line.strip_prefix(text)
-        .is_some_and(|rest| rest.is_empty() || (rest.starts_with(KIND_OPEN) && rest.ends_with(']')))
+        .is_some_and(|rest| rest.is_empty() || facts::is_kind(rest))
 }
 
 fn drop_first<T>(items: &mut Vec<T>, count: usize) {

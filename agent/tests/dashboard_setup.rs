@@ -1358,8 +1358,9 @@ fn the_findings_are_kept_as_facts_through_the_route_of_the_prompts() {
 }
 
 #[test]
-fn facts_the_host_took_before_it_refused_are_counted_and_the_reason_is_shown() {
-    // Findings long enough for three messages; the host takes the first, then refuses.
+fn a_message_the_host_refuses_is_dropped_and_counted_and_the_ones_behind_it_are_sent() {
+    // Findings long enough for three messages; the host takes the first, refuses the second for
+    // itself, and takes the rest.
     let mut long = findings();
     long["mappings"] = json!(
         (0..40)
@@ -1380,12 +1381,14 @@ fn facts_the_host_took_before_it_refused_are_counted_and_the_reason_is_shown() {
     stand.rig.host.answer(422, "{}");
     stand.ask("dashboard-setup-start");
     let done = stand.wait_for_state("done");
-    assert_eq!(done["facts"]["stored"], 1, "{done}");
-    assert!(
-        done["facts"]["error"].as_str().unwrap().contains("422"),
-        "{done}"
-    );
-    assert_eq!(stand.rig.host.count(), 2);
+    let sent = stand.rig.host.count();
+    assert!(sent >= 3, "{sent}");
+    // Each message after the refused one is sent, and each is stored once.
+    assert_eq!(done["facts"]["stored"], (sent - 1) as u64, "{done}");
+    assert_eq!(done["facts"]["waiting"], 0, "{done}");
+    let error = done["facts"]["error"].as_str().unwrap();
+    assert!(error.contains("422"), "{done}");
+    assert!(error.contains("dropped"), "{done}");
 }
 
 #[test]
