@@ -38,6 +38,37 @@ data class MemoryTab(
     val count: Int,
 )
 
+/** The time the Time tracker counted for a thing in whole minutes, each week on its own. */
+data class TrackedWeeks(
+    val thisWeek: Int,
+    val lastWeek: Int,
+)
+
+/** A thing a counted one is linked to through the tasks, with the time of those tasks; [id] opens its page. */
+data class TrackedLink(
+    /** The id of the thing's page, or null when it has none ("Not classified"). */
+    val id: String?,
+    val name: String,
+    val minutes: Int,
+)
+
+/** The things of one [kind] a counted thing is linked to, the longest first; [more] counts those not listed. */
+data class TrackedLinks(
+    /** `project`, `product` or `activity`. */
+    val kind: String,
+    val links: List<TrackedLink>,
+    val more: Int = 0,
+)
+
+/** What a card shows of a thing only the Time tracker knows: its longest tasks and the things it is linked to. */
+data class TrackedPeek(
+    /** Task names, each once, the longest first. */
+    val tasks: List<String>,
+    /** How many more tasks the page has. */
+    val moreTasks: Int,
+    val linked: List<TrackedLinks>,
+)
+
 /** One row of the list: a thing, with what the row shows of it. */
 data class MemoryRow(
     val id: String,
@@ -48,6 +79,12 @@ data class MemoryRow(
     /** When the thing, or something it owns, last changed (RFC 3339), and the same as words. */
     val changedAt: String,
     val changed: Ago?,
+    /** The time the Time tracker counted for the thing; null for a thing it did not count. */
+    val weeks: TrackedWeeks? = null,
+    /** Set for a thing only the Time tracker knows: it has no profile entry, so the row shows its tasks. */
+    val peek: TrackedPeek? = null,
+    /** Whether only the Time tracker knows the thing. */
+    val trackerOnly: Boolean = false,
 )
 
 /** Everything the Memory screen shows, in one immutable value. */

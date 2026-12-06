@@ -58,6 +58,7 @@ fun ThingPageScreen(
             ) {
                 item { Hero(page) }
                 summary(page)
+                tracked(page, onOpen)
                 commitments(page)
                 notes(page)
                 people(page, onOpen)
@@ -87,6 +88,7 @@ private fun Hero(page: ThingPage) {
                 if (page.status.isNotEmpty()) Badge(page.status, tone = statusTone(page.status), dot = true)
                 page.changed?.let { MetaText(agoText(it)) }
             }
+            page.tracked?.let { MetaText("Time tracker: ${weeksText(it.weeks)}") }
             dueCountsText(page.overdue, page.dueSoon)?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
@@ -113,6 +115,43 @@ private fun LazyListScope.summary(page: ThingPage) {
             if (page.rows.isNotEmpty()) {
                 RowDivider(0)
                 KeyValues(page.rows)
+            }
+        }
+    }
+}
+
+/** What the Time tracker counted: its tasks, then the things it links to, each with its time. */
+private fun LazyListScope.tracked(
+    page: ThingPage,
+    onOpen: (String) -> Unit,
+) {
+    val tracked = page.tracked ?: return
+    if (tracked.trackerOnly) item(key = page.id + "note") { MetaText(TRACKER_ONLY_NOTE) }
+    if (tracked.tasks.isNotEmpty()) {
+        item(key = page.id + "tasks") {
+            TitledCard("Tasks this week and last week") {
+                tracked.tasks.forEachIndexed { index, task ->
+                    if (index > 0) RowDivider()
+                    DesignRow(task.name, sub = taskDetails(task))
+                }
+            }
+        }
+    }
+    tracked.linked.forEach { group ->
+        item(key = page.id + "linked" + group.kind) {
+            TitledCard(linkedTitle(group.kind)) {
+                group.links.forEachIndexed { index, link ->
+                    if (index > 0) RowDivider()
+                    val id = link.id
+                    DesignRow(
+                        link.name,
+                        trail = {
+                            TrailText(trackerTime(link.minutes))
+                            if (id != null) Chevron()
+                        },
+                        onClick = id?.let { { onOpen(it) } },
+                    )
+                }
             }
         }
     }
