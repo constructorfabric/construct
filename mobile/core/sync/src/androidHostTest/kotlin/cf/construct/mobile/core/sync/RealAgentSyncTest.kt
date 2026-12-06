@@ -55,6 +55,9 @@ private const val FIRST_TURN = "2026-11-04T10:00:01Z"
 private const val SECOND_TURN = "2026-11-04T10:00:02Z"
 private const val THIRD_TURN = "2026-11-04T10:00:03Z"
 private const val COMPUTER_LATER = "2026-11-02T09:00:00Z"
+private const val COMPUTER_TURN = "2026-11-05T09:00:00Z"
+private const val COMPUTER_REPLY = "2026-11-05T09:00:05Z"
+private const val PHONE_NEXT_TURN = "2026-11-05T09:10:00Z"
 
 /**
  * The sync against the agent's own test program, a real process that speaks the real protocol over real TLS: what the
@@ -532,6 +535,54 @@ class RealAgentSyncTest {
         assertEquals(SyncResult.Done, sync())
         assertEquals(listOf("sync-check"), asked)
         assertEquals(expected, checkNotNull(data.held(COMPUTER_CHAT)).texts())
+    }
+
+    @Test
+    fun aChatStartedOnThePhoneTheComputerWentOnInShowsItsLinesAndTheNextTurnFollowsThem() {
+        val data = chatData("a")
+        pair(start("a", data))
+        sync()
+        said(PHONE_CHAT, ChatRole.USER, "Hello", FIRST_TURN)
+        said(PHONE_CHAT, ChatRole.ASSISTANT, "Hi there", SECOND_TURN)
+        assertEquals(SyncResult.Done, sync())
+        // The person goes on in the same chat on the computer.
+        val held = checkNotNull(data.held(PHONE_CHAT))
+        val items =
+            held.getValue("items").jsonArray.map { it.jsonObject } +
+                listOf(message("user", "And here?", COMPUTER_TURN), message("assistant", "Here too.", COMPUTER_REPLY))
+        data.chats =
+            data.chats.map {
+                if (it.field("id") == PHONE_CHAT) {
+                    MadeUpData.chatOf(PHONE_CHAT, held.field("title").orEmpty(), items, origin = "phone")
+                } else {
+                    it
+                }
+            }
+        data.write()
+        asked.clear()
+
+        assertEquals(SyncResult.Done, sync())
+
+        val expected = listOf("Hello", "Hi there", "And here?", "Here too.")
+        assertEquals(0, times("sync-push-chat"))
+        assertEquals(expected, onPhone(PHONE_CHAT))
+        assertEquals(ConversationOrigin.PHONE, copy.conversations().single { it.id == PHONE_CHAT }.origin)
+        assertEquals(emptyList(), copy.chatsToSend())
+
+        // The phone's next turn follows the computer's last line: no fork, one chat on each side.
+        said(PHONE_CHAT, ChatRole.USER, "Thanks", PHONE_NEXT_TURN)
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+
+        assertEquals(1, times("sync-push-chat"))
+        assertEquals(expected + "Thanks", checkNotNull(data.held(PHONE_CHAT)).texts())
+        assertEquals(setOf(COMPUTER_CHAT, PHONE_CHAT), data.chats.map { it.field("id") }.toSet())
+        assertEquals(expected + "Thanks", onPhone(PHONE_CHAT))
+        assertEquals(setOf(COMPUTER_CHAT, PHONE_CHAT), copy.conversations().map { it.id }.toSet())
+
+        asked.clear()
+        assertEquals(SyncResult.Done, sync())
+        assertEquals(listOf("sync-check"), asked)
     }
 
     @Test

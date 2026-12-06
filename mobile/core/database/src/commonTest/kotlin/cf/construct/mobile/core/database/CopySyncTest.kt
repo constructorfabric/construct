@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -259,6 +260,79 @@ class CopySyncTest {
         assertEquals(listOf(ChatMessage(ChatRole.USER, "Mine")), store.messages("phone"))
         assertEquals(ConversationOrigin.PHONE, store.conversations().single().origin)
     }
+
+    private fun computerLines(from: Int) =
+        ChatUpdate(
+            "phone",
+            "Mine",
+            "2026-11-05T10:00:05Z",
+            from,
+            listOf(
+                CopiedLine(ChatMessage(ChatRole.USER, "On the computer"), "2026-11-05T10:00:00Z"),
+                CopiedLine(ChatMessage(ChatRole.ASSISTANT, "Its answer"), "2026-11-05T10:00:05Z"),
+            ),
+            origin = "phone",
+        )
+
+    @Test
+    fun aChatOfThePhoneTheComputerWentOnInFollowsItsLinesAndTheModelIsGivenThemAsHistory() {
+        startPhoneChat()
+        store.markSent("phone", 1)
+        store.adoptComputer("A")
+        assertEquals(ChatOnCopy("phone", "Mine", 1, phone = true), store.heldChats().single())
+
+        store.applySync(update(chats = ChatsUpdate("tc1", listOf(computerLines(from = 1)))))
+
+        assertEquals(
+            listOf(
+                ChatMessage(ChatRole.USER, "Mine"),
+                ChatMessage(ChatRole.USER, "On the computer"),
+                ChatMessage(ChatRole.ASSISTANT, "Its answer"),
+            ),
+            store.messages("phone"),
+        )
+        // It is still the chat of the phone, with the computer's lines sent and nothing to send.
+        assertEquals(ConversationOrigin.PHONE, store.conversations().single().origin)
+        assertEquals("2026-11-05T10:00:05Z", store.conversations().single().time)
+        assertEquals(3, store.heldChats().single().items)
+        assertEquals(emptyList(), store.chatsToSend())
+        // What the phone's model is given: the record of the phone, then a turn for each of the computer's lines.
+        val history = store.answerHistory("phone")
+        assertEquals(listOf("phone record"), history.take(1))
+        assertEquals(
+            listOf("user" to "On the computer", "assistant" to "Its answer"),
+            history.drop(1).map { Json.parseToJsonElement(it).jsonObject }.map { it.text("role") to it.text("text") },
+        )
+
+        // The same update again changes nothing.
+        store.applySync(update(chats = ChatsUpdate("tc1", listOf(computerLines(from = 1)))))
+        assertEquals(3, store.messages("phone")?.size)
+        assertEquals(3, store.answerHistory("phone").size)
+    }
+
+    @Test
+    fun theLinesOfTheComputerDoNotTouchAChatOfThePhoneThatHasTurnsToSend() {
+        startPhoneChat()
+        store.markSent("phone", 1)
+        store.appendPhoneRecord(
+            PhoneRecord("phone", "2026-11-04T10:00:05Z", ChatMessage(ChatRole.ASSISTANT, "Said meanwhile")),
+            1,
+            "phone record 2",
+        )
+        store.adoptComputer("A")
+
+        store.applySync(update(chats = ChatsUpdate("tc1", listOf(computerLines(from = 1)))))
+
+        assertEquals(
+            listOf(ChatMessage(ChatRole.USER, "Mine"), ChatMessage(ChatRole.ASSISTANT, "Said meanwhile")),
+            store.messages("phone"),
+        )
+        assertEquals(listOf("phone"), store.chatsToSend())
+        assertEquals(1, store.heldChats().single().items)
+        assertEquals(listOf("phone record", "phone record 2"), store.answerHistory("phone"))
+    }
+
+    private fun JsonObject.text(key: String): String = getValue(key).jsonPrimitive.content
 
     @Test
     fun theVersionOfTheFactsMovesOnlyWhenTheFactsDo() {

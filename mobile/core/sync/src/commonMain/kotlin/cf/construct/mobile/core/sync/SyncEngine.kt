@@ -204,9 +204,10 @@ class SyncEngine(
     /**
      * A chat that grew is read from the line the copy stops at. A chat the copy holds more lines of than the
      * computer counts is read whole and replaces it, and a chat that has the lines it should is not read at all.
-     * A chat the computer deleted has no lines to read, and a chat the copy keeps for itself (it began on the phone,
-     * the person deleted it, or it has turns the computer does not hold yet) is not read either: what the phone has
-     * is not replaced by what the computer has.
+     * A chat the computer deleted has no lines to read, and a chat the copy keeps for itself (the person deleted it, or
+     * it has turns the computer does not hold yet) is not read either: what the phone has is not replaced by what the
+     * computer has. A chat that began on the phone is never replaced either, but when the computer holds more lines of
+     * it than the phone sent (the person went on in it there), those lines are read and follow the phone's.
      */
     private fun chat(
         channel: ComputerChannel,
@@ -219,8 +220,32 @@ class SyncEngine(
         return when {
             deletedAt != null -> ChatUpdate(header.id, "", null, 0, emptyList(), origin, deletedAt)
             held?.kept == true -> ChatUpdate(header.id, header.title, null, held.items, emptyList(), origin)
+            held?.phone == true -> continuePhoneChat(channel, header, held, token)
             else -> readChat(channel, header, held, token)
         }
+    }
+
+    /** The lines the computer added to a chat of the phone, from the line the copy stops at; none if it added none. */
+    private fun continuePhoneChat(
+        channel: ComputerChannel,
+        header: ChatHeader,
+        held: ChatOnCopy,
+        token: String,
+    ): ChatUpdate {
+        val lines =
+            if (header.count > held.items) {
+                channel.pages("sync-chat", id = header.id, from = held.items, token = token).items.map(::chatLine)
+            } else {
+                emptyList()
+            }
+        return ChatUpdate(
+            header.id,
+            header.title,
+            lines.lastOrNull()?.time,
+            held.items,
+            lines.map { CopiedLine(it.message, it.time.orEmpty()) },
+            header.origin ?: COMPUTER_ORIGIN,
+        )
     }
 
     /** The lines of a chat the copy does not hold yet, read from where the copy stops. */

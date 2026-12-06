@@ -164,6 +164,54 @@ class SyncPushTest {
         }
 
     @Test
+    fun aChatOfThePhoneTheComputerGoesOnInShowsItsLinesAndTheNextTurnFollowsThem() =
+        runTest {
+            user("p1", "Hello", 1)
+            assistant("p1", "Hi there", 2)
+            engine.sync()
+            computer.chats.getValue("p1").items +=
+                listOf(message("user", "From the computer", at(10)), message("assistant", "Answer", at(11)))
+            computer.requests.clear()
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            // The phone reads what it lacks, from the line it stops at, and shows it after its own lines.
+            assertEquals(listOf("Hello", "Hi there", "From the computer", "Answer"), onPhone("p1"))
+            val after =
+                computer
+                    .asked("sync-chat")
+                    .single()
+                    .getValue("after")
+                    .jsonPrimitive.content
+                    .toInt()
+            assertEquals(2, after)
+            // It is still the chat the person started on the phone, with nothing left to send.
+            assertEquals(ConversationOrigin.PHONE, copy.conversations().single().origin)
+            assertEquals(emptyList(), copy.chatsToSend())
+            assertEquals(emptyList(), pushes())
+
+            computer.requests.clear()
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(listOf("sync-check"), computer.commands())
+
+            // The person goes on on the phone: the turn follows the computer's last line, and nothing forks.
+            user("p1", "Back on the phone", 20)
+            computer.requests.clear()
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(at(11), pushes().single().seen())
+            assertEquals(
+                listOf("Hello", "Hi there", "From the computer", "Answer", "Back on the phone"),
+                onComputer("p1"),
+            )
+            assertEquals(setOf("p1"), computer.chats.keys)
+            assertEquals(
+                listOf("Hello", "Hi there", "From the computer", "Answer", "Back on the phone"),
+                onPhone("p1"),
+            )
+            assertEquals(emptyList(), copy.chatsToSend())
+        }
+
+    @Test
     fun aDeleteReachesTheComputerOnceAndTheChatStaysGone() =
         runTest {
             computerChat("c1")
