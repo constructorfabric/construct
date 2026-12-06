@@ -257,18 +257,37 @@ make build app-deps
 Electron Forge writes the disk image to `app/out/make/dmg/arm64/`. A disk image built this way, or
 by a pull request, uses an ad hoc signature and ships without notarization. The disk image of a release
 (a `v*` tag, or a manual run of the Desktop release workflow) is signed with the team's Developer ID
-certificate and notarized when the `release` environment holds the signing secrets, and then it opens
-without the Gatekeeper exception below. Without them the release ships the ad hoc image, which needs
-the exception.
+certificate and notarized when the `release` environment holds the signing secrets. Without them the release
+ships the ad hoc image.
 
-1. Open the disk image and drag **Construct Browser** into **Applications**. For an update, quit the
-   running app first and choose **Replace** when prompted.
-1. Open the app from **Applications**. Use the Gatekeeper exception only for a disk image built from a
-   reviewed commit or release tag. Go to **System Settings > Privacy & Security** and click
-   **Open Anyway**. You can also clear quarantine for that copy with
-   `xattr -dr com.apple.quarantine "/Applications/Construct Browser.app"`.
-1. On first launch, the app registers the agent in `~/Library/LaunchAgents/cf.construct.agent.plist`.
-   The Status page shows `running` once the agent starts.
+Install with one script, for the first install and for every update. Run it only for a release of this
+repository or a disk image built from a reviewed commit: it clears the quarantine of the copy it installs, so
+the Gatekeeper exception (**Open Anyway**) is not needed. Downloading a release needs the GitHub CLI (`gh`),
+signed in.
+
+```bash
+scripts/install-mac.sh                                    # the newest snapshot release
+scripts/install-mac.sh --tag snapshot-<commit>            # a given release
+scripts/install-mac.sh app/out/make/dmg/arm64/*.dmg       # a disk image on this Mac, nothing is downloaded
+```
+
+The script does the following, in this order, and stops at the first step that fails.
+
+1. It refuses to go on while a setup run is going (the Status page shows it), because restarting the agent
+   cancels that run. `--force` installs anyway.
+1. It downloads the disk image of the release and checks it against the SHA-256 that the release lists.
+1. It copies the app beside **Applications** and removes the quarantine from the copy.
+1. For an ad hoc build, it signs the agent and the app with the requirements
+   `designated => identifier "cf.construct.agent"` and `designated => identifier "cf.construct.browser"`, and keeps
+   their entitlements. The build signs them so already, and the script then leaves them as they are. A build
+   signed with a Developer ID is left as it is: its requirement names the team.
+1. It checks the signature of the copy, and that the agent in it is the agent of the disk image.
+1. It quits the app, stops the agent and replaces the app in **Applications** as a whole.
+1. It starts the app, waits for the agent of the new app to report `running`, and prints the permissions the
+   agent reports. `--no-open` skips this step. The script ends with the two requirements of the installed app.
+
+On first launch, the app registers the agent in `~/Library/LaunchAgents/cf.construct.agent.plist`. The Status
+page shows `running` once the agent starts.
 
 The Apple Silicon agent bundles pgvector. If pgvector is unavailable in a build, the database on the
 Status page shows `failed` with the reason `pgvector is not built for this platform yet`.
@@ -278,23 +297,14 @@ before it asks you to let the agent read the tab of your browser.
 
 To grant Accessibility access, open **System Settings > Privacy & Security > Accessibility**, click **+**,
 choose `/Applications/Construct Browser.app/Contents/Resources/construct-agent` and turn it on.
-The build signs the agent with the requirement `designated => identifier "cf.construct.agent"`, so macOS keeps
-the grants of Accessibility and Automation across updates. An ad hoc signature without it holds the hash of
-that one build: after an update from a disk image built without the requirement, the switch in System Settings
-stays on but the grant no longer applies, and the Status page shows the permission as missing. Sign the
-installed agent and the app again to get the grant back. There is no need to remove or add the entry.
-
-```sh
-osascript -e 'tell application "Construct Browser" to quit'
-launchctl bootout "gui/$(id -u)/cf.construct.agent"
-pkill -f "Construct Browser.app/Contents/Resources/construct-agent"
-codesign --force --identifier cf.construct.agent -r='designated => identifier "cf.construct.agent"' \
-  --sign - "/Applications/Construct Browser.app/Contents/Resources/construct-agent"
-codesign --force --deep --sign - "/Applications/Construct Browser.app"
-open "/Applications/Construct Browser.app"
-```
-
-A Developer ID signature needs no such step, as its requirement names the team.
+macOS keeps the grants of Accessibility and Automation under the requirement of the agent, and the keychain
+entry "Construct Browser Safe Storage" under the requirement of the app. An ad hoc signature without them holds
+the hash of that one build, so every update lost the grants (the switch in System Settings stays on, and the
+Status page shows the permission as missing) and asked for the login password again. Installing with the script
+gives both the same requirement from build to build, so there is no need to remove or add the entry in
+System Settings. The entry that an older build made trusts only the hashes of older builds, so the first start of
+the app with the new requirement asks for the login password once: choose **Always Allow**, and the updates
+after it do not ask again.
 
 ### Windows
 

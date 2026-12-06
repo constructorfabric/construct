@@ -148,6 +148,21 @@ jobs:
             echo '::error::Expected an ad hoc signature without the hardened runtime'
             exit 1
           fi
+          # The app and the agent each keep one requirement from build to build, which is what
+          # scripts/install-mac.sh keeps when it installs a snapshot, and what the keychain entry and the grants of
+          # Accessibility and Screen Recording are tied to.
+          # The output is read first: `grep -q` stops at its first match, and the writer of a pipe that is still
+          # being written then dies of SIGPIPE, which `pipefail` turns into a failure.
+          expect_requirement() {
+            local requirements
+            requirements=$(codesign -d -r- "$1" 2>&1) || true
+            if ! grep -Fxq "designated => identifier \"$2\"" <<<"$requirements"; then
+              echo "::error::${1##*/} does not carry the requirement: designated => identifier \"$2\""
+              exit 1
+            fi
+          }
+          expect_requirement "$app" cf.construct.browser
+          expect_requirement "$app/Contents/Resources/construct-agent" cf.construct.agent
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}

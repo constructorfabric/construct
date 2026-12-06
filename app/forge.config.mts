@@ -6,7 +6,15 @@ import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import path from 'node:path';
 import type { ForgeConfig } from '@electron-forge/shared-types';
-import { agentIdentifier, agentRequirement, entitlementsFile, macInfoPlist } from './mac-bundle.mjs';
+import {
+  agentIdentifier,
+  agentRequirement,
+  appBundleName,
+  appIdentifier,
+  appRequirement,
+  entitlementsFile,
+  macInfoPlist,
+} from './mac-bundle.mjs';
 import { agentName } from './src/agent-service';
 
 type OsxSignOptions = Exclude<NonNullable<NonNullable<ForgeConfig['packagerConfig']>['osxSign']>, boolean>;
@@ -36,20 +44,30 @@ const developerIdSign: OsxSignOptions = {
 // and the packager's own signature does not survive the fuses. It has no hardened runtime: the library
 // validation of that needs a Team ID, which an ad hoc signature lacks, so dyld would refuse Electron Framework.
 // A Developer ID has a Team ID, so the signed build has the hardened runtime.
-// The agent gets a requirement of its own: without it the grants of Accessibility and Automation hold for one build
-// only. A Developer ID signature needs none, as its requirement names the team.
+// The agent and the app get a requirement each, naming their identifier: without it a grant holds for one build
+// only (Accessibility and Automation for the agent, the keychain entry "Construct Browser Safe Storage" for the
+// app). A Developer ID signature needs none, as its requirement names the team.
+const fixedRequirement = (file: string) => {
+  switch (path.basename(file)) {
+    case agentName:
+      return {
+        requirements: `=${agentRequirement}`,
+        additionalArguments: ['--identifier', agentIdentifier],
+      };
+    case appBundleName:
+      return {
+        requirements: `=${appRequirement}`,
+        additionalArguments: ['--identifier', appIdentifier],
+      };
+    default:
+      return {};
+  }
+};
+
 const adHocSign: OsxSignOptions = {
   identity: '-',
   identityValidation: false,
-  optionsForFile: (file) => ({
-    hardenedRuntime: false,
-    ...(path.basename(file) === agentName
-      ? {
-          requirements: `=${agentRequirement}`,
-          additionalArguments: ['--identifier', agentIdentifier],
-        }
-      : {}),
-  }),
+  optionsForFile: (file) => ({ hardenedRuntime: false, ...fixedRequirement(file) }),
 };
 
 // Notarization (and stapling of the ticket to the app) only for a signed build, with the login of the release
@@ -63,7 +81,7 @@ const osxNotarize =
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
-    appBundleId: 'cf.construct.browser',
+    appBundleId: appIdentifier,
     // The packager adds the extension the system wants: .icns on macOS, .ico on Windows.
     icon: 'assets/icon',
     ...(process.platform === 'darwin' ? { osxSign: identity ? developerIdSign : adHocSign, osxNotarize } : {}),

@@ -9,6 +9,19 @@ export const agentIdentifier = 'cf.construct.agent';
  */
 export const agentRequirement = `designated => identifier "${agentIdentifier}"`;
 
+/** The identity of the app in the system's lists: the bundle identifier, and the owner of its keychain entry. */
+export const appIdentifier = 'cf.construct.browser';
+
+/** The name of the app's bundle, which the packager makes from `productName`. */
+export const appBundleName = 'Construct Browser.app';
+
+/**
+ * How macOS recognises the app. An ad hoc signature without it holds the hash of that one build, and the keychain
+ * entry "Construct Browser Safe Storage", which the app creates for its own data, then asks for the login
+ * password again after every update: the entry trusts the app by this requirement.
+ */
+export const appRequirement = `designated => identifier "${appIdentifier}"`;
+
 /**
  * Added to the app's Info.plist. Without the description, macOS refuses the Apple Events that read browser tabs
  * and shows no prompt.
