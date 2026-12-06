@@ -39,10 +39,21 @@ import type { NodeResult, ProfileNode } from '../memory-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
-import { agoText, buildBook, cardOf, tabsOf, thingsOf } from './memory-model';
-import type { Book, Card as CardData, Space, Thing } from './memory-model';
-import { kindNoun, tabLabel } from './memory-text';
+import {
+  agoText,
+  buildBook,
+  cardOf,
+  isTrackedId,
+  tabsOf,
+  thingsOf,
+  trackedPageOf,
+  trackedPartOf,
+} from './memory-model';
+import type { Book, Card as CardData, PeekList, Space, Thing } from './memory-model';
+import { kindNoun, tabLabel, weeksText } from './memory-text';
+import { linkedTitle, MemoryTracked } from './MemoryTracked';
 import { MemoryThing } from './MemoryThing';
+import { trackerTime } from './time-tracker';
 import { useMemory } from './useMemory';
 
 function unavailableText(reason: string): string {
@@ -91,10 +102,15 @@ function ForgottenLine({ name }: { readonly name: string }): ReactNode {
   );
 }
 
-/** What a card says of the node read: the people, the tools. `null` while it is not read. */
+/** The first entries of a list, and "+N more" when the page has more. */
+function peekText<T>(list: PeekList<T>, text: (item: T) => string): string {
+  const shown = list.shown.map(text).join(', ');
+  return list.more === 0 ? shown : `${shown}, ${t('MemoryPage.Card.More', { count: list.more })}`;
+}
+
+/** What a card says of the node read: the people around it. `null` while it is not read. */
 interface CardMore {
   readonly people: readonly string[];
-  readonly tools: readonly string[];
 }
 
 function moreOf(node: ProfileNode, self: string): CardMore {
@@ -111,7 +127,7 @@ function moreOf(node: ProfileNode, self: string): CardMore {
       }
     }
   }
-  return { people: [...names], tools: node.learned_from.map((from) => from.tool) };
+  return { people: [...names] };
 }
 
 /** Whether the element has come into view; once it has, it stays so. */
@@ -207,18 +223,12 @@ function ThingCard({
   );
   return (
     <Card
-      className={
-        thing.unstored === true ? styles.thingCard : `${styles.thingCard} ${styles.thingCardOpen}`
-      }
+      className={`${styles.thingCard} ${styles.thingCardOpen}`}
       data-kind={thing.kind}
       // The title is the button for the keyboard; a click anywhere on the card opens the page too.
-      onClick={
-        thing.unstored === true
-          ? undefined
-          : () => {
-              onOpen(thing.id);
-            }
-      }
+      onClick={() => {
+        onOpen(thing.id);
+      }}
     >
       <div ref={ref}>
         <CardHeader>
@@ -226,31 +236,44 @@ function ThingCard({
             <span className={styles.cardIcon} aria-hidden>
               <KindIcon kind={thing.kind} />
             </span>
-            {thing.unstored === true ? (
-              thing.name
-            ) : (
-              <Button
-                variant="link"
-                className={styles.cardOpen}
-                onClick={() => {
-                  onOpen(thing.id);
-                }}
-              >
-                {thing.name}
-              </Button>
-            )}
+            <Button
+              variant="link"
+              className={styles.cardOpen}
+              onClick={() => {
+                onOpen(thing.id);
+              }}
+            >
+              {thing.name}
+            </Button>
           </CardTitle>
-          {thing.unstored !== true && (
-            <CardAction>
+          <CardAction>
+            {thing.unstored === true ? (
+              <Badge size="xs" variant="ghost" data-source="time-tracker">
+                {t('MemoryPage.Card.TimeTracker')}
+              </Badge>
+            ) : (
               <Text typography="meta" tone="muted" render={<span />} className={styles.cardChanged}>
                 {agoText(card.changed, now)}
               </Text>
-            </CardAction>
-          )}
+            )}
+          </CardAction>
         </CardHeader>
         <CardContent>
           {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
           <dl className={styles.cardRows}>
+            {card.recent !== null && row(t('MemoryPage.Row.Recent'), weeksText(card.recent))}
+            {card.peek !== null &&
+              card.peek.tasks.shown.length > 0 &&
+              row(
+                t('MemoryPage.Row.Tasks'),
+                peekText(card.peek.tasks, (name) => name),
+              )}
+            {card.peek?.linked.map(({ kind, links }) => (
+              <div key={kind} className={styles.cardRow}>
+                <dt>{linkedTitle(kind)}</dt>
+                <dd>{peekText(links, (link) => `${link.name} ${trackerTime(link.minutes)}`)}</dd>
+              </div>
+            ))}
             {thing.status !== '' &&
               row(
                 t('MemoryPage.Row.Status'),
@@ -295,11 +318,6 @@ function ThingCard({
                 </span>
               )}
             </p>
-          )}
-          {more !== null && more.tools.length > 0 && (
-            <Text typography="meta" tone="muted" render={<p />} className={styles.cardFrom}>
-              {t('MemoryPage.Card.From', { tools: more.tools.join(', ') })}
-            </Text>
           )}
         </CardContent>
       </div>
@@ -514,7 +532,8 @@ export function MemoryPage({
   /** The pages opened one from another; the last one shows. */
   const [stack, setStack] = useState<readonly string[]>(thing === null ? [] : [thing]);
   const book = useMemo(
-    () => (state.kind === 'ready' ? buildBook(state.categories, state.tracked) : null),
+    () =>
+      state.kind === 'ready' ? buildBook(state.categories, state.tracked, state.matches) : null,
     [state],
   );
   // The first look lands on the space that has things, when work has none.
@@ -545,6 +564,11 @@ export function MemoryPage({
     state.kind === 'ready' ? (
       <>
         <CollectionLine collecting={state.collecting} onOpenSettings={onOpenSettings} />
+        {state.matching === 'unavailable' && (
+          <Alert id="memory-matching" role="status">
+            {t('MemoryPage.Tracked.Unmatched')}
+          </Alert>
+        )}
         {notice?.kind === 'deleted' && <ForgottenLine name={notice.name} />}
       </>
     ) : null;
@@ -607,10 +631,24 @@ export function MemoryPage({
                   }}
                 />
               )
+            ) : isTrackedId(open) ? (
+              <MemoryTracked
+                key={open}
+                page={trackedPageOf(book, open)}
+                backLabel={backLabel}
+                onBack={() => {
+                  setStack(stack.slice(0, -1));
+                }}
+                onOpen={(id) => {
+                  setStack([...stack, id]);
+                }}
+              />
             ) : (
               <MemoryThing
                 key={open}
                 id={open}
+                name={nameOf(open)}
+                tracked={trackedPartOf(book, open)}
                 profile={state}
                 backLabel={backLabel}
                 notice={notice}

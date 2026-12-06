@@ -5,8 +5,8 @@
 //!
 //! A task has a name the setup session gives from the session, a product, and an activity. The
 //! activity is one of the common list the app ships; any other name is no activity. It follows
-//! what the person did and never their role. The ticket and the project of a task are the ones
-//! the session already has.
+//! what the person did and never their role. The ticket of a task is the one the session already
+//! has; its project is the one of the person's profile the labeller chose, or else the session's.
 //!
 //! The labels come in `findings.json`, in `tasks`, one entry per session. The setup session writes
 //! them: the instruction in [`crate::chat::setup`] asks for them. A label is unvetted text of a
@@ -44,6 +44,9 @@ pub const MAX_TASKS: usize = 128;
 pub struct Task {
     pub name: String,
     pub product: String,
+    /// The project of the person's profile the work is for, as the profile spells it; empty when
+    /// the labeller found none, and the session's folder stands for it.
+    pub project: String,
     pub activity: String,
     /// The ticket the work is for, when the person's messages about it name one: an id, or empty.
     /// A task without one takes the ticket of its session.
@@ -150,6 +153,7 @@ pub fn parse(root: &Value) -> Tasks {
         let task = Task {
             name: text(entry, "name"),
             product: capitalized(&text(entry, "product")),
+            project: text(entry, "project"),
             // A ticket that is not in the form of an id is dropped, not trusted.
             ticket: entry
                 .get("ticket")

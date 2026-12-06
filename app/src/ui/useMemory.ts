@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { NodeResult, ProfileCategory } from '../memory-protocol';
+import type { MatchState, NameMatch, NodeResult, ProfileCategory } from '../memory-protocol';
 import { lostAgent as message } from './lost-agent';
-import { withOwned } from './memory-model';
-import { readTracked, sameName } from './memory-tracker';
+import { buildBook, matchRequestOf, withOwned } from './memory-model';
+import { NOT_CLASSIFIED, readTracked, sameName } from './memory-tracker';
 import type { Tracked } from './memory-tracker';
 
 /** How often the open page asks for the profile's version. */
@@ -39,6 +39,9 @@ function withoutForgotten(
   return {
     ...tracked,
     activities: tracked.activities.filter((name) => !forgotten.has(sameName(name))),
+    tasks: tracked.tasks.map((task) =>
+      forgotten.has(sameName(task.activity)) ? { ...task, activity: NOT_CLASSIFIED } : task,
+    ),
   };
 }
 
@@ -56,6 +59,16 @@ export type MemoryState =
        * or has not answered yet, and the profile then stands as it is.
        */
       readonly tracked: Tracked | null;
+      /**
+       * The agent's matches of the Time tracker's names to profile entries whose names differ;
+       * none while it has not answered.
+       */
+      readonly matches: readonly NameMatch[];
+      /**
+       * How the agent's matching stands: `unavailable` while its model failed and it waits to try
+       * again, which the page tells.
+       */
+      readonly matching: MatchState;
     };
 
 /** What the last forget came to; it stays until the next one. */
@@ -217,6 +230,59 @@ export function useMemory(): Memory {
     let trackerFailure = '';
     /** When the Time tracker was last read well; 0 until then, so a failed read is asked again. */
     let trackerReadAt = 0;
+    /** The profile last read, for the requests of the matches. */
+    let categories: readonly ProfileCategory[] = [];
+    /** The agent's matches, the request they answer, and whether to ask again for it. */
+    let matches: readonly NameMatch[] = [];
+    let matching: MatchState = 'done';
+    let matchKey = '';
+    let matchAgain = false;
+    /**
+     * Asks the agent to match the names left, when they or the entries changed, or when it did not
+     * answer them yet; answers whether the matches or how matching stands changed. A failure keeps
+     * the matches known, which count only where they still fit, and the next look asks again.
+     */
+    const askMatches = async (): Promise<boolean> => {
+      const before = JSON.stringify([matches, matching]);
+      const settle = (next: readonly NameMatch[], state: MatchState): boolean => {
+        matches = next;
+        matching = state;
+        return JSON.stringify([matches, matching]) !== before;
+      };
+      const request = tracked === null ? null : matchRequestOf(buildBook(categories, tracked));
+      const key = request === null ? '' : JSON.stringify(request);
+      if (request === null || request.kinds.length === 0) {
+        matchKey = key;
+        matchAgain = false;
+        return settle([], 'done');
+      }
+      if (key === matchKey && !matchAgain) {
+        return false;
+      }
+      let reply;
+      try {
+        reply = await window.constructAgent.matchMemoryNames(request);
+      } catch {
+        reply = null;
+      }
+      if (reply === null || !reply.ok) {
+        matchAgain = true;
+        return settle(matches, 'unavailable');
+      }
+      matchKey = key;
+      // While the agent asks the model, or after the model failed, the next look asks again.
+      matchAgain = reply.state === 'working' || reply.state === 'unavailable';
+      switch (reply.state) {
+        case 'working':
+          return settle(matches, matching === 'unavailable' ? 'unavailable' : 'working');
+        case 'unavailable':
+          return settle(matches, 'unavailable');
+        case 'done':
+          return settle(reply.matches, 'done');
+        default:
+          return settle([], reply.state);
+      }
+    };
     /** Asks the Time tracker again; answers whether what it counted is not what was known. */
     const readTracker = async (): Promise<boolean> => {
       const read = await readTracked(new Date());
@@ -235,6 +301,18 @@ export function useMemory(): Memory {
       const changed = JSON.stringify(next) !== JSON.stringify(tracked);
       tracked = next;
       return changed;
+    };
+    /** Shows what the Time tracker counted and the matches as they now are, when they changed. */
+    const publish = (changed: boolean): void => {
+      if (!changed || cancelled) {
+        return;
+      }
+      const [now, found, standing] = [tracked, matches, matching];
+      setState((current) =>
+        current.kind === 'ready'
+          ? { ...current, tracked: now, matches: found, matching: standing }
+          : current,
+      );
     };
     let loaded = false;
     let looking = false;
@@ -261,6 +339,7 @@ export function useMemory(): Memory {
         fail(profile.error);
         return;
       }
+      categories = profile.categories;
       loaded = true;
       // A version that cannot be read is a version no look will match, so the next look reads again.
       version = versionReply.ok ? versionReply.version : -1;
@@ -272,7 +351,14 @@ export function useMemory(): Memory {
         categories: profile.categories,
         collecting: settings.ok ? settings.collection.enabled : null,
         tracked,
+        matches,
+        matching,
       });
+      // The page shows with the matches known so far; the agent's answer follows when it comes.
+      const matched = await askMatches();
+      if (startedAt === deleted.current) {
+        publish(matched);
+      }
     };
     const look = async (): Promise<void> => {
       // A slow call is waited for, not stacked on.
@@ -300,16 +386,15 @@ export function useMemory(): Memory {
           loaded = false;
         } else if (reply.version !== version) {
           await load();
-        } else if (
-          Date.now() - trackerReadAt >= trackerPollMs &&
-          (await readTracker()) &&
-          !cancelled
-        ) {
-          // The week moved on, or a project got its first minutes: the profile is as it was.
-          const counted = tracked;
-          setState((current) =>
-            current.kind === 'ready' ? { ...current, tracked: counted } : current,
-          );
+        } else if (Date.now() - trackerReadAt >= trackerPollMs) {
+          // The days moved on, or a project got its first minutes: the profile is as it was.
+          const counted = await readTracker();
+          const matched = await askMatches();
+          publish(counted || matched);
+        } else if (matchAgain) {
+          // The agent is asking its model, or waits to try it again: its answer shows at the next
+          // look, not at the next read of the Time tracker. The agent keeps its own wait.
+          publish(await askMatches());
         }
       } catch (error) {
         fail(message(error));

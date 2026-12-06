@@ -593,3 +593,81 @@ describe('the erasure handlers', () => {
     });
   });
 });
+
+describe('the match handler', () => {
+  const request = {
+    kinds: [
+      {
+        kind: 'project',
+        names: ['construct'],
+        candidates: [{ id: 'p1', name: 'Construct Browser onboarding', summary: 'The app' }],
+      },
+    ],
+  };
+
+  it('sends the request to the agent and gives its matches', async () => {
+    await withHost(json('{}'), async (runtimeDir, _port, _seen, handlers) => {
+      const agent = await startFakeAgent(
+        () =>
+          JSON.stringify({
+            ok: true,
+            state: 'done',
+            matches: [{ kind: 'project', name: 'construct', id: 'p1' }],
+          }),
+        runtimeDir,
+      );
+      try {
+        expect(await handlers().match(request)).toEqual({
+          ok: true,
+          state: 'done',
+          matches: [{ kind: 'project', name: 'construct', id: 'p1' }],
+        });
+        expect(agent.lines).toEqual([`memory-match ${JSON.stringify(request)}`]);
+      } finally {
+        await agent.close();
+      }
+    });
+  });
+
+  it('refuses a request of another shape without calling the agent', async () => {
+    await withHost(json('{}'), async (runtimeDir, _port, _seen, handlers) => {
+      const agent = await startFakeAgent(() => '{}', runtimeDir);
+      try {
+        for (const bad of [
+          null,
+          { kinds: 'project' },
+          { kinds: [{ kind: 'person', names: [], candidates: [] }] },
+          { kinds: [{ kind: 'project', names: [''], candidates: [] }] },
+          { kinds: [{ kind: 'project', names: ['x'], candidates: [{ id: 'p1' }] }] },
+        ]) {
+          expect(await handlers().match(bad)).toMatchObject({ ok: false });
+        }
+        expect(agent.lines).toEqual([]);
+      } finally {
+        await agent.close();
+      }
+    });
+  });
+
+  it('answers a reply that is not matches as a failure', async () => {
+    await withHost(json('{}'), async (runtimeDir, _port, _seen, handlers) => {
+      const agent = await startFakeAgent(
+        () =>
+          JSON.stringify({
+            ok: true,
+            state: 'done',
+            matches: [{ kind: 'team', name: 'x', id: 'y' }],
+          }),
+        runtimeDir,
+      );
+      try {
+        expect(await handlers().match(request)).toEqual({
+          ok: false,
+          error: 'the agent reply is not the matches of the names',
+        });
+      } finally {
+        await agent.close();
+      }
+    });
+  });
+});
