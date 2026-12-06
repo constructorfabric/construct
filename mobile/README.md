@@ -624,7 +624,10 @@ Android emulator is not part of this: the Android scripts use the emulator you s
 copy reads the facts, the chats and the dashboard in three steps and reports how many items each step has
 copied, and how many there are once the step knows (the facts and the numbers are counted as their pages come).
 After that a check asks the computer for a token of each part and copies only the parts whose token
-changed (a chat is read from the item the copy already has). What the sync reads is applied in one
+changed (a chat is read from the item the copy already has). A chat that began on the phone is never read
+whole and replaced, but when the computer goes on in it, the lines it adds after the ones the phone sent are read
+the same way and follow them; the chat stays one of the phone, and its next turns on the phone follow those lines.
+What the sync reads is applied in one
 transaction, so a reader of the copy sees it as it was or as it is, never between; what the computer no
 longer has is removed from the copy. Emptying the copy (another computer, or an erase on the computer) is a
 transaction of its own that commits first, so a refill that is cut leaves the copy empty, as the computer is.

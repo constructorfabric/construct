@@ -386,6 +386,34 @@ fn a_phone_that_has_seen_the_computers_turns_goes_on_in_the_same_chat() {
 }
 
 #[test]
+fn a_chat_of_the_phone_the_computer_went_on_in_gives_the_phone_the_new_lines() {
+    let rig = Rig::new();
+    rig.push(PHONE_CHAT, None, &FIRST[..2]);
+    let before = rig.ask(&json!({ "cmd": "sync-check" }))["tokens"]["chats"].clone();
+
+    rig.type_on_the_computer(PHONE_CHAT, "Which shelf was that?");
+
+    // The chat is still the phone's by origin, and counts the computer's lines too: the phone holds
+    // two and reads from there.
+    let listed = rig.listed_chat(PHONE_CHAT);
+    assert_eq!(listed["origin"], "phone");
+    assert_eq!(listed["count"], 4);
+    let after = rig.ask(&json!({ "cmd": "sync-chat", "id": PHONE_CHAT, "after": 2 }));
+    assert_eq!(after["ok"], true, "{after}");
+    let items = after["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["role"], "user");
+    assert_eq!(items[0]["text"], "Which shelf was that?");
+    assert_eq!(items[1]["role"], "assistant");
+    assert_eq!(items[1]["text"], "ok");
+    // The phone finds the place its next turn follows by the time of the last line it was given.
+    assert_eq!(items[1]["time"], rig.last_time(PHONE_CHAT));
+    // The change is told: the token of the chats moved, so a phone that is open copies them again.
+    let now = rig.ask(&json!({ "cmd": "sync-check" }))["tokens"]["chats"].clone();
+    assert_ne!(before, now);
+}
+
+#[test]
 fn both_sides_adding_turns_makes_a_fork_and_the_computers_chat_is_unchanged() {
     let rig = Rig::new();
     let id = rig.type_on_the_computer("", "What is the plan for Monday?");

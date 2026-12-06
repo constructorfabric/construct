@@ -32,8 +32,10 @@ data class SyncRecord(
 /**
  * A chat as the copy holds it, for reading the computer's list against it. [items] is how many lines of it the
  * computer holds, which decides what is still to be fetched. [timed] is false for a chat copied before the lines had
- * times: it is fetched again whole, because the computer finds a line by its time. A [kept] chat is not read: it began
- * on the phone, the person deleted it, or the phone has lines in it the computer does not hold yet.
+ * times: it is fetched again whole, because the computer finds a line by its time. A [kept] chat is not read: the
+ * person deleted it, or the phone has lines in it the computer does not hold yet. A [phone] chat began on the phone: it
+ * is never read whole and replaced, but the lines the computer added after the ones the phone sent are read and follow
+ * them.
  */
 data class ChatOnCopy(
     val id: String,
@@ -41,6 +43,7 @@ data class ChatOnCopy(
     val items: Int,
     val timed: Boolean = true,
     val kept: Boolean = false,
+    val phone: Boolean = false,
 )
 
 /** One line of a chat of the computer, with its time as the computer gave it (empty when it gave none). */
@@ -52,8 +55,9 @@ class CopiedLine(
 /**
  * A chat of the computer. [lines] are the lines from position [from] on: with 0, they are the whole chat and
  * replace what the copy holds; with more, they continue what the copy holds, which must be exactly [from] lines.
- * A null [time] keeps the time the copy holds. [origin] is how the computer says the chat began (`computer` or
- * `continued`). A chat the computer deleted has a [deletedAt] and no lines.
+ * A null [time] keeps the time the copy holds. [origin] is how the computer says the chat began (`computer`, `phone` or
+ * `continued`). A chat the computer deleted has a [deletedAt] and no lines. The lines of a chat that began on the phone
+ * only ever continue it (they are the computer's lines after the ones the phone sent): they never replace its own.
  */
 class ChatUpdate(
     val id: String,

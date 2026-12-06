@@ -325,7 +325,8 @@ class CopyStore(
                     title = title,
                     items = sent.toInt(),
                     timed = timed,
-                    kept = origin == PHONE_ORIGIN || deleted || unsent,
+                    kept = deleted || unsent,
+                    phone = origin == PHONE_ORIGIN,
                 )
             }.executeAsList()
 
@@ -557,9 +558,44 @@ class CopyStore(
             removeLinesOf(chat.id)
             if (row == null) queries.saveConversation(chat.id, "", deletedAt)
             queries.markDeleted(deletedAt, 0, chat.id)
+        } else if (row != null && row.origin == PHONE_ORIGIN) {
+            if (continuesPhoneChat(chat, row)) continuePhoneChat(chat)
         } else if (!writtenByThePhone(chat.id, row)) {
             writeChat(chat)
         }
+    }
+
+    /**
+     * Whether the lines of the update are the computer's lines of a chat of the phone, after exactly the lines the
+     * phone sent. Any other update does not touch the chat: what the phone wrote meanwhile is sent at the next sync,
+     * and the computer's lines are read after it.
+     */
+    private fun continuesPhoneChat(
+        chat: ChatUpdate,
+        row: ChatRow,
+    ): Boolean =
+        chat.lines.isNotEmpty() &&
+            row.deletedAt == null &&
+            chat.from == row.sent &&
+            queries.messageCount(chat.id).executeAsOne() == row.sent.toLong()
+
+    /**
+     * The person went on in a chat of the phone on the computer: its lines follow the phone's, and each turn is a
+     * record too, which is what the phone's answer is given as the history of the chat. The chat stays the phone's own.
+     */
+    private fun continuePhoneChat(chat: ChatUpdate) {
+        val held = chat.from.toLong()
+        val lines =
+            chat.lines.mapIndexed { index, line ->
+                StoredLine(held + index, line.message.role, line.message.text, line.time.ifEmpty { null })
+            }
+        lines.forEach { queries.saveMessage(chat.id, it.position, it.role.name, it.text, it.time) }
+        val records = chatRecords(chat.id).size
+        turnRecords(chat.id, lines).forEachIndexed { index, record ->
+            queries.saveRecord(chat.id, (records + index).toLong(), record)
+        }
+        queries.setSent(held + lines.size, chat.id)
+        chat.time?.let { queries.updateConversationTime(it, chat.id) }
     }
 
     /**
