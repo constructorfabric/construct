@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod suggest_support;
+
 use async_trait::async_trait;
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
@@ -21,6 +23,7 @@ use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo};
 use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
 use serde_json::{Value, json};
+use suggest_support::{NAME, name_the_person};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -53,7 +56,7 @@ fn now() -> String {
 /// A request with no link in it, so that only the sessions decide where a run goes.
 fn request(extra: &Value) -> String {
     let mut item = json!({
-        "record": 0, "kind": "request", "from": "Anna",
+        "record": 0, "kind": "request", "from": "Anna", "to": NAME,
         "what": "Fix the export",
         "quote": "please fix the export",
         "line": "I would fix the export and open a pull request.",
@@ -103,6 +106,7 @@ impl Rig {
             script.clone(),
             Config::default(),
         );
+        name_the_person(&suggest);
         Self {
             root,
             atlas,
@@ -462,6 +466,7 @@ async fn the_answerer_is_told_of_the_task_of_a_known_suggestion() {
         spy.clone(),
         Config::default(),
     );
+    name_the_person(&suggest);
     for session in ["s1", "s2"] {
         suggest.offer(&Turn {
             tool: "claude-code".into(),

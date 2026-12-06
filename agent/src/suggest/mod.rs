@@ -15,6 +15,12 @@
 //! the time and a quote), one line of what Construct would do, and the options that fit, each
 //! with a line of what it does; Dismiss is always one of them.
 //!
+//! A request is for the person only when it asks them: the answerer is told the person's names
+//! (their own node in the profile, and the computer's user) and says whom each request asks. The
+//! host keeps a request that asks the person (by name, a mention, a direct message or an
+//! assignment) and drops one that asks someone else or no one by name ("we need to do X"). An
+//! idea is kept only when it is the person's own.
+//!
 //! The same request seen again is the same suggestion (one id, from its kind, who asked and what;
 //! the answerer is shown the known ones to name a repeat). A dismissed or closed one stays, so it
 //! does not come back. Turns of runs ([`Suggester::ignore`]), turns typed by no person and the
@@ -23,6 +29,7 @@
 //! not found in the record is replaced by its start, a task or a fact is kept only in the shape
 //! it must have, and "a later session did it" must name a later turn. No record text goes to a log, an error or the status.
 
+pub mod person;
 pub mod profile;
 pub mod run;
 pub mod store;
@@ -166,6 +173,8 @@ struct Inner {
     totals: std::sync::Mutex<Totals>,
     /// The person's clock, when the host sets one; else the machine's local time.
     clock: std::sync::OnceLock<Clock>,
+    /// The names of the computer's user, when the host sets them; else this computer's.
+    user: std::sync::OnceLock<Vec<String>>,
 }
 
 /// The current time in the person's own zone.
@@ -274,6 +283,7 @@ impl Suggester {
                 passes: std::sync::Mutex::new(VecDeque::new()),
                 totals: std::sync::Mutex::new(Totals::default()),
                 clock: std::sync::OnceLock::new(),
+                user: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -304,6 +314,23 @@ impl Suggester {
             .clock
             .get()
             .map_or_else(|| chrono::Local::now().fixed_offset(), |clock| clock())
+    }
+
+    /// Sets the names of the computer's user, in place of this computer's (tests). Set once; a
+    /// second call does nothing.
+    pub fn set_user(&self, names: Vec<String>) {
+        let _ = self.inner.user.set(names);
+    }
+
+    /// Every name the person goes by: their own node in the profile, and the computer's user.
+    async fn names(&self) -> Vec<String> {
+        let profile = self.inner.profile.get().cloned();
+        let named =
+            tokio::task::spawn_blocking(move || profile.map(|p| p.names()).unwrap_or_default())
+                .await
+                .unwrap_or_default();
+        let user = self.inner.user.get_or_init(person::computer_user);
+        person::names(named, user)
     }
 
     /// The things of the profile a suggestion can link to; none without a host or when it cannot
@@ -525,9 +552,13 @@ impl Suggester {
         outcome.asked = batch.len();
         let known = inner.store.all();
         let things = self.things().await;
+        let names = self.names().await;
         let answer = inner
             .ask
-            .ask(&system_text(), &user_text(&batch, &known, &things, &now))
+            .ask(
+                &system_text(),
+                &user_text(&batch, &known, &things, &now, &names),
+            )
             .await;
         let text = match answer {
             Answer::Text(text) => text,
@@ -564,6 +595,11 @@ impl Suggester {
                 .and_then(date_of)
                 .is_none_or(|d| d >= today)
         });
+        // A request is the person's only when it asks them, and an idea only when it is their
+        // own. What is dropped here does not count against the most an answer may add.
+        found
+            .suggestions
+            .retain(|item| is_the_persons(item, &names));
         self.keep(epoch, &batch, &known, &things, found, &mut outcome);
         outcome
     }
@@ -1238,6 +1274,20 @@ fn date_of(text: &str) -> Option<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()
 }
 
+/// Whether an item the answerer found is the person's: a request must ask them, by one of their
+/// names, and an idea must be their own (said by them, or by no one else). What is no suggestion
+/// is left for `keep` to skip.
+fn is_the_persons(item: &Item, names: &[String]) -> bool {
+    match item.kind {
+        Some(Kind::Request) => person::is_named(names, item.to.as_deref().unwrap_or_default()),
+        Some(Kind::Idea) => {
+            let from = item.from.trim();
+            from.is_empty() || from.eq_ignore_ascii_case("you") || person::is_named(names, from)
+        }
+        None => true,
+    }
+}
+
 /// The id of a suggestion: its kind, who asked and what, in lower case words only.
 #[must_use]
 pub fn id_of(kind: Kind, from: &str, what: &str) -> String {
@@ -1440,6 +1490,9 @@ struct Item {
     kind: Option<Kind>,
     #[serde(default)]
     from: String,
+    /// Whom a request asks: the person's name as they were told it, when it asks them.
+    #[serde(default)]
+    to: Option<String>,
     #[serde(default)]
     what: String,
     #[serde(default)]
@@ -1517,11 +1570,16 @@ fn system_text() -> String {
     format!(
         "You read what a person typed in their tools (coding assistants, chats) and find what they \
          should act on. Two kinds count:\n\
-         - \"request\": a colleague or someone else asks the person for something (the person only \
-         passes it on, or it is quoted).\n\
+         - \"request\": a colleague or someone else asks the person for something, and the person \
+         is the one asked: by their name, by a mention, in a direct message to them, or by a task \
+         assigned to them (the person only passes it on, or it is quoted).\n\
          - \"idea\": the person says they will do something (\"let's do X tomorrow\") and no later \
-         turn shows a session on X.\n\
+         turn shows a session on X. It is the person's own: what someone else says they will do \
+         is no idea.\n\
          The person's own instructions to an assistant are neither. Say nothing for them.\n\
+         The names of the person come first, below. A request to someone else is none. \"We need \
+         to do X\", or a request to a group, asks no one by name and is none. Say nothing for \
+         them.\n\
          A record that says \"window text\" was not typed by the person: it is all the text of a \
          window they had in front of them (a chat, a tracker page with its comments, a mail, a \
          document), with the page's menus and other items in it. Read it for the same two kinds: a \
@@ -1532,8 +1590,10 @@ fn system_text() -> String {
          record.\n\
          Answer with one JSON object only: {{\"suggestions\": [...], \"done\": [...]}}.\n\
          Each suggestion: {{\"record\": <number of the record>, \"kind\": \"request\"|\"idea\", \
-         \"from\": \"<who asked; \\\"you\\\" for an idea>\", \"what\": \"<what is asked, one \
-         sentence>\", \"quote\": \"<the words of the record>\", \"line\": \"<one line of what you \
+         \"from\": \"<who asked; \\\"you\\\" for an idea>\", \"to\": \"<whom a request asks: the \
+         person's name exactly as listed, when it asks the person>\", \"what\": \"<who asks the \
+         person to do what, one sentence; what the person will do for an idea>\", \
+         \"quote\": \"<the words of the record>\", \"line\": \"<one line of what you \
          would do>\", \"options\": [{{\"id\": \"{DO_IT}\"|\"{CREATE_TASK}\"|\"{ADD_ITEM}\", \
          \"does\": \"<one line of what it does>\"}}], \"links\": [\"<id of a thing of the \
          profile it is about>\"], \"facts\": [{{\"kind\": \"<one word>\", \"name\": \"<what \
@@ -1567,9 +1627,18 @@ fn user_text(
     known: &[Suggestion],
     things: &[Link],
     now: &chrono::DateTime<chrono::FixedOffset>,
+    names: &[String],
 ) -> String {
-    let mut out = format!(
-        "The person's current date and time: {} ({}, UTC{}).\n\nProfile:\n",
+    let mut out = String::from("The person:\n");
+    if names.is_empty() {
+        out.push_str("- names: (none known)\n");
+    }
+    for name in names {
+        let _ = writeln!(out, "- name: {}", flat(name));
+    }
+    let _ = write!(
+        out,
+        "- current date and time: {} ({}, UTC{})\n\nProfile:\n",
         now.format("%Y-%m-%d %H:%M"),
         now.format("%A"),
         now.format("%:z")

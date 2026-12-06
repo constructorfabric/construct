@@ -1,5 +1,5 @@
 //! What a suggestion needs of the person's profile: the things in it that a suggestion can be
-//! about (read by their ids), and a way to keep a statement in it.
+//! about (read by their ids), the names the person goes by, and a way to keep a statement in it.
 
 use serde_json::Value;
 
@@ -12,11 +12,19 @@ pub const KINDS: [&str; 5] = ["person", "project", "product", "ticket", "commitm
 /// The fields a node of these kinds is named by, in order.
 const NAME_FIELDS: [&str; 4] = ["name", "title", "id", "text"];
 const MAX_NAME: usize = 120;
+/// The kind of the node that is the person themselves, named by its `name`.
+const ME: &str = "me";
 
 /// What the host of the person's profile gives. Blocking: the agent's own calls to the host are.
 pub trait Profile: Send + Sync {
     /// The things a suggestion can link to; `None` when the profile cannot be read now.
     fn things(&self) -> Option<Vec<Link>>;
+
+    /// The names the person goes by in the profile (its own node of them); none when it has no
+    /// name for them or cannot be read now.
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Keeps the statements (one to a line) in the profile through the facts route, and says how
     /// many facts the host stored.
@@ -61,14 +69,36 @@ pub fn things_of(body: &Value) -> Vec<Link> {
     out
 }
 
+/// The names of the person in a profile read: the name of their own node (the one of kind `me`).
+#[must_use]
+pub fn names_of(body: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for category in body["categories"].as_array().into_iter().flatten() {
+        for fact in category["facts"].as_array().into_iter().flatten() {
+            if fact["entity_kind"].as_str() != Some(ME) {
+                continue;
+            }
+            let Some(name) = fact["value"]["name"].as_str().map(str::trim) else {
+                continue;
+            };
+            let name: String = name.chars().take(MAX_NAME).collect();
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
 /// The profile of the running host, read and written through its routes.
 pub struct HostProfile {
     pub link: crate::chat::Link,
     pub manager: crate::manage::Manager,
 }
 
-impl Profile for HostProfile {
-    fn things(&self) -> Option<Vec<Link>> {
+impl HostProfile {
+    /// The profile as the host gives it; none when there is no host or it does not answer.
+    fn read(&self) -> Option<Value> {
         let connection = self.link.get()?;
         let mut response = crate::host::loopback_agent(std::time::Duration::from_secs(5))
             .get(&connection.subject_url("profile"))
@@ -78,8 +108,17 @@ impl Profile for HostProfile {
         if response.status().as_u16() != 200 {
             return None;
         }
-        let body: Value = serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()?;
-        Some(things_of(&body))
+        serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()
+    }
+}
+
+impl Profile for HostProfile {
+    fn things(&self) -> Option<Vec<Link>> {
+        self.read().map(|body| things_of(&body))
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.read().map(|body| names_of(&body)).unwrap_or_default()
     }
 
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Result<u64, String> {
