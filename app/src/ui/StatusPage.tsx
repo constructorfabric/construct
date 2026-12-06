@@ -241,7 +241,7 @@ function ScreenRow({
           state={screen.state}
           variant={toneVariants[screenTones[screen.state]]}
         >
-          {t(`StatusPage.Screen.${screen.state}`)}
+          {t(`StatusPage.ScreenState.${screen.state}`)}
         </StateBadge>
       }
     >
@@ -278,7 +278,7 @@ function ConnectorRow({
           state={connector.state}
           variant={connectorVariants[connector.state]}
         >
-          {t(`StatusPage.Connector.${connector.state}`)}
+          {t(`StatusPage.ConnectorState.${connector.state}`)}
         </StateBadge>
       }
     >
