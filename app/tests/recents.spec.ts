@@ -1,4 +1,4 @@
-import { rows } from './chat-helpers';
+import { ask, assistant, configure, rows, test as chatTest } from './chat-helpers';
 import { settingsReply } from './dashboard-shared';
 import { expect, test } from './fixtures';
 import { newHost, withHostAndAgent } from './memory-host';
@@ -71,3 +71,44 @@ test('Recents has no Show more when every chat is shown, and no label when there
     await expect(page.getByText('Recents', { exact: true })).toHaveCount(0);
   });
 });
+
+chatTest(
+  'Recents keeps a chat that is answering when the list is cut, and is cut to five again when it is done',
+  async ({ page, provider }) => {
+    provider.scripts = [
+      { chunks: ['Alpha ', 'goes ', 'on.'], pauseMs: 0, holdAt: 1 },
+      ...Array.from({ length: 6 }, (_, index) => ({
+        chunks: [`Answer ${String(index + 2)}.`],
+        pauseMs: 0,
+      })),
+    ];
+    await configure(page, { address: provider.url });
+    await ask(page, 'question 1');
+    await expect(assistant(page)).toHaveText('Alpha');
+    for (let number = 2; number <= 7; number += 1) {
+      await page.locator('#chat-new').click();
+      await ask(page, `question ${String(number)}`);
+      await expect(assistant(page)).toHaveText(`Answer ${String(number)}.`);
+    }
+
+    // Seven chats, the oldest still answering: five newest and the answering one are shown.
+    const toggle = page.locator('#chat-show-more');
+    await expect(toggle).toHaveText('Show more');
+    await expect(rows(page)).toHaveCount(6);
+    const first = rows(page).filter({ hasText: 'question 1' });
+    await expect(first).toHaveCount(1);
+    await expect(first.locator('[data-row-status]')).toHaveText('Answering');
+
+    await toggle.click();
+    await expect(rows(page)).toHaveCount(7);
+    await toggle.click();
+    await expect(rows(page)).toHaveCount(6);
+    await expect(first).toHaveCount(1);
+
+    // When the answer ends the chat is the newest one, and the list is cut to five again.
+    provider.release();
+    await expect(first.locator('[data-row-status]')).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(5);
+    await expect(rows(page).filter({ hasText: 'question 2' })).toHaveCount(0);
+  },
+);
