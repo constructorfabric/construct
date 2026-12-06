@@ -2,12 +2,14 @@ import { useState } from 'react';
 import type { AgentStatus } from '../agent-status';
 
 /**
- * Where the first-run walk-through stands. `pick`: the question of what may be read, and nothing
+ * Where the first-run walk-through stands. `start`: the greeting and the question whether to set
+ * Construct up now; nothing is collected. `later`: the answer was Later, nothing is saved and the
+ * question comes back at the next start. `pick`: the question of what may be read, and nothing
  * is collected until it is answered. `connect`: the answer was Allow, and the tools it names are
  * shown with how they stand. `read`: the first read of the recent sessions, which the person
  * starts. `declined`: the answer was no, and the walk-through ends there.
  */
-export type OnboardingStage = 'pick' | 'connect' | 'read' | 'declined';
+export type OnboardingStage = 'start' | 'later' | 'pick' | 'connect' | 'read' | 'declined';
 
 export interface OnboardingState {
   readonly stage: OnboardingStage;
@@ -22,6 +24,10 @@ export interface OnboardingState {
   /** Saves the answer: Allow with the sources kept on, or no collection at all. */
   readonly answer: (allow: boolean) => Promise<void>;
   readonly toRead: () => void;
+  /** Yes to the first question: on to the question of what may be read. */
+  readonly begin: () => void;
+  /** Later to the first question: nothing is saved. */
+  readonly later: () => void;
 }
 
 /**
@@ -37,10 +43,10 @@ export function useOnboarding(
   status: AgentStatus | null,
 ): OnboardingState {
   const asked = sources ?? [];
-  const [stage, setStage] = useState<OnboardingStage>('pick');
-  // Every source starts on; only the ones the person switched are kept here.
+  const [stage, setStage] = useState<OnboardingStage>('start');
+  // Every source starts off, as in the design; only the ones the person ticked are kept here.
   const [switched, setSwitched] = useState<Record<string, boolean>>({});
-  const chosen = Object.fromEntries(asked.map((source) => [source, switched[source] ?? true]));
+  const chosen = Object.fromEntries(asked.map((source) => [source, switched[source] ?? false]));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // An Allow that turns the saved switch from off to on needs the agent's Construct host, and the
@@ -77,5 +83,7 @@ export function useOnboarding(
     starting,
     answer,
     toRead: () => setStage('read'),
+    begin: () => setStage('pick'),
+    later: () => setStage('later'),
   };
 }

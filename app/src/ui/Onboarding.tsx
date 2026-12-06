@@ -1,23 +1,44 @@
 import {
   Alert,
+  Badge,
   Bubble,
   BubbleContent,
   Button,
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
   Message,
   MessageContent,
+  Progress,
+  Questionnaire,
+  QuestionnaireActions,
+  QuestionnaireChoice,
+  QuestionnaireChoiceDescription,
+  QuestionnaireChoices,
+  QuestionnaireDescription,
+  QuestionnaireError,
+  QuestionnaireItem,
+  QuestionnaireSubmit,
+  QuestionnaireTitle,
   Spinner,
   Text,
 } from '@gears-frontx/ui-kit';
-import { Fragment, useEffect } from 'react';
-import type { ReactNode } from 'react';
+import { BookOpen, Clock } from 'lucide-react';
+import type { FormEvent, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import { isRunning } from '../dashboard-setup-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
-import { StatusRow } from './components/StatusRow';
-import { SwitchRow } from './components/SwitchRow';
 import { connectorName } from './connector-name';
-import { connectorTones, screenTones } from './state-tones';
 import { OutcomeMessage } from './ModelSettingsForm';
 import type { OnboardingState } from './useOnboarding';
 import { useDashboardSetup } from './useDashboardSetup';
@@ -41,7 +62,7 @@ function Say({ children }: { readonly children: ReactNode }): ReactNode {
   return (
     <Message align="start" data-role="assistant">
       <MessageContent>
-        <Bubble variant="ghost" align="start">
+        <Bubble variant="outline" align="start">
           <BubbleContent className={styles.answerText}>{children}</BubbleContent>
         </Bubble>
       </MessageContent>
@@ -49,7 +70,104 @@ function Say({ children }: { readonly children: ReactNode }): ReactNode {
   );
 }
 
-/** The question: every source the agent lists, each on. Nothing is saved until the answer. */
+/** What the person answered, on the right, once a question is answered. */
+function Answer({
+  id,
+  children,
+}: {
+  readonly id: string;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <Message align="end" data-role="user" id={id}>
+      <MessageContent>
+        <Bubble variant="default" align="end">
+          <BubbleContent className={styles.answerText}>{children}</BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </Message>
+  );
+}
+
+/** The colour and short mark of each tool's tile; another tool gets a grey one with its first letter. */
+const tiles: Readonly<Record<string, readonly [string, string]>> = {
+  claude_code: ['#d97757', 'CC'],
+  codex: ['#1f2937', 'Cx'],
+  chatgpt: ['#10a37f', 'GPT'],
+  claude_app: ['#d97757', 'C'],
+  screen: ['#64748b', 'Aw'],
+};
+
+function Tile({ source, label }: { readonly source: string; readonly label: string }): ReactNode {
+  const [color, mark] = tiles[source] ?? ['#64748b', label.slice(0, 1).toUpperCase()];
+  return (
+    <span className={styles.onboardingTile} style={{ background: color }} aria-hidden="true">
+      {mark}
+    </span>
+  );
+}
+
+function sourceLabel(source: string): string {
+  return isKnown(source) ? t(knownSources[source][0]) : source;
+}
+
+const startChoices = ['yes', 'later', 'never'] as const;
+
+/** The greeting and the first question: set Construct up now, later, or never. Nothing is saved yet. */
+function Start({ onboarding }: { readonly onboarding: OnboardingState }): ReactNode {
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const answer = new FormData(event.currentTarget).get('onboarding-start');
+    if (answer === 'yes') {
+      onboarding.begin();
+    } else if (answer === 'later') {
+      onboarding.later();
+    } else if (answer === 'never') {
+      void onboarding.answer(false);
+    }
+  };
+  return (
+    <div id="onboarding-start" className={styles.onboardingStep}>
+      <Card size="sm">
+        <CardContent>
+          <Questionnaire
+            items={[
+              {
+                name: 'onboarding-start',
+                choices: startChoices.map((value) => ({ value })),
+                required: true,
+              },
+            ]}
+            shortcuts="letters"
+            onSubmit={submit}
+          >
+            <QuestionnaireItem name="onboarding-start" required>
+              <QuestionnaireTitle>{t('Onboarding.Start.Question')}</QuestionnaireTitle>
+              <QuestionnaireChoices>
+                {startChoices.map((value) => (
+                  <QuestionnaireChoice key={value} value={value} id={`onboarding-start-${value}`}>
+                    {t(`Onboarding.Start.${value}`)}
+                  </QuestionnaireChoice>
+                ))}
+              </QuestionnaireChoices>
+              <QuestionnaireError />
+            </QuestionnaireItem>
+            <QuestionnaireActions>
+              <QuestionnaireSubmit id="onboarding-start-continue">
+                {t('Onboarding.Continue')}
+              </QuestionnaireSubmit>
+            </QuestionnaireActions>
+          </Questionnaire>
+        </CardContent>
+      </Card>
+      {onboarding.error === null ? null : (
+        <OutcomeMessage id="consent-error" outcome={{ kind: 'error', text: onboarding.error }} />
+      )}
+    </div>
+  );
+}
+
+/** The question: what may be read. Every source the agent lists, none ticked. Nothing is saved until the answer. */
 function Pick({
   onboarding,
   status,
@@ -58,31 +176,58 @@ function Pick({
   readonly status: AgentStatus | null;
 }): ReactNode {
   const { sources, chosen, saving, error, starting } = onboarding;
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    void onboarding.answer(true);
+  };
   return (
     <div id="onboarding-pick" className={styles.onboardingStep}>
-      <Say>
-        <strong>{t('Onboarding.Pick.Title')}</strong>
-        <br />
-        {t('Onboarding.Pick.Text')}
-      </Say>
-      <div className={styles.consentSources}>
-        {sources.map((source) => {
-          const on = chosen[source] ?? false;
-          return (
-            <Fragment key={source}>
-              <SwitchRow
-                id={`consent-${source.replaceAll('_', '-')}`}
-                label={isKnown(source) ? t(knownSources[source][0]) : source}
-                description={isKnown(source) ? t(knownSources[source][1]) : undefined}
-                checked={on}
-                disabled={saving}
-                onChange={(next) => onboarding.choose(source, next)}
-              />
-              {source === 'screen' && on && <ScreenGrants status={status} />}
-            </Fragment>
-          );
-        })}
-      </div>
+      <Card size="sm">
+        <CardContent>
+          <Questionnaire
+            items={[
+              {
+                name: 'onboarding-read',
+                choices: sources.map((value) => ({ value })),
+                required: true,
+              },
+            ]}
+            shortcuts="letters"
+            onSubmit={submit}
+          >
+            <QuestionnaireItem name="onboarding-read" multiple required>
+              <QuestionnaireTitle>{t('Onboarding.Pick.Question')}</QuestionnaireTitle>
+              <QuestionnaireDescription>{t('Onboarding.Pick.Hint')}</QuestionnaireDescription>
+              <QuestionnaireChoices>
+                {sources.map((source) => (
+                  <QuestionnaireChoice
+                    key={source}
+                    value={source}
+                    id={`consent-${source.replaceAll('_', '-')}`}
+                    checked={chosen[source] ?? false}
+                    disabled={saving}
+                    onChange={(event) => onboarding.choose(source, event.currentTarget.checked)}
+                  >
+                    {sourceLabel(source)}
+                    {isKnown(source) ? (
+                      <QuestionnaireChoiceDescription>
+                        {t(knownSources[source][1])}
+                      </QuestionnaireChoiceDescription>
+                    ) : null}
+                  </QuestionnaireChoice>
+                ))}
+              </QuestionnaireChoices>
+              <QuestionnaireError />
+            </QuestionnaireItem>
+            <QuestionnaireActions>
+              <QuestionnaireSubmit id="consent-allow" disabled={saving || starting}>
+                {t('Onboarding.Continue')}
+              </QuestionnaireSubmit>
+            </QuestionnaireActions>
+          </Questionnaire>
+        </CardContent>
+      </Card>
+      {chosen.screen === true ? <ScreenGrants status={status} /> : null}
       <Text tone="muted" className={styles.detail}>
         {t('Onboarding.Pick.Afterwards')}
       </Text>
@@ -94,23 +239,110 @@ function Pick({
       {error === null ? null : (
         <OutcomeMessage id="consent-error" outcome={{ kind: 'error', text: error }} />
       )}
-      <div className={styles.onboardingActions}>
-        <Button
-          id="consent-not-now"
-          variant="outline"
-          disabled={saving}
-          onClick={() => void onboarding.answer(false)}
-        >
-          {t('Consent.NotNow')}
-        </Button>
-        <Button
-          id="consent-allow"
-          disabled={saving || starting}
-          onClick={() => void onboarding.answer(true)}
-        >
-          {t('Consent.Allow')}
-        </Button>
-      </div>
+    </div>
+  );
+}
+
+/** How one tool stands in the agent's own status, as the badge at the end of its row. */
+function ToolBadge({
+  state,
+  failed,
+  word,
+}: {
+  readonly state: 'waiting' | 'connected' | 'failed' | 'other';
+  readonly failed?: boolean;
+  readonly word: string;
+}): ReactNode {
+  if (state === 'waiting') {
+    return (
+      <Badge variant="secondary">
+        <Spinner compact role="presentation" aria-label={undefined} /> {word}
+      </Badge>
+    );
+  }
+  return (
+    <Badge
+      variant={state === 'connected' ? 'success' : failed === true ? 'danger' : 'secondary'}
+      dot
+    >
+      {word}
+    </Badge>
+  );
+}
+
+/** One tool of the connect step: its tile, its name and how it stands. */
+function ToolRow({
+  source,
+  status,
+}: {
+  readonly source: string;
+  readonly status: AgentStatus | null;
+}): ReactNode {
+  const name = source.replaceAll('_', '-');
+  const label = isKnown(source) ? sourceLabel(source) : connectorName(name);
+  const running = status?.state === 'running' ? status : null;
+  let badge: ReactNode;
+  let reason: string | undefined;
+  if (source === 'screen') {
+    const screen = running?.screen;
+    if (screen === undefined) {
+      badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Waiting')} />;
+    } else {
+      reason = screen.state === 'failed' ? screen.reason : undefined;
+      badge = (
+        <ToolBadge
+          state={screen.state === 'collecting' ? 'connected' : 'other'}
+          failed={screen.state === 'failed' || screen.state === 'needs_permission'}
+          word={
+            screen.state === 'collecting'
+              ? t('Onboarding.Connect.Connected')
+              : t(`StatusPage.ScreenState.${screen.state}`)
+          }
+        />
+      );
+    }
+  } else {
+    const connector = running?.connectors?.find((one) => one.name === name);
+    if (connector === undefined) {
+      badge = <ToolBadge state="waiting" word={t('Onboarding.Connect.Waiting')} />;
+    } else if (connector.notInstalled) {
+      badge = <ToolBadge state="other" word={t('Onboarding.Connect.NotInstalled')} />;
+    } else {
+      reason = connector.state === 'failed' ? connector.reason : undefined;
+      badge = (
+        <ToolBadge
+          state={connector.state === 'off' || connector.state === 'failed' ? 'other' : 'connected'}
+          failed={connector.state === 'failed'}
+          word={
+            connector.state === 'off' || connector.state === 'failed'
+              ? t(`StatusPage.ConnectorState.${connector.state}`)
+              : t('Onboarding.Connect.Connected')
+          }
+        />
+      );
+    }
+  }
+  return (
+    <div role="listitem" data-source={name}>
+      <Item size="sm" id={`onboarding-tool-${name}`}>
+        <ItemMedia>
+          <Tile source={source} label={label} />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>{label}</ItemTitle>
+        </ItemContent>
+        <ItemActions>{badge}</ItemActions>
+      </Item>
+      {source === 'screen' &&
+      status?.state === 'running' &&
+      status.screen?.state === 'needs_permission' ? (
+        <ScreenGrants status={status} />
+      ) : null}
+      {reason === undefined ? null : (
+        <Text tone="muted" className={styles.detail}>
+          {reason}
+        </Text>
+      )}
     </div>
   );
 }
@@ -124,98 +356,50 @@ function Connect({
   readonly status: AgentStatus | null;
 }): ReactNode {
   const kept = onboarding.sources.filter((source) => onboarding.chosen[source]);
-  const running = status?.state === 'running' ? status : null;
-  const connectors = running?.connectors ?? [];
   return (
     <div id="onboarding-connect" className={styles.onboardingStep}>
-      <Say>
-        <strong>{t('Onboarding.Connect.Title')}</strong>
-        <br />
-        {t('Onboarding.Connect.Text')}
-      </Say>
-      <div role="list" aria-label={t('Onboarding.Connect.List')}>
-        {kept.map((source) => {
-          const name = source.replaceAll('_', '-');
-          const label = isKnown(source) ? t(knownSources[source][0]) : connectorName(name);
-          // Apps and websites is not a connector: the agent reports it in a row of its own.
-          if (source === 'screen') {
-            const screen = running?.screen;
-            return (
-              <div key={source} role="listitem" data-source={name}>
-                <StatusRow
-                  id="onboarding-screen"
-                  state={screen?.state ?? 'connecting'}
-                  tone={screen === undefined ? 'neutral' : screenTones[screen.state]}
-                  name={label}
-                  word={
-                    screen === undefined
-                      ? t('Onboarding.Connect.Waiting')
-                      : t(`StatusPage.Screen.${screen.state}`)
-                  }
-                />
-                {screen?.state === 'needs_permission' ? <ScreenGrants status={status} /> : null}
-                {screen?.state === 'failed' && screen.reason !== undefined ? (
-                  <Text tone="muted" className={styles.detail}>
-                    {screen.reason}
-                  </Text>
-                ) : null}
-              </div>
-            );
-          }
-          const connector = connectors.find((one) => one.name === name);
-          return (
-            <div key={source} role="listitem" data-source={name}>
-              <StatusRow
-                id={`onboarding-connector-${name}`}
-                state={connector?.state ?? 'connecting'}
-                tone={connector === undefined ? 'neutral' : connectorTones[connector.state]}
-                name={label}
-                word={
-                  connector === undefined
-                    ? t('Onboarding.Connect.Waiting')
-                    : connector.notInstalled
-                      ? t('Onboarding.Connect.NotInstalled')
-                      : t(`StatusPage.Connector.${connector.state}`)
-                }
-              />
-              {connector?.state === 'failed' && connector.reason !== undefined ? (
-                <Text tone="muted" className={styles.detail}>
-                  {connector.reason}
-                </Text>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-      <div className={styles.onboardingActions}>
-        <Button id="onboarding-to-read" onClick={onboarding.toRead}>
-          {t('Onboarding.Connect.Next')}
-        </Button>
-      </div>
+      <Card size="sm">
+        <CardContent>
+          <ItemGroup role="list" aria-label={t('Onboarding.Connect.List')}>
+            {kept.map((source) => (
+              <ToolRow key={source} source={source} status={status} />
+            ))}
+          </ItemGroup>
+        </CardContent>
+      </Card>
+      {onboarding.stage === 'connect' ? (
+        <div className={styles.onboardingActions}>
+          <Button id="onboarding-to-read" onClick={onboarding.toRead}>
+            {t('Onboarding.Connect.Next')}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
+/** How far a run is, as a share of its three phases. */
+const progressOf = { idle: 0, writing_files: 33, reading_and_building: 66, done: 100 } as const;
+
 /**
- * The first read. It starts when the person presses the button, never before, and ends with the
- * Memory page: the read finishing opens it, and so does Skip.
+ * The first read. It starts when the person presses the button, never before; the card shows how
+ * far it is, and the end says it is ready and offers the pages it filled.
  */
-function Read({ onOpenMemory }: { readonly onOpenMemory: () => void }): ReactNode {
+function Read({
+  onOpenMemory,
+  onOpenTracker,
+}: {
+  readonly onOpenMemory: () => void;
+  readonly onOpenTracker: () => void;
+}): ReactNode {
   const { view, start } = useDashboardSetup();
   const state = view.kind === 'ready' ? view.status.state : null;
-  useEffect(() => {
-    if (state === 'done') {
-      onOpenMemory();
-    }
-  }, [state, onOpenMemory]);
   const running = state !== null && isRunning(state);
+  const shown = state === 'writing_files' || state === 'reading_and_building' || state === 'done';
+  const sessions = view.kind === 'ready' ? view.status.sessions : 0;
   return (
     <div id="onboarding-read" className={styles.onboardingStep}>
-      <Say>
-        <strong>{t('Onboarding.Read.Title')}</strong>
-        <br />
-        {t('Onboarding.Read.Text')}
-      </Say>
+      <Say>{t('Onboarding.Read.Text')}</Say>
       {view.kind === 'unavailable' ? (
         <Alert id="onboarding-read-unavailable" variant="destructive" role="alert">
           {t('DashboardSetup.Unavailable', { reason: view.reason })}
@@ -231,53 +415,111 @@ function Read({ onOpenMemory }: { readonly onOpenMemory: () => void }): ReactNod
           {t('DashboardSetup.Failed', { reason: view.status.error ?? '' })}
         </Alert>
       ) : null}
-      {running ? (
-        <Text id="onboarding-read-running" role="status" tone="muted" className={styles.detail}>
-          <Spinner compact role="presentation" aria-label={undefined} />{' '}
-          {t('Onboarding.Read.Running')}
-        </Text>
+      {shown ? (
+        <Card size="sm" id="onboarding-read-card">
+          <CardHeader>
+            <CardTitle>
+              {state === 'done' ? t('Onboarding.Read.Checked') : t('Onboarding.Read.Checking')}
+            </CardTitle>
+            <CardDescription id="onboarding-read-running" role="status">
+              {state === 'done'
+                ? t('Onboarding.Read.Sessions', { count: sessions })
+                : t(`Onboarding.Read.Phase.${state}`)}
+            </CardDescription>
+            <CardAction>
+              {state === 'done' ? (
+                <Badge variant="success" dot>
+                  {t('Onboarding.Read.Done')}
+                </Badge>
+              ) : (
+                <Spinner compact role="presentation" aria-label={undefined} />
+              )}
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <Progress value={progressOf[state]} aria-label={t('Onboarding.Read.Progress')} />
+          </CardContent>
+        </Card>
       ) : null}
-      <div className={styles.onboardingActions}>
-        <Button id="onboarding-skip-read" variant="outline" onClick={onOpenMemory}>
-          {t('Onboarding.Read.Skip')}
-        </Button>
-        <Button
-          id="onboarding-start-read"
-          disabled={view.kind !== 'ready' || running || view.pending === 'start'}
-          onClick={start}
-        >
-          {state === 'failed' || state === 'cancelled'
-            ? t('DashboardSetup.Retry')
-            : t('Onboarding.Read.Start')}
-        </Button>
-      </div>
+      {state === 'done' ? (
+        <>
+          <Say>{t('Onboarding.Ready.Text')}</Say>
+          <div className={styles.onboardingActions} id="onboarding-ready">
+            <Button id="onboarding-open-tracker" variant="outline" onClick={onOpenTracker}>
+              <Clock aria-hidden="true" /> {t('App.Dashboard')}
+            </Button>
+            <Button id="onboarding-open-memory" variant="outline" onClick={onOpenMemory}>
+              <BookOpen aria-hidden="true" /> {t('App.Memory')}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className={styles.onboardingActions}>
+          <Button id="onboarding-skip-read" variant="outline" onClick={onOpenMemory}>
+            {t('Onboarding.Read.Skip')}
+          </Button>
+          <Button
+            id="onboarding-start-read"
+            disabled={view.kind !== 'ready' || running || view.pending === 'start'}
+            onClick={start}
+          >
+            {state === 'failed' || state === 'cancelled'
+              ? t('DashboardSetup.Retry')
+              : t('Onboarding.Read.Start')}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
+const order = { start: 0, later: 1, declined: 1, pick: 2, connect: 3, read: 4 } as const;
+
 /**
- * The first-run walk-through, said in the chat: pick the tools, see them connected, make the first
- * read, then Memory opens. Only the answer to the first step lets the agent collect anything; the
- * later steps read what it collected.
+ * The first-run walk-through, said in the chat as the design has it: a greeting and the question
+ * whether to set Construct up, what it may read, the tools it connects, the first read and the
+ * pages that fills. Each answered question stays as the person's reply. Only the answer to the
+ * second question lets the agent collect anything; the later steps read what it collected.
  */
 export function Onboarding({
   onboarding,
   status,
   onOpenMemory,
+  onOpenTracker,
   onClose,
 }: {
   readonly onboarding: OnboardingState;
   readonly status: AgentStatus | null;
   readonly onOpenMemory: () => void;
-  /** The walk-through ended without going on: the person declined. */
+  readonly onOpenTracker: () => void;
+  /** The walk-through ended without going on: the person declined or chose Later. */
   readonly onClose: () => void;
 }): ReactNode {
+  const { stage } = onboarding;
+  const at = order[stage];
+  const kept = onboarding.sources.filter((source) => onboarding.chosen[source]);
   return (
-    <div id="onboarding" data-stage={onboarding.stage} className={styles.onboarding}>
-      {onboarding.stage === 'pick' ? <Pick onboarding={onboarding} status={status} /> : null}
-      {onboarding.stage === 'connect' ? <Connect onboarding={onboarding} status={status} /> : null}
-      {onboarding.stage === 'read' ? <Read onOpenMemory={onOpenMemory} /> : null}
-      {onboarding.stage === 'declined' ? (
+    <div id="onboarding" data-stage={stage} className={styles.onboarding}>
+      <Say>{t('Onboarding.Start.Text')}</Say>
+      {stage === 'start' ? <Start onboarding={onboarding} /> : null}
+      {stage !== 'start' ? (
+        <Answer id="onboarding-answer-start">
+          {t(
+            `Onboarding.Start.${stage === 'later' ? 'later' : stage === 'declined' ? 'never' : 'yes'}`,
+          )}
+        </Answer>
+      ) : null}
+      {stage === 'later' ? (
+        <div id="onboarding-later" className={styles.onboardingStep}>
+          <Say>{t('Onboarding.Later')}</Say>
+          <div className={styles.onboardingActions}>
+            <Button id="onboarding-close" variant="outline" onClick={onClose}>
+              {t('Onboarding.Close')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {stage === 'declined' ? (
         <div id="onboarding-declined" className={styles.onboardingStep}>
           <Say>{t('Onboarding.Declined')}</Say>
           <div className={styles.onboardingActions}>
@@ -287,6 +529,29 @@ export function Onboarding({
           </div>
         </div>
       ) : null}
+      {at >= order.pick ? (
+        <>
+          <Say>
+            {t('Onboarding.Pick.Text')}
+            <ol className={styles.onboardingList}>
+              <li>{t('Onboarding.Pick.Time')}</li>
+              <li>{t('Onboarding.Pick.Memory')}</li>
+            </ol>
+          </Say>
+          {stage === 'pick' ? (
+            <Pick onboarding={onboarding} status={status} />
+          ) : (
+            <Answer id="onboarding-answer-pick">{kept.map(sourceLabel).join(', ')}</Answer>
+          )}
+        </>
+      ) : null}
+      {at >= order.connect ? (
+        <>
+          <Say>{t('Onboarding.Connect.Text')}</Say>
+          <Connect onboarding={onboarding} status={status} />
+        </>
+      ) : null}
+      {stage === 'read' ? <Read onOpenMemory={onOpenMemory} onOpenTracker={onOpenTracker} /> : null}
     </div>
   );
 }

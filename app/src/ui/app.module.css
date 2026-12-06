@@ -1673,6 +1673,24 @@
   gap: var(--space-3);
 }
 
+.onboardingList {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-6);
+}
+
+/* The tile of a tool: its brand colour and short mark, as in the design. */
+.onboardingTile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-size: var(--text-meta-size);
+  font-weight: 700;
+}
+
 .onboardingActions {
   display: flex;
   justify-content: flex-end;

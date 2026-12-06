@@ -20,10 +20,28 @@ function saved(session: Session): Record<string, unknown> {
   return JSON.parse(readFileSync(session.settingsFile, 'utf8')) as Record<string, unknown>;
 }
 
-/** The first step of the in-chat onboarding, where the question is asked. */
+/** The first step of the in-chat onboarding: the greeting and whether to set Construct up. */
+const start = (page: Page) => page.locator('#onboarding-start');
+/** The second step, where the question of what to read is asked. */
 const pick = (page: Page) => page.locator('#onboarding-pick');
-const sourceSwitch = (page: Page, name: string) =>
-  pick(page).getByRole('switch', { name, exact: true });
+/** The box of a source in the question, by the agent's name for it (`claude_code`). */
+const sourceBox = (page: Page, source: string) => pick(page).locator(`input[value="${source}"]`);
+/** Ticks or unticks a source: the label is what a person clicks. */
+const tick = (page: Page, source: string) =>
+  pick(page)
+    .locator(`label#consent-${source.replaceAll('_', '-')}`)
+    .click();
+/** Answers the first question with `choice` (Yes, Later or Never) and continues. */
+async function answerStart(page: Page, choice: 'yes' | 'later' | 'never'): Promise<void> {
+  await page.locator(`label#onboarding-start-${choice}`).click();
+  await page.locator('#onboarding-start-continue').click();
+}
+/** Says Yes to the first question, which opens the question of what to read. */
+async function sayYes(page: Page): Promise<void> {
+  await expect(start(page)).toBeVisible();
+  await answerStart(page, 'yes');
+  await expect(pick(page)).toBeVisible();
+}
 const memory = (page: Page) => page.getByRole('heading', { name: 'Memory', level: 1 });
 /** Where the first-start question stands: `pending`, `asking` or `none`. */
 const question = (page: Page) => page.locator('html');
@@ -40,33 +58,40 @@ function inApp(session: Session, check: (page: Page) => Promise<void>): Promise<
   return checkInApp(session, check, { ready: decided });
 }
 
-/** The coding sources the agent of this repository names, as the question labels them, in its order. */
-const coding = ['Claude Code', 'Codex', 'ChatGPT', 'Claude'] as const;
+/** The sources the agent of this repository names, by its own names, in its order. */
+const coding = ['claude_code', 'codex', 'chatgpt', 'claude_app'] as const;
 /** The agent records apps and websites only on macOS, and asks about them only there. */
 const screenHere = process.platform === 'darwin';
-const realSources = screenHere ? [...coding, 'Apps and websites'] : coding;
+const realSources = screenHere ? [...coding, 'screen'] : coding;
 /** The same sources by the names of the agent's own status. */
 const codingInAgent = ['claude-code', 'codex', 'chatgpt', 'claude-app'] as const;
 
-test('on first start the question lists every source, each switched on, and nothing is saved', async ({
+test('on first start the greeting asks whether to set up, then the question lists every source, none ticked, and nothing is saved', async ({
   session,
 }) => {
   await unanswered(session);
   await inApp(session, async (page) => {
-    await expect(pick(page)).toBeVisible();
+    await expect(start(page)).toBeVisible();
     await expect(question(page)).toHaveAttribute('data-consent-question', 'asking');
-    await expect(pick(page).getByRole('switch')).toHaveCount(realSources.length);
+    await expect(pick(page)).toHaveCount(0);
+    await screenshotBothThemes(page, 'onboarding-start');
+
+    await answerStart(page, 'yes');
+    await expect(pick(page)).toBeVisible();
+    await expect(pick(page).locator('input[type="checkbox"]')).toHaveCount(realSources.length);
     for (const source of realSources) {
-      await expect(sourceSwitch(page, source)).toBeChecked();
+      await expect(sourceBox(page, source)).not.toBeChecked();
     }
     // Where the agent cannot record apps and websites, it does not ask about them.
-    await expect(sourceSwitch(page, 'Apps and websites')).toHaveCount(screenHere ? 1 : 0);
+    await expect(sourceBox(page, 'screen')).toHaveCount(screenHere ? 1 : 0);
     await screenshotBothThemes(page, 'consent-question');
 
-    // A switch flipped in the question is not saved, as one in Settings is: only the answer saves.
-    await sourceSwitch(page, 'Codex').click();
-    await expect(sourceSwitch(page, 'Codex')).not.toBeChecked();
-    await screenshotBothThemes(page, 'consent-one-off');
+    // Continuing with nothing ticked asks for an answer and saves nothing.
+    await page.locator('#consent-allow').click();
+    await expect(pick(page)).toContainText('Choose an answer');
+    await tick(page, 'codex');
+    await expect(sourceBox(page, 'codex')).toBeChecked();
+    await screenshotBothThemes(page, 'consent-one-on');
     expect(saved(session)).not.toHaveProperty('answered');
     expect(saved(session)).not.toHaveProperty('collection');
     // Until the answer, the agent collects from none of them.
@@ -81,8 +106,11 @@ test('Allow saves exactly the sources kept on, connects them and opens Memory', 
 }) => {
   await unanswered(session);
   await inApp(session, async (page) => {
-    await sourceSwitch(page, 'Codex').click();
-    await expect(sourceSwitch(page, 'Codex')).not.toBeChecked();
+    await sayYes(page);
+    for (const source of ['claude_code', 'chatgpt', 'claude_app']) {
+      await tick(page, source);
+    }
+    await expect(sourceBox(page, 'codex')).not.toBeChecked();
     // On a new install the saved switch is on, so the agent takes the answer at once, host or not.
     await expect(page.locator('#consent-starting')).toHaveCount(0);
     await page.locator('#consent-allow').click();
@@ -112,6 +140,8 @@ test('Allow saves exactly the sources kept on, connects them and opens Memory', 
 test('after the onboarding ran, a second start skips it', async ({ session }) => {
   await unanswered(session);
   await inApp(session, async (page) => {
+    await sayYes(page);
+    await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
     await page.locator('#onboarding-to-read').click();
     await page.locator('#onboarding-skip-read').click();
@@ -125,8 +155,8 @@ test('after the onboarding ran, a second start skips it', async ({ session }) =>
   });
 });
 
-/** The way to decline: the Not now button. */
-const declines = [['Not now', (page: Page) => page.locator('#consent-not-now').click()]] as const;
+/** The way to decline: Never to the first question. */
+const declines = [['Never', (page: Page) => answerStart(page, 'never')]] as const;
 
 for (const [name, decline] of declines) {
   test(`${name} leaves everything off, and the question does not come back`, async ({
@@ -134,10 +164,11 @@ for (const [name, decline] of declines) {
   }) => {
     await unanswered(session);
     await inApp(session, async (page) => {
-      await expect(pick(page)).toBeVisible();
+      await expect(start(page)).toBeVisible();
       await decline(page);
-      await expect(pick(page)).toBeHidden();
+      await expect(start(page)).toBeHidden();
       await expect(page.locator('#onboarding-declined')).toBeVisible();
+      await screenshotBothThemes(page, 'onboarding-never');
       // The window stays on the page it was on: nothing to show in Memory.
       await expect(memory(page)).toBeHidden();
     });
@@ -150,10 +181,27 @@ for (const [name, decline] of declines) {
   });
 }
 
+test('Later saves nothing, and the question comes back at the next start', async ({ session }) => {
+  await unanswered(session);
+  await inApp(session, async (page) => {
+    await answerStart(page, 'later');
+    await expect(page.locator('#onboarding-later')).toBeVisible();
+    await screenshotBothThemes(page, 'onboarding-later');
+    await page.locator('#onboarding-close').click();
+    await expect(page.locator('#onboarding')).toHaveCount(0);
+  });
+  expect(saved(session)).not.toHaveProperty('answered');
+
+  await inApp(session, async (page) => {
+    await expect(question(page)).toHaveAttribute('data-consent-question', 'asking');
+    await expect(start(page)).toBeVisible();
+  });
+});
+
 test('a person who already answered is not asked', async ({ session }) => {
   await inApp(session, async (page) => {
     await expect(question(page)).toHaveAttribute('data-consent-question', 'none');
-    await expect(pick(page)).toHaveCount(0);
+    await expect(start(page)).toHaveCount(0);
   });
 });
 
@@ -239,7 +287,8 @@ async function withQuestion(
     session,
     (line) => standInReply(agent, line),
     async (page) => {
-      await expect(pick(page)).toBeVisible({ timeout: waitMs });
+      await expect(start(page)).toBeVisible({ timeout: waitMs });
+      await sayYes(page);
       await check(page);
     },
   );
@@ -250,7 +299,9 @@ test('apps and websites shows its permissions while it is on, and Allow saves it
 }) => {
   const agent = standIn();
   await withQuestion(session, agent, async (page) => {
-    await expect(sourceSwitch(page, 'Apps and websites')).toBeChecked();
+    await expect(sourceBox(page, 'screen')).not.toBeChecked();
+    await expect(pick(page).locator('#screen-grants')).toHaveCount(0);
+    await tick(page, 'screen');
     await expect(pick(page).locator('#screen-grants')).toBeVisible();
     await expect(pick(page).locator('#screen-grant-screen_recording-state')).toHaveAttribute(
       'data-state',
@@ -259,16 +310,18 @@ test('apps and websites shows its permissions while it is on, and Allow saves it
     await pick(page).locator('#screen-grants').scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'consent-screen');
 
-    await sourceSwitch(page, 'Apps and websites').click();
+    await tick(page, 'screen');
     await expect(pick(page).locator('#screen-grants')).toHaveCount(0);
-    await sourceSwitch(page, 'Apps and websites').click();
+    await tick(page, 'screen');
     await expect(pick(page).locator('#screen-grants')).toBeVisible();
+    for (const source of [...coding, 'new_tool']) {
+      await tick(page, source);
+    }
 
     await page.locator('#consent-allow').click();
     await expect(pick(page)).toBeHidden();
     // Apps and websites is no connector: the connect step shows the state of the agent's screen row.
-    await expect(page.locator('#onboarding-screen')).toHaveAttribute('data-state', 'off');
-    await expect(page.locator('#onboarding-screen-word')).toHaveText('off');
+    await expect(page.locator('#onboarding-tool-screen')).toContainText('Off');
   });
   expect(agent.sets).toEqual([
     {
@@ -290,49 +343,46 @@ test('a source the app does not know yet shows under the name the agent gives it
   session,
 }) => {
   await withQuestion(session, standIn(), async (page) => {
-    await expect(sourceSwitch(page, 'new_tool')).toBeChecked();
-    await expect(pick(page).getByRole('switch')).toHaveCount(6);
+    await expect(pick(page).locator('input[type="checkbox"]')).toHaveCount(6);
+    await expect(pick(page).locator('label#consent-new-tool')).toContainText(/new.tool/);
+    await tick(page, 'new_tool');
+    await expect(sourceBox(page, 'new_tool')).toBeChecked();
   });
 });
 
-test('Allow with every source off keeps collection off and stays on the page', async ({
+test('Continue with every source unticked asks for an answer and saves nothing', async ({
   session,
 }) => {
   const agent = standIn({ sources: ['claude_code', 'codex'] });
   await withQuestion(session, agent, async (page) => {
-    await sourceSwitch(page, 'Claude Code').click();
-    await sourceSwitch(page, 'Codex').click();
-    await expect(sourceSwitch(page, 'Codex')).not.toBeChecked();
+    await tick(page, 'claude_code');
+    await tick(page, 'codex');
+    await tick(page, 'claude_code');
+    await tick(page, 'codex');
+    await expect(sourceBox(page, 'codex')).not.toBeChecked();
     await page.locator('#consent-allow').click();
-    await expect(pick(page)).toBeHidden();
+    await expect(pick(page)).toBeVisible();
+    await expect(pick(page)).toContainText('Choose an answer');
     await expect(memory(page)).toBeHidden();
   });
-  // The sources said no to are saved off, so Settings turning collection on later keeps them off.
-  expect(agent.sets).toEqual([
-    { answered: true, collection: { enabled: false, claude_code: false, codex: false } },
-  ]);
+  expect(agent.sets).toEqual([]);
 });
 
-test('an answer the agent refuses keeps Allow open with the error, and Not now still closes', async ({
-  session,
-}) => {
+test('an answer the agent refuses keeps the question open with the error', async ({ session }) => {
   const agent = standIn({ refuse: true });
   await withQuestion(session, agent, async (page) => {
+    await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
     await expect(page.locator('#consent-error')).toContainText('cannot be written');
     await expect(pick(page)).toBeVisible();
     await page.locator('#consent-error').scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'consent-error');
-
-    // Declining needs no save to hold: until one lands the agent collects nothing.
-    await page.locator('#consent-not-now').click();
-    await expect(pick(page)).toBeHidden();
     await expect(memory(page)).toBeHidden();
   });
-  expect(agent.sets).toHaveLength(2);
+  expect(agent.sets).toHaveLength(1);
 });
 
-test('with the saved switch off and the host starting, Allow waits and says why; Not now does not', async ({
+test('with the saved switch off and the host starting, Continue waits and says why', async ({
   session,
 }) => {
   // The agent needs its host to turn a saved switch that is off on again (after "Delete
@@ -341,7 +391,7 @@ test('with the saved switch off and the host starting, Allow waits and says why;
   await withQuestion(session, agent, async (page) => {
     await expect(page.locator('#consent-starting')).toBeVisible();
     await expect(page.locator('#consent-allow')).toBeDisabled();
-    await expect(page.locator('#consent-not-now')).toBeEnabled();
+    await tick(page, 'claude_code');
     await page.locator('#consent-starting').scrollIntoViewIfNeeded();
     await screenshotBothThemes(page, 'consent-starting');
 
@@ -367,7 +417,7 @@ test('settings the window cannot read are read again while the agent runs, and t
       await expect(question(page)).toHaveAttribute('data-consent-question', 'asking', {
         timeout: waitMs,
       });
-      await expect(pick(page)).toBeVisible();
+      await expect(start(page)).toBeVisible();
     },
   );
   expect(agent.oldReads).toBe(0);
@@ -379,6 +429,7 @@ test('with the saved switch on, as on a new install, Allow does not wait for the
   const agent = standIn({ host: 'starting', switchOn: true });
   await withQuestion(session, agent, async (page) => {
     await expect(page.locator('#consent-starting')).toHaveCount(0);
+    await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
     await expect(pick(page)).toBeHidden();
   });
@@ -406,7 +457,7 @@ test('the reads that failed are counted again from zero when another agent proce
       await expect(question(page)).toHaveAttribute('data-consent-question', 'asking', {
         timeout: waitMs,
       });
-      await expect(pick(page)).toBeVisible();
+      await expect(start(page)).toBeVisible();
     },
   );
 });

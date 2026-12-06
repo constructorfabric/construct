@@ -10,15 +10,7 @@ import {
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
-import {
-  Activity,
-  Brain,
-  ChartColumn,
-  Globe,
-  Lightbulb,
-  Plus,
-  Settings,
-} from 'lucide-react';
+import { Activity, Brain, ChartColumn, Globe, Lightbulb, Plus, Settings } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -54,13 +46,7 @@ import { useSuggestions } from './useSuggestions';
 import { useOnboarding } from './useOnboarding';
 
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
-type Page =
-  | 'dashboard'
-  | 'memory'
-  | 'suggestions'
-  | 'glasshouse'
-  | 'status'
-  | 'settings';
+type Page = 'dashboard' | 'memory' | 'suggestions' | 'glasshouse' | 'status' | 'settings';
 
 // New chat comes first in the menu and is not a page, see `ChatMode`. Plan and Projects have no
 // real data yet, so they are not in the menu.
@@ -153,6 +139,10 @@ export function App(): ReactNode {
   const openMemory = (): void => {
     consent.done();
     openPage('memory');
+  };
+  const openTracker = (): void => {
+    consent.done();
+    openPage('dashboard');
   };
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
@@ -341,6 +331,7 @@ export function App(): ReactNode {
                     onboarding={onboarding}
                     status={status}
                     onOpenMemory={openMemory}
+                    onOpenTracker={openTracker}
                     onClose={consent.done}
                   />
                 )
@@ -373,7 +364,10 @@ export function App(): ReactNode {
               layout={page === 'glasshouse' ? 'chat' : 'page'}
               spacing="normal"
               width={
-                page === 'dashboard' || page === 'memory' || page === 'settings' || page === 'status'
+                page === 'dashboard' ||
+                page === 'memory' ||
+                page === 'settings' ||
+                page === 'status'
                   ? 'broad'
                   : 'normal'
               }
