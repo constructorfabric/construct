@@ -68,6 +68,9 @@ Open Status in the app to see why the Construct agent is unavailable on Windows.
   Reload and a button that opens the page in your system browser; the page has its own cookies, apart from
   the app and the Glasshouse page, and does not save downloads.
 
+To try the suggestions path on a Mac with the real windows and the real Claude Code chat, and to see the times
+and the steps that do not work yet, read [Suggestions on a Mac, end to end](docs/suggestions-on-a-mac.md).
+
 The window follows the light or dark theme of your system.
 
 ## Your profile from past prompts
