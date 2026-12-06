@@ -2,7 +2,8 @@
 
 This page shows how to repeat the suggestions path on a Mac with the real tools: the real windows,
 the real Claude Code chat and the real `claude` command. It also records one full run of the path, with
-the time from a message to a suggestion for each way in, and the one step that did not work.
+the time from a message to a suggestion for each way in, and the two steps that need a ticket skill:
+Create a task, which failed on the first try and worked on the second, and Implement it.
 
 The run was made on macOS 27.2.1 with Claude Code 2.1.331 and Construct Browser build `326f5f3`, on
 2026-12-06. The names, the places and the messages in the pictures are made up for the run.
@@ -18,7 +19,7 @@ The run was made on macOS 27.2.1 with Claude Code 2.1.331 and Construct Browser 
   unlocked and the last key or mouse move was at most 2 minutes ago.
 - For Create a task: a skill whose name has `create-ticket`, `create-task` or `create-issue` in it, in
   `~/.claude/skills` or in `.claude/skills` of the folder the run uses, and a working connection to
-  your tracker. Read [Create a task](#create-a-task-did-not-work) before you count on it.
+  your tracker. Read [Which folder a run takes](#which-folder-a-run-takes) before you count on it.
 
 ## Look at the agent from a shell
 
@@ -32,7 +33,7 @@ sock="$TMPDIR/construct/agent.sock"
 # every suggestion, as JSON
 printf 'suggestions-all\n' | nc -U "$sock"
 
-# the skills and the saved preferences the run of an option would use; answers at once
+# the folder, the skills and the saved preferences the run of an option would use; answers at once
 printf 'suggestion-preview {"id":"<id>","option":"do_it"}\n' | nc -U "$sock"
 
 # what the buttons send: answers when the run has ended
@@ -62,6 +63,7 @@ Each way ends in a card on the **Suggestions** page. The card says where the req
 | Story in a tracker, in a new Chrome window               | window in front 09:44:30, read 09:44:42     | 09:45:12          | 42 s                  |
 | Long message in a Claude Code chat, run 1 (Wi-Fi how-to) | Enter pressed 09:06:57                      | 09:08:04          | 66 s                  |
 | Long message in a Claude Code chat, run 2 (bin notice)   | Enter pressed 09:23:00                      | 09:23:57          | 56 s                  |
+| Short message in a Claude Code chat, with a repo link    | Enter pressed 10:27:30                      | 10:27:51          | 21 s                  |
 
 ### 1. A short request in a window
 
@@ -146,12 +148,17 @@ collection notice, made a draft in a mail account that Claude Code is connected 
 recipient and was not sent. There is no picture of that run, because the link to the draft holds the address
 of the account. Run **Do it** on a Mac where the connected tools are ones you do not mind a test using.
 
-## Create a task (did not work)
+## Create a task, and Implement it
 
-This step did not work on the Mac of the run, and nothing was done to get around it.
+**Create a task** starts a run that makes a ticket in the person's tracker with the person's own skill.
+**Implement it** takes the place of Create a task on the card once a task is linked, and starts a run that
+does the work of that task.
 
-**Create a task** made no ticket. The run ended in 15 seconds with this final message (the name of the
-tracker is left out, and so is the text of the suggested task, marked with `[...]`):
+### The first try failed
+
+Create a task, pressed on one of the cards of the first runs, made no ticket. The run ended in
+15 seconds with this final message (the name of the tracker is left out, and so is the text of the
+suggested task, marked with `[...]`):
 
 > I didn't create the task. This folder has no skill for creating a ticket, and you told me not to call the
 > tracker directly. [...]
@@ -166,28 +173,79 @@ tracker is left out, and so is the text of the suggested task, marked with `[...
 > - A ticket-creation skill for this folder, or the task made by hand.
 > - A fix for the tracker token, if you want me to use that connection later.
 
-![The end of the final message of Create a task](suggestions-on-a-mac/create-task-result.png)
+![The end of the final message of the first Create a task](suggestions-on-a-mac/create-task-result.png)
 
-The agent does what its prompt says here: to make a ticket it uses the person's own skill and no other
-way, and without such a skill it says so in its final message and does not call the tracker itself. So two
-things were missing or broken on this Mac:
+The agent does what its prompt says: to make a ticket it uses the person's own skill and no other way,
+and without such a skill it says so and does not call the tracker itself. The folder of that run had no
+such skill. The next section says why the run was in that folder.
 
-- **No ticket skill.** The agent looks for a skill with `create-ticket`, `create-task` or `create-issue`
-  in its name, in `~/.claude/skills` and in `.claude/skills` of the folder of the run. This Mac had none
-  in either place.
-- **The tracker did not accept the connection.** The tracker connection of Claude Code on this Mac answered
-  with HTTP 401 (not authorised) in the run. With a skill, the 401 would probably have stopped the ticket
-  too.
+### The second try, in a folder with the skill
 
-What follows from this:
+For the second try the run had to be in a folder that has a skill with `create-ticket` in its name. The
+message was typed in a real `claude` chat, in a pseudo-terminal, as in the long-message runs. It said that a
+colleague wanted a count of the skills in the `.claude/skills` folder of a repository, only a count and with
+nothing in the repository changed, and it had the link of the repository in it. The agent listed the suggestion
+21 seconds after Enter. Before the run, `suggestion-preview` said which folder it would use: the one with the
+skill (see below).
 
-- The card stayed as it was, with no task linked to it. A suggestion offers **Implement it** only once a task
-  is linked, so **Implement it** on a task made by **Create a task** was not reached. The only
-  **Implement it** seen was on the card of the Chrome story, and it was not pressed.
-- No ticket was made, so there was no ticket to close afterwards.
+1. **Create a task** was sent with `suggestion-run`. It took 53 seconds. The final message said that the
+   ticket was made, assigned to the person, with a due date. The skill asks questions that nobody answers in a
+   run, so the run answered each one itself and listed the questions and its answers in the final message: the
+   type, the team, the assignee, the sprint (none) and the due date. The card then showed the task, and its
+   choices were **Do it**, **Implement it** and **Dismiss**: **Implement it** had replaced Create a task.
+1. **Implement it** was sent with `suggestion-run` too. It took 86 seconds, in the same folder. The run read
+   the task, made a fresh shallow clone of the repository, counted, wrote the answer as a comment on the
+   ticket and deleted the clone. The answer was 0 skills kept in the repository and 68 in the person's own checkout,
+   where a setup tool generates the folders and git ignores them; the comment said which was which and how it was
+   counted. The
+   run said the state of the folder was the same as before, and left the ticket as it was.
+1. The ticket was closed by hand, as Won't fix, because the work was made up for the run.
 
-To repeat the step, add a ticket skill to the folder first, and check that the tracker connection of Claude
-Code works with `claude -p` from that folder.
+There is no picture of these two runs: the card shows the id and the link of a ticket in the person's tracker.
+
+One line of the ticket made by Create a task was removed by hand before **Implement it**: it asked that the
+colleague be told where the answer is. The run has the person's tools, among them a chat tool, and it could
+have sent a message to someone. The rest of the ticket is as the run wrote it.
+
+The skill needed a newer Python than the one of the system. The run found one, used it and said so in its final
+message.
+
+## Which folder a run takes
+
+A run starts in one folder. The agent chooses it in this order (`choose_place` in
+`agent/src/suggest/run.rs`):
+
+1. A folder whose git remote is a repository that the suggestion links to, in its text, its task or its
+   facts.
+1. Else the folder in which most of the person's own sessions of the last 7 days ended. Sessions in which a
+   person typed a turn count; the agent's own runs and unattended sessions do not.
+1. Else the generic folder.
+
+The sessions are counted from the agent's own records of Claude Code, not read from `~/.claude/projects`
+when a run starts.
+
+On the Mac of the run the counts were 13 for the folder where the person works with agents (it has no
+ticket skill), 3 for the folder of the person's documents (it has one), and 2 for each of the folders of my
+test chats. So the first try went to the folder with 13, and Create a task failed there. The test chats were
+not what decided it. Two of their folders were moved out of `~/.claude/projects`, not deleted, and after that
+`suggestion-preview` still said the same folder for every open suggestion.
+
+Both folders are clones of one repository, so the second try went by the first rule: the message had the link
+of the repository in it, and of the two matching folders the agent takes the first one in its list, which is
+the one with the newest session. That is why the second try went to the documents folder. The link was put in
+the message on purpose, to reach that folder; no rule was changed.
+
+**Does the rule need a recency weight?** Not on these numbers. With a weight that halves a session's vote
+every 3 days, the folder with 13 sessions still wins (6.2 against 2.1), and so with 2 days (4.5 against 1.9).
+With 1 day, the folder of a test chat, with two sessions of today, comes out first (1.93 against 1.87), so a
+short weight gives the vote to a few new sessions, which is the worry. A few throwaway sessions can outvote a
+real folder under the present rule too, when the real folder has few sessions. What failed here is that the folder with the most sessions had no ticket skill while another folder of the
+person had one. I think a better rule is for Create a task, and for the other options that need a skill, to
+prefer a folder that has the skill, among the folders the person works in, and to fall back to the count. The
+rule is not changed in this change.
+
+To see where a run will go before you press a button, ask `suggestion-preview` for the option: its `folder`
+says where, and `generic` says whether it is the default.
 
 ## How the person usually works
 
@@ -207,11 +265,13 @@ runs were not stopped for it, and no full read of the person's history was start
   about 28 seconds, the Chrome window for about 42). The TextEdit text was written for the run; the
   Chrome page was a real story of the person's tracker, which is why there is no picture of its card.
   The long message was pasted by a script into a real `claude` running in a pseudo-terminal, so a script
-  sent it, not a person at a keyboard. The second **Do it** was a button press through Accessibility, as
-  said above.
+  sent it, not a person at a keyboard, and so was the short message of the last way in. The second **Do it** was
+  a button press through Accessibility, as said above. **Create a task** and **Implement it** of the second try
+  were sent on the agent socket, with no screen.
 - **The person was at the computer.** The window ways in were started only when the last input was
   between 15 and 70 seconds old, so that the agent would read them.
-- **Where the runs happened.** The runs used the folder where the person's own recent sessions were, as
-  the agent picks it, not a folder made for the test.
+- **Where the runs happened.** The first Do it runs and the first Create a task ran in the folder the agent
+  picks by the count of sessions, not in a folder made for the test. The second Create a task and Implement it
+  ran in the folder of the link, as said in [Which folder a run takes](#which-folder-a-run-takes).
 - **Not covered here.** A picture of the **Running** state, a complete final message in one picture, and
-  **Implement it** on a task made by **Create a task**.
+  a picture of **Implement it** and its result.
