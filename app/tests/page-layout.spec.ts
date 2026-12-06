@@ -217,18 +217,17 @@ async function checkMemory(session: Session, filled: boolean, shot: string): Pro
   await withHostAndAgent(session, host, memoryAgent, async (page) => {
     host.announce();
     await openMemory(page).click();
-    await expect(page.locator('#memory-collection')).toBeVisible();
     await expect(page.locator(filled ? '#memory-cards' : '#memory-empty')).toBeVisible();
-    await expectBlocksApart(page, 3, normalGap, 'Memory');
+    await expectBlocksApart(page, 2, normalGap, 'Memory');
     await screenshotBothThemes(page, shot);
   });
 }
 
-test('on the Memory page the collection line and the empty box are apart', async ({ session }) => {
+test('on the Memory page the title and the empty box are apart', async ({ session }) => {
   await checkMemory(session, false, 'memory-empty-spacing');
 });
 
-test('on the Memory page the collection line and the cards are apart', async ({ session }) => {
+test('on the Memory page the title and the tabs with the cards are apart', async ({ session }) => {
   await checkMemory(session, true, 'memory-list-spacing');
 });
 

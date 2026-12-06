@@ -1,5 +1,9 @@
 import {
   Alert,
+  Avatar,
+  AvatarFallback,
+  AvatarGroup,
+  AvatarGroupCount,
   Badge,
   Button,
   Card,
@@ -12,7 +16,6 @@ import {
   EmptyHeader,
   EmptyTitle,
   Heading,
-  Input,
   Tabs,
   TabsList,
   TabsTrigger,
@@ -20,17 +23,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from '@gears-frontx/ui-kit';
-import {
-  Activity,
-  Building2,
-  Folder,
-  Handshake,
-  Package,
-  Search,
-  Target,
-  User,
-  Users,
-} from 'lucide-react';
+import { Activity, Building2, Folder, Handshake, Package, Target, User, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import type { ReactNode } from 'react';
@@ -49,11 +42,10 @@ import {
   trackedPageOf,
   trackedPartOf,
 } from './memory-model';
-import type { Book, Card as CardData, PeekList, Space, Thing } from './memory-model';
-import { kindNoun, tabLabel, weeksText } from './memory-text';
-import { linkedTitle, MemoryTracked } from './MemoryTracked';
+import type { Book, Card as CardData, Space, Thing } from './memory-model';
+import { tabLabel } from './memory-text';
+import { MemoryTracked } from './MemoryTracked';
 import { MemoryThing } from './MemoryThing';
-import { trackerTime } from './time-tracker';
 import { useMemory } from './useMemory';
 
 function unavailableText(reason: string): string {
@@ -64,29 +56,6 @@ function unavailableText(reason: string): string {
     return t('MemoryPage.Unavailable.NotReady');
   }
   return t('MemoryPage.Unavailable.Other', { reason });
-}
-
-function CollectionLine({
-  collecting,
-  onOpenSettings,
-}: {
-  readonly collecting: boolean | null;
-  readonly onOpenSettings: () => void;
-}): ReactNode {
-  return (
-    <Alert id="memory-collection" data-collecting={String(collecting)}>
-      <span className={styles.alertContent}>
-        {collecting === null
-          ? t('MemoryPage.Collection.Unknown')
-          : collecting
-            ? t('MemoryPage.Collection.On')
-            : t('MemoryPage.Collection.Off')}
-        <Button id="memory-open-settings" variant="outline" size="sm" onClick={onOpenSettings}>
-          {t('MemoryPage.OpenSettings')}
-        </Button>
-      </span>
-    </Alert>
-  );
 }
 
 function ForgottenLine({ name }: { readonly name: string }): ReactNode {
@@ -100,12 +69,6 @@ function ForgottenLine({ name }: { readonly name: string }): ReactNode {
       <Alert role="status">{t('MemoryPage.Forget.Done', { name })}</Alert>
     </div>
   );
-}
-
-/** The first entries of a list, and "+N more" when the page has more. */
-function peekText<T>(list: PeekList<T>, text: (item: T) => string): string {
-  const shown = list.shown.map(text).join(', ');
-  return list.more === 0 ? shown : `${shown}, ${t('MemoryPage.Card.More', { count: list.more })}`;
 }
 
 /** What a card says of the node read: the people around it. `null` while it is not read. */
@@ -164,6 +127,30 @@ const kindIcons: Readonly<Record<string, ComponentType<{ readonly 'aria-hidden'?
   partner: Handshake,
 };
 
+/** The colour of the icon of each kind, from the design's category colours. */
+const kindTones: Readonly<Record<string, 'blue' | 'purple' | 'teal' | 'brown'>> = {
+  project: 'blue',
+  product: 'purple',
+  activity: 'teal',
+  team: 'brown',
+  competitor: 'brown',
+  person: 'teal',
+  customer: 'purple',
+  partner: 'blue',
+};
+
+/** The people a footer names before it counts the rest. */
+const PEOPLE_SHOWN = 3;
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .map((word) => word.charAt(0))
+    .slice(0, 2)
+    .join('')
+    .toLocaleUpperCase();
+}
+
 /** The colour of a status badge: green for what is going, amber for what was dropped, grey for the rest. */
 function statusVariant(status: string): 'success' | 'warning' | 'info' | 'secondary' {
   const word = status.trim().toLocaleLowerCase();
@@ -215,16 +202,11 @@ function ThingCard({
       cancelled = true;
     };
   }, [seen, thing.id, profile, readNode]);
-  const row = (label: string, value: ReactNode): ReactNode => (
-    <div className={styles.cardRow}>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
   return (
     <Card
       className={`${styles.thingCard} ${styles.thingCardOpen}`}
       data-kind={thing.kind}
+      data-source={thing.unstored === true ? 'time-tracker' : undefined}
       // The title is the button for the keyboard; a click anywhere on the card opens the page too.
       onClick={() => {
         onOpen(thing.id);
@@ -233,7 +215,11 @@ function ThingCard({
       <div ref={ref}>
         <CardHeader>
           <CardTitle render={<h3 />} className={styles.cardTitle}>
-            <span className={styles.cardIcon} aria-hidden>
+            <span
+              className={styles.cardIcon}
+              data-tone={kindTones[thing.kind] ?? 'blue'}
+              aria-hidden
+            >
               <KindIcon kind={thing.kind} />
             </span>
             <Button
@@ -246,67 +232,31 @@ function ThingCard({
               {thing.name}
             </Button>
           </CardTitle>
-          <CardAction>
-            {thing.unstored === true ? (
-              <Badge size="xs" variant="ghost" data-source="time-tracker">
-                {t('MemoryPage.Card.TimeTracker')}
-              </Badge>
-            ) : (
+          {thing.unstored !== true && (
+            <CardAction>
               <Text typography="meta" tone="muted" render={<span />} className={styles.cardChanged}>
                 {agoText(card.changed, now)}
               </Text>
-            )}
-          </CardAction>
+            </CardAction>
+          )}
         </CardHeader>
-        <CardContent>
-          {thing.summary !== '' && <p className={styles.cardSummary}>{thing.summary}</p>}
-          <dl className={styles.cardRows}>
-            {card.recent !== null && row(t('MemoryPage.Row.Recent'), weeksText(card.recent))}
-            {card.peek !== null &&
-              card.peek.tasks.shown.length > 0 &&
-              row(
-                t('MemoryPage.Row.Tasks'),
-                peekText(card.peek.tasks, (name) => name),
-              )}
-            {card.peek?.linked.map(({ kind, links }) => (
-              <div key={kind} className={styles.cardRow}>
-                <dt>{linkedTitle(kind)}</dt>
-                <dd>{peekText(links, (link) => `${link.name} ${trackerTime(link.minutes)}`)}</dd>
-              </div>
-            ))}
-            {thing.status !== '' &&
-              row(
-                t('MemoryPage.Row.Status'),
+        <CardContent className={styles.cardBody}>
+          {thing.summary !== '' && <p className={styles.cardAbout}>{thing.summary}</p>}
+          {(thing.status !== '' ||
+            card.active ||
+            card.counts.overdue > 0 ||
+            card.counts.dueSoon > 0) && (
+            <p className={styles.cardTags}>
+              {thing.status !== '' && (
                 <Badge size="xs" variant={statusVariant(thing.status)} dot>
                   {thing.status}
-                </Badge>,
+                </Badge>
               )}
-            {card.next !== null &&
-              row(
-                t('MemoryPage.Row.Next'),
-                <>
-                  {card.next.text}
-                  {card.next.mark !== null && (
-                    <>
-                      {' · '}
-                      <span className={styles[`mark_${card.next.mark.tone}`]}>
-                        {card.next.mark.text}
-                      </span>
-                    </>
-                  )}
-                </>,
+              {card.active && thing.status.trim().toLocaleLowerCase() !== 'active' && (
+                <Badge size="xs" variant="success" dot>
+                  {t('MemoryPage.Card.Active')}
+                </Badge>
               )}
-            {card.decided !== null &&
-              row(t('MemoryPage.Row.Decided'), `${card.decided.text} (${card.decided.day})`)}
-            {more !== null &&
-              more.people.length > 0 &&
-              row(
-                thing.kind === 'person' ? t('MemoryPage.Row.Related') : t('MemoryPage.Row.People'),
-                more.people.join(', '),
-              )}
-          </dl>
-          {(card.counts.overdue > 0 || card.counts.dueSoon > 0) && (
-            <p className={styles.cardCounts}>
               {card.counts.overdue > 0 && (
                 <span className={styles.mark_overdue}>
                   {t('MemoryPage.Card.Overdue', { count: card.counts.overdue })}
@@ -319,17 +269,34 @@ function ThingCard({
               )}
             </p>
           )}
+          {card.lastWorked !== null && (
+            <p className={styles.cardLast}>
+              <Text typography="micro" tone="muted" render={<span />}>
+                {t('MemoryPage.Card.LastWorked')}
+              </Text>
+              <span>{card.lastWorked}</span>
+            </p>
+          )}
+          {thing.kind !== 'person' && more !== null && more.people.length > 0 && (
+            <AvatarGroup
+              className={styles.cardPeople}
+              title={more.people.join(', ')}
+              aria-label={t('MemoryPage.Card.PeopleLabel', { names: more.people.join(', ') })}
+            >
+              {more.people.slice(0, PEOPLE_SHOWN).map((name) => (
+                <Avatar key={name} size="sm">
+                  <AvatarFallback>{initials(name)}</AvatarFallback>
+                </Avatar>
+              ))}
+              {more.people.length > PEOPLE_SHOWN && (
+                <AvatarGroupCount>+{more.people.length - PEOPLE_SHOWN}</AvatarGroupCount>
+              )}
+            </AvatarGroup>
+          )}
         </CardContent>
       </div>
     </Card>
   );
-}
-
-/** "1 project", "3 projects" in lower case: the noun after the count. */
-function foundNoun(kind: string, space: Space, count: number): string {
-  return count === 1
-    ? kindNoun(kind, space).toLocaleLowerCase()
-    : tabLabel(kind, space).toLocaleLowerCase();
 }
 
 const spaces: readonly Space[] = ['work', 'personal'];
@@ -346,7 +313,7 @@ function List({
   list,
   banner,
 }: {
-  /** What stands between the heading and the tabs: the collection line, a notice. */
+  /** What stands between the heading and the tabs: a notice. */
   readonly banner: ReactNode;
   readonly book: Book;
   readonly profile: unknown;
@@ -355,19 +322,12 @@ function List({
   readonly onOpen: (id: string) => void;
   readonly list: ListState;
 }): ReactNode {
-  const { space, setSpace, kind, setKind, search, setSearch } = list;
+  const { space, setSpace, kind, setKind } = list;
   const tabs = tabsOf(book, space);
-  const total = tabs.reduce((sum, tab) => sum + tab.count, 0);
   const isAll = kind === allKind || !tabs.some((tab) => tab.kind === kind);
   const current = isAll ? undefined : tabs.find((tab) => tab.kind === kind);
-  const things = current === undefined ? [] : thingsOf(book, space, current.kind, search);
-  const sections = tabs.map((tab) => ({ tab, things: thingsOf(book, space, tab.kind, search) }));
-  const matched = sections.reduce((sum, section) => sum + section.things.length, 0);
-  const plural =
-    current === undefined
-      ? t('MemoryPage.Things')
-      : tabLabel(current.kind, space).toLocaleLowerCase();
-  const countShown = current === undefined ? total : current.count;
+  const things = current === undefined ? [] : thingsOf(book, space, current.kind, '');
+  const sections = tabs.map((tab) => ({ tab, things: thingsOf(book, space, tab.kind, '') }));
   const cardOfThing = (thing: Thing): ReactNode => (
     <ThingCard
       key={thing.id}
@@ -385,9 +345,6 @@ function List({
           <Heading typography="display" render={<h1 />}>
             {t('MemoryPage.Title')}
           </Heading>
-          <Text tone="muted" render={<p />}>
-            {t('MemoryPage.Subtitle')}
-          </Text>
         </div>
         <ToggleGroup
           aria-label={t('MemoryPage.Space')}
@@ -440,38 +397,7 @@ function List({
               </TabsTrigger>
             ))}
           </TabsList>
-          <div className={styles.memoryBar}>
-            <Text id="memory-found" tone="muted" render={<p />} role="status">
-              {search.trim() === ''
-                ? t('MemoryPage.Found', {
-                    count: countShown,
-                    things:
-                      current === undefined
-                        ? t(countShown === 1 ? 'MemoryPage.Thing' : 'MemoryPage.Things')
-                        : foundNoun(current.kind, space, current.count),
-                  })
-                : t('MemoryPage.FoundOf', {
-                    count: current === undefined ? matched : things.length,
-                    total: countShown,
-                    things: plural,
-                  })}
-            </Text>
-            <Input
-              id="memory-search"
-              type="search"
-              icon={<Search aria-hidden />}
-              aria-label={t('MemoryPage.Search', { things: plural })}
-              placeholder={t('MemoryPage.SearchPlaceholder', { things: plural })}
-              value={search}
-              onValueChange={setSearch}
-              className={styles.memorySearch}
-            />
-          </div>
-          {(current === undefined ? matched : things.length) === 0 ? (
-            <Text tone="muted" render={<p />} id="memory-no-match">
-              {t('MemoryPage.NoMatch', { things: plural, search: search.trim() })}
-            </Text>
-          ) : current === undefined ? (
+          {current === undefined ? (
             <div id="memory-cards">
               {sections
                 .filter((section) => section.things.length > 0)
@@ -512,8 +438,6 @@ interface ListState {
   readonly setSpace: (space: Space) => void;
   readonly kind: string;
   readonly setKind: (kind: string) => void;
-  readonly search: string;
-  readonly setSearch: (search: string) => void;
 }
 
 /** What the person's profile holds, as the things they work with: a list of cards and a page for each. */
@@ -528,7 +452,6 @@ export function MemoryPage({
   const { state, notice, deleting, remove, readNode } = useMemory();
   const [space, setSpace] = useState<Space>('work');
   const [kind, setKind] = useState('');
-  const [search, setSearch] = useState('');
   /** The pages opened one from another; the last one shows. */
   const [stack, setStack] = useState<readonly string[]>(thing === null ? [] : [thing]);
   const book = useMemo(
@@ -546,7 +469,7 @@ export function MemoryPage({
       }
     }
   }, [book]);
-  const list: ListState = { space, setSpace, kind, setKind, search, setSearch };
+  const list: ListState = { space, setSpace, kind, setKind };
   const open = stack.at(-1);
   const openedFrom = stack.at(-2);
   const nameOf = (id: string | undefined): string =>
@@ -563,7 +486,6 @@ export function MemoryPage({
   const banner =
     state.kind === 'ready' ? (
       <>
-        <CollectionLine collecting={state.collecting} onOpenSettings={onOpenSettings} />
         {state.matching === 'unavailable' && (
           <Alert id="memory-matching" role="status">
             {t('MemoryPage.Tracked.Unmatched')}

@@ -55,25 +55,30 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
     await expect(tab(page, /^Customers/)).toHaveCount(0);
     await expect(page.getByRole('tab')).toHaveCount(5);
     await tab(page, /^Projects/).click();
-    await expect(page.locator('#memory-found')).toHaveText('Construct found 2 projects');
+    // As in the design, nothing stands between the title and the tabs but the Work switch.
+    await expect(page.locator('#memory-found')).toHaveCount(0);
+    await expect(page.locator('#memory-collection')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Open Settings' })).toHaveCount(0);
+    await expect(page.getByRole('searchbox')).toHaveCount(0);
+    await expect(page.getByText('What Construct has learned')).toHaveCount(0);
 
     const onboarding = card(page, 'Construct Browser onboarding');
     await expect(onboarding).toContainText('First-run chat that connects tools');
-    await expect(onboarding.getByText('Status')).toBeVisible();
-    await expect(onboarding).toContainText('Active');
-    // The next open commitment is the earliest one: the overdue action, with its mark.
-    await expect(onboarding).toContainText('Next');
-    await expect(onboarding).toContainText('Finish the clickable prototype');
-    await expect(onboarding).toContainText(/Overdue · was due \d+ \w+/);
-    await expect(onboarding).toContainText('Keep the reading step under 10 seconds');
+    // Tags; a card has one field, the last finished step, and no long lists.
+    await expect(onboarding.getByText('Active', { exact: true })).toBeVisible();
+    await expect(onboarding.getByText('Last worked on')).toBeVisible();
+    await expect(onboarding).toContainText('Add sign-in to Glasshouse');
+    await expect(onboarding).not.toContainText('Finish the clickable prototype');
+    await expect(onboarding).not.toContainText('Keep the reading step under 10 seconds');
     await expect(onboarding).toContainText('1 overdue');
     await expect(onboarding).toContainText('1 due soon');
     await expect(onboarding).toContainText('1 h ago');
-    // The people come from the node read, after the card shows; the tools stay on the page.
-    await expect(onboarding.getByText('People')).toBeVisible();
-    await expect(onboarding).toContainText('Priya Shah');
+    // The people come from the node read, after the card shows, as a footer of avatars.
+    await expect(onboarding.getByLabel('People: Priya Shah')).toBeVisible();
     await expect(onboarding).not.toContainText('From Claude Code');
+    // The status stays, and "Active" comes next to it for a project changed lately.
     await expect(card(page, 'Q1 roadmap')).toContainText('Planning');
+    await expect(card(page, 'Q1 roadmap').getByText('Active', { exact: true })).toBeVisible();
     await screenshotBothThemes(page, 'memory-cards');
   });
 });
@@ -92,20 +97,22 @@ test('a card shows at once from the profile read, and its people follow from one
     await openMemory(page).click();
     await closeChat(page);
     const onboarding = card(page, 'Construct Browser onboarding');
-    await expect(onboarding).toContainText('Finish the clickable prototype');
-    await expect(onboarding).not.toContainText('Priya Shah');
-    await expect.poll(() => host.nodeReads.length).toBe(2);
+    await expect(onboarding).toContainText('1 overdue');
+    await expect(onboarding.getByLabel(/^People:/)).toHaveCount(0);
+    await expect.poll(() => host.nodeReads.length).toBe(3);
     release();
-    await expect(onboarding).toContainText('Priya Shah');
-    // One read per card: two projects, two reads, and none again for the same card.
+    await expect(onboarding.getByLabel('People: Priya Shah')).toBeVisible();
+    // One read per card in view: two projects and the product come up under the tabs, now that
+    // nothing stands between them, and none is read again.
     expect([...host.nodeReads].sort()).toEqual([
+      'construct:t:product-browser',
       'construct:t:project-onboarding',
       'construct:t:project-roadmap',
     ]);
   });
 });
 
-test('a tab lists its things, the search finds them by name, and Personal has its own', async ({
+test('a tab lists its things, and Personal has its own', async ({
   session,
 }) => {
   const host = newHost(session);
@@ -114,19 +121,11 @@ test('a tab lists its things, the search finds them by name, and Personal has it
     host.announce();
     await openMemory(page).click();
     await tab(page, /^Colleagues/).click();
-    await expect(page.locator('#memory-found')).toHaveText('Construct found 1 colleague');
     await expect(card(page, 'Priya Shah')).toContainText('Product designer');
     await expect(card(page, 'Priya Shah')).toContainText('Designs the onboarding screens.');
+    // The footer lists people, so a card of a person has none.
+    await expect(card(page, 'Priya Shah').getByLabel(/^People:/)).toHaveCount(0);
     await expect(page.locator('#memory-cards')).not.toContainText('Mia');
-
-    await tab(page, /^Projects/).click();
-    await page.getByRole('searchbox', { name: 'Search projects' }).fill('ROAD');
-    await expect(page.locator('#memory-found')).toHaveText('Construct found 1 of 2 projects');
-    await expect(card(page, 'Q1 roadmap')).toBeVisible();
-    await expect(page.locator('#memory-cards')).not.toContainText('Construct Browser onboarding');
-    await page.getByRole('searchbox', { name: 'Search projects' }).fill('nothing');
-    await expect(page.locator('#memory-no-match')).toContainText('No projects match “nothing”');
-    await page.getByRole('searchbox', { name: 'Search projects' }).fill('');
 
     await page.getByRole('button', { name: 'Personal', exact: true }).click();
     await expect(page.getByRole('tab')).toHaveCount(2);
@@ -245,7 +244,6 @@ test('All lists every kind in its own section, and a click anywhere on a card op
     host.announce();
     await openMemory(page).click();
     await expect(tab(page, /^All/)).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#memory-found')).toHaveText('Construct found 5 things');
     for (const kind of ['Projects', 'Teams', 'Colleagues', 'Products']) {
       await expect(
         page.locator('#memory-cards').getByRole('heading', { name: kind, level: 2 }),
@@ -439,15 +437,10 @@ test('a kind a read added, such as preference, has a tab with its nodes, in Work
     await expect(page.getByRole('tab')).toHaveText([/^All/, /^Projects/, /^Preferences/]);
     await expect(tab(page, /^Preferences/)).toContainText('2');
     await tab(page, /^Preferences/).click();
-    await expect(page.locator('#memory-found')).toHaveText('Construct found 2 preferences');
     await expect(card(page, 'Small pull requests')).toContainText('Keep each one reviewable');
     await expect(card(page, 'Tests before code')).toContainText('Strong');
     await expect(page.locator('#memory-cards')).not.toContainText('Quiet mornings');
     await screenshotBothThemes(page, 'memory-added-kind');
-    await page.getByRole('searchbox', { name: 'Search preferences' }).fill('nothing');
-    await expect(page.locator('#memory-no-match')).toContainText('No preferences match “nothing”');
-    await screenshotBothThemes(page, 'memory-added-kind-no-match');
-    await page.getByRole('searchbox', { name: 'Search preferences' }).fill('');
     await page.getByRole('button', { name: 'Personal', exact: true }).click();
     await expect(page.getByRole('tab')).toHaveCount(2);
     await expect(card(page, 'Quiet mornings')).toContainText('No meetings before 11.');
@@ -535,24 +528,7 @@ test('a profile with only the other space opens on that space, and an empty spac
   });
 });
 
-test('the collection line says whether collection is on and links to Settings', async ({
-  session,
-}) => {
-  const host = newHost(session);
-  fillOnboarding(host);
-  host.collecting = false;
-  await inMemoryPage(session, host, async (page) => {
-    host.announce();
-    await openMemory(page).click();
-    const line = page.locator('#memory-collection');
-    await expect(line).toContainText('Collection is off');
-    await line.getByRole('button', { name: 'Open Settings' }).click();
-    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Collection' })).toBeVisible();
-  });
-});
-
-test('the page lists the things and says collection is not known when the settings cannot be read', async ({
+test('the page lists the things, with no collection line, when the settings cannot be read', async ({
   session,
 }) => {
   const host = newHost(session);
@@ -562,9 +538,7 @@ test('the page lists the things and says collection is not known when the settin
     host.announce();
     await openMemory(page).click();
     await expect(card(page, 'Q1 roadmap')).toBeVisible();
-    const line = page.locator('#memory-collection');
-    await expect(line).toContainText('not known right now');
-    await expect(line).toHaveAttribute('data-collecting', 'null');
+    await expect(page.locator('#memory-collection')).toHaveCount(0);
   });
 });
 
@@ -582,7 +556,7 @@ for (const collecting of [true, false]) {
       const state = collecting ? 'on' : 'off';
       await expect(empty).toContainText('Nothing is learned yet');
       await expect(empty).toContainText(`Collection is ${state}`);
-      await expect(page.locator('#memory-collection')).toContainText(`Collection is ${state}`);
+      await expect(page.locator('#memory-collection')).toHaveCount(0);
       await screenshotBothThemes(page, `memory-empty-${state}`);
     });
   });

@@ -455,36 +455,21 @@ describe('the card of a thing only the Time tracker counted', () => {
     return thing === undefined ? null : cardOf(thing, book, now);
   };
 
-  it('shows its three longest tasks, each name once, and three links of each kind, with how many more', () => {
-    expect(cardFor('time-tracker:project:Mobile')?.peek).toEqual({
-      tasks: { shown: ['Mobile Planning', 'Mobile Code review', 'Mobile Testing'], more: 1 },
-      linked: [
-        {
-          kind: 'activity',
-          links: {
-            shown: [
-              { name: 'Planning', minutes: 60, id: 'time-tracker:activity:Planning' },
-              { name: 'Code review', minutes: 40, id: 'time-tracker:activity:Code review' },
-              { name: 'Testing', minutes: 30, id: 'time-tracker:activity:Testing' },
-            ],
-            more: 1,
-          },
-        },
-        {
-          kind: 'product',
-          links: {
-            shown: [{ name: 'Atlas', minutes: 40, id: 'time-tracker:product:Atlas' }],
-            more: 0,
-          },
-        },
-      ],
-    });
+  it('is active when the Time tracker counted it this week, from Monday to Saturday', () => {
+    const counted = trackedOf([{ ...task('Mobile', 'Planning', 50), thisWeek: 50 }]);
+    const activeOn = (day: Date) => {
+      const book = buildBook([], counted);
+      const thing = book.things.find((one) => one.id === 'time-tracker:project:Mobile');
+      return cardOf(thing as NonNullable<typeof thing>, book, day).active;
+    };
+    expect(activeOn(new Date('2026-12-05T12:00:00'))).toBe(true);
+    // On Sunday the week's first day is six days back: it may be older than five days.
+    expect(activeOn(new Date('2026-12-06T12:00:00'))).toBe(false);
   });
 
-  it('shows nothing of the Time tracker on the card of a profile entry', () => {
-    const profile: ProfileCategory[] = [
-      { entity_kind: 'project', facts: [node('p1', 'project', 'Billing')] },
-    ];
-    expect(cardFor('p1', profile)?.peek).toBeNull();
+  it('is not active when it was counted last week only, and shows no date nor finished step', () => {
+    const card = cardFor('time-tracker:project:Mobile');
+    expect(card?.active).toBe(false);
+    expect(card?.lastWorked).toBeNull();
   });
 });

@@ -264,7 +264,7 @@ describe('the card of a thing', () => {
       text: 'Send the interview script',
       mark: { tone: 'soon', text: 'Due in 2 days · 28 Nov' },
     });
-    expect(card.decided).toEqual({ text: 'New decision', day: '23 Nov' });
+    expect(card.lastWorked).toBe('Finished');
     expect(card.counts).toEqual({ overdue: 1, dueSoon: 1 });
     expect(card.changed.toISOString()).toBe('2026-11-26T11:30:00.000Z');
   });
@@ -301,11 +301,11 @@ describe('the card of a thing', () => {
     ).toBeUndefined();
   });
 
-  it('has no next and no decision for a thing that owns nothing', () => {
+  it('has no next and no finished step for a thing that owns nothing', () => {
     const book = buildBook(categories(project));
     const card = cardOf(book.things[0] as NonNullable<(typeof book.things)[0]>, book, now);
     expect(card.next).toBeNull();
-    expect(card.decided).toBeNull();
+    expect(card.lastWorked).toBeNull();
     expect(card.counts).toEqual({ overdue: 0, dueSoon: 0 });
   });
 });
@@ -463,5 +463,34 @@ describe('the label of a kind the page has no name for', () => {
     expect(tabLabel('ritual', 'work')).toBe('Rituals');
     expect(tabLabel('news', 'work')).toBe('News');
     expect(tabLabel('preference', 'work')).toBe('Preferences');
+  });
+});
+
+describe('which projects are active', () => {
+  const noStatus = (name: string, status: string, storedAt: string) =>
+    fact('p', 'project', status === '' ? { name } : { name, status }, undefined, storedAt);
+  const activeAt = (stored: string, status = '', ...owned: ProfileNodeFact[]) => {
+    const book = buildBook(categories(noStatus('Mobile', status, stored), ...owned));
+    return cardOf(book.things[0] as Thing, book, now).active;
+  };
+
+  it('is a project worked on in the last five calendar days', () => {
+    expect(activeAt('2026-11-21T08:00:00')).toBe(true);
+    expect(activeAt('2026-11-20T23:00:00')).toBe(false);
+  });
+
+  it('is a project with a planned next action, however long ago it was worked on', () => {
+    const next = fact('c', 'commitment', { text: 'Ship it', kind: 'action', due: '2026-11-28' }, 'p');
+    expect(activeAt('2026-10-01T08:00:00', '', next)).toBe(true);
+  });
+
+  it('is not a paused or blocked project', () => {
+    expect(activeAt('2026-11-26T08:00:00', 'Paused')).toBe(false);
+    expect(activeAt('2026-11-26T08:00:00', ' blocked ')).toBe(false);
+  });
+
+  it('is only ever a project', () => {
+    const book = buildBook(categories(priya));
+    expect(cardOf(book.things[0] as Thing, book, now).active).toBe(false);
   });
 });
