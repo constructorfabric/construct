@@ -1339,8 +1339,89 @@
   max-width: 48rem;
 }
 
-.suggestionCard {
+.suggestionList {
+  display: grid;
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+}
+
+/* A row has the grid of a chat in the chat list: an icon column, then the words, then the actions. */
+.suggestionRow {
+  align-items: center;
+  border-radius: var(--radius-md);
+  display: flex;
+  gap: var(--space-2);
   min-width: 0;
+  padding-inline-end: var(--space-2);
+}
+
+.suggestionRow:hover {
+  background-color: var(--accent);
+}
+
+.suggestionRowMain {
+  align-items: center;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  flex: 1;
+  font: inherit;
+  gap: var(--space-2);
+  grid-template-columns: var(--icon-size-sm) minmax(0, 1fr);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+}
+
+.suggestionRowMain svg {
+  height: var(--icon-size-sm);
+  width: var(--icon-size-sm);
+}
+
+.suggestionRowText {
+  display: grid;
+  min-width: 0;
+}
+
+.suggestionRowTitle,
+.suggestionRowWhere {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestionRowWhere {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta-size, 0.75rem);
+}
+
+.suggestionRowStatus {
+  color: var(--muted-foreground);
+  flex: none;
+  font-size: var(--text-meta-size, 0.75rem);
+}
+
+.suggestionRowActions {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.suggestionDetail {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.suggestionDetailHeader {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .suggestionQuote {

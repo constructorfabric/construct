@@ -195,28 +195,39 @@ async function showSuggestions(page: Page): Promise<void> {
 /** The number beside Suggestions in the sidebar. */
 const sidebarCount = (page: Page) => openSuggestions(page).locator('[data-row-count]');
 
-const group = (page: Page, name: string) => page.locator(`section[data-group="${name}"]`);
+/** The tabs of the page with their numbers. */
+const tabLine = (page: Page) => page.locator('[data-tab]');
 
-/**
- * The headings of the groups on the page. Not `main h2`: the chat is mounted inside `main` even
- * when it is closed, and its empty state has an h2 of its own.
- */
-const groupHeadings = (page: Page) => page.locator('section[data-group] > h2');
+type Tab = 'new' | 'running' | 'done';
 
-const card = (page: Page, n: number) => page.locator(`[data-suggestion="${id(n)}"]`);
+/** What the tabs say: each name and its number, which the badge sets right after it. */
+const counts = (fresh: number, running = 0, done = 0): string[] => [
+  `New${String(fresh)}`,
+  `In progress${String(running)}`,
+  `Done${String(done)}`,
+];
 
-/** The ids of the options of a card, in the order shown. */
+const showTab = (page: Page, name: Tab) => page.locator(`[data-tab="${name}"]`).click();
+
+/** The row of a suggestion in the list, and its detail view once opened. */
+const row = (page: Page, n: number) => page.locator(`li[data-suggestion="${id(n)}"]`);
+const card = (page: Page, n: number) => page.locator(`article[data-suggestion="${id(n)}"]`);
+
+/** Opens a suggestion from the tab it is in, and waits for its detail view. */
+async function openCard(page: Page, n: number, tab: Tab = 'new'): Promise<Locator> {
+  await showTab(page, tab);
+  await row(page, n).locator('[data-suggestion-open]').click();
+  await expect(card(page, n)).toBeVisible();
+  return card(page, n);
+}
+
+const back = (page: Page) => page.locator('#suggestions-back');
+
+/** The ids of the options of a row or a detail view, in the order shown. */
 const optionIds = (target: Locator) =>
   target
     .locator('li[data-option]')
     .evaluateAll((items) => items.map((item) => item.getAttribute('data-option')));
-
-/** Shows a group from its heading down, so a screenshot has the group and its cards. */
-async function showGroup(page: Page, name: string): Promise<void> {
-  await group(page, name).evaluate((section) => {
-    section.scrollIntoView({ block: 'start' });
-  });
-}
 
 test('with no suggestion the page says so, and the sidebar shows no count', async ({ session }) => {
   await withStandIn(
@@ -226,14 +237,20 @@ test('with no suggestion the page says so, and the sidebar shows no count', asyn
       await showSuggestions(page);
       await expect(page.getByRole('heading', { name: 'Suggestions', level: 1 })).toBeVisible();
       await expect(page.locator('#suggestions-empty')).toContainText('No suggestions');
-      await expect(groupHeadings(page)).toHaveCount(0);
+      await expect(tabLine(page)).toHaveText(counts(0));
+      await expect(page.locator('#suggestions-list')).toHaveCount(0);
       await expect(sidebarCount(page)).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-empty');
+      for (const tab of ['running', 'done'] as const) {
+        await showTab(page, tab);
+        await expect(page.locator('#suggestions-empty')).toContainText('No suggestions');
+        await screenshotBothThemes(page, `suggestions-empty-${tab}`);
+      }
     },
   );
 });
 
-test('new suggestions show who, what, where, their links and their options with Dismiss last, and the sidebar counts them', async ({
+test('new suggestions are short rows with their options, and a click on a row opens everything the suggestion holds', async ({
   session,
 }) => {
   await withStandIn(
@@ -243,9 +260,22 @@ test('new suggestions show who, what, where, their links and their options with 
       // The count is there before the page is opened, and no system notification is made for it.
       await expect(sidebarCount(page)).toHaveText('2');
       await showSuggestions(page);
-      await expect(groupHeadings(page)).toHaveText(['New 2']);
+      await expect(tabLine(page)).toHaveText(counts(2));
 
-      const request = card(page, 1);
+      // A row: the title, where it was seen under it, and the options by name at its end.
+      const first = row(page, 1);
+      await expect(first).toContainText(requestWhat);
+      await expect(first).toContainText('Seen in Claude Code, 2 h ago');
+      await expect(first.locator('blockquote')).toHaveCount(0);
+      expect(await optionIds(first)).toEqual(['do_it', 'create_task', 'add_item', 'dismiss']);
+      for (const option of options) {
+        await expect(first.getByRole('button', { name: option.label, exact: true })).toBeEnabled();
+      }
+      await expect(row(page, 2)).toContainText('Seen in Codex, 3 h ago');
+      await screenshotBothThemes(page, 'suggestions-new');
+
+      // A click on the row opens the detail view with everything the card held.
+      const request = await openCard(page, 1);
       await expect(request.getByRole('heading', { name: requestWhat })).toBeVisible();
       await expect(request).toContainText('From Anastasia Berseneva');
       await expect(request).toContainText('Seen in Claude Code, 2 h ago');
@@ -260,22 +290,112 @@ test('new suggestions show who, what, where, their links and their options with 
       expect(await optionIds(request)).toEqual(['do_it', 'create_task', 'add_item', 'dismiss']);
       for (const option of options) {
         await expect(request.locator(`li[data-option="${option.id}"]`)).toContainText(option.does);
-      }
-      // Every option can be chosen.
-      for (const option of options) {
         await expect(request.locator(`li[data-option="${option.id}"] button`)).toBeEnabled();
       }
+      await expect(page.locator('#suggestions-list')).toHaveCount(0);
+      await screenshotBothThemes(page, 'suggestions-detail-new');
 
-      const idea = card(page, 2);
+      // Back returns to the list, on the tab it came from.
+      await expect(back(page)).toHaveText('Back to New');
+      await back(page).click();
+      await expect(tabLine(page)).toHaveText(counts(2));
+      await expect(row(page, 1)).toBeVisible();
+
+      const idea = await openCard(page, 2);
       await expect(idea).toContainText('Your idea');
-      await expect(idea).toContainText('Seen in Codex, 3 h ago');
       await expect(idea.getByText('Linked to')).toHaveCount(0);
-      await screenshotBothThemes(page, 'suggestions-new');
     },
   );
 });
 
-test('one of each state: new first, then running, done and dismissed, and a failed run is new again', async ({
+test('with 30 suggestions the list shows several rows on a screen, and a row is as short as a chat of the chat list', async ({
+  session,
+}) => {
+  const many = Array.from({ length: 30 }, (_, n) =>
+    suggestion(n + 1, {
+      what:
+        n === 0
+          ? 'Prepare the long interview script for the onboarding study and send it to every person who took part in the first round of the usability tests'
+          : `Answer request number ${String(n + 1)}`,
+    }),
+  );
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone(many)),
+    async (page) => {
+      await showSuggestions(page);
+      await expect(tabLine(page)).toHaveText(counts(30));
+      const rows = page.locator('#suggestions-list > li');
+      await expect(rows).toHaveCount(30);
+      const view = await page.evaluate(() => window.innerHeight);
+      const shown = await rows.evaluateAll(
+        (items, height) =>
+          items.filter((item) => {
+            const box = item.getBoundingClientRect();
+            return box.top >= 0 && box.bottom <= height;
+          }).length,
+        view,
+      );
+      expect(shown).toBeGreaterThanOrEqual(6);
+      // A row is no taller than twice a line of the sidebar menu: its title and where it was seen.
+      const menu = (await openSuggestions(page).boundingBox())?.height ?? 0;
+      const tall = (await row(page, 2).boundingBox())?.height ?? 0;
+      expect(tall).toBeLessThanOrEqual(menu * 2);
+      expect(tall).toBeGreaterThan(0);
+      // A long title stays on one line, and its whole text is in the tooltip.
+      const title = row(page, 1).locator('[data-suggestion-open]');
+      const lines = await title.evaluate((button) => {
+        const text = button.querySelector('span span');
+        return text === null ? 0 : text.scrollHeight / text.clientHeight;
+      });
+      expect(lines).toBeLessThan(1.5);
+      // The keyboard reaches the tooltip: the title is then in the row and in the popup.
+      const full = 'send it to every person who took part';
+      await expect(page.getByText(full)).toHaveCount(1);
+      await page.mouse.move(1000, 400);
+      await page.locator('[data-tab="new"]').focus();
+      await page.keyboard.press('Tab');
+      await expect(title).toBeFocused();
+      await expect(page.getByText(full)).toHaveCount(2);
+      await screenshotBothThemes(page, 'suggestions-many');
+    },
+  );
+});
+
+test('a click on an option does only the option, and back returns to the same place of the list', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const many = Array.from({ length: 30 }, (_, n) =>
+    suggestion(n + 1, { what: `Answer request number ${String(n + 1)}` }),
+  );
+  await withStandIn(
+    session,
+    agentAnswer(() => many, asked),
+    async (page) => {
+      await showSuggestions(page);
+      await row(page, 1).getByRole('button', { name: 'Dismiss' }).click();
+      await expect(tabLine(page)).toHaveText(counts(29));
+      await expect(page.locator('article[data-suggestion]')).toHaveCount(0);
+      expect(asked).toEqual([`suggestion-dismiss ${id(1)}`]);
+
+      // The window scrolls the page, as the frame has no height of its own.
+      const scrolled = await page.evaluate(() => {
+        window.scrollTo(0, 400);
+        return window.scrollY;
+      });
+      expect(scrolled).toBeGreaterThan(100);
+      await row(page, 12).locator('[data-suggestion-open]').click();
+      await expect(card(page, 12)).toBeVisible();
+      await back(page).click();
+      await expect(row(page, 12)).toBeVisible();
+      const after = await page.evaluate(() => window.scrollY);
+      expect(Math.abs(after - scrolled)).toBeLessThan(4);
+    },
+  );
+});
+
+test('one of each state: new, in progress and done tabs, a failed run is new again, and a dismissed one is nowhere', async ({
   session,
 }) => {
   await withStandIn(
@@ -285,37 +405,42 @@ test('one of each state: new first, then running, done and dismissed, and a fail
       // The failed run is new again, so three are new: the two found and the one that failed.
       await expect(sidebarCount(page)).toHaveText('3');
       await showSuggestions(page);
-      await expect(groupHeadings(page)).toHaveText(['New 3', 'Running 1', 'Done 2', 'Dismissed 1']);
-      await expect(group(page, 'new').locator('[data-suggestion]')).toHaveCount(3);
-      await expect(group(page, 'running').locator('[data-suggestion]')).toHaveCount(1);
-      await expect(group(page, 'done').locator('[data-suggestion]')).toHaveCount(2);
-      await expect(group(page, 'dismissed').locator('[data-suggestion]')).toHaveCount(1);
+      await expect(tabLine(page)).toHaveText(counts(3, 1, 2));
+      await expect(page.getByText('Dismissed')).toHaveCount(0);
+      await expect(page.locator('#suggestions-list > li')).toHaveCount(3);
+      await screenshotBothThemes(page, 'suggestions-new-with-failed-run');
 
-      // A failed run says so in one line and offers its options again.
-      const failed = card(page, 3);
+      // A failed run is told in its detail view, which offers its options again.
+      const failed = await openCard(page, 3);
       await expect(failed).toContainText(
         'The last run failed: Claude Code is not installed on this computer.',
       );
       expect(await optionIds(failed)).toEqual(['do_it', 'create_task', 'add_item', 'dismiss']);
-      await showGroup(page, 'new');
-      await screenshotBothThemes(page, 'suggestions-new-with-failed-run');
+      await screenshotBothThemes(page, 'suggestions-detail-failed');
+      await back(page).click();
 
       // A run that goes on has no options to choose.
-      const running = card(page, 4);
+      await showTab(page, 'running');
+      await expect(page.locator('#suggestions-list > li')).toHaveCount(1);
+      await expect(row(page, 4).locator('li[data-option]')).toHaveCount(0);
+      await expect(row(page, 4)).toContainText('Working');
+      await screenshotBothThemes(page, 'suggestions-running');
+      const running = await openCard(page, 4, 'running');
       await expect(running).toContainText('Construct is working on it.');
       await expect(running.locator('li[data-option]')).toHaveCount(0);
-      await showGroup(page, 'running');
-      await screenshotBothThemes(page, 'suggestions-running');
+      await screenshotBothThemes(page, 'suggestions-detail-running');
+      await expect(back(page)).toHaveText('Back to In progress');
+      await back(page).click();
 
       // Done: the run that ended, and the suggestion the person closed.
-      await expect(card(page, 5).locator('li[data-option]')).toHaveCount(0);
-      await expect(card(page, 6).locator('li[data-option]')).toHaveCount(0);
-      await showGroup(page, 'done');
+      await showTab(page, 'done');
+      await expect(page.locator('#suggestions-list > li')).toHaveCount(2);
+      await expect(row(page, 5).locator('li[data-option]')).toHaveCount(0);
+      await expect(row(page, 6).locator('li[data-option]')).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-done');
-
-      await expect(card(page, 7).locator('li[data-option]')).toHaveCount(0);
-      await showGroup(page, 'dismissed');
-      await screenshotBothThemes(page, 'suggestions-dismissed');
+      await expect(page.locator(`[data-suggestion="${id(7)}"]`)).toHaveCount(0);
+      await openCard(page, 5, 'done');
+      await screenshotBothThemes(page, 'suggestions-detail-done');
     },
   );
 });
@@ -336,7 +461,7 @@ test('the sidebar rail keeps the count on the icon of Suggestions', async ({ ses
   );
 });
 
-test('Dismiss sends one command, moves the suggestion to Dismissed and lowers the count', async ({
+test('Dismiss sends one command, removes the suggestion from every tab and lowers the count', async ({
   session,
 }) => {
   const asked: string[] = [];
@@ -347,16 +472,19 @@ test('Dismiss sends one command, moves the suggestion to Dismissed and lowers th
     async (page) => {
       await expect(sidebarCount(page)).toHaveText('2');
       await showSuggestions(page);
-      await card(page, 1).getByRole('button', { name: 'Dismiss' }).click();
-      await expect(groupHeadings(page)).toHaveText(['New 1', 'Dismissed 1']);
-      await expect(group(page, 'dismissed').locator(`[data-suggestion="${id(1)}"]`)).toBeVisible();
+      await row(page, 1).getByRole('button', { name: 'Dismiss' }).click();
+      await expect(tabLine(page)).toHaveText(counts(1));
       await expect(sidebarCount(page)).toHaveText('1');
+      for (const tab of ['new', 'running', 'done'] as const) {
+        await showTab(page, tab);
+        await expect(page.locator(`[data-suggestion="${id(1)}"]`)).toHaveCount(0);
+      }
       expect(asked).toEqual([`suggestion-dismiss ${id(1)}`]);
     },
   );
 });
 
-test('a Dismiss the agent refuses says why on the suggestion and leaves it new, until it is not new', async ({
+test('a Dismiss the agent refuses is marked on the row and says why in the detail view, until it is not new', async ({
   session,
 }) => {
   const all = structuredClone(fresh);
@@ -365,12 +493,17 @@ test('a Dismiss the agent refuses says why on the suggestion and leaves it new, 
     agentAnswer(() => all, [], 'suggestions are not available'),
     async (page) => {
       await showSuggestions(page);
-      await card(page, 1).getByRole('button', { name: 'Dismiss' }).click();
-      await expect(card(page, 1).getByRole('alert')).toHaveText(
+      await row(page, 1).getByRole('button', { name: 'Dismiss' }).click();
+      await expect(row(page, 1).locator('[data-row-problem]')).toHaveText('Needs a look');
+      await expect(tabLine(page)).toHaveText(counts(2));
+      await expect(sidebarCount(page)).toHaveText('2');
+      await screenshotBothThemes(page, 'suggestions-dismiss-failed');
+      const detail = await openCard(page, 1);
+      await expect(detail.getByRole('alert')).toHaveText(
         'The suggestion could not be dismissed: suggestions are not available',
       );
-      await expect(groupHeadings(page)).toHaveText(['New 2']);
-      await expect(sidebarCount(page)).toHaveText('2');
+      await screenshotBothThemes(page, 'suggestions-detail-dismiss-failed');
+      await back(page).click();
 
       // The person did it another way: the next read finds it closed and the alert goes with it.
       const [first] = all;
@@ -378,8 +511,8 @@ test('a Dismiss the agent refuses says why on the suggestion and leaves it new, 
         throw new Error('the list has no first suggestion');
       }
       first.state = 'closed';
-      await expect(groupHeadings(page)).toHaveText(['New 1', 'Done 1'], { timeout: 15_000 });
-      await expect(card(page, 1).getByRole('alert')).toHaveCount(0);
+      await expect(tabLine(page)).toHaveText(counts(1, 0, 1), { timeout: 15_000 });
+      await expect(page.locator('[data-row-problem]')).toHaveCount(0);
     },
   );
 });
@@ -393,7 +526,7 @@ test('with the agent stopped the page drops its list and its count and says so',
     async (page) => {
       await expect(sidebarCount(page)).toHaveText('2');
       await showSuggestions(page);
-      await expect(groupHeadings(page)).toHaveText(['New 2']);
+      await expect(tabLine(page)).toHaveText(counts(2));
 
       // Nobody is on the socket any more: the next connection finds no file.
       rmSync(agentSocketPath(session.env, process.platform), { force: true });
@@ -402,7 +535,7 @@ test('with the agent stopped the page drops its list and its count and says so',
         timeout: 20_000,
       });
       await expect(page.locator('#suggestions-reading')).toHaveCount(0);
-      await expect(groupHeadings(page)).toHaveCount(0);
+      await expect(tabLine(page)).toHaveCount(0);
       await expect(sidebarCount(page)).toHaveCount(0);
     },
   );
@@ -420,7 +553,7 @@ test('one status call that cannot tell keeps the list and the count, and the pag
     async (page) => {
       await expect(sidebarCount(page)).toHaveText('2');
       await showSuggestions(page);
-      await expect(groupHeadings(page)).toHaveText(['New 2']);
+      await expect(tabLine(page)).toHaveText(counts(2));
 
       // The agent still answers, but its status reply cannot be read: the window says `unknown`,
       // which is not a claim that the agent stopped.
@@ -429,7 +562,7 @@ test('one status call that cannot tell keeps the list and the count, and the pag
         timeout: 20_000,
       });
       await expect(page.locator('#suggestions-absent')).toHaveCount(0);
-      await expect(groupHeadings(page)).toHaveText(['New 2']);
+      await expect(tabLine(page)).toHaveText(counts(2));
       await expect(sidebarCount(page)).toHaveText('2');
 
       // The person dismissed one meanwhile; the page reads again once the status says which.
@@ -439,7 +572,7 @@ test('one status call that cannot tell keeps the list and the count, and the pag
       }
       first.state = 'dismissed';
       statusBroken = false;
-      await expect(groupHeadings(page)).toHaveText(['New 1', 'Dismissed 1'], { timeout: 20_000 });
+      await expect(tabLine(page)).toHaveText(counts(1), { timeout: 20_000 });
       await expect(sidebarCount(page)).toHaveText('1');
     },
   );
@@ -472,7 +605,8 @@ test('a link of a suggestion opens its page in Memory', async ({ session }) => {
     async (page) => {
       host.announce();
       await showSuggestions(page);
-      await card(page, 1).getByRole('button', { name: 'Priya Shah' }).click();
+      const detail = await openCard(page, 1);
+      await detail.getByRole('button', { name: 'Priya Shah' }).click();
       await expect(
         page.locator('#memory-thing').getByRole('heading', { name: 'Priya Shah', level: 1 }),
       ).toBeVisible();
@@ -508,24 +642,67 @@ test('a done run shows its final message, one reply field and Close, and no step
     agentAnswer(() => structuredClone(all)),
     async (page) => {
       await showSuggestions(page);
-      const done = card(page, 5);
+      const done = await openCard(page, 5, 'done');
       await expect(finalOf(page, 5)).toContainText('The script is in the study folder.');
       await expect(finalOf(page, 5).locator('li')).toHaveCount(2);
       await expect(replyBox(page, 5)).toBeVisible();
       await expect(done.getByRole('textbox')).toHaveCount(1);
       await expect(done.getByRole('button', { name: 'Close' })).toBeVisible();
       await expect(done.locator('li[data-option]')).toHaveCount(0);
+      await screenshotBothThemes(page, 'suggestions-final-message');
+      await back(page).click();
       // A run that goes on shows its status alone: no message, no reply field, no Close.
-      const running = card(page, 4);
+      const running = await openCard(page, 4, 'running');
       await expect(running).toContainText('Construct is working on it.');
       await expect(running).not.toContainText('reading files');
       await expect(running.getByRole('textbox')).toHaveCount(0);
       await expect(running.getByRole('button', { name: 'Close' })).toHaveCount(0);
+      await back(page).click();
       // A closed suggestion keeps its message to read, and cannot be replied to.
+      await openCard(page, 6, 'done');
       await expect(finalOf(page, 6)).toHaveText('Sent to Priya.');
       await expect(card(page, 6).getByRole('textbox')).toHaveCount(0);
-      await showGroup(page, 'done');
-      await screenshotBothThemes(page, 'suggestions-final-message');
+    },
+  );
+});
+
+test('the detail view of a done suggestion lists exactly the skills its run used, or says it used none', async ({
+  session,
+}) => {
+  const all = [
+    finished(5, 'The script is ready.', {
+      run: {
+        option: 'do_it',
+        status: 'done',
+        message: 'The script is ready.',
+        skills: ['interview-script', 'slides'],
+      },
+    }),
+    finished(6, 'Sent to Priya.'),
+    finished(7, 'An older agent says nothing of skills.', {
+      run: { option: 'do_it', status: 'done', message: 'An older agent says nothing of skills.' },
+    }),
+  ];
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone(all)),
+    async (page) => {
+      await showSuggestions(page);
+      const used = await openCard(page, 5, 'done');
+      await expect(used.locator('[data-run-skills]')).toContainText('Skills the run used');
+      await expect(used.locator('[data-run-skills-list] li')).toHaveText([
+        'interview-script',
+        'slides',
+      ]);
+      await expect(used.locator('[data-run-skills-none]')).toHaveCount(0);
+      await screenshotBothThemes(page, 'suggestions-detail-done-skills');
+      await back(page).click();
+      for (const n of [6, 7]) {
+        const none = await openCard(page, n, 'done');
+        await expect(none.locator('[data-run-skills-none]')).toHaveText('It used no skills.');
+        await expect(none.locator('[data-run-skills-list]')).toHaveCount(0);
+        await back(page).click();
+      }
     },
   );
 });
@@ -540,6 +717,7 @@ test('Close sends one command and keeps the final message to read, with no reply
     agentAnswer(() => all, asked),
     async (page) => {
       await showSuggestions(page);
+      await openCard(page, 5, 'done');
       await card(page, 5).getByRole('button', { name: 'Close' }).click();
       await expect(card(page, 5).getByRole('button', { name: 'Close' })).toHaveCount(0);
       await expect(card(page, 5).getByRole('textbox')).toHaveCount(0);
@@ -563,6 +741,7 @@ test('a second click on Close while the first is answered sends nothing more', a
     agentAnswer(() => all, asked, null, undefined, undefined, held),
     async (page) => {
       await showSuggestions(page);
+      await openCard(page, 5, 'done');
       const close = card(page, 5).getByRole('button', { name: 'Close' });
       await close.click();
       await expect.poll(() => asked.length).toBe(1);
@@ -602,14 +781,20 @@ test('Do it shows the status at once, then the final message with its reply fiel
     async (page) => {
       await expect(sidebarCount(page)).toHaveText('2');
       await showSuggestions(page);
-      await card(page, 1).getByRole('button', { name: 'Do it' }).click();
-      await expect(groupHeadings(page)).toHaveText(['New 1', 'Running 1']);
-      await expect(card(page, 1)).toContainText('Construct is working on it.');
+      await row(page, 1).getByRole('button', { name: 'Do it' }).click();
+      await expect(tabLine(page)).toHaveText(counts(1, 1));
       await expect(sidebarCount(page)).toHaveText('1');
+      await showTab(page, 'running');
+      await expect(row(page, 1)).toContainText('Working');
+      const detail = await openCard(page, 1, 'running');
+      await expect(detail).toContainText('Construct is working on it.');
       finish();
-      await expect(groupHeadings(page)).toHaveText(['New 1', 'Done 1']);
+      // The detail view stays on the suggestion while it moves to Done.
+      await expect(detail).toHaveAttribute('data-group', 'done');
       await expect(finalOf(page, 1)).toHaveText('The deck is in the shared folder.');
       expect(asked).toEqual([`suggestion-run {"id":"${id(1)}","option":"do_it"}`]);
+      await back(page).click();
+      await expect(tabLine(page)).toHaveText(counts(1, 0, 1));
     },
   );
 });
@@ -628,12 +813,12 @@ test('a run the agent cannot start says why on the suggestion and leaves its opt
     ),
     async (page) => {
       await showSuggestions(page);
-      await card(page, 1).getByRole('button', { name: 'Do it' }).click();
-      await expect(card(page, 1).getByRole('alert')).toHaveText(
-        'That did not work: no folder to work in',
-      );
-      await expect(card(page, 1).getByRole('button', { name: 'Do it' })).toBeEnabled();
-      await expect(groupHeadings(page)).toHaveText(['New 2']);
+      await row(page, 1).getByRole('button', { name: 'Do it' }).click();
+      await expect(row(page, 1).locator('[data-row-problem]')).toHaveText('Needs a look');
+      await expect(tabLine(page)).toHaveText(counts(2));
+      const detail = await openCard(page, 1);
+      await expect(detail.getByRole('alert')).toHaveText('That did not work: no folder to work in');
+      await expect(detail.getByRole('button', { name: 'Do it' })).toBeEnabled();
     },
   );
 });
@@ -655,8 +840,8 @@ test('Add as my item is its own command and moves the suggestion to Done', async
     ),
     async (page) => {
       await showSuggestions(page);
-      await card(page, 1).getByRole('button', { name: 'Add as my item' }).click();
-      await expect(groupHeadings(page)).toHaveText(['New 1', 'Done 1']);
+      await row(page, 1).getByRole('button', { name: 'Add as my item' }).click();
+      await expect(tabLine(page)).toHaveText(counts(1, 0, 1));
       await expect(sidebarCount(page)).toHaveText('1');
       expect(asked).toEqual([`suggestion-add-item ${id(1)}`]);
     },
@@ -689,18 +874,19 @@ test('a reply shows the status at once, then the new final message in place of t
     ),
     async (page) => {
       await showSuggestions(page);
+      await openCard(page, 5, 'done');
       await replyBox(page, 5).fill('Please make it twelve questions.\nKeep it short.');
       await replyBox(page, 5).press('Enter');
       // The status again: no old message, no field, no Close, no steps.
-      await expect(page.locator('section[data-group] h2')).toHaveText(['Running 1']);
       const running = card(page, 5);
+      await expect(running).toHaveAttribute('data-group', 'running');
       await expect(running).toContainText('Construct is working on it.');
       await expect(running).not.toContainText('The script is ready.');
       await expect(running.getByRole('textbox')).toHaveCount(0);
       await expect(running.getByRole('button', { name: 'Close' })).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-reply-running');
       finish();
-      await expect(page.locator('section[data-group] h2')).toHaveText(['Done 1']);
+      await expect(running).toHaveAttribute('data-group', 'done');
       await expect(finalOf(page, 5)).toHaveText('The script now has twelve questions.');
       await expect(page.getByText('The script is ready.')).toHaveCount(0);
       await expect(replyBox(page, 5)).toHaveValue('');
@@ -727,6 +913,7 @@ test('a reply that fails says so and keeps the earlier final message with its fi
     ),
     async (page) => {
       await showSuggestions(page);
+      await openCard(page, 5, 'done');
       await replyBox(page, 5).fill('Please add a closing question.');
       await card(page, 5).getByRole('button', { name: 'Send' }).click();
       await expect(card(page, 5).getByRole('alert')).toHaveText(
@@ -736,7 +923,6 @@ test('a reply that fails says so and keeps the earlier final message with its fi
       await expect(replyBox(page, 5)).toBeVisible();
       // The text comes back with the field, to send again.
       await expect(replyBox(page, 5)).toHaveValue('Please add a closing question.');
-      await showGroup(page, 'done');
       await screenshotBothThemes(page, 'suggestions-reply-failed');
     },
   );
@@ -750,6 +936,7 @@ test('an empty reply cannot be sent', async ({ session }) => {
     agentAnswer(() => all, asked),
     async (page) => {
       await showSuggestions(page);
+      await openCard(page, 5, 'done');
       await expect(card(page, 5).getByRole('button', { name: 'Send' })).toBeDisabled();
       await replyBox(page, 5).fill('   ');
       await replyBox(page, 5).press('Enter');
@@ -772,7 +959,7 @@ test('the preview lists the skills and the preferences the run will use, or says
       agentAnswer(() => structuredClone(fresh), [], null, undefined, undefined, null, uses),
       async (page) => {
         await showSuggestions(page);
-        const request = card(page, 1);
+        const request = await openCard(page, 1);
         const preview = request.locator('[data-preview]');
         await expect(preview).toContainText('Construct runs it with your coding agent');
         if (uses === none) {
@@ -838,7 +1025,7 @@ test('a card shows what Construct knows of the work, and nothing it does not kno
     agentAnswer(() => all),
     async (page) => {
       await showSuggestions(page);
-      const knows = card(page, 1).locator('[data-knows]');
+      const knows = (await openCard(page, 1)).locator('[data-knows]');
       await expect(knows).toContainText('What Construct knows about the work');
       await expect(knows.locator('[data-fact="task"]')).toContainText('Task PRJ-9');
       await expect(knows.locator('[data-fact="task"] button')).toHaveText('PRJ-9');
@@ -854,12 +1041,10 @@ test('a card shows what Construct knows of the work, and nothing it does not kno
       );
       // With the task seen, Create a task is not offered; Implement it stands where it was.
       expect(await optionIds(card(page, 1))).toEqual(['do_it', 'implement', 'add_item', 'dismiss']);
-      // Nothing known, nothing shown.
-      await expect(card(page, 2).locator('[data-knows]')).toHaveCount(0);
-      await card(page, 1).evaluate((element) => {
-        element.scrollIntoView({ block: 'start' });
-      });
       await screenshotBothThemes(page, 'suggestions-knows');
+      // Nothing known, nothing shown.
+      await back(page).click();
+      await expect((await openCard(page, 2)).locator('[data-knows]')).toHaveCount(0);
     },
   );
 });
@@ -919,7 +1104,7 @@ test('Create a task puts the task on the card and offers Implement it, which run
     ),
     async (page) => {
       await showSuggestions(page);
-      const request = card(page, 1);
+      const request = await openCard(page, 1);
       // Before: the facts, no task, Create a task offered, no Implement it.
       await expect(request.locator('[data-fact="task"]')).toHaveCount(0);
       expect(await optionIds(request)).toEqual(['do_it', 'create_task', 'add_item', 'dismiss']);
@@ -930,7 +1115,7 @@ test('Create a task puts the task on the card and offers Implement it, which run
 
       await request.getByRole('button', { name: 'Create a task in the tracker' }).click();
       // After: done, the task is on the card, Create a task is gone, Implement it is there.
-      await expect(groupHeadings(page)).toHaveText(['Done 1']);
+      await expect(request).toHaveAttribute('data-group', 'done');
       await expect(request.locator('[data-fact="task"]')).toContainText('Task PRJ-9');
       await expect(request.locator('[data-fact="folder"]')).toContainText(workFolder);
       await expect(finalOf(page, 1)).toContainText('I made the task');
@@ -946,10 +1131,10 @@ test('Create a task puts the task on the card and offers Implement it, which run
       await screenshotBothThemes(page, 'suggestions-task-made');
 
       await request.getByRole('button', { name: 'Implement it' }).click();
-      await expect(groupHeadings(page)).toHaveText(['Running 1']);
+      await expect(request).toHaveAttribute('data-group', 'running');
       await expect(request).toContainText('Construct is working on it.');
       finish();
-      await expect(groupHeadings(page)).toHaveText(['Done 1']);
+      await expect(request).toHaveAttribute('data-group', 'done');
       await expect(finalOf(page, 1)).toContainText('The interview script is in the study folder');
       // It is done: Implement it is not offered a second time, and the task stays.
       await expect(request.locator('li[data-option]')).toHaveCount(0);
@@ -988,7 +1173,7 @@ test('the preview says where the run works, and when that is the default folder'
       ),
       async (page) => {
         await showSuggestions(page);
-        const preview = card(page, 1).locator('[data-preview]');
+        const preview = (await openCard(page, 1)).locator('[data-preview]');
         await expect(preview).toContainText('Construct runs it with your coding agent');
         if (text === null) {
           await expect(preview.locator('[data-preview-folder]')).toHaveCount(0);

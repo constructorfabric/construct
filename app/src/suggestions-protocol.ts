@@ -19,6 +19,8 @@ export interface SuggestionRun {
   readonly option: string;
   /** The folder the run works in; empty until the agent has chosen one. */
   readonly folder: string;
+  /** The names of the skills the run used; empty when it used none, or an older agent says nothing. */
+  readonly skills: readonly string[];
 }
 
 export interface SuggestionChoice {
@@ -189,6 +191,12 @@ function parseLink(value: unknown): SuggestionLink | null {
   return { id: value.id, name: value.name };
 }
 
+function strings(value: unknown): readonly string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : [];
+}
+
 function parseRun(value: unknown): SuggestionRun | null {
   if (!isRecord(value)) {
     return null;
@@ -201,6 +209,7 @@ function parseRun(value: unknown): SuggestionRun | null {
         message: text(value.message),
         option: text(value.option),
         folder: text(value.folder),
+        skills: strings(value.skills),
       };
 }
 
@@ -284,12 +293,6 @@ export function parseDismissReply(line: string): SuggestionDismissResult {
   return { ok: true };
 }
 
-function strings(value: unknown): readonly string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-    : [];
-}
-
 /** Turns the reply of `suggestion-preview` into a result; anything else is an error. */
 export function parsePreviewReply(line: string): SuggestionPreviewResult {
   const reply = parseLine(line);
@@ -310,19 +313,19 @@ export function parsePreviewReply(line: string): SuggestionPreviewResult {
   };
 }
 
-/** The groups of the page, in the order they show. */
-export type SuggestionGroup = 'new' | 'running' | 'done' | 'dismissed';
+/** The tabs of the page, in the order they show. */
+export type SuggestionGroup = 'new' | 'running' | 'done';
 
-export const groupOrder: readonly SuggestionGroup[] = ['new', 'running', 'done', 'dismissed'];
+export const groupOrder: readonly SuggestionGroup[] = ['new', 'running', 'done'];
 
 /**
- * The group a suggestion shows in. An open one is new until a run starts; a run that failed puts
- * it back among the new ones, with its options to choose again. A run that ended, or a suggestion
- * the person closed, is done.
+ * The tab a suggestion shows in. An open one is new until a run starts; a run that failed puts it
+ * back among the new ones, with its options to choose again. A run that ended, or a suggestion
+ * the person closed, is done. A dismissed one shows in none: the agent may still list it.
  */
-export function groupOf(suggestion: Suggestion): SuggestionGroup {
+export function groupOf(suggestion: Suggestion): SuggestionGroup | null {
   if (suggestion.state === 'dismissed') {
-    return 'dismissed';
+    return null;
   }
   if (suggestion.state === 'closed') {
     return 'done';
@@ -361,13 +364,14 @@ export function failureWhileNew(
     : null;
 }
 
-/** The suggestions of each group, in the order the agent gave them (newest first). */
+/** The suggestions of each tab, empty ones too, in the order the agent gave them (newest first). */
 export function groupSuggestions(
   suggestions: readonly Suggestion[],
 ): readonly { readonly group: SuggestionGroup; readonly items: readonly Suggestion[] }[] {
-  return groupOrder
-    .map((group) => ({ group, items: suggestions.filter((s) => groupOf(s) === group) }))
-    .filter((entry) => entry.items.length > 0);
+  return groupOrder.map((group) => ({
+    group,
+    items: suggestions.filter((s) => groupOf(s) === group),
+  }));
 }
 
 /** Whether the person can reply to the suggestion and close it: it is open and its run is done. */
@@ -405,6 +409,7 @@ export function withReplying(
             message: '',
             option: s.run?.option ?? '',
             folder: s.run?.folder ?? '',
+            skills: [],
           },
         }
       : s,

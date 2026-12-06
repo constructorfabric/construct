@@ -2,10 +2,6 @@ import {
   Alert,
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -14,10 +10,16 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupTextarea,
+  Tabs,
+  TabsList,
+  TabsTrigger,
   Text,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@gears-frontx/ui-kit';
-import { ArrowUp } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowUp, Lightbulb } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
@@ -29,6 +31,7 @@ import {
 } from '../suggestions-protocol';
 import type {
   Suggestion,
+  SuggestionGroup,
   SuggestionChoice,
   SuggestionPlace,
   SuggestionUses,
@@ -269,10 +272,40 @@ function Knows({ suggestion }: { readonly suggestion: Suggestion }): ReactNode {
   );
 }
 
-function SuggestionCard({
+/** What a run of a done suggestion used: only the skills it names, or a line that it used none. */
+function UsedSkills({ suggestion }: { readonly suggestion: Suggestion }): ReactNode {
+  const skills = suggestion.run?.skills ?? [];
+  return (
+    <section
+      className={styles.runPreview}
+      data-run-skills={suggestion.id}
+      aria-label={t('SuggestionsPage.Skills.Used')}
+    >
+      <Text typography="meta" render={<strong />}>
+        {t('SuggestionsPage.Skills.Used')}
+      </Text>
+      {skills.length > 0 ? (
+        <ul data-run-skills-list>
+          {skills.map((skill) => (
+            <li key={skill}>{skill}</li>
+          ))}
+        </ul>
+      ) : (
+        <Text typography="meta" tone="muted" data-run-skills-none>
+          {t('SuggestionsPage.Skills.None')}
+        </Text>
+      )}
+    </section>
+  );
+}
+
+/** Everything a suggestion holds, on a page of its own with a way back to the list. */
+function SuggestionDetail({
   suggestion,
+  backLabel,
   failure,
   settleFailure,
+  onBack,
   onDismiss,
   onClose,
   onChoose,
@@ -282,10 +315,12 @@ function SuggestionCard({
   onOpenThing,
 }: {
   readonly suggestion: Suggestion;
+  readonly backLabel: string;
   readonly draft: string;
   readonly onDraft: (id: string, text: string) => void;
   readonly failure: string | null;
   readonly settleFailure: string | null;
+  readonly onBack: () => void;
   readonly onDismiss: (id: string) => void;
   readonly onClose: (id: string) => void;
   readonly onChoose: (id: string, option: string) => void;
@@ -296,127 +331,249 @@ function SuggestionCard({
   const group = groupOf(suggestion);
   const next = followUp(suggestion);
   return (
-    <Card className={styles.suggestionCard} data-suggestion={suggestion.id} data-group={group}>
-      <CardHeader>
-        <CardTitle render={<h3 />}>{suggestion.what}</CardTitle>
+    <article
+      className={styles.suggestionDetail}
+      data-suggestion={suggestion.id}
+      data-group={group ?? undefined}
+    >
+      <Button
+        id="suggestions-back"
+        variant="link"
+        size="sm"
+        onClick={onBack}
+        className={styles.backLink}
+      >
+        <ArrowLeft aria-hidden />
+        {backLabel}
+      </Button>
+      <header className={styles.suggestionDetailHeader}>
+        <Heading typography="heading-1" render={<h2 />}>
+          {suggestion.what}
+        </Heading>
         <Text typography="meta" tone="muted">
           {suggestion.kind === 'idea'
             ? t('SuggestionsPage.Idea')
             : t('SuggestionsPage.From', { name: suggestion.from })}
         </Text>
-      </CardHeader>
-      <CardContent>
-        {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
-        <Text typography="meta" tone="muted">
-          {t('SuggestionsPage.Where', {
-            source: connectorName(suggestion.source),
-            time: whenText(suggestion.time),
-          })}
-        </Text>
-        {suggestion.quote !== '' && (
-          <blockquote className={styles.suggestionQuote}>{suggestion.quote}</blockquote>
-        )}
-        {suggestion.links.length > 0 && (
-          <div className={styles.suggestionLinks}>
-            <Text typography="meta" tone="muted" render={<span />}>
-              {t('SuggestionsPage.Linked')}
-            </Text>
-            {suggestion.links.map((link) => (
-              <Button
-                key={link.id}
-                variant="link"
-                onClick={() => {
-                  onOpenThing(link.id);
-                }}
-              >
-                {link.name}
-              </Button>
-            ))}
-          </div>
-        )}
-        <Knows suggestion={suggestion} />
-        {group === 'running' && (
-          <Text typography="meta" tone="muted">
-            {t('SuggestionsPage.Running')}
+      </header>
+      {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
+      <Text typography="meta" tone="muted">
+        {t('SuggestionsPage.Where', {
+          source: connectorName(suggestion.source),
+          time: whenText(suggestion.time),
+        })}
+      </Text>
+      {suggestion.quote !== '' && (
+        <blockquote className={styles.suggestionQuote}>{suggestion.quote}</blockquote>
+      )}
+      {suggestion.links.length > 0 && (
+        <div className={styles.suggestionLinks}>
+          <Text typography="meta" tone="muted" render={<span />}>
+            {t('SuggestionsPage.Linked')}
           </Text>
-        )}
-        {suggestion.run?.status === 'done' && suggestion.run.message !== '' && (
-          <div
-            className={styles.finalMessage}
-            id={`suggestion-${suggestion.id}-final`}
-            role="region"
-            aria-label={t('SuggestionsPage.FinalMessage')}
-          >
-            <Markdown
-              text={suggestion.run.message}
-              onOpenLink={(address) => void window.constructAgent.openLink(address)}
-              imageLabel={t('Markdown.Image')}
-            />
-          </div>
-        )}
-        {next !== null && (
-          <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Next')}>
-            <OptionItem
-              choice={next}
-              onPick={() => {
-                onChoose(suggestion.id, next.id);
-              }}
-            />
-          </ul>
-        )}
-        {next !== null && <RunPreview id={suggestion.id} option={next.id} />}
-        {canReply(suggestion) && (
-          <div className={styles.suggestionReply}>
-            <ReplyField id={suggestion.id} draft={draft} onDraft={onDraft} onReply={onReply} />
+          {suggestion.links.map((link) => (
             <Button
-              variant="outline"
-              id={`suggestion-${suggestion.id}-close`}
+              key={link.id}
+              variant="link"
               onClick={() => {
-                onClose(suggestion.id);
+                onOpenThing(link.id);
               }}
             >
-              {t('SuggestionsPage.Close')}
+              {link.name}
             </Button>
-          </div>
-        )}
-        {settleFailure !== null && (
-          <Alert variant="destructive" role="alert">
-            {t('SuggestionsPage.SettleFailed', { reason: settleFailure })}
-          </Alert>
-        )}
-        {group === 'new' && suggestion.run?.status === 'failed' && (
-          <Text typography="meta" tone="muted">
-            {t('SuggestionsPage.RunFailed', { reason: suggestion.run.message })}
-          </Text>
-        )}
-        {group === 'new' && choices.length > 0 && (
-          <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
-            {choices.map((choice) => (
-              <OptionItem
-                key={choice.id}
-                choice={choice}
-                onPick={() => {
+          ))}
+        </div>
+      )}
+      <Knows suggestion={suggestion} />
+      {group === 'running' && (
+        <Text typography="meta" tone="muted">
+          {t('SuggestionsPage.Running')}
+        </Text>
+      )}
+      {suggestion.run?.status === 'done' && suggestion.run.message !== '' && (
+        <div
+          className={styles.finalMessage}
+          id={`suggestion-${suggestion.id}-final`}
+          role="region"
+          aria-label={t('SuggestionsPage.FinalMessage')}
+        >
+          <Markdown
+            text={suggestion.run.message}
+            onOpenLink={(address) => void window.constructAgent.openLink(address)}
+            imageLabel={t('Markdown.Image')}
+          />
+        </div>
+      )}
+      {group === 'done' && suggestion.run?.status === 'done' && (
+        <UsedSkills suggestion={suggestion} />
+      )}
+      {next !== null && (
+        <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Next')}>
+          <OptionItem
+            choice={next}
+            onPick={() => {
+              onChoose(suggestion.id, next.id);
+            }}
+          />
+        </ul>
+      )}
+      {next !== null && <RunPreview id={suggestion.id} option={next.id} />}
+      {canReply(suggestion) && (
+        <div className={styles.suggestionReply}>
+          <ReplyField id={suggestion.id} draft={draft} onDraft={onDraft} onReply={onReply} />
+          <Button
+            variant="outline"
+            id={`suggestion-${suggestion.id}-close`}
+            onClick={() => {
+              onClose(suggestion.id);
+            }}
+          >
+            {t('SuggestionsPage.Close')}
+          </Button>
+        </div>
+      )}
+      {settleFailure !== null && (
+        <Alert variant="destructive" role="alert">
+          {t('SuggestionsPage.SettleFailed', { reason: settleFailure })}
+        </Alert>
+      )}
+      {group === 'new' && suggestion.run?.status === 'failed' && (
+        <Text typography="meta" tone="muted">
+          {t('SuggestionsPage.RunFailed', { reason: suggestion.run.message })}
+        </Text>
+      )}
+      {group === 'new' && choices.length > 0 && (
+        <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
+          {choices.map((choice) => (
+            <OptionItem
+              key={choice.id}
+              choice={choice}
+              onPick={() => {
+                if (choice.id === 'dismiss') {
+                  onDismiss(suggestion.id);
+                } else {
+                  onChoose(suggestion.id, choice.id);
+                }
+              }}
+            />
+          ))}
+        </ul>
+      )}
+      {group === 'new' && runOption(suggestion) !== null && (
+        <RunPreview id={suggestion.id} option={runOption(suggestion) ?? ''} />
+      )}
+      {failure !== null && (
+        <Alert variant="destructive" role="alert">
+          {t('SuggestionsPage.DismissFailed', { reason: failure })}
+        </Alert>
+      )}
+    </article>
+  );
+}
+
+/**
+ * One suggestion as one short row, on the grid of a chat in the chat list: an icon, the title on
+ * one line (the whole of it in a tooltip) with where it was seen under it, and the actions at the end.
+ * A click on the row opens the suggestion; a click on an action does only the action.
+ */
+function SuggestionRow({
+  suggestion,
+  failure,
+  settleFailure,
+  onOpen,
+  onDismiss,
+  onChoose,
+}: {
+  readonly suggestion: Suggestion;
+  readonly failure: string | null;
+  readonly settleFailure: string | null;
+  readonly onOpen: (id: string) => void;
+  readonly onDismiss: (id: string) => void;
+  readonly onChoose: (id: string, option: string) => void;
+}): ReactNode {
+  const group = groupOf(suggestion);
+  const next = followUp(suggestion);
+  // A new one offers its options; a done one, the step that follows; a running one, only its status.
+  const actions = group === 'new' ? suggestion.choices : next === null ? [] : [next];
+  const problem = failure !== null || settleFailure !== null;
+  return (
+    <li
+      className={styles.suggestionRow}
+      data-suggestion={suggestion.id}
+      data-group={group ?? undefined}
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              className={styles.suggestionRowMain}
+              data-suggestion-open={suggestion.id}
+              onClick={() => {
+                onOpen(suggestion.id);
+              }}
+            />
+          }
+        >
+          <Lightbulb aria-hidden />
+          <span className={styles.suggestionRowText}>
+            <span className={styles.suggestionRowTitle}>{suggestion.what}</span>
+            <span className={styles.suggestionRowWhere}>
+              {t('SuggestionsPage.Where', {
+                source: connectorName(suggestion.source),
+                time: whenText(suggestion.time),
+              })}
+            </span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{suggestion.what}</TooltipContent>
+      </Tooltip>
+      {group === 'running' && (
+        <span className={styles.suggestionRowStatus} data-row-status>
+          {t('SuggestionsPage.Row.Running')}
+        </span>
+      )}
+      {problem && (
+        <span className={styles.suggestionRowStatus} data-row-problem>
+          {t('SuggestionsPage.Row.Problem')}
+        </span>
+      )}
+      {actions.length > 0 && (
+        <ul className={styles.suggestionRowActions} aria-label={t('SuggestionsPage.Options')}>
+          {actions.map((choice) => (
+            <li key={choice.id} data-option={choice.id}>
+              <Button
+                size="sm"
+                variant={choice.id === 'dismiss' ? 'outline' : 'secondary'}
+                onClick={() => {
                   if (choice.id === 'dismiss') {
                     onDismiss(suggestion.id);
                   } else {
                     onChoose(suggestion.id, choice.id);
                   }
                 }}
-              />
-            ))}
-          </ul>
-        )}
-        {group === 'new' && runOption(suggestion) !== null && (
-          <RunPreview id={suggestion.id} option={runOption(suggestion) ?? ''} />
-        )}
-        {failure !== null && (
-          <Alert variant="destructive" role="alert">
-            {t('SuggestionsPage.DismissFailed', { reason: failure })}
-          </Alert>
-        )}
-      </CardContent>
-    </Card>
+              >
+                {choice.label}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
+}
+
+/** What scrolls the page: the nearest ancestor that has more to show than it holds, else the window. */
+function scroller(from: HTMLElement | null): HTMLElement | null {
+  for (let node = from?.parentElement ?? null; node !== null; node = node.parentElement) {
+    if (
+      /(auto|scroll)/.test(getComputedStyle(node).overflowY) &&
+      node.scrollHeight > node.clientHeight
+    ) {
+      return node;
+    }
+  }
+  return document.scrollingElement as HTMLElement | null;
 }
 
 /** What Construct found to do about the person's requests and ideas: new ones first. */
@@ -436,6 +593,10 @@ export function SuggestionsPage({
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [tab, setTab] = useState<SuggestionGroup>('new');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const place = useRef<number | null>(null);
   const setDraft = (id: string, text: string): void => {
     setDrafts((current) => ({ ...current, [id]: text }));
   };
@@ -447,7 +608,62 @@ export function SuggestionsPage({
       }
     });
   };
-  const groups = state.kind === 'ready' ? groupSuggestions(state.suggestions) : [];
+  const groups = groupSuggestions(state.kind === 'ready' ? state.suggestions : []);
+  const opened =
+    state.kind === 'ready' && openId !== null
+      ? (state.suggestions.find((s) => s.id === openId && groupOf(s) !== null) ?? null)
+      : null;
+  const shown = groups.find((g) => g.group === tab)?.items ?? [];
+  const total = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const listShown = state.kind === 'ready' && opened === null;
+  // Back to the list puts it where the person left it.
+  useLayoutEffect(() => {
+    if (listShown && place.current !== null) {
+      const frame = scroller(listRef.current);
+      if (frame !== null) {
+        frame.scrollTop = place.current;
+      }
+      place.current = null;
+    }
+  }, [listShown]);
+  const open = (id: string): void => {
+    place.current = scroller(listRef.current)?.scrollTop ?? null;
+    setOpenId(id);
+  };
+  const back = (): void => {
+    setOpenId(null);
+  };
+  if (opened !== null) {
+    const openedGroup = groupOf(opened) ?? tab;
+    return (
+      <SuggestionDetail
+        key={opened.id}
+        suggestion={opened}
+        backLabel={t('SuggestionsPage.Back', { tab: t(`SuggestionsPage.Group.${openedGroup}`) })}
+        failure={
+          state.kind === 'ready' && state.dismissFailed?.id === opened.id
+            ? state.dismissFailed.reason
+            : null
+        }
+        settleFailure={
+          state.kind === 'ready' && state.settleFailed?.id === opened.id
+            ? state.settleFailed.reason
+            : null
+        }
+        onBack={() => {
+          setTab(openedGroup);
+          back();
+        }}
+        onDismiss={onDismiss}
+        onClose={onClose}
+        onChoose={onChoose}
+        draft={drafts[opened.id] ?? ''}
+        onDraft={setDraft}
+        onReply={reply}
+        onOpenThing={onOpenThing}
+      />
+    );
+  }
   return (
     <>
       <Heading typography="display" render={<h1 />}>
@@ -468,47 +684,68 @@ export function SuggestionsPage({
         id="suggestions-reading"
         label={t('SuggestionsPage.Reading')}
       >
-        {state.kind === 'ready' && groups.length === 0 && (
-          <Empty id="suggestions-empty">
-            <EmptyHeader>
-              <EmptyTitle>{t('SuggestionsPage.Empty.Title')}</EmptyTitle>
-              <EmptyDescription>{t('SuggestionsPage.Empty.Description')}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
-        {state.kind === 'ready' &&
-          groups.map((group) => (
-            <section
-              key={group.group}
-              className={styles.suggestionGroup}
-              aria-labelledby={`suggestions-${group.group}`}
-              data-group={group.group}
+        {state.kind === 'ready' && (
+          <div ref={listRef}>
+            <Tabs
+              value={tab}
+              onValueChange={(value) => {
+                setTab(value as SuggestionGroup);
+              }}
             >
-              <Heading typography="heading-2" render={<h2 id={`suggestions-${group.group}`} />}>
-                {t(`SuggestionsPage.Group.${group.group}`)}{' '}
-                <Badge variant="secondary">{group.items.length}</Badge>
-              </Heading>
-              {group.items.map((suggestion) => (
-                <SuggestionCard
-                  key={suggestion.id}
-                  suggestion={suggestion}
-                  failure={
-                    state.dismissFailed?.id === suggestion.id ? state.dismissFailed.reason : null
-                  }
-                  settleFailure={
-                    state.settleFailed?.id === suggestion.id ? state.settleFailed.reason : null
-                  }
-                  onDismiss={onDismiss}
-                  onClose={onClose}
-                  onChoose={onChoose}
-                  draft={drafts[suggestion.id] ?? ''}
-                  onDraft={setDraft}
-                  onReply={reply}
-                  onOpenThing={onOpenThing}
-                />
-              ))}
-            </section>
-          ))}
+              <TabsList variant="line" aria-label={t('SuggestionsPage.Tabs')}>
+                {groups.map((group) => (
+                  <TabsTrigger key={group.group} value={group.group} data-tab={group.group}>
+                    {t(`SuggestionsPage.Group.${group.group}`)}
+                    <Badge
+                      size="xs"
+                      variant={group.group === tab ? 'info' : 'ghost'}
+                      data-tab-count={group.group}
+                    >
+                      {group.items.length}
+                    </Badge>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            {shown.length === 0 ? (
+              <Empty id="suggestions-empty" data-tab-empty={tab}>
+                <EmptyHeader>
+                  <EmptyTitle>
+                    {t(
+                      total === 0 ? 'SuggestionsPage.Empty.Title' : `SuggestionsPage.Empty.${tab}`,
+                    )}
+                  </EmptyTitle>
+                  {total === 0 && (
+                    <EmptyDescription>{t('SuggestionsPage.Empty.Description')}</EmptyDescription>
+                  )}
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <ul
+                className={styles.suggestionList}
+                id="suggestions-list"
+                aria-label={t(`SuggestionsPage.Group.${tab}`)}
+                data-group={tab}
+              >
+                {shown.map((suggestion) => (
+                  <SuggestionRow
+                    key={suggestion.id}
+                    suggestion={suggestion}
+                    failure={
+                      state.dismissFailed?.id === suggestion.id ? state.dismissFailed.reason : null
+                    }
+                    settleFailure={
+                      state.settleFailed?.id === suggestion.id ? state.settleFailed.reason : null
+                    }
+                    onOpen={open}
+                    onDismiss={onDismiss}
+                    onChoose={onChoose}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </DelayedLoader>
     </>
   );
