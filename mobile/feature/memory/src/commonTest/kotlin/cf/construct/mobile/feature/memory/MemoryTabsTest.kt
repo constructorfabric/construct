@@ -38,7 +38,7 @@ class MemoryTabsTest : MemoryTestBase() {
                 PushedMemory(
                     this,
                     listOf(
-                        thing("p1", "project", "atlas", status = "Active"),
+                        thing("p1", "project", "atlas", status = "Active", summary = "The release planner."),
                         thing("p2", "project", "Old idea"),
                         thing("a1", "activity", "Planning"),
                         thing("h1", "project", "Garden", space = "personal"),
@@ -62,8 +62,9 @@ class MemoryTabsTest : MemoryTestBase() {
 
             val state = holder.state.value
             assertEquals(listOf(MemoryTab("project", 2), MemoryTab("activity", 2)), state.tabs)
-            // The profile's "atlas" takes the tracker's name and keeps its status; "Old idea" was not worked on.
+            // The profile's "atlas" takes the tracker's name, status and summary; "Old idea" was not worked on.
             assertEquals(listOf("Atlas" to "Active", "Bravo" to ""), state.rows.map { it.name to it.status })
+            assertEquals(listOf("The release planner.", ""), state.rows.map { it.summary })
             holder.chooseKind("activity")
             assertEquals(
                 listOf("Market analysis", "Planning"),

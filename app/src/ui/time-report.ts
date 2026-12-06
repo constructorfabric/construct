@@ -1,5 +1,5 @@
 import type { CommonActivity } from '../dashboard-protocol';
-import { activityGroups, percent, spentRows, trackerTime } from './time-tracker';
+import { activityGroups, spentRows, trackerTime } from './time-tracker';
 import type { ActivityGroup, SpentRow, Task } from './time-tracker';
 
 /** The activity the agent gives the time of an urgent request. */
@@ -116,8 +116,6 @@ export function plain(text: string): string {
     .trim();
 }
 
-const share = (minutes: number, total: number): string => `${percent(minutes, total)}%`;
-
 function table(head: readonly string[], rows: readonly (readonly string[])[]): string[] {
   return [
     `| ${head.join(' | ')} |`,
@@ -156,7 +154,7 @@ export function reportMarkdown(report: Report): string {
   const by = (rows: readonly SpentRow[]): string[] =>
     table(
       ['Name', 'Time', 'Share'],
-      rows.map((row) => [row.name, trackerTime(row.minutes), share(row.minutes, total)]),
+      rows.map((row) => [row.name, trackerTime(row.minutes), `${row.share}%`]),
     );
   return [
     `# Time report, ${report.period}`,

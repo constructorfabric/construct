@@ -21,6 +21,9 @@ internal class TrackedPart(
     val linked: List<TrackedLinks>,
 )
 
+/** A page lists this many rows of a list of what the Time tracker counted; the rest open with "Show full history". */
+const val TRACKED_SHOWN = 4
+
 /**
  * The part of the thing of [kind] named [name]. [idOf] gives the id of the counted thing of a kind and a name, or
  * null when there is none: work no activity holds is named "Not classified" and has no page.

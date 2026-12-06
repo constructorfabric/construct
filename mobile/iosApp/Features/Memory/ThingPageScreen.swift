@@ -64,14 +64,14 @@ struct ThingPageScreen: View {
             }
             if !tracked.tasks.isEmpty {
                 ThingSection(title: TrackedText.tasksTitle) {
-                    ForEach(Array(tracked.tasks.enumerated()), id: \.offset) { _, task in
+                    FoldedRows(items: tracked.tasks) { task in
                         ThingEntry(name: task.name, detail: TrackedText.details(task))
                     }
                 }
             }
             ForEach(tracked.linked, id: \.kind) { group in
                 ThingSection(title: TrackedText.linkedTitle(group.kind)) {
-                    ForEach(Array(group.links.enumerated()), id: \.offset) { _, link in
+                    FoldedRows(items: group.links) { link in
                         let time = TrackedText.time(link.minutes)
                         if let id = link.id {
                             ThingLink(name: link.name, detail: time, id: id, open: open)
@@ -180,6 +180,26 @@ private struct ThingHeader: View {
 }
 
 /// A titled block of the page, with a line under it.
+/// The first rows of a list of what the Time tracker counted, and a button that shows the others, as the computer's
+/// page does.
+private struct FoldedRows<Item, Row: View>: View {
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+    @State private var all = false
+
+    var body: some View {
+        let hidden = items.count - Int(TrackedPartKt.TRACKED_SHOWN)
+        let shown = all || hidden <= 0 ? items : Array(items.prefix(Int(TrackedPartKt.TRACKED_SHOWN)))
+        ForEach(Array(shown.enumerated()), id: \.offset) { _, item in row(item) }
+        if hidden > 0 {
+            Button(all ? TrackedText.showLess : TrackedText.showMore(hidden)) { all.toggle() }
+                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
+                .foregroundColor(ConstructTheme.color(.linkForeground))
+                .frame(minHeight: ConstructTheme.ControlSize.touch)
+        }
+    }
+}
+
 private struct ThingSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content

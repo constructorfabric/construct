@@ -8,6 +8,10 @@ enum TrackedText {
     static let trackerOnlyNote =
         "Only the Time tracker knows this one: it is not in your memory yet, "
         + "so it has no notes, people or links of its own."
+    static let showLess = "Show less"
+
+    /// The button that opens the rows a list holds back.
+    static func showMore(_ hidden: Int) -> String { "Show full history (\(hidden) more)" }
 
     /// Whole minutes the way the computer's page shows time: `45 min`, `4 h`, `1 h 5 min`.
     static func time(_ minutes: Int32) -> String {

@@ -71,6 +71,8 @@ export interface SpentRow {
   readonly project: string;
   /** For a ticket row, the link of the ticket in its tracker that a task of it has; else empty. */
   readonly ticketUrl: string;
+  /** The row's share of all the rows in whole percent; the shares of the rows add up to 100. */
+  readonly share: number;
 }
 
 /** The agent's group key of the time with no ticket, which a by-ticket row opens by. */
@@ -176,7 +178,7 @@ export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
     rows.set(name, row);
   }
   const last = by === 'ticket' ? noTicket : unassignedBy.includes(by) ? unassigned : null;
-  return [...rows]
+  const sorted = [...rows]
     .map(([name, row]) => ({ name, ...row }))
     .sort(
       (a, b) =>
@@ -184,6 +186,33 @@ export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
         b.minutes - a.minutes ||
         a.name.localeCompare(b.name),
     );
+  const all = shares(sorted.map((row) => row.minutes));
+  return sorted.map((row, index) => ({ ...row, share: all[index] ?? 0 }));
+}
+
+/**
+ * The share of each part of a whole in whole percent, adding up to 100: each share is rounded
+ * down, and the points left go to the parts that lost the most, as the phone counts them.
+ */
+export function shares(parts: readonly number[]): number[] {
+  const whole = parts.reduce((sum, part) => sum + part, 0);
+  if (whole <= 0) {
+    return parts.map(() => 0);
+  }
+  const exact = parts.map((part) => (part / whole) * 100);
+  const floors = exact.map((share) => Math.floor(share));
+  let left = 100 - floors.reduce((sum, share) => sum + share, 0);
+  const order = exact
+    .map((share, index) => ({ index, fraction: share - Math.floor(share) }))
+    .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (const { index } of order) {
+    if (left <= 0) {
+      break;
+    }
+    floors[index] = (floors[index] ?? 0) + 1;
+    left -= 1;
+  }
+  return floors;
 }
 
 /** A share of the whole, in whole percent; none of nothing. */
@@ -301,7 +330,7 @@ export function tasksCsv(tasks: readonly Task[], day: Date, view: TrackerView): 
   ] as const) {
     rows.push([], [title, '', '', '', '', 'Hours', 'Share']);
     for (const row of spentRows(tasks, by)) {
-      rows.push([row.name, '', '', '', '', hours(row.minutes), `${percent(row.minutes, total)}%`]);
+      rows.push([row.name, '', '', '', '', hours(row.minutes), `${row.share}%`]);
     }
   }
   return `\u{FEFF}${rows.map((row) => row.map(cell).join(',')).join('\r\n')}`;

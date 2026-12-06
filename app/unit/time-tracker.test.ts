@@ -9,6 +9,7 @@ import {
   percent,
   reachesToday,
   spentByValues,
+  shares,
   spentRows,
   tasksCsv,
   tasksOf,
@@ -97,6 +98,15 @@ describe('the tasks of the Time tracker', () => {
       ['Team', 165, 2],
     ]);
     expect(percent(570, total)).toBe(43);
+    for (const by of ['project', 'activity', 'ticket'] as const) {
+      expect(spentRows(tasks, by).reduce((sum, one) => sum + one.share, 0)).toBe(100);
+    }
+  });
+
+  it('gives each part a whole share, the points left to the parts that lost the most', () => {
+    // Rounded each on its own, three equal thirds would add up to 99.
+    expect(shares([1, 1, 1])).toEqual([34, 33, 33]);
+    expect(shares([0, 0])).toEqual([0, 0]);
   });
 
   it('adds each grouping up to the total, with the unassigned time as its own row', () => {

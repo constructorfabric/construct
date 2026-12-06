@@ -110,6 +110,7 @@ internal class Book(
             id = thing.factId,
             kind = thing.entityKind,
             name = thing.displayText(),
+            summary = thing.summaryText(),
             // A person has no status: what they do is the line under their name.
             status = thing.text("status").ifEmpty { thing.text("profession") },
             next = next(things, today, zone),

@@ -33,7 +33,7 @@ internal fun statusTone(status: String): Tone =
         else -> Tone.Neutral
     }
 
-/** One thing of the list as a card: name and last change, the time it took, status, and the next open item in a box. */
+/** One thing of the list as a card: name and last change, summary, the time it took, status, and the next open item. */
 @Composable
 internal fun ThingCard(
     row: MemoryRow,
@@ -58,6 +58,15 @@ internal fun ThingCard(
                         Text(agoText(it), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp)
                     }
                     if (row.trackerOnly) Badge("Time tracker", tone = Tone.Outline)
+                }
+                if (row.summary.isNotEmpty()) {
+                    Text(
+                        row.summary,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 13.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 TrackedLines(row)
                 if (row.status.isNotEmpty()) Badge(row.status, tone = statusTone(row.status), dot = true)

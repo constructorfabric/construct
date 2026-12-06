@@ -226,7 +226,7 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                           aria-label={t('DashboardPage.Share.Of', { name: shown })}
                         />
                         <span className={styles.spentNumber}>
-                          {trackerTime(row.minutes)} · {percent(row.minutes, total)}%
+                          {trackerTime(row.minutes)} · {row.share}%
                         </span>
                       </li>
                     );

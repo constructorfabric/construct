@@ -74,6 +74,8 @@ data class MemoryRow(
     val id: String,
     val kind: String,
     val name: String,
+    /** What the thing is, in a line of the profile; empty when it has none. */
+    val summary: String = "",
     val status: String,
     val next: MemoryNext?,
     /** When the thing, or something it owns, last changed (RFC 3339), and the same as words. */

@@ -130,18 +130,14 @@ private fun LazyListScope.tracked(
     if (tracked.tasks.isNotEmpty()) {
         item(key = page.id + "tasks") {
             TitledCard("Tasks this week and last week") {
-                tracked.tasks.forEachIndexed { index, task ->
-                    if (index > 0) RowDivider()
-                    DesignRow(task.name, sub = taskDetails(task))
-                }
+                FoldedRows(tracked.tasks, page.id + "tasks") { task -> DesignRow(task.name, sub = taskDetails(task)) }
             }
         }
     }
     tracked.linked.forEach { group ->
         item(key = page.id + "linked" + group.kind) {
             TitledCard(linkedTitle(group.kind)) {
-                group.links.forEachIndexed { index, link ->
-                    if (index > 0) RowDivider()
+                FoldedRows(group.links, page.id + "linked" + group.kind) { link ->
                     val id = link.id
                     DesignRow(
                         link.name,
@@ -154,6 +150,30 @@ private fun LazyListScope.tracked(
                 }
             }
         }
+    }
+}
+
+/** The first [TRACKED_SHOWN] rows of a list, and a row that shows the others, as the computer's page does. */
+@Composable
+private fun <T> FoldedRows(
+    items: List<T>,
+    key: String,
+    row: @Composable (T) -> Unit,
+) {
+    var full by rememberSaveable(key) { mutableStateOf(false) }
+    val hidden = items.size - TRACKED_SHOWN
+    val shown = if (full || hidden <= 0) items else items.take(TRACKED_SHOWN)
+    shown.forEachIndexed { index, item ->
+        if (index > 0) RowDivider()
+        row(item)
+    }
+    if (hidden > 0) {
+        RowDivider()
+        DesignRow(
+            if (full) "Show less" else "Show full history ($hidden more)",
+            titleColor = MaterialTheme.colorScheme.primary,
+            onClick = { full = !full },
+        )
     }
 }
 

@@ -145,8 +145,8 @@ struct MemoryContent: View {
     }
 }
 
-/// A thing: its name and when it last changed, the time the Time tracker counted for it, its status, and the next open
-/// item with its due mark.
+/// A thing: its name and when it last changed, its summary, the time the Time tracker counted for it, its status, and
+/// the next open item with its due mark.
 private struct MemoryRowView: View {
     let row: MemoryRow
 
@@ -184,6 +184,12 @@ private struct MemoryRowView: View {
                         .font(.system(size: ConstructTheme.TextSize.caption))
                         .foregroundColor(ConstructTheme.color(.mutedForeground))
                 }
+            }
+            if !row.summary.isEmpty {
+                Text(row.summary)
+                    .font(.system(size: ConstructTheme.TextSize.secondary))
+                    .foregroundColor(ConstructTheme.color(.foreground))
+                    .lineLimit(3)
             }
             trackedLines
             if !row.status.isEmpty {

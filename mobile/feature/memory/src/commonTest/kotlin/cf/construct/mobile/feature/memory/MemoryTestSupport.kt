@@ -59,6 +59,7 @@ abstract class MemoryTestBase {
         space: String? = "work",
         status: String? = null,
         storedAt: String = "2026-01-10T07:00:00Z",
+        summary: String? = null,
     ) = MemoryFact(
         id,
         kind,
@@ -66,6 +67,7 @@ abstract class MemoryTestBase {
         buildJsonObject {
             put("name", name)
             if (status != null) put("status", status)
+            if (summary != null) put("summary", summary)
         },
         storedAt,
         space = space,
