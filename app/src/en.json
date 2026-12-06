@@ -317,8 +317,6 @@
   "TimeTracker.Tasks.NoMatch": "No tasks match the filters.",
   "TimeTracker.NoTicket": "No ticket",
   "TimeTracker.Activities": "Activities",
-  "TimeTracker.Activities.Target": "Target: {{frequency}}",
-  "TimeTracker.Activities.NotRecorded": "Not recorded",
   "TimeTracker.Activities.Empty": "No activities with time in this period.",
   "TimeTracker.Activities.Review": "Needs review",
   "TimeTracker.Activities.Occurrence.One": "{{count}} occurrence",
