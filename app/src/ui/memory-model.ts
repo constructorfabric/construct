@@ -10,6 +10,7 @@ import type {
   ProfileNodeFact,
 } from '../memory-protocol';
 import { t } from '../translation';
+import { mondayOf } from './dashboard-period';
 import { NOT_CLASSIFIED, sameName } from './memory-tracker';
 import type { Tracked, TrackedTask } from './memory-tracker';
 
@@ -665,48 +666,19 @@ export function thingsOf(book: Book, space: Space, kind: string, search: string)
 export interface Card {
   readonly thing: Thing;
   readonly next: { readonly text: string; readonly mark: DueMark | null } | null;
-  readonly decided: { readonly text: string; readonly day: string } | null;
   readonly counts: Counts;
   /** The latest time the thing or one of its entries changed. */
   readonly changed: Date;
-  /** The time the Time tracker counted, each week on its own; `null` for a thing it did not count. */
-  readonly recent: Weeks | null;
-  /**
-   * For a thing only the Time tracker knows, the longest of what its page lists, so the card is
-   * not empty; `null` for any other.
-   */
-  readonly peek: Peek | null;
+  /** The text of the last finished step the thing owns; `null` when none is finished. */
+  readonly lastWorked: string | null;
+  /** Worked on in the last [`ACTIVE_DAYS`] calendar days or with a planned next action, and not paused or blocked. */
+  readonly active: boolean;
 }
 
-/** The first [`PEEK_SIZE`] of a list a card shows, and how many more the page has. */
-export interface PeekList<T> {
-  readonly shown: readonly T[];
-  readonly more: number;
-}
+/** How many calendar days back a project still counts as worked on. */
+export const ACTIVE_DAYS = 5;
 
-/** What the card of a thing only the Time tracker knows shows of its page. */
-export interface Peek {
-  /** Task names, each once, the longest first. */
-  readonly tasks: PeekList<string>;
-  readonly linked: readonly { readonly kind: CountedKind; readonly links: PeekList<TrackedLink> }[];
-}
-
-/** How many tasks and links of each kind a card shows. */
-export const PEEK_SIZE = 3;
-
-function peekList<T>(items: readonly T[]): PeekList<T> {
-  return { shown: items.slice(0, PEEK_SIZE), more: Math.max(0, items.length - PEEK_SIZE) };
-}
-
-function peekOf(book: Book, thing: Thing): Peek | null {
-  const part = thing.unstored === true ? partOf(book, thing) : null;
-  return part === null
-    ? null
-    : {
-        tasks: peekList([...new Set(part.tasks.map((task) => task.name))]),
-        linked: part.linked.map(({ kind, links }) => ({ kind, links: peekList(links) })),
-      };
-}
+const notActiveStatuses: ReadonlySet<string> = new Set(['paused', 'blocked']);
 
 /** What the card of a thing shows, from the profile read alone. */
 export function cardOf(thing: Thing, book: Book, now: Date): Card {
@@ -715,27 +687,35 @@ export function cardOf(thing: Thing, book: Book, now: Date): Card {
     const commitment = node.entity_kind === 'commitment' ? commitmentOf(node) : null;
     return commitment === null ? [] : [commitment];
   });
-  const decisions = owned.flatMap((node) => {
-    const decision = node.entity_kind === 'decision' ? decisionOf(node) : null;
-    return decision === null ? [] : [decision];
-  });
   const [next] = byUrgency(commitments.filter((commitment) => isFresh(commitment, now)));
-  const [decision] = newestDecisions(decisions);
-  const changed = owned.reduce(
-    (latest, node) => Math.max(latest, Date.parse(node.stored_at)),
-    thing.storedAt.getTime(),
+  const changed = new Date(
+    owned.reduce(
+      (latest, node) => Math.max(latest, Date.parse(node.stored_at)),
+      thing.storedAt.getTime(),
+    ),
   );
+  const [lastDone] = sorted(
+    commitments.filter((commitment) => commitment.done),
+    (first, second) => second.storedAt.getTime() - first.storedAt.getTime(),
+  );
+  const recent = recentMinutes(book, thing);
+  // The Time tracker counts by the week from Monday: from Monday to Saturday, a minute counted
+  // this week was counted within the last five calendar days.
+  const countedLately =
+    recent !== null &&
+    recent.thisWeek > 0 &&
+    differenceInCalendarDays(now, mondayOf(now)) <= ACTIVE_DAYS;
+  const workedLately = differenceInCalendarDays(now, changed) <= ACTIVE_DAYS || countedLately;
   return {
     thing,
     next: next === undefined ? null : { text: next.text, mark: dueMark(next, now) },
-    decided:
-      decision === undefined
-        ? null
-        : { text: decision.text, day: dayText(decision.date, startOfDay(now)) },
     counts: countDue(commitments, now),
-    changed: new Date(changed),
-    recent: recentMinutes(book, thing),
-    peek: peekOf(book, thing),
+    changed,
+    lastWorked: lastDone?.text ?? null,
+    active:
+      thing.kind === 'project' &&
+      !notActiveStatuses.has(thing.status.trim().toLocaleLowerCase()) &&
+      (next !== undefined || workedLately),
   };
 }
 

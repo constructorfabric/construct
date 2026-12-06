@@ -714,31 +714,18 @@
   justify-content: space-between;
 }
 
-.memoryBar {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  justify-content: space-between;
-  margin-block: var(--space-4);
-}
-
 .memoryTitle {
   flex: 1 1 20rem;
   min-width: 0;
-}
-
-.memorySearch {
-  flex: 0 1 20rem;
-  max-width: 20rem;
-  min-width: 12rem;
-  width: auto;
 }
 
 .memoryCards {
   display: grid;
   gap: var(--space-4);
   grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  /* A short card keeps its own height next to a taller one. */
+  align-items: start;
+  margin-top: var(--space-4);
 }
 
 .thingCard {
@@ -771,16 +758,30 @@
   min-width: 0;
 }
 
+/* The icon of a kind, in one of the design's category colours on a light tint of it. */
 .cardIcon {
+  --tone: var(--chart-category-blue);
   align-items: center;
-  background: var(--muted);
+  background: color-mix(in oklab, var(--tone) 14%, var(--card));
   border-radius: var(--radius-md);
-  color: var(--muted-foreground);
+  color: var(--tone);
   display: inline-flex;
   flex: none;
   height: 1.75rem;
   justify-content: center;
   width: 1.75rem;
+}
+
+.cardIcon[data-tone='purple'] {
+  --tone: var(--chart-category-purple);
+}
+
+.cardIcon[data-tone='teal'] {
+  --tone: var(--chart-category-teal);
+}
+
+.cardIcon[data-tone='brown'] {
+  --tone: var(--chart-category-brown);
 }
 
 .cardIcon svg {
@@ -806,37 +807,41 @@
   white-space: nowrap;
 }
 
+.cardBody {
+  display: grid;
+  gap: var(--space-3);
+}
+
 .cardSummary {
-  margin: 0 0 var(--space-3);
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  margin: 0;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
-.cardRows {
+.cardTags {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  font-weight: 600;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+
+.cardLast {
+  background: var(--muted);
+  border-radius: var(--radius-md);
   display: grid;
   gap: var(--space-1);
   margin: 0;
-}
-
-.cardRow {
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: 5rem minmax(0, 1fr);
-}
-
-.cardRow dt {
-  color: var(--muted-foreground);
-}
-
-.cardRow dd {
-  margin: 0;
   overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-3);
 }
 
-.cardCounts {
-  display: flex;
-  font-weight: 600;
-  gap: var(--space-3);
-  margin: var(--space-3) 0 0;
+.cardPeople {
+  justify-self: start;
 }
 
 .mark_overdue,

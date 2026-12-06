@@ -111,16 +111,16 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await page.getByRole('tab', { name: /^Projects/ }).click();
       await expect(page.getByRole('tab', { name: /^Projects/ })).toContainText('2');
       await expect(names(page)).toHaveText(['Mobile app', 'Roadmap']);
-      await expect(page.locator('#memory-found')).toHaveText('Construct found 2 projects');
       const cards = page.locator('#memory-cards');
-      // Each week's time, as the Time tracker's Week view shows it.
-      await expect(cards.locator('[data-kind]', { hasText: 'Mobile app' })).toContainText(
-        'this week 4 h 30 min, last week 4 h 30 min',
-      );
-      // A card only the Time tracker knows shows its tasks and activities.
+      // A card shows no long lists of time, tasks or activities: they are on the page.
       const roadmap = cards.locator('[data-kind]', { hasText: 'Roadmap' });
-      await expect(roadmap).toContainText('Plan the quarter');
-      await expect(roadmap).toContainText('Planning 2 h');
+      await expect(roadmap).not.toContainText('Plan the quarter');
+      await expect(roadmap).not.toContainText('Planning 2 h');
+      await expect(cards.locator('[data-kind]', { hasText: 'Mobile app' })).not.toContainText(
+        'this week',
+      );
+      // A card only the Time tracker knows has no time of change to show, and no "Time tracker" tag.
+      await expect(roadmap).not.toContainText('Time tracker');
       await expect(cards.locator('[data-source="time-tracker"]')).toHaveCount(1);
       await screenshotBothThemes(page, 'memory-in-line-projects');
 
