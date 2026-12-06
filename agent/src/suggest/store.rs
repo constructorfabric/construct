@@ -395,6 +395,34 @@ impl Suggestions {
         .map(|_| ())
     }
 
+    /// Overwrites the open suggestion `id` in place with what a later record says it asks now:
+    /// its text, the line of what would be done, the quote and the record it came from. Its
+    /// options, links and run stay. Returns whether anything changed.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn rewrite(&self, epoch: u64, id: &str, with: Suggestion) -> io::Result<bool> {
+        self.change(epoch, id, |s| {
+            if s.state != State::Open || s.run.is_some() {
+                return false;
+            }
+            let same = s.what == with.what && s.line == with.line;
+            if same {
+                return false;
+            }
+            s.what = with.what;
+            s.line = with.line;
+            s.quote = with.quote;
+            s.source = with.source;
+            s.session = with.session;
+            s.time = with.time;
+            if s.kind == Kind::Request && !with.from.is_empty() && with.from != "someone" {
+                s.from = with.from;
+            }
+            true
+        })
+    }
+
     /// Moves an open suggestion to `state`. A dismissed or closed one stays as it is.
     ///
     /// Returns the suggestion after the change, `None` when no open one has this id.
