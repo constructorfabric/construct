@@ -12,6 +12,19 @@ use crate::profile_build::NewKind;
 /// The longest piece of a finding that goes into a fact, in characters.
 const MAX_PIECE: usize = 300;
 
+const KIND_OPEN: &str = " [kind: ";
+const KIND_CLOSE: &str = "]";
+
+/// The line of a pattern the read gave a kind: its text, then the kind.
+fn with_kind(text: &str, kind: &str) -> String {
+    format!("{text}{KIND_OPEN}{kind}{KIND_CLOSE}")
+}
+
+/// Whether `rest` is what [`with_kind`] puts after the text of a line.
+pub(super) fn is_kind(rest: &str) -> bool {
+    rest.starts_with(KIND_OPEN) && rest.ends_with(KIND_CLOSE)
+}
+
 /// A string member of `object`, as the assignment of sessions reads it and cut.
 fn piece(object: &Value, member: &str) -> String {
     cut(&text(object, member))
@@ -113,7 +126,7 @@ pub(super) fn pattern_facts(
                     .iter()
                     .find(|kind| kind.patterns.contains(&pattern.id));
                 lines.push(match kind {
-                    Some(kind) => format!("{} [kind: {}]", pattern.text, kind.name),
+                    Some(kind) => with_kind(&pattern.text, &kind.name),
                     None => pattern.text.clone(),
                 });
             }

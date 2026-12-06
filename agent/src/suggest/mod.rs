@@ -1,9 +1,15 @@
 //! Suggestions: what the agent finds in the records that came in, for the person to act on.
 //!
 //! Every [`Config::every`] (a minute by default) [`Suggester::pass`] gives the user turns that
-//! were stored since the last look, from every source, to **one call** on the answerer the person
-//! chose ([`Ask`](crate::activity::label::Ask): My model or Claude Code, whichever is the harness),
-//! and keeps what it finds in `suggestions.json` (see [`store`]). A suggestion is one of two
+//! were stored since the last look, and the texts read from the windows, from every source, to the
+//! answerer the person chose ([`Ask`](crate::activity::label::Ask): My model or Claude Code,
+//! whichever is the harness), and keeps what it finds in `suggestions.json` (see [`store`]).
+//!
+//! Nothing is cut before the answerer sees it. A call holds up to [`CALL_BYTES`] of records; what
+//! does not fit goes in the next call of the same pass, and a text that is longer than a call is
+//! split at line breaks into parts that are records of their own, in order, so that none of it is
+//! left out. A window text is one record, or the parts of one, with the application, the title
+//! and the address of the window in its header. A suggestion is one of two
 //! kinds: a request someone made to the person, or an idea the person said they would do and no
 //! later session did. It holds who asked, what, and where it was seen (the source, the session,
 //! the time and a quote), one line of what Construct would do, and the options that fit, each
@@ -13,8 +19,9 @@
 //! the answerer is shown the known ones to name a repeat). A dismissed or closed one stays, so it
 //! does not come back. Turns of runs ([`Suggester::ignore`]), turns typed by no person and the
 //! agent's own calls are never offered. The answerer's text is not trusted: an option must be one
-//! of the known four, a quote not found in the record is replaced by its start, and "a later
-//! session did it" must name a later turn. No record text goes to a log, an error or the status.
+//! of the known ones (Implement it is the host's: a suggestion has it once it has a task), a quote
+//! not found in the record is replaced by its start, a task or a fact is kept only in the shape
+//! it must have, and "a later session did it" must name a later turn. No record text goes to a log, an error or the status.
 
 pub mod profile;
 pub mod run;
@@ -26,7 +33,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use connectors::{Author, Role, Turn, compare_times};
+use connectors::{Author, Role, SCREEN_TEXT, ScreenText, Turn, compare_times};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -36,21 +43,29 @@ use crate::activity::label::{Answer, Ask};
 use crate::erase::OwnStore;
 use crate::ipc::error_response;
 use crate::records::{FileSink, fnv};
-use crate::session_files::recent_folders;
+use crate::session_files::work_folders;
 use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
 use store::{
-    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Kind, Link, Put, Seen, State, Suggestion,
-    Suggestions, label_of,
+    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, Kind, Link, Put, Seen, State,
+    Suggestion, Suggestions, Task, label_of, with_task,
 };
 
 /// The most turns waiting for a pass; the oldest go first when more come.
 const MAX_QUEUED: usize = 400;
-/// The most turns one call is given.
+/// The most records one call is given.
 pub const PER_PASS: usize = 40;
-/// The most characters of one turn the answerer is given.
-const MAX_TURN: usize = 1_500;
+/// The most bytes of records one call is given, the headers included: the size of a call that
+/// reads the history of the person's sessions. A pass makes as many calls as its records need.
+pub const CALL_BYTES: usize = 100_000;
+/// What the header of a record may take of a call (the application, the title and the address of
+/// a window are cut to fit); the text of a part takes the rest.
+const HEADER_BYTES: usize = 2_000;
+/// The name of this app's own windows. What they show is the suggestions and the status of the
+/// agent, so their text is never offered: a page that shows the last pass would change after
+/// every pass and start another.
+const OWN_APPLICATION: &str = "Construct Browser";
 /// The most characters kept of a quote, a request, a line.
 const MAX_QUOTE: usize = 300;
 const MAX_TEXT: usize = 240;
@@ -64,6 +79,11 @@ const MAX_KNOWN_SETTLED: usize = 60;
 const MAX_RUN_FOLDERS: usize = 50;
 /// The most things of the profile one suggestion is linked to.
 const MAX_LINKS: usize = 8;
+/// The most facts one suggestion keeps.
+const MAX_FACTS: usize = 8;
+/// The most characters of a fact's kind and of its name.
+const MAX_FACT_KIND: usize = 24;
+const MAX_FACT_NAME: usize = 120;
 /// Turns older than this, in days, are history: they are not offered.
 const MAX_AGE_DAYS: i64 = 7;
 
@@ -98,7 +118,7 @@ impl Config {
 /// What one pass did; counts only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
-    /// Turns given to the answerer.
+    /// Records given to the answerer: a turn, a window text, or a part of a long one.
     pub asked: usize,
     pub added: usize,
     /// Suggestions found that were kept already.
@@ -113,12 +133,25 @@ pub struct Outcome {
     pub dropped: usize,
 }
 
+impl Outcome {
+    /// Adds what another call of the same pass did.
+    fn add(&mut self, other: Self) {
+        self.asked += other.asked;
+        self.added += other.added;
+        self.known += other.known;
+        self.closed += other.closed;
+        self.unreadable |= other.unreadable;
+        self.unavailable |= other.unavailable;
+        self.dropped += other.dropped;
+    }
+}
+
 struct Inner {
     store: Suggestions,
     settings: Settings,
     ask: Arc<dyn Ask>,
     config: Config,
-    queue: std::sync::Mutex<VecDeque<Turn>>,
+    queue: std::sync::Mutex<VecDeque<Record>>,
     own: std::sync::Mutex<HashSet<(String, String)>>,
     /// What stops the run going on a suggestion, by the suggestion's id.
     runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
@@ -130,6 +163,14 @@ struct Inner {
     passes: std::sync::Mutex<VecDeque<Pass>>,
     /// What every pass since the start did, summed.
     totals: std::sync::Mutex<Totals>,
+}
+
+/// One record waiting for a pass: a turn, or one part of a text that is longer than a call.
+#[derive(Clone)]
+struct Record {
+    turn: Turn,
+    /// `(number, of)` of a part, from 1; none for a text that went whole.
+    part: Option<(usize, usize)>,
 }
 
 /// The passes `status` remembers.
@@ -175,6 +216,9 @@ pub struct Runner {
     pub data_dir: PathBuf,
     /// The folder of the person's Claude Code, whose skills a run can use.
     pub claude_dir: Option<PathBuf>,
+    /// Where the person works when no project is known, such as their home directory. A run
+    /// with no session of the person's own in the last days goes there; `None` means it has none.
+    pub generic_folder: Option<PathBuf>,
 }
 
 /// The argument of `suggestion-preview`.
@@ -265,7 +309,7 @@ impl Suggester {
     /// Marks a session as the agent's own work (a run): none of its turns is ever offered.
     pub fn ignore(&self, tool: &str, session: &str) {
         lock(&self.inner.own).insert((tool.to_owned(), session.to_owned()));
-        lock(&self.inner.queue).retain(|t| !(t.tool == tool && t.session == session));
+        lock(&self.inner.queue).retain(|r| !(r.turn.tool == tool && r.turn.session == session));
     }
 
     /// What a record store calls with every new user turn. It never blocks.
@@ -287,11 +331,59 @@ impl Suggester {
         {
             return;
         }
+        let parts = parts_of(&turn.text, CALL_BYTES - HEADER_BYTES);
+        let of = parts.len();
         let mut queue = lock(&inner.queue);
-        if queue.len() >= MAX_QUEUED {
-            queue.pop_front();
+        for (n, text) in parts.into_iter().enumerate() {
+            if queue.len() >= MAX_QUEUED {
+                queue.pop_front();
+            }
+            let part = (of > 1).then_some((n + 1, of));
+            let turn = if part.is_some() {
+                Turn {
+                    tool: turn.tool.clone(),
+                    session: turn.session.clone(),
+                    time: turn.time.clone(),
+                    folder: turn.folder.clone(),
+                    branch: turn.branch.clone(),
+                    role: turn.role,
+                    author: turn.author,
+                    text: text.to_owned(),
+                    tools: Vec::new(),
+                }
+            } else {
+                turn.clone()
+            };
+            queue.push_back(Record { turn, part });
         }
-        queue.push_back(turn.clone());
+    }
+
+    /// What the store of the window texts calls with every text it keeps: queues it as one
+    /// record, or as the parts of one when it is longer than a call. A text of this app's own
+    /// windows is left out. It never blocks.
+    pub fn offer_window(&self, read: &ScreenText) {
+        if read.application == OWN_APPLICATION {
+            return;
+        }
+        self.offer(&Turn {
+            tool: SCREEN_TEXT.to_owned(),
+            session: place_of(read),
+            time: read.time.clone(),
+            folder: String::new(),
+            branch: String::new(),
+            // The person had it in front of them; the text says who wrote it.
+            role: Role::User,
+            author: Author::Unknown,
+            text: read.text.clone(),
+            tools: Vec::new(),
+        });
+    }
+
+    /// The observer to give the store of the window texts.
+    #[must_use]
+    pub fn screen_text_observer(&self) -> crate::screen_text::Observer {
+        let me = self.clone();
+        Arc::new(move |read: &ScreenText| me.offer_window(read))
     }
 
     /// Whether `turn` may still be asked about or kept: its source is on and its session is not
@@ -362,19 +454,47 @@ impl Suggester {
         })
     }
 
+    /// Asks for everything that is queued: one call after another, each with the records that fit
+    /// it, until the queue is empty or nobody answers (the rest waits for the next pass).
     async fn look(&self) -> Outcome {
+        let mut total = Outcome::default();
+        while !lock(&self.inner.queue).is_empty() {
+            let one = self.call().await;
+            total.add(one);
+            if one.unavailable {
+                break;
+            }
+        }
+        total
+    }
+
+    /// The next records that fit a call, in the order they came: at most [`PER_PASS`] and
+    /// [`CALL_BYTES`], and always one.
+    fn next_batch(&self) -> Vec<Record> {
+        let mut queue = lock(&self.inner.queue);
+        let mut bytes = 0;
+        let mut batch = Vec::new();
+        while let Some(next) = queue.front() {
+            bytes += next.turn.text.len() + header(batch.len(), next).len() + 1;
+            if !batch.is_empty() && (batch.len() >= PER_PASS || bytes > CALL_BYTES) {
+                break;
+            }
+            let Some(next) = queue.pop_front() else { break };
+            batch.push(next);
+        }
+        batch
+    }
+
+    /// One call, with the next records that fit it.
+    async fn call(&self) -> Outcome {
         let inner = &self.inner;
         let mut outcome = Outcome::default();
         let epoch = inner.store.epoch();
-        let batch: Vec<Turn> = {
-            let mut queue = lock(&inner.queue);
-            let take = queue.len().min(PER_PASS);
-            queue.drain(..take).collect()
-        };
+        let batch = self.next_batch();
         // Collection may have gone off since a turn was queued.
-        let batch: Vec<Turn> = batch
+        let batch: Vec<Record> = batch
             .into_iter()
-            .filter(|t| inner.settings.collects(&t.tool))
+            .filter(|r| inner.settings.collects(&r.turn.tool))
             .collect();
         if batch.is_empty() {
             return outcome;
@@ -399,9 +519,9 @@ impl Suggester {
                 // or a source switched off is not asked about either.
                 if inner.store.epoch() == epoch {
                     let mut queue = lock(&inner.queue);
-                    for turn in batch.into_iter().rev() {
-                        if queue.len() < MAX_QUEUED && self.allowed(&turn) {
-                            queue.push_front(turn);
+                    for record in batch.into_iter().rev() {
+                        if queue.len() < MAX_QUEUED && self.allowed(&record.turn) {
+                            queue.push_front(record);
                         }
                     }
                 }
@@ -416,10 +536,38 @@ impl Suggester {
         outcome
     }
 
+    /// The id of a found suggestion. The same task is the same thread, whoever named it; else the
+    /// answerer's word for a repeat; else the request itself, unless that one belongs to another
+    /// task.
+    fn id_for(
+        &self,
+        kind: Kind,
+        from: &str,
+        what: &str,
+        task: Option<&Task>,
+        same_as: Option<&str>,
+        known: &[Suggestion],
+    ) -> String {
+        let store = &self.inner.store;
+        if let Some(id) = task.and_then(|t| store.by_task(t)) {
+            return id;
+        }
+        if let Some(id) = same_as.filter(|id| known.iter().any(|s| s.id == *id)) {
+            return id.to_owned();
+        }
+        let id = id_of(kind, from, what);
+        match task {
+            Some(task) if store.all().iter().any(|s| s.id == id && s.task.is_some()) => {
+                id_of(kind, from, &format!("{what}\n{}", task.id.to_lowercase()))
+            }
+            _ => id,
+        }
+    }
+
     fn keep(
         &self,
         epoch: u64,
-        batch: &[Turn],
+        batch: &[Record],
         known: &[Suggestion],
         things: &[Link],
         found: Found,
@@ -427,7 +575,7 @@ impl Suggester {
     ) {
         let store = &self.inner.store;
         for done in found.done.into_iter().take(MAX_PER_ANSWER) {
-            let Some(by) = batch.get(done.by) else {
+            let Some(by) = batch.get(done.by).map(|r| &r.turn) else {
                 continue;
             };
             let later = known.iter().find(|s| {
@@ -445,7 +593,11 @@ impl Suggester {
             }
         }
         for item in found.suggestions.into_iter().take(MAX_PER_ANSWER) {
-            let Some(turn) = batch.get(item.record).filter(|t| self.allowed(t)) else {
+            let Some(turn) = batch
+                .get(item.record)
+                .map(|r| &r.turn)
+                .filter(|t| self.allowed(t))
+            else {
                 continue;
             };
             let Some(kind) = item.kind else { continue };
@@ -470,15 +622,19 @@ impl Suggester {
                 && item
                     .done_by
                     .and_then(|n| batch.get(n))
-                    .is_some_and(|by| compare_times(&by.time, &turn.time).is_gt())
+                    .is_some_and(|by| compare_times(&by.turn.time, &turn.time).is_gt())
             {
                 continue;
             }
-            let id = item
-                .same_as
-                .as_deref()
-                .filter(|id| known.iter().any(|s| s.id == *id))
-                .map_or_else(|| id_of(kind, &from, &what), str::to_owned);
+            let task = task_from(&item.task);
+            let id = self.id_for(
+                kind,
+                &from,
+                &what,
+                task.as_ref(),
+                item.same_as.as_deref(),
+                known,
+            );
             let seen = Seen {
                 source: turn.tool.clone(),
                 session: turn.session.clone(),
@@ -496,16 +652,23 @@ impl Suggester {
                 time: seen.time.clone(),
                 quote: quote_of(&item.quote, &turn.text),
                 links,
+                facts: facts_from(&item.facts),
+                task: task.clone(),
                 also: Vec::new(),
-                choices: choices(&item.options),
+                choices: choices(&item.options, task.as_ref()),
                 state: State::Open,
                 run: None,
+                earlier: Vec::new(),
             };
             match store.put(epoch, suggestion) {
                 Ok(Put::Added) => outcome.added += 1,
                 Ok(Put::Known) => {
                     outcome.known += 1;
                     let _ = store.seen_again(epoch, &id, seen);
+                    // A task seen for a suggestion that had none (made by hand, say) is its task.
+                    if let Some(task) = &task {
+                        let _ = store.set_task(epoch, &id, task);
+                    }
                 }
                 Ok(Put::Erased) => return,
                 Ok(Put::Full) | Err(_) => outcome.dropped += 1,
@@ -567,13 +730,15 @@ impl Suggester {
             .filter(|c| c.id != ADD_ITEM && c.id != DISMISS)
             .ok_or("this option does not run the agent")?;
         let folder = run::choose_folder(&suggestion, context).ok_or("no folder to work in")?;
-        let instruction = if choice.does.is_empty() {
-            suggestion.line.clone()
-        } else {
-            format!("{} {}", choice.label, choice.does)
+        let implement = option == IMPLEMENT;
+        let instruction = match &suggestion.task {
+            Some(task) if implement => run::implement_instruction(task),
+            _ if implement => return Err("this option does not run the agent".into()),
+            _ if choice.does.is_empty() => suggestion.line.clone(),
+            _ => format!("{} {}", choice.label, choice.does),
         };
         let uses = context.uses(Some(&folder));
-        let prompt = run::prompt(&suggestion, &instruction, context, &uses);
+        let prompt = run::prompt(&suggestion, &instruction, implement, context, &uses);
         let session = agent.new_session();
         let started = store::Run {
             option: option.to_owned(),
@@ -634,7 +799,7 @@ impl Suggester {
             Ok(text) => self.end(id, run, Ok(text)),
             Err(reason) => {
                 let kept = run.message.clone();
-                self.settle_run(id, store::RunStatus::Done, &kept)?;
+                self.settle_run(id, store::RunStatus::Done, &kept, None)?;
                 Err(reason)
             }
         }
@@ -657,7 +822,7 @@ impl Suggester {
         let Some(suggestion) = self.inner.store.all().into_iter().find(|s| s.id == id) else {
             return error_response("no open suggestion has this id");
         };
-        let context = Self::run_context(runner, &suggestion);
+        let context = self.run_context(runner, &suggestion);
         let outcome = runner.handle.block_on(self.run_option(
             id,
             &request.option,
@@ -667,18 +832,49 @@ impl Suggester {
         self.run_answer(id, outcome)
     }
 
+    /// The folders of the person's own sessions of the last days: not the unattended ones, not
+    /// the agent's own runs (those this process started and those the store holds).
+    fn work_folders_of(&self, runner: &Runner) -> Vec<run::FolderInfo> {
+        let tool = runner.agent.tool();
+        let since = OffsetDateTime::now_utc()
+            .checked_sub(time::Duration::days(MAX_AGE_DAYS))
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_default();
+        let ran: HashSet<String> = self
+            .inner
+            .store
+            .all()
+            .into_iter()
+            .flat_map(|s| s.run.into_iter().chain(s.earlier))
+            .filter(|r| r.tool == tool)
+            .map(|r| r.session)
+            .collect();
+        let own = |session: &str| {
+            ran.contains(session)
+                || lock(&self.inner.own).contains(&(tool.to_owned(), session.to_owned()))
+        };
+        work_folders(
+            &FileSink::new(&runner.data_dir),
+            tool,
+            MAX_RUN_FOLDERS,
+            &since,
+            &own,
+        )
+        .into_iter()
+        .map(|f| run::FolderInfo {
+            folder: f.folder,
+            remotes: f.remotes,
+            recent: f.recent,
+        })
+        .collect()
+    }
+
     /// What a run of the suggestion is built from: where the person worked, what Memory holds
     /// about the things it links to, their patterns, and where their skills are.
-    fn run_context(runner: &Runner, suggestion: &Suggestion) -> run::Context {
+    fn run_context(&self, runner: &Runner, suggestion: &Suggestion) -> run::Context {
         run::Context {
-            folders: recent_folders(
-                &FileSink::new(&runner.data_dir),
-                runner.agent.tool(),
-                MAX_RUN_FOLDERS,
-            )
-            .into_iter()
-            .map(|(folder, remotes)| run::FolderInfo { folder, remotes })
-            .collect(),
+            folders: self.work_folders_of(runner),
+            generic: runner.generic_folder.clone(),
             memory: suggestion
                 .links
                 .iter()
@@ -721,9 +917,16 @@ impl Suggester {
         {
             return error_response("this option does not run the agent");
         }
-        let context = Self::run_context(runner, &suggestion);
-        let folder = run::choose_folder(&suggestion, &context);
-        json!({ "uses": context.uses(folder.as_deref()) }).to_string()
+        let context = self.run_context(runner, &suggestion);
+        let place = run::choose_place(&suggestion, &context);
+        let mut answer =
+            json!({ "uses": context.uses(place.as_ref().map(|p| p.folder.as_path())) });
+        // Where it would work, when there is a place: none is made up.
+        if let Some(place) = place {
+            answer["folder"] = place.folder.to_string_lossy().into_owned().into();
+            answer["generic"] = place.generic.into();
+        }
+        answer.to_string()
     }
 
     /// The `suggestion-reply` command as one JSON line, for a thread that is not on the runtime:
@@ -784,21 +987,31 @@ impl Suggester {
         mut run: store::Run,
         outcome: Result<String, String>,
     ) -> Result<store::Run, String> {
-        let (status, message) = match outcome {
-            Ok(text) => (store::RunStatus::Done, text),
-            Err(reason) => (store::RunStatus::Failed, reason),
+        // The last line of a report may name the task the run made; it goes on the suggestion.
+        let (status, message, task) = match outcome {
+            Ok(text) => {
+                let (task, message) = run::split_task(&text);
+                (store::RunStatus::Done, message, task)
+            }
+            Err(reason) => (store::RunStatus::Failed, reason, None),
         };
-        self.settle_run(id, status, &message)?;
+        self.settle_run(id, status, &message, task.as_ref())?;
         run.status = status;
         run.message = message;
         Ok(run)
     }
 
-    fn settle_run(&self, id: &str, status: store::RunStatus, message: &str) -> Result<(), String> {
+    fn settle_run(
+        &self,
+        id: &str,
+        status: store::RunStatus,
+        message: &str,
+        task: Option<&Task>,
+    ) -> Result<(), String> {
         lock(&self.inner.runs).remove(id);
         self.inner
             .store
-            .end_run(id, status, message)
+            .end_run(id, status, message, task)
             .map_err(|_| "the suggestions file could not be written".to_owned())
     }
 
@@ -960,7 +1173,7 @@ impl Drop for RunGuard<'_> {
         if !self.done {
             let _ = self
                 .suggester
-                .settle_run(&self.id, self.status, &self.message);
+                .settle_run(&self.id, self.status, &self.message, None);
         }
     }
 }
@@ -1107,14 +1320,15 @@ fn quote_of(quote: &str, text: &str) -> String {
     }
 }
 
-/// The options named, only the known ones, once each, then Dismiss.
-fn choices(named: &[Named]) -> Vec<Choice> {
+/// The options named, only the known ones, once each, then Dismiss. Implement it is the host's,
+/// never the answerer's: it is there when the suggestion has a `task`, and Create a task is not.
+fn choices(named: &[Named], task: Option<&Task>) -> Vec<Choice> {
     let mut out: Vec<Choice> = Vec::new();
     for option in named {
         let Some(label) = label_of(&option.id) else {
             continue;
         };
-        if option.id == DISMISS || out.iter().any(|c| c.id == option.id) {
+        if option.id == DISMISS || option.id == IMPLEMENT || out.iter().any(|c| c.id == option.id) {
             continue;
         }
         out.push(Choice {
@@ -1128,6 +1342,54 @@ fn choices(named: &[Named]) -> Vec<Choice> {
         label: "Dismiss".to_owned(),
         does: "Forget this suggestion.".to_owned(),
     });
+    match task {
+        Some(task) => with_task(out, task),
+        None => out,
+    }
+}
+
+/// The task an item names: `{"id", "link"}`, or the id alone. An id that is no plain task id, or
+/// a link that is no `http(s)` address, is no task.
+fn task_from(value: &Value) -> Option<Task> {
+    match value {
+        Value::String(id) => run::task_of(id, ""),
+        Value::Object(map) => {
+            let text = |key: &str| map.get(key).and_then(Value::as_str).unwrap_or_default();
+            run::task_of(text("id"), text("link"))
+        }
+        _ => None,
+    }
+}
+
+/// The facts an item names, each once, at most [`MAX_FACTS`]. A kind is a lower case word or two;
+/// `task` and `folder` are the host's own and are not taken from the answerer; a link that is
+/// no `http(s)` address is left off the fact, not the fact.
+fn facts_from(value: &Value) -> Vec<Fact> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut out: Vec<Fact> = Vec::new();
+    for item in items {
+        let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+        let kind = clip(&flat(text("kind")).to_lowercase(), MAX_FACT_KIND);
+        let name = clip(&flat(text("name")), MAX_FACT_NAME);
+        if kind.is_empty() || name.is_empty() || kind == "task" || kind == "folder" {
+            continue;
+        }
+        let link = text("link").trim();
+        let link = if (link.starts_with("http://") || link.starts_with("https://"))
+            && link.len() <= run::MAX_TASK_LINK
+            && !link.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            link.to_owned()
+        } else {
+            String::new()
+        };
+        let same = |f: &Fact| f.kind == kind && f.name.to_lowercase() == name.to_lowercase();
+        if out.len() < MAX_FACTS && !out.iter().any(same) {
+            out.push(Fact { kind, name, link });
+        }
+    }
     out
 }
 
@@ -1156,6 +1418,12 @@ struct Item {
     options: Vec<Named>,
     #[serde(default)]
     links: Vec<String>,
+    /// Read by [`facts_from`], so that a fact in a shape of its own costs only itself.
+    #[serde(default)]
+    facts: Value,
+    /// Read by [`task_from`].
+    #[serde(default)]
+    task: Value,
     #[serde(default)]
     same_as: Option<String>,
     #[serde(default)]
@@ -1219,16 +1487,35 @@ fn system_text() -> String {
          - \"idea\": the person says they will do something (\"let's do X tomorrow\") and no later \
          turn shows a session on X.\n\
          The person's own instructions to an assistant are neither. Say nothing for them.\n\
+         A record that says \"window text\" was not typed by the person: it is all the text of a \
+         window they had in front of them (a chat, a tracker page with its comments, a mail, a \
+         document), with the page's menus and other items in it. Read it for the same two kinds: a \
+         request counts when the text shows someone made it to the person (a message or comment \
+         addressed to them, a task assigned to them), and \"from\" is who wrote it, as the text \
+         names them. Say nothing for menus, headings, lists of other things, or a request made to \
+         someone else. A text too long for one call is given as parts, in order, each part a \
+         record.\n\
          Answer with one JSON object only: {{\"suggestions\": [...], \"done\": [...]}}.\n\
          Each suggestion: {{\"record\": <number of the record>, \"kind\": \"request\"|\"idea\", \
          \"from\": \"<who asked; \\\"you\\\" for an idea>\", \"what\": \"<what is asked, one \
          sentence>\", \"quote\": \"<the words of the record>\", \"line\": \"<one line of what you \
          would do>\", \"options\": [{{\"id\": \"{DO_IT}\"|\"{CREATE_TASK}\"|\"{ADD_ITEM}\", \
          \"does\": \"<one line of what it does>\"}}], \"links\": [\"<id of a thing of the \
-         profile it is about>\"], \"same_as\": \"<id of a known suggestion this \
+         profile it is about>\"], \"facts\": [{{\"kind\": \"<one word>\", \"name\": \"<what \
+         it is>\", \"link\": \"<its address, or omit>\"}}], \"task\": {{\"id\": \"<its id in \
+         the tracker>\", \"link\": \"<its page>\"}}, \"same_as\": \"<id of a known suggestion this \
          repeats, or omit>\", \"done_by\": <number of a later record that did an idea, or omit>}}.\n\
          Use only the options that fit. The same request in another record is the same \
          suggestion: give its id in \"same_as\".\n\
+         \"facts\" lists what the record or the profile states about the work the suggestion is \
+         about: the project, the repository, the people, the activity, whatever else is there. \
+         Give a fact only when it is stated, never a guess, and leave \"facts\" out when there is \
+         none. The task and the folder are not facts.\n\
+         \"task\" names the task of a tracker (a ticket's page, its link or its id) that the \
+         record shows the request is or is about; leave it out when there is none. A known \
+         suggestion listed below with a task is the same suggestion as a record that shows \
+         that task: give its id in \"same_as\". A task made by hand for a known suggestion is \
+         given in \"task\", with that suggestion's id in \"same_as\".\n\
          \"links\" names, by id, the things of the profile below that the suggestion is about: \
          the person who asked, the project or product, the ticket, the commitment. Use only ids \
          from the profile; leave out what is not there.\n\
@@ -1238,7 +1525,7 @@ fn system_text() -> String {
     )
 }
 
-fn user_text(batch: &[Turn], known: &[Suggestion], things: &[Link]) -> String {
+fn user_text(batch: &[Record], known: &[Suggestion], things: &[Link]) -> String {
     let mut out = String::from("Profile:\n");
     if things.is_empty() {
         out.push_str("(nothing)\n");
@@ -1271,24 +1558,92 @@ fn user_text(batch: &[Turn], known: &[Suggestion], things: &[Link]) -> String {
             State::Dismissed => "dismissed",
             State::Closed => "closed",
         };
-        let _ = writeln!(
+        let _ = write!(
             out,
             "- id {} ({kind}, {state}, said {}) from {}: {}",
             s.id, s.time, s.from, s.what
         );
+        if let Some(task) = &s.task {
+            let _ = write!(out, " [task {} {}]", task.id, task.link);
+        }
+        out.push('\n');
     }
     out.push_str("\nRecords:\n");
-    for (n, turn) in batch.iter().enumerate() {
-        let _ = writeln!(
-            out,
-            "[{n}] {} in {} session {}:\n{}",
-            turn.time,
-            turn.tool,
-            turn.session,
-            clip(&turn.text, MAX_TURN)
-        );
+    for (n, record) in batch.iter().enumerate() {
+        let _ = writeln!(out, "{}\n{}", header(n, record), record.turn.text);
     }
     out
+}
+
+/// The line that opens record `n` in a call: when and where it was said, or read from which
+/// window, and which part it is when the text was split.
+fn header(n: usize, record: &Record) -> String {
+    let turn = &record.turn;
+    let part = record
+        .part
+        .map(|(number, of)| format!(" (part {number} of {of})"))
+        .unwrap_or_default();
+    if turn.tool == SCREEN_TEXT {
+        format!("[{n}] {} window text, {}{part}:", turn.time, turn.session)
+    } else {
+        format!(
+            "[{n}] {} in {} session {}{part}:",
+            turn.time, turn.tool, turn.session
+        )
+    }
+}
+
+/// What tells the window a text was read from, on one line: the application, the title, the
+/// address, and a note for a private window. It is the "session" of a window text, so that the
+/// same request seen in another window is another place and not the same one again.
+fn place_of(read: &ScreenText) -> String {
+    let mut place = clip(&flat(&read.application), 80);
+    let title = clip(&flat(&read.title), 120);
+    if !title.is_empty() {
+        let _ = write!(
+            place,
+            "{}\"{title}\"",
+            if place.is_empty() { "" } else { ", " }
+        );
+    }
+    if let Some(address) = read.address.as_deref().map(flat).filter(|a| !a.is_empty()) {
+        let _ = write!(place, " <{}>", clip(&address, 200));
+    }
+    if read.private {
+        place.push_str(" (private window)");
+    }
+    if place.trim().is_empty() {
+        "a window".to_owned()
+    } else {
+        place.trim().to_owned()
+    }
+}
+
+/// `text` in parts of at most `room` bytes, each cut after a line break when there is one in its
+/// second half, else at a character boundary. Together the parts are all of the text.
+fn parts_of(text: &str, room: usize) -> Vec<&str> {
+    let room = room.max(1);
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while rest.len() > room {
+        let mut cut = room;
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        if cut == 0 {
+            cut = rest.chars().next().map_or(rest.len(), char::len_utf8);
+        } else if let Some(at) = rest[..cut].rfind('\n').filter(|at| *at >= cut / 2) {
+            cut = at + 1;
+        }
+        let (part, later) = rest.split_at(cut);
+        parts.push(part);
+        rest = later;
+    }
+    // `rest` is empty only when the last cut took a whole character that did not fit the room.
+    if !rest.is_empty() || parts.is_empty() {
+        parts.push(rest);
+    }
+    parts
 }
 
 #[cfg(test)]
@@ -1321,5 +1676,48 @@ mod tests {
         // A project called like the person is no person.
         let things = [thing("p", "project", "Anna")];
         assert!(links_of(Kind::Request, "Anna", &[], &things).is_empty());
+    }
+
+    #[test]
+    fn a_text_that_fits_is_one_part_and_the_parts_of_a_long_one_are_all_of_it() {
+        assert_eq!(parts_of("", 10), [""]);
+        assert_eq!(parts_of("short", 10), ["short"]);
+        let text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+        let parts = parts_of(text, 12);
+        assert!(parts.len() > 1);
+        assert!(parts.iter().all(|p| p.len() <= 12));
+        // Cut after a line break: no line is torn when it fits a part.
+        assert!(parts[..parts.len() - 1].iter().all(|p| p.ends_with('\n')));
+        assert_eq!(parts.concat(), text);
+    }
+
+    #[test]
+    fn a_text_with_no_line_break_is_cut_at_a_character_and_loses_none() {
+        // Two-byte characters and room for an odd number of bytes: a cut cannot fall inside one.
+        let text = "é".repeat(50);
+        let parts = parts_of(&text, 7);
+        assert!(parts.iter().all(|p| p.len() <= 7));
+        assert_eq!(parts.concat(), text);
+        // Room smaller than a character still moves on, one character a part.
+        let parts = parts_of("日本語", 1);
+        assert_eq!(parts, ["日", "本", "語"]);
+    }
+
+    #[test]
+    fn the_place_of_a_window_is_one_line_and_says_when_it_is_private() {
+        let read = |application: &str, title: &str, address: Option<&str>, private| ScreenText {
+            time: "2026-11-11T10:00:00Z".into(),
+            application: application.into(),
+            title: title.into(),
+            address: address.map(Into::into),
+            private,
+            text: String::new(),
+        };
+        assert_eq!(
+            place_of(&read("Chrome", "A\nB", Some("https://x.test/a"), true)),
+            "Chrome, \"A B\" <https://x.test/a> (private window)"
+        );
+        assert_eq!(place_of(&read("Notes", "", None, false)), "Notes");
+        assert_eq!(place_of(&read("", "", None, false)), "a window");
     }
 }

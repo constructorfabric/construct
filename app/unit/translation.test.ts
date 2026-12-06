@@ -7,10 +7,10 @@ describe('t', () => {
   });
 
   it('fills the placeholders', () => {
-    expect(t('StatusPage.Version', { version: '0.1.0', pid: 42 })).toBe('version 0.1.0, pid 42');
+    expect(t('CollectionSettingsForm.Found', { count: 2, total: 5 })).toBe('2 of 5');
   });
 
   it('keeps a placeholder it has no value for', () => {
-    expect(t('StatusPage.Version', { version: '0.1.0' })).toBe('version 0.1.0, pid {{pid}}');
+    expect(t('CollectionSettingsForm.Found', { count: 2 })).toBe('2 of {{total}}');
   });
 });

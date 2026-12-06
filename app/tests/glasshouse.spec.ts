@@ -235,7 +235,7 @@ test('the page keeps its counter and a slow request while another page is open',
   );
   await expect.poll(() => paths(site)).toContain('/slow');
 
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
   await expect(page.locator('#chat-input')).toBeVisible();
   const visible = () =>
     app.evaluate(({ BrowserWindow }) =>
@@ -580,7 +580,7 @@ test('text copied in the page pastes in the page, and the clipboard goes back wh
   // system's: the window's own handler is what runs.
   const leaving: Record<string, { leave: () => Promise<unknown>; stillShown: boolean }> = {
     'another page of the app': {
-      leave: () => page.getByRole('button', { name: 'Chat', exact: true }).click(),
+      leave: () => page.locator('#chat-new').click(),
       stillShown: false,
     },
     'another app or window': {
@@ -658,11 +658,11 @@ test('Glasshouse opens with the sidebar collapsed each time, and the page takes 
 
   await toggle.click();
   await expect(toggle).toHaveAccessibleName('Collapse sidebar');
-  // The rail is 48 pixels and the sidebar 224: the page box gives back the difference.
-  await expect.poll(viewWidth).toBe((collapsed ?? 0) - 176);
+  // The rail is 48 pixels and the sidebar 240: the page box gives back the difference.
+  await expect.poll(viewWidth).toBe((collapsed ?? 0) - 192);
 
   // Another page has the sidebar as the person left it there; Glasshouse collapses it again.
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
   await expect(toggle).toHaveAccessibleName('Collapse sidebar');
   await openGlasshouse(page);
   await expect(toggle).toHaveAccessibleName('Expand sidebar');
@@ -718,7 +718,7 @@ test('when the page process is killed the app goes on and Reload brings the page
     contents.forcefullyCrashRenderer();
   }, site.url);
   await expect(page.locator('#glasshouse-problem')).toContainText('stopped working');
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
   await expect(page.locator('#chat-input')).toBeVisible();
   await openGlasshouse(page);
   await page.locator('#glasshouse-problem').getByRole('button', { name: 'Reload' }).click();

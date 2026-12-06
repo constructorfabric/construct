@@ -5,19 +5,21 @@
 // Test code: a failed `unwrap` is a failed test.
 #![allow(clippy::unwrap_used)]
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use connectors::{Author, Role, Turn};
+use connectors::{Author, Role, SCREEN_TEXT, ScreenText, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::erase::{OwnStore, OwnStores};
 use construct_agent::follow;
 use construct_agent::ipc::{Server, request as socket_request};
+use construct_agent::screen_text::ScreenTexts;
 use construct_agent::settings::{Settings, Update};
 use construct_agent::suggest::store::{Kind, State, Suggestions};
-use construct_agent::suggest::{Config, Outcome, Suggester};
+use construct_agent::suggest::{CALL_BYTES, Config, Outcome, Suggester};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -130,6 +132,13 @@ impl Rig {
             fake.clone(),
             Config::default(),
         )
+    }
+
+    /// Switches on the reading of the windows, which is off until the person asks for it.
+    fn windows_on(&self) {
+        self.settings
+            .apply(Update::parse(r#"{"collection":{"screen":true}}"#).unwrap())
+            .unwrap();
     }
 
     /// The same data directory read again, as after a restart.
@@ -935,4 +944,213 @@ fn the_status_of_the_agent_carries_the_suggestions_part() {
     .unwrap();
     assert_eq!(status["suggestions"]["last"]["new"], 1);
     assert_eq!(status["suggestions"]["totals"]["passes"], 1);
+}
+
+fn window(application: &str, title: &str, minutes_ago: i64, text: &str) -> ScreenText {
+    ScreenText {
+        time: ago(minutes_ago),
+        application: application.into(),
+        title: title.into(),
+        address: Some("https://tracker.example/issue/ATL-7".into()),
+        private: false,
+        text: text.into(),
+    }
+}
+
+/// The records of a call: what comes after the line `Records:`.
+fn records_of(asked: &str) -> &str {
+    asked.split_once("\nRecords:\n").unwrap().1
+}
+
+/// A page of `lines` lines, each of about 50 bytes and with its number in it.
+fn page(lines: usize) -> String {
+    let mut page = String::new();
+    for n in 0..lines {
+        let _ = writeln!(page, "line {n:06} of a long page that is read to the end");
+    }
+    page
+}
+
+#[tokio::test]
+async fn a_window_text_reaches_the_answerer_whole_and_gives_a_suggestion_with_its_window() {
+    let rig = Rig::new();
+    rig.windows_on();
+    // A page far longer than the cut of a turn used to be, with the request below its start.
+    let text = format!(
+        "{}Anna Petrova commented: can you send me the Q3 numbers by Friday?\n{}",
+        "Menu Boards Reports Agile\n".repeat(200),
+        "Footer link\n".repeat(20)
+    );
+    assert!(text.find("Anna Petrova").unwrap() > 5_000);
+    rig.suggest
+        .offer_window(&window("Google Chrome", "ATL-7 Q3 numbers", 1, &text));
+    rig.fake.says(&json!({ "suggestions": [request(
+        0, "Anna Petrova", "Send the Q3 numbers by Friday", "send me the Q3 numbers by Friday"
+    )] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.added), (1, 1));
+    // One call, with the whole text, and the window it was read from in the header.
+    assert_eq!(rig.fake.calls(), 1);
+    let asked = rig.fake.asked.lock().unwrap()[0].clone();
+    let records = records_of(&asked);
+    assert!(records.ends_with(&format!("{text}\n")), "the text is whole");
+    assert!(records.contains(
+        "window text, Google Chrome, \"ATL-7 Q3 numbers\" <https://tracker.example/issue/ATL-7>:"
+    ));
+    let s = &rig.suggest.store().open_ones()[0];
+    assert_eq!((s.kind, s.from.as_str()), (Kind::Request, "Anna Petrova"));
+    assert_eq!(s.source, SCREEN_TEXT);
+    assert_eq!(
+        s.session,
+        "Google Chrome, \"ATL-7 Q3 numbers\" <https://tracker.example/issue/ATL-7>"
+    );
+    assert_eq!(s.quote, "send me the Q3 numbers by Friday");
+}
+
+#[tokio::test]
+async fn a_long_message_of_a_chat_is_not_cut_and_a_request_at_its_end_is_seen() {
+    let rig = Rig::new();
+    let text = format!(
+        "{}Anna asks: can you send me the Q3 numbers by Friday?",
+        "Forwarded: the notes of last week's meeting.\n".repeat(300)
+    );
+    assert!(text.len() > 10_000);
+    rig.suggest.offer(&turn("claude-code", "s1", 2, &text));
+    rig.suggest.pass().await;
+    let asked = rig.fake.asked.lock().unwrap()[0].clone();
+    assert!(records_of(&asked).contains("send me the Q3 numbers by Friday?"));
+    assert!(records_of(&asked).contains(&text));
+}
+
+#[tokio::test]
+async fn a_text_longer_than_a_call_goes_in_parts_over_several_calls_and_none_of_it_is_left_out() {
+    let rig = Rig::new();
+    rig.windows_on();
+    let text = page(5_000);
+    assert!(text.len() > 2 * CALL_BYTES);
+    rig.suggest
+        .offer_window(&window("Safari", "A long page", 1, &text));
+    let outcome = rig.suggest.pass().await;
+    let asked = rig.fake.asked.lock().unwrap().clone();
+    // At least three parts, one call for each, and none is bigger than a call.
+    assert!(outcome.asked >= 3, "{outcome:?}");
+    assert_eq!(asked.len(), outcome.asked);
+    assert!(
+        asked.iter().all(|a| records_of(a).len() <= CALL_BYTES),
+        "a call is at most CALL_BYTES of records"
+    );
+    for (n, call) in asked.iter().enumerate() {
+        assert!(
+            records_of(call).contains(&format!("(part {} of {}):", n + 1, asked.len())),
+            "{call:.300}"
+        );
+    }
+    // Every line is in exactly one call, whole.
+    let lines: Vec<&str> = text.lines().collect();
+    let sent: Vec<&str> = asked
+        .iter()
+        .flat_map(|call| records_of(call).lines())
+        .filter(|line| line.starts_with("line "))
+        .collect();
+    assert_eq!(sent, lines);
+}
+
+#[tokio::test]
+async fn the_records_of_one_pass_go_in_as_many_calls_as_their_size_needs_and_each_keeps_its_own_numbers()
+ {
+    let rig = Rig::new();
+    // Each is 40,000 bytes: two fit a call, three do not.
+    for n in 0..5 {
+        let text = format!("Request {n} from Anna.\n{}", "x".repeat(40_000));
+        rig.suggest
+            .offer(&turn("claude-code", &format!("s{n}"), 2, &text));
+    }
+    rig.fake.says(&json!({}));
+    // The second call names its second record: the fourth turn, not the second.
+    rig.fake
+        .says(&json!({ "suggestions": [request(1, "Anna", "Do the fourth thing", "Request 3")] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.added), (5, 1));
+    assert_eq!(rig.fake.calls(), 3);
+    assert_eq!(rig.suggest.store().open_ones()[0].session, "s3");
+    // Nothing is left for the next pass.
+    assert_eq!(rig.suggest.pass().await, Outcome::default());
+}
+
+#[tokio::test]
+async fn an_answerer_that_is_gone_in_the_middle_of_a_pass_keeps_the_records_it_did_not_get() {
+    let rig = Rig::new();
+    for n in 0..3 {
+        let text = format!("Request {n} from Anna.\n{}", "x".repeat(60_000));
+        rig.suggest
+            .offer(&turn("claude-code", &format!("s{n}"), 2, &text));
+    }
+    rig.fake.says(&json!({}));
+    rig.fake.says_answer(Answer::Unavailable);
+    let first = rig.suggest.pass().await;
+    assert!(first.unavailable);
+    assert_eq!(rig.fake.calls(), 2);
+    // The next pass gets the second and the third, in their order.
+    rig.fake.says(&json!({}));
+    rig.fake.says(&json!({}));
+    let second = rig.suggest.pass().await;
+    assert_eq!((second.asked, second.unavailable), (2, false));
+    let asked = rig.fake.asked.lock().unwrap().clone();
+    assert!(records_of(&asked[2]).contains("Request 1 from Anna."));
+    assert!(records_of(&asked[3]).contains("Request 2 from Anna."));
+}
+
+#[tokio::test]
+async fn the_same_request_read_in_two_windows_is_one_suggestion_seen_in_both() {
+    let rig = Rig::new();
+    rig.windows_on();
+    let item = request(
+        0,
+        "Anna",
+        "Send the Q3 numbers by Friday",
+        "send me the Q3 numbers",
+    );
+    rig.suggest
+        .offer_window(&window("Google Chrome", "ATL-7", 3, ASK));
+    rig.fake.says(&json!({ "suggestions": [item.clone()] }));
+    assert_eq!(rig.suggest.pass().await.added, 1);
+    rig.suggest.offer_window(&window("Slack", "Anna", 1, ASK));
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    let second = rig.suggest.pass().await;
+    assert_eq!((second.added, second.known), (0, 1));
+    let list = rig.suggest.store().open_ones();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].also.len(), 1);
+    assert!(list[0].also[0].session.starts_with("Slack"));
+}
+
+#[tokio::test]
+async fn the_windows_of_the_app_itself_and_a_source_that_is_off_are_not_offered() {
+    let rig = Rig::new();
+    rig.suggest
+        .offer_window(&window("Construct Browser", "Suggestions", 1, ASK));
+    assert_eq!(rig.suggest.pass().await, Outcome::default());
+    rig.windows_on();
+    rig.suggest
+        .offer_window(&window("Google Chrome", "ATL-7", 1, ASK));
+    rig.settings
+        .apply(Update::parse(r#"{"collection":{"screen":false}}"#).unwrap())
+        .unwrap();
+    assert_eq!(rig.suggest.pass().await, Outcome::default());
+    assert_eq!(rig.fake.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_text_kept_by_the_store_reaches_the_suggester_and_a_blank_one_does_not() {
+    let rig = Rig::new();
+    rig.windows_on();
+    let store = ScreenTexts::new(&rig.root.join("data"));
+    store.set_observer(rig.suggest.screen_text_observer());
+    store.keep(window("TextEdit", "Note", 1, "   \n")).unwrap();
+    store.keep(window("TextEdit", "Note", 1, ASK)).unwrap();
+    rig.fake
+        .says(&json!({ "suggestions": [request(0, "Anna", "Send the Q3 numbers", "Q3 numbers")] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.added), (1, 1));
+    assert_eq!(rig.suggest.store().open_ones()[0].source, SCREEN_TEXT);
 }

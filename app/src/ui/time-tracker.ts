@@ -151,6 +151,11 @@ function nameOf(task: Task, by: SpentBy): string {
   }
 }
 
+/** The key of the row that goes last for a grouping: the time with no ticket, or with no such thing. */
+function lastRow(by: SpentBy): string | null {
+  return by === 'ticket' ? noTicket : unassignedBy.includes(by) ? unassigned : null;
+}
+
 /**
  * The tasks added up by project, activity, ticket, task, incoming task, meeting, epic or story,
  * the longest first, and the time with no ticket or no such thing last. Every row is made of
@@ -177,7 +182,7 @@ export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
     row.tasks += 1;
     rows.set(name, row);
   }
-  const last = by === 'ticket' ? noTicket : unassignedBy.includes(by) ? unassigned : null;
+  const last = lastRow(by);
   const sorted = [...rows]
     .map(([name, row]) => ({ name, ...row }))
     .sort(
@@ -213,6 +218,27 @@ export function shares(parts: readonly number[]): number[] {
     left -= 1;
   }
   return floors;
+}
+
+/** The colours of the bar of Time spent, from the kit's chart tokens, one for each row in turn. */
+const segmentColours = [
+  'var(--chart-category-blue)',
+  'var(--chart-category-teal)',
+  'var(--chart-4)',
+  'var(--chart-category-purple)',
+  'var(--chart-category-brown)',
+  'var(--chart-1)',
+  'var(--chart-2)',
+] as const;
+
+/**
+ * The colour of the row at `index` of Time spent, in the bar and in the legend. The time that
+ * belongs to no ticket, task or epic is no colour of the series: it is the neutral one.
+ */
+export function segmentColour(index: number, row: SpentRow, by: SpentBy): string {
+  return row.name === lastRow(by)
+    ? 'var(--border-strong)'
+    : (segmentColours[index % segmentColours.length] ?? 'var(--border-strong)');
 }
 
 /** A share of the whole, in whole percent; none of nothing. */

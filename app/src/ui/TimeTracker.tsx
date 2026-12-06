@@ -2,16 +2,16 @@ import {
   Alert,
   NativeSelect,
   NativeSelectOption,
-  Progress,
   ToggleGroup,
   ToggleGroupItem,
 } from '@gears-frontx/ui-kit';
+import { Clock, ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { CommonActivity, DashboardDocument, GroupBy, Widget } from '../dashboard-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
-import { periodDays, rangeLabel } from './dashboard-period';
+import { periodDays } from './dashboard-period';
 import { SessionsDialog } from './SessionsDialog';
 import { ActivityList } from './ActivityList';
 import { WidgetCard } from './WidgetCard';
@@ -22,7 +22,7 @@ import {
   distinct,
   filterTasks,
   noTicket,
-  percent,
+  segmentColour,
   shownBy,
   spentByValues,
   spentRows,
@@ -105,11 +105,8 @@ interface TrackerProps {
   readonly numbers: WidgetNumbers | undefined;
   readonly day: Date;
   readonly view: TrackerView;
-}
-
-function description(props: TrackerProps): string {
-  const period = trackerPeriod(props.widget, props.view);
-  return `${t(`DashboardPage.Period.${period}`)} · ${rangeLabel(periodDays(period, props.day))}`;
+  /** Opens a ticket's address beside the chat, in the browser window of the app. */
+  readonly onOpenLink: (address: string) => void;
 }
 
 function spentGroup(widget: Widget): SpentBy {
@@ -143,95 +140,121 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
     });
   };
   return (
-    <WidgetCard title={t('TimeTracker.Spent')} period={description(props)}>
+    <WidgetCard
+      title={t('TimeTracker.Spent')}
+      icon={<Clock />}
+      action={
+        <ToggleGroup
+          spacing={0}
+          variant="default"
+          size="sm"
+          value={[by]}
+          onValueChange={([next]) => {
+            if (spentByValues.some((one) => one === next)) {
+              setBy(next as SpentBy);
+            }
+          }}
+          aria-label={t('TimeTracker.SpentBy')}
+        >
+          {spentByValues
+            .filter((one) => shownBy.includes(one) || one === by)
+            .map((one) => (
+              <ToggleGroupItem key={one} value={one} id={`spent-by-${one}`}>
+                {t(`TimeTracker.By.${one}`)}
+              </ToggleGroupItem>
+            ))}
+        </ToggleGroup>
+      }
+    >
       <CardBody numbers={numbers}>
         {({ tasks, total }) => {
           const rows = spentRows(tasks, by);
-          const widest = Math.max(1, ...rows.map((row) => row.minutes));
           return (
             <div className={styles.spent} id={`spent-${widget.id}`}>
-              <div className={styles.spentHead}>
-                <p className={styles.spentTotal} id={`value-${widget.id}`}>
+              <p className={styles.spentHead}>
+                <span className={styles.spentTotal} id={`value-${widget.id}`}>
                   {trackerTime(total)}
-                </p>
-                <ToggleGroup
-                  spacing={0}
-                  variant="outline"
-                  size="sm"
-                  value={[by]}
-                  onValueChange={([next]) => {
-                    if (spentByValues.some((one) => one === next)) {
-                      setBy(next as SpentBy);
-                    }
-                  }}
-                  aria-label={t('TimeTracker.SpentBy')}
-                >
-                  {spentByValues
-                    .filter((one) => shownBy.includes(one) || one === by)
-                    .map((one) => (
-                      <ToggleGroupItem key={one} value={one} id={`spent-by-${one}`}>
-                        {t(`TimeTracker.By.${one}`)}
-                      </ToggleGroupItem>
-                    ))}
-                </ToggleGroup>
-              </div>
+                </span>
+                <span className={styles.spentNote}>{t(`TimeTracker.Spent.Total.${view}`)}</span>
+              </p>
               {rows.length === 0 ? (
                 <p className={styles.tableEmpty}>{t(`TimeTracker.Spent.Empty.${view}`)}</p>
               ) : (
-                <ul className={styles.spentRows}>
-                  {rows.map((row) => {
-                    // The time with no ticket is named in the page's language; its key opens the group.
-                    const shown =
-                      by === 'ticket' && row.name === noTicket
-                        ? t('TimeTracker.NoTicket')
-                        : row.name === unassigned && unassignedBy.includes(by)
-                          ? t('TimeTracker.Unassigned')
-                          : row.label;
-                    return (
-                      <li key={row.name} className={styles.spentRow}>
-                        <span className={styles.spentName}>
-                          <button
-                            type="button"
-                            className={by === 'ticket' ? styles.ticketLink : styles.openName}
-                            aria-label={
-                              row.ticketUrl === ''
-                                ? t('TimeTracker.Ticket.Open', { name: shown })
-                                : t('TimeTracker.Ticket.OpenInTracker', { name: shown })
-                            }
-                            onClick={() => {
-                              // A ticket with a link opens in its tracker; the rest open their sessions.
-                              if (row.ticketUrl === '') {
-                                open(row.name);
-                              } else {
-                                void window.constructAgent.openLink(row.ticketUrl);
+                <>
+                  {/* One bar, each row as wide as its time: the widths add up to the whole bar. */}
+                  <div
+                    className={styles.stack}
+                    id={`spent-bar-${widget.id}`}
+                    role="img"
+                    aria-label={t('TimeTracker.Spent.Bar', {
+                      total: trackerTime(total),
+                      by: t(`TimeTracker.By.${by}`).toLowerCase(),
+                    })}
+                  >
+                    {rows.map((row, index) => (
+                      <span
+                        key={row.name}
+                        className={styles.stackSegment}
+                        style={{ flexGrow: row.minutes, background: segmentColour(index, row, by) }}
+                      />
+                    ))}
+                  </div>
+                  <ul className={styles.spentRows}>
+                    {rows.map((row, index) => {
+                      // The time with no ticket is named in the page's language; its key opens the group.
+                      const shown =
+                        by === 'ticket' && row.name === noTicket
+                          ? t('TimeTracker.NoTicket')
+                          : row.name === unassigned && unassignedBy.includes(by)
+                            ? t('TimeTracker.Unassigned')
+                            : row.label;
+                      const linked = by === 'ticket' && row.ticketUrl !== '';
+                      return (
+                        <li key={row.name} className={styles.spentRow}>
+                          <span
+                            className={styles.spentSwatch}
+                            style={{ backgroundColor: segmentColour(index, row, by) }}
+                            aria-hidden="true"
+                          />
+                          <span className={styles.spentName}>
+                            <button
+                              type="button"
+                              className={linked ? styles.ticketLink : styles.rowName}
+                              aria-label={
+                                linked
+                                  ? t('TimeTracker.Ticket.OpenInTracker', { name: shown })
+                                  : t('TimeTracker.Ticket.Open', { name: shown })
                               }
-                            }}
-                          >
-                            {shown}
-                          </button>
-                          <span className={styles.spentSub}>
-                            {by === 'ticket'
-                              ? row.project
-                              : t(
-                                  row.tasks === 1
-                                    ? 'TimeTracker.Tasks.One'
-                                    : 'TimeTracker.Tasks.Many',
-                                  { count: row.tasks },
-                                )}
+                              onClick={() => {
+                                // A ticket with a link opens beside the chat; the rest open their sessions.
+                                if (linked) {
+                                  props.onOpenLink(row.ticketUrl);
+                                } else {
+                                  open(row.name);
+                                }
+                              }}
+                            >
+                              {shown}
+                            </button>
+                            <span className={styles.spentSub}>
+                              {by === 'ticket'
+                                ? row.project
+                                : t(
+                                    row.tasks === 1
+                                      ? 'TimeTracker.Tasks.One'
+                                      : 'TimeTracker.Tasks.Many',
+                                    { count: row.tasks },
+                                  )}
+                            </span>
                           </span>
-                        </span>
-                        <Progress
-                          className={styles.spentBar}
-                          value={percent(row.minutes, widest)}
-                          aria-label={t('DashboardPage.Share.Of', { name: shown })}
-                        />
-                        <span className={styles.spentNumber}>
-                          {trackerTime(row.minutes)} · {row.share}%
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
+                          <span className={styles.spentNumber}>
+                            {trackerTime(row.minutes)} · {row.share}%
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
               )}
             </div>
           );
@@ -262,7 +285,7 @@ export function TaskListCard(props: TrackerProps): ReactNode {
     setDrill({ source: { days, group: task.key, widget: widget.id }, label: task.name });
   };
   return (
-    <WidgetCard title={t('TimeTracker.Tasks')} period={description(props)}>
+    <WidgetCard title={t('TimeTracker.Tasks')} icon={<ListChecks />}>
       <CardBody numbers={numbers}>
         {({ tasks, activities: catalog }) => {
           // A filter whose choice is not in this period's tasks shows all of them.
@@ -275,46 +298,40 @@ export function TaskListCard(props: TrackerProps): ReactNode {
             <div className={styles.taskList}>
               <div className={styles.taskList} id={`tasks-${widget.id}`}>
                 <div className={styles.taskFilters}>
-                  <label className={styles.taskFilter}>
-                    <span>{t('TimeTracker.Filter.Project')}</span>
-                    <NativeSelect
-                      size="sm"
-                      aria-label={t('TimeTracker.Filter.Project')}
-                      value={useProject}
-                      onChange={(event) => {
-                        setProject(event.target.value);
-                      }}
-                    >
-                      <NativeSelectOption value="">
-                        {t('TimeTracker.Filter.AllProjects')}
+                  <NativeSelect
+                    size="sm"
+                    aria-label={t('TimeTracker.Filter.Project')}
+                    value={useProject}
+                    onChange={(event) => {
+                      setProject(event.target.value);
+                    }}
+                  >
+                    <NativeSelectOption value="">
+                      {t('TimeTracker.Filter.AllProjects')}
+                    </NativeSelectOption>
+                    {projects.map((name) => (
+                      <NativeSelectOption key={name} value={name}>
+                        {name}
                       </NativeSelectOption>
-                      {projects.map((name) => (
-                        <NativeSelectOption key={name} value={name}>
-                          {name}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </label>
-                  <label className={styles.taskFilter}>
-                    <span>{t('TimeTracker.Filter.Activity')}</span>
-                    <NativeSelect
-                      size="sm"
-                      aria-label={t('TimeTracker.Filter.Activity')}
-                      value={useActivity}
-                      onChange={(event) => {
-                        setActivity(event.target.value);
-                      }}
-                    >
-                      <NativeSelectOption value="">
-                        {t('TimeTracker.Filter.AllActivities')}
+                    ))}
+                  </NativeSelect>
+                  <NativeSelect
+                    size="sm"
+                    aria-label={t('TimeTracker.Filter.Activity')}
+                    value={useActivity}
+                    onChange={(event) => {
+                      setActivity(event.target.value);
+                    }}
+                  >
+                    <NativeSelectOption value="">
+                      {t('TimeTracker.Filter.AllActivities')}
+                    </NativeSelectOption>
+                    {activities.map((name) => (
+                      <NativeSelectOption key={name} value={name}>
+                        {name}
                       </NativeSelectOption>
-                      {activities.map((name) => (
-                        <NativeSelectOption key={name} value={name}>
-                          {name}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </label>
+                    ))}
+                  </NativeSelect>
                 </div>
                 {shown.length === 0 ? (
                   <p className={styles.tableEmpty}>
@@ -334,7 +351,7 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                           <span className={styles.taskName}>
                             <button
                               type="button"
-                              className={styles.openName}
+                              className={styles.rowName}
                               aria-label={t('TimeTracker.Ticket.Open', { name: task.name })}
                               onClick={() => {
                                 open(task);
@@ -363,7 +380,7 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                                   name: task.ticket,
                                 })}
                                 onClick={() => {
-                                  void window.constructAgent.openLink(task.ticketUrl);
+                                  props.onOpenLink(task.ticketUrl);
                                 }}
                               >
                                 {task.ticket}

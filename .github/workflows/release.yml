@@ -2,6 +2,7 @@ name: Desktop release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -15,8 +16,10 @@ on:
     paths:
       - .github/workflows/release.yml
 
+# A push to `main` has a group of its own per commit, so a quick second push does not replace the queued
+# snapshot of the first.
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: desktop-release-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.sha || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -145,6 +148,21 @@ jobs:
             echo '::error::Expected an ad hoc signature without the hardened runtime'
             exit 1
           fi
+          # The app and the agent each keep one requirement from build to build, which is what
+          # scripts/install-mac.sh keeps when it installs a snapshot, and what the keychain entry and the grants of
+          # Accessibility and Screen Recording are tied to.
+          # The output is read first: `grep -q` stops at its first match, and the writer of a pipe that is still
+          # being written then dies of SIGPIPE, which `pipefail` turns into a failure.
+          expect_requirement() {
+            local requirements
+            requirements=$(codesign -d -r- "$1" 2>&1) || true
+            if ! grep -Fxq "designated => identifier \"$2\"" <<<"$requirements"; then
+              echo "::error::${1##*/} does not carry the requirement: designated => identifier \"$2\""
+              exit 1
+            fi
+          }
+          expect_requirement "$app" cf.construct.browser
+          expect_requirement "$app/Contents/Resources/construct-agent" cf.construct.agent
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact }}
@@ -416,8 +434,7 @@ jobs:
 
   publish:
     if: >-
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref_type == 'tag')) &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
       contains(fromJSON(vars.RELEASE_REPOSITORIES || '["constructorfabric/construct"]'), github.repository) &&
       !cancelled() && needs.version.result == 'success' &&
       needs.build-linux.result == 'success' && needs.build.result == 'success' &&
@@ -569,3 +586,31 @@ jobs:
           sha256sum -- "${packages[@]}" > SHA256SUMS
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" SHA256SUMS
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false "${publish_flags[@]}"
+
+  # Only the newest five snapshots stay. It runs after a snapshot was published, so a failed build removes
+  # nothing, and one run at a time, so two snapshots finishing together do not both count the same list.
+  prune-snapshots:
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.version.outputs.prerelease == 'true'
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-prune
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEEP: '5'
+    steps:
+      - name: Delete the snapshots older than the newest five
+        shell: bash
+        run: |
+          set -euo pipefail
+          old=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isPrerelease,isDraft,publishedAt \
+            --jq "[.[] | select(.isPrerelease and (.isDraft | not) and (.tagName | startswith(\"snapshot-\")))]
+              | sort_by(.publishedAt) | reverse | .[$KEEP:][].tagName")
+          for tag in $old; do
+            echo "Deleting $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done

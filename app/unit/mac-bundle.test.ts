@@ -7,6 +7,9 @@ import config from '../forge.config.mjs';
 import {
   agentIdentifier,
   agentRequirement,
+  appBundleName,
+  appIdentifier,
+  appRequirement,
   entitlementsFile,
   macInfoPlist,
 } from '../mac-bundle.mjs';
@@ -67,8 +70,12 @@ describe('what macOS needs from the app', () => {
     },
   );
 
+  it('names the app by its bundle identifier', () => {
+    expect(config.packagerConfig?.appBundleId).toBe(appIdentifier);
+  });
+
   it.skipIf(!adHocOnMac)(
-    'gives the agent of an ad hoc build the requirement that keeps its grants',
+    'gives the agent and the app of an ad hoc build the requirements that keep their grants',
     () => {
       const sign = config.packagerConfig?.osxSign;
       if (typeof sign !== 'object' || !sign.optionsForFile)
@@ -79,22 +86,46 @@ describe('what macOS needs from the app', () => {
         requirements: `=${agentRequirement}`,
         additionalArguments: ['--identifier', agentIdentifier],
       });
-      expect(
-        sign.optionsForFile('/App/Contents/MacOS/construct-browser', { platform: 'darwin' }),
-      ).not.toHaveProperty('requirements');
+      expect(sign.optionsForFile(`/Out/${appBundleName}`, { platform: 'darwin' })).toMatchObject({
+        requirements: `=${appRequirement}`,
+        additionalArguments: ['--identifier', appIdentifier],
+      });
+      for (const other of [
+        '/App/Contents/MacOS/construct-browser',
+        '/App/Contents/Frameworks/Construct Browser Helper.app',
+        '/App/Contents/Frameworks/Electron Framework.framework',
+      ])
+        expect(sign.optionsForFile(other, { platform: 'darwin' })).not.toHaveProperty(
+          'requirements',
+        );
     },
   );
 
+  it('gives the app and the agent each a requirement of their own', () => {
+    expect(appRequirement).toBe(`designated => identifier "${appIdentifier}"`);
+    expect(appRequirement).not.toBe(agentRequirement);
+  });
+
+  it('names the bundle like the packager does, from the product name', () => {
+    const { productName } = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as {
+      productName: string;
+    };
+    expect(appBundleName).toBe(`${productName}.app`);
+  });
+
   it.skipIf(!adHocOnMac || packagedInfoPlists().length === 0)(
-    'signs the agent of a packaged bundle with that requirement',
+    'signs the agent and the app of a packaged bundle with those requirements',
     () => {
-      for (const infoPlist of packagedInfoPlists()) {
-        const agent = join(infoPlist, '..', 'Resources', agentName);
-        const requirement = execFileSync('codesign', ['-d', '-r-', agent], {
+      const requirementOf = (path: string) =>
+        execFileSync('codesign', ['-d', '-r-', path], {
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'pipe'],
         });
-        expect(requirement).toContain(agentRequirement);
+      for (const infoPlist of packagedInfoPlists()) {
+        expect(requirementOf(join(infoPlist, '..', 'Resources', agentName))).toContain(
+          agentRequirement,
+        );
+        expect(requirementOf(join(infoPlist, '..', '..'))).toContain(appRequirement);
       }
     },
   );

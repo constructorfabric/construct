@@ -254,7 +254,11 @@ async function clickWhenTextAppears(
   );
 }
 
-const go = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+const go = (page: Page, name: string) =>
+  (name === 'Chat'
+    ? page.locator('#chat-new')
+    : page.getByRole('button', { name, exact: true })
+  ).click();
 
 test('moving through the pages with an agent that answers at once shows no loader', async ({
   session,
@@ -268,7 +272,7 @@ test('moving through the pages with an agent that answers at once shows no loade
       await go(page, 'Status');
       expect(await page.locator('#agent-status').count()).toBe(0);
       status.release();
-      await expect(page.locator('#agent-status')).toHaveText('running');
+      await expect(page.locator('#agent-status')).toHaveText('Running');
 
       await go(page, 'Chat');
       await expect(page.locator('#chat-conversations li')).toHaveCount(2);
@@ -297,7 +301,7 @@ test('with an agent that answers late each page shows its loader under its headi
     await go(page, 'Status');
     await expect(page.getByRole('heading', { name: 'Construct agent', level: 1 })).toBeVisible();
     await expect(page.locator('#status-checking')).toBeVisible();
-    await expect(page.locator('#agent-status')).toHaveText('running');
+    await expect(page.locator('#agent-status')).toHaveText('Running');
 
     await go(page, 'My tracker');
     await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
@@ -421,7 +425,7 @@ test('a first answer that is a failure shows on the Status page at once', async 
       // The answer comes at the moment the skeleton shows, and the skeleton goes with it: a
       // failure held until the half second is over would keep it twice as long.
       expectGoneWithTheAnswer(await shownFor);
-      await expect(page.locator('#agent-status')).toHaveText('unknown');
+      await expect(page.locator('#agent-status')).toHaveText('Unknown');
     },
     { gates: { status: status.promise }, failures: { status: '{"status":"confused"}' } },
   );
@@ -440,7 +444,7 @@ for (const part of ['database', 'construct']) {
         const shownFor = timeLoader(page, '#status-checking');
         await go(page, 'Status');
         expectGoneWithTheAnswer(await shownFor);
-        await expect(page.locator(`#${part}-state`)).toHaveText('failed');
+        await expect(page.locator(`#${part}-state`)).toHaveText('Failed');
       },
       {
         gates: { status: status.promise },

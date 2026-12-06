@@ -26,14 +26,21 @@
 //! as facts, the ones written again and the ones that no longer hold as corrections of their facts.
 //! What a read leaves ([`pattern_calls::FILE`]) is true only while the profile is as the read left
 //! it, so it is put back when a run does not end `done`, and removed when the profile is wiped,
-//! when a read could not give the profile what it found, and by an erase: the next read is then a
+//! when a read could not build what it found into facts, and by an erase: the next read is then a
 //! full one.
+//!
+//! A host that does not take the facts of a read (a timeout, a refusal) does not undo it: the read
+//! stays, and the facts the host did not take are kept in a file of the data directory (see
+//! [`outbox`]) and sent first by the next run, which sends only them when it reads no new session.
+//! A full read drops them with the state, as the profile it builds starts from nothing. The status
+//! says how many wait and why the last sending ended.
 //!
 //! The state of the last run is kept in a file, written at each step. The answers hold counts and
 //! states, the report the session wrote and fixed texts; never the text of a session file.
 
 mod facts;
 mod merge;
+mod outbox;
 
 use std::fs;
 use std::num::NonZeroU32;
@@ -65,6 +72,7 @@ use crate::session_notes;
 use crate::settings::{Harness, Settings, TOOLS};
 use crate::sync::lock;
 use crate::workspace::{Error as WorkspaceError, Workspace};
+use outbox::Outbox;
 
 /// The file of the last run's state, in the data directory.
 pub const STATE_FILE: &str = "setup-run.json";
@@ -134,6 +142,9 @@ struct Run {
     /// How many facts the host stored, and why it did not take them all.
     facts_stored: Option<u64>,
     facts_error: Option<String>,
+    /// How many facts wait for a later run to send them (see [`outbox`]). A new run starts with
+    /// them and the reason they wait.
+    facts_waiting: u64,
     /// What the read of the sessions did, once it has.
     read: Option<ReadRun>,
 }
@@ -506,8 +517,17 @@ impl Inner {
                     "a setup run is already going; look at it with dashboard-setup-status or stop it with dashboard-setup-cancel",
                 );
             }
+            // The facts that wait still wait, for the same reason, until this run sends them.
+            let waiting = run.facts_waiting;
+            let why = if waiting > 0 {
+                run.facts_error.take()
+            } else {
+                None
+            };
             *run = Run {
                 step: Step::WritingFiles,
+                facts_waiting: waiting,
+                facts_error: why,
                 ..Run::default()
             };
             self.cancel.store(false, Ordering::SeqCst);
@@ -552,13 +572,14 @@ impl Inner {
                 "patterns_written": read.patterns_written,
             });
         }
-        if let Some(stored) = run.facts_stored {
-            reply["facts"] = json!({ "stored": stored });
+        if run.facts_stored.is_some() || run.facts_error.is_some() || run.facts_waiting > 0 {
+            reply["facts"] = json!({
+                "stored": run.facts_stored.unwrap_or(0),
+                "waiting": run.facts_waiting,
+            });
             if let Some(error) = &run.facts_error {
                 reply["facts"]["error"] = error.clone().into();
             }
-        } else if let Some(error) = &run.facts_error {
-            reply["facts"] = json!({ "stored": 0, "error": error });
         }
         reply
     }
@@ -791,12 +812,24 @@ impl Inner {
         End::Done
     }
 
-    /// A full read builds the profile again from what it finds: the state of the last read is
-    /// dropped, so that every session is read again, and the profile of the person is wiped first,
-    /// before anything is written to it, because the state says nothing true once the profile is
-    /// gone. A run without facts has no profile to wipe, but still reads every session. The Time
-    /// tracker and the agent's own stores are not touched. `Some` is how the run ends when the
-    /// wipe fails.
+    /// Drops the facts that wait for a later run: a profile that is built again from nothing has no
+    /// use for them.
+    fn drop_waiting_facts(&self) -> Result<(), String> {
+        Outbox::clear(&self.data_dir)
+            .map_err(|_| "the facts that were waiting could not be removed".to_owned())?;
+        self.update(|run| {
+            run.facts_waiting = 0;
+            run.facts_error = None;
+        });
+        Ok(())
+    }
+
+    /// A full read builds the profile again from what it finds: the state of the last read and the
+    /// facts that wait for a run to send them are dropped, so that every session is read again, and
+    /// the profile of the person is wiped first, before anything is written to it, because the
+    /// state says nothing true once the profile is gone. A run without facts has no profile to
+    /// wipe, but still reads every session. The Time tracker and the agent's own stores are not
+    /// touched. `Some` is how the run ends when the wipe fails.
     fn wipe_for_full_read(&self) -> Option<End> {
         // Without the notes no session is read for the patterns, so there is nothing to start over.
         self.notes.as_ref()?;
@@ -804,6 +837,7 @@ impl Inner {
             .workspace
             .remove_all(pattern_calls::FILE)
             .map_err(|_| "the state of the last read could not be removed".to_owned())
+            .and_then(|()| self.drop_waiting_facts())
             .and_then(|()| match &self.facts {
                 Some(manager) => manager.wipe_profile(&|| !self.stopped()),
                 None => Ok(()),
@@ -1029,10 +1063,17 @@ impl Inner {
     /// Sends what the run found to the facts route: the findings, the profile the model built, the
     /// patterns that are new as facts, and a correction for each fact of a pattern that was written
     /// again or no longer holds (the state of the read before the run is in `before`); the new
-    /// text of a replace that finds no fact to replace is sent as a fact. A host that
-    /// does not take them does not undo the run: the reason is kept for the status. The state of
-    /// the read is not true then, so it is removed, and the next read is a full one. Answers
-    /// `false` when the run was stopped meanwhile.
+    /// text of a replace that finds no fact to replace is sent as a fact. The facts an earlier run
+    /// found and the host did not take go first.
+    ///
+    /// A host that does not take them does not undo the run, and the read stays: what it did not
+    /// take is kept (see [`outbox`]) for the next run, and the status says how many wait and why.
+    /// A fact the host refuses for itself is dropped and the rest goes on; the status says how
+    /// many were dropped.
+    /// The state of the read is removed, and the next read is a full one, only when it is not true
+    /// of the profile whatever is sent later: the profile or its kinds could not be built, or what
+    /// waits could not be kept. Answers `false` when the run was stopped meanwhile; what waited
+    /// stays as it was then.
     fn keep_facts(&self, asked: Result<profile_build::Built, String>, before: &Before) -> bool {
         let mut lines = self
             .workspace
@@ -1079,8 +1120,16 @@ impl Inner {
         let (patterns, corrections) =
             facts::pattern_facts(&held, &pattern_calls::load(&self.workspace), &kinds);
         lines.extend(patterns);
-        if lines.is_empty() && corrections.is_empty() {
-            if let Some(error) = built_error {
+        // A file of waiting facts that cannot be read is dropped, and nothing says what the read
+        // lost: it starts again.
+        let mut problem = built_error;
+        let mut waiting = Outbox::load(&self.data_dir).unwrap_or_else(|()| {
+            let _ = Outbox::clear(&self.data_dir);
+            problem.get_or_insert_with(|| "the facts that were waiting could not be read".into());
+            Outbox::default()
+        });
+        if lines.is_empty() && corrections.is_empty() && waiting.is_empty() {
+            if let Some(error) = problem {
                 self.facts_failed(error);
             }
             return !self.stopped();
@@ -1089,25 +1138,39 @@ impl Inner {
             self.facts_failed("facts are not available".into());
             return !self.stopped();
         };
-        let go = || !self.stopped();
-        let mut sent = manager.correct(&corrections, &go);
-        if sent.error.is_none() {
-            // A replace the route could not match has no old fact to take its place: its new text
-            // is a statement like the others.
-            lines.append(&mut sent.unmatched);
-            let added = manager.remember(&lines, &go);
-            sent.stored += added.stored;
-            sent.error = added.error;
+        let waited = waiting.count();
+        waiting.add(corrections, lines);
+        let sent = waiting.send(manager, &|| !self.stopped());
+        // Read once: a run that was stopped is undone, and leaves what waited as it was.
+        let stopped = self.stopped();
+        let mut forget = problem.is_some();
+        let mut error = sent.error.or(problem);
+        if let Some(refused) = sent.refused {
+            // Dropped, and no reason to forget the read: a full read would be refused the same.
+            let noted = format!(
+                "the host refused {} of the facts and they were dropped: {}",
+                refused.count, refused.reason
+            );
+            error = Some(match error {
+                Some(error) => format!("{error}; {noted}"),
+                None => noted,
+            });
         }
-        let error = sent.error.or(built_error);
+        if !stopped && waiting.keep(&self.data_dir).is_err() {
+            // What waits cannot be sent later, so the read cannot be kept.
+            error.get_or_insert_with(|| "the facts that wait could not be kept".into());
+            forget = true;
+        }
+        let left = if stopped { waited } else { waiting.count() };
         self.update(|run| {
             run.facts_stored = Some(sent.stored);
-            run.facts_error.clone_from(&error);
+            run.facts_waiting = left;
+            run.facts_error = error;
         });
-        if error.is_some() {
+        if forget {
             self.forget_read();
         }
-        !self.stopped()
+        !stopped
     }
 
     /// Keeps why the profile did not get what the run found, and forgets the read.
@@ -1155,7 +1218,8 @@ const ERASE_WAIT: Duration = Duration::from_secs(60);
 /// The job keeps things about the person in the data directory that the files of the workspace do
 /// not: the dashboard the last run left, and the files a run keeps aside while it goes. An erase
 /// stops a run that goes, waits for it, and removes these, the notes a stopped or failed run kept,
-/// the state of the last read and the state of the last run. The files
+/// the state of the last read, the facts that wait for a run to send them and the state of the last
+/// run. The files
 /// of the workspace (the dashboard, the findings, the report) are the person's own and stay, as
 /// the workspace does for the erase of the rest. Files a run kept aside are put back before they
 /// are removed; when that fails they stay, and the store is reported as not erased.
@@ -1190,7 +1254,7 @@ impl OwnStore for SetupJob {
         if inner.workspace.remove_all(pattern_calls::FILE).is_err() {
             return Err("the state of the read could not be removed".into());
         }
-        for file in [BASELINE_FILE, BEFORE_FILE, STATE_FILE] {
+        for file in [BASELINE_FILE, BEFORE_FILE, STATE_FILE, outbox::FILE] {
             for name in [file.to_owned(), file.replace(".json", ".tmp")] {
                 match fs::remove_file(inner.data_dir.join(name)) {
                     Ok(()) => {}

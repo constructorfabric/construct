@@ -3,12 +3,42 @@
   margin: 0;
 }
 
-/* The sidebar is never taller than the window: its menu and list scroll inside it, and it stays in
+/* The sidebar is as tall as the window and never taller: its menu and list scroll inside it, and it stays in
    place while a long page scrolls. A taller sidebar would scroll the whole window instead. */
 .sidebar {
   position: sticky;
   top: 0;
+  min-height: 100vh;
   max-height: 100vh;
+}
+
+/* The area of the page beside a chat column; a ticket's window opens over it. */
+.pageArea {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+/* The browser window of a ticket covers two thirds of the page from the right; the page keeps its
+   width underneath. The page scrolls as a whole, so the window stays as tall as the screen. */
+.ticketWindow {
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 66.667%;
+  z-index: 5;
+}
+
+.ticketWindow > section {
+  background: var(--background);
+  box-shadow: 0 12px 40px -8px color-mix(in oklab, var(--foreground) 28%, transparent);
+  height: 100vh;
+  pointer-events: auto;
+  position: sticky;
+  top: 0;
 }
 
 /* The chat and the page side by side, right of the sidebar. */
@@ -51,13 +81,9 @@
 
 /* The toggle stands over the icons' column, so it does not move when the sidebar narrows. */
 .sidebarHeader {
-  align-items: flex-start;
-}
-
-.state {
-  display: flex;
   align-items: center;
-  gap: var(--space-2);
+  flex-direction: row;
+  justify-content: space-between;
 }
 
 .skeleton {
@@ -181,7 +207,160 @@
 }
 
 .empty {
+  container-type: inline-size;
   margin: auto;
+  max-width: 42rem;
+  width: 100%;
+}
+
+.emptyIn {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: var(--space-4);
+  text-align: center;
+  width: 100%;
+}
+
+.emptyIn p {
+  margin: 0;
+}
+
+.emptyDate {
+  margin-bottom: var(--space-1);
+}
+
+.emptySub {
+  margin-top: var(--space-2);
+}
+
+.emptyMark {
+  display: block;
+  height: 96px;
+  margin-bottom: var(--space-3);
+  width: 96px;
+}
+
+.emptyTitle {
+  font-size: var(--text-heading-1-size);
+  font-weight: 700;
+  line-height: var(--text-heading-1-line-height);
+  margin: 0;
+}
+
+/* Cards in two columns, the icon left of the title and the reason under it. */
+.starters {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: var(--space-6);
+  width: 100%;
+}
+
+.starterItem {
+  display: flex;
+}
+
+.starter {
+  align-items: center;
+  background: var(--card);
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: var(--radius-lg);
+  box-sizing: border-box;
+  color: var(--foreground);
+  cursor: pointer;
+  display: flex;
+  flex: 1;
+  font: inherit;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  text-align: left;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s,
+    translate 0.15s;
+}
+
+.starter:hover {
+  border-color: color-mix(in oklab, var(--primary) 40%, var(--border));
+  box-shadow: 0 6px 16px -10px color-mix(in oklab, var(--foreground) 30%, transparent);
+  translate: 0 -1px;
+}
+
+.starter:focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: 2px;
+}
+
+.starterIcon {
+  align-items: center;
+  background: var(--background);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  display: grid;
+  flex: none;
+  height: 2rem;
+  place-items: center;
+  width: 2rem;
+}
+
+.starterIcon svg {
+  height: 1rem;
+  width: 1rem;
+}
+
+.starterText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The empty chat sizes itself by its own width, so it adapts in the column beside a page too. */
+@container (max-width: 360px) {
+  .emptyTitle {
+    font-size: var(--text-heading-2-size);
+    line-height: var(--text-heading-2-line-height);
+  }
+
+  .emptySub {
+    font-size: var(--text-meta-size);
+    line-height: var(--text-meta-line-height);
+  }
+
+  .starterIcon {
+    height: 1.75rem;
+    width: 1.75rem;
+  }
+}
+
+@container (max-width: 520px) {
+  .emptyIn {
+    padding-inline: 0;
+  }
+
+  .emptyMark {
+    height: 64px;
+    width: 64px;
+  }
+
+  .starters {
+    gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: var(--space-5);
+  }
+
+  .starter {
+    padding: var(--space-2) var(--space-3);
+  }
+}
+
+/* Construct's answers stand on the card surface, off the page. */
+.answerBubble {
+  --background: var(--card);
 }
 
 .composerArea {
@@ -192,6 +371,38 @@
   max-width: 48rem;
   margin: 0 auto;
   padding: var(--space-2) var(--page-padding) var(--page-padding);
+}
+
+.composerGroup {
+  background-color: var(--card);
+  box-shadow:
+    0 2px 6px -2px color-mix(in oklab, var(--foreground) 10%, transparent),
+    0 12px 32px -8px color-mix(in oklab, var(--foreground) 18%, transparent);
+}
+
+/* One line with Send inside on the right; the box grows with the text. */
+.composerGroup:has(> .composerInput) {
+  align-items: flex-end;
+  flex-wrap: nowrap;
+}
+
+.composerGroup > .composerInput {
+  align-self: center;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding-block: var(--space-3);
+}
+
+.composerGroup > .composerInput::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 60%, var(--card));
+  opacity: 1;
+}
+
+.composerGroup > .composerAddon {
+  order: 1;
+  padding: 6px;
+  width: auto;
 }
 
 .composerInput {
@@ -218,6 +429,45 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.recents {
+  color: var(--muted-foreground);
+}
+
+.showMore {
+  background: none;
+  border: 0;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font: inherit;
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+}
+
+.showMore:hover {
+  color: var(--foreground);
+}
+
+.brand {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.brandSymbol {
+  flex: none;
+  height: 1.5rem;
+  width: 1.5rem;
+}
+
+.brandName {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .notice {
@@ -285,7 +535,9 @@
 .toolbarGroup {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .toolbarPeriod {
@@ -321,6 +573,46 @@
   box-sizing: border-box;
   height: 100%;
   margin-top: 0;
+}
+
+/* The picture before a card's title, level with its text. */
+.widgetIcon {
+  display: inline-flex;
+  margin-inline-end: var(--space-2);
+  vertical-align: middle;
+}
+
+.widgetIcon > svg {
+  height: 1.125rem;
+  width: 1.125rem;
+}
+
+/*
+ * The cards of a Time tracker, as tall as what is in them and one under the other, as the
+ * document's rows run; the widgets of one row stand side by side by the document's columns.
+ * The grid of fixed rows would clip them or leave them empty.
+ */
+.flow {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  min-width: 0;
+  width: 100%;
+}
+
+.flowItem {
+  min-width: 0;
+}
+
+.flowItem > .widgetCard {
+  height: auto;
+}
+
+@container (max-width: 44rem) {
+  .flowItem {
+    grid-column: 1 / -1 !important;
+  }
 }
 
 .widgetBody {
@@ -453,12 +745,53 @@
   min-width: 0;
 }
 
+.thingCardOpen {
+  cursor: pointer;
+}
+
+.thingCardOpen:hover {
+  border-color: var(--ring);
+}
+
+.memorySection {
+  margin-bottom: var(--space-6);
+}
+
+.memorySectionTitle {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+
 .cardTitle {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
   min-width: 0;
+}
+
+.cardIcon {
+  align-items: center;
+  background: var(--muted);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  display: inline-flex;
+  flex: none;
+  height: 1.75rem;
+  justify-content: center;
+  width: 1.75rem;
+}
+
+.cardIcon svg {
+  height: 1rem;
+  width: 1rem;
 }
 
 .cardOpen {
   color: var(--foreground);
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-body-size);
   font-weight: 600;
   height: auto;
@@ -469,6 +802,7 @@
 }
 
 .cardChanged {
+  flex: none;
   white-space: nowrap;
 }
 
@@ -627,7 +961,6 @@
   width: var(--icon-size-sm);
 }
 
-
 .deleteDone:focus {
   outline: none;
 }
@@ -744,21 +1077,50 @@
   gap: var(--space-4);
 }
 
+/* The total and what it is the total of, on one line. */
 .spentHead {
-  align-items: center;
+  align-items: baseline;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4);
-  justify-content: space-between;
-}
-
-.spentTotal {
-  font-size: var(--text-heading-size, 1.5rem);
-  font-weight: 600;
+  gap: var(--space-2);
   margin: 0;
 }
 
-.spentRows,
+.spentTotal {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.spentNote {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+}
+
+/* One bar for the whole period: each row is as wide as its time, so the widths add up to it. */
+.stack {
+  background: var(--muted);
+  border-radius: 999px;
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  overflow: hidden;
+}
+
+.stackSegment {
+  flex-basis: 0;
+  min-width: 3px;
+}
+
+/* The legend of the bar: the rows in as many columns as fit. */
+.spentRows {
+  display: grid;
+  gap: var(--space-3) var(--space-6);
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 .taskRows {
   display: flex;
   flex-direction: column;
@@ -768,21 +1130,24 @@
 }
 
 .spentRow {
-  align-items: center;
-  border-top: 1px solid var(--border);
+  align-items: baseline;
   display: grid;
-  gap: var(--space-4);
-  grid-template-columns: minmax(8rem, 1fr) minmax(6rem, 3fr) minmax(10rem, auto);
-  padding-block: var(--space-2);
+  gap: var(--space-2);
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
-.spentRow:first-child {
-  border-top: 0;
+.spentSwatch {
+  align-self: center;
+  border-radius: var(--radius-xs, 2px);
+  height: 10px;
+  width: 10px;
 }
 
 .spentName {
-  display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -792,14 +1157,27 @@
   font-size: 0.875em;
 }
 
-.spentBar {
-  min-width: 0;
-}
-
 .spentNumber,
 .taskTime {
+  font-variant-numeric: tabular-nums;
   text-align: end;
   white-space: nowrap;
+}
+
+/* The name of a row that opens its sessions reads as text; it shows that it is a control on hover. */
+.rowName {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  padding: 0;
+  text-align: start;
+}
+
+.rowName:hover {
+  text-decoration: underline;
 }
 
 .ticketLink {
@@ -808,13 +1186,13 @@
   color: var(--primary);
   cursor: pointer;
   font: inherit;
-  font-family: ui-monospace, monospace;
   padding: 0;
   text-align: start;
+  text-decoration: underline;
 }
 
 .ticketLink:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 .taskList {
@@ -826,13 +1204,7 @@
 .taskFilters {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.taskFilter {
-  align-items: center;
-  display: flex;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .taskRow {
@@ -841,14 +1213,16 @@
   display: flex;
   gap: var(--space-4);
   justify-content: space-between;
-  padding-block: var(--space-2);
+  padding-block: var(--space-3);
 }
 
 .taskHead {
   border-top: 0;
   color: var(--muted-foreground);
-  font-size: 0.875em;
+  font-size: 0.75em;
   font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .taskBody {
@@ -926,6 +1300,7 @@
 }
 
 /* The title keeps the place it has on every page; the switch sits level with its top. */
+/* The title keeps the place it has on every page; the switch sits level with its top. */
 .trackerHead {
   align-items: flex-start;
 }
@@ -969,6 +1344,26 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-3);
+}
+
+.suggestionKnows {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.suggestionKnows ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.suggestionKnows li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
 }
 
 .suggestionOptions {
@@ -1044,18 +1439,131 @@
 }
 
 .permissions {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  flex: 1;
+}
+
+.permissions dd {
+  margin: 0;
+  min-width: 0;
+}
+
+/* The search is as wide as the design draws it, not the column. */
+.toolSearch {
+  width: 100%;
+  max-width: 20rem;
+}
+
+/* One card holds the accordion: its trigger and its rows share the card's inner padding. */
+.groupsBody {
+  padding-block: 0;
+}
+
+.groupTrigger {
+  align-items: center;
+  gap: var(--space-3);
+  text-decoration: none;
+}
+
+.groupTitle {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-  padding-top: var(--space-1);
+  gap: 2px;
+  min-width: 0;
+}
+
+/* An icon in one of the design's category colours on a light tint of it. */
+.groupChip {
+  --tone: var(--chart-category-blue);
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--tone);
+  background: color-mix(in oklab, var(--tone) 14%, var(--card));
+}
+
+.groupChip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.groupChip[data-tone='purple'] {
+  --tone: var(--chart-category-purple);
+}
+
+.groupChip[data-tone='teal'] {
+  --tone: var(--chart-category-teal);
+}
+
+.toolList {
+  gap: 0;
+}
+
+.toolCard {
+  padding-inline: 0;
+}
+
+.toolTile {
+  align-self: flex-start;
+}
+
+.toolMark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-size: var(--text-micro-size);
+  font-weight: 700;
+}
+
+.toolCard[data-idle] .toolMark {
+  filter: grayscale(0.6);
+  opacity: 0.7;
+}
+
+/* Reads and Acts sit under the name, not under the tile. */
+.toolFooter {
+  padding-inline-start: calc(2rem + var(--space-3));
+}
+
+/* The Dashboard tab is one card, its heading left to a screen reader: the tab names it. */
+.formCard {
+  padding-inline: var(--card-spacing);
+}
+
+.formCard > :not(h2) {
+  max-width: 38rem;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* The sections of a tab are as far apart as the blocks of a page. */
 .settingsPanel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-4);
+}
+
+.settingsTabs {
+  align-self: flex-start;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin: 0 0 var(--space-1);
 }
 
 .pageHead {
@@ -1063,6 +1571,94 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+}
+
+/* The Status page: its cards in one column, as the design lays them out. */
+.statusStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-1);
+}
+
+/* The agent card: the row with its state, a line from edge to edge, then the facts side by side. */
+.agentBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.agentRow {
+  padding: 0;
+}
+
+.agentTitle {
+  margin: 0;
+  font: inherit;
+}
+
+.agentBody .agentLine {
+  width: auto;
+  margin-inline: calc(-1 * var(--space-4));
+}
+
+/* Spread over the whole width: the first fact on the left, the last on the right edge under the state. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.fact:last-child {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.fact dd {
+  margin: 0;
+}
+
+.factValue {
+  overflow-wrap: anywhere;
+}
+
+/* A card of rows: the rows sit flush with the card's content edge, and the lines between them run edge to edge. */
+.rowsCard .rows {
+  width: auto;
+  margin-inline: calc(-1 * var(--space-3));
+  gap: 0;
+}
+
+.rowsCard .rows > .rowsLine {
+  width: auto;
+  margin: 0 calc(-1 * (var(--space-4) - var(--space-3)));
+}
+
+.cardHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cardHeadingIcon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+
+.cardHeadingIcon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .onboarding {

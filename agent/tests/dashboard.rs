@@ -272,7 +272,7 @@ fn read_file(workspace: &Workspace) -> Value {
 }
 
 #[test]
-fn the_default_with_the_screen_adds_a_total_bars_and_tables_by_app_site_and_ticket() {
+fn the_default_with_the_screen_adds_the_apps_and_the_sites_the_design_shows() {
     let document = default_activity_with_screen();
     validate_activity(&document).unwrap();
     let widgets = document["payload"]["widgets"].as_array().unwrap();
@@ -290,11 +290,8 @@ fn the_default_with_the_screen_adds_a_total_bars_and_tables_by_app_site_and_tick
     assert_eq!(
         screen,
         [
-            ("screen-total", "total", None),
-            ("screen-per-day", "bars_per_day", None),
             ("screen-by-app", "table", Some("app")),
             ("screen-by-site", "table", Some("site")),
-            ("screen-by-ticket", "table", Some("ticket")),
         ]
     );
     // The sessions stay as they were, above the time on screen, and no widget overlaps another.
@@ -391,7 +388,29 @@ fn a_page_that_is_still_the_default_of_earlier_builds_moves_to_the_time_tracker(
     write(&earlier_default_activity_with_screen());
     assert!(migrate_earlier_default(&workspace, 1 << 20, false).unwrap());
     assert_eq!(read_file(&workspace), default_activity_with_screen());
+    // The Time tracker with the screen as builds before the design wrote it moves to the design's.
+    let mut tracker = construct_agent::dashboard::earlier_tracker_with_screen();
+    write(&tracker);
+    assert!(migrate_earlier_default(&workspace, 1 << 20, true).unwrap());
+    assert_eq!(read_file(&workspace), default_activity_with_screen());
+    // The same page the person changed is left as it is.
+    tracker["payload"]["widgets"][2]["position"]["width"] = json!(5);
+    write(&tracker);
+    assert!(!migrate_earlier_default(&workspace, 1 << 20, true).unwrap());
+    assert_eq!(read_file(&workspace), tracker);
+    // The design's page has the Time spent, the tasks, then the apps and the sites, in that order.
+    let kinds: Vec<_> = default_activity_with_screen()["payload"]["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["time-spent", "tasks", "screen-by-app", "screen-by-site"]
+    );
     // It is moved once: the Time tracker is not an earlier default.
+    write(&default_activity_with_screen());
     assert!(!migrate_earlier_default(&workspace, 1 << 20, true).unwrap());
     // A page the person or the chat changed, however little, is theirs.
     let mut mine = earlier_default_activity();

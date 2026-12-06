@@ -268,37 +268,69 @@ fn plain(part: &str) -> String {
     }
 }
 
-/// The working folders of the sessions of `tool`, the session written last first, each folder
-/// once with the URLs of its git remotes (none when it is gone or is no repository), at most
-/// `limit` of them. A deleted session is not read. Empty when the store cannot be read.
+/// A working folder of the person's own sessions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkFolder {
+    pub folder: String,
+    /// The URLs of its git remotes (none when it is gone or is no repository).
+    pub remotes: Vec<String>,
+    /// How many of the person's own sessions since `since` ended in it.
+    pub recent: usize,
+}
+
+/// The sessions written by the person themselves (a turn typed by a person) that `own` does not
+/// name, newest first, and the folder each ended in: each folder once, with the URLs of its git
+/// remotes and the number of its sessions that were written at or after `since`. A session of an
+/// unattended run, a session `own` names (the agent's own runs) and a deleted one do not count.
+/// At most `limit` folders. Empty when the store cannot be read.
 #[must_use]
-pub fn recent_folders(sink: &FileSink, tool: &str, limit: usize) -> Vec<(String, Vec<String>)> {
+pub fn work_folders(
+    sink: &FileSink,
+    tool: &str,
+    limit: usize,
+    since: &str,
+    own: &dyn Fn(&str) -> bool,
+) -> Vec<WorkFolder> {
     let Ok(sessions) = sink.list_sessions(tool) else {
         return Vec::new();
     };
-    let mut folders: Vec<String> = Vec::new();
-    for info in sessions.iter().filter(|s| s.deleted_at.is_none()) {
-        if folders.len() >= limit {
-            break;
-        }
+    let mut found: Vec<(String, usize)> = Vec::new();
+    for info in sessions
+        .iter()
+        .filter(|s| s.deleted_at.is_none() && !own(&s.session))
+    {
         let Ok(records) = sink.read_session(tool, &info.session) else {
             continue;
         };
+        let typed = records.iter().any(
+            |r| matches!(r, Record::Turn(t) if t.role == Role::User && t.author == Author::Person),
+        );
+        if !typed {
+            continue;
+        }
         // The folder the session was in last.
-        if let Some(folder) = records.iter().rev().find_map(folder_of)
-            && !folders.iter().any(|known| known == folder)
-        {
-            folders.push(folder.to_owned());
+        let Some(folder) = records.iter().rev().find_map(folder_of) else {
+            continue;
+        };
+        let counts = compare_times(&info.last_time, since).is_ge();
+        if let Some(at) = found.iter().position(|(known, _)| known == folder) {
+            found[at].1 += usize::from(counts);
+        } else if found.len() < limit {
+            found.push((folder.to_owned(), usize::from(counts)));
         }
     }
-    folders
+    found
         .into_iter()
-        .map(|folder| {
-            let urls = remotes_of(Path::new(&folder))
+        .map(|(folder, recent)| {
+            let remotes = remotes_of(Path::new(&folder))
                 .into_iter()
                 .map(|remote| remote.url)
                 .collect();
-            (folder, urls)
+            WorkFolder {
+                folder,
+                remotes,
+                recent,
+            }
         })
         .collect()
 }
@@ -1243,7 +1275,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recent_folders_come_from_the_newest_session_first_each_once_with_its_remote_urls() {
+    fn the_work_folders_count_the_persons_own_recent_sessions_each_folder_once() {
         let mut stand = Stand::new();
         let repo = temp().join("repo");
         fs::create_dir_all(repo.join(".git")).unwrap();
@@ -1291,20 +1323,47 @@ mod tests {
             "back in the repo",
         ));
 
-        let folders = recent_folders(&stand.sink, "claude-code", 10);
+        // A session of an unattended run is the newest of all; it never counts.
+        let mut robot = turn("e", "2026-11-14T09:00:00Z", Role::User, "/robot", "nightly");
+        if let Record::Turn(t) = &mut robot {
+            t.author = Author::Unattended;
+        }
+        stand.add(&robot);
+        // The agent's own run is the newest of all but one; it never counts either.
+        stand.add(&turn(
+            "run",
+            "2026-11-14T10:00:00Z",
+            Role::User,
+            "/run",
+            "a run",
+        ));
+
+        let own = |s: &str| s == "run";
+        let folders = work_folders(&stand.sink, "claude-code", 10, "2026-11-12T00:00:00Z", &own);
+        let summary: Vec<(&str, usize)> = folders
+            .iter()
+            .map(|f| (f.folder.as_str(), f.recent))
+            .collect();
+        // Sessions since the window opened: "d" and "c" count, "b" and "a" are older.
+        assert_eq!(summary, vec![(repo, 1), ("/third", 1), ("/second", 0)]);
         assert_eq!(
-            folders,
-            vec![
-                (
-                    repo.to_owned(),
-                    vec!["https://example.org/team/app.git".to_owned()]
-                ),
-                ("/third".to_owned(), Vec::new()),
-                ("/second".to_owned(), Vec::new()),
-            ]
+            folders[0].remotes,
+            vec!["https://example.org/team/app.git".to_owned()]
         );
-        assert_eq!(recent_folders(&stand.sink, "claude-code", 2).len(), 2);
-        assert!(recent_folders(&stand.sink, "no-such-tool", 10).is_empty());
+        assert_eq!(
+            work_folders(&stand.sink, "claude-code", 2, "2026-11-12T00:00:00Z", &own).len(),
+            2
+        );
+        assert!(
+            work_folders(
+                &stand.sink,
+                "no-such-tool",
+                10,
+                "2026-11-12T00:00:00Z",
+                &own
+            )
+            .is_empty()
+        );
     }
 
     #[test]

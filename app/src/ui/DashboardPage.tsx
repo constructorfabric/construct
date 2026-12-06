@@ -19,11 +19,13 @@ import type {
   DocumentProblem,
   ProjectChange,
   Source,
+  Widget,
 } from '../dashboard-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
 import { cancelRowsBack, expectRowsBack } from './focus-after-show';
+import { DashboardFlow } from './DashboardFlow';
 import { DashboardGrid } from './DashboardGrid';
 import { DashboardWidget } from './DashboardWidgets';
 import { addDays, startOfDay } from 'date-fns';
@@ -33,7 +35,7 @@ import { sourceWidgets, sourcesUsed, gridWidgets } from './dashboard-source';
 import { useDashboard } from './useDashboard';
 import { exportBlock } from './TimeTracker';
 import { TrackerToolbar } from './TrackerToolbar';
-import { hasTracker } from './time-tracker';
+import { hasTracker, isTrackerWidget } from './time-tracker';
 import type { TrackerView } from './time-tracker';
 import type { DashboardState, WidgetNumbers } from './useDashboard';
 
@@ -162,6 +164,7 @@ function Widgets({
   day,
   view,
   onChange,
+  onOpenLink,
 }: {
   readonly document: DashboardDocument;
   /** The source whose widgets the page shows. */
@@ -170,26 +173,28 @@ function Widgets({
   readonly day: Date;
   readonly view: TrackerView;
   readonly onChange: (changes: readonly ProjectChange[]) => void;
+  readonly onOpenLink: (address: string) => void;
 }): ReactNode {
   const arrangeable = useArrangeable();
   // The same list for the same document: the grid starts again from the document's places
   // when the list changes, and so must not get a new one at every render.
   const widgets = useMemo(() => gridWidgets(document, source), [document, source]);
-  return (
-    <DashboardGrid
-      widgets={widgets}
-      arrangeable={arrangeable}
-      render={(widget) => (
-        <DashboardWidget
-          document={document}
-          widget={widget}
-          numbers={numbers.get(widget.id)}
-          day={day}
-          view={view}
-          onChange={onChange}
-        />
-      )}
+  const render = (widget: Widget): ReactNode => (
+    <DashboardWidget
+      document={document}
+      widget={widget}
+      numbers={numbers.get(widget.id)}
+      day={day}
+      view={view}
+      onChange={onChange}
+      onOpenLink={onOpenLink}
     />
+  );
+  // The blocks of the Time tracker are as tall as their lists; the other widgets keep the grid.
+  return widgets.length > 0 && widgets.every(isTrackerWidget) ? (
+    <DashboardFlow widgets={widgets} render={render} />
+  ) : (
+    <DashboardGrid widgets={widgets} arrangeable={arrangeable} render={render} />
   );
 }
 
@@ -206,6 +211,7 @@ function Body({
   onChoose,
   status,
   onOpenSettings,
+  onOpenLink,
   onChange,
   onShow,
 }: {
@@ -216,6 +222,7 @@ function Body({
   readonly onChoose: (source: Source) => void;
   readonly status: AgentStatus | null;
   readonly onOpenSettings: () => void;
+  readonly onOpenLink: (address: string) => void;
   readonly onChange: (changes: readonly ProjectChange[]) => void;
   readonly onShow: ShowHidden;
 }): ReactNode {
@@ -248,6 +255,7 @@ function Body({
           onChoose={onChoose}
           status={status}
           onOpenSettings={onOpenSettings}
+          onOpenLink={onOpenLink}
           onChange={onChange}
           onShow={onShow}
         />
@@ -264,6 +272,7 @@ function ReadyBody({
   onChoose,
   status,
   onOpenSettings,
+  onOpenLink,
   onChange,
   onShow,
 }: {
@@ -274,6 +283,7 @@ function ReadyBody({
   readonly onChoose: (source: Source) => void;
   readonly status: AgentStatus | null;
   readonly onOpenSettings: () => void;
+  readonly onOpenLink: (address: string) => void;
   readonly onChange: (changes: readonly ProjectChange[]) => void;
   readonly onShow: ShowHidden;
 }): ReactNode {
@@ -435,6 +445,7 @@ function ReadyBody({
         day={day}
         view={view}
         onChange={onChange}
+        onOpenLink={onOpenLink}
       />
     </>
   );
@@ -444,10 +455,13 @@ function ReadyBody({
 export function DashboardPage({
   status,
   onOpenSettings,
+  onOpenLink,
 }: {
   /** The agent's latest status, which the app polls: the permissions are read from it. */
   readonly status: AgentStatus | null;
   readonly onOpenSettings: () => void;
+  /** Opens the address of a ticket beside the chat. */
+  readonly onOpenLink: (address: string) => void;
 }): ReactNode {
   const [day, setDay] = useState(() => startOfDay(new Date()));
   // The source of the time the page shows, when its document has widgets of both.
@@ -571,6 +585,7 @@ export function DashboardPage({
         onChoose={setChosen}
         status={status}
         onOpenSettings={onOpenSettings}
+        onOpenLink={onOpenLink}
         onChange={(changes) => void change(changes)}
         onShow={(projects, focusRows) => {
           // The first row's button takes the focus when the table is drawn anew, but not when the

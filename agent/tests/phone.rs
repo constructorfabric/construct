@@ -2982,7 +2982,7 @@ mod sync {
             document["payload"]["widgets"]
                 .as_array_mut()
                 .unwrap()
-                .retain(|w| w["id"] == "screen-total");
+                .retain(|w| w["id"] == "screen-by-app");
             d.document = document;
             d.sessions.clear();
             d.blocks = vec![block("2026-11-02T09:00:00Z", 600, "Editor")];

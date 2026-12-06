@@ -84,6 +84,10 @@
   --block-gap: var(--space-8);
 }
 
+.columnBroad {
+  max-width: 65rem;
+}
+
 .banner {
   margin-bottom: var(--space-4);
 }
@@ -180,4 +184,21 @@
   font-weight: 600;
   line-height: 1rem;
   text-align: center;
+}
+
+/* A form in a card: the fields keep a readable width, the card the page's. */
+.sectionCard {
+  padding-inline: var(--card-spacing);
+}
+
+.sectionCard > :not(h2) {
+  max-width: 38rem;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }

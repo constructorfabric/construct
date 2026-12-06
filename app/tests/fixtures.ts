@@ -210,6 +210,17 @@ export async function openSettings(page: Page, heading: string): Promise<void> {
     await page.getByRole('tab', { name: tab, exact: true }).click();
   }
   await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+  if (heading === 'Collection') {
+    await openToolGroups(page);
+  }
+}
+
+/** The groups of tools start closed, as the design has them: this opens each one. */
+export async function openToolGroups(page: Page): Promise<void> {
+  const closed = page.locator('[id^="collection-"][id$="-group"] button[aria-expanded="false"]');
+  while ((await closed.count()) > 0) {
+    await closed.first().click();
+  }
 }
 
 export async function expectNoPolicyViolations(page: Page): Promise<void> {

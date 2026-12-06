@@ -308,8 +308,10 @@ test('the default dashboard draws a total, bars and two tables where the documen
     expect(projects.y - bars.y).toBeCloseTo(4 * rowStep, 0);
     expect(tickets.y).toBeCloseTo(projects.y, 0);
     expect(projects.x).toBeCloseTo(total.x, 0);
-    expect(projects.width * 2 + 16).toBeCloseTo(total.width, 0);
-    expect(tickets.x - projects.x).toBeCloseTo(projects.width + 16, 0);
+    // The grid puts each box on whole pixels, so on an odd width two halves and the gap between
+    // them are a pixel off the whole.
+    expect(Math.abs(projects.width * 2 + 16 - total.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(tickets.x - projects.x - (projects.width + 16))).toBeLessThanOrEqual(1);
 
     // The bars have a text alternative: a table of the days.
     const days = page.locator('#chart-per-day table tbody tr');

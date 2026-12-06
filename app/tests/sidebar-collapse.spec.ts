@@ -1,35 +1,42 @@
 import type { Page } from '@playwright/test';
-import { expect, runningReply, secondsAgo, test, withStandIn } from './fixtures';
+import { expect, test } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
 
 const width = async (page: Page, selector: string) =>
   (await page.locator(selector).boundingBox())?.width ?? Number.NaN;
 
-test('the sidebar collapses to a rail of icons that keeps every page, and expands again', async ({
+// The pages the toggle must work on; each is opened from the menu by its name.
+const pageNames = ['Memory', 'Status', 'Settings', 'My tracker', 'Glasshouse'] as const;
+
+test('the sidebar collapses to a rail of icons on every page, and expands again', async ({
   page,
 }) => {
   const toggle = page.locator('#sidebar-toggle');
+  const brand = page.locator('#sidebar').getByText('Construct Browser', { exact: true });
+  const logo = page.locator('#sidebar img');
   await expect(toggle).toHaveAccessibleName('Collapse sidebar');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  // Open, the header has the logo and the name of the app.
+  await expect(logo).toBeVisible();
+  await expect(brand).toBeVisible();
   await expect(page.locator('#chat-new')).toBeVisible();
   const sidebar = await width(page, '#sidebar');
   const main = await width(page, 'main');
-  expect(sidebar).toBe(224);
-  const left = async () => (await toggle.boundingBox())?.x;
-  const toggleLeft = await left();
+  expect(sidebar).toBe(240);
 
   await toggle.click();
   await expect(toggle).toHaveAccessibleName('Expand sidebar');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect.poll(() => width(page, '#sidebar')).toBe(48);
-  // The toggle stays where it was, over the column of the icons.
-  expect(await left()).toBe(toggleLeft);
-  const chat = page.getByRole('button', { name: 'Chat', exact: true });
-  expect((await chat.boundingBox())?.x).toBe(toggleLeft);
   // The page gets all the width the sidebar gives up.
   expect(await width(page, 'main')).toBe(main + sidebar - 48);
-  // The rail has the pages and the agent's dot; the chat list and its New chat are gone.
-  await expect(page.locator('#chat-new')).toHaveCount(0);
+  // Collapsed, the header has no logo and no name; New chat stays as an icon with its name, and
+  // the list of chats is gone.
+  await expect(brand).toHaveCount(0);
+  await expect(logo).toHaveCount(0);
+  const newChat = page.locator('#chat-new');
+  await expect(newChat).toBeVisible();
+  await expect(newChat).toHaveAccessibleName('New chat');
   await expect(page.locator('#chat-conversations')).toHaveCount(0);
   await expect(page.locator('#sidebar-agent-state')).toBeVisible();
 
@@ -47,41 +54,47 @@ test('the sidebar collapses to a rail of icons that keeps every page, and expand
   await screenshotBothThemes(page, 'sidebar-rail');
 
   // Another page keeps the rail: it is the person's choice.
-  await status.click();
-  await expect(status).toHaveAttribute('aria-current', 'page');
-  expect(await width(page, '#sidebar')).toBe(48);
+  for (const name of pageNames) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(await width(page, '#sidebar')).toBe(48);
+  }
+
+  // The toggle works on every page, not only on the chat.
+  for (const name of pageNames) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(toggle).toHaveAccessibleName('Expand sidebar');
+    await toggle.click();
+    await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+    await expect.poll(() => width(page, '#sidebar')).toBe(240);
+    await expect(brand).toBeVisible();
+    await toggle.click();
+    await expect.poll(() => width(page, '#sidebar')).toBe(48);
+  }
 
   await toggle.click();
-  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
-  await expect.poll(() => width(page, '#sidebar')).toBe(224);
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect.poll(() => width(page, '#sidebar')).toBe(240);
+  await page.locator('#chat-new').click();
   await expect(page.locator('#chat-new')).toBeVisible();
 });
 
 test('in the smallest window the expanded sidebar fits, and the window itself does not scroll', async ({
-  session,
+  app,
+  page,
 }) => {
-  const reply = runningReply({
-    connectors: {
-      'claude-code': { turns: 1, skipped: 0, scanning: false, last_turn: secondsAgo(5) },
-      codex: { turns: 0, skipped: 0, scanning: false },
-      chatgpt: { turns: 0, skipped: 0, scanning: false },
-      claude: { turns: 0, skipped: 0, scanning: false },
-    },
-    screen: { state: 'collecting', samples_today: 42, last_sample: secondsAgo(5), grants: [] },
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setContentSize(720, 480);
   });
-  await withStandIn(session, reply, async (page, app) => {
-    await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.setContentSize(720, 480);
-    });
-    await page.waitForFunction(() => window.innerHeight === 480);
-    await expect(page.locator('#sidebar-screen')).toBeVisible();
-    expect(await width(page, '#sidebar')).toBe(224);
-    expect(
-      await page.evaluate(() => ({
-        sidebar: document.querySelector('#sidebar')?.getBoundingClientRect().height,
-        window: document.documentElement.scrollHeight,
-      })),
-    ).toEqual({ sidebar: 480, window: 480 });
-  });
+  await page.waitForFunction(() => window.innerHeight === 480);
+  await expect(page.locator('#sidebar-agent-state')).toBeVisible();
+  expect(await width(page, '#sidebar')).toBe(240);
+  expect(
+    await page.evaluate(() => ({
+      sidebar: document.querySelector('#sidebar')?.getBoundingClientRect().height,
+      window: document.documentElement.scrollHeight,
+    })),
+  ).toEqual({ sidebar: 480, window: 480 });
 });

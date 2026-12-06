@@ -8,13 +8,11 @@ const askBar = (page: Page) => page.locator('#ask-bar textarea');
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Pages' });
 const shortcut = process.platform === 'darwin' ? 'Meta+j' : 'Control+j';
 
-test('the sidebar lists Chat, Glasshouse and the pages in their order, then New chat', async ({ page }) => {
-  await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText([
-    'Chat',
+test('the sidebar has New chat first, then Glasshouse and the pages in their order', async ({ page }) => {
+  await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText(['New chat']);
+  await expect(sidebar(page).getByRole('list').nth(1).getByRole('button')).toHaveText([
     'Glasshouse',
     'My tracker',
-    'Plan',
-    'Projects',
     'Memory',
     'Suggestions',
     'Status',
@@ -37,6 +35,24 @@ test('the empty chat greets the person by name at the hour of the day, and asks 
     await page.reload();
     await expect(title).toHaveText(name === '' ? 'What can I help with?' : `${greeting}, ${name}`);
   }
+});
+
+test('the empty chat shows the two starter cards that the app can answer, and the column head names the chat', async ({
+  page,
+}) => {
+  await expect(page.locator('#chat-empty')).toBeVisible();
+  const cards = page.locator('#chat-empty').getByRole('list', { name: 'Suggestions' }).getByRole('button');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText('What do you know about me?');
+  await expect(page.locator('#chat-empty')).not.toContainText('Plan my day');
+
+  // Beside another page the head names the chat, and one button opens it as the page again.
+  await sidebar(page).getByRole('button', { name: 'Memory', exact: true }).click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect(dock(page).locator('header')).toContainText('New chat');
+  await screenshotBothThemes(page, 'chat-empty-beside-page');
+  await page.locator('#chat-expand').click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
 });
 
 test('the chat is a column beside a page, closes to the Ask Construct bar and opens with the shortcut', async ({
@@ -78,8 +94,8 @@ test('the chat is a column beside a page, closes to the Ask Construct bar and op
   await expect(dock(page)).toHaveAttribute('data-mode', 'side');
   await expect(input(page)).toBeFocused();
 
-  // Chat in the menu is the whole page again.
-  await sidebar(page).getByRole('button', { name: 'Chat', exact: true }).click();
+  // The open chat's row in Recents is the whole page again.
+  await page.locator('#chat-conversations li').first().getByRole('button').first().click();
   await expect(dock(page)).toHaveAttribute('data-mode', 'page');
   await expect(assistant(page)).toContainText('Hello from the agent.');
 });
@@ -115,7 +131,7 @@ test('New chat and a recent chat open a closed chat with the cursor in its box',
   await sidebar(page).getByRole('button', { name: 'Status', exact: true }).click();
   await page.locator('#chat-close').click();
   await page.locator('#chat-conversations li').first().getByRole('button').first().click();
-  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
   await expect(input(page)).toBeFocused();
   await expect(assistant(page)).toContainText('Hello from the agent.');
 });
