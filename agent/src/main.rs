@@ -270,6 +270,10 @@ fn run() -> std::io::Result<()> {
     let screen_texts = construct_agent::records::data_dir()
         .ok()
         .map(|dir| construct_agent::screen_text::ScreenTexts::new(&dir));
+    // Every text kept from a window goes to the suggester, whole, as a chat message does.
+    if let (Some(texts), Some(suggest)) = (&screen_texts, &suggest) {
+        texts.set_observer(suggest.screen_text_observer());
+    }
     let server = match (&settings, &screen_texts) {
         (Some(settings), Some(store)) => {
             let reads = construct_agent::screen_reads::ScreenReads::new(
