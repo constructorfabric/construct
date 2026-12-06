@@ -590,7 +590,8 @@ jobs:
   # Only the newest five snapshots stay. It runs after a snapshot was published, so a failed build removes
   # nothing, and one run at a time, so two snapshots finishing together do not both count the same list.
   prune-snapshots:
-    if: needs.publish.result == 'success' && needs.version.outputs.prerelease == 'true'
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.version.outputs.prerelease == 'true'
     needs: [version, publish]
     runs-on: ubuntu-24.04
     permissions:
