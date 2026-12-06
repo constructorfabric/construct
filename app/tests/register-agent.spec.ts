@@ -142,7 +142,7 @@ test('the app registers the agent, shows it, and leaves it running when it quits
     const page = await app.firstWindow();
     await page.getByRole('button', { name: 'Status', exact: true }).click();
     const block = page.locator('#start-at-login');
-    await expect(block).toHaveText('registered', { timeout: 20_000 });
+    await expect(block).toHaveText('On', { timeout: 20_000 });
     await expect(block).toHaveAttribute('data-state', 'registered');
     await screenshotBothThemes(page, 'start-at-login-registered');
 

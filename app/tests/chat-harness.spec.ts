@@ -276,10 +276,10 @@ test('Status shows the harness the chat uses', async ({ session }) => {
     await claudeCodeRadio(page).click();
     await expect(claudeCodeRadio(page)).toBeChecked();
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#agent-chat')).toHaveText('chat: Claude Code (Max)', {
+    // The chat's harness is what answers, so it is the Model fact; there is no line of its own.
+    await expect(page.locator('#agent-model')).toHaveText('Claude Code (Max)', {
       timeout: 10_000,
     });
-    await expect(page.locator('#agent-model')).toHaveCount(0);
   });
 });
 
@@ -300,7 +300,7 @@ test('the real agent keeps the choice of Claude Code across a restart', async ({
     await expect(testButton(page)).toBeVisible();
     await expect(page.getByLabel('Address')).toBeHidden();
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#agent-chat')).toContainText('chat: Claude Code', {
+    await expect(page.locator('#agent-model')).toContainText('Claude Code', {
       timeout: 20_000,
     });
   });

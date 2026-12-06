@@ -154,24 +154,28 @@ test('the fields, buttons and switches of Settings share their edges and widths'
   }
 });
 
+/** Where the blocks are counted: the page's column, or the stack of cards under the Status heading. */
+type Blocks = 'column' | 'stack';
+
 /**
  * The space between each block of the open page and the one above it, in pixels. The blocks are
- * the children of the page's column that take room.
+ * the children of the page's column that take room, or, for `stack`, of the stack its last block is.
  */
-async function gaps(page: Page): Promise<number[]> {
-  return page.evaluate(() => {
+async function gaps(page: Page, inside: Blocks): Promise<number[]> {
+  return page.evaluate((where) => {
     // The last block of the main area that is not the Ask Construct bar: the page's area, which
     // holds the page's frame (and, after it, the window of a ticket when one is open).
     const area = [...document.querySelectorAll('main > div:not(#ask-bar)')].at(-1);
     const column = area?.firstElementChild?.lastElementChild ?? null;
-    if (column === null) {
+    const holder = where === 'stack' ? (column?.lastElementChild ?? null) : column;
+    if (holder === null) {
       throw new Error('the page has no column');
     }
-    const boxes = [...column.children]
+    const boxes = [...holder.children]
       .map((child) => child.getBoundingClientRect())
       .filter((box) => box.height > 0);
     return boxes.slice(1).map((box, index) => box.top - (boxes[index]?.bottom ?? 0));
-  });
+  }, inside);
 }
 
 /** How long a page may take to show what the agent last said, or that it is gone. */
@@ -180,15 +184,21 @@ const refreshDeadlineMs = 10_000;
 /** The space of a page's column between blocks, in pixels: `--space-4`. */
 const normalGap = 16;
 
+/** The space between the Status heading and its cards, in pixels, as the design draws it: `--space-5`. */
+const statusHeadingGap = 20;
+
 /** The page has exactly `blocks` blocks, and every neighbouring pair is `gap` pixels apart. */
 async function expectBlocksApart(
   page: Page,
   blocks: number,
   gap: number,
   what: string,
+  inside: Blocks = 'column',
 ): Promise<void> {
-  await expect.poll(async () => (await gaps(page)).length + 1, { message: what }).toBe(blocks);
-  expect(await gaps(page), `${what}: the space between each two blocks`).toEqual(
+  await expect
+    .poll(async () => (await gaps(page, inside)).length + 1, { message: what })
+    .toBe(blocks);
+  expect(await gaps(page, inside), `${what}: the space between each two blocks`).toEqual(
     Array.from({ length: blocks - 1 }, () => gap),
   );
 }
@@ -313,12 +323,13 @@ for (const state of dashboardStates) {
   });
 }
 
-// The Status page has 10 blocks here, one card for each source the agent reads (Claude Code,
-// Codex, ChatGPT, the Claude app): a platform with a screen to collect adds a card.
+// The Status page is its heading and one stack of cards: the agent, its components and, for a
+// running agent, what it collects.
 test('the Status page keeps its blocks apart with a running agent', async ({ page }) => {
   await openPage(page, 'Status');
-  await expect(page.locator('#agent-status')).toHaveText('running');
-  await expectBlocksApart(page, 10, normalGap, 'Status running');
+  await expect(page.locator('#agent-status')).toHaveText('Running');
+  await expectBlocksApart(page, 2, statusHeadingGap, 'Status running');
+  await expectBlocksApart(page, 3, normalGap, 'Status running cards', 'stack');
 });
 
 test('the Settings page keeps its blocks apart with a running agent', async ({ page }) => {
@@ -343,8 +354,9 @@ test('the Settings page keeps its blocks apart with a running agent', async ({ p
 test('the Status page keeps its blocks apart without an agent', async ({ page, session }) => {
   session.agent.kill('SIGTERM');
   await openPage(page, 'Status');
-  await expect(page.locator('#agent-status')).toHaveText('stopped', { timeout: refreshDeadlineMs });
-  await expectBlocksApart(page, 3, normalGap, 'Status stopped');
+  await expect(page.locator('#agent-status')).toHaveText('Stopped', { timeout: refreshDeadlineMs });
+  await expectBlocksApart(page, 2, statusHeadingGap, 'Status stopped');
+  await expectBlocksApart(page, 2, normalGap, 'Status stopped cards', 'stack');
 });
 
 test('the Settings page keeps its blocks apart without an agent', async ({

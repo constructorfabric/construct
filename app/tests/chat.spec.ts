@@ -598,7 +598,7 @@ test('neither the key nor the message is in the agent log, the status answer or 
     );
     expect(window).toContain(secretMessage);
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#agent-model')).toHaveText(`model ${goodModel}`, {
+    await expect(page.locator('#agent-model')).toHaveText(goodModel, {
       timeout: 10_000,
     });
     const places: Record<string, string> = {

@@ -86,12 +86,6 @@
   justify-content: space-between;
 }
 
-.state {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .skeleton {
   display: grid;
   gap: var(--space-2);
@@ -1577,6 +1571,94 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+}
+
+/* The Status page: its cards in one column, as the design lays them out. */
+.statusStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-1);
+}
+
+/* The agent card: the row with its state, a line from edge to edge, then the facts side by side. */
+.agentBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.agentRow {
+  padding: 0;
+}
+
+.agentTitle {
+  margin: 0;
+  font: inherit;
+}
+
+.agentBody .agentLine {
+  width: auto;
+  margin-inline: calc(-1 * var(--space-4));
+}
+
+/* Spread over the whole width: the first fact on the left, the last on the right edge under the state. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.fact:last-child {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.fact dd {
+  margin: 0;
+}
+
+.factValue {
+  overflow-wrap: anywhere;
+}
+
+/* A card of rows: the rows sit flush with the card's content edge, and the lines between them run edge to edge. */
+.rowsCard .rows {
+  width: auto;
+  margin-inline: calc(-1 * var(--space-3));
+  gap: 0;
+}
+
+.rowsCard .rows > .rowsLine {
+  width: auto;
+  margin: 0 calc(-1 * (var(--space-4) - var(--space-3)));
+}
+
+.cardHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cardHeadingIcon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+
+.cardHeadingIcon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .onboarding {

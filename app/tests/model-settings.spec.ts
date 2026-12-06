@@ -243,14 +243,14 @@ test('Save keeps the saved key when the key field is untouched, and Remove key d
 
   // Without the key the model is not usable, so Status shows it as not set.
   await page.getByRole('button', { name: 'Status', exact: true }).click();
-  await expect(page.locator('#agent-model')).toHaveText('model not set', { timeout: 10_000 });
+  await expect(page.locator('#agent-model')).toHaveText('not set', { timeout: 10_000 });
 
   await openSettings(page, 'Model');
   await fill(page, { key: goodKey });
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(outcome(page)).toContainText('Saved');
   await page.getByRole('button', { name: 'Status', exact: true }).click();
-  await expect(page.locator('#agent-model')).toHaveText(`model ${goodModel}`, {
+  await expect(page.locator('#agent-model')).toHaveText(goodModel, {
     timeout: 10_000,
   });
 });
@@ -268,7 +268,7 @@ test('Save with a blank Address and Model name shows what is required and sends 
 
   // The agent was never asked to save: it still has no model.
   await page.getByRole('button', { name: 'Status', exact: true }).click();
-  await expect(page.locator('#agent-model')).toHaveText('model not set');
+  await expect(page.locator('#agent-model')).toHaveText('not set');
 });
 
 test('another address is not sent the saved key, and typing the key again allows it', async ({
@@ -299,7 +299,7 @@ test('the Status page shows model not set, then the saved model name', async ({
   provider,
 }) => {
   await page.getByRole('button', { name: 'Status', exact: true }).click();
-  await expect(page.locator('#agent-model')).toHaveText('model not set', { timeout: 10_000 });
+  await expect(page.locator('#agent-model')).toHaveText('not set', { timeout: 10_000 });
 
   await openSettings(page, 'Model');
   await fill(page, { address: provider.url, model: goodModel, key: goodKey });
@@ -307,7 +307,7 @@ test('the Status page shows model not set, then the saved model name', async ({
   await expect(outcome(page)).toContainText('Saved');
 
   await page.getByRole('button', { name: 'Status', exact: true }).click();
-  await expect(page.locator('#agent-model')).toHaveText(`model ${goodModel}`, {
+  await expect(page.locator('#agent-model')).toHaveText(goodModel, {
     timeout: 10_000,
   });
 });
@@ -364,7 +364,7 @@ test('the key is nowhere but in the settings file and the request to the provide
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(outcome(page)).toContainText('Saved');
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.locator('#agent-model')).toHaveText(`model ${goodModel}`, {
+    await expect(page.locator('#agent-model')).toHaveText(goodModel, {
       timeout: 10_000,
     });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
