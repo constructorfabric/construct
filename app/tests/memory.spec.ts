@@ -152,7 +152,12 @@ test('the project page has the sections and shows Priya Shah and her promise', a
       thing.getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: /Back to Work · All/ })).toBeVisible();
-    await expect(thing).toContainText('Project · Active · 1 h ago');
+    // The kind and the status are chips under the title, with the age beside them.
+    const meta = thing.locator('#memory-thing-meta');
+    await expect(meta).toContainText('Project');
+    await expect(meta).toContainText('Active');
+    await expect(meta).toContainText('1 h ago');
+    await expect(thing.getByRole('button', { name: /^Forget / }).locator('svg')).toBeVisible();
     await expect(thing).toContainText('1 overdue');
     await expect(thing).toContainText('1 due in the next 2 days');
     for (const section of [
@@ -183,6 +188,8 @@ test('the project page has the sections and shows Priya Shah and her promise', a
     await expect(thing).toContainText('7 min');
     await expect(thing).toContainText('Claude Code');
     await expect(thing).toContainText('18 times');
+    await expect(thing).toContainText('Your AI tools, through Construct');
+    await expect(thing).not.toContainText('mcp.manage_facts');
     // The finished action is crossed out.
     await expect(thing.getByText('Add sign-in to Glasshouse')).toHaveCSS(
       'text-decoration-line',
@@ -207,7 +214,8 @@ test('a linked thing opens its own page and Back returns, step by step', async (
     await page.locator('#memory-thing').getByRole('button', { name: 'Priya Shah' }).click();
     const thing = page.locator('#memory-thing');
     await expect(thing.getByRole('heading', { name: 'Priya Shah', level: 1 })).toBeVisible();
-    await expect(thing).toContainText('Colleague · Product designer');
+    await expect(thing).toContainText('Colleague');
+    await expect(thing).toContainText('Product designer');
     await expect(thing).toContainText('Designs the onboarding screens.');
     await expect(thing).toContainText('Design');
     await expect(thing).toContainText('Works on');
