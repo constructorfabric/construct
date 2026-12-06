@@ -302,6 +302,18 @@ export function useMemory(): Memory {
       tracked = next;
       return changed;
     };
+    /** Shows what the Time tracker counted and the matches as they now are, when they changed. */
+    const publish = (changed: boolean): void => {
+      if (!changed || cancelled) {
+        return;
+      }
+      const [now, found, standing] = [tracked, matches, matching];
+      setState((current) =>
+        current.kind === 'ready'
+          ? { ...current, tracked: now, matches: found, matching: standing }
+          : current,
+      );
+    };
     let loaded = false;
     let looking = false;
     const fail = (reason: string): void => {
@@ -328,10 +340,6 @@ export function useMemory(): Memory {
         return;
       }
       categories = profile.categories;
-      await askMatches();
-      if (cancelled || startedAt !== deleted.current) {
-        return;
-      }
       loaded = true;
       // A version that cannot be read is a version no look will match, so the next look reads again.
       version = versionReply.ok ? versionReply.version : -1;
@@ -346,6 +354,11 @@ export function useMemory(): Memory {
         matches,
         matching,
       });
+      // The page shows with the matches known so far; the agent's answer follows when it comes.
+      const matched = await askMatches();
+      if (startedAt === deleted.current) {
+        publish(matched);
+      }
     };
     const look = async (): Promise<void> => {
       // A slow call is waited for, not stacked on.
@@ -377,14 +390,11 @@ export function useMemory(): Memory {
           // The days moved on, or a project got its first minutes: the profile is as it was.
           const counted = await readTracker();
           const matched = await askMatches();
-          if ((counted || matched) && !cancelled) {
-            const [now, found, standing] = [tracked, matches, matching];
-            setState((current) =>
-              current.kind === 'ready'
-                ? { ...current, tracked: now, matches: found, matching: standing }
-                : current,
-            );
-          }
+          publish(counted || matched);
+        } else if (matchAgain) {
+          // The agent is asking its model, or waits to try it again: its answer shows at the next
+          // look, not at the next read of the Time tracker. The agent keeps its own wait.
+          publish(await askMatches());
         }
       } catch (error) {
         fail(message(error));

@@ -371,9 +371,23 @@ pub fn read_answer(text: &str, tool: &str, id: &str) -> Option<Vec<Task>> {
     read_answer_with(text, tool, id, &Known::default())
 }
 
-/// Whether a product name is a link or a path rather than a name.
+/// Whether a product name is a link or a path rather than a name. A slash alone does not make a
+/// path ("CI/CD", "A/B testing"): a path starts as one, holds a backslash, or is one word whose
+/// part after its first slash is in lower case, as a folder or a repository is written
+/// ("work/gears-rust"; the first letter may have been capitalized already).
 fn is_no_product(name: &str) -> bool {
-    name.contains("://") || name.contains('/') || name.contains('\\') || name.starts_with("www.")
+    let name = name.trim();
+    let folder = name.split_once('/').is_some_and(|(_, rest)| {
+        !name.contains(char::is_whitespace)
+            && rest.chars().any(char::is_alphabetic)
+            && rest == rest.to_lowercase()
+    });
+    let path = ["/", "~/", "./", "../"]
+        .iter()
+        .any(|start| name.starts_with(start))
+        || name.contains('\\')
+        || folder;
+    name.contains("://") || name.starts_with("www.") || path
 }
 
 /// [`read_answer`] where a task's project is kept only when it is one of the known projects, and
@@ -407,10 +421,11 @@ pub fn read_answer_with(text: &str, tool: &str, id: &str, known: &Known) -> Opti
                     .cloned()
             };
             task.project = spelled(&known.projects, &task.project).unwrap_or_default();
-            task.product = if is_no_product(&task.product) {
-                String::new()
-            } else {
-                spelled(&known.products, &task.product).unwrap_or(task.product)
+            // A known product is the person's own name for it, whatever it holds.
+            task.product = match spelled(&known.products, &task.product) {
+                Some(known) => known,
+                None if is_no_product(&task.product) => String::new(),
+                None => task.product,
             };
             task
         })
@@ -1140,6 +1155,44 @@ impl Labeller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_or_a_path_is_no_product_and_a_name_with_a_slash_is_one() {
+        for none in [
+            "https://example.com/pull/7",
+            "www.example.com",
+            "/Users/me/work",
+            "~/work/app",
+            "./app",
+            "C:\\work\\app",
+            "work/gears-rust",
+            "Work/gears-rust",
+            "constructorfabric/construct",
+        ] {
+            assert!(is_no_product(none), "{none}");
+        }
+        for product in ["CI/CD", "A/B testing", "Glasshouse", "TCP/IP", "UI/UX"] {
+            assert!(!is_no_product(product), "{product}");
+        }
+    }
+
+    #[test]
+    fn a_known_product_with_a_slash_is_taken_in_its_known_spelling() {
+        let known = Known {
+            projects: Vec::new(),
+            products: vec!["work/tools".to_owned()],
+        };
+        let found = read_answer_with(
+            r#"[{"name":"n","activity":"Development","product":"WORK/TOOLS"},
+                {"name":"m","activity":"Development","product":"other/folder"}]"#,
+            "t",
+            "s",
+            &known,
+        )
+        .unwrap();
+        assert_eq!(found[0].product, "work/tools");
+        assert_eq!(found[1].product, "");
+    }
 
     #[test]
     fn the_labels_file_keeps_the_ticket_epic_and_story_of_a_task() {

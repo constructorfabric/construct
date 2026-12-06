@@ -319,7 +319,7 @@ test('a name the Time tracker writes another way takes the profile entry the age
       await expect(page.locator('#memory-matching')).toContainText('tries again shortly');
       // The next look has the match: the card is the profile's, under the Time tracker's name.
       await expect(cards.locator('[data-source="time-tracker"]')).toHaveCount(0, {
-        timeout: 30_000,
+        timeout: 10_000,
       });
       await expect(names(page)).toHaveText(['construct']);
       await expect(page.locator('#memory-matching')).toHaveCount(0);

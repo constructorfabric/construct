@@ -35,12 +35,6 @@ function run(first: Date, count: number): [DayBounds, ...DayBounds[]] {
   ];
 }
 
-/** The `count` days that end with the day of `anchor`, the oldest first. */
-export function lastDays(anchor: Date, count: number): [DayBounds, ...DayBounds[]] {
-  const today = startOfDay(anchor);
-  return run(addDays(today, 1 - Math.max(1, count)), Math.max(1, count));
-}
-
 /** The seven days, Monday to Sunday, of the week of `date`. */
 export function weekBounds(date: Date): [DayBounds, ...DayBounds[]] {
   return run(mondayOf(date), 7);

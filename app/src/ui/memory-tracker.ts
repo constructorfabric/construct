@@ -4,10 +4,9 @@ import { mondayOf, weekBounds } from './dashboard-period';
 import { tasksOf, trackerBlock } from './time-tracker';
 
 /**
- * The projects, the activities and the products the Time tracker counted last week and this week,
- * the weeks of its Week view, under its own names, each name as the Time tracker writes it. "No project", which the agent gives to work it
- * cannot place, is a name like any other: the Time tracker counts it. "Not classified" is no
- * activity, so Memory does not list it.
+ * The projects, activities and products the Time tracker counted last week and this week (the
+ * weeks of its Week view), each name as it writes it. "No project" is a name like any other;
+ * "Not classified" is no activity, so Memory does not list it.
  */
 export interface Tracked {
   readonly projects: readonly string[];
