@@ -36,7 +36,7 @@ use crate::activity::label::{Answer, Ask};
 use crate::erase::OwnStore;
 use crate::ipc::error_response;
 use crate::records::{FileSink, fnv};
-use crate::session_files::recent_folders;
+use crate::session_files::work_folders;
 use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
@@ -175,6 +175,9 @@ pub struct Runner {
     pub data_dir: PathBuf,
     /// The folder of the person's Claude Code, whose skills a run can use.
     pub claude_dir: Option<PathBuf>,
+    /// Where the person works when no project is known, such as their home directory. A run
+    /// with no session of the person's own in the last days goes there; `None` means it has none.
+    pub generic_folder: Option<PathBuf>,
 }
 
 /// The argument of `suggestion-preview`.
@@ -657,7 +660,7 @@ impl Suggester {
         let Some(suggestion) = self.inner.store.all().into_iter().find(|s| s.id == id) else {
             return error_response("no open suggestion has this id");
         };
-        let context = Self::run_context(runner, &suggestion);
+        let context = self.run_context(runner, &suggestion);
         let outcome = runner.handle.block_on(self.run_option(
             id,
             &request.option,
@@ -667,18 +670,49 @@ impl Suggester {
         self.run_answer(id, outcome)
     }
 
+    /// The folders of the person's own sessions of the last days: not the unattended ones, not
+    /// the agent's own runs (those this process started and those the store holds).
+    fn work_folders_of(&self, runner: &Runner) -> Vec<run::FolderInfo> {
+        let tool = runner.agent.tool();
+        let since = OffsetDateTime::now_utc()
+            .checked_sub(time::Duration::days(MAX_AGE_DAYS))
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_default();
+        let ran: HashSet<String> = self
+            .inner
+            .store
+            .all()
+            .into_iter()
+            .filter_map(|s| s.run)
+            .filter(|r| r.tool == tool)
+            .map(|r| r.session)
+            .collect();
+        let own = |session: &str| {
+            ran.contains(session)
+                || lock(&self.inner.own).contains(&(tool.to_owned(), session.to_owned()))
+        };
+        work_folders(
+            &FileSink::new(&runner.data_dir),
+            tool,
+            MAX_RUN_FOLDERS,
+            &since,
+            &own,
+        )
+        .into_iter()
+        .map(|f| run::FolderInfo {
+            folder: f.folder,
+            remotes: f.remotes,
+            recent: f.recent,
+        })
+        .collect()
+    }
+
     /// What a run of the suggestion is built from: where the person worked, what Memory holds
     /// about the things it links to, their patterns, and where their skills are.
-    fn run_context(runner: &Runner, suggestion: &Suggestion) -> run::Context {
+    fn run_context(&self, runner: &Runner, suggestion: &Suggestion) -> run::Context {
         run::Context {
-            folders: recent_folders(
-                &FileSink::new(&runner.data_dir),
-                runner.agent.tool(),
-                MAX_RUN_FOLDERS,
-            )
-            .into_iter()
-            .map(|(folder, remotes)| run::FolderInfo { folder, remotes })
-            .collect(),
+            folders: self.work_folders_of(runner),
+            generic: runner.generic_folder.clone(),
             memory: suggestion
                 .links
                 .iter()
@@ -721,7 +755,7 @@ impl Suggester {
         {
             return error_response("this option does not run the agent");
         }
-        let context = Self::run_context(runner, &suggestion);
+        let context = self.run_context(runner, &suggestion);
         let folder = run::choose_folder(&suggestion, &context);
         json!({ "uses": context.uses(folder.as_deref()) }).to_string()
     }

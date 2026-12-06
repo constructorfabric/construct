@@ -130,15 +130,18 @@ impl Rig {
                 FolderInfo {
                     folder: self.other.to_string_lossy().into_owned(),
                     remotes: vec!["https://github.com/acme/other.git".into()],
+                    recent: 1,
                 },
                 FolderInfo {
                     folder: self.atlas.to_string_lossy().into_owned(),
                     remotes: vec!["git@github.com:acme/atlas.git".into()],
+                    recent: 1,
                 },
             ],
             memory: "Atlas is the export service; Anna owns it.".into(),
             patterns: vec!["Opens a pull request with a short description.".into()],
             claude_dir: None,
+            generic: None,
         }
     }
 
@@ -169,6 +172,7 @@ impl Rig {
             agent: Arc::new(claude),
             data_dir: data,
             claude_dir: None,
+            generic_folder: None,
         });
     }
 
@@ -1063,6 +1067,7 @@ async fn a_machine_with_no_earlier_session_has_no_folder_to_work_in() {
         agent: Arc::new(rig.claude("ok")),
         data_dir: rig.root.join("data"),
         claude_dir: None,
+        generic_folder: None,
     });
     let answer = answered(
         &rig.suggest,
@@ -1211,4 +1216,180 @@ async fn the_preview_lists_what_the_run_would_use_and_runs_nothing() {
             serde_json::from_str(&rig.suggest.preview_line(&argument)).unwrap();
         assert!(answer["error"].is_string(), "{argument}");
     }
+}
+
+/// Writes one turn of a session of `author` in `folder`, `minutes` ago.
+fn written(rig: &Rig, session: &str, folder: &std::path::Path, author: Author, minutes: i64) {
+    let time = (OffsetDateTime::now_utc() - time::Duration::minutes(minutes))
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&Rfc3339)
+        .unwrap();
+    FileSink::new(&rig.root.join("data"))
+        .append(&Record::Turn(Turn {
+            tool: "claude-code".into(),
+            session: session.into(),
+            time,
+            folder: folder.to_string_lossy().into_owned(),
+            branch: String::new(),
+            role: Role::User,
+            author,
+            text: "something".into(),
+            tools: Vec::new(),
+        }))
+        .unwrap();
+}
+
+fn runner(rig: &Rig, generic: Option<PathBuf>) {
+    rig.suggest.set_runner(Runner {
+        handle: tokio::runtime::Handle::current(),
+        agent: Arc::new(rig.claude("ok")),
+        data_dir: rig.root.join("data"),
+        claude_dir: None,
+        generic_folder: generic,
+    });
+}
+
+/// The folder the fake `claude` was started in.
+fn started_in(rig: &Rig) -> String {
+    let calls = rig.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    calls[0].split('|').nth(1).unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_link_the_run_goes_where_the_persons_own_recent_sessions_are_most() {
+    let rig = Rig::new().await;
+    // The folder of the linked repository is not among the sessions: no link to follow.
+    let busy = rig.root.join("work/busy");
+    let robot = rig.root.join("work/robot");
+    let agent = rig.root.join("work/agent");
+    let old = rig.root.join("work/old");
+    for folder in [&busy, &robot, &agent, &old] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    // Two own sessions here, the second one the older.
+    written(&rig, "b1", &busy, Author::Person, 300);
+    written(&rig, "b2", &busy, Author::Person, 400);
+    // Three unattended sessions, newer than all: the autopilot of the person.
+    for (minutes, session) in [(1, "r1"), (2, "r2"), (3, "r3")] {
+        written(&rig, session, &robot, Author::Unattended, minutes);
+    }
+    // Three sessions of the agent's own runs.
+    for (minutes, session) in [(10, "a1"), (11, "a2"), (12, "a3")] {
+        written(&rig, session, &agent, Author::Person, minutes);
+        rig.suggest.ignore("claude-code", session);
+    }
+    // Four own sessions, all older than the last days.
+    for session in ["o1", "o2", "o3", "o4"] {
+        let time = "2026-01-01T09:00:00Z";
+        FileSink::new(&rig.root.join("data"))
+            .append(&Record::Turn(Turn {
+                tool: "claude-code".into(),
+                session: session.into(),
+                time: time.into(),
+                folder: old.to_string_lossy().into_owned(),
+                branch: String::new(),
+                role: Role::User,
+                author: Author::Person,
+                text: "long ago".into(),
+                tools: Vec::new(),
+            }))
+            .unwrap();
+    }
+    runner(&rig, None);
+    let answer = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "do_it" }),
+    )
+    .await;
+    assert_eq!(answer["suggestion"]["run"]["status"], "done", "{answer}");
+    assert_eq!(started_in(&rig), busy.to_string_lossy());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_remote_the_request_links_to_wins_over_the_busiest_folder() {
+    let rig = Rig::new().await;
+    let busy = rig.root.join("work/busy");
+    std::fs::create_dir_all(&busy).unwrap();
+    for (minutes, session) in [(10, "b1"), (11, "b2"), (12, "b3")] {
+        written(&rig, session, &busy, Author::Person, minutes);
+    }
+    written(&rig, "w1", &rig.atlas, Author::Person, 500);
+    runner(&rig, None);
+    let answer = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "do_it" }),
+    )
+    .await;
+    assert_eq!(answer["suggestion"]["run"]["status"], "done", "{answer}");
+    assert_eq!(started_in(&rig), rig.atlas.to_string_lossy());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_session_of_the_person_the_run_goes_to_the_generic_folder() {
+    let rig = Rig::new().await;
+    let home = rig.root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    // Only the autopilot has sessions.
+    let robot = rig.root.join("work/robot");
+    std::fs::create_dir_all(&robot).unwrap();
+    written(&rig, "r1", &robot, Author::Unattended, 1);
+    runner(&rig, Some(home.clone()));
+    let answer = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "do_it" }),
+    )
+    .await;
+    assert_eq!(answer["suggestion"]["run"]["status"], "done", "{answer}");
+    assert_eq!(started_in(&rig), home.to_string_lossy());
+    assert_eq!(
+        answer["suggestion"]["run"]["folder"],
+        home.to_string_lossy().as_ref()
+    );
+}
+
+#[tokio::test]
+async fn the_prompt_names_the_create_and_refine_skills_of_the_folder() {
+    let rig = Rig::new().await;
+    skill(&rig.atlas.join(".claude"), "cf-youtrack-create-ticket");
+    skill(&rig.atlas.join(".claude"), "cf-youtrack-refine-task");
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let prompt = rig.stdin();
+    for part in [
+        "use the skill `cf-youtrack-create-ticket`",
+        "use the skill `cf-youtrack-refine-task`",
+        "Answer each one yourself with the reasonable choice",
+        "list every question and your answer in your final report",
+        "Opens a pull request with a short description.",
+    ] {
+        assert!(prompt.contains(part), "{part}\n{prompt}");
+    }
+    assert!(!prompt.contains("has no skill"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_folder_without_such_skills_is_told_to_say_so_and_not_to_work_around_it() {
+    let rig = Rig::new().await;
+    skill(&rig.atlas.join(".claude"), "deploy");
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let prompt = rig.stdin();
+    for part in [
+        "This folder has no skill to create a ticket",
+        "do not guess a way around it",
+        "say in your report that the skill is missing",
+        "This folder has no skill to refine a task",
+    ] {
+        assert!(prompt.contains(part), "{part}\n{prompt}");
+    }
+    assert!(!prompt.contains("use the skill `"), "{prompt}");
 }
