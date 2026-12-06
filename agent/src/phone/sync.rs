@@ -83,6 +83,7 @@
 //!   `U+001F`), each `[name, spans]` with a span `[session, first, last, minutes]`: the first and
 //!   last minute counted from `base`, the period's first minute, and the session's share of the
 //!   group. One over [`ITEM_MAX`] leaves out the tasks with the least time first and carries
+//!   `"cut": true`; one whose `sessions` alone are over [`ITEM_MAX`] has none, no `groups`, and
 //!   `"cut": true`. A `tracker` item that folds tasks is also followed by `tracker-tasks` items of
 //!   the same `period` and `start`, each with its `part` (from 0), the number of `parts` and a
 //!   share of the whole `tasks`, in the same order and shape as the item's: together they are
@@ -1382,7 +1383,8 @@ impl Engine {
     /// The sessions behind a period of the Time tracker, by project, activity, ticket and task, for
     /// the phone to list when a row is opened. The minutes are counted from `base`, the first
     /// minute of the period. An item over [`ITEM_MAX`] leaves out the tasks with the least time
-    /// first, then the activities, and carries `"cut": true`.
+    /// first, then the activities, and carries `"cut": true`; one whose sessions alone are over
+    /// [`ITEM_MAX`] holds none of them.
     fn sessions_item(dash: &Dash, entry: &Entry) -> Value {
         let head = json!({
             "kind": "tracker-sessions",
@@ -1445,6 +1447,16 @@ impl Engine {
             }
             item
         };
+        let without_groups: Vec<(&str, dashboard_numbers::TrackerGroups)> =
+            groups.iter().map(|(kind, _)| (*kind, Vec::new())).collect();
+        if build(&without_groups, true).to_string().len() > ITEM_MAX {
+            // The sessions alone are more than a line, whatever groups are left out: the item keeps
+            // its `base` and says it is cut, with no session and no group.
+            let mut item = head.clone();
+            item["base"] = json!(base);
+            item["cut"] = json!(true);
+            return item;
+        }
         let mut item = build(&groups, false);
         for kind in ["task", "activity", "ticket", "project"] {
             while item.to_string().len() > ITEM_MAX {

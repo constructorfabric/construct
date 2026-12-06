@@ -2842,6 +2842,49 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn a_period_with_more_sessions_than_a_line_holds_sends_none_of_them() {
+        let rig = rig().await;
+        rig.fake.change(|d| {
+            // 120 sessions of one day, each with a long ticket: their list alone is more than a line.
+            d.sessions = (0..120)
+                .map(|i| {
+                    let mut s = session(&format!("s{i}"), &[]);
+                    s.project = format!("/work/p{i}");
+                    s.ticket = format!("T-{i}-{}", "t".repeat(100));
+                    s.minutes = vec![minute_number("2026-11-02T08:00:00Z").unwrap() + i];
+                    s.tasks = vec![construct_agent::activity::tasks::Task {
+                        name: "Planning".into(),
+                        activity: "Roadmap planning".into(),
+                        ..Default::default()
+                    }];
+                    s
+                })
+                .collect();
+        });
+        let mut phone = rig.phone().await;
+        // `pull` fails on a line a phone's channel would refuse.
+        let (items, _) = pull(&mut phone, json!({"cmd": "sync-dashboard"})).await;
+        let behind = items
+            .iter()
+            .find(|i| {
+                i["kind"] == "tracker-sessions"
+                    && i["period"] == "day"
+                    && i["start"] == "2026-11-02"
+            })
+            .unwrap();
+        assert!(behind.to_string().len() <= ITEM_MAX + 11);
+        assert_eq!(behind["cut"], true);
+        assert!(behind["base"].is_number());
+        assert!(behind["sessions"].is_null() && behind["groups"].is_null());
+        // The totals do not depend on the sessions list.
+        let day = items
+            .iter()
+            .find(|i| i["kind"] == "tracker" && i["period"] == "day" && i["start"] == "2026-11-02")
+            .unwrap();
+        assert!((day["answer"]["total_minutes"].as_f64().unwrap() - 120.0).abs() < 1e-6);
+    }
+
+    #[tokio::test]
     async fn a_ticket_or_project_with_the_separator_does_not_split_its_task() {
         let rig = rig().await;
         rig.fake.change(|d| {
