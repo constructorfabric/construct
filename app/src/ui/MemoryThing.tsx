@@ -9,19 +9,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
+  Badge,
   Button,
   Heading,
+  StatusDot,
   Text,
   VisuallyHidden,
 } from '@gears-frontx/ui-kit';
 import { format } from 'date-fns';
-import { ArrowLeft, Check } from 'lucide-react';
+import { ArrowLeft, Check, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { NodeResult } from '../memory-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { DelayedLoader } from './components/DelayedLoader';
+import { isCollectedTool, learnedSourceName } from './connector-name';
 import { agoText, dayText, dueMark, isThingKind, pageOf } from './memory-model';
 import type {
   Commitment,
@@ -194,7 +197,20 @@ function ThingBody({
           <ul className={styles.thingRows}>
             {page.learnedFrom.map((from) => (
               <li key={from.tool} className={styles.learnedRow}>
-                <span>{from.tool}</span>
+                {isCollectedTool(from.tool) ? (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    aria-label={t('MemoryPage.Learned.Open', {
+                      name: learnedSourceName(from.tool),
+                    })}
+                    onClick={onOpenSettings}
+                  >
+                    {learnedSourceName(from.tool)}
+                  </Button>
+                ) : (
+                  <span>{learnedSourceName(from.tool)}</span>
+                )}
                 <Text typography="meta" tone="muted" render={<span />}>
                   {from.count === 1
                     ? t('MemoryPage.Learned.Once')
@@ -275,10 +291,12 @@ function Forget({
         render={
           <Button
             id="memory-forget"
-            variant="outline"
+            variant="destructive"
+            size="sm"
             disabled={disabled}
             aria-label={t('MemoryPage.Forget.Aria', { name })}
           >
+            <Trash2 aria-hidden />
             {t('MemoryPage.Forget')}
           </Button>
         }
@@ -393,37 +411,9 @@ export function MemoryThing({
         {page !== null && (
           <div id="memory-thing">
             <div className={styles.thingHeader}>
-              <div>
-                <Heading typography="display" render={<h1 />}>
-                  {name || page.thing.name}
-                </Heading>
-                <Text tone="muted" render={<p />}>
-                  {[
-                    kindNoun(page.thing.kind, page.thing.space),
-                    page.thing.status,
-                    tracked === null
-                      ? ''
-                      : t('MemoryPage.Tracked.Recent', { weeks: weeksText(tracked.weeks) }),
-                    agoText(page.changed, now),
-                  ]
-                    .filter((part) => part !== '')
-                    .join(' · ')}
-                </Text>
-                {(page.counts.overdue > 0 || page.counts.dueSoon > 0) && (
-                  <p className={styles.thingCounts}>
-                    {page.counts.overdue > 0 && (
-                      <span className={styles.mark_overdue}>
-                        {t('MemoryPage.Thing.Overdue', { count: page.counts.overdue })}
-                      </span>
-                    )}
-                    {page.counts.dueSoon > 0 && (
-                      <span className={styles.mark_soon}>
-                        {t('MemoryPage.Thing.DueSoon', { count: page.counts.dueSoon })}
-                      </span>
-                    )}
-                  </p>
-                )}
-              </div>
+              <Heading typography="display" render={<h1 />}>
+                {name || page.thing.name}
+              </Heading>
               <Forget
                 name={name || page.thing.name}
                 disabled={deleting}
@@ -436,6 +426,42 @@ export function MemoryThing({
                 }}
               />
             </div>
+            <div className={styles.thingMeta}>
+              <Badge size="xs" variant="secondary">
+                {kindNoun(page.thing.kind, page.thing.space)}
+              </Badge>
+              {page.thing.status !== '' && (
+                <Badge size="xs" variant="outline">
+                  {page.thing.status}
+                </Badge>
+              )}
+              <Text typography="meta" tone="muted" render={<span />}>
+                {[
+                  tracked === null
+                    ? ''
+                    : t('MemoryPage.Tracked.Recent', { weeks: weeksText(tracked.weeks) }),
+                  agoText(page.changed, now),
+                ]
+                  .filter((part) => part !== '')
+                  .join(' · ')}
+              </Text>
+            </div>
+            {(page.counts.overdue > 0 || page.counts.dueSoon > 0) && (
+              <p className={styles.thingCounts}>
+                {page.counts.overdue > 0 && (
+                  <StatusDot
+                    tone="danger"
+                    label={t('MemoryPage.Thing.Overdue', { count: page.counts.overdue })}
+                  />
+                )}
+                {page.counts.dueSoon > 0 && (
+                  <StatusDot
+                    tone="warning"
+                    label={t('MemoryPage.Thing.DueSoon', { count: page.counts.dueSoon })}
+                  />
+                )}
+              </p>
+            )}
             <ThingBody
               page={page}
               tracked={tracked}

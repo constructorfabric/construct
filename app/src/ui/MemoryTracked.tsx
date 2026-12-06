@@ -1,4 +1,4 @@
-import { Alert, Button, Heading, Text } from '@gears-frontx/ui-kit';
+import { Alert, Badge, Button, Heading, Text } from '@gears-frontx/ui-kit';
 import { ArrowLeft } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
@@ -126,19 +126,21 @@ export function MemoryTracked({
       ) : (
         <div id="memory-thing" data-source="time-tracker">
           <div className={styles.thingHeader}>
-            <div>
-              <Heading typography="display" render={<h1 />}>
-                {page.thing.name}
-              </Heading>
-              <Text tone="muted" render={<p />}>
-                {[
-                  kindNoun(page.thing.kind, page.thing.space),
-                  t('MemoryPage.Tracked.Recent', { weeks: weeksText(page.weeks) }),
-                ].join(' · ')}
-              </Text>
-            </div>
+            <Heading typography="display" render={<h1 />}>
+              {page.thing.name}
+            </Heading>
           </div>
-          <Alert id="memory-tracked-note">{t('MemoryPage.Tracked.Note')}</Alert>
+          <div className={styles.thingMeta}>
+            <Badge size="xs" variant="secondary">
+              {kindNoun(page.thing.kind, page.thing.space)}
+            </Badge>
+            <Text typography="meta" tone="muted" render={<span />}>
+              {t('MemoryPage.Tracked.Recent', { weeks: weeksText(page.weeks) })}
+            </Text>
+          </div>
+          <Text id="memory-tracked-note" typography="meta" tone="muted" render={<p />}>
+            {t('MemoryPage.Tracked.Note')}
+          </Text>
           <div className={styles.thingColumns}>
             <div className={styles.thingColumn}>
               <TrackedTasks part={page} kind={page.thing.kind} />

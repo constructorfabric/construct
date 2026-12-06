@@ -349,6 +349,7 @@ export function fillOnboarding(host: Host): void {
     [project]: [
       { tool: 'Claude Code', count: 18 },
       { tool: 'Codex', count: 2 },
+      { tool: 'mcp.manage_facts', count: 3 },
     ],
     [priya]: [{ tool: 'the chat', count: 1 }],
   };
