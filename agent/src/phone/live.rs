@@ -2,6 +2,8 @@
 //! the chat, the dashboard document and the activity store.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -23,6 +25,8 @@ pub const MAX_NODES: usize = 1000;
 /// How long the profile may take to read; a read that takes longer is an error, and the phone asks
 /// again.
 const PROFILE_TIME: Duration = Duration::from_secs(30);
+/// How many nodes of the profile are read at once; the gear answers each node on its own.
+const READERS: usize = 8;
 
 /// What the agent has to give.
 pub struct Live {
@@ -66,7 +70,8 @@ impl Live {
 }
 
 /// The nodes of the profile and the read of each, through `get` (a route of the person to its
-/// JSON, `None` for a 404).
+/// JSON, `None` for a 404). The nodes are read by up to [`READERS`] threads at once: one after the
+/// other, a profile of some hundreds of nodes takes longer than a phone waits.
 ///
 /// A gear without the route gives no profile, and the profile is cut at [`MAX_NODES`], in the
 /// order the gear lists it; both are the same on every read, so the token can stand for them. A node
@@ -78,7 +83,7 @@ impl Live {
 /// With a fixed reason when the profile cannot be read in full now.
 #[doc(hidden)]
 pub fn read_profile(
-    get: &dyn Fn(&str) -> Result<Option<Value>, Reason>,
+    get: &(dyn Fn(&str) -> Result<Option<Value>, Reason> + Sync),
     time: Duration,
 ) -> Result<ProfileRead, Reason> {
     let mut read = ProfileRead::default();
@@ -96,28 +101,86 @@ pub fn read_profile(
         }
     }
     read.nodes.truncate(MAX_NODES);
+    let ids: Vec<&str> = read
+        .nodes
+        .iter()
+        .filter_map(|node| node["fact_id"].as_str())
+        .collect();
     let started = Instant::now();
+    let details = read_nodes(get, &ids, started, time)?;
     let mut gone = BTreeSet::new();
-    for node in &read.nodes {
-        let Some(id) = node["fact_id"].as_str() else {
-            continue;
-        };
-        if started.elapsed() > time {
-            return Err("facts unavailable");
-        }
-        match get(&format!("profile/nodes/{}", encoded(id)))? {
+    for (id, detail) in ids.iter().zip(details) {
+        match detail {
             Some(detail) => {
-                read.details.insert(id.to_owned(), detail);
+                read.details.insert((*id).to_owned(), detail);
             }
             // Forgotten since the list was read: gone from this copy too.
             None => {
-                gone.insert(id.to_owned());
+                gone.insert((*id).to_owned());
             }
         }
     }
     read.nodes
         .retain(|node| !node["fact_id"].as_str().is_some_and(|id| gone.contains(id)));
     Ok(read)
+}
+
+/// The read of each node of `ids`, in their order. The first error of a node stops the others
+/// from starting, and so does the time: no node starts after `time` since `started`, and nodes
+/// that were all read but took longer than `time` in all are an error as well.
+fn read_nodes(
+    get: &(dyn Fn(&str) -> Result<Option<Value>, Reason> + Sync),
+    ids: &[&str],
+    started: Instant,
+    time: Duration,
+) -> Result<Vec<Option<Value>>, Reason> {
+    let next = AtomicUsize::new(0);
+    let stopped = AtomicBool::new(false);
+    let worker = || -> Result<Vec<(usize, Option<Value>)>, Reason> {
+        let mut done = Vec::new();
+        while !stopped.load(Ordering::Relaxed) {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(id) = ids.get(index) else {
+                break;
+            };
+            let read = if started.elapsed() > time {
+                Err("facts unavailable")
+            } else {
+                get(&format!("profile/nodes/{}", encoded(id)))
+            };
+            match read {
+                Ok(detail) => done.push((index, detail)),
+                Err(reason) => {
+                    stopped.store(true, Ordering::Relaxed);
+                    return Err(reason);
+                }
+            }
+        }
+        Ok(done)
+    };
+    let mut details: Vec<Option<Value>> = vec![None; ids.len()];
+    let mut failed = None;
+    thread::scope(|scope| {
+        let workers: Vec<_> = (0..READERS.min(ids.len()))
+            .map(|_| scope.spawn(worker))
+            .collect();
+        for handle in workers {
+            match handle.join() {
+                Ok(Ok(done)) => {
+                    for (index, detail) in done {
+                        details[index] = detail;
+                    }
+                }
+                Ok(Err(reason)) => failed = failed.or(Some(reason)),
+                Err(_) => failed = failed.or(Some("facts unavailable")),
+            }
+        }
+    });
+    match failed {
+        Some(reason) => Err(reason),
+        None if started.elapsed() > time => Err("facts unavailable"),
+        None => Ok(details),
+    }
 }
 
 fn encoded(text: &str) -> String {

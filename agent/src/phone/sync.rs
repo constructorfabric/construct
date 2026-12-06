@@ -41,6 +41,9 @@
 //!   A profile of more than 1000 nodes is cut there. A profile that cannot be read in full now
 //!   (an error, or too slow) fails the command, like the facts, and the phone asks again; a copy
 //!   with a gap would keep it under the same token.
+//!   The facts and the profile are read from the gear once for all the pages of a pass, and
+//!   kept while the version of the profile stays the same, so that a big profile is not read
+//!   again for each page within the time a phone waits for one.
 //! * `sync-chats`: one `chat` item per chat, whoever started it (`id`, `title`, `started`, `origin`
 //!   and `count` of its items). `origin` says where the chat was started: `computer`, `phone` (a
 //!   phone pushed it first) or `continued` (the computer's chat, continued on the phone: see
@@ -941,6 +944,16 @@ pub struct Engine {
     erasures: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     counted: std::sync::atomic::AtomicUsize,
     page_time: Duration,
+    /// The facts read last, kept while the profile stays at the version they were read at.
+    facts_kept: Mutex<Option<KeptFacts>>,
+}
+
+/// The facts of one read, with what they stand for: the version of the profile they were read
+/// at and how many erasures had begun by then.
+struct KeptFacts {
+    version: u64,
+    erasures: u64,
+    read: Arc<FactsRead>,
 }
 
 impl Engine {
@@ -954,6 +967,7 @@ impl Engine {
             erasures: None,
             counted: std::sync::atomic::AtomicUsize::new(0),
             page_time: PAGE_TIME,
+            facts_kept: Mutex::new(None),
         }
     }
 
@@ -1084,8 +1098,37 @@ impl Engine {
         }
     }
 
+    /// The facts, read from the data once for every page of a pass.
+    ///
+    /// A pass over the facts is several requests, and each one needs the same read; a person with
+    /// a big profile cannot be read again for each page within a phone's wait. The read is kept
+    /// while the version of the profile (which is also what the token stands for) and the number
+    /// of erasures are the ones it was read at, and a read that comes while another is going on
+    /// waits for it. A profile with no version is read for each request, as there is nothing to
+    /// tell that it did not change.
+    fn facts_read(&self) -> Result<Arc<FactsRead>, Reason> {
+        let mut kept = crate::sync::lock(&self.facts_kept);
+        let now = self.data.facts_version()?;
+        let erasures = self.erasure_count();
+        if let (Some(version), Some(held)) = (now, kept.as_ref())
+            && held.version == version
+            && held.erasures == erasures
+        {
+            return Ok(Arc::clone(&held.read));
+        }
+        let read = Arc::new(self.data.facts()?);
+        // Keyed by the version the read started at: when the facts moved on meanwhile, the next
+        // request sees a newer version and reads again.
+        *kept = read.version.map(|version| KeptFacts {
+            version,
+            erasures,
+            read: Arc::clone(&read),
+        });
+        Ok(read)
+    }
+
     fn facts(&self, ask: &Ask) -> Value {
-        let Ok(read) = self.data.facts() else {
+        let Ok(read) = self.facts_read() else {
             return failure("facts unavailable");
         };
         let token = token("facts", &Self::facts_basis(&read));

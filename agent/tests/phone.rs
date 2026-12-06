@@ -1495,6 +1495,8 @@ mod sync {
         inner: Mutex<Inner>,
         broken: AtomicBool,
         reads: AtomicUsize,
+        /// How many times the whole facts were read (a read of the version alone is not one).
+        fact_reads: AtomicUsize,
         /// The pushes of chats the engine handed over, in order.
         pushes: Mutex<Vec<Push>>,
     }
@@ -1562,6 +1564,7 @@ mod sync {
                 }),
                 broken: AtomicBool::new(false),
                 reads: AtomicUsize::new(0),
+                fact_reads: AtomicUsize::new(0),
                 pushes: Mutex::new(Vec::new()),
             })
         }
@@ -1583,12 +1586,18 @@ mod sync {
     impl Data for Fake {
         fn facts(&self) -> Result<FactsRead, Reason> {
             self.check()?;
+            self.fact_reads.fetch_add(1, Ordering::SeqCst);
             let inner = self.inner.lock().unwrap();
             Ok(FactsRead {
                 version: inner.version,
                 facts: inner.facts.clone(),
                 profile: inner.profile.clone(),
             })
+        }
+
+        fn facts_version(&self) -> Result<Option<u64>, Reason> {
+            self.check()?;
+            Ok(self.inner.lock().unwrap().version)
         }
 
         fn chats(&self) -> Result<Vec<ChatRead>, Reason> {
@@ -2180,6 +2189,179 @@ mod sync {
             Ok(Some(json!({})))
         });
         assert!(read_profile(&slow, Duration::from_millis(5)).is_err());
+    }
+
+    #[test]
+    fn the_nodes_of_the_profile_are_read_at_once_in_the_order_of_the_list() {
+        use construct_agent::phone::live::read_profile;
+        let in_flight = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let calls = AtomicUsize::new(0);
+        let gear = stub(40, |id| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(10));
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            Ok((id != "n7").then(|| json!({"id": id})))
+        });
+        let read = read_profile(&gear, Duration::from_secs(60)).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 40, "every node is read once");
+        let most = most.load(Ordering::SeqCst);
+        assert!((2..=8).contains(&most), "{most} nodes were read at once");
+        // The nodes keep the gear's order, the gone one is left out, and each node has its own read.
+        let ids: Vec<&str> = read
+            .nodes
+            .iter()
+            .map(|n| n["fact_id"].as_str().unwrap())
+            .collect();
+        let expected: Vec<String> = (0..40)
+            .filter(|i| *i != 7)
+            .map(|i| format!("n{i}"))
+            .collect();
+        assert_eq!(ids, expected);
+        assert_eq!(read.details.len(), 39);
+        assert!(read.details.iter().all(|(id, d)| d["id"] == id.as_str()));
+    }
+
+    #[test]
+    fn a_node_that_fails_stops_the_others_from_starting() {
+        use construct_agent::phone::live::read_profile;
+        let calls = AtomicUsize::new(0);
+        let gear = stub(200, |id| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            if id == "n0" {
+                return Err("facts unavailable");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            Ok(Some(json!({})))
+        });
+        assert!(read_profile(&gear, Duration::from_secs(60)).is_err());
+        let calls = calls.load(Ordering::SeqCst);
+        assert!(
+            calls < 50,
+            "{calls} of 200 nodes were read after the failure"
+        );
+    }
+
+    /// An engine over the made-up data, with the erasures counted by the returned number.
+    fn engine_over(fake: &Arc<Fake>) -> (Engine, Arc<std::sync::atomic::AtomicU64>) {
+        let erasures = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let engine = Engine::new(
+            Arc::clone(fake) as Arc<dyn Data>,
+            Arc::new(Zone(chrono_tz::Europe::Berlin, "Europe/Berlin".into())),
+        )
+        .with_erasing(
+            Arc::new(|| false),
+            Arc::new({
+                let erasures = Arc::clone(&erasures);
+                move || erasures.load(Ordering::SeqCst)
+            }),
+        );
+        (engine, erasures)
+    }
+
+    /// Every page of `sync-facts`, with the token of the first one held to, as a phone asks.
+    fn facts_pages(engine: &Engine) -> (usize, Value) {
+        let mut after = 0;
+        let mut token = Value::Null;
+        let mut pages = 0;
+        loop {
+            let mut ask = json!({"cmd": "sync-facts", "after": after});
+            if !token.is_null() {
+                ask["token"] = token.clone();
+            }
+            let reply = engine.answer(&ask);
+            assert_eq!(reply["ok"], true, "{reply}");
+            pages += 1;
+            token = reply["token"].clone();
+            match reply["next"].as_u64() {
+                Some(next) => after = usize::try_from(next).unwrap(),
+                None => return (pages, reply),
+            }
+        }
+    }
+
+    #[test]
+    fn the_pages_of_one_pass_over_the_facts_read_them_once_for_a_version() {
+        let fake = Fake::new();
+        fake.change(|d| {
+            d.facts = (0..300)
+                .map(|i| fact(&format!("f{i}"), &"x".repeat(100)))
+                .collect();
+        });
+        let (engine, erasures) = engine_over(&fake);
+        let reads = || fake.fact_reads.load(Ordering::SeqCst);
+
+        let (pages, _) = facts_pages(&engine);
+        assert!(pages > 2, "the test needs several pages, got {pages}");
+        assert_eq!(reads(), 1, "{pages} pages, one read");
+        // The check that follows, and a phone that comes again with nothing changed, read nothing.
+        let _ = engine.answer(&json!({"cmd": "sync-check"}));
+        facts_pages(&engine);
+        assert_eq!(reads(), 1);
+
+        // A new version of the profile is read again, once, and its facts are the ones given.
+        fake.change(|d| {
+            d.version = Some(2);
+            d.facts.truncate(100);
+        });
+        let (_, last) = facts_pages(&engine);
+        assert_eq!(reads(), 2);
+        assert!(
+            last["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["kind"] == "fact")
+        );
+
+        // So is a read after an erasure began, though the version did not move.
+        erasures.fetch_add(1, Ordering::SeqCst);
+        facts_pages(&engine);
+        assert_eq!(reads(), 3);
+        facts_pages(&engine);
+        assert_eq!(reads(), 3);
+    }
+
+    #[test]
+    fn a_pass_that_meets_a_new_version_is_told_it_changed_and_the_next_one_is_whole() {
+        let fake = Fake::new();
+        fake.change(|d| {
+            d.facts = (0..300)
+                .map(|i| fact(&format!("f{i}"), &"x".repeat(100)))
+                .collect();
+        });
+        let (engine, _) = engine_over(&fake);
+        let first = engine.answer(&json!({"cmd": "sync-facts", "after": 0}));
+        let (token, next) = (first["token"].clone(), first["next"].clone());
+        assert!(next.is_number());
+        fake.change(|d| {
+            d.version = Some(2);
+            d.facts.pop();
+        });
+        let second = engine.answer(&json!({"cmd": "sync-facts", "after": next, "token": token}));
+        assert_eq!(second["changed"], true, "{second}");
+        assert_eq!(second["items"], json!([]));
+        let (_, last) = facts_pages(&engine);
+        assert_ne!(last["token"], token);
+        assert_eq!(fake.fact_reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_profile_with_no_version_is_read_for_each_page() {
+        let fake = Fake::new();
+        fake.change(|d| {
+            d.version = None;
+            d.facts = (0..300)
+                .map(|i| fact(&format!("f{i}"), &"x".repeat(100)))
+                .collect();
+        });
+        let (engine, _) = engine_over(&fake);
+        let (pages, _) = facts_pages(&engine);
+        assert!(pages > 2);
+        // Nothing tells that such a profile did not change between two pages, so none is kept.
+        assert_eq!(fake.fact_reads.load(Ordering::SeqCst), pages);
     }
 
     #[tokio::test]
