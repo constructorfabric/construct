@@ -292,6 +292,12 @@ pub struct Uses {
     pub skills: Vec<String>,
     /// How the person usually works, one sentence each.
     pub preferences: Vec<String>,
+    /// The skill that creates a ticket and the one that refines a task, found among all the
+    /// skills, before the list is cut. Not part of the preview.
+    #[serde(skip)]
+    pub create_skill: Option<String>,
+    #[serde(skip)]
+    pub refine_skill: Option<String>,
 }
 
 impl Context {
@@ -310,6 +316,8 @@ impl Context {
         }
         skills.sort();
         skills.dedup();
+        let create_skill = skill_like(&skills, CREATE_SKILLS).map(str::to_owned);
+        let refine_skill = skill_like(&skills, REFINE_SKILLS).map(str::to_owned);
         skills.truncate(MAX_SKILLS);
         let preferences = self
             .patterns
@@ -321,6 +329,8 @@ impl Context {
         Uses {
             skills,
             preferences,
+            create_skill,
+            refine_skill,
         }
     }
 }
@@ -428,6 +438,14 @@ pub fn choose_folder(suggestion: &Suggestion, context: &Context) -> Option<PathB
         })
 }
 
+const CREATE_SKILLS: &[&str] = &["create-ticket", "create-task", "create-issue"];
+const REFINE_SKILLS: &[&str] = &[
+    "refine-task",
+    "refine-ticket",
+    "refine-issue",
+    "refine-story",
+];
+
 /// The name of the first skill in `skills` that has one of `needles` in it.
 fn skill_like<'a>(skills: &'a [String], needles: &[&str]) -> Option<&'a str> {
     skills
@@ -491,19 +509,8 @@ pub fn prompt(
         }
     }
     out.push_str("\n## The person's own skills for tickets\n\n");
-    let create = skill_like(
-        &uses.skills,
-        &["create-ticket", "create-task", "create-issue"],
-    );
-    let refine = skill_like(
-        &uses.skills,
-        &[
-            "refine-task",
-            "refine-ticket",
-            "refine-issue",
-            "refine-story",
-        ],
-    );
+    let create = uses.create_skill.as_deref();
+    let refine = uses.refine_skill.as_deref();
     match create {
         Some(name) => {
             let _ = writeln!(

@@ -1393,3 +1393,28 @@ async fn a_folder_without_such_skills_is_told_to_say_so_and_not_to_work_around_i
     }
     assert!(!prompt.contains("use the skill `"), "{prompt}");
 }
+
+#[tokio::test]
+async fn the_ticket_skills_are_found_even_when_the_list_is_cut() {
+    let rig = Rig::new().await;
+    let folder = rig.atlas.join(".claude");
+    // More skills than the list keeps, all sorting before the two that matter.
+    for n in 0..60 {
+        skill(&folder, &format!("a-skill-{n:02}"));
+    }
+    skill(&folder, "z-create-ticket");
+    skill(&folder, "z-refine-task");
+    let uses = rig.context().uses(Some(&rig.atlas));
+    assert!(!uses.skills.iter().any(|s| s.starts_with("z-")));
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let prompt = rig.stdin();
+    assert!(
+        prompt.contains("use the skill `z-create-ticket`"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("use the skill `z-refine-task`"), "{prompt}");
+    assert!(!prompt.contains("has no skill"), "{prompt}");
+}
