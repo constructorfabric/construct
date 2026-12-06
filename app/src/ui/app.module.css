@@ -532,6 +532,17 @@
   justify-content: space-between;
 }
 
+/* The bar of My tracker: closer rows than the other toolbars, and a little more room below it. */
+.trackerBar {
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-1);
+}
+
+/* The Day / Week switch is a group on the colour of the cards, as in the design. */
+.trackerTabs {
+  --muted: var(--card);
+}
+
 .toolbarGroup {
   align-items: center;
   display: flex;
@@ -985,8 +996,7 @@
   overflow-wrap: anywhere;
 }
 
-.drillContent.drillContent,
-.reportContent.reportContent {
+.drillContent.drillContent {
   max-width: min(64rem, calc(100% - 2rem));
 }
 
@@ -1196,10 +1206,29 @@
   gap: var(--space-4);
 }
 
+.taskTools {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  justify-content: space-between;
+}
+
 .taskFilters {
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+
+/* The actions stay at the end of the toolbar, also when they wrap under the filters. */
+.taskActions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  margin-left: auto;
 }
 
 .taskRow {
@@ -1298,20 +1327,6 @@
 /* The title keeps the place it has on every page; the switch sits level with its top. */
 .trackerHead {
   align-items: flex-start;
-}
-
-.reportBody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-height: min(34rem, 60vh);
-  overflow-y: auto;
-}
-
-.reportSection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
 }
 
 .suggestionGroup {

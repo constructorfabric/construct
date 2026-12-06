@@ -75,8 +75,6 @@ export type DashboardState =
        * the stored switch says, else `on` or `off`. `on` when the agent did not say.
        */
       readonly screen: ScreenState;
-      /** When the numbers on show were counted. */
-      readonly updatedAt: Date | null;
     };
 
 type File = {
@@ -248,7 +246,6 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
     collecting: boolean;
     screen: ScreenState;
     failure: string | null;
-    updatedAt: Date;
   } | null>(null);
   useEffect(() => {
     if (document === null) {
@@ -289,8 +286,6 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
           good = whole;
           const text = JSON.stringify([entries, settings]);
           if (text === shown) {
-            // The same numbers, counted again: only the time of the count is new.
-            setLoaded((now) => (now?.shape === shape ? { ...now, updatedAt: new Date() } : now));
             return;
           }
           shown = text;
@@ -301,7 +296,6 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
             collecting: settings.ok && settings.collection.enabled,
             screen: screenStateOf(settings),
             failure: settings.ok ? null : settings.error,
-            updatedAt: new Date(),
           });
         },
         (error: unknown) => {
@@ -316,7 +310,6 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
               collecting: true,
               screen: 'on',
               failure: lostAgent(error),
-              updatedAt: new Date(),
             });
           }
         },
@@ -345,7 +338,6 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
         numbers: new Map(),
         collecting: true,
         screen: 'on',
-        updatedAt: null,
       };
     }
     // Numbers of the same page, counted before a project was hidden or renamed, stay on show
@@ -363,7 +355,6 @@ export function useDashboard(day: Date, view: TrackerView = 'week'): DashboardCo
       numbers: loaded.numbers,
       collecting: loaded.collecting,
       screen: loaded.screen,
-      updatedAt: loaded.updatedAt,
     };
   })();
   return { state, document, change, failure, dismissFailure };

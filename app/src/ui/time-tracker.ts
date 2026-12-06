@@ -8,7 +8,7 @@ import type {
   Widget,
 } from '../dashboard-protocol';
 import { t } from '../translation';
-import { mondayOf, periodAnchor, periodDays } from './dashboard-period';
+import { mondayOf } from './dashboard-period';
 
 /** Whether the page counts a day or a week: the Day / Week switch of the Time tracker. */
 export type TrackerView = 'day' | 'week';
@@ -255,22 +255,6 @@ export function trackerTime(minutes: number): string {
   return rest === 0
     ? t('TimeTracker.Hours', { hours: Math.floor(minutes / 60) })
     : t('TimeTracker.HoursMinutes', { hours: Math.floor(minutes / 60), minutes: rest });
-}
-
-/**
- * The labels (`2026-11-23`) of the days a Time tracker block counted: its period, counted from the
- * day the page stands on as the page counts it (`periodAnchor`), which is not the chosen day on a
- * page that counts weeks.
- */
-export function blockDays(
-  document: DashboardDocument,
-  widget: Widget,
-  day: Date,
-  view: TrackerView,
-): string[] {
-  return periodDays(trackerPeriod(widget, view), periodAnchor(document, day, view)).map(
-    (one) => one.label,
-  );
 }
 
 /** `3 occurrences`, `1 occurrence`: how many sessions an activity was recorded from. */

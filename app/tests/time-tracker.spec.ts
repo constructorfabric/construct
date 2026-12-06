@@ -268,7 +268,7 @@ test('the Time tracker shows the week: time spent by projects and the tasks', as
 }) => {
   const agent = newAgent();
   await withAgent(session, agent, async (page) => {
-    await expect(page.getByRole('heading', { name: 'Time tracker', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'My tracker', level: 1 })).toBeVisible();
     await expect(page.locator('#dashboard-period')).toHaveText('This week · Nov 16 – Nov 22');
     await expect(page.locator('#value-time-spent')).toHaveText('22 h');
     const rows = page.locator('#spent-time-spent li');
@@ -277,8 +277,9 @@ test('the Time tracker shows the week: time spent by projects and the tasks', as
     await expect(rows.first()).toContainText('2 tasks');
     await expect(rows.first()).toContainText('9 h 30 min · 43%');
     await expect(rows.nth(2)).toContainText('4 h · 18%');
-    // The clock stands at 10:00 and may move on a minute while the page is counted again.
-    await expect(page.locator('#tracker-updated')).toHaveText(/^Updated 10:0\d$/);
+    // The head carries the name, the period and the switch: no update time, no report button.
+    await expect(page.getByText(/^Updated /)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Report for the lead' })).toHaveCount(0);
 
     // The same time, added up by activity types and by tickets: each way adds up to the total.
     for (const [by, count] of [
@@ -316,7 +317,13 @@ test('the Day switch counts one day and the arrows step by a day', async ({ sess
   const agent = newAgent();
   await withAgent(session, agent, async (page) => {
     await expect(page.locator('#value-time-spent')).toHaveText('22 h');
+    // The switch is one group of tabs, the open view selected.
+    const tabs = page.getByRole('tablist', { name: 'Day or week' });
+    await expect(tabs.getByRole('tab')).toHaveText(['Day', 'Week']);
+    await expect(tabs.getByRole('tab', { name: 'Week' })).toHaveAttribute('aria-selected', 'true');
     await page.locator('#tracker-view-day').click();
+    await expect(tabs.getByRole('tab', { name: 'Day' })).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.getByRole('tab', { name: 'Week' })).toHaveAttribute('aria-selected', 'false');
     await expect(page.locator('#dashboard-period')).toHaveText('Today · Wed, Nov 18');
     await expect(page.locator('#value-time-spent')).toHaveText('5 h 10 min');
     await expect(page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' })).toHaveCount(5);
@@ -370,7 +377,11 @@ test('Export CSV gives a row for each task and the totals by project and by acti
   await withAgent(session, newAgent(), async (page) => {
     await expect(page.locator('#value-time-spent')).toHaveText('22 h');
     await stubDownload(page);
-    await page.locator('#tracker-export').click();
+    // The button stands in the Tasks toolbar, with the download icon, not in the page head.
+    const exportButton = page.locator('#widget-tasks #tracker-export');
+    await expect(exportButton).toHaveText('Export CSV');
+    await expect(exportButton.locator('svg')).toHaveCount(1);
+    await exportButton.click();
     const { bytes, text } = await page.evaluate(async () => {
       const blobs = Reflect.get(window, 'exported') as Blob[];
       const blob = blobs[0];
@@ -516,110 +527,6 @@ test('the page shows the time spent as bars that add up to the total, in the Wee
   });
 });
 
-test('the report for the lead has every part and no message text', async ({ session }) => {
-  const matched: readonly Task[] = [
-    ...weekTasks,
-    {
-      name: 'Hotfix for the payment partner',
-      project: 'Mobile app',
-      activity: 'Urgent request',
-      ticket: 'MOB-230',
-      minutes: 90,
-    },
-    {
-      name: 'Call the printer back',
-      project: 'Team',
-      activity: 'Urgent request',
-      ticket: '',
-      minutes: 30,
-      sessions: 2,
-    },
-    // Work of an activity of the common list: it has occurrences and a target.
-    {
-      name: 'Size the market | *draft*',
-      project: 'Strategy',
-      activity: 'Market analysis',
-      ticket: 'STR-4',
-      minutes: 45,
-      sessions: 3,
-    },
-  ];
-  await withAgent(session, newAgent({ matched }), async (page) => {
-    await expect(page.locator('#value-time-spent')).toHaveText('24 h 45 min');
-    await stubDownload(page);
-    await page.locator('#tracker-report').click();
-    const body = page.locator('#report-body');
-    for (const id of ['tasks', 'activities', 'urgent', 'meetings', 'unassigned']) {
-      await expect(body.locator(`#report-${id}`)).toBeVisible();
-    }
-    await expect(body.locator('#report-urgent')).toContainText('Urgent request 1');
-    await expect(body.locator('#report-urgent')).toContainText('2 h');
-    await expect(body.locator('#report-urgent')).not.toContainText('payment partner');
-    await expect(body.locator('#report-meetings')).toContainText('3 h 30 min');
-    // No-ticket work, an urgent request included, with its title hidden here as well.
-    await expect(body.locator('#report-unassigned')).toContainText('Urgent request 2');
-    await expect(body.locator('#report-unassigned')).not.toContainText('printer');
-    await expect(body.locator('#report-activities')).toContainText('Target: Once');
-    await expect(body.locator('#report-activities')).toContainText('3 occurrences · 45 min');
-    await screenshotBothThemes(page, 'time-tracker-report');
-    await body.locator('#report-urgent').scrollIntoViewIfNeeded();
-    await screenshotBothThemes(page, 'time-tracker-report-urgent');
-    await page.locator('#report-download').click();
-    const text = await page.evaluate(
-      async () => (await (Reflect.get(window, 'exported') as Blob[])[0]?.text()) ?? '',
-    );
-    // The file has the sections of the preview.
-    for (const heading of [
-      '# Time report, 2026-11-16 to 2026-11-22',
-      'Total: 24 h 45 min',
-      '## Time by activity',
-      '## Time by project',
-      '## Tasks: 22 h 45 min',
-      '## Activities',
-      '### Identify the opportunity (target: Once)',
-      '## Urgent requests: 2 h',
-      '## Meetings: 3 h 30 min',
-      '## Unassigned time (no ticket): 4 h 5 min',
-    ]) {
-      expect(text).toContain(heading);
-    }
-    expect(text).toContain('| Urgent request 1 | Mobile app | Urgent request | 1 h 30 min |');
-    expect(text).toContain('| Market analysis | 3 | 45 min |');
-    expect(text).toContain(
-      '| Size the market \\| \\*draft\\* | Strategy | Market analysis | 45 min |',
-    );
-    expect(text).not.toContain('payment partner');
-    expect(text).not.toContain('printer');
-    expect(await page.evaluate(() => Reflect.get(window, 'exportedName'))).toBe(
-      'time-tracker-report-2026-11-16-to-2026-11-22.md',
-    );
-    // With the titles asked for, they come.
-    await page.getByRole('switch', { name: 'Name urgent requests by their titles' }).click();
-    await expect(body.locator('#report-urgent')).toContainText('Hotfix for the payment partner');
-    await body.locator('#report-urgent').scrollIntoViewIfNeeded();
-    await screenshotBothThemes(page, 'time-tracker-report-titles');
-  });
-});
-
-test('the report of the Day view names that day', async ({ session }) => {
-  await withAgent(session, newAgent(), async (page) => {
-    await page.locator('#tracker-view-day').click();
-    await expect(page.locator('#value-time-spent')).toHaveText('5 h 10 min');
-    await stubDownload(page);
-    await page.locator('#tracker-report').click();
-    await expect(page.getByRole('dialog')).toContainText('Report for the lead, 2026-11-18');
-    await page.locator('#report-download').click();
-    const text = await page.evaluate(
-      async () => (await (Reflect.get(window, 'exported') as Blob[])[0]?.text()) ?? '',
-    );
-    expect(text).toContain('# Time report, 2026-11-18\n');
-    expect(text).toContain('Total: 5 h 10 min');
-    expect(await page.evaluate(() => Reflect.get(window, 'exportedName'))).toBe(
-      'time-tracker-report-2026-11-18.md',
-    );
-  });
-});
-
 test('the page waits while the agent reads the history', async ({ session }) => {
   const release = gate();
   const agent = newAgent({ hold: release.promise });
@@ -635,7 +542,8 @@ test('a week with no time says there is nothing to show', async ({ session }) =>
   await withAgent(session, newAgent({ empty: true }), async (page) => {
     await expect(page.locator('#dashboard-empty')).toBeVisible();
     await expect(page.getByText('Nothing to show')).toBeVisible();
-    await expect(page.locator('#tracker-export')).toBeDisabled();
+    // The export belongs to the Tasks toolbar, and an empty week has no Tasks card.
+    await expect(page.locator('#tracker-export')).toHaveCount(0);
     await screenshotBothThemes(page, 'time-tracker-nothing');
   });
 });
@@ -757,6 +665,12 @@ test('the Time tracker shows the common activities with time and occurrences', a
     );
     // An unclear occurrence is marked for review.
     await expect(list.locator('li', { hasText: 'Market analysis' })).toContainText('Needs review');
+    // The task information of the same work carries no such label.
+    const unclear = page.locator('#tasks-tasks li', {
+      hasText: 'Size the reading market in Poland',
+    });
+    await expect(unclear).toHaveCount(1);
+    await expect(page.locator('#tasks-tasks')).not.toContainText('Needs review');
     // An activity with no work is left out, and so is a group with none.
     await expect(list.locator('li', { hasText: 'Trend identification' })).toHaveCount(0);
     await expect(list.getByText('Not recorded')).toHaveCount(0);

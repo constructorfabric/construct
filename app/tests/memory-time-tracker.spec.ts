@@ -97,7 +97,7 @@ test('Memory lists the projects and activities the Time tracker counted, under i
     async (page) => {
       host.announce();
       await page.getByRole('button', { name: 'My tracker', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Time tracker', level: 1 })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'My tracker', level: 1 })).toBeVisible();
       const rows = page.locator('#spent-time-spent li');
       await expect(rows).toHaveCount(2);
       // The projects of the Time tracker's rows are the cards of Memory.

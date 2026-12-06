@@ -33,7 +33,6 @@ import { countsDay, mondayOf, pageLabel, periodAnchor } from './dashboard-period
 import { missingGrants } from '../screen-grants';
 import { sourceWidgets, sourcesUsed, gridWidgets } from './dashboard-source';
 import { useDashboard } from './useDashboard';
-import { exportBlock } from './TimeTracker';
 import { TrackerToolbar } from './TrackerToolbar';
 import { hasTracker, isTrackerWidget } from './time-tracker';
 import type { TrackerView } from './time-tracker';
@@ -482,8 +481,6 @@ export function DashboardPage({
       <TrackerToolbar
         view={view}
         day={day}
-        exported={state.kind === 'ready' ? exportBlock(document, state.numbers, view, day) : null}
-        updatedAt={state.kind === 'ready' ? state.updatedAt : null}
         onView={(next) => {
           // A period of the other kind starts from today.
           setView(next);
