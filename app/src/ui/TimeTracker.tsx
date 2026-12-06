@@ -22,7 +22,6 @@ import {
   distinct,
   filterTasks,
   noTicket,
-  percent,
   segmentColour,
   shownBy,
   spentByValues,
@@ -249,7 +248,7 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                             </span>
                           </span>
                           <span className={styles.spentNumber}>
-                            {trackerTime(row.minutes)} · {percent(row.minutes, total)}%
+                            {trackerTime(row.minutes)} · {row.share}%
                           </span>
                         </li>
                       );

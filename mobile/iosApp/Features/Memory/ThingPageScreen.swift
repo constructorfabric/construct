@@ -18,6 +18,7 @@ struct ThingPageScreen: View {
                 LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.none) {
                     ThingHeader(page: page)
                     details
+                    tracked
                     commitments(title: "Actions", items: page.actions)
                     commitments(title: "Promises", items: page.promises)
                     commitments(title: "Follow-ups", items: page.followUps)
@@ -50,6 +51,34 @@ struct ThingPageScreen: View {
             ThingSection(title: "Details") {
                 ForEach(Array(page.rows.enumerated()), id: \.offset) { _, row in
                     ThingLine(label: row.label, value: row.value)
+                }
+            }
+        }
+    }
+
+    /// What the Time tracker counted: its tasks, then the things it links to, each with its time.
+    @ViewBuilder private var tracked: some View {
+        if let tracked = page.tracked {
+            if tracked.trackerOnly {
+                ThingSection(title: TrackedText.badge) { ThingNote(text: TrackedText.trackerOnlyNote) }
+            }
+            if !tracked.tasks.isEmpty {
+                ThingSection(title: TrackedText.tasksTitle) {
+                    FoldedRows(items: tracked.tasks) { task in
+                        ThingEntry(name: task.name, detail: TrackedText.details(task))
+                    }
+                }
+            }
+            ForEach(tracked.linked, id: \.kind) { group in
+                ThingSection(title: TrackedText.linkedTitle(group.kind)) {
+                    FoldedRows(items: group.links) { link in
+                        let time = TrackedText.time(link.minutes)
+                        if let id = link.id {
+                            ThingLink(name: link.name, detail: time, id: id, open: open)
+                        } else {
+                            ThingEntry(name: link.name, detail: time)
+                        }
+                    }
                 }
             }
         }
@@ -140,6 +169,7 @@ private struct ThingHeader: View {
                     .font(.system(size: ConstructTheme.TextSize.secondary))
                     .foregroundColor(ConstructTheme.color(.destructive))
             }
+            if let tracked = page.tracked { ThingNote(text: "Time tracker: \(TrackedText.weeks(tracked.weeks))") }
             if let changed = page.changed { ThingNote(text: "Changed \(MemoryText.ago(changed))") }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -150,6 +180,26 @@ private struct ThingHeader: View {
 }
 
 /// A titled block of the page, with a line under it.
+/// The first rows of a list of what the Time tracker counted, and a button that shows the others, as the computer's
+/// page does.
+private struct FoldedRows<Item, Row: View>: View {
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+    @State private var all = false
+
+    var body: some View {
+        let hidden = items.count - Int(TrackedPartKt.TRACKED_SHOWN)
+        let shown = all || hidden <= 0 ? items : Array(items.prefix(Int(TrackedPartKt.TRACKED_SHOWN)))
+        ForEach(Array(shown.enumerated()), id: \.offset) { _, item in row(item) }
+        if hidden > 0 {
+            Button(all ? TrackedText.showLess : TrackedText.showMore(hidden)) { all.toggle() }
+                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
+                .foregroundColor(ConstructTheme.color(.linkForeground))
+                .frame(minHeight: ConstructTheme.ControlSize.touch)
+        }
+    }
+}
+
 private struct ThingSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
@@ -218,6 +268,24 @@ private struct ThingNote: View {
         Text(text)
             .font(.system(size: ConstructTheme.TextSize.secondary))
             .foregroundColor(ConstructTheme.color(.mutedForeground))
+    }
+}
+
+/// A name with a quiet line under it, for a thing with no page.
+private struct ThingEntry: View {
+    let name: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.none) {
+            Text(name)
+                .font(.system(size: ConstructTheme.TextSize.body))
+                .foregroundColor(ConstructTheme.color(.foreground))
+            if !detail.isEmpty { ThingNote(text: detail) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, ConstructTheme.Space.extraSmall)
+        .accessibilityElement(children: .combine)
     }
 }
 

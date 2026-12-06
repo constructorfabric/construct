@@ -75,7 +75,7 @@ final class MemoryLayoutTests: XCTestCase {
         let thing = ThingPage(
             id: "p", kind: "project", space: .work, name: "Launch", status: "", summary: "", overdue: 0, dueSoon: 0,
             changed: nil, todayYear: 2026, rows: [], actions: [], promises: [], followUps: [], decisions: [],
-            questions: [], metrics: [], working: [], related: [], learnedFrom: []
+            questions: [], metrics: [], working: [], related: [], learnedFrom: [], tracked: nil
         )
         let open = MemoryState(loading: true, facts: [], failure: "no", space: .work, tabs: [], kind: nil, search: "",
                                rows: [], nothingLearned: false, page: thing)

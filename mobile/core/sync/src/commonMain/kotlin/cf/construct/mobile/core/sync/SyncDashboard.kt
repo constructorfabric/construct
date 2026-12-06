@@ -118,11 +118,7 @@ internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
             totalMinutes = answer.minutes("total_minutes").required(),
             sessionCount = answer.number("session_count").required(),
             days = answer.items("days").map(::dayMinutes),
-            tasks =
-                answer.items("tasks").let { raw ->
-                    val whole = wholeMinutes(raw.map { it.decimal("minutes") ?: 0.0 }, answer.minutes("total_minutes"))
-                    raw.map(::trackerTask).mapIndexed { index, task -> task.copy(minutes = whole[index]) }
-                },
+            tasks = tasksOf(answer.items("tasks"), answer.minutes("total_minutes")),
             // An entry of the common list without a name or a group is left out.
             activities =
                 answer.items("activities").mapNotNull { activity ->
@@ -145,7 +141,7 @@ internal fun timeTrackerPeriod(item: JsonObject): TimeTrackerPeriod? =
         )
     }
 
-private fun trackerTask(task: JsonObject) =
+internal fun trackerTask(task: JsonObject) =
     TrackerTask(
         name = task.text("name").required(),
         product = task.text("product").required(),

@@ -31,6 +31,9 @@ private const val MINUTES_PER_HOUR = 60
 private const val HOURS_PER_DAY = 24
 private const val DAYS_PER_WEEK = 7
 private const val TWO_WEEKS = 14
+
+/** A row's next is fresh when due at most this many days ago, or with no day and saved at most this long ago. */
+private const val FRESH_DAYS = 14
 private const val TWO_MONTHS = 60
 
 internal fun MemoryFact.isThing(): Boolean = entityKind in thingKinds
@@ -49,20 +52,18 @@ private fun MemoryFact.text(key: String): String = fields().text(key)
 /** The things of the copy that a tab can list, with the things each one owns. */
 internal class Book(
     facts: List<MemoryFact>,
-    tracked: Tracked? = null,
+    private val tracked: Tracked? = null,
 ) {
-    val things: List<MemoryFact> =
-        facts.filter { it.isThing() }.let {
-            if (tracked ==
-                null
-            ) {
-                it
-            } else {
-                inLineWith(it, tracked)
-            }
-        }
+    private val lined: Lined? = tracked?.let { inLineWith(facts.filter { it.isThing() }, it) }
+    val things: List<MemoryFact> = lined?.things ?: facts.filter { it.isThing() }
     private val owned: Map<String, List<MemoryFact>> =
         facts.filter { !it.isThing() && it.owner != null }.groupBy { it.owner.orEmpty() }
+    private val ids: Map<TrackedRef, String> =
+        lined
+            ?.counted
+            .orEmpty()
+            .entries
+            .associate { it.value to it.key }
 
     fun tabs(space: MemorySpace): List<MemoryTab> =
         tabKinds.getValue(space).mapNotNull { kind ->
@@ -83,6 +84,18 @@ internal class Book(
             .sortedBy { it.displayText().lowercase() }
     }
 
+    /** What the Time tracker counted for [thing]; null for a thing it did not count. */
+    fun part(thing: MemoryFact): TrackedPart? {
+        val ref = lined?.counted?.get(thing.factId)
+        return if (tracked == null ||
+            ref == null
+        ) {
+            null
+        } else {
+            partOf(tracked, ref.kind, ref.name) { kind, name -> ids[TrackedRef(kind, name)] }
+        }
+    }
+
     fun row(
         thing: MemoryFact,
         now: Instant,
@@ -91,36 +104,58 @@ internal class Book(
         val things = owned[thing.factId].orEmpty()
         val changed = (things.map { it.storedAt } + thing.storedAt).mapNotNull { parse(it) }.maxOrNull()
         val today = now.toLocalDateTime(zone).date
+        val part = part(thing)
+        val trackerOnly = thing.factId.startsWith(TRACKED_ONLY)
         return MemoryRow(
             id = thing.factId,
             kind = thing.entityKind,
             name = thing.displayText(),
+            summary = thing.summaryText(),
             // A person has no status: what they do is the line under their name.
             status = thing.text("status").ifEmpty { thing.text("profession") },
-            next = next(things, today),
+            next = next(things, today, zone),
             changedAt = (changed?.toString() ?: thing.storedAt),
             changed = changed?.let { ago(it, now, zone) },
+            weeks = part?.weeks,
+            peek = part?.takeIf { trackerOnly }?.peek(),
+            trackerOnly = trackerOnly,
         )
     }
 
+    /** The open item the row shows: the earliest due day first, the newest of those with none, and only a fresh one. */
     private fun next(
         entries: List<MemoryFact>,
         today: LocalDate,
+        zone: TimeZone,
     ): MemoryNext? {
         val open =
             entries
                 .filter { it.entityKind == "commitment" && !it.isDone() }
                 .mapNotNull { fact ->
                     val text = fact.text("text").ifEmpty { fact.text("title") }
-                    if (text.isEmpty()) null else text to day(fact.text("due"))
+                    val due = day(fact.text("due"))
+                    val stored = parse(fact.storedAt)
+                    val fresh =
+                        if (due != null) {
+                            due.daysUntil(today) <= FRESH_DAYS
+                        } else {
+                            stored != null && stored.toLocalDateTime(zone).date.daysUntil(today) <= FRESH_DAYS
+                        }
+                    if (text.isEmpty() || !fresh) null else OpenItem(text, due, stored)
                 }
-        // The earliest due day first; one with no day after those that have one.
-        val first = open.minWithOrNull(compareBy(nullsLast()) { it.second }) ?: return null
-        val due = first.second
-        val days = due?.let { today.daysUntil(it) }
-        return MemoryNext(first.first, due?.toString(), toneOf(days, done = false), days)
+        val first =
+            open.minWithOrNull(compareBy<OpenItem, LocalDate?>(nullsLast()) { it.due }.thenByDescending { it.stored })
+                ?: return null
+        val days = first.due?.let { today.daysUntil(it) }
+        return MemoryNext(first.text, first.due?.toString(), toneOf(days, done = false), days)
     }
 }
+
+private class OpenItem(
+    val text: String,
+    val due: LocalDate?,
+    val stored: Instant?,
+)
 
 private fun parse(time: String): Instant? = runCatching { Instant.parse(time) }.getOrNull()
 

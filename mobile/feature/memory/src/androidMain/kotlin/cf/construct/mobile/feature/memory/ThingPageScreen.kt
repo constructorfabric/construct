@@ -58,6 +58,7 @@ fun ThingPageScreen(
             ) {
                 item { Hero(page) }
                 summary(page)
+                tracked(page, onOpen)
                 commitments(page)
                 notes(page)
                 people(page, onOpen)
@@ -87,6 +88,7 @@ private fun Hero(page: ThingPage) {
                 if (page.status.isNotEmpty()) Badge(page.status, tone = statusTone(page.status), dot = true)
                 page.changed?.let { MetaText(agoText(it)) }
             }
+            page.tracked?.let { MetaText("Time tracker: ${weeksText(it.weeks)}") }
             dueCountsText(page.overdue, page.dueSoon)?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
@@ -115,6 +117,63 @@ private fun LazyListScope.summary(page: ThingPage) {
                 KeyValues(page.rows)
             }
         }
+    }
+}
+
+/** What the Time tracker counted: its tasks, then the things it links to, each with its time. */
+private fun LazyListScope.tracked(
+    page: ThingPage,
+    onOpen: (String) -> Unit,
+) {
+    val tracked = page.tracked ?: return
+    if (tracked.trackerOnly) item(key = page.id + "note") { MetaText(TRACKER_ONLY_NOTE) }
+    if (tracked.tasks.isNotEmpty()) {
+        item(key = page.id + "tasks") {
+            TitledCard("Tasks this week and last week") {
+                FoldedRows(tracked.tasks, page.id + "tasks") { task -> DesignRow(task.name, sub = taskDetails(task)) }
+            }
+        }
+    }
+    tracked.linked.forEach { group ->
+        item(key = page.id + "linked" + group.kind) {
+            TitledCard(linkedTitle(group.kind)) {
+                FoldedRows(group.links, page.id + "linked" + group.kind) { link ->
+                    val id = link.id
+                    DesignRow(
+                        link.name,
+                        trail = {
+                            TrailText(trackerTime(link.minutes))
+                            if (id != null) Chevron()
+                        },
+                        onClick = id?.let { { onOpen(it) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The first [TRACKED_SHOWN] rows of a list, and a row that shows the others, as the computer's page does. */
+@Composable
+private fun <T> FoldedRows(
+    items: List<T>,
+    key: String,
+    row: @Composable (T) -> Unit,
+) {
+    var full by rememberSaveable(key) { mutableStateOf(false) }
+    val hidden = items.size - TRACKED_SHOWN
+    val shown = if (full || hidden <= 0) items else items.take(TRACKED_SHOWN)
+    shown.forEachIndexed { index, item ->
+        if (index > 0) RowDivider()
+        row(item)
+    }
+    if (hidden > 0) {
+        RowDivider()
+        DesignRow(
+            if (full) "Show less" else "Show full history ($hidden more)",
+            titleColor = MaterialTheme.colorScheme.primary,
+            onClick = { full = !full },
+        )
     }
 }
 

@@ -145,9 +145,26 @@ struct MemoryContent: View {
     }
 }
 
-/// A thing: its name and when it last changed, its status, and the next open item with its due mark.
+/// A thing: its name and when it last changed, its summary, the time the Time tracker counted for it, its status, and
+/// the next open item with its due mark.
 private struct MemoryRowView: View {
     let row: MemoryRow
+
+    /// The time of each week and, for a thing only the Time tracker knows, its tasks and links.
+    @ViewBuilder private var trackedLines: some View {
+        if let weeks = row.weeks { MemoryLine(label: "Time", value: TrackedText.weeks(weeks)) }
+        if let peek = row.peek {
+            if !peek.tasks.isEmpty {
+                MemoryLine(label: "Tasks", value: TrackedText.peek(peek.tasks, more: peek.moreTasks))
+            }
+            ForEach(peek.linked, id: \.kind) { group in
+                MemoryLine(
+                    label: TrackedText.linkedTitle(group.kind),
+                    value: TrackedText.peek(group.links.map(TrackedText.link), more: group.more)
+                )
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: ConstructTheme.Space.extraSmall) {
@@ -162,7 +179,19 @@ private struct MemoryRowView: View {
                         .font(.system(size: ConstructTheme.TextSize.caption))
                         .foregroundColor(ConstructTheme.color(.mutedForeground))
                 }
+                if row.trackerOnly {
+                    Text(TrackedText.badge)
+                        .font(.system(size: ConstructTheme.TextSize.caption))
+                        .foregroundColor(ConstructTheme.color(.mutedForeground))
+                }
             }
+            if !row.summary.isEmpty {
+                Text(row.summary)
+                    .font(.system(size: ConstructTheme.TextSize.secondary))
+                    .foregroundColor(ConstructTheme.color(.foreground))
+                    .lineLimit(3)
+            }
+            trackedLines
             if !row.status.isEmpty {
                 Text(row.status)
                     .font(.system(size: ConstructTheme.TextSize.secondary))
@@ -177,6 +206,25 @@ private struct MemoryRowView: View {
         }
         .padding(.vertical, ConstructTheme.Space.small)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A quiet label with its value under it, kept to the width of the row.
+private struct MemoryLine: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.none) {
+            Text(label)
+                .font(.system(size: ConstructTheme.TextSize.caption))
+                .foregroundColor(ConstructTheme.color(.mutedForeground))
+            Text(value)
+                .font(.system(size: ConstructTheme.TextSize.secondary))
+                .foregroundColor(ConstructTheme.color(.foreground))
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

@@ -96,6 +96,8 @@ data class ThingPage(
     val working: List<PageWorking>,
     val related: List<PageRelated>,
     val learnedFrom: List<PageLearned>,
+    /** What the Time tracker counted for the thing in the last two weeks; null when it counted nothing for it. */
+    val tracked: PageTracked? = null,
 )
 
 private const val WORKS_ON = "works_on"
@@ -169,6 +171,7 @@ internal fun thingPage(
     profile: MemoryFacts,
     now: Instant,
     zone: TimeZone,
+    tracked: PageTracked? = null,
 ): ThingPage {
     val facts = profile.facts
     val links = profile.links
@@ -180,7 +183,10 @@ internal fun thingPage(
     val times = stamps.mapNotNull { runCatching { Instant.parse(it) }.getOrNull() }
     val changed = times.maxOrNull()
     val byId = facts.associateBy { it.factId }
-    val (working, related) = neighbours(thing, links, byId)
+    val (working, neighbours) = neighbours(thing, links, byId)
+    // A thing the Time tracker links this one to is listed there, with its time, not again here.
+    val counted = tracked?.linkedIds().orEmpty()
+    val related = neighbours.filter { it.id !in counted }
     return ThingPage(
         id = thing.factId,
         kind = thing.entityKind,
@@ -209,7 +215,8 @@ internal fun thingPage(
         metrics = owned.filter { it.entityKind == "metric" }.mapNotNull(::metricOf),
         working = working,
         related = related,
-        learnedFrom = learned.filter { it.factId == thing.factId }.map { PageLearned(it.tool, it.count) },
+        learnedFrom = learnedFrom(learned.filter { it.factId == thing.factId }),
+        tracked = tracked,
     )
 }
 

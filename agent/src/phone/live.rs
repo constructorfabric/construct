@@ -85,9 +85,15 @@ pub fn read_profile(
     let Some(body) = get("profile")? else {
         return Ok(read);
     };
+    // The gear names the kind once, on the category; each node carries it here.
     for category in body["categories"].as_array().into_iter().flatten() {
-        read.nodes
-            .extend(category["facts"].as_array().cloned().unwrap_or_default());
+        for fact in category["facts"].as_array().into_iter().flatten() {
+            let mut node = fact.clone();
+            if node.get("entity_kind").is_none() {
+                node["entity_kind"] = category["entity_kind"].clone();
+            }
+            read.nodes.push(node);
+        }
     }
     read.nodes.truncate(MAX_NODES);
     let started = Instant::now();

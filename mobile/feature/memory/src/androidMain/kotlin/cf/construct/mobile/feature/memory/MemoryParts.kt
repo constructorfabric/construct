@@ -33,7 +33,7 @@ internal fun statusTone(status: String): Tone =
         else -> Tone.Neutral
     }
 
-/** One thing of the list as a card: name and last change, status, and the next open item in a box. */
+/** One thing of the list as a card: name and last change, summary, the time it took, status, and the next open item. */
 @Composable
 internal fun ThingCard(
     row: MemoryRow,
@@ -57,12 +57,51 @@ internal fun ThingCard(
                     row.changed?.let {
                         Text(agoText(it), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp)
                     }
+                    if (row.trackerOnly) Badge("Time tracker", tone = Tone.Outline)
                 }
+                if (row.summary.isNotEmpty()) {
+                    Text(
+                        row.summary,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 13.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TrackedLines(row)
                 if (row.status.isNotEmpty()) Badge(row.status, tone = statusTone(row.status), dot = true)
                 row.next?.let { next -> NextBox(next) }
             }
             Chevron()
         }
+    }
+}
+
+/** What the Time tracker counted for the thing: the time of each week and, for its own things, tasks and links. */
+@Composable
+private fun TrackedLines(row: MemoryRow) {
+    row.weeks?.let { CardLine("Time", weeksText(it)) }
+    row.peek?.let { peek ->
+        if (peek.tasks.isNotEmpty()) CardLine("Tasks", peekText(peek.tasks, peek.moreTasks))
+        peek.linked.forEach { CardLine(linkedTitle(it.kind), peekText(it.links.map(::linkText), it.more)) }
+    }
+}
+
+/** A quiet label with its value under it, kept to the width of the card. */
+@Composable
+private fun CardLine(
+    label: String,
+    value: String,
+) {
+    Column {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+        Text(
+            value,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 13.sp,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

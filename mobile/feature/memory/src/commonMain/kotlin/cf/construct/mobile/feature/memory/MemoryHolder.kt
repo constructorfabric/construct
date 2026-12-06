@@ -8,6 +8,7 @@ import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.valueOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -67,7 +68,7 @@ class MemoryHolder(
     private var facts: List<MemoryFact> = emptyList()
     private var book = Book(emptyList())
 
-    /** What the Time tracker counted in the current week, or null while it cannot say. */
+    /** What the Time tracker counted last week and this week, or null while it cannot say. */
     private var tracked: Tracked? = null
     private var links: List<MemoryLink> = emptyList()
     private var learned: List<MemoryLearned> = emptyList()
@@ -122,17 +123,18 @@ class MemoryHolder(
     }
 
     /**
-     * Reads the current week of the Time tracker on each change of the dashboard, as the computer's Memory page
-     * does, so that the work projects and activities are the ones it counted. A week it cannot read leaves the
-     * last good one.
+     * Reads last week and this week of the Time tracker on each change of the dashboard, as the computer's Memory
+     * page does, so that the work projects, products and activities are the ones it counted. A week the computer
+     * did not send counts as no time; when it sent neither, the last good read stays.
      */
     private suspend fun followTheTracker() {
         construct.dashboardChanges.collect {
             val today = now().toLocalDateTime(zoneOf(remembered()?.zone)).date
             val monday = today.minus(today.dayOfWeek.isoDayNumber - 1, DateTimeUnit.DAY)
-            val read = construct.getTimeTracker(TrackerSpan.WEEK, monday.toString())
-            if (read is Outcome.Ok) {
-                tracked = trackedOf(read.value)
+            val last = construct.getTimeTracker(TrackerSpan.WEEK, monday.minus(1, DateTimeUnit.WEEK).toString())
+            val current = construct.getTimeTracker(TrackerSpan.WEEK, monday.toString())
+            if (last is Outcome.Ok || current is Outcome.Ok) {
+                tracked = trackedOf(last.valueOrNull(), current.valueOrNull())
                 book = Book(facts, tracked)
                 publish()
             }
@@ -184,7 +186,7 @@ class MemoryHolder(
 
     /** Opens the page of the thing [id]; from a page it opens one over it. An id that is no thing is ignored. */
     fun openThing(id: String) {
-        if (id.startsWith(TRACKED_ONLY) || book.things.none { it.factId == id } || pages.lastOrNull() == id) return
+        if (book.things.none { it.factId == id } || pages.lastOrNull() == id) return
         pages = pages + id
         publish()
     }
@@ -202,7 +204,8 @@ class MemoryHolder(
         val page =
             pages.lastOrNull()?.let { id ->
                 val thing = book.things.first { it.factId == id }
-                thingPage(thing, MemoryFacts(facts, null, links, learned), now(), zone)
+                val part = book.part(thing)?.page(thing.entityKind, trackerOnly = id.startsWith(TRACKED_ONLY))
+                thingPage(thing, MemoryFacts(facts, null, links, learned), now(), zone, part)
             }
         val tabs = book.tabs(space)
         // A chosen tab that is gone (its last thing was forgotten) gives way to the first one.

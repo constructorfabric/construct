@@ -5,6 +5,7 @@ import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
@@ -17,137 +18,43 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class MemoryTabsTest {
-    private val now = Instant.parse("2026-01-10T08:00:00Z")
-
-    private fun thing(
-        id: String,
-        kind: String,
-        name: String,
-        space: String? = "work",
-        status: String? = null,
-        storedAt: String = "2026-01-10T07:00:00Z",
-    ) = MemoryFact(
-        id,
-        kind,
-        kind,
-        buildJsonObject {
-            put("name", name)
-            if (status != null) put("status", status)
-        },
-        storedAt,
-        space = space,
-    )
-
-    private fun commitment(
-        id: String,
-        owner: String,
-        text: String,
-        due: String? = null,
-        done: Boolean = false,
-        storedAt: String = "2026-01-10T07:00:00Z",
-    ) = MemoryFact(
-        id,
-        "commitment",
-        "commitment",
-        buildJsonObject {
-            put("text", text)
-            if (due != null) put("due", due)
-            put("done", done)
-        },
-        storedAt,
-        space = "work",
-        owner = owner,
-    )
-
-    private val profile =
-        listOf(
-            thing("p1", "project", "Glasshouse beta", status = "Active"),
-            thing("p2", "project", "Construct Browser onboarding", status = "Active"),
-            thing("p3", "project", "Q1 roadmap", status = "Planning"),
-            thing("c1", "person", "Priya Shah"),
-            thing("s1", "person", "Sam", space = "personal"),
-            thing("s2", "person", "Mia", space = "personal"),
-            thing("s3", "project", "Marathon", space = "personal"),
-        )
-
-    private class Pushed(
-        scope: TestScope,
-        initial: List<MemoryFact>,
-        private val fake: FakeConstruct = FakeConstruct(scope.backgroundScope),
-    ) : Construct by fake {
-        val facts = MutableStateFlow<Outcome<MemoryFacts>>(Outcome.Ok(MemoryFacts(initial, 1)))
-
-        override val memoryFacts: Flow<Outcome<MemoryFacts>> = facts
-
-        /** The current week of the Time tracker; not sent unless a test puts one. */
-        var week: Outcome<TimeTrackerPeriod> = Outcome.Failed("not sent")
-
-        override suspend fun getTimeTracker(
-            span: TrackerSpan,
-            start: String,
-        ): Outcome<TimeTrackerPeriod> = week
-
-        fun put(facts: List<MemoryFact>) {
-            this.facts.value = Outcome.Ok(MemoryFacts(facts, 2))
-        }
-    }
-
-    private fun TestScope.holderOf(
-        pushed: Pushed,
-        zone: String? = "UTC",
-        at: Instant = now,
-    ) = MemoryHolder(
-        pushed,
-        backgroundScope,
-        { SyncRecord(zone = zone) },
-        { at },
-        UnconfinedTestDispatcher(testScheduler),
-    )
-
-    private fun TestScope.holder(facts: List<MemoryFact> = profile): Pair<MemoryHolder, Pushed> {
-        val pushed = Pushed(this, facts)
-        val holder = holderOf(pushed)
-        runCurrent()
-        return holder to pushed
-    }
-
+class MemoryTabsTest : MemoryTestBase() {
     @Test
     fun theWorkProjectsAndActivitiesAreTheOnesTheTimeTrackerCountedThisWeekUnderItsNames() =
         runTest {
             val pushed =
-                Pushed(
+                PushedMemory(
                     this,
                     listOf(
-                        thing("p1", "project", "atlas", status = "Active"),
+                        thing("p1", "project", "atlas", status = "Active", summary = "The release planner."),
                         thing("p2", "project", "Old idea"),
                         thing("a1", "activity", "Planning"),
                         thing("h1", "project", "Garden", space = "personal"),
                     ),
                 )
-            pushed.week =
-                Outcome.Ok(
-                    TimeTrackerPeriod(
-                        TrackerSpan.WEEK,
-                        "2026-01-05",
-                        90,
-                        3,
-                        emptyList(),
-                        listOf(
-                            TrackerTask("Plan", "", "Planning", "", "Atlas", 60, 1),
-                            TrackerTask("Size", "", "Market analysis", "", "Bravo", 20, 1),
-                            TrackerTask("Other tasks", "", "Other", "", "Bravo", 10, 1),
-                        ),
+            pushed.weeks["2026-01-05"] =
+                TimeTrackerPeriod(
+                    TrackerSpan.WEEK,
+                    "2026-01-05",
+                    90,
+                    3,
+                    emptyList(),
+                    listOf(
+                        TrackerTask("Plan", "", "Planning", "", "Atlas", 60, 1),
+                        TrackerTask("Size", "", "Market analysis", "", "Bravo", 20, 1),
+                        TrackerTask("Other tasks", "", "Other", "", "Bravo", 10, 1),
                     ),
                 )
             val holder = holderOf(pushed)
@@ -155,17 +62,23 @@ class MemoryTabsTest {
 
             val state = holder.state.value
             assertEquals(listOf(MemoryTab("project", 2), MemoryTab("activity", 2)), state.tabs)
-            // The profile's "atlas" takes the tracker's name and keeps its status; "Old idea" was not worked on.
+            // The profile's "atlas" takes the tracker's name, status and summary; "Old idea" was not worked on.
             assertEquals(listOf("Atlas" to "Active", "Bravo" to ""), state.rows.map { it.name to it.status })
+            assertEquals(listOf("The release planner.", ""), state.rows.map { it.summary })
             holder.chooseKind("activity")
             assertEquals(
                 listOf("Market analysis", "Planning"),
                 holder.state.value.rows
                     .map { it.name },
             )
-            // A thing the profile lacks has no page.
+            // A thing the profile lacks opens a page made of what the Time tracker counted.
             holder.openThing("time-tracker:activity:Market analysis")
-            assertNull(holder.state.value.page)
+            assertEquals(
+                "Market analysis",
+                holder.state.value.page
+                    ?.name,
+            )
+            holder.back()
             holder.chooseSpace(MemorySpace.PERSONAL)
             assertEquals(
                 listOf("Garden"),
@@ -398,7 +311,7 @@ class MemoryTabsTest {
     @Test
     fun anEmptyCopyIsLoadingFirstThenSaysNothingIsLearned() =
         runTest {
-            val pushed = Pushed(this, emptyList())
+            val pushed = PushedMemory(this, emptyList())
             val holder = holderOf(pushed)
             assertTrue(holder.state.value.loading)
             assertFalse(holder.state.value.nothingLearned)
@@ -443,7 +356,7 @@ class MemoryTabsTest {
     @Test
     fun aFailedFirstReadSaysWhyAndNotThatNothingIsLearned() =
         runTest {
-            val pushed = Pushed(this, emptyList())
+            val pushed = PushedMemory(this, emptyList())
             pushed.facts.value = Outcome.Failed("offline")
             val holder = holderOf(pushed)
             runCurrent()
@@ -477,7 +390,7 @@ class MemoryTabsTest {
                     thing("p1", "project", "A", storedAt = "2026-01-10T23:00:00Z"),
                     commitment("x", "p1", "Send", due = "2026-01-11"),
                 )
-            val pushed = Pushed(this, facts)
+            val pushed = PushedMemory(this, facts)
             val tokyo = holderOf(pushed, zone = "Asia/Tokyo", at = late)
             val utc = holderOf(pushed, zone = "UTC", at = late)
             runCurrent()
@@ -502,8 +415,8 @@ class MemoryTabsTest {
     fun aCopyWithNoZoneOrAnUnknownOneUsesTheDaysOfThePhone() =
         runTest {
             val facts = listOf(thing("p1", "project", "A"), commitment("x", "p1", "Send", due = "2026-01-10"))
-            val unknown = holderOf(Pushed(this, facts), zone = "Not/AZone")
-            val none = holderOf(Pushed(this, facts), zone = null)
+            val unknown = holderOf(PushedMemory(this, facts), zone = "Not/AZone")
+            val none = holderOf(PushedMemory(this, facts), zone = null)
             runCurrent()
 
             // Both fall back to the phone's zone, so they cut the day the same way.
@@ -542,7 +455,7 @@ class MemoryTabsTest {
     @Test
     fun aSpaceTheyChoseIsNotReplacedByTheFirstRead() =
         runTest {
-            val pushed = Pushed(this, emptyList())
+            val pushed = PushedMemory(this, emptyList())
             pushed.facts.value = Outcome.Failed("offline")
             val holder = holderOf(pushed)
             runCurrent()

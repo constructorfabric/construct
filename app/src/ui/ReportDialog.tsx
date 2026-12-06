@@ -15,16 +15,14 @@ import { download } from './download';
 import { buildReport, reportMarkdown, reportName } from './time-report';
 import type { ReportLine } from './time-report';
 import type { TrackerExport } from './TimeTracker';
-import { occurrenceText, percent, trackerTime } from './time-tracker';
+import { occurrenceText, trackerTime } from './time-tracker';
 import type { SpentRow } from './time-tracker';
 
 function Rows({
   title,
-  total,
   rows,
 }: {
   readonly title: string;
-  readonly total: number;
   readonly rows: readonly SpentRow[];
 }): ReactNode {
   return (
@@ -35,7 +33,7 @@ function Rows({
           <li key={row.name} className={styles.taskRow}>
             <span>{row.name}</span>
             <span className={styles.taskTime}>
-              {trackerTime(row.minutes)} · {percent(row.minutes, total)}%
+              {trackerTime(row.minutes)} · {row.share}%
             </span>
           </li>
         ))}
@@ -125,16 +123,8 @@ export function ReportDialog({
           onChange={onRequestTitles}
         />
         <div className={styles.reportBody} id="report-body">
-          <Rows
-            title={t('TimeTracker.Report.ByActivity')}
-            total={report.totalMinutes}
-            rows={report.byActivity}
-          />
-          <Rows
-            title={t('TimeTracker.Report.ByProject')}
-            total={report.totalMinutes}
-            rows={report.byProject}
-          />
+          <Rows title={t('TimeTracker.Report.ByActivity')} rows={report.byActivity} />
+          <Rows title={t('TimeTracker.Report.ByProject')} rows={report.byProject} />
           <Lines
             id="report-tasks"
             title={t('TimeTracker.Tasks')}

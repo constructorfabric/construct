@@ -257,6 +257,24 @@ class ThingPageTest {
         }
 
     @Test
+    fun aRawToolIdIsWordedWhenKnownAndLeftOutWhenNot() =
+        runTest {
+            val learned =
+                listOf(
+                    MemoryLearned("p1", "mcp.manage_facts", 2),
+                    MemoryLearned("p1", "mcp.some_other_tool", 5),
+                    MemoryLearned("p1", "Claude Code", 3),
+                    MemoryLearned("p1", "mcp.manage_facts", 1),
+                )
+            val (holder, _) = holder(learned = learned)
+
+            holder.openThing("p1")
+
+            val page = assertNotNull(holder.state.value.page)
+            assertEquals(listOf(PageLearned("AI tool", 3), PageLearned("Claude Code", 3)), page.learnedFrom)
+        }
+
+    @Test
     fun aColleaguePageHasWhatTheyDoTheirTeamAndTheProjectsTheyWorkOn() =
         runTest {
             val (holder, _) = holder()
