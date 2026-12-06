@@ -33,6 +33,7 @@ import {
   Text,
 } from '@gears-frontx/ui-kit';
 import { BookOpen, Clock } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import { isRunning } from '../dashboard-setup-protocol';
@@ -367,13 +368,6 @@ function Connect({
           </ItemGroup>
         </CardContent>
       </Card>
-      {onboarding.stage === 'connect' ? (
-        <div className={styles.onboardingActions}>
-          <Button id="onboarding-to-read" onClick={onboarding.toRead}>
-            {t('Onboarding.Connect.Next')}
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -382,8 +376,8 @@ function Connect({
 const progressOf = { idle: 0, writing_files: 33, reading_and_building: 66, done: 100 } as const;
 
 /**
- * The first read. It starts when the person presses the button, never before; the card shows how
- * far it is, and the end says it is ready and offers the pages it filled.
+ * The first read. The person has agreed by now, so it starts by itself; the card shows how far it
+ * is, and the end says it is ready and offers the pages it filled.
  */
 function Read({
   onOpenMemory,
@@ -394,6 +388,13 @@ function Read({
 }): ReactNode {
   const { view, start } = useDashboardSetup();
   const state = view.kind === 'ready' ? view.status.state : null;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!started.current && view.kind === 'ready' && view.status.state === 'idle') {
+      started.current = true;
+      start();
+    }
+  }, [view, start]);
   const running = state !== null && isRunning(state);
   const shown = state === 'writing_files' || state === 'reading_and_building' || state === 'done';
   const sessions = view.kind === 'ready' ? view.status.sessions : 0;
@@ -458,22 +459,22 @@ function Read({
           <Button id="onboarding-skip-read" variant="outline" onClick={onOpenMemory}>
             {t('Onboarding.Read.Skip')}
           </Button>
-          <Button
-            id="onboarding-start-read"
-            disabled={view.kind !== 'ready' || running || view.pending === 'start'}
-            onClick={start}
-          >
-            {state === 'failed' || state === 'cancelled'
-              ? t('DashboardSetup.Retry')
-              : t('Onboarding.Read.Start')}
-          </Button>
+          {state === 'failed' || state === 'cancelled' ? (
+            <Button
+              id="onboarding-start-read"
+              disabled={view.kind !== 'ready' || running || view.pending === 'start'}
+              onClick={start}
+            >
+              {t('DashboardSetup.Retry')}
+            </Button>
+          ) : null}
         </div>
       )}
     </div>
   );
 }
 
-const order = { start: 0, later: 1, declined: 1, pick: 2, connect: 3, read: 4 } as const;
+const order = { start: 0, later: 1, declined: 1, pick: 2, read: 3 } as const;
 
 /**
  * The first-run walk-through, said in the chat as the design has it: a greeting and the question
@@ -545,7 +546,7 @@ export function Onboarding({
           )}
         </>
       ) : null}
-      {at >= order.connect ? (
+      {at >= order.read ? (
         <>
           <Say>{t('Onboarding.Connect.Text')}</Say>
           <Connect onboarding={onboarding} status={status} />

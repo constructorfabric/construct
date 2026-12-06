@@ -5,11 +5,10 @@ import type { AgentStatus } from '../agent-status';
  * Where the first-run walk-through stands. `start`: the greeting and the question whether to set
  * Construct up now; nothing is collected. `later`: the answer was Later, nothing is saved and the
  * question comes back at the next start. `pick`: the question of what may be read, and nothing
- * is collected until it is answered. `connect`: the answer was Allow, and the tools it names are
- * shown with how they stand. `read`: the first read of the recent sessions, which the person
- * starts. `declined`: the answer was no, and the walk-through ends there.
+ * is collected until it is answered. `read`: the answer was Allow; the tools it names are shown
+ * with how they stand and the first read of the recent sessions starts by itself. `declined`: the answer was no, and the walk-through ends there.
  */
-export type OnboardingStage = 'start' | 'later' | 'pick' | 'connect' | 'read' | 'declined';
+export type OnboardingStage = 'start' | 'later' | 'pick' | 'read' | 'declined';
 
 export interface OnboardingState {
   readonly stage: OnboardingStage;
@@ -23,7 +22,6 @@ export interface OnboardingState {
   readonly starting: boolean;
   /** Saves the answer: Allow with the sources kept on, or no collection at all. */
   readonly answer: (allow: boolean) => Promise<void>;
-  readonly toRead: () => void;
   /** Yes to the first question: on to the question of what may be read. */
   readonly begin: () => void;
   /** Later to the first question: nothing is saved. */
@@ -33,9 +31,9 @@ export interface OnboardingState {
 /**
  * The state of the first-run walk-through. It lives above the chat page, so the person can look at
  * another page and come back to the same step. `sources` is what the agent asks about, or null
- * while it asks nothing. Allow turns the walk-through to `connect` only after the agent saved the
- * answer; a decline ends it even when the agent could not save it, since until it is saved the
- * agent collects nothing and the question comes back at the next start.
+ * while it asks nothing. Either answer moves the walk-through on only after the agent saved it; when the
+ * agent refuses, the question stays open with the error, so the text never promises what was
+ * not saved.
  */
 export function useOnboarding(
   sources: readonly string[] | null,
@@ -64,10 +62,10 @@ export function useOnboarding(
       chosen: allow ? chosen : {},
     });
     setSaving(false);
-    if (result.ok || !allow) {
-      const collecting = result.ok && allow && Object.values(chosen).some(Boolean);
+    if (result.ok) {
+      const collecting = allow && Object.values(chosen).some(Boolean);
       setError(null);
-      setStage(collecting ? 'connect' : 'declined');
+      setStage(collecting ? 'read' : 'declined');
     } else {
       setError(result.error);
     }
@@ -82,7 +80,6 @@ export function useOnboarding(
     error,
     starting,
     answer,
-    toRead: () => setStage('read'),
     begin: () => setStage('pick'),
     later: () => setStage('later'),
   };

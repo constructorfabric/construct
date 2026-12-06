@@ -118,10 +118,10 @@ test('Allow saves exactly the sources kept on, connects them and opens Memory', 
     await expect(page.locator('#onboarding-connect')).toBeVisible();
     await expect(page.locator('#onboarding-connect [data-source="codex"]')).toHaveCount(0);
     await expect(page.locator('#onboarding-connect [data-source="claude-code"]')).toBeVisible();
-    await page.locator('#onboarding-to-read').click();
+    // The person has agreed: the first read follows with no button to press.
     await expect(page.locator('#onboarding-read')).toBeVisible();
-    // The first read starts only when the person presses its button.
-    await expect(page.locator('#onboarding-read-running')).toHaveCount(0);
+    await expect(page.locator('#onboarding-to-read')).toHaveCount(0);
+    await expect(page.locator('#onboarding-start-read')).toHaveCount(0);
     await page.locator('#onboarding-skip-read').click();
     await expect(memory(page)).toBeVisible();
     expect(saved(session)).toMatchObject({
@@ -143,7 +143,6 @@ test('after the onboarding ran, a second start skips it', async ({ session }) =>
     await sayYes(page);
     await tick(page, 'claude_code');
     await page.locator('#consent-allow').click();
-    await page.locator('#onboarding-to-read').click();
     await page.locator('#onboarding-skip-read').click();
     await expect(memory(page)).toBeVisible();
     await expect(page.locator('#onboarding')).toHaveCount(0);
@@ -191,11 +190,27 @@ test('Later saves nothing, and the question comes back at the next start', async
     await expect(page.locator('#onboarding')).toHaveCount(0);
   });
   expect(saved(session)).not.toHaveProperty('answered');
+  expect(saved(session)).not.toHaveProperty('collection');
 
   await inApp(session, async (page) => {
     await expect(question(page)).toHaveAttribute('data-consent-question', 'asking');
     await expect(start(page)).toBeVisible();
   });
+});
+
+test('a Never the agent refuses shows the error and keeps the question', async ({ session }) => {
+  const agent = standIn({ refuse: true });
+  await withStandIn(
+    session,
+    (line) => standInReply(agent, line),
+    async (page) => {
+      await expect(start(page)).toBeVisible();
+      await answerStart(page, 'never');
+      await expect(page.locator('#consent-error')).toContainText('cannot be written');
+      await expect(page.locator('#onboarding-declined')).toHaveCount(0);
+      await expect(start(page)).toBeVisible();
+    },
+  );
 });
 
 test('a person who already answered is not asked', async ({ session }) => {
