@@ -2122,6 +2122,24 @@ mod sync {
     }
 
     #[test]
+    fn a_node_takes_the_kind_its_category_names_and_keeps_its_owner() {
+        use construct_agent::phone::live::read_profile;
+        let gear = |route: &str| {
+            Ok(Some(match route {
+                "profile" => json!({"categories": [{
+                    "entity_kind": "commitment",
+                    "facts": [{"fact_id": "c1", "property": "commitment", "value": {"text": "Ship"},
+                        "stored_at": "2026-11-02T08:00:00Z", "owner": "p1"}],
+                }]}),
+                _ => json!({}),
+            }))
+        };
+        let read = read_profile(&gear, Duration::from_secs(60)).unwrap();
+        assert_eq!(read.nodes[0]["entity_kind"], "commitment");
+        assert_eq!(read.nodes[0]["owner"], "p1");
+    }
+
+    #[test]
     fn the_profile_is_cut_at_the_cap_and_a_gone_node_is_left_out() {
         use construct_agent::phone::live::{MAX_NODES, read_profile};
         let long = Duration::from_secs(60);
