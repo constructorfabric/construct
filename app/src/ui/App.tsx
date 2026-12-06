@@ -13,12 +13,10 @@ import {
 import {
   Activity,
   Brain,
-  CalendarCheck,
   ChartColumn,
-  FolderKanban,
   Globe,
   Lightbulb,
-  MessageSquare,
+  Plus,
   Settings,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -32,10 +30,11 @@ import { ChatPage } from './ChatPage';
 import type { ThreadPositions } from './ChatPage';
 import styles from './app.module.css';
 import { AgentStatusLine } from './components/AgentStatusLine';
-import { ConnectorIndicators } from './components/ConnectorIndicators';
+import symbol from './components/construct-symbol.png';
 import { MenuItem } from './components/MenuItem';
 import { PageFrame } from './components/PageFrame';
 import { SidebarToggle } from './components/SidebarToggle';
+import { activeThread } from './chat-state';
 import { ConversationList } from './ConversationList';
 import { DashboardPage } from './DashboardPage';
 import { GlasshousePage } from './GlasshousePage';
@@ -43,8 +42,6 @@ import { LinkPanel } from './LinkPanel';
 import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
 import { Onboarding } from './Onboarding';
-import { PlanPage } from './PlanPage';
-import { ProjectsPage } from './ProjectsPage';
 import { SettingsPage } from './SettingsPage';
 import { StatusPage } from './StatusPage';
 import { SuggestionsPage } from './SuggestionsPage';
@@ -59,20 +56,17 @@ import { useOnboarding } from './useOnboarding';
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
 type Page =
   | 'dashboard'
-  | 'plan'
-  | 'projects'
   | 'memory'
   | 'suggestions'
   | 'glasshouse'
   | 'status'
   | 'settings';
 
-// Chat comes first in the menu and is not a page, see `ChatMode`.
+// New chat comes first in the menu and is not a page, see `ChatMode`. Plan and Projects have no
+// real data yet, so they are not in the menu.
 const pages = [
   { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
   { page: 'dashboard', icon: ChartColumn, label: 'App.Dashboard' },
-  { page: 'plan', icon: CalendarCheck, label: 'App.Plan' },
-  { page: 'projects', icon: FolderKanban, label: 'App.Projects' },
   { page: 'memory', icon: Brain, label: 'App.Memory' },
   { page: 'suggestions', icon: Lightbulb, label: 'App.Suggestions' },
   { page: 'status', icon: Activity, label: 'App.Status' },
@@ -160,8 +154,6 @@ export function App(): ReactNode {
     status?.state !== 'running' ||
     status.construct === undefined ||
     status.construct.state === 'ready';
-  // Kept here: a poll that fails drops the group, and it must come back as the person left it.
-  const [collectionOpen, setCollectionOpen] = useState(true);
   const [needsMove, setNeedsMove] = useState(false);
   const [pairingCloseFailed, setPairingCloseFailed] = useState(false);
   useEffect(() => {
@@ -221,7 +213,7 @@ export function App(): ReactNode {
     <SidebarProvider
       defaultOpen
       style={
-        { '--sidebar-width': compact ? 'var(--sidebar-width-icon)' : '14rem' } as CSSProperties
+        { '--sidebar-width': compact ? 'var(--sidebar-width-icon)' : '15rem' } as CSSProperties
       }
     >
       <Sidebar
@@ -232,6 +224,12 @@ export function App(): ReactNode {
         aria-label={t('App.Navigation')}
       >
         <SidebarHeader className={styles.sidebarHeader}>
+          {compact ? null : (
+            <div className={styles.brand}>
+              <img className={styles.brandSymbol} src={symbol} alt="" />
+              <span className={styles.brandName}>{t('App.Name')}</span>
+            </div>
+          )}
           <SidebarToggle
             collapsed={compact}
             controls="sidebar"
@@ -247,14 +245,22 @@ export function App(): ReactNode {
             <SidebarGroupContent>
               <SidebarMenu>
                 <MenuItem
-                  icon={<MessageSquare aria-hidden />}
-                  label={t('App.Chat')}
-                  active={chatIsPage}
+                  id="chat-new"
+                  icon={<Plus aria-hidden />}
+                  label={t('ConversationList.New')}
+                  active={chatIsPage && activeThread(chat.state).conversation === ''}
                   compact={compact}
                   onSelect={() => {
+                    chat.newChat();
                     showChat('page');
                   }}
                 />
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+          <SidebarGroup>
+            <SidebarGroupContent>
+              <SidebarMenu>
                 {pages.map(({ page: target, icon: Icon, label }) => (
                   <MenuItem
                     key={target}
@@ -272,10 +278,9 @@ export function App(): ReactNode {
           {compact ? null : (
             <ConversationList
               chat={chat}
-              onNewChat={() => {
+              onOpenChat={() => {
                 showChat('page');
               }}
-              onOpenChat={openChat}
             />
           )}
         </SidebarContent>
@@ -289,16 +294,6 @@ export function App(): ReactNode {
             </div>
           )}
           <AgentStatusLine state={state} compact={compact} />
-          {!compact &&
-          status?.state === 'running' &&
-          (status.connectors !== undefined || status.screen !== undefined) ? (
-            <ConnectorIndicators
-              connectors={status.connectors ?? []}
-              screen={status.screen}
-              open={collectionOpen}
-              onOpenChange={setCollectionOpen}
-            />
-          ) : null}
         </SidebarFooter>
       </Sidebar>
       <SidebarInset render={<main className={styles.workspace} />}>
@@ -357,10 +352,6 @@ export function App(): ReactNode {
               <StatusPage status={status} />
             ) : page === 'dashboard' ? (
               <DashboardPage status={status} onOpenSettings={() => openPage('settings')} />
-            ) : page === 'plan' ? (
-              <PlanPage />
-            ) : page === 'projects' ? (
-              <ProjectsPage />
             ) : page === 'glasshouse' ? (
               <GlasshousePage />
             ) : page === 'suggestions' ? (

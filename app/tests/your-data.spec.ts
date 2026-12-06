@@ -185,7 +185,7 @@ const inYourData = (
     },
   );
 
-const openChat = (page: Page) => page.getByRole('button', { name: 'Chat', exact: true });
+const openChat = (page: Page) => page.locator('#chat-new');
 
 /** The section at the top of the window, so a screenshot shows the section and not the forms above. */
 async function shoot(page: Page, name: string): Promise<void> {
@@ -534,7 +534,7 @@ test('an error before anything was erased keeps the open chat open', async ({ se
     await page.locator('#erase-everything').click();
     await page.locator('#erase-everything-confirm').click();
     await expect(page.locator('#erase-error')).toContainText('the Construct host is not ready yet');
-    await openChat(page).click();
+    await rows(page).first().getByRole('button').first().click();
     await expect(rows(page)).toHaveCount(2);
     await expect(page.locator('[data-role=user]')).toHaveText(['hello there']);
   });
@@ -553,7 +553,6 @@ test('the list cannot be read after the agent erased: the chat page says why', a
     await page.locator('#erase-everything').click();
     await page.locator('#erase-everything-confirm').click();
     await expect(page.locator('#erase-running')).toBeVisible();
-    await openChat(page).click();
     await expect(page.locator('#chat-notice')).toContainText('the chats cannot be listed');
     // The list could not be read, so nothing says the open chat is gone: it stays open.
     await expect(page.locator('[data-role=user]')).toHaveText(['hello there']);

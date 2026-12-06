@@ -60,13 +60,13 @@ test('every page keeps its content the same distance from the edge of the window
   // closed it stays closed as the pages change.
   await openPage(page, 'My tracker');
   await closeChat(page);
-  for (const name of ['My tracker', 'Plan', 'Projects', 'Memory', 'Suggestions', 'Status', 'Settings']) {
+  for (const name of ['My tracker', 'Memory', 'Suggestions', 'Status', 'Settings']) {
     await openPage(page, name);
     const heading = page.locator('main h1');
     await expect(heading).toBeVisible();
     starts[name] = await offset(page, heading);
   }
-  await openPage(page, 'Chat');
+  await page.locator('#chat-new').click();
   await expect(input(page)).toBeVisible();
   // The chat keeps its own scrolling area, so only its sides are compared.
   starts.Chat = { left: (await offset(page, input(page).locator('xpath=..'))).left };

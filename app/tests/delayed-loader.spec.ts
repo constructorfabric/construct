@@ -254,7 +254,11 @@ async function clickWhenTextAppears(
   );
 }
 
-const go = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+const go = (page: Page, name: string) =>
+  (name === 'Chat'
+    ? page.locator('#chat-new')
+    : page.getByRole('button', { name, exact: true })
+  ).click();
 
 test('moving through the pages with an agent that answers at once shows no loader', async ({
   session,

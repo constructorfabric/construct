@@ -406,7 +406,7 @@ test('the panel stays while another page of the app is open', async ({ page, pro
   await expect.poll(() => paths(site)).toContain('/second');
   await page.getByRole('button', { name: 'Memory', exact: true }).click();
   await expect(panel(page)).toBeHidden();
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
   await expect(address(page)).toHaveText(`${site.url}/second`);
   expect(paths(site).filter((p) => p === '/second')).toHaveLength(1);
 });

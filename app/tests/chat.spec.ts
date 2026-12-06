@@ -67,7 +67,7 @@ test('Chat is the first page and opens by default, with two example questions', 
       .first()
       .getByRole('button')
       .first(),
-  ).toHaveText('Chat');
+  ).toHaveText('New chat');
   await expect(page.locator('#chat-empty')).toBeVisible();
   await expect(page.locator('#chat-empty button')).toHaveText([
     'What do you know about me?',
@@ -86,7 +86,7 @@ test('with no model set the page links to Settings, before and after a message',
   await expect(page.locator('#chat-no-model')).toBeVisible({ timeout: 10_000 });
   await page.locator('#chat-open-settings').click();
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
 
   await ask(page, 'hello');
   await expect(page.locator('#chat-failure')).toContainText('No model is set');
@@ -94,7 +94,6 @@ test('with no model set the page links to Settings, before and after a message',
   await expect(user(page)).toHaveText(['hello']);
   await page.locator('#chat-failure-settings').click();
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
 
   // Try again sends the same message once more, and the thread keeps one copy of it.
   await page.locator('#chat-retry').click();
@@ -290,14 +289,14 @@ test('New chat, delete and Delete all work, and the newest conversation is on to
   await page.locator('#chat-delete-all').click();
   await expect(page.getByRole('alertdialog', { name: 'Delete all conversations?' })).toBeVisible();
   await page.locator('#chat-delete-all-cancel').click();
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
   await expect(rows(page)).toHaveCount(2);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect(page.locator('#chat-delete-all')).toBeDisabled();
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await page.locator('#chat-new').click();
   await expect(rows(page)).toHaveCount(0);
 });
 
@@ -326,7 +325,15 @@ test('an address with nothing behind it shows its reason within 15 seconds', asy
   });
 });
 
-const goTo = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+/** The menu has no Chat item: the way back to the chat is the open conversation's row, or New chat. */
+async function goTo(page: Page, name: string): Promise<void> {
+  if (name === 'Chat') {
+    const open = page.locator('#chat-conversations [aria-current=true]').first();
+    await (((await open.count()) > 0) ? open : page.locator('#chat-new')).click();
+    return;
+  }
+  await page.getByRole('button', { name, exact: true }).click();
+}
 
 test('a running answer goes on while the person is on another page', async ({ page, provider }) => {
   provider.script = { chunks: ['Part ', 'one ', 'end.'], pauseMs: 0, holdAt: 1 };
@@ -444,7 +451,7 @@ test('Delete all in Settings stops an answer that is running', async ({ page, pr
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs * 2 }).toBe(1);
-  await goTo(page, 'Chat');
+  await page.locator('#chat-new').click();
   await expect(rows(page)).toHaveCount(0);
   await expect(page.locator('#chat-empty')).toBeVisible();
   await expect(page.locator('#chat-stop-button')).toHaveCount(0);
@@ -476,7 +483,7 @@ test('Delete all in Settings stops the answers of every conversation', async ({
   await page.locator('#chat-delete-all').click();
   await page.locator('#chat-delete-all-confirm').click();
   await expect.poll(() => provider.aborted(), { timeout: stopDeadlineMs * 2 }).toBe(3);
-  await goTo(page, 'Chat');
+  await page.locator('#chat-new').click();
   await expect(rows(page)).toHaveCount(0);
   await expect(page.locator('#chat-empty')).toBeVisible();
   await expect(page.locator('#chat-stop-button')).toHaveCount(0);
@@ -578,7 +585,7 @@ test('neither the key nor the message is in the agent log, the status answer or 
     await page.getByLabel('API key', { exact: true }).fill('sk-wrong');
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.locator('#model-outcome')).toContainText('Saved');
-    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await page.locator('#chat-new').click();
     await ask(page, `${secretMessage} again`);
     const failure = page.locator('#chat-failure');
     await expect(failure).toContainText('did not accept the API key');
