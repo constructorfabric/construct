@@ -10,12 +10,13 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupTextarea,
+  Spinner,
   Tabs,
   TabsList,
   TabsTrigger,
   Text,
 } from '@gears-frontx/ui-kit';
-import { ArrowLeft, ArrowUp, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ChevronRight, CircleCheck } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
@@ -297,6 +298,61 @@ function UsedSkills({ suggestion }: { readonly suggestion: Suggestion }): ReactN
   );
 }
 
+/**
+ * The loader of a run that is going on: the kit's spinner, which turns while the run goes and
+ * turns slowly when the person asks for less motion. A decoration; the words beside it say what
+ * it means. Only a suggestion in the In progress group gets one, and that group is the runs whose
+ * status is running.
+ */
+function RunLoader(): ReactNode {
+  return <Spinner aria-hidden="true" role="presentation" data-run-loader />;
+}
+
+/** What the opened suggestion shows while its run goes on: the same look as its row, larger. */
+function WorkingNow(): ReactNode {
+  return (
+    <section className={styles.suggestionWorking} role="status" data-run-status="running">
+      <span className={styles.suggestionWorkingLoader}>
+        <RunLoader />
+      </span>
+      <span className={styles.suggestionWorkingText}>
+        <Text typography="label" render={<strong />}>
+          {t('SuggestionsPage.Running')}
+        </Text>
+        <Text typography="meta" tone="muted" render={<span />}>
+          {t('SuggestionsPage.Running.Hint')}
+        </Text>
+      </span>
+    </section>
+  );
+}
+
+/** The line at the top of In progress: what is going on now, and how many have been finished. */
+function ProgressSummary({
+  working,
+  done,
+}: {
+  readonly working: number;
+  readonly done: number;
+}): ReactNode {
+  return (
+    <p
+      className={styles.suggestionSummary}
+      data-progress-summary
+      aria-label={t('SuggestionsPage.Summary')}
+    >
+      <span className={working > 0 ? styles.summaryWorking : undefined} data-summary="working">
+        {t('SuggestionsPage.Summary.Working', { count: working })}
+      </span>
+      <span aria-hidden="true">{' · '}</span>
+      <span className={styles.summaryDone} data-summary="done">
+        <CircleCheck aria-hidden />
+        {t('SuggestionsPage.Summary.Done', { count: done })}
+      </span>
+    </p>
+  );
+}
+
 /** Everything a suggestion holds, on a page of its own with a way back to the list. */
 function SuggestionDetail({
   suggestion,
@@ -354,6 +410,7 @@ function SuggestionDetail({
             : t('SuggestionsPage.From', { name: suggestion.from })}
         </Text>
       </header>
+      {group === 'running' && <WorkingNow />}
       {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
       <Text typography="meta" tone="muted">
         {t('SuggestionsPage.Where', {
@@ -383,11 +440,6 @@ function SuggestionDetail({
         </div>
       )}
       <Knows suggestion={suggestion} />
-      {group === 'running' && (
-        <Text typography="meta" tone="muted">
-          {t('SuggestionsPage.Running')}
-        </Text>
-      )}
       {suggestion.run?.status === 'done' && suggestion.run.message !== '' && (
         <div
           className={styles.finalMessage}
@@ -492,7 +544,8 @@ function SuggestionRow({
 }): ReactNode {
   const group = groupOf(suggestion);
   const next = followUp(suggestion);
-  // A new one offers its options; a done one, the step that follows; a running one, only its status.
+  // A new one offers its options; a done one, the step that follows; a running one, only its status
+  // and its loader.
   const actions = group === 'new' ? suggestion.choices : next === null ? [] : [next];
   const problem = failure !== null || settleFailure !== null;
   const running = group === 'running';
@@ -510,7 +563,13 @@ function SuggestionRow({
           onOpen(suggestion.id);
         }}
       >
-        <ChevronRight aria-hidden />
+        {running ? (
+          <span className={styles.suggestionRowLoader} data-row-loader>
+            <RunLoader />
+          </span>
+        ) : (
+          <ChevronRight aria-hidden />
+        )}
         <span className={styles.suggestionRowText}>
           <span className={styles.suggestionRowTitle} data-row-title>
             {suggestion.what}
@@ -526,7 +585,7 @@ function SuggestionRow({
       {(running || problem || actions.length > 0) && (
         <div className={styles.suggestionRowEnd}>
           {running && (
-            <Badge variant="info" dot data-row-status>
+            <Badge variant="info" className={styles.suggestionRowStatus} data-row-status>
               {t('SuggestionsPage.Row.Running')}
             </Badge>
           )}
@@ -614,6 +673,8 @@ export function SuggestionsPage({
       : null;
   const shown = groups.find((g) => g.group === tab)?.items ?? [];
   const total = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const working = groups.find((g) => g.group === 'running')?.items.length ?? 0;
+  const finished = groups.find((g) => g.group === 'done')?.items.length ?? 0;
   const listShown = state.kind === 'ready' && opened === null;
   // Back to the list puts it where the person left it.
   useLayoutEffect(() => {
@@ -706,6 +767,9 @@ export function SuggestionsPage({
                 ))}
               </TabsList>
             </Tabs>
+            {tab === 'running' && working + finished > 0 && (
+              <ProgressSummary working={working} done={finished} />
+            )}
             {shown.length === 0 ? (
               <Empty id="suggestions-empty" className={styles.suggestionEmpty} data-tab-empty={tab}>
                 <EmptyHeader>
