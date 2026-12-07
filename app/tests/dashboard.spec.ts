@@ -76,15 +76,12 @@ function ownMinutes(index: number): number {
   return (index + 1) * 10;
 }
 
-/** The unattended agents worked 30 minutes, on the first day of the period only. */
-function unattendedMinutes(index: number): number {
-  return index === 0 ? 30 : 0;
-}
-
+/**
+ * The agent leaves out the sessions nobody typed in: `all` is the user's own time, `unattended`
+ * none.
+ */
 function minutesOf(whose: Whose, index: number): number {
-  const own = whose === 'unattended' ? 0 : ownMinutes(index);
-  const unattended = whose === 'own' ? 0 : unattendedMinutes(index);
-  return own + unattended;
+  return whose === 'unattended' ? 0 : ownMinutes(index);
 }
 
 /** The groups of a table, in no order: the page sorts them. */
@@ -397,18 +394,17 @@ test('a document with other positions draws the widgets there', async ({ session
   });
 });
 
-test('a bars widget that counts both shows the own and the unattended time apart', async ({
+test('a bars widget that counts all sessions draws the time of the user as the one series', async ({
   session,
 }) => {
-  const both = gridPlaces([widget('per-day', 'bars_per_day', [0, 0, 12, 4], { sessions: 'all' })]);
-  await withAgent(session, newAgent({ document: both }), async (page) => {
+  const all = gridPlaces([widget('per-day', 'bars_per_day', [0, 0, 12, 4], { sessions: 'all' })]);
+  await withAgent(session, newAgent({ document: all }), async (page) => {
     const days = page.locator('#chart-per-day table tbody tr');
     await expect(days).toHaveCount(7);
-    // Both kinds are named in the legend and in the table, not only coloured.
-    await expect(page.locator('#chart-per-day li')).toHaveText(['Your time', 'Unattended time']);
-    await expect(days.first().locator('td')).toHaveText(['10 min', '30 min']);
-    await expect(days.nth(1).locator('td')).toHaveText(['20 min', '0 min']);
-    await screenshotBothThemes(page, 'dashboard-widgets-split');
+    // No series of unattended time is drawn: the sessions nobody typed in are not counted.
+    await expect(page.locator('#chart-per-day li')).toHaveText(['Your time']);
+    await expect(days.first().locator('td')).toHaveText(['10 min']);
+    await expect(days.nth(1).locator('td')).toHaveText(['20 min']);
   });
 });
 

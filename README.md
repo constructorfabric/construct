@@ -77,7 +77,7 @@ The window follows the light or dark theme of your system.
 
 The agent sends every prompt you type after you agree to collection to the Construct gear by itself. The history it
 found in the logs of the last 30 days is not sent by itself, because every prompt costs one model call.
-`backfill` sends it when you ask, oldest first, headless sessions included:
+`backfill` sends it when you ask, oldest first:
 
 ```bash
 construct-agent backfill --dry-run     # count the prompts per tool, send nothing
@@ -92,6 +92,12 @@ turns before it in the same session, cut to the limits of the gear (4,000 charac
 the context, the oldest turns first). Prompts go one at a time, and a new prompt goes before the rest of a
 `backfill`. A `backfill` stops with its reason in `status` when the gear refuses it or the model does not answer.
 Prompt text is never written to a log or to the status.
+
+A session that nobody typed in, one a script started (`claude -p`, the SDKs, the jobs of other agents), is not kept
+in Memory, is not counted in the time of the Time tracker and starts no suggestion: not by `backfill`, not as a live
+prompt. The log tells who wrote a prompt, and a session whose prompts all come from scripts is left out; a session whose
+prompts have no mark stays, since the agent never guesses. A session in which a person typed even once is kept whole,
+the prompts of the scripts before that one and after it included.
 
 ## The phone endpoint
 

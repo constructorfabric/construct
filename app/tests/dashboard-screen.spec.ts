@@ -37,7 +37,7 @@ interface Agent {
 
 /**
  * The AI sessions on top, as the default document has them, and the time on screen below. The
- * page counts `all` sessions, so a bars widget that was not told its source would be split.
+ * page counts `all` sessions, so a bars widget that was not told its source would count them.
  */
 const document = gridPlaces(
   [

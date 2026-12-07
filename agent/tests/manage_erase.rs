@@ -454,6 +454,53 @@ fn a_prompt_typed_before_the_erasure_and_not_sent_stays_unsent_after_a_restart()
 }
 
 #[test]
+fn a_script_prompt_erased_before_a_person_typed_in_its_session_is_not_sent_when_they_do() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let soon = |seconds: i64| {
+        (time::OffsetDateTime::now_utc() + time::Duration::seconds(seconds))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
+    };
+    let turn = |time: String, author: Author, text: &str| Turn {
+        time,
+        author,
+        text: text.into(),
+        session: "job".into(),
+        ..prompt_now(text)
+    };
+    // Nobody has typed in the session, so the prompt of the script is stored and not told.
+    let mut sink = FileSink::new(&stand.root.join("data")).with_observer(stand.manage.observer());
+    sink.append(&Record::Turn(turn(
+        soon(5),
+        Author::Unattended,
+        "a chore, erased",
+    )))
+    .unwrap();
+    sink.save_progress(&Progress::default()).unwrap();
+    host.answer(200, SETTINGS_ON);
+    host.answer(202, ERASING);
+    assert_eq!(reply(&stand.manage.erase())["erasure"], "started");
+
+    // Collection is on again and a person types in that session: what was erased stays erased.
+    set_collection(&stand.settings, r#"{"enabled":true}"#);
+    stand.manage.spawn();
+    sink.append(&Record::Turn(turn(
+        soon(10),
+        Author::Person,
+        "typed after the erasure",
+    )))
+    .unwrap();
+    wait_for("the new prompt", || {
+        host.messages()
+            .contains(&"typed after the erasure".to_string())
+    });
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(host.messages(), ["typed after the erasure"]);
+}
+
+#[test]
 fn an_erase_that_cannot_reach_the_host_changes_nothing() {
     let stand = Stand::new();
     let answer = reply(&stand.manage.erase());

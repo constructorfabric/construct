@@ -397,7 +397,7 @@ async fn stored_prompt_authors_decide_whose_time_a_session_is() {
     let stand = Stand::new("act-kinds").await;
     let store = stand.store().await;
     // A script only; an unknown author only; a script beside a person. Only the first is
-    // unattended: the other two count as the user's own.
+    // unattended: it is no part of any report. The other two count as the user's own.
     let records = [
         turn(
             "script",
@@ -440,14 +440,83 @@ async fn stored_prompt_authors_decide_whose_time_a_session_is() {
         .activity(&days, Kind::Unattended, Grouping::Project)
         .await
         .unwrap();
-    assert_eq!(unattended.total_parts, PARTS_PER_MINUTE);
-    assert_eq!(keys(unattended), vec!["s"]);
+    assert_eq!(unattended.total_parts, 0);
+    let both = store
+        .activity(&days, Kind::Both, Grouping::Project)
+        .await
+        .unwrap();
+    assert_eq!(both.total_parts, 2 * PARTS_PER_MINUTE);
+    assert_eq!(keys(both), vec!["m", "u"]);
     let own = store
         .activity(&days, Kind::Person, Grouping::Project)
         .await
         .unwrap();
     assert_eq!(own.total_parts, 2 * PARTS_PER_MINUTE);
     assert_eq!(keys(own), vec!["m", "u"]);
+    store.close().await;
+    stand.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "starts PostgreSQL; run with --ignored"]
+async fn a_session_nobody_typed_in_is_listed_only_once_a_person_types_in_it() {
+    use Author::{Person, Unattended};
+    use Role::{Assistant, User};
+    let stand = Stand::new("act-nobody").await;
+    let store = stand.store().await;
+    let listed = |sessions: &[construct_agent::activity::rules::SessionMinutes]| -> Vec<String> {
+        sessions.iter().map(|s| s.session.clone()).collect()
+    };
+    // The marks and the reply of a script come before and after its prompt, in any order.
+    let script = [
+        mark("job", "2026-11-11T09:59:00Z", "/work/job", ""),
+        turn(
+            "job",
+            "2026-11-11T10:00:00Z",
+            User,
+            Unattended,
+            "/work/job",
+            "",
+        ),
+        turn(
+            "job",
+            "2026-11-11T10:00:20Z",
+            Assistant,
+            Author::Unknown,
+            "/work/job",
+            "",
+        ),
+        turn(
+            "job",
+            "2026-11-11T10:01:00Z",
+            User,
+            Unattended,
+            "/work/job",
+            "",
+        ),
+    ];
+    for record in &script {
+        store.apply(record).await.unwrap();
+    }
+    assert!(store.session_minutes().await.unwrap().is_empty());
+    // The store still holds it, so that a later prompt of a person brings the whole session in.
+    assert_eq!(store.sessions().await.unwrap().len(), 1);
+
+    store
+        .apply(&turn(
+            "job",
+            "2026-11-11T10:30:00Z",
+            User,
+            Person,
+            "/work/job",
+            "",
+        ))
+        .await
+        .unwrap();
+    let kept = store.session_minutes().await.unwrap();
+    assert_eq!(listed(&kept), vec!["job"]);
+    // The minutes before the person typed count too.
+    assert_eq!(kept[0].minutes.len(), 4);
     store.close().await;
     stand.finish().await;
 }

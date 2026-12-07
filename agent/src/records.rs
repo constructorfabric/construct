@@ -10,7 +10,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use connectors::{FileState, Record, Role, Turn, compare_times, minute_of};
+use connectors::{Author, FileState, Record, Role, Turn, compare_times, minute_of};
 use serde::{Deserialize, Serialize};
 
 use crate::follow::Observer;
@@ -109,12 +109,73 @@ pub trait Sink {
     fn forget(&mut self);
 }
 
+/// Whether a session counts as unattended: it has prompts from scripts and none from a person or
+/// from an author that is not known. This is the one rule of what is kept: the sessions it holds
+/// are left out of Memory, of the Time tracker and of the suggestions. The counts are the prompts
+/// of the user, by the author the log marks them with.
+#[must_use]
+pub fn is_unattended(person_prompts: i64, unattended_prompts: i64, unknown_prompts: i64) -> bool {
+    unattended_prompts > 0 && person_prompts == 0 && unknown_prompts == 0
+}
+
+/// How many user prompts a session holds, by who wrote them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Prompts {
+    person: i64,
+    unattended: i64,
+    unknown: i64,
+}
+
+impl Prompts {
+    fn note(&mut self, turn: &Turn) {
+        if turn.role != Role::User {
+            return;
+        }
+        match turn.author {
+            Author::Person => self.person += 1,
+            Author::Unattended => self.unattended += 1,
+            Author::Unknown => self.unknown += 1,
+        }
+    }
+
+    /// Whether a person, or an author the log does not name, has written a prompt here. One such
+    /// prompt, wherever it stands in the session, makes every prompt of the session a kept one: the
+    /// scripts' prompts before it and after it are a part of the session the person is in.
+    fn typed(self) -> bool {
+        self.person + self.unknown > 0
+    }
+
+    /// The rule of what is kept (see [`is_unattended`]).
+    fn nobody_typed(self) -> bool {
+        is_unattended(self.person, self.unattended, self.unknown)
+    }
+}
+
+/// Whether nobody typed in the session these records make: a script started it (`claude -p`, the
+/// SDKs) and no prompt in it is a person's or of an unknown author. Such a session is not kept
+/// in Memory, is no time of the Time tracker and starts no suggestion: the readers and the
+/// tellings of [`FileSink`] leave it out, and the activity store does not list its minutes.
+/// A session in which a person typed even once is kept whole, the prompts of the scripts before
+/// that one and after it included.
+#[must_use]
+pub fn nobody_typed(records: &[Record]) -> bool {
+    let mut prompts = Prompts::default();
+    for record in records {
+        if let Record::Turn(turn) = record {
+            prompts.note(turn);
+        }
+    }
+    prompts.nobody_typed()
+}
+
 /// What is known about one session file after it was first touched in this run.
 struct SessionFile {
     /// The minutes that have a mark, with the tool names the marks of each name.
     marked: HashMap<String, HashSet<String>>,
     /// Keys of the stored turns and tool records.
     turns: HashSet<u64>,
+    /// The user prompts of the stored turns, by author.
+    prompts: Prompts,
 }
 
 impl SessionFile {
@@ -155,7 +216,9 @@ impl SessionFile {
                     .extend(m.tools.iter().cloned());
             }
             Record::Turn(t) => {
-                self.turns.insert(turn_key(t));
+                if self.turns.insert(turn_key(t)) {
+                    self.prompts.note(t);
+                }
             }
             Record::ToolCall(c) => {
                 self.turns.insert(tool_key(record, &c.call_id));
@@ -174,7 +237,9 @@ pub struct FileSink {
     sessions: HashMap<PathBuf, SessionFile>,
     /// Files written since the last `save_progress`, which makes them durable.
     unsynced: HashSet<PathBuf>,
-    /// Told of every user turn this sink stores for the first time.
+    /// Told of every user turn this sink stores for the first time, except a script's prompt in a
+    /// session nobody has typed in yet (see [`nobody_typed`]). The first prompt of a person in a
+    /// session brings the scripts' prompts stored before it: they are told just before it.
     observer: Option<Observer>,
     /// Told of every record this sink stores for the first time.
     recorder: Option<Recorder>,
@@ -207,7 +272,9 @@ impl FileSink {
     }
 
     /// Tell `observer` of every user turn this sink stores for the first time, whatever its
-    /// source, after the turn is written. It runs on the writer's thread and must not block.
+    /// source, after the turn is written. A script's prompt is told only once a person has typed in
+    /// its session, and then the earlier ones of the session are told with the person's first
+    /// prompt. It runs on the writer's thread and must not block.
     #[must_use]
     pub fn with_observer(mut self, observer: Observer) -> Self {
         self.set_observer(observer);
@@ -269,21 +336,43 @@ impl FileSink {
         Ok(sessions)
     }
 
-    /// The user turns of every session of a source, oldest first (equal times in the order
-    /// the files are listed).
+    /// The user turns of every session of a source that is kept, oldest first (equal times in the
+    /// order the files are listed). A session nobody typed in has none; one in which a person typed
+    /// even once has all of them, the scripts' prompts included, whichever came first. These are
+    /// the prompts [`Sink::append`] tells the observer of, as it comes to know them.
     ///
     /// # Errors
     /// Fails when the directory or a file cannot be read.
     pub fn user_turns(&self, tool: &str) -> io::Result<Vec<Turn>> {
+        self.collect_user_turns(tool, false)
+    }
+
+    /// The user turns of every session of a source, the scripts' prompts of a session nobody typed
+    /// in included, oldest first. For what must reach every prompt that was typed, such as an
+    /// erasure: a person who types in such a session later brings those prompts in.
+    ///
+    /// # Errors
+    /// Fails when the directory or a file cannot be read.
+    pub fn all_user_turns(&self, tool: &str) -> io::Result<Vec<Turn>> {
+        self.collect_user_turns(tool, true)
+    }
+
+    fn collect_user_turns(&self, tool: &str, nobody_typed_too: bool) -> io::Result<Vec<Turn>> {
         let files = jsonl_files(&self.source_dir(tool))?;
         let mut turns = Vec::new();
         for path in files {
+            let mut prompts = Prompts::default();
+            let mut found = Vec::new();
             for record in read_records(&path)? {
                 if let Record::Turn(turn) = record
                     && turn.role == Role::User
                 {
-                    turns.push(turn);
+                    prompts.note(&turn);
+                    found.push(turn);
                 }
+            }
+            if nobody_typed_too || !prompts.nobody_typed() {
+                turns.extend(found);
             }
         }
         turns.sort_by(|a, b| compare_times(&a.time, &b.time));
@@ -616,20 +705,29 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
 }
 
 impl FileSink {
+    /// Reads what a session file holds, once in a run, so that a replay is told from a new record.
+    /// A window text is not read: the file of a day of them is large and nothing replays one.
+    fn load(&mut self, path: &Path) -> io::Result<()> {
+        if !self.sessions.contains_key(path) {
+            let mut known = SessionFile {
+                marked: HashMap::new(),
+                turns: HashSet::new(),
+                prompts: Prompts::default(),
+            };
+            for r in read_records(path)? {
+                known.note(&r);
+            }
+            self.sessions.insert(path.to_owned(), known);
+        }
+        Ok(())
+    }
+
     /// Stores `record` for the first time and makes nobody the wiser: the record as written, or
     /// `None` when the session holds it already. [`Sink::append`] adds the tellings.
     fn write(&mut self, record: &Record) -> io::Result<Option<Record>> {
         let path = self.session_path(record.tool(), record.session());
-        // The file of a day of window texts is large and nothing replays one: it is not read.
-        if !matches!(record, Record::ScreenText(_)) && !self.sessions.contains_key(&path) {
-            let mut known = SessionFile {
-                marked: HashMap::new(),
-                turns: HashSet::new(),
-            };
-            for r in read_records(&path)? {
-                known.note(&r);
-            }
-            self.sessions.insert(path.clone(), known);
+        if !matches!(record, Record::ScreenText(_)) {
+            self.load(&path)?;
         }
         // A replay after a crash (the offset was saved before the last records) re-sends
         // what is stored already: drop it, so nothing is stored twice.
@@ -666,6 +764,40 @@ impl FileSink {
         Ok(Some(record.clone()))
     }
 
+    /// Whether a person, or an author the log does not name, has typed in the session of `turn`
+    /// as far as this sink knows. A session it knows nothing of has not been typed in.
+    fn is_typed(&self, turn: &Turn) -> bool {
+        self.sessions
+            .get(&self.session_path(&turn.tool, &turn.session))
+            .is_some_and(|known| known.prompts.typed())
+    }
+
+    /// The prompts of scripts stored in a session before the first prompt of a person, when
+    /// `record` is that prompt and someone listens: they were not told, and are told with it. It
+    /// reads before anything is written, so that a failure leaves nothing half done to replay.
+    fn held_back_by(&mut self, record: &Record) -> io::Result<Vec<Turn>> {
+        let Record::Turn(turn) = record else {
+            return Ok(Vec::new());
+        };
+        if self.observer.is_none() || turn.role != Role::User || turn.author == Author::Unattended {
+            return Ok(Vec::new());
+        }
+        let path = self.session_path(&turn.tool, &turn.session);
+        self.load(&path)?;
+        if self.is_typed(turn) {
+            return Ok(Vec::new());
+        }
+        Ok(read_records(&path)?
+            .into_iter()
+            .filter_map(|r| match r {
+                Record::Turn(t) if t.role == Role::User && t.author == Author::Unattended => {
+                    Some(t)
+                }
+                _ => None,
+            })
+            .collect())
+    }
+
     /// Stores `record` as [`Sink::append`] does, but tells neither the observer nor the recorder:
     /// for a record that is a copy of one they were told of already (the earlier part of a
     /// conversation that was forked). `false` when the session holds it already.
@@ -679,6 +811,7 @@ impl FileSink {
 
 impl Sink for FileSink {
     fn append(&mut self, record: &Record) -> io::Result<bool> {
+        let held_back = self.held_back_by(record)?;
         let Some(record) = self.write(record)? else {
             return Ok(false);
         };
@@ -688,7 +821,16 @@ impl Sink for FileSink {
         if let (Record::Turn(turn), Some(observer)) = (&record, &self.observer)
             && turn.role == Role::User
         {
-            observer(turn);
+            if turn.author == Author::Unattended {
+                if self.is_typed(turn) {
+                    observer(turn);
+                }
+            } else {
+                for earlier in &held_back {
+                    observer(earlier);
+                }
+                observer(turn);
+            }
         }
         Ok(true)
     }
@@ -1403,6 +1545,167 @@ mod tests {
         let mut reopened = FileSink::new(&dir);
         assert!(!reopened.append(&result("s1", time, "c1", "r")).unwrap());
         assert_eq!(reopened.read_session("chat", "s1").unwrap().len(), 5);
+    }
+
+    /// `record` written by `author`.
+    fn by(author: Author, record: Record) -> Record {
+        let Record::Turn(turn) = record else {
+            unreachable!()
+        };
+        Record::Turn(Turn { author, ..turn })
+    }
+
+    /// A sink that notes the text of every user turn its observer is told of.
+    fn heard_by(sink: FileSink) -> (FileSink, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let note = std::sync::Arc::clone(&heard);
+        let sink = sink.with_observer(std::sync::Arc::new(move |turn: &Turn| {
+            note.lock().unwrap().push(turn.text.clone());
+        }));
+        (sink, heard)
+    }
+
+    #[test]
+    fn a_scripts_prompt_is_told_only_once_a_person_typed_in_its_session_and_then_all_of_them() {
+        let (mut sink, heard) = heard_by(FileSink::new(&temp("told")));
+        let t = |n: u32| format!("2026-11-11T10:00:{n:02}Z");
+        let script = |session: &str, n: u32, text: &str| {
+            by(Author::Unattended, turn("claude", session, &t(n), text))
+        };
+        sink.append(&script("job", 1, "chore one")).unwrap();
+        sink.append(&script("job", 2, "chore two")).unwrap();
+        assert!(heard.lock().unwrap().is_empty());
+
+        // The first prompt of a person in the session brings the scripts' prompts stored before
+        // it, which are told just before it, and the ones that follow are the session's own.
+        sink.append(&turn("claude", "job", &t(3), "typed")).unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["chore one", "chore two", "typed"]);
+        sink.append(&script("job", 4, "chore three")).unwrap();
+        // A second prompt of a person brings nothing twice.
+        sink.append(&turn("claude", "job", &t(5), "typed again"))
+            .unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                "chore one",
+                "chore two",
+                "typed",
+                "chore three",
+                "typed again"
+            ]
+        );
+
+        // Another session is not changed by it.
+        heard.lock().unwrap().clear();
+        sink.append(&script("other", 6, "other chore")).unwrap();
+        // A prompt with no mark of an author is not a script's, and brings the scripts' prompts
+        // before it as a person's does.
+        sink.append(&script("old", 7, "old chore")).unwrap();
+        sink.append(&by(
+            Author::Unknown,
+            turn("claude", "old", &t(8), "unmarked"),
+        ))
+        .unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["old chore", "unmarked"]);
+        // The script's turns are stored all the same: a person may type in the session later.
+        assert_eq!(sink.read_session("claude", "job").unwrap().len(), 5);
+        assert_eq!(sink.read_session("claude", "other").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_session_nobody_typed_in_stays_untold_across_a_restart_and_a_person_brings_it_in() {
+        let dir = temp("told-restart-scripts");
+        let t = |n: u32| format!("2026-11-11T10:00:{n:02}Z");
+        let script =
+            |n: u32, text: &str| by(Author::Unattended, turn("claude", "job", &t(n), text));
+        let mut first = FileSink::new(&dir);
+        first.append(&script(1, "chore one")).unwrap();
+        first.append(&script(2, "chore two")).unwrap();
+
+        // The new sink reads the session's file the first time it writes to it: nobody typed in it.
+        let (mut sink, heard) = heard_by(FileSink::new(&dir));
+        sink.append(&script(3, "chore three")).unwrap();
+        // A replay of what is stored tells nobody either.
+        sink.append(&script(1, "chore one")).unwrap();
+        assert!(heard.lock().unwrap().is_empty());
+
+        // The prompts stored before the restart come with the first prompt of a person.
+        sink.append(&turn("claude", "job", &t(4), "typed")).unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["chore one", "chore two", "chore three", "typed"]
+        );
+    }
+
+    #[test]
+    fn the_prompts_of_a_session_are_counted_again_after_a_restart() {
+        let dir = temp("told-restart");
+        let t = |n: u32| format!("2026-11-11T10:00:{n:02}Z");
+        let script =
+            |n: u32, text: &str| by(Author::Unattended, turn("claude", "job", &t(n), text));
+        let mut first = FileSink::new(&dir);
+        first.append(&script(1, "chore one")).unwrap();
+        first
+            .append(&turn("claude", "job", &t(2), "typed"))
+            .unwrap();
+
+        // The new sink reads the session's file the first time it writes to it.
+        let (mut sink, heard) = heard_by(FileSink::new(&dir));
+        sink.append(&script(3, "chore two")).unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["chore two"]);
+        // A replay of what is stored tells nobody.
+        sink.append(&script(1, "chore one")).unwrap();
+        assert_eq!(*heard.lock().unwrap(), ["chore two"]);
+    }
+
+    #[test]
+    fn user_turns_keep_a_session_a_person_typed_in_whole_and_leave_out_one_nobody_typed_in() {
+        let mut sink = FileSink::new(&temp("user-turns"));
+        let t = |n: u32| format!("2026-11-11T10:00:{n:02}Z");
+        let script = |session: &str, n: u32, text: &str| {
+            by(Author::Unattended, turn("claude", session, &t(n), text))
+        };
+        sink.append(&script("job", 1, "chore")).unwrap();
+        sink.append(&reply("claude", "job", &t(2), "done")).unwrap();
+        sink.append(&script("mixed", 3, "early chore")).unwrap();
+        sink.append(&turn("claude", "mixed", &t(4), "typed"))
+            .unwrap();
+        sink.append(&script("mixed", 5, "late chore")).unwrap();
+        sink.append(&by(
+            Author::Unknown,
+            turn("claude", "old", &t(6), "unmarked"),
+        ))
+        .unwrap();
+
+        // A script's prompt from before the person's counts as the person's session does, as the
+        // tellings of the sink count it: a restart and a backfill see what a live run saw.
+        let turns = sink.user_turns("claude").unwrap();
+        assert_eq!(
+            texts(&turns),
+            ["early chore", "typed", "late chore", "unmarked"]
+        );
+        // What an erasure reads has the prompts of the session nobody typed in as well.
+        let every = sink.all_user_turns("claude").unwrap();
+        assert_eq!(
+            texts(&every),
+            ["chore", "early chore", "typed", "late chore", "unmarked"]
+        );
+    }
+
+    #[test]
+    fn nobody_typed_in_a_session_of_scripts_and_replies_only() {
+        let t = |n: u32| format!("2026-11-11T10:00:{n:02}Z");
+        let script = by(Author::Unattended, turn("claude", "s", &t(1), "chore"));
+        let reply = reply("claude", "s", &t(2), "done");
+        let person = turn("claude", "s", &t(3), "typed");
+        let unmarked = by(Author::Unknown, turn("claude", "s", &t(4), "unmarked"));
+        assert!(nobody_typed(&[script.clone(), reply.clone()]));
+        assert!(nobody_typed(&[mark("claude", "s", &t(0)), script.clone()]));
+        assert!(!nobody_typed(&[script.clone(), person]));
+        assert!(!nobody_typed(&[script, unmarked]));
+        // A session with no prompt at all says nothing about who typed in it.
+        assert!(!nobody_typed(&[reply]));
+        assert!(!nobody_typed(&[]));
     }
 
     #[test]

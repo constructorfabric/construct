@@ -1,6 +1,9 @@
 import { isCount, isRecord, parseLine, replyError } from './agent-json';
 
-/** Whose time the page counts: the user's own, the unattended agents', or both. */
+/**
+ * Whose time the page counts. The agent leaves out the sessions nobody typed in, so `own` and `all`
+ * count the same and `unattended` counts nothing; it stays so that a saved widget with it is valid.
+ */
 export type Whose = 'own' | 'unattended' | 'all';
 
 export const whoseValues: readonly Whose[] = ['own', 'unattended', 'all'];

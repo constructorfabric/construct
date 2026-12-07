@@ -8,7 +8,6 @@ import type {
   SummaryResult,
   Widget,
 } from '../dashboard-protocol';
-import { sourceOf } from './dashboard-source';
 import { dayBounds, dayLabel, periodAnchor, periodDays } from './dashboard-period';
 import { lostAgent } from './lost-agent';
 import { isTrackerWidget, trackerPeriod } from './time-tracker';
@@ -30,16 +29,9 @@ const refreshMs = 15_000;
 type Numbers = Extract<DashboardResult, { ok: true }>;
 type Summary = Extract<SummaryResult, { ok: true }>;
 
-/** The own and the unattended minutes of each day of a chart that shows both. */
-export interface Split {
-  readonly label: string;
-  readonly own: number;
-  readonly unattended: number;
-}
-
 /** What one widget has to draw, or why it cannot. */
 export type WidgetNumbers =
-  | { readonly ok: true; readonly numbers: Numbers; readonly split: readonly Split[] | null }
+  | { readonly ok: true; readonly numbers: Numbers }
   | { readonly ok: true; readonly summary: Summary }
   | { readonly ok: false; readonly error: string; readonly reading?: true };
 
@@ -100,32 +92,10 @@ async function widgetNumbers(
     ? trackerPeriod(widget, view)
     : (widget.period ?? document.period);
   const days = periodDays(period, anchor);
-  const all = await window.constructAgent.getDashboardNumbers({ days, widget: widget.id });
-  if (!all.ok) {
-    return all;
-  }
-  // The time on screen has no sessions, so there is no own and unattended time to tell apart.
-  if (
-    widget.kind !== 'bars_per_day' ||
-    sourceOf(document, widget) === 'on_screen' ||
-    (widget.sessions ?? document.sessions) !== 'all'
-  ) {
-    return { ok: true, numbers: all, split: null };
-  }
-  // The user's own time is counted on its own; the rest of the time of both is the unattended.
-  const own = await window.constructAgent.getDashboardNumbers({
-    days,
-    sessions: 'own',
-    ...(widget.filter === undefined ? {} : { filter: widget.filter }),
-  });
-  if (!own.ok) {
-    return own;
-  }
-  const split = all.days.map((day, index) => {
-    const mine = Math.min(own.days[index]?.minutes ?? 0, day.minutes);
-    return { label: day.label, own: mine, unattended: day.minutes - mine };
-  });
-  return { ok: true, numbers: all, split };
+  // The agent leaves out the sessions nobody typed in, so the time of `all` is the user's own and
+  // there is no unattended time to tell apart.
+  const numbers = await window.constructAgent.getDashboardNumbers({ days, widget: widget.id });
+  return numbers.ok ? { ok: true, numbers } : numbers;
 }
 
 export interface DashboardControls {

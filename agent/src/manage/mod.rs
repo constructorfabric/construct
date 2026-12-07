@@ -818,12 +818,24 @@ impl Inner {
         }
     }
 
-    /// The user prompts of every tool, oldest first. It reads every record file.
+    /// The user prompts of every tool that are kept, oldest first: all of a session a person typed
+    /// in, none of one nobody typed in (see `FileSink::user_turns`). It reads every record file.
     fn prompts(&self) -> io::Result<Vec<Prompt>> {
+        self.prompts_of(false)
+    }
+
+    /// Like `prompts`, with the prompts of the sessions nobody has typed in as well, when `every`
+    /// is set: a person who types in such a session later brings them to be sent.
+    fn prompts_of(&self, every: bool) -> io::Result<Vec<Prompt>> {
         let sink = FileSink::new(&self.data_dir);
         let mut all = Vec::new();
         for tool in &self.tools {
-            all.extend(sink.user_turns(tool)?.iter().map(Prompt::of));
+            let turns = if every {
+                sink.all_user_turns(tool)?
+            } else {
+                sink.user_turns(tool)?
+            };
+            all.extend(turns.iter().map(Prompt::of));
         }
         all.sort_by(|a, b| compare_times(&a.time, &b.time));
         Ok(all)
@@ -837,7 +849,9 @@ impl Inner {
             queue.live.clear();
             queue.queued.clear();
         }
-        match self.prompts() {
+        // Every prompt stored, also the scripts' prompts of a session nobody has typed in yet: a
+        // person who types in it after the erasure brings them to be sent, and they were erased.
+        match self.prompts_of(true) {
             Ok(all) => {
                 let mut journal = lock(&self.journal);
                 let mut erased = lock(&self.erased);

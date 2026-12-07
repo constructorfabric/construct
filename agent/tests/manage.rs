@@ -615,6 +615,94 @@ fn live_prompts_that_were_stored_but_not_sent_go_out_after_a_restart() {
     }
 }
 
+/// `turn` as a script wrote it.
+fn by_script(turn: Turn) -> Turn {
+    Turn {
+        author: Author::Unattended,
+        ..turn
+    }
+}
+
+#[test]
+fn the_prompts_of_scripts_in_a_session_go_out_with_the_first_prompt_of_a_person_and_not_before() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    manage.spawn();
+    let mut sink = FileSink::new(stand.data()).with_observer(manage.observer());
+    let chore = by_script(turn("claude-code", "job", &later(5), Role::User, "a chore"));
+    sink.append(&Record::Turn(chore)).unwrap();
+    // Nobody typed in the session: its prompt is not kept, and nothing is sent.
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(host.count(), 0);
+
+    let typed = turn("claude-code", "job", &later(10), Role::User, "typed");
+    sink.append(&Record::Turn(typed)).unwrap();
+    wait_for("both prompts", || host.count() >= 2);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(host.messages(), ["a chore", "typed"]);
+}
+
+#[test]
+fn a_restart_after_the_first_prompt_of_a_person_sends_the_scripts_prompts_of_the_session_too() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let first = stand.manager();
+    // Stored with nobody told, as if the agent stopped between the two: a session of scripts, a
+    // person's prompt after it, and a session of scripts alone.
+    store(
+        stand.data(),
+        &[
+            by_script(turn(
+                "claude-code",
+                "mixed",
+                &later(5),
+                Role::User,
+                "a chore",
+            )),
+            turn("claude-code", "mixed", &later(10), Role::User, "typed"),
+            by_script(turn("claude-code", "job", &later(7), Role::User, "lonely")),
+        ],
+    );
+    drop(first);
+    stand.link.set(host.connection());
+    let manage = stand.manager();
+    manage.spawn();
+    wait_for("the recovered prompts", || host.count() >= 2);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(host.messages(), ["a chore", "typed"]);
+}
+
+#[test]
+fn a_backfill_counts_a_session_a_person_typed_in_whole_and_one_nobody_typed_in_not_at_all() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    store(
+        stand.data(),
+        &[
+            by_script(turn(
+                "claude-code",
+                "mixed",
+                &ago(3, 0),
+                Role::User,
+                "early",
+            )),
+            turn("claude-code", "mixed", &ago(3, 1), Role::User, "typed"),
+            by_script(turn("claude-code", "mixed", &ago(3, 2), Role::User, "late")),
+            by_script(turn("claude-code", "job", &ago(3, 3), Role::User, "lonely")),
+            by_script(turn("codex", "run", &ago(3, 4), Role::User, "another")),
+        ],
+    );
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    manage.spawn();
+    let reply: Value = serde_json::from_str(&manage.backfill(r#"{"dry_run":true}"#)).unwrap();
+    assert_eq!(reply["prompts"]["claude-code"], 3, "{reply}");
+    assert_eq!(reply["prompts"]["codex"], 0, "{reply}");
+    assert_eq!(reply["total"], 3);
+}
+
 #[test]
 fn a_live_prompt_waits_for_one_call_at_most_while_a_backfill_runs() {
     let stand = Stand::new();

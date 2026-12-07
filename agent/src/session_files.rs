@@ -5,7 +5,8 @@
 //!
 //! The record store is the only source, and the remotes are read from a file, never by running a
 //! program. Left out as no use to a model: tool calls and results, a long instruction block that
-//! an earlier session of the run already had, and anything that looks like a secret.
+//! an earlier session of the run already had, anything that looks like a secret, and every
+//! session nobody typed in (a script's `claude -p`, an SDK job: see [`crate::records::nobody_typed`]).
 //!
 //! The files are the user's own text, so they live only as long as the run. `history` belongs to
 //! the run: whatever is under that name when a run starts is replaced, which is how the leftovers
@@ -26,7 +27,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::records::FileSink;
+use crate::records::{FileSink, nobody_typed};
 use crate::workspace::{Error, Workspace};
 
 /// The folder of the session files, inside the workspace.
@@ -139,6 +140,10 @@ impl<'a> SessionFiles<'a> {
                 let records = sink
                     .read_session(source, &info.session)
                     .map_err(Error::from)?;
+                // What a script ran alone is not the person's history.
+                if nobody_typed(&records) {
+                    continue;
+                }
                 let Some(text) = render(source, &info.session, &records, &mut cleaner) else {
                     continue;
                 };
@@ -1195,6 +1200,44 @@ mod tests {
         assert!(text.contains("[2026-11-10T09:00:30Z] assistant:\nthe answer"));
         assert!(text.contains("[2026-11-10T09:00:00Z] user (typed by a person):\nfirst question"));
         assert!(!text.contains("other session"));
+    }
+
+    #[test]
+    fn a_session_nobody_typed_in_has_no_file_and_one_a_person_joined_has_all_of_it() {
+        let mut stand = Stand::new();
+        let script = |session: &str, time: &str, text: &str| {
+            let Record::Turn(t) = turn(session, time, Role::User, "/gone", text) else {
+                unreachable!()
+            };
+            Record::Turn(Turn {
+                author: Author::Unattended,
+                ..t
+            })
+        };
+        stand.add(&script("job", "2026-11-10T09:00:00Z", "a chore"));
+        stand.add(&turn(
+            "job",
+            "2026-11-10T09:00:30Z",
+            Role::Assistant,
+            "/gone",
+            "done",
+        ));
+        stand.add(&script("joined", "2026-11-11T09:00:00Z", "first chore"));
+        stand.add(&turn(
+            "joined",
+            "2026-11-11T09:30:00Z",
+            Role::User,
+            "/gone",
+            "typed after",
+        ));
+
+        let run = stand.run(30);
+
+        assert_eq!(run.files().len(), 1);
+        let text = stand.read(&run.files()[0]);
+        assert!(text.contains("session: joined\n"), "{text}");
+        assert!(text.contains("user (unattended):\nfirst chore"));
+        assert!(text.contains("user (typed by a person):\ntyped after"));
     }
 
     #[test]

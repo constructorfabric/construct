@@ -21,11 +21,11 @@ use connectors::{
 };
 use construct_agent::follow::{self, Follower, Stats};
 use construct_agent::ipc::{Server, query_status};
-use construct_agent::records::{FileSink, Sink};
+use construct_agent::records::{FileSink, Sink, nobody_typed};
 
 mod common;
 
-use common::tools::{Under, claude_user, codex_item, codex_meta, codex_user};
+use common::tools::{Under, claude_user, codex_item, codex_meta, codex_user, recent_codex};
 
 /// How the fake tool lists its files.
 enum List {
@@ -610,6 +610,69 @@ fn a_codex_minute_with_only_a_prompt_or_a_reply_has_one_mark() {
     assert_eq!(marks, turns);
     s.follower_of(real_registry(), &stats).pass().unwrap();
     assert_eq!(stored_minutes(&s, "codex", id), (marks, turns));
+}
+
+#[test]
+fn a_codex_exec_rollout_is_left_out_until_a_person_types_in_it() {
+    let s = Setup::new("codex-exec-resumed");
+    let id = "01a0bee2-6260-73a3-b389-43c86bb8930f";
+    let log = s.home.join(format!(
+        ".codex/sessions/2026/11/11/rollout-2026-11-11T12-00-00-{id}.jsonl"
+    ));
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let meta = |source: &str| {
+        codex_item(
+            "session_meta",
+            &format!(r#"{{"id":"{id}","cwd":"/w","source":"{source}"}}"#),
+        )
+    };
+    let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+    // Each pass is a fresh start of the agent: nothing but the saved progress carries over.
+    let pass = || {
+        let heard = Arc::clone(&heard);
+        let sink = FileSink::new(&s.data).with_observer(Arc::new(move |turn: &Turn| {
+            heard.lock().unwrap().push(turn.text.clone());
+        }));
+        Follower::new(real_registry(), &s.home, sink, Stats::default())
+            .unwrap()
+            .pass()
+            .unwrap();
+    };
+
+    // A script ran the rollout: its prompt is stored, and nobody is told of it.
+    append(
+        &log,
+        &format!(
+            "{}\n{}\n",
+            meta("exec"),
+            recent_codex("run the nightly job", 5)
+        ),
+    );
+    pass();
+    let sink = FileSink::new(&s.data);
+    assert!(nobody_typed(&sink.read_session("codex", id).unwrap()));
+    assert!(sink.user_turns("codex").unwrap().is_empty());
+    assert!(heard.lock().unwrap().is_empty());
+
+    // A person resumes it, and Codex writes the line that names where this run started: the whole
+    // session is kept, the prompt of the script before the person's included.
+    append(
+        &log,
+        &format!("{}\n{}\n", meta("cli"), recent_codex("now continue it", 1)),
+    );
+    pass();
+    assert!(!nobody_typed(&sink.read_session("codex", id).unwrap()));
+    let kept: Vec<String> = sink
+        .user_turns("codex")
+        .unwrap()
+        .into_iter()
+        .map(|turn| turn.text)
+        .collect();
+    assert_eq!(kept, ["run the nightly job", "now continue it"]);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        ["run the nightly job", "now continue it"]
+    );
 }
 
 /// A line of a subagent that works in the session `sess-1` at `time` (`10:15:30`), with
