@@ -1131,9 +1131,13 @@ test('My tracker shows up to three recommendations to save time, each with a Why
   session,
 }) => {
   const agent = newAgent({ recommendations: [recommendationsWorking, recommendationCards] });
-  await withAgent(session, agent, async (page) => {
+  await withAgent(session, agent, async (page, app) => {
+    // A window the size of a desk screen has the three cards side by side, and so the screenshots do.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setSize(1400, 1000);
+    });
     const card = page.locator('#recommendations');
-    await expect(card.getByRole('heading', { name: 'Recommendations' })).toBeVisible();
+    await expect(card.getByRole('heading', { name: 'Insights & recommendations' })).toBeVisible();
     // The agent is asking the person's model: the card waits, then shows the cards.
     await expect(page.locator('#recommendations-working')).toBeVisible();
     const rows = card.locator('li');
@@ -1141,19 +1145,34 @@ test('My tracker shows up to three recommendations to save time, each with a Why
     await expect(page.locator('#recommendations-working')).toHaveCount(0);
     await expect(rows.nth(0)).toContainText('Automate');
     await expect(rows.nth(0)).toContainText('Build a skill for the weekly status report');
-    await expect(rows.nth(0)).toContainText('The status report is written again every week');
-    await expect(rows.nth(0)).toContainText('Saves 38–56 min a week');
+    await expect(rows.nth(0)).toContainText('Estimated time saved');
+    await expect(rows.nth(0)).toContainText('38–56');
+    await expect(rows.nth(0)).toContainText('min / week');
     await expect(rows.nth(1)).toContainText('Consolidate');
-    await expect(rows.nth(1)).toContainText('Saves 15–30 min a week');
+    await expect(rows.nth(1)).toContainText('15–30');
     await expect(rows.nth(2)).toContainText('Focus');
-    await expect(rows.nth(2)).toContainText('Saves about 12 min a week');
+    await expect(rows.nth(2)).toContainText('12');
+    // The card stands between the time spent and the tasks, the three cards side by side.
+    const top = async (selector: string): Promise<number> =>
+      (await page.locator(selector).boundingBox())?.y ?? Number.NaN;
+    expect(await top('#widget-time-spent')).toBeLessThan(await top('#recommendations'));
+    expect(await top('#recommendations')).toBeLessThan(await top('#widget-tasks'));
+    await expect(async () => {
+      expect(await top('#recommendation-0')).toBe(await top('#recommendation-2'));
+    }).toPass({ timeout: 5_000 });
+
+    // The cards as the design has them: the reasons closed, the card at the top of the window.
+    await card.evaluate((element) => {
+      element.scrollIntoView();
+    });
+    await screenshotBothThemes(page, 'time-tracker-recommendations');
 
     // The reason is behind "Why?" and ends with the assumptions of the saving.
     const why = rows.nth(0).locator('details');
     await expect(why.locator('p')).toBeHidden();
     await why.getByText('Why?').click();
     await expect(why.locator('p')).toContainText('Assuming 50–75% of that time is saved');
-    await screenshotBothThemes(page, 'time-tracker-recommendations');
+    await screenshotBothThemes(page, 'time-tracker-recommendations-why');
 
     // The agent is asked for the last 30 days, the window's today the last of them.
     const days = agent.recommendationDays.at(-1) ?? [];
@@ -1170,8 +1189,8 @@ test('My tracker says so when no work recurs often enough to recommend a change'
 }) => {
   const none = JSON.stringify({ ok: true, state: 'done', recommendations: [] });
   await withAgent(session, newAgent({ recommendations: [none] }), async (page) => {
-    await expect(page.locator('#recommendations-empty')).toHaveText(
-      'Nothing recurs often enough yet to recommend a change.',
+    await expect(page.locator('#recommendations-empty')).toContainText(
+      'Recommendations will appear as more activity is tracked.',
     );
     await expect(page.locator('#recommendations li')).toHaveCount(0);
   });

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Recommendation } from '../src/recommendations-protocol';
-import { RecommendationsView, savingText } from '../src/ui/Recommendations';
+import { RecommendationsView, savingRange } from '../src/ui/Recommendations';
 
 const card = (overrides: Partial<Recommendation> = {}): Recommendation => ({
   category: 'Automate',
@@ -15,9 +15,9 @@ const card = (overrides: Partial<Recommendation> = {}): Recommendation => ({
 });
 
 describe('the saving of a card', () => {
-  it('is a range in minutes a week, or one number when the ends are the same', () => {
-    expect(savingText({ low: 30, high: 45 })).toBe('Saves 30–45 min a week');
-    expect(savingText({ low: 20, high: 20 })).toBe('Saves about 20 min a week');
+  it('is a range of minutes, or one number when the ends are the same', () => {
+    expect(savingRange({ low: 30, high: 45 })).toBe('30–45');
+    expect(savingRange({ low: 20, high: 20 })).toBe('20');
   });
 });
 
@@ -43,12 +43,20 @@ describe('the Recommendations card', () => {
       />,
     );
     expect(out.match(/<li /g)).toHaveLength(2);
-    expect(out).toContain('Recommendations');
+    expect(out).toContain('Insights &amp; recommendations');
+    expect(out).toContain('Based on your task patterns for the last 30 days');
     expect(out).toContain('Automate');
     expect(out).toContain('Consolidate');
     expect(out).toContain('Build a skill for status reports');
-    expect(out).toContain('Saves 30–45 min a week');
-    expect(out).toContain('Saves 15–30 min a week');
+    expect(out).toContain('Estimated time saved');
+    expect(out).toContain('<strong>30–45</strong><span>min / week</span>');
+    expect(out).toContain('<strong>15–30</strong><span>min / week</span>');
+    // The design shows the title and the saving; the caption is not drawn.
+    expect(out).not.toContain('Status reports come back every week');
+    // The three cards take the design's colours in turn.
+    expect(out).toContain('data-tone="blue"');
+    expect(out).toContain('data-tone="teal"');
+    expect(out).toContain('About these insights');
     // The reason sits behind "Why?", which is a disclosure, so it is read when asked for.
     expect(out).toContain('<summary>Why?</summary>');
     expect(out).toContain('Tracked: Status reporting on 12 of the last 30 days.');
@@ -71,11 +79,13 @@ describe('the Recommendations card', () => {
     const empty = renderToStaticMarkup(
       <RecommendationsView state={{ kind: 'ready', recommendations: [] }} />,
     );
-    expect(empty).toContain('Nothing recurs often enough yet to recommend a change.');
+    expect(empty).toContain('Getting to know your work patterns.');
+    expect(empty).toContain('Recommendations will appear as more activity is tracked.');
     expect(empty).not.toContain('<li');
+    expect(empty).not.toContain('About these insights');
     const working = renderToStaticMarkup(<RecommendationsView state={{ kind: 'working' }} />);
     expect(working).toContain('Looking for work to save time on…');
-    expect(working).not.toContain('Nothing recurs');
+    expect(working).not.toContain('Getting to know your work patterns.');
   });
 
   it('leaves the card out when the agent cannot give recommendations', () => {
