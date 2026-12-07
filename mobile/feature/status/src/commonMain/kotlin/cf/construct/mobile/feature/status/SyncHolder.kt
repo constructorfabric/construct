@@ -42,7 +42,10 @@ enum class SyncNotice {
     /** "Syncing with your computer." */
     Syncing,
 
-    /** "Up to date. Synced just now." for a few seconds. */
+    /**
+     * "Up to date. Synced just now." for a few seconds: after a sync the person waited for, and after the first
+     * sync that works once the computer was not reachable.
+     */
     JustSynced,
 
     /** "The computer is not reachable", with [SyncState.lastSyncedAt]: shown when it starts, kept till a sync works. */
@@ -63,7 +66,8 @@ data class SyncState(
  * when it comes there and then every [interval]; nothing syncs while it is not. A sync the person waits for (the
  * one when the app opens or comes back, and [syncNow], which is "Sync now" and "Try again") shows
  * [SyncNotice.Syncing] and then [SyncNotice.JustSynced]. The check every [interval] is silent: what it copies just
- * appears on the pages. "Not reachable" shows once when it starts, and is not shown again by every check.
+ * appears on the pages. "Not reachable" shows once when it starts, and is not shown again by every check; the
+ * first sync that works after it, a check or not, says [SyncNotice.JustSynced].
  *
  * Call its functions on the main thread, where [scope] runs.
  */
@@ -193,7 +197,10 @@ class SyncHolder(
         when (result) {
             SyncResult.Done -> {
                 val record = readRecord()
-                val notice = if (userWaits && !firstCopy) SyncNotice.JustSynced else SyncNotice.None
+                // A computer that is back is told, also by a check nobody waits for: "not reachable" does not just
+                // vanish, the person reads that the copy is up to date again.
+                val back = mutable.value.notice == SyncNotice.NotReachable
+                val notice = if ((userWaits || back) && !firstCopy) SyncNotice.JustSynced else SyncNotice.None
                 mutable.update {
                     it.copy(firstCopy = null, notice = notice, lastSyncedAt = record?.syncedAt ?: it.lastSyncedAt)
                 }
