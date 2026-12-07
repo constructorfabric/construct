@@ -79,9 +79,15 @@ struct Host {
     erase_on_read: Mutex<bool>,
     /// A host that stores whatever `go` says, as one that missed the signal would.
     ignores_go: Mutex<bool>,
+    /// A request of the person waits on the host.
+    waits: Mutex<bool>,
 }
 
 impl Profile for Host {
+    fn person_waits(&self) -> bool {
+        *self.waits.lock().unwrap()
+    }
+
     fn names(&self) -> Vec<String> {
         if *self.down.lock().unwrap() {
             return Vec::new();
@@ -512,6 +518,40 @@ fn the_names_of_the_person_are_those_of_their_own_node_and_of_no_other() {
     assert!(things_of(&body).iter().all(|t| t.kind == "person"));
 }
 
+#[test]
+fn the_kind_of_a_node_is_read_from_the_category_the_way_the_hosts_profile_route_gives_it() {
+    // The route names the kind once, on the category; a fact has its `property`, and no
+    // `entity_kind` of its own. Without that, nothing of a real profile was a thing to link to,
+    // and a commitment the host had just stored was not found.
+    let fact = |id: &str, property: &str, value: Value| {
+        json!({ "fact_id": id, "property": property, "value": value,
+                "origin": { "kind": "agent" }, "stored_at": "2026-12-01T10:00:00Z" })
+    };
+    let body = json!({ "subject_id": "s", "categories": [
+        { "entity_kind": "me", "facts": [ fact("m", "me", json!({ "name": "Yehor Komarov" })) ] },
+        { "entity_kind": "person", "facts": [ fact("p", "person", json!({ "name": "Anna" })) ] },
+        { "entity_kind": "project", "facts": [ fact("j", "project", json!({ "name": "Atlas" })) ] },
+        { "entity_kind": "commitment", "facts": [
+            fact("c", "commitment", json!({ "kind": "action", "text": "meet the team" })),
+        ] },
+        { "entity_kind": "tool", "facts": [ fact("t", "tool", json!({ "name": "Vim" })) ] },
+    ] });
+    let things: Vec<(String, String, String)> = things_of(&body)
+        .into_iter()
+        .map(|t| (t.id, t.kind, t.name))
+        .collect();
+    assert_eq!(
+        things,
+        [
+            ("p", "person", "Anna"),
+            ("j", "project", "Atlas"),
+            ("c", "commitment", "meet the team"),
+        ]
+        .map(|(id, kind, name)| (id.to_owned(), kind.to_owned(), name.to_owned())),
+    );
+    assert_eq!(names_of(&body), ["Yehor Komarov"]);
+}
+
 #[tokio::test]
 async fn the_name_the_profile_gives_the_person_is_told_to_the_answerer_and_is_the_person() {
     // The computer's user is called otherwise; only the profile knows the name the request has.
@@ -569,4 +609,50 @@ async fn the_name_the_profile_gives_the_person_is_told_to_the_answerer_and_is_th
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+#[tokio::test]
+async fn a_commitment_the_profile_holds_in_these_words_is_linked_and_the_host_is_not_asked() {
+    let rig = Rig::new(json!(["n-anna", "n-atlas"]), true).await;
+    let id = rig.only().id;
+    // An earlier press stored it and the answer was lost: the profile has it.
+    rig.host.commitments.lock().unwrap().push(json!({
+        "fact_id": "n-commitment", "entity_kind": "commitment", "property": "commitment",
+        "value": { "kind": "action", "text": "fix  the EXPORT" },
+        "owner": "n-atlas", "stored_at": "2026-12-05T10:00:00Z",
+    }));
+    let kept = rig.suggest.add_item(&id).unwrap();
+    assert_eq!(kept.state, State::Closed);
+    assert_eq!(ids(&kept.links), ["n-anna", "n-atlas", "n-commitment"]);
+    assert!(rig.host.statements.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_suggester_asks_nothing_while_a_request_of_the_person_waits_and_loses_nothing() {
+    let rig = Rig::new(json!(["n-atlas"]), true).await;
+    rig.finder.seen.lock().unwrap().clear();
+    rig.suggest.offer(&Turn {
+        tool: "claude-code".into(),
+        session: "s2".into(),
+        time: OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .unwrap()
+            .format(&Rfc3339)
+            .unwrap(),
+        folder: "/w".into(),
+        branch: String::new(),
+        role: Role::User,
+        author: Author::Person,
+        text: "Bob: please fix the import".into(),
+        tools: Vec::new(),
+    });
+    *rig.host.waits.lock().unwrap() = true;
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(outcome.asked, 0);
+    assert!(rig.finder.seen.lock().unwrap().is_empty());
+    // The turn waited in the queue, and the next pass after the person's request asks for it.
+    *rig.host.waits.lock().unwrap() = false;
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(outcome.asked, 1);
+    assert!(rig.finder.seen.lock().unwrap().contains("fix the import"));
 }

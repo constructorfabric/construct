@@ -15,6 +15,11 @@
 //! [`input`] shapes a call, [`call`] makes it and reads the answer, and [`journal`] keeps what was
 //! sent. This module holds what they share: the queue, the thread, `backfill` and the counters.
 //!
+//! A request the person makes and waits for (see [`Manager::remember_now`]) does not stand in that
+//! queue. The queue's calls and the person's take turns at the route (see [`gate`]): the person's
+//! goes as soon as the call in progress has ended, no call of the queue starts while it waits, and
+//! it is tried again once within the time the person is willing to wait, not three times.
+//!
 //! Every prompt is checked against [`Settings::collects`] before it is queued and again before it
 //! is sent, so with collection off nothing is sent. A prompt typed while collection is off is
 //! never sent: it is marked as refused in the journal, and `status` counts it as `refused`. A
@@ -24,6 +29,7 @@
 //! marks every live prompt stored so far as refused, so none of them goes out later.
 
 mod call;
+mod gate;
 mod input;
 mod journal;
 mod person;
@@ -48,6 +54,7 @@ use crate::records::{FileSink, Sink, fnv};
 use crate::settings::{Harness, Settings, Update};
 use crate::sync::lock;
 use call::{Answer, Reply, call};
+use gate::Gate;
 use input::input;
 use journal::{Journal, days_ago, first_start};
 
@@ -56,6 +63,10 @@ pub const CONTEXT_TURNS: usize = 10;
 const DEFAULT_DAYS: u32 = 30;
 /// Calls on one prompt before it is given up for now.
 const ATTEMPTS: usize = 3;
+/// Calls on one message of a request the person waits for: the second is for a call whose model
+/// failed or ran out of time, which is most of what goes wrong, and the person has pressed a
+/// button, so a third would be a minute and a half of looking at it.
+const PERSON_ATTEMPTS: usize = 2;
 /// Rounds of failed calls on a live prompt before it is left to the next start.
 const MAX_STRIKES: u32 = 3;
 /// How long [`Manager::wipe_profile`] waits for the host's background erasure.
@@ -84,6 +95,12 @@ pub struct Timing {
     pub refused: Duration,
     /// How long one call may take; the route's own limit is shorter.
     pub call: Duration,
+    /// How long a request the person waits for may take in all, from its first call. A second call
+    /// is made only when [`Timing::route`] still fits in what is left.
+    pub person: Duration,
+    /// The longest the route takes to answer: the host gives a message 27 seconds, planner rounds
+    /// and the write included.
+    pub route: Duration,
 }
 
 impl Default for Timing {
@@ -94,6 +111,8 @@ impl Default for Timing {
             failed: Duration::from_secs(60),
             refused: Duration::from_secs(300),
             call: Duration::from_secs(45),
+            person: Duration::from_secs(60),
+            route: Duration::from_secs(30),
         }
     }
 }
@@ -229,6 +248,8 @@ struct Inner {
     journal: Arc<Mutex<Journal>>,
     queue: Mutex<Queue>,
     wake: Condvar,
+    /// Whose turn it is at the route: the queue's, or a request of the person's.
+    gate: Gate,
     counts: Mutex<Counts>,
     /// Held while the agent reads or changes the person's settings in the host, so an erasure
     /// and a switch-on never overlap.
@@ -308,6 +329,7 @@ impl Manager {
                 journal: Arc::new(Mutex::new(Journal::open(data_dir)?)),
                 queue: Mutex::new(Queue::default()),
                 wake: Condvar::new(),
+                gate: Gate::default(),
                 counts: Mutex::new(Counts::default()),
                 person: Mutex::new(()),
                 erased: Mutex::new(HashSet::new()),
@@ -593,7 +615,29 @@ impl Manager {
     /// goes on with the next.
     #[must_use]
     pub fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
-        self.inner.remember(lines, go)
+        self.inner.remember(lines, go, Wait::Background)
+    }
+
+    /// Whether a request the person made and waits for is waiting for its turn or calling now.
+    /// What can wait for a later round (the suggester's calls to the model) leaves the machine to
+    /// it meanwhile.
+    #[must_use]
+    pub fn person_waits(&self) -> bool {
+        self.inner.gate.person_waits()
+    }
+
+    /// Like [`Manager::remember`], for a request the person made and is waiting for (Add as my
+    /// item). It goes at once: when the queue or the setup is calling the route it waits for that
+    /// call to end, and nothing of theirs starts until it is done, so no write of theirs lands
+    /// between its read of the profile and its own write and makes the host plan it again within
+    /// the same short time. A message that did not get through is sent once more if the person's
+    /// time ([`Timing::person`]) allows, and a call is not repeated while its answer is only
+    /// that the host's model failed in all its tries.
+    #[must_use]
+    pub fn remember_now(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
+        // Held to the end: the messages of one request follow each other.
+        let _turn = self.inner.gate.person(self.inner.timing.call);
+        self.inner.remember(lines, go, Wait::Person)
     }
 
     /// Tells the route that facts it holds are not as they were: each change is one message of
@@ -607,7 +651,7 @@ impl Manager {
     /// left out and counted in `refused`, and the sending goes on with the next.
     #[must_use]
     pub fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
-        self.inner.correct(changes, go)
+        self.inner.correct(changes, go, Wait::Background)
     }
 
     /// Wipes the person's profile in the host: every fact, what the person deleted by hand
@@ -750,6 +794,14 @@ struct Round {
     unchanged: Vec<usize>,
     /// The messages the host refused for themselves, with its reason for each.
     refused: Vec<(usize, String)>,
+}
+
+/// Who a call is for: what the queue sends, which can wait for a later round, or what the person
+/// asked for and waits on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    Background,
+    Person,
 }
 
 /// Why a prompt did not go out.
@@ -1228,7 +1280,7 @@ impl Inner {
         }
         let (message, conversation) = input(&prompt.text, &before);
         let body = json!({ "message": message, "conversation": conversation }).to_string();
-        match self.call_again(connection, &body) {
+        match self.call_again(connection, &body, Wait::Background) {
             Reply::Answered(Answer::Stored { added }) => Ok(Done::Stored { added }),
             Reply::Answered(Answer::Nothing) => Ok(Done::Nothing),
             // A call that may have run is not sent again.
@@ -1238,36 +1290,71 @@ impl Inner {
                 Err(Failure::Refused(reason))
             }
             Reply::PromptRefused(reason) => Err(Failure::Rejected(reason)),
-            Reply::Answered(Answer::Failed(reason)) | Reply::NotDelivered(reason) => {
+            Reply::Answered(Answer::Failed(reason) | Answer::GaveUp(reason))
+            | Reply::NotDelivered(reason) => {
                 self.take_back(key);
                 Err(Failure::Unavailable(reason))
             }
         }
     }
 
-    /// One call, made up to [`ATTEMPTS`] times while the host does not take it: an answer that is
-    /// final (stored, nothing to store, a refusal, a result that is unknown) ends it, and the
-    /// last reason is the answer of calls that all failed, as `NotDelivered`.
-    fn call_again(&self, connection: &Connection, body: &str) -> Reply {
+    /// One call, made again while the host does not take it: an answer that is final (stored,
+    /// nothing to store, a refusal, a result that is unknown) ends it, and the last reason is the
+    /// answer of calls that all failed, as `NotDelivered`.
+    ///
+    /// What the queue sends is tried up to [`ATTEMPTS`] times with the pauses of [`Timing`], each
+    /// call at its turn at the route, so a request of the person goes between them. An answer that
+    /// says the host's model failed in all its own tries is not followed by another call at once:
+    /// that would start the same tries again, and the queue's round after its pause is for that.
+    /// What the person waits for is tried up to [`PERSON_ATTEMPTS`] times, and only while
+    /// [`Timing::route`] fits in [`Timing::person`]; its turn is held by the caller.
+    fn call_again(&self, connection: &Connection, body: &str, wait: Wait) -> Reply {
+        let (attempts, began) = match wait {
+            Wait::Background => (ATTEMPTS, None),
+            Wait::Person => (PERSON_ATTEMPTS, Some(std::time::Instant::now())),
+        };
         let mut last = String::new();
-        for attempt in 0..ATTEMPTS {
-            match call(connection, body, self.timing.call) {
-                Reply::Answered(Answer::Failed(reason)) | Reply::NotDelivered(reason) => {
+        for attempt in 0..attempts {
+            if let Some(began) = began
+                && attempt > 0
+                && self.timing.person.saturating_sub(began.elapsed()) < self.timing.route
+            {
+                break;
+            }
+            let reply = match wait {
+                Wait::Background => {
+                    // Held for this call only, not for the pause: a request of the person that
+                    // came meanwhile goes first, and this one waits behind it.
+                    let _turn = self
+                        .gate
+                        .background(self.timing.person.saturating_add(self.timing.call));
+                    call(connection, body, self.timing.call)
+                }
+                Wait::Person => call(connection, body, self.timing.call),
+            };
+            match reply {
+                Reply::Answered(Answer::GaveUp(reason)) if wait == Wait::Background => {
+                    return Reply::NotDelivered(reason);
+                }
+                Reply::Answered(Answer::Failed(reason) | Answer::GaveUp(reason))
+                | Reply::NotDelivered(reason) => {
                     last = reason;
                 }
                 done => return done,
             }
-            if let Some(pause) = self.timing.retry.get(attempt) {
+            if attempt + 1 < attempts
+                && let Some(pause) = self.timing.retry.get(attempt)
+            {
                 std::thread::sleep(*pause);
             }
         }
         Reply::NotDelivered(last)
     }
 
-    fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Remembered {
+    fn remember(&self, lines: &[String], go: &dyn Fn() -> bool, wait: Wait) -> Remembered {
         let packed = pack(lines);
         let messages: Vec<String> = packed.iter().map(|(message, _)| message.clone()).collect();
-        let round = self.send_each(&messages, go);
+        let round = self.send_each(&messages, go, wait);
         let mut done = round.done;
         // From the messages the route dealt with to the lines they hold.
         done.done = match (&done.error, done.done) {
@@ -1281,9 +1368,9 @@ impl Inner {
         done
     }
 
-    fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool) -> Remembered {
+    fn correct(&self, changes: &[Correction], go: &dyn Fn() -> bool, wait: Wait) -> Remembered {
         let messages: Vec<String> = changes.iter().map(Correction::message).collect();
-        let round = self.send_each(&messages, go);
+        let round = self.send_each(&messages, go, wait);
         let mut done = round.done;
         done.unmatched = round
             .unchanged
@@ -1303,7 +1390,7 @@ impl Inner {
     /// Each of `messages` to the route, in order, until one fails or `go` answers `false`. A
     /// message the host refuses for itself is left out and the sending goes on: it would be
     /// refused again, and the messages behind it are not at fault.
-    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool) -> Round {
+    fn send_each(&self, messages: &[String], go: &dyn Fn() -> bool, wait: Wait) -> Round {
         let mut round = Round {
             done: Remembered::default(),
             unchanged: Vec::new(),
@@ -1322,7 +1409,7 @@ impl Inner {
                 round.done.error = Some("the sending was stopped".into());
                 break;
             }
-            match self.say(&connection, message) {
+            match self.say(&connection, message, wait) {
                 Ok(Said::Stored(added)) => round.done.stored += added,
                 Ok(Said::Nothing) => round.unchanged.push(at),
                 Ok(Said::Refused(reason)) => round.refused.push((at, reason)),
@@ -1336,22 +1423,22 @@ impl Inner {
         round
     }
 
-    /// One message to the route, tried up to [`ATTEMPTS`] times when the host did not take it.
+    /// One message to the route, tried again when the host did not take it (see `call_again`).
     ///
     /// A message the host may have run without saying so (`MaybeProcessed`) ends the sending as
     /// not taken, although the call layer does not send a prompt again by itself: the caller
     /// sends it again with the rest, and the route compares what it is sent with the facts it
     /// holds, so a statement it did store is not stored twice.
-    fn say(&self, connection: &Connection, message: &str) -> Result<Said, String> {
+    fn say(&self, connection: &Connection, message: &str, wait: Wait) -> Result<Said, String> {
         let (message, conversation) = input(message, &[]);
         let body = json!({ "message": message, "conversation": conversation }).to_string();
-        match self.call_again(connection, &body) {
+        match self.call_again(connection, &body, wait) {
             Reply::Answered(Answer::Stored { added }) => Ok(Said::Stored(added)),
             Reply::Answered(Answer::Nothing) => Ok(Said::Nothing),
             Reply::PromptRefused(reason) => Ok(Said::Refused(reason)),
             Reply::MaybeProcessed => Err("the host did not say whether it stored the facts".into()),
             Reply::HostRefused(reason)
-            | Reply::Answered(Answer::Failed(reason))
+            | Reply::Answered(Answer::Failed(reason) | Answer::GaveUp(reason))
             | Reply::NotDelivered(reason) => Err(reason),
         }
     }

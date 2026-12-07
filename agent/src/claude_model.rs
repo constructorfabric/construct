@@ -158,8 +158,7 @@ impl ClaudeModel {
                 Once::Answer(text) => match request.shape(&text) {
                     Some(Shaped::Text(text)) => return Some(text_answer(&text)),
                     Some(Shaped::Calls(calls)) => return Some(calls_answer(&calls)),
-                    None if request.calls_functions() => request.why_no_call(&text),
-                    None => "the answer was not JSON",
+                    None => request.why_not_shaped(&text),
                 },
                 Once::Refused(text) => return Some(refusal_answer(&text)),
                 // Not retried: the limit stays until it resets.
@@ -460,32 +459,58 @@ impl Request {
         out
     }
 
-    /// The answer as it is given back: a JSON one is cut out of a code fence and checked (an
-    /// object for `json_object`, what the schema accepts for `json_schema`); with functions, the
-    /// calls of offered functions with arguments that fit, or the final text. `None` when it is
-    /// none of these.
+    /// The answer as it is given back: a JSON one is cut out of a code fence, or out of the words
+    /// the model put around it, and checked (an object for `json_object`, what the schema accepts
+    /// for `json_schema`); with functions, the calls of offered functions with arguments that fit,
+    /// or the final text. After the results of calls, a plain text with no JSON in it is the final
+    /// text, as it is for any chat completion. `None` when it is none of these.
     fn shape(&self, text: &str) -> Option<Shaped> {
         if self.calls_functions() {
-            return self.calls_or_final(&serde_json::from_str(unfenced(text)).ok()?);
+            return json_values(text)
+                .find_map(|(answer, _)| self.calls_or_final(&answer))
+                .or_else(|| self.plain_final(text));
         }
         if !self.json {
             return Some(Shaped::Text(text.to_owned()));
         }
-        let inner = unfenced(text);
-        let value = serde_json::from_str::<Value>(inner).ok()?;
-        let fits = match &self.validator {
-            Some(validator) => validator.is_valid(&value),
-            None => value.is_object(),
-        };
-        fits.then(|| Shaped::Text(inner.to_owned()))
+        json_values(text)
+            .find(|(value, _)| self.fits(value))
+            .map(|(_, inner)| Shaped::Text(inner.to_owned()))
     }
 
-    /// Why `text` is neither calls nor a final text, for the log: the kind of failure, never the
-    /// text, which is the person's. Only for a request that offers functions.
-    fn why_no_call(&self, text: &str) -> &'static str {
-        let Ok(answer) = serde_json::from_str::<Value>(unfenced(text)) else {
-            return "the answer was not JSON";
+    /// Whether `value` is the JSON answer the request asked for.
+    fn fits(&self, value: &Value) -> bool {
+        match &self.validator {
+            Some(validator) => validator.is_valid(value),
+            None => value.is_object(),
+        }
+    }
+
+    /// The text as the final answer, when the model, after the results of its calls, answered in
+    /// words and not in the JSON form: the planner of Construct is told to end its plan with one
+    /// line. Not before a call has been made (words then may be a plan that was not carried out),
+    /// not where a call is required, and not when the text holds a JSON object, which is a call
+    /// or a final text that did not come out right.
+    fn plain_final(&self, text: &str) -> Option<Shaped> {
+        let text = text.trim();
+        let after_calls = self.turns.iter().any(|(who, _)| *who == "Tool result");
+        (!self.must_call && after_calls && !text.is_empty() && !text.contains(['{', '}']))
+            .then(|| Shaped::Text(text.to_owned()))
+    }
+
+    /// Why `text` is not what was asked for, for the log: the kind of failure, never the text,
+    /// which is the person's.
+    fn why_not_shaped(&self, text: &str) -> &'static str {
+        let Some((answer, _)) = json_values(text).next() else {
+            return if text.contains('{') {
+                "the answer was not JSON: a JSON object that cannot be read"
+            } else {
+                "the answer was not JSON: words only"
+            };
         };
+        if !self.calls_functions() {
+            return "the answer was JSON that does not fit what was asked";
+        }
         if let Some(calls) = answer["tool_calls"].as_array().filter(|c| !c.is_empty()) {
             for call in calls {
                 let Some(name) = call["name"].as_str() else {
@@ -583,6 +608,41 @@ fn unfenced(text: &str) -> &str {
         .strip_prefix("```")
         .and_then(|t| t.strip_suffix("```"))
         .map_or(trimmed, |t| t.strip_prefix("json").unwrap_or(t).trim())
+}
+
+/// The most places in an answer that are tried as the start of a JSON value.
+const MAX_STARTS: usize = 64;
+
+/// The JSON values an answer holds, in order, each with the text it was read from: the whole text
+/// (a code fence around it taken off) when it is one, else the values that begin at a `{` or a
+/// `[` in it, one after another, each read as far as it goes and the words behind it left. A value
+/// inside one that was read is not another. The model is asked for JSON only, and now and then
+/// puts a sentence in front of it, or after it, or a fence among the words.
+fn json_values(text: &str) -> impl Iterator<Item = (Value, &str)> + '_ {
+    let whole_text = unfenced(text);
+    let whole = serde_json::from_str::<Value>(whole_text)
+        .ok()
+        .map(|value| (value, whole_text));
+    let scan = whole.is_none();
+    let mut at = 0;
+    let mut tried = 0;
+    let scanned = std::iter::from_fn(move || {
+        while scan && tried < MAX_STARTS {
+            let start = at + text.get(at..)?.find(['{', '['])?;
+            tried += 1;
+            let mut values =
+                serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+            if let Some(Ok(value)) = values.next() {
+                let end = start + values.byte_offset();
+                at = end;
+                return Some((value, &text[start..end]));
+            }
+            // Not a value after all (a brace in a sentence): the next start is looked for.
+            at = start + 1;
+        }
+        None
+    });
+    whole.into_iter().chain(scanned)
 }
 
 /// The function tools of a request: each one's name, what Claude Code is told of it and its
@@ -737,7 +797,16 @@ mod tests {
         let auto = offering("auto");
         let required = offering("required");
         for (request, answer, why) in [
-            (&auto, "I will add the fact", "the answer was not JSON"),
+            (
+                &auto,
+                "I will add the fact",
+                "the answer was not JSON: words only",
+            ),
+            (
+                &auto,
+                r#"I will add it: {"tool_calls": [{"name": "add_fact""#,
+                "the answer was not JSON: a JSON object that cannot be read",
+            ),
             (
                 &auto,
                 r#"{"tool_calls":[{"arguments":{}}]}"#,
@@ -765,10 +834,125 @@ mod tests {
             ),
         ] {
             assert!(request.shape(answer).is_none(), "{answer}");
-            assert_eq!(request.why_no_call(answer), why, "{answer}");
+            assert_eq!(request.why_not_shaped(answer), why, "{answer}");
         }
         // An answer that is taken has nothing to explain.
         let taken = r#"{"tool_calls":[{"name":"add_fact","arguments":{"text":"x"}}]}"#;
         assert!(matches!(auto.shape(taken), Some(Shaped::Calls(_))));
+    }
+
+    fn call_of(shaped: Option<Shaped>) -> Vec<(String, Value)> {
+        match shaped {
+            Some(Shaped::Calls(calls)) => calls,
+            _ => panic!("not a call"),
+        }
+    }
+
+    #[test]
+    fn a_call_is_taken_from_the_words_and_the_fence_the_model_put_around_it() {
+        let request = offering("auto");
+        let call = r#"{"tool_calls":[{"name":"add_fact","arguments":{"text":"x"}}]}"#;
+        for answer in [
+            call.to_owned(),
+            format!("```json\n{call}\n```"),
+            format!("I will add the fact now.\n{call}"),
+            format!("{call}\nLet me know if that is what you wanted."),
+            format!("Here is the call:\n```json\n{call}\n```\nDone."),
+            // A brace in a sentence is not a value; the call behind it is.
+            format!("The {{name}} of it: {call}"),
+        ] {
+            let calls = call_of(request.shape(&answer));
+            assert_eq!(
+                calls,
+                [("add_fact".to_owned(), json!({ "text": "x" }))],
+                "{answer}"
+            );
+        }
+        // A value inside one that does not fit is not another one.
+        let wrong = r#"{"tool_calls":[{"name":"drop_table","arguments":{"final":"x"}}]}"#;
+        assert!(request.shape(wrong).is_none());
+        assert!(request.shape(&format!("Hmm: {wrong}")).is_none());
+        assert!(request.shape(r#"Sure: {"final": "  "}"#).is_none());
+        // A final text in words around it is the final text.
+        assert!(matches!(
+            request.shape(r#"Done: {"final": "Added it."}"#),
+            Some(Shaped::Text(text)) if text == "Added it."
+        ));
+    }
+
+    #[test]
+    fn a_json_answer_is_found_among_words_and_given_as_the_model_wrote_it() {
+        let body = json!({
+            "messages": [{ "role": "user", "content": "hello" }],
+            "response_format": { "type": "json_object" },
+        });
+        let request = Request::parse(body.to_string().as_bytes()).expect("a request that parses");
+        let object = r#"{"b": 1.0, "a": [1, 2]}"#;
+        for answer in [
+            object.to_owned(),
+            format!("```json\n{object}\n```"),
+            format!("Here you are.\n{object}\nAnything else?"),
+        ] {
+            assert!(
+                matches!(request.shape(&answer), Some(Shaped::Text(text)) if text == object),
+                "{answer}"
+            );
+        }
+        assert!(request.shape("no object here, only words").is_none());
+        assert_eq!(
+            request.why_not_shaped("no object here, only words"),
+            "the answer was not JSON: words only"
+        );
+        assert!(request.shape("[1, 2]").is_none());
+        assert_eq!(
+            request.why_not_shaped("[1, 2]"),
+            "the answer was JSON that does not fit what was asked"
+        );
+    }
+
+    fn after_a_call(tool_choice: &str) -> Request {
+        let body = json!({
+            "messages": [
+                { "role": "user", "content": "hello" },
+                { "role": "assistant", "content": null, "tool_calls": [{
+                    "id": "c1", "type": "function",
+                    "function": { "name": "add_fact", "arguments": "{\"text\":\"x\"}" },
+                }] },
+                { "role": "tool", "tool_call_id": "c1", "content": "added fact as 1" },
+            ],
+            "tool_choice": tool_choice,
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "add_fact",
+                    "parameters": {
+                        "type": "object",
+                        "properties": { "text": { "type": "string" } },
+                        "required": ["text"],
+                    },
+                },
+            }],
+        });
+        Request::parse(body.to_string().as_bytes()).expect("a request that parses")
+    }
+
+    #[test]
+    fn words_after_the_results_of_calls_are_the_final_text_and_words_before_any_call_are_not() {
+        let after = after_a_call("auto");
+        assert!(matches!(
+            after.shape("  Added the fact.\n"),
+            Some(Shaped::Text(text)) if text == "Added the fact."
+        ));
+        // JSON that did not come out right is retried, not taken for words.
+        assert!(
+            after
+                .shape(r#"Then {"tool_calls": [{"name": "x""#)
+                .is_none()
+        );
+        assert!(after.shape("   ").is_none());
+        // Where a call is required, words are not an answer.
+        assert!(after_a_call("required").shape("Added the fact.").is_none());
+        // Nothing has been called: words may be a plan that was not carried out.
+        assert!(offering("auto").shape("Added the fact.").is_none());
     }
 }

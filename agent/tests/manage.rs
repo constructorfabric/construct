@@ -1226,3 +1226,243 @@ fn a_message_the_host_may_have_stored_is_not_taken_and_is_sent_again_with_the_re
     assert_eq!(said.len(), 3);
     assert_eq!(said[1], said[2]);
 }
+
+/// What the host answers when its model failed in all its tries.
+const MODEL_FAILED: &str =
+    r#"{"outcome":"nothing_changed","reason":"model_failed","added":0,"replaced":0,"removed":0}"#;
+
+/// A host that answers each call on a thread of its own with `STORED`, and notes how many calls
+/// were being answered at once at most and in what order the messages came. The first call is
+/// held until the test lets it go, so the test decides what happens while it is in progress.
+struct BusyHost {
+    port: u16,
+    order: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    most_at_once: std::sync::Arc<AtomicUsize>,
+    held: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl BusyHost {
+    fn start(delay: Duration) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let most_at_once = std::sync::Arc::new(AtomicUsize::new(0));
+        let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let calling = std::sync::Arc::new(AtomicUsize::new(0));
+        let (seen, most, hold) = (order.clone(), most_at_once.clone(), closed.clone());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (seen, most, calling, hold) =
+                    (seen.clone(), most.clone(), calling.clone(), hold.clone());
+                thread::spawn(move || {
+                    let call = common::fake_host::read_call(&mut stream);
+                    let at_once = calling.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(at_once, Ordering::SeqCst);
+                    let first = {
+                        let mut seen = seen.lock().unwrap();
+                        seen.push(call.body["message"].as_str().unwrap().to_owned());
+                        seen.len() == 1
+                    };
+                    if first {
+                        let until = Instant::now() + Duration::from_secs(10);
+                        while hold.load(Ordering::SeqCst) && Instant::now() < until {
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                    }
+                    thread::sleep(delay);
+                    calling.fetch_sub(1, Ordering::SeqCst);
+                    common::status(&mut stream, 200, STORED);
+                });
+            }
+        });
+        Self {
+            port,
+            order,
+            most_at_once,
+            held: closed,
+        }
+    }
+
+    fn connection(&self) -> Connection {
+        Connection {
+            port: self.port,
+            token: TOKEN.into(),
+        }
+    }
+
+    /// Lets the first call end.
+    fn release(&self) {
+        self.held.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The pauses of the tests, with calls that may be held for a while.
+fn held_timing() -> Timing {
+    Timing {
+        call: Duration::from_secs(10),
+        ..timing()
+    }
+}
+
+#[test]
+fn a_request_of_the_person_takes_its_turn_after_the_call_in_progress_and_before_the_queue() {
+    let stand = Stand::new();
+    let host = BusyHost::start(Duration::from_millis(50));
+    let manage = Manager::open_with(
+        stand.data(),
+        stand.settings.clone(),
+        stand.link.clone(),
+        held_timing(),
+    )
+    .unwrap();
+    stand.link.set(host.connection());
+    manage.spawn();
+    for i in 0..6 {
+        live_prompt(&stand, &manage, &format!("queued {i}"), 5 + i);
+    }
+    wait_for("the first call", || !host.order.lock().unwrap().is_empty());
+    // The queue's first call is in progress, and the person asks.
+    let asking = {
+        let manage = manage.clone();
+        thread::spawn(move || manage.remember_now(&["person's line".to_owned()], &|| true))
+    };
+    wait_for("the person to wait", || manage.person_waits());
+    assert_eq!(host.order.lock().unwrap().len(), 1);
+    host.release();
+    let done = asking.join().unwrap();
+    assert_eq!(done.error, None);
+    assert_eq!(done.stored, 1);
+    // The call in progress ended first, then this one, and none of the queue's calls ran beside
+    // either of them, nor between them.
+    let order = host.order.lock().unwrap().clone();
+    assert_eq!(order[1], "person's line", "{order:?}");
+    assert_eq!(host.most_at_once.load(Ordering::SeqCst), 1, "{order:?}");
+    // The queue goes on afterwards and sends all that waited.
+    wait_for("the queue", || manage.status()["live"]["sent"] == 6);
+    assert_eq!(host.order.lock().unwrap().len(), 7);
+    assert_eq!(host.most_at_once.load(Ordering::SeqCst), 1);
+    assert!(!manage.person_waits());
+}
+
+#[test]
+fn what_the_person_waits_for_is_tried_a_second_time_and_not_a_third() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    for _ in 0..3 {
+        host.answer(200, TIMEOUT);
+    }
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    let done = manage.remember_now(&lines_of(&["a"], 40), &|| true);
+    assert!(
+        done.error.as_deref().unwrap().contains("timeout"),
+        "{done:?}"
+    );
+    assert_eq!(host.count(), 2);
+
+    // A first call that fails and a second that goes through is a success.
+    let host = FakeHost::start();
+    host.answer(200, TIMEOUT);
+    host.answer(200, STORED);
+    stand.link.set(host.connection());
+    let done = manage.remember_now(&lines_of(&["b"], 40), &|| true);
+    assert_eq!(done.error, None);
+    assert_eq!(done.stored, 1);
+    assert_eq!(host.count(), 2);
+}
+
+#[test]
+fn a_second_call_for_the_person_is_made_only_when_the_route_still_fits_in_their_time() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    // The first call takes 300 ms of the 400 the person gives it, and the route may take 300.
+    *host.delay.lock().unwrap() = Duration::from_millis(300);
+    host.answer(200, TIMEOUT);
+    let timing = Timing {
+        person: Duration::from_millis(400),
+        route: Duration::from_millis(300),
+        call: Duration::from_secs(2),
+        ..timing()
+    };
+    let manage = Manager::open_with(
+        stand.data(),
+        stand.settings.clone(),
+        stand.link.clone(),
+        timing,
+    )
+    .unwrap();
+    stand.link.set(host.connection());
+    let done = manage.remember_now(&lines_of(&["a"], 40), &|| true);
+    assert!(
+        done.error.as_deref().unwrap().contains("timeout"),
+        "{done:?}"
+    );
+    assert_eq!(host.count(), 1);
+}
+
+#[test]
+fn a_model_that_failed_in_all_its_tries_is_asked_again_for_the_person_and_not_at_once_for_the_queue()
+ {
+    let stand = Stand::new();
+    // The person: the second call goes out.
+    let host = FakeHost::start();
+    host.answer(200, MODEL_FAILED);
+    host.answer(200, STORED);
+    let manage = stand.manager();
+    stand.link.set(host.connection());
+    let done = manage.remember_now(&lines_of(&["a"], 40), &|| true);
+    assert_eq!(done.error, None);
+    assert_eq!(host.count(), 2);
+
+    // The queue: one call for each round of the prompt, three rounds, not three calls in each.
+    let host = FakeHost::start();
+    for _ in 0..9 {
+        host.answer(200, MODEL_FAILED);
+    }
+    stand.link.set(host.connection());
+    manage.spawn();
+    live_prompt(&stand, &manage, "fails", 5);
+    wait_for("the failed count", || {
+        manage.status()["live"]["failed"] == 1
+    });
+    assert_eq!(host.count(), 3);
+}
+
+#[test]
+fn what_the_setups_outbox_sends_takes_its_turn_behind_the_person() {
+    let stand = Stand::new();
+    let host = BusyHost::start(Duration::from_millis(50));
+    let manage = Manager::open_with(
+        stand.data(),
+        stand.settings.clone(),
+        stand.link.clone(),
+        held_timing(),
+    )
+    .unwrap();
+    stand.link.set(host.connection());
+    let background = {
+        let manage = manage.clone();
+        thread::spawn(move || {
+            let lines = lines_of(&["x", "y", "z"], 400);
+            manage.remember(&lines, &|| true)
+        })
+    };
+    wait_for("the outbox's first call", || {
+        !host.order.lock().unwrap().is_empty()
+    });
+    let asking = {
+        let manage = manage.clone();
+        thread::spawn(move || manage.remember_now(&lines_of(&["p"], 40), &|| true))
+    };
+    wait_for("the person to wait", || manage.person_waits());
+    host.release();
+    assert_eq!(asking.join().unwrap().error, None);
+    let sent = background.join().unwrap();
+    assert_eq!(sent.error, None);
+    let order = host.order.lock().unwrap().clone();
+    // The person goes right after the call in progress, and the outbox's other two follow.
+    assert!(order[1].starts_with('p'), "{order:?}");
+    assert_eq!(order.len(), 4);
+    assert_eq!(host.most_at_once.load(Ordering::SeqCst), 1, "{order:?}");
+}

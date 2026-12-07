@@ -27,11 +27,28 @@ pub trait Profile: Send + Sync {
     }
 
     /// Keeps the statements (one to a line) in the profile through the facts route, and says how
-    /// many facts the host stored.
+    /// many facts the host stored. The person is waiting for the answer, so it goes before what
+    /// the agent sends on its own, and it is not tried over and over.
     ///
     /// # Errors
     /// One line of why the host did not take them.
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Result<u64, String>;
+
+    /// Whether a request of the person waits on the host now: the suggester's own calls to the
+    /// model do not start meanwhile.
+    fn person_waits(&self) -> bool {
+        false
+    }
+}
+
+/// The kind of a node in a profile read. The host's profile route names it once, on the category;
+/// a fact carries only its `property`, which is the kind as well. A fact that names its kind
+/// itself (the other routes do) is read as it says.
+fn kind_in<'a>(category: &'a Value, fact: &'a Value) -> Option<&'a str> {
+    fact["entity_kind"]
+        .as_str()
+        .or_else(|| category["entity_kind"].as_str())
+        .or_else(|| fact["property"].as_str())
 }
 
 /// The things of a profile read (the body of the host's profile route): the nodes of the kinds a
@@ -41,8 +58,7 @@ pub fn things_of(body: &Value) -> Vec<Link> {
     let mut out = Vec::new();
     for category in body["categories"].as_array().into_iter().flatten() {
         for fact in category["facts"].as_array().into_iter().flatten() {
-            let (Some(id), Some(kind)) = (fact["fact_id"].as_str(), fact["entity_kind"].as_str())
-            else {
+            let (Some(id), Some(kind)) = (fact["fact_id"].as_str(), kind_in(category, fact)) else {
                 continue;
             };
             if !KINDS.contains(&kind) {
@@ -75,7 +91,7 @@ pub fn names_of(body: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for category in body["categories"].as_array().into_iter().flatten() {
         for fact in category["facts"].as_array().into_iter().flatten() {
-            if fact["entity_kind"].as_str() != Some(ME) {
+            if kind_in(category, fact) != Some(ME) {
                 continue;
             }
             let Some(name) = fact["value"]["name"].as_str().map(str::trim) else {
@@ -121,8 +137,12 @@ impl Profile for HostProfile {
         self.read().map(|body| names_of(&body)).unwrap_or_default()
     }
 
+    fn person_waits(&self) -> bool {
+        self.manager.person_waits()
+    }
+
     fn remember(&self, lines: &[String], go: &dyn Fn() -> bool) -> Result<u64, String> {
-        let done = self.manager.remember(lines, go);
+        let done = self.manager.remember_now(lines, go);
         // A line the host refused is not stored: it is no success.
         match (done.error, done.refused) {
             (Some(error), _) => Err(error),

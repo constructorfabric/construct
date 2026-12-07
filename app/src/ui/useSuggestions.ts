@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ADD_ITEM_OPTION,
-  failureWhileNew,
-  newCount as countNew,
-  withReplying,
-} from '../suggestions-protocol';
+import { failureWhileNew, newCount as countNew, withReplying } from '../suggestions-protocol';
 import type { DismissFailure, Suggestion } from '../suggestions-protocol';
 import { createReadOrder } from './read-order';
 
@@ -187,15 +182,13 @@ export function useSuggestions(agent: AgentReach): Suggestions {
         return;
       }
       choosing.current.add(id);
-      // Add as my item is answered at once; any other option works until its run has ended.
-      const runs = option !== ADD_ITEM_OPTION;
-      if (runs) {
-        setState((current) =>
-          current.kind === 'ready'
-            ? { ...current, settleFailed: null, replying: new Set(current.replying).add(id) }
-            : current,
-        );
-      }
+      // Any option works until it is done: a run until it has ended, Add as my item until the host
+      // has kept the commitment, which takes seconds. The row shows it working meanwhile.
+      setState((current) =>
+        current.kind === 'ready'
+          ? { ...current, settleFailed: null, replying: new Set(current.replying).add(id) }
+          : current,
+      );
       void window.constructAgent
         .chooseSuggestion(id, option)
         .catch(() => ({ ok: false as const, error: 'the app could not ask the agent' }))
