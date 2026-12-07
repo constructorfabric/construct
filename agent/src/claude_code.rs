@@ -1,8 +1,9 @@
 //! Claude Code on this computer: where the `claude` the person installed is, its version, and
 //! whether it is signed in and with what. The chat can run on it (the `claude-code` harness).
 //!
-//! Only two calls are made, both without tokens: `claude --version` and `claude auth status`
-//! (JSON, exit 0 when signed in, 1 when not). Claude Code's credential files and the keychain are
+//! Two calls are made here, both without tokens: `claude --version` and `claude auth status`
+//! (JSON, exit 0 when signed in, 1 when not); `claude_mcp` runs `claude mcp` through [`run`] too.
+//! Claude Code's credential files and the keychain are
 //! never opened. The program starts without any key (`ANTHROPIC_*`), so the answer is the
 //! person's own sign-in and not the key of this process's environment, and without the variables
 //! a parent Claude Code session passes on (`CLAUDECODE`, `CLAUDE_CODE_*`); `CLAUDE_CONFIG_DIR`
@@ -197,9 +198,9 @@ impl Health {
 }
 
 /// The output of one finished call.
-struct Done {
-    success: bool,
-    out: String,
+pub(crate) struct Done {
+    pub(crate) success: bool,
+    pub(crate) out: String,
 }
 
 /// Whether the variable `name` is not passed on: a key, or what a parent Claude Code session set.
@@ -224,7 +225,7 @@ pub(crate) fn scrubbed_env(search: &Search) -> impl Iterator<Item = (&OsString, 
 
 /// Runs `program` with `args` and the environment of `search` less what [`is_scrubbed`] names;
 /// `None` when it cannot start, outlives `limit`, or writes too much.
-fn run(search: &Search, program: &Path, args: &[&str], limit: Duration) -> Option<Done> {
+pub(crate) fn run(search: &Search, program: &Path, args: &[&str], limit: Duration) -> Option<Done> {
     let mut command = Command::new(program);
     command.args(args).env_clear();
     command.envs(scrubbed_env(search));
@@ -363,12 +364,12 @@ impl Cache {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    fn scratch(name: &str) -> PathBuf {
+    pub(crate) fn scratch(name: &str) -> PathBuf {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!("cb-claude-{name}-{n}-{}", std::process::id()));
@@ -378,14 +379,14 @@ mod tests {
     }
 
     /// A fake `claude` in `dir`, the shell `body` as its program.
-    fn fake(dir: &Path, body: &str) {
+    pub(crate) fn fake(dir: &Path, body: &str) {
         let path = dir.join("claude");
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// A search that sees `dir` as its `PATH` and nothing else of this machine.
-    fn on_path(dir: &Path) -> Search {
+    pub(crate) fn on_path(dir: &Path) -> Search {
         Search {
             path: Some(dir.into()),
             home: None,

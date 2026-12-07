@@ -11,6 +11,7 @@ import { CollectionSettingsForm } from './CollectionSettingsForm';
 import { DelayedLoader } from './components/DelayedLoader';
 import { DashboardSetupSection, goToModelEvent } from './DashboardSetupSection';
 import { ChatHarnessSection } from './ChatHarnessSection';
+import { ClaudeMemorySection } from './ClaudeMemorySection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
 import { YourDataSection } from './YourDataSection';
@@ -124,6 +125,7 @@ export function SettingsPage({
                   </Button>
                 }
               />
+              <ClaudeMemorySection />
               <YourDataSection chat={chat} erasure={erasing} />
             </>
           ),

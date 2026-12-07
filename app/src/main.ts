@@ -52,6 +52,12 @@ import {
   SUGGESTIONS_PREVIEW_CHANNEL,
   SUGGESTIONS_REPLY_CHANNEL,
 } from './suggestions-protocol';
+import { createClaudeMemoryHandlers } from './claude-memory-calls';
+import {
+  CLAUDE_MEMORY_CONNECT_CHANNEL,
+  CLAUDE_MEMORY_DISCONNECT_CHANNEL,
+  CLAUDE_MEMORY_GET_CHANNEL,
+} from './claude-memory-protocol';
 import { createDashboardSetupHandlers } from './dashboard-setup-calls';
 import {
   SETUP_CANCEL_CHANNEL,
@@ -342,6 +348,13 @@ function startApp(): void {
     ipcMain.handle(MEMORY_ERASING_CHANNEL, () => memory.erasing());
     ipcMain.handle(MEMORY_MATCH_CHANNEL, (_event, request: unknown) => memory.match(request));
     const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
+    const claudeMemory = createClaudeMemoryHandlers({
+      env: process.env,
+      platform: process.platform,
+    });
+    ipcMain.handle(CLAUDE_MEMORY_GET_CHANNEL, () => claudeMemory.get());
+    ipcMain.handle(CLAUDE_MEMORY_CONNECT_CHANNEL, () => claudeMemory.connect());
+    ipcMain.handle(CLAUDE_MEMORY_DISCONNECT_CHANNEL, () => claudeMemory.disconnect());
     const suggestions = createSuggestionsHandlers({ env: process.env, platform: process.platform });
     ipcMain.handle(SUGGESTIONS_LIST_CHANNEL, () => suggestions.list());
     ipcMain.handle(SUGGESTIONS_DISMISS_CHANNEL, (_event, id: unknown) => suggestions.dismiss(id));

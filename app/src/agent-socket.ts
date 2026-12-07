@@ -34,6 +34,11 @@ export const settingsLimits: CallLimits = { deadlineMs: 5000, maxReplyChars: 409
 export const dashboardLimits: CallLimits = { deadlineMs: 10_000, maxReplyChars: 512 * 1024 };
 /** `dashboard-setup-*`: a status holds the run's report, which is at most 64 KiB of text. */
 export const setupLimits: CallLimits = { deadlineMs: 5000, maxReplyChars: 256 * 1024 };
+/**
+ * `claude-memory-*`: the agent runs Claude Code's own commands, at most four of 15 s each for a
+ * connect; the app waits a little longer, so the agent's own reason wins.
+ */
+export const claudeMemoryLimits: CallLimits = { deadlineMs: 65_000, maxReplyChars: 4096 };
 
 /** How a streamed call is bounded: silence, one line, and everything together. */
 export interface StreamLimits {

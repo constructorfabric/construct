@@ -1,0 +1,301 @@
+//! Construct's memory in the person's own Claude Code: `claude-memory-get` says whether this agent
+//! is one of Claude Code's MCP servers, `claude-memory-connect` makes it one for every folder (the
+//! user scope) and `claude-memory-disconnect` takes it out. Each answers
+//! `{"state": "connected" | "not_connected" | "no_claude_code"}`, or `{"error": ...}`.
+//!
+//! The changes are made by Claude Code's own commands (`claude mcp add`, `remove`, `get`), so
+//! Claude Code's files are never written here. The server is `construct-agent mcp` of this binary
+//! (see `mcp`); one named `construct` that starts another program is not this one, and a connect
+//! replaces it.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::claude_code::{self, Search};
+use crate::mcp::SERVER_NAME;
+
+/// The limit for one call of `claude mcp`: `get` starts the server to see that it answers.
+const CALL_LIMIT: Duration = Duration::from_secs(15);
+
+/// Where the agent is in the person's Claude Code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Connected,
+    NotConnected,
+    NoClaudeCode,
+}
+
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Connected => "connected",
+            Self::NotConnected => "not_connected",
+            Self::NoClaudeCode => "no_claude_code",
+        }
+    }
+}
+
+/// Whether the answer of `claude mcp get` is of a server that starts `exe`: its `Command:` line
+/// names that program.
+#[must_use]
+pub fn starts(answer: &str, exe: &str) -> bool {
+    answer
+        .lines()
+        .any(|line| line.trim().strip_prefix("Command:").map(str::trim) == Some(exe))
+}
+
+/// The arguments of `claude mcp add` that make `exe` the `construct` server of every folder.
+#[must_use]
+pub fn add_args(exe: &str) -> Vec<&str> {
+    vec![
+        "mcp",
+        "add",
+        "--transport",
+        "stdio",
+        "--scope",
+        "user",
+        SERVER_NAME,
+        "--",
+        exe,
+        "mcp",
+    ]
+}
+
+/// The arguments of `claude mcp remove` for the `construct` server of every folder.
+#[must_use]
+pub fn remove_args() -> Vec<&'static str> {
+    vec!["mcp", "remove", SERVER_NAME, "--scope", "user"]
+}
+
+/// The commands, run with the person's `claude`.
+#[derive(Clone, Debug)]
+pub struct ClaudeMemory {
+    search: Search,
+    exe: String,
+}
+
+impl ClaudeMemory {
+    /// `exe` is the path of the agent binary Claude Code is to start.
+    #[must_use]
+    pub fn new(search: Search, exe: String) -> Self {
+        Self { search, exe }
+    }
+
+    fn claude(&self) -> Option<PathBuf> {
+        claude_code::find(&self.search).map(|found| found.path)
+    }
+
+    fn state_with(&self, claude: &Path) -> Result<State, &'static str> {
+        let done = claude_code::run(
+            &self.search,
+            claude,
+            &["mcp", "get", SERVER_NAME],
+            CALL_LIMIT,
+        )
+        .ok_or("Claude Code did not answer in time")?;
+        Ok(if done.success && starts(&done.out, &self.exe) {
+            State::Connected
+        } else {
+            State::NotConnected
+        })
+    }
+
+    fn reply(state: Result<State, &str>) -> String {
+        match state {
+            Ok(state) => json!({ "state": state.name() }).to_string(),
+            Err(reason) => json!({ "error": reason }).to_string(),
+        }
+    }
+
+    /// The answer to `claude-memory-get`.
+    #[must_use]
+    pub fn get(&self) -> String {
+        Self::reply(match self.claude() {
+            None => Ok(State::NoClaudeCode),
+            Some(claude) => self.state_with(&claude),
+        })
+    }
+
+    /// The answer to `claude-memory-connect`: a `construct` server of every folder that starts
+    /// another program is taken out first.
+    #[must_use]
+    pub fn connect(&self) -> String {
+        let outcome = self.connected();
+        eprintln!(
+            "claude code memory: connect: {}",
+            Self::outcome_name(outcome)
+        );
+        Self::reply(outcome)
+    }
+
+    fn connected(&self) -> Result<State, &'static str> {
+        let Some(claude) = self.claude() else {
+            return Ok(State::NoClaudeCode);
+        };
+        if self.state_with(&claude)? == State::Connected {
+            return Ok(State::Connected);
+        }
+        // Absent is fine: a remove of nothing fails, and the add below says what counts.
+        let _ = claude_code::run(&self.search, &claude, &remove_args(), CALL_LIMIT);
+        let added = claude_code::run(&self.search, &claude, &add_args(&self.exe), CALL_LIMIT);
+        if !added.is_some_and(|done| done.success) {
+            return Err("Claude Code did not add Construct");
+        }
+        self.state_with(&claude)
+    }
+
+    /// The answer to `claude-memory-disconnect`.
+    #[must_use]
+    pub fn disconnect(&self) -> String {
+        let outcome = self.disconnected();
+        eprintln!(
+            "claude code memory: disconnect: {}",
+            Self::outcome_name(outcome)
+        );
+        Self::reply(outcome)
+    }
+
+    fn disconnected(&self) -> Result<State, &'static str> {
+        let Some(claude) = self.claude() else {
+            return Ok(State::NoClaudeCode);
+        };
+        let _ = claude_code::run(&self.search, &claude, &remove_args(), CALL_LIMIT);
+        match self.state_with(&claude)? {
+            State::Connected => Err("Claude Code did not take Construct out"),
+            state => Ok(state),
+        }
+    }
+
+    /// What a log line says of an outcome: the state or the reason, nothing of the person.
+    fn outcome_name(outcome: Result<State, &str>) -> &str {
+        match outcome {
+            Ok(state) => state.name(),
+            Err(reason) => reason,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::claude_code::tests::{fake, on_path, scratch};
+    use std::fs;
+
+    /// What `claude mcp get construct` printed for a server added by `connect` (Claude Code 2.x).
+    const GET_ANSWER: &str = "construct:\n  Scope: User config (available in all your projects)\n  \
+Status: ✔ Connected\n  Type: stdio\n  Command: /Apps/Construct Browser.app/agent\n  Args: mcp\n  Environment:\n\n\
+To remove this server, run: claude mcp remove construct -s user\n";
+
+    /// The agent's path in the app bundle has a space, as the real one has.
+    const AGENT: &str = "/Apps/Construct Browser.app/agent";
+
+    /// A `claude` in `dir` that keeps its one server in a file next to it, as `claude mcp` keeps
+    /// them in its own: `add` writes the program after `--` and its arguments, `remove` empties
+    /// it (or fails while a file `stuck` is there), `get` prints it as Claude Code does, or fails.
+    /// Every call is written to `calls`.
+    fn fake_claude(dir: &Path) -> Search {
+        let (calls, server, stuck) = (dir.join("calls"), dir.join("server"), dir.join("stuck"));
+        fake(
+            dir,
+            &format!(
+                "echo \"$@\" >> '{calls}'\n\
+                 case \"$2\" in\n\
+                 add) while [ \"$1\" != \"--\" ]; do shift; done; shift\n\
+                      printf '%s\\n' \"$1\" > '{server}'; shift; printf '%s\\n' \"$*\" >> '{server}' ;;\n\
+                 remove) [ -e '{stuck}' ] && exit 1; [ -s '{server}' ] || exit 1; : > '{server}' ;;\n\
+                 get) [ -s '{server}' ] || {{ echo 'No MCP server named \"construct\".' >&2; exit 1; }}\n\
+                      {{ IFS= read -r program; IFS= read -r args; }} < '{server}'\n\
+                      echo 'construct:'; echo \"  Command: $program\"; echo \"  Args: $args\" ;;\n\
+                 esac",
+                calls = calls.display(),
+                server = server.display(),
+                stuck = stuck.display(),
+            ),
+        );
+        on_path(dir)
+    }
+
+    #[test]
+    fn the_answer_of_get_is_of_this_binary_only_when_its_command_is_this_binary() {
+        assert!(starts(GET_ANSWER, AGENT));
+        assert!(!starts(GET_ANSWER, "/Apps/Construct"));
+        assert!(!starts(GET_ANSWER, "/Apps/Construct Browser.app/agent-old"));
+        assert!(!starts("No MCP server named \"construct\".", AGENT));
+    }
+
+    fn state(reply: &str) -> String {
+        serde_json::from_str::<serde_json::Value>(reply).unwrap()["state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn connect_adds_this_binary_for_every_folder_and_disconnect_takes_it_out() {
+        let dir = scratch("mcp-connect");
+        let memory = ClaudeMemory::new(fake_claude(&dir), AGENT.into());
+        assert_eq!(state(&memory.get()), "not_connected");
+        assert_eq!(state(&memory.connect()), "connected");
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(
+            calls.contains(&format!(
+                "mcp add --transport stdio --scope user construct -- {AGENT} mcp"
+            )),
+            "{calls}"
+        );
+        assert_eq!(state(&memory.get()), "connected");
+        assert_eq!(state(&memory.disconnect()), "not_connected");
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(
+            calls.contains("mcp remove construct --scope user"),
+            "{calls}"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_construct_server_of_another_binary_is_not_this_one_and_a_connect_replaces_it() {
+        let dir = scratch("mcp-replace");
+        let search = fake_claude(&dir);
+        let old = ClaudeMemory::new(search.clone(), "/Old/Construct Browser.app/agent".into());
+        assert_eq!(state(&old.connect()), "connected");
+        let new = ClaudeMemory::new(search, AGENT.into());
+        assert_eq!(state(&new.get()), "not_connected");
+        assert_eq!(state(&new.connect()), "connected");
+        assert_eq!(state(&old.get()), "not_connected");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_connect_that_claude_code_refuses_is_an_error() {
+        let dir = scratch("mcp-refused");
+        fake(&dir, "exit 1");
+        let memory = ClaudeMemory::new(on_path(&dir), AGENT.into());
+        let reply: serde_json::Value = serde_json::from_str(&memory.connect()).unwrap();
+        assert_eq!(reply["error"], "Claude Code did not add Construct");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_disconnect_that_claude_code_refuses_is_an_error_not_a_state() {
+        let dir = scratch("mcp-stuck");
+        let memory = ClaudeMemory::new(fake_claude(&dir), AGENT.into());
+        assert_eq!(state(&memory.connect()), "connected");
+        fs::write(dir.join("stuck"), "").unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&memory.disconnect()).unwrap();
+        assert_eq!(reply["error"], "Claude Code did not take Construct out");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn without_claude_code_there_is_nothing_to_connect() {
+        let dir = scratch("mcp-none");
+        let memory = ClaudeMemory::new(on_path(&dir), AGENT.into());
+        assert_eq!(state(&memory.get()), "no_claude_code");
+        assert_eq!(state(&memory.connect()), "no_claude_code");
+        let _ = fs::remove_dir_all(dir);
+    }
+}

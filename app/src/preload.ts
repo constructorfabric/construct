@@ -50,6 +50,12 @@ import {
   SETUP_STATUS_CHANNEL,
 } from './dashboard-setup-protocol';
 import type { SetupResult } from './dashboard-setup-protocol';
+import {
+  CLAUDE_MEMORY_CONNECT_CHANNEL,
+  CLAUDE_MEMORY_DISCONNECT_CHANNEL,
+  CLAUDE_MEMORY_GET_CHANNEL,
+} from './claude-memory-protocol';
+import type { ClaudeMemoryResult } from './claude-memory-protocol';
 import { COPY_TEXT_CHANNEL, OPEN_LINK_CHANNEL, OPEN_PANE_CHANNEL } from './external';
 import {
   GLASSHOUSE_CLOSE_TAB_CHANNEL,
@@ -187,6 +193,12 @@ const api: ConstructAgentApi = {
   startDashboardSetup: () => ipcRenderer.invoke(SETUP_START_CHANNEL) as Promise<SetupResult>,
   getDashboardSetup: () => ipcRenderer.invoke(SETUP_STATUS_CHANNEL) as Promise<SetupResult>,
   cancelDashboardSetup: () => ipcRenderer.invoke(SETUP_CANCEL_CHANNEL) as Promise<SetupResult>,
+  getClaudeMemory: () =>
+    ipcRenderer.invoke(CLAUDE_MEMORY_GET_CHANNEL) as Promise<ClaudeMemoryResult>,
+  connectClaudeMemory: () =>
+    ipcRenderer.invoke(CLAUDE_MEMORY_CONNECT_CHANNEL) as Promise<ClaudeMemoryResult>,
+  disconnectClaudeMemory: () =>
+    ipcRenderer.invoke(CLAUDE_MEMORY_DISCONNECT_CHANNEL) as Promise<ClaudeMemoryResult>,
   openLink: (url) => ipcRenderer.invoke(OPEN_LINK_CHANNEL, url) as Promise<boolean>,
   openPane: (pane) => ipcRenderer.invoke(OPEN_PANE_CHANNEL, pane) as Promise<boolean>,
   copyText: (text) => ipcRenderer.invoke(COPY_TEXT_CHANNEL, text) as Promise<boolean>,
