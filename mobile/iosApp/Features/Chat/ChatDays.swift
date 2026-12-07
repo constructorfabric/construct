@@ -34,14 +34,18 @@ enum ChatDays {
         }
     }
 
-    /// The day a row shows: "Today", "Yesterday", the weekday for the last week and the day and month before that.
+    /// The day a row shows: "Today", "Yesterday", the weekday for the last week and the date before that, with the
+    /// year when it is not this one. The week stops short of the day a week ago, which a weekday would not tell from
+    /// today.
     static func label(of chat: ConversationSummary, now: Date = .now, calendar: Calendar = .current) -> String {
         guard let date = date(of: chat) else { return "" }
         switch daysAgo(date, now: now, calendar: calendar) {
         case ...0: return today
         case 1: return yesterday
-        case 2...7: return format("EEEE", date, calendar)
-        default: return format("d MMM", date, calendar)
+        case 2...6: return format("EEEE", date, calendar)
+        default:
+            let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+            return format(sameYear ? "d MMM" : "d MMM yyyy", date, calendar)
         }
     }
 
@@ -66,7 +70,7 @@ enum ChatDays {
         case .none: return earlier
         case .some(...0): return today
         case .some(1): return yesterday
-        case .some(2...7): return lastWeek
+        case .some(2...6): return lastWeek
         case .some: return earlier
         }
     }

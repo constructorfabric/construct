@@ -1,6 +1,7 @@
 package cf.construct.mobile.android
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,8 @@ import cf.construct.mobile.feature.chat.ChatThreadScreen
 import cf.construct.mobile.feature.settings.SettingsActions
 import cf.construct.mobile.feature.settings.SettingsScreen
 import cf.construct.mobile.feature.settings.SettingsState
+import cf.construct.mobile.feature.settings.ThemeChoice
+import cf.construct.mobile.feature.status.SyncState
 import org.junit.Rule
 import java.io.File
 import java.time.LocalDate
@@ -53,6 +56,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 private const val DRAW_MILLIS = 400L
+private const val DRAW_TRIES = 20
+private const val PAGE_MARGIN = 8
+private const val HALF = 0.5f
 private const val NOON = 12
 private const val REMOVED = "This removes the conversation and its messages"
 private const val CONTINUED_NOTE =
@@ -63,13 +69,14 @@ private const val CONTINUED_NOTE =
  * The chat screens for a chat of the computer and one the computer forked: a message typed in the composer is sent,
  * Delete is there, the fork says it was continued, and the note about the key shows above the composer before the
  * first chat of the phone. A new chat greets the person, and the list of chats is in groups by day. A run that passes
- * `chatTheme` also saves a picture of each state.
+ * `chatShots` also saves a picture of each state, in the light theme and in the dark one.
  */
 class ChatContinueTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val theme = InstrumentationRegistry.getArguments().getString("chatTheme")
+    private val shooting = InstrumentationRegistry.getArguments().getString("chatShots") != null
+    private var theme by mutableStateOf(ThemeChoice.SYSTEM)
     private val deleted = mutableListOf<String>()
     private var newChats = 0
     private var histories = 0
@@ -97,7 +104,7 @@ class ChatContinueTest {
     /** Every chat screen is a page of the tabs: the app's frame draws it below the status bar. */
     private fun showScreen(screen: @Composable () -> Unit) {
         compose.setContent {
-            ConstructTheme {
+            ConstructTheme(theme) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Box(Modifier.statusBarsPadding()) { screen() }
                 }
@@ -126,6 +133,44 @@ class ChatContinueTest {
         state: ChatState,
         onNew: () -> Unit = {},
     ) = showScreen { ChatListScreen(state, ChatListActions(onNew, {}, {})) }
+
+    /** What the chat page shows: it is one content, so a test moves from one state to the next by setting this. */
+    private var page by mutableStateOf(ChatState())
+
+    /** The chat as the app draws it: the bar of the chat above, the tabs below, the thread or the list between. */
+    private fun showPage() =
+        compose.setContent {
+            ConstructTheme(theme) {
+                val shown = page.copy(draft = draft)
+                val inHistory = shown.historyOpen
+                AppFrame(
+                    sync = SyncState(),
+                    onTryAgain = {},
+                    selected = Page.Chat,
+                    onSelect = {},
+                    hasActions = true,
+                    onPageBack = {}.takeIf { inHistory },
+                    pageTitle = "History".takeIf { inHistory },
+                    pageLeading = { if (!inHistory) ChatHistoryButton {} },
+                    pageActions = { ChatBarActions(shown, onNew = {}, onDelete = {}) },
+                    computerContent = { _, _ -> },
+                ) { _, _ ->
+                    if (inHistory) {
+                        ChatListScreen(
+                            shown,
+                            ChatListActions({}, {}, {}),
+                        )
+                    } else {
+                        ChatThreadScreen(shown, actions)
+                    }
+                }
+            }
+        }
+
+    private fun showState(state: ChatState) {
+        compose.runOnIdle { page = state }
+        compose.waitForIdle()
+    }
 
     private fun hasOrigin(label: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label)
 
@@ -345,6 +390,46 @@ class ChatContinueTest {
     }
 
     @Test
+    fun theChatPageShowsEachStateOfTheDesignInTheFrame() {
+        val asked = ChatMessage(ChatRole.USER, "What did I work on last week?")
+        val read = ChatMessage(ChatRole.TOOL, "Read dashboard-numbers")
+        val answer = ChatMessage(ChatRole.ASSISTANT, "Last week you spent 14 h 30 min in sessions.")
+        val phoneChat = ChatThread("a", asked.text, ConversationOrigin.PHONE, listOf(asked, read, answer))
+        val chats =
+            listOf(
+                summary("a", asked.text, 1, "Last week you spent 14 h 30 min in sessions"),
+                summary("b", "Summarize my Claude Code sessions", 3, "On Tuesday you had 3 sessions"),
+                summary("c", "Draft the Q1 roadmap update", 4, "Here is a first draft of the update"),
+                summary("d", "Notes from the design review", 9, "The review agreed on the new sidebar"),
+            )
+        showPage()
+
+        showState(ready.copy(name = "John", thread = ChatThread()))
+        compose.onNodeWithContentDescription("History").assertIsDisplayed()
+        compose.onNodeWithContentDescription("New chat").assertIsDisplayed()
+        shot("page-1-new")
+
+        showState(ready.copy(historyOpen = true, conversations = chats))
+        compose.onNodeWithText("Previous 7 days").assertIsDisplayed()
+        shot("page-2-list")
+
+        showState(ready.copy(thread = phoneChat))
+        compose.onNodeWithText(answer.text).assertIsDisplayed()
+        shot("page-3-thread")
+
+        showState(ready.copy(thread = phoneChat.copy(messages = listOf(asked)), answering = true))
+        compose.onNodeWithContentDescription("Construct is typing").assertIsDisplayed()
+        shot("page-4-answering")
+    }
+
+    private fun summary(
+        id: String,
+        title: String,
+        daysAgo: Long,
+        preview: String,
+    ) = ConversationSummary(id, title, daysAgo(daysAgo), ConversationOrigin.PHONE, preview)
+
+    @Test
     fun theModelSetupShowsTheNoteAboutTheKey() {
         showScreen {
             SettingsScreen(SettingsState(loading = false), SettingsActions({ _, _ -> }, {}, {}, {}, {}))
@@ -356,21 +441,44 @@ class ChatContinueTest {
         shot("settings-key-note")
     }
 
+    /** The state as drawn now, saved once for each theme; the theme the test runs in is put back after. */
     private fun shot(name: String) {
-        if (theme == null) return
-        compose.waitForIdle()
-        // The screen is drawn a frame after the page is composed, and the picture is of what is drawn.
-        Thread.sleep(DRAW_MILLIS)
+        if (!shooting) return
+        for (choice in listOf(ThemeChoice.LIGHT, ThemeChoice.DARK)) {
+            compose.runOnIdle { theme = choice }
+            save("${choice.name.lowercase()}-$name", dark = choice == ThemeChoice.DARK)
+        }
+        compose.runOnIdle { theme = ThemeChoice.SYSTEM }
+    }
+
+    /**
+     * Saves a picture of the screen once it is drawn in the theme asked for: a frame comes a while after the theme is
+     * set, and a screen with a running animation is never idle, so the picture is checked by the page's own colour.
+     */
+    private fun save(
+        file: String,
+        dark: Boolean,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val folder =
             File(checkNotNull(instrumentation.targetContext.getExternalFilesDir(null)), "chat-shots").apply { mkdirs() }
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        try {
-            File(folder, "$theme-$name.png").outputStream().use {
-                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        repeat(DRAW_TRIES) {
+            compose.waitForIdle()
+            Thread.sleep(DRAW_MILLIS)
+            val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                // The page's margin, clear of the bars: its colour is the theme's background.
+                val drawnDark = Color.luminance(bitmap.getPixel(PAGE_MARGIN, bitmap.height / 2)) < HALF
+                if (drawnDark == dark) {
+                    File(folder, "$file.png").outputStream().use {
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    return
+                }
+            } finally {
+                bitmap.recycle()
             }
-        } finally {
-            bitmap.recycle()
         }
+        error("The screen was never drawn in the theme of $file")
     }
 }

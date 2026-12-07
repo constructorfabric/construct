@@ -24,8 +24,8 @@ final class ChatDaysTests: XCTestCase {
             chat("2026-12-07T07:00:00Z", title: "today-b"),
             chat("2026-12-06T23:30:00Z"),
             chat("2026-12-04T09:00:00Z"),
-            chat("2026-11-30T09:00:00Z"),
-            chat("2026-11-29T09:00:00Z")
+            chat("2026-12-01T09:00:00Z"),
+            chat("2026-11-30T09:00:00Z")
         ]
 
         let groups = ChatDays.groups(of: chats, now: try now(), calendar: calendar)
@@ -59,8 +59,9 @@ final class ChatDaysTests: XCTestCase {
         XCTAssertEqual(label("2026-12-07T08:00:00Z"), "Today")
         XCTAssertEqual(label("2026-12-06T23:30:00Z"), "Yesterday")
         XCTAssertEqual(label("2026-12-04T09:00:00Z"), "Friday")
-        XCTAssertEqual(label("2026-11-30T09:00:00Z"), "Monday")
-        XCTAssertEqual(label("2026-11-29T09:00:00Z"), "29 Nov")
+        XCTAssertEqual(label("2026-12-01T09:00:00Z"), "Tuesday")
+        XCTAssertEqual(label("2026-11-30T09:00:00Z"), "30 Nov")
+        XCTAssertEqual(label("2025-12-30T09:00:00Z"), "30 Dec 2025")
         XCTAssertEqual(label("not a time"), "")
     }
 
