@@ -1183,6 +1183,57 @@
   padding: 0;
 }
 
+/* The recommendations of the Time tracker: up to three cards, side by side as far as they fit. */
+.recommendations {
+  margin-top: var(--space-4);
+}
+
+.recommendationList {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recommendation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.recommendationHead {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.recommendationSaving {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.recommendationTitle {
+  font-weight: 500;
+}
+
+.recommendationWhy {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+}
+
+.recommendationWhy summary {
+  cursor: pointer;
+}
+
+.recommendationWhy p {
+  margin: var(--space-2) 0 0;
+}
+
 /* The dot, the name over its note, the number: the dot and the number stand at the first line, and
    a name that is long wraps inside its own column, so no part of the cell moves down. */
 .spentRow {
