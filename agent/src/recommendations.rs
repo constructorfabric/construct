@@ -3,11 +3,14 @@
 //! [`candidates`] counts each activity of the person's own sessions day by day through
 //! [`crate::dashboard_numbers::numbers`], so it counts what the Time tracker counts: unattended
 //! sessions are left out and parallel time counts once. It does not depend on the view of the page:
-//! the caller sends the days (the last 30).
+//! the caller sends the days (the last 30), whole days of the period: the weekly rate divides by
+//! the number of days sent, so a period the person tracked only in part understates it. All the
+//! sessions count, including those of projects the page hides: the page's settings are not applied.
 //!
-//! An activity recurs when it has time on at least [`MIN_DAYS`] days and in at least
-//! [`MIN_SESSIONS`] sessions. What is tracked is real: the minutes of an occurrence (the minutes of
-//! the activity over the days it has time on) and the occurrences in a week. What is guessed is
+//! An activity recurs when it has time on at least [`MIN_DAYS`] days. A day is an occurrence when
+//! the activity has at least [`MIN_OCCURRENCE_MINUTES`] on it; shorter days are left out of every
+//! number. What is tracked is real: the minutes of an occurrence (the average over its occurrences)
+//! and the occurrences in a week. What is guessed is
 //! the share of that time a change saves, and it is one fixed assumption for each [`Category`],
 //! written in the text of the candidate so the person can judge it. The saving is a range in
 //! minutes per week, from the low share to the high one; setup is not counted.
@@ -15,13 +18,11 @@
 use std::collections::BTreeMap;
 
 use crate::activity::rules::SessionMinutes;
-use crate::activity::rules::{Day, DaysError, Grouping, Kind};
+use crate::activity::rules::{Day, DaysError, Grouping, Kind, check_days};
 use crate::dashboard_numbers::{Spec, numbers};
 
 /// The fewest days an activity has time on to recur.
 pub const MIN_DAYS: usize = 3;
-/// The fewest sessions an activity has time in to recur.
-pub const MIN_SESSIONS: usize = 3;
 /// The least time on a day, in minutes, that makes the day an occurrence of an activity.
 pub const MIN_OCCURRENCE_MINUTES: f64 = 5.0;
 /// The lowest high end, in minutes a week, a candidate may have.
@@ -96,8 +97,9 @@ pub struct Candidate {
     pub activity: String,
     /// The days with at least [`MIN_OCCURRENCE_MINUTES`] of the activity.
     pub occurrences: usize,
-    /// The sessions with time in the activity.
-    pub sessions: usize,
+    /// The sessions with time in the activity, summed over the occurrences: a session that runs
+    /// past midnight counts once for each day.
+    pub session_days: usize,
     pub total_minutes: f64,
     pub minutes_per_occurrence: f64,
     pub occurrences_per_week: f64,
@@ -111,7 +113,7 @@ pub struct Candidate {
 #[derive(Default)]
 struct Tally {
     occurrences: usize,
-    sessions: usize,
+    session_days: usize,
     minutes: f64,
 }
 
@@ -123,7 +125,7 @@ fn whole(minutes: f64) -> u32 {
 
 #[allow(clippy::cast_precision_loss)] // a count of days
 fn candidate(activity: &str, category: Category, tally: &Tally, days: usize) -> Option<Candidate> {
-    if tally.occurrences < MIN_DAYS || tally.sessions < MIN_SESSIONS {
+    if tally.occurrences < MIN_DAYS {
         return None;
     }
     let per_occurrence = tally.minutes / tally.occurrences as f64;
@@ -137,20 +139,19 @@ fn candidate(activity: &str, category: Category, tally: &Tally, days: usize) -> 
         return None;
     }
     let assumption = format!(
-        "Tracked: {activity} on {} of the last {days} days, {} min each on average ({} min in {} \
-         sessions). Assuming {low_share}–{high_share}% of that time is saved, because {}: save \
+        "Tracked: {activity} on {} of the last {days} days, {} min each on average ({} min in \
+         all). Assuming {low_share}–{high_share}% of that time is saved, because {}: save \
          {low}–{high} min/week, excluding setup.",
         tally.occurrences,
         whole(per_occurrence),
         whole(tally.minutes),
-        tally.sessions,
         category.reason(),
     );
     Some(Candidate {
         category,
         activity: activity.to_owned(),
         occurrences: tally.occurrences,
-        sessions: tally.sessions,
+        session_days: tally.session_days,
         total_minutes: tally.minutes,
         minutes_per_occurrence: per_occurrence,
         occurrences_per_week: per_week,
@@ -165,6 +166,7 @@ fn candidate(activity: &str, category: Category, tally: &Tally, days: usize) -> 
 /// # Errors
 /// Fails when a day is empty or two days overlap.
 pub fn candidates(sessions: &[SessionMinutes], days: &[Day]) -> Result<Vec<Candidate>, DaysError> {
+    check_days(days)?;
     let spec = Spec {
         kind: Some(Kind::Person),
         grouping: Some(Grouping::Activity),
@@ -174,12 +176,13 @@ pub fn candidates(sessions: &[SessionMinutes], days: &[Day]) -> Result<Vec<Candi
     for day in days {
         let answer = numbers(sessions, std::slice::from_ref(day), &spec)?;
         for group in answer.groups {
-            let tally = tallies.entry(group.key).or_default();
-            tally.sessions += group.sessions;
-            tally.minutes += group.minutes;
-            if group.minutes >= MIN_OCCURRENCE_MINUTES {
-                tally.occurrences += 1;
+            if group.minutes < MIN_OCCURRENCE_MINUTES {
+                continue;
             }
+            let tally = tallies.entry(group.key).or_default();
+            tally.session_days += group.sessions;
+            tally.minutes += group.minutes;
+            tally.occurrences += 1;
         }
     }
     let mut found: Vec<Candidate> = tallies
@@ -205,4 +208,30 @@ pub fn recommend(sessions: &[SessionMinutes], days: &[Day]) -> Result<Vec<Candid
     let mut found = candidates(sessions, days)?;
     found.truncate(MAX_RECOMMENDATIONS);
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_activity_with_a_category_is_in_the_common_list() {
+        let list: Vec<&str> = crate::activity::common::names().collect();
+        for name in [
+            "Status reporting",
+            "Sprint routine",
+            "Delivery follow-up",
+            "Release communication",
+            "Meetings",
+            "Stakeholder alignment and decisions",
+            "Customer and partner communication",
+            "Requirements writing",
+            "Roadmap planning",
+            "PM review",
+            "Learning and development",
+        ] {
+            assert!(list.contains(&name), "{name}");
+            assert!(category_of(name).is_some(), "{name}");
+        }
+    }
 }
