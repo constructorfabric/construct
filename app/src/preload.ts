@@ -29,18 +29,24 @@ import type {
   SummaryResult,
 } from './dashboard-protocol';
 import {
+  SUGGESTIONS_CAN_CONTINUE_CHANNEL,
   SUGGESTIONS_CHOOSE_CHANNEL,
   SUGGESTIONS_CLOSE_CHANNEL,
+  SUGGESTIONS_CONTINUE_CHANNEL,
   SUGGESTIONS_DISMISS_CHANNEL,
   SUGGESTIONS_LIST_CHANNEL,
   SUGGESTIONS_PREVIEW_CHANNEL,
+  SUGGESTIONS_PROGRESS_CHANNEL,
   SUGGESTIONS_REPLY_CHANNEL,
 } from './suggestions-protocol';
 import type {
   SuggestionChooseResult,
   SuggestionCloseResult,
+  SuggestionContinueCheck,
+  SuggestionContinueResult,
   SuggestionDismissResult,
   SuggestionPreviewResult,
+  SuggestionProgressResult,
   SuggestionReplyResult,
   SuggestionsResult,
 } from './suggestions-protocol';
@@ -188,6 +194,16 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(SUGGESTIONS_PREVIEW_CHANNEL, id, option) as Promise<SuggestionPreviewResult>,
   chooseSuggestion: (id, option) =>
     ipcRenderer.invoke(SUGGESTIONS_CHOOSE_CHANNEL, id, option) as Promise<SuggestionChooseResult>,
+  getSuggestionProgress: (id, after) =>
+    ipcRenderer.invoke(
+      SUGGESTIONS_PROGRESS_CHANNEL,
+      id,
+      after,
+    ) as Promise<SuggestionProgressResult>,
+  canContinueSuggestion: (id) =>
+    ipcRenderer.invoke(SUGGESTIONS_CAN_CONTINUE_CHANNEL, id) as Promise<SuggestionContinueCheck>,
+  continueSuggestion: (id) =>
+    ipcRenderer.invoke(SUGGESTIONS_CONTINUE_CHANNEL, id) as Promise<SuggestionContinueResult>,
   matchMemoryNames: (request) =>
     ipcRenderer.invoke(MEMORY_MATCH_CHANNEL, request) as Promise<MatchResult>,
   startDashboardSetup: () => ipcRenderer.invoke(SETUP_START_CHANNEL) as Promise<SetupResult>,

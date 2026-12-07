@@ -16,18 +16,23 @@ import {
   TabsTrigger,
   Text,
 } from '@gears-frontx/ui-kit';
-import { ArrowLeft, ArrowUp, ChevronRight, CircleCheck } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, CircleCheck } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
+  canClose,
   canReply,
   followUp,
   groupOf,
   groupSuggestions,
+  hasSession,
+  latestStep,
   maxReplyText,
 } from '../suggestions-protocol';
 import type {
+  ProgressEntry,
+  RunProgress,
   Suggestion,
   SuggestionGroup,
   SuggestionChoice,
@@ -41,6 +46,7 @@ import { Markdown } from './markdown/Markdown';
 import { connectorName } from './connector-name';
 import { agoText } from './memory-model';
 import { ageGroups } from './suggestion-age';
+import { useRunProgress } from './useRunProgress';
 import type { SuggestionsState } from './useSuggestions';
 
 function whenText(time: string): string {
@@ -165,7 +171,6 @@ function ReplyField({
         }}
         onKeyDown={onKeyDown}
         placeholder={t('SuggestionsPage.ReplyPlaceholder')}
-        aria-label={t('SuggestionsPage.Reply')}
       />
       <InputGroupAddon align="block-end">
         <Button
@@ -308,22 +313,196 @@ function RunLoader(): ReactNode {
   return <Spinner aria-hidden="true" role="presentation" data-run-loader />;
 }
 
-/** What the opened suggestion shows while its run goes on: the same look as its row, larger. */
-function WorkingNow(): ReactNode {
+/**
+ * The steps of a run: what the agent said, and one short line for each thing it did, in order. A
+ * run that goes on follows its latest step as long as the person has not scrolled up to read.
+ */
+function RunSteps({
+  id,
+  entries,
+  follow,
+}: {
+  readonly id: string;
+  readonly entries: readonly ProgressEntry[];
+  readonly follow: boolean;
+}): ReactNode {
+  const box = useRef<HTMLOListElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (follow && node !== null && atEnd.current) {
+      node.scrollTop = node.scrollHeight;
+    }
+  }, [entries, follow]);
+  const onScroll = (): void => {
+    const node = box.current;
+    if (node !== null) {
+      atEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+    }
+  };
+  return (
+    <ol
+      ref={box}
+      id={`suggestion-${id}-steps`}
+      className={styles.runSteps}
+      aria-label={t('SuggestionsPage.Steps.Title')}
+      tabIndex={0}
+      onScroll={onScroll}
+      data-run-steps={id}
+    >
+      {entries.map((entry) =>
+        entry.kind === 'reply' ? (
+          <li key={entry.seq} className={styles.runStepReply} data-step="reply">
+            {t('SuggestionsPage.Steps.Reply')}
+          </li>
+        ) : (
+          <li
+            key={entry.seq}
+            className={entry.kind === 'text' ? styles.runStepText : styles.runStepTool}
+            data-step={entry.kind}
+          >
+            {entry.text}
+          </li>
+        ),
+      )}
+    </ol>
+  );
+}
+
+/**
+ * What the opened suggestion shows while its run goes on: the same look as its row, larger, and
+ * under it what the agent does, live. An agent that cannot tell its steps leaves the panel as it
+ * was, with its one line.
+ */
+function WorkingNow({
+  id,
+  progress,
+  supported,
+}: {
+  readonly id: string;
+  readonly progress: RunProgress | undefined;
+  readonly supported: boolean;
+}): ReactNode {
+  const entries = progress?.entries ?? [];
   return (
     <section className={styles.suggestionWorking} role="status" data-run-status="running">
-      <span className={styles.suggestionWorkingLoader}>
-        <RunLoader />
-      </span>
-      <span className={styles.suggestionWorkingText}>
-        <Text typography="label" render={<strong />}>
-          {t('SuggestionsPage.Running')}
-        </Text>
-        <Text typography="meta" tone="muted" render={<span />}>
-          {t('SuggestionsPage.Running.Hint')}
-        </Text>
-      </span>
+      <div className={styles.suggestionWorkingHead}>
+        <span className={styles.suggestionWorkingLoader}>
+          <RunLoader />
+        </span>
+        <span className={styles.suggestionWorkingText}>
+          <Text typography="label" render={<strong />}>
+            {t('SuggestionsPage.Running')}
+          </Text>
+          <Text typography="meta" tone="muted" render={<span />}>
+            {t(supported ? 'SuggestionsPage.Running.HintLive' : 'SuggestionsPage.Running.Hint')}
+          </Text>
+        </span>
+      </div>
+      {supported &&
+        (entries.length > 0 ? (
+          <RunSteps id={id} entries={entries} follow />
+        ) : (
+          <Text typography="meta" tone="muted" data-run-steps-starting>
+            {t('SuggestionsPage.Steps.Starting')}
+          </Text>
+        ))}
     </section>
+  );
+}
+
+/** The steps of a run that has ended, kept under a line that opens them. */
+function FinishedSteps({
+  id,
+  entries,
+}: {
+  readonly id: string;
+  readonly entries: readonly ProgressEntry[];
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className={styles.runStepsBlock} data-run-steps-block={id}>
+      <Button
+        variant="link"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={`suggestion-${id}-steps`}
+        data-steps-toggle
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+        {t(open ? 'SuggestionsPage.Steps.Hide' : 'SuggestionsPage.Steps.Show')}
+      </Button>
+      {open && <RunSteps id={id} entries={entries} follow={false} />}
+    </section>
+  );
+}
+
+/**
+ * Continues the run in the Claude desktop app: its own session while Claude Code keeps it, else a
+ * new session in its folder with its last message. The main process says whether it can (the app
+ * is installed, the agent knows the session); until it says yes nothing is shown.
+ */
+function ContinueInClaude({
+  id,
+  status,
+}: {
+  readonly id: string;
+  readonly status: string;
+}): ReactNode {
+  const [available, setAvailable] = useState<'resume' | 'new' | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    setAvailable(null);
+    setFailure(null);
+    void window.constructAgent
+      .canContinueSuggestion(id)
+      .then((result) => {
+        if (current && result.ok) {
+          setAvailable(result.available ? result.mode : null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [id, status]);
+  if (available === null) {
+    return null;
+  }
+  const open = (): void => {
+    setOpening(true);
+    setFailure(null);
+    void window.constructAgent
+      .continueSuggestion(id)
+      .catch(() => ({ ok: false as const, error: 'the app could not ask the agent' }))
+      .then((result) => {
+        setOpening(false);
+        setFailure(result.ok ? null : result.error);
+      });
+  };
+  return (
+    <div className={styles.continueClaude} data-continue={id}>
+      <Button variant="outline" disabled={opening} onClick={open}>
+        {t('SuggestionsPage.Continue')}
+      </Button>
+      <Text typography="meta" tone="muted" render={<span />}>
+        {t(
+          available === 'resume'
+            ? 'SuggestionsPage.Continue.Hint'
+            : 'SuggestionsPage.Continue.HintNew',
+        )}
+      </Text>
+      {failure !== null && (
+        <Text typography="meta" role="alert" data-continue-failed>
+          {t('SuggestionsPage.Continue.Failed', { reason: failure })}
+        </Text>
+      )}
+    </div>
   );
 }
 
@@ -367,9 +546,13 @@ function SuggestionDetail({
   onDraft,
   onReply,
   onOpenThing,
+  progress,
+  stepsSupported,
 }: {
   readonly suggestion: Suggestion;
   readonly backLabel: string;
+  readonly progress: RunProgress | undefined;
+  readonly stepsSupported: boolean;
   readonly draft: string;
   readonly onDraft: (id: string, text: string) => void;
   readonly failure: string | null;
@@ -410,7 +593,9 @@ function SuggestionDetail({
             : t('SuggestionsPage.From', { name: suggestion.from })}
         </Text>
       </header>
-      {group === 'running' && <WorkingNow />}
+      {group === 'running' && (
+        <WorkingNow id={suggestion.id} progress={progress} supported={stepsSupported} />
+      )}
       {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
       <Text typography="meta" tone="muted">
         {t('SuggestionsPage.Where', {
@@ -440,6 +625,14 @@ function SuggestionDetail({
         </div>
       )}
       <Knows suggestion={suggestion} />
+      {group !== 'running' && (progress?.entries.length ?? 0) > 0 && (
+        <FinishedSteps id={suggestion.id} entries={progress?.entries ?? []} />
+      )}
+      {group === 'new' && suggestion.run?.status === 'failed' && (
+        <Text typography="meta" tone="muted">
+          {t('SuggestionsPage.RunFailed', { reason: suggestion.run.message })}
+        </Text>
+      )}
       {suggestion.run?.status === 'done' && suggestion.run.message !== '' && (
         <div
           className={styles.finalMessage}
@@ -469,28 +662,41 @@ function SuggestionDetail({
       )}
       {next !== null && <RunPreview id={suggestion.id} option={next.id} />}
       {canReply(suggestion) && (
-        <div className={styles.suggestionReply}>
+        <div className={styles.suggestionReply} data-reply={suggestion.id}>
+          <Text typography="label" render={<label htmlFor={`suggestion-${suggestion.id}-reply`} />}>
+            {t('SuggestionsPage.ReplyLabel')}
+          </Text>
           <ReplyField id={suggestion.id} draft={draft} onDraft={onDraft} onReply={onReply} />
-          <Button
-            variant="outline"
-            id={`suggestion-${suggestion.id}-close`}
-            onClick={() => {
-              onClose(suggestion.id);
-            }}
-          >
-            {t('SuggestionsPage.Close')}
-          </Button>
+          <Text typography="meta" tone="muted">
+            {t(
+              suggestion.run?.status === 'failed'
+                ? 'SuggestionsPage.ReplyHint.Failed'
+                : 'SuggestionsPage.ReplyHint',
+            )}
+          </Text>
+          <div className={styles.suggestionReplyActions}>
+            {canClose(suggestion) && (
+              <Button
+                variant="outline"
+                id={`suggestion-${suggestion.id}-close`}
+                onClick={() => {
+                  onClose(suggestion.id);
+                }}
+              >
+                {t('SuggestionsPage.Close')}
+              </Button>
+            )}
+            <ContinueInClaude id={suggestion.id} status={suggestion.run?.status ?? ''} />
+          </div>
         </div>
+      )}
+      {!canReply(suggestion) && group !== 'running' && hasSession(suggestion) && (
+        <ContinueInClaude id={suggestion.id} status={suggestion.run?.status ?? ''} />
       )}
       {settleFailure !== null && (
         <Alert variant="destructive" role="alert">
           {t('SuggestionsPage.SettleFailed', { reason: settleFailure })}
         </Alert>
-      )}
-      {group === 'new' && suggestion.run?.status === 'failed' && (
-        <Text typography="meta" tone="muted">
-          {t('SuggestionsPage.RunFailed', { reason: suggestion.run.message })}
-        </Text>
       )}
       {group === 'new' && choices.length > 0 && (
         <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
@@ -529,6 +735,7 @@ function SuggestionDetail({
  */
 function SuggestionRow({
   suggestion,
+  latest,
   failure,
   settleFailure,
   onOpen,
@@ -536,6 +743,8 @@ function SuggestionRow({
   onChoose,
 }: {
   readonly suggestion: Suggestion;
+  /** The latest thing its run did, for a row that is running; `null` when it is not known. */
+  readonly latest: string | null;
   readonly failure: string | null;
   readonly settleFailure: string | null;
   readonly onOpen: (id: string) => void;
@@ -574,6 +783,11 @@ function SuggestionRow({
           <span className={styles.suggestionRowTitle} data-row-title>
             {suggestion.what}
           </span>
+          {running && latest !== null && (
+            <span className={styles.suggestionRowLatest} data-row-latest title={latest}>
+              {latest}
+            </span>
+          )}
           <span className={styles.suggestionRowWhere}>
             {t('SuggestionsPage.Where', {
               source: connectorName(suggestion.source),
@@ -676,6 +890,20 @@ export function SuggestionsPage({
   const working = groups.find((g) => g.group === 'running')?.items.length ?? 0;
   const finished = groups.find((g) => g.group === 'done')?.items.length ?? 0;
   const listShown = state.kind === 'ready' && opened === null;
+  // What the runs on the page have done, asked about while the page is open and they go on.
+  const openedRunning = opened !== null && groupOf(opened) === 'running';
+  const goingIds =
+    opened !== null
+      ? openedRunning
+        ? [opened.id]
+        : []
+      : listShown && tab === 'running'
+        ? (groups.find((g) => g.group === 'running')?.items.map((s) => s.id) ?? [])
+        : [];
+  const feed = useRunProgress(
+    goingIds,
+    opened === null ? null : { id: opened.id, running: openedRunning },
+  );
   // Back to the list puts it where the person left it.
   useLayoutEffect(() => {
     if (listShown && place.current !== null) {
@@ -721,6 +949,8 @@ export function SuggestionsPage({
         onDraft={setDraft}
         onReply={reply}
         onOpenThing={onOpenThing}
+        progress={feed.steps[opened.id]}
+        stepsSupported={feed.supported}
       />
     );
   }
@@ -801,6 +1031,12 @@ export function SuggestionsPage({
                         <SuggestionRow
                           key={suggestion.id}
                           suggestion={suggestion}
+                          latest={
+                            feed.supported
+                              ? (latestStep(feed.steps[suggestion.id]) ??
+                                t('SuggestionsPage.Steps.Starting'))
+                              : null
+                          }
                           failure={
                             state.dismissFailed?.id === suggestion.id
                               ? state.dismissFailed.reason

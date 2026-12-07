@@ -1,5 +1,6 @@
 import { callAgent, failureText, settingsLimits } from './agent-socket';
 import type { Where } from './agent-socket';
+import { continueLink } from './claude-desktop';
 import {
   chooseLine,
   closeLine,
@@ -10,16 +11,23 @@ import {
   isOptionId,
   isSuggestionId,
   parsePreviewReply,
+  parseProgressReply,
+  parseSessionReply,
   previewLine,
+  progressLine,
   parseDismissReply,
   parseSuggestionsReply,
+  sessionLine,
   suggestionsListLine,
 } from './suggestions-protocol';
 import type {
   SuggestionChooseResult,
   SuggestionCloseResult,
+  SuggestionContinueCheck,
+  SuggestionContinueResult,
   SuggestionDismissResult,
   SuggestionPreviewResult,
+  SuggestionProgressResult,
   SuggestionReplyResult,
   SuggestionsResult,
 } from './suggestions-protocol';
@@ -39,6 +47,23 @@ export interface SuggestionsHandlers {
   readonly choose: (id: unknown, option: unknown) => Promise<SuggestionChooseResult>;
   /** The skills and preferences the run of the option would use. Answers at once. */
   readonly preview: (id: unknown, option: unknown) => Promise<SuggestionPreviewResult>;
+  /**
+   * What the run has done after the entry numbered `after`. Answers at once; an agent that does
+   * not know the command answers with its error.
+   */
+  readonly progress: (id: unknown, after: unknown) => Promise<SuggestionProgressResult>;
+  /** Whether the run can be continued in the Claude desktop app now. Answers at once. */
+  readonly canContinue: (id: unknown) => Promise<SuggestionContinueCheck>;
+  /** Opens the run in the Claude desktop app, by a link made here from what the agent says of it. */
+  readonly continueIn: (id: unknown) => Promise<SuggestionContinueResult>;
+}
+
+/** What the handlers need of the person's computer to continue a run in the Claude desktop app. */
+export interface DesktopHost {
+  /** Whether the Claude desktop app is installed. */
+  readonly installed: () => boolean;
+  /** Opens a `claude://` link, which the desktop app takes. */
+  readonly open: (link: string) => Promise<void>;
 }
 
 /** The suggestions: up to 500 of them, each a few hundred characters, so a list is under 1 MiB. */
@@ -55,7 +80,7 @@ const replyLimits = { ...limits, deadlineMs: 2 * 60 * 60 * 1000 };
  */
 export const addItemLimits = { ...limits, deadlineMs: 2 * 60 * 1000 };
 
-export function createSuggestionsHandlers(where: Where): SuggestionsHandlers {
+export function createSuggestionsHandlers(where: Where, desktop: DesktopHost): SuggestionsHandlers {
   const call = async <T extends { ok: boolean }>(
     line: string,
     parse: (reply: string) => T,
@@ -66,6 +91,33 @@ export function createSuggestionsHandlers(where: Where): SuggestionsHandlers {
     } catch (error) {
       return { ok: false, error: failureText(error) };
     }
+  };
+  /** How the run of the suggestion goes on in the desktop app: the link, or why there is none. */
+  const continueWay = async (
+    id: unknown,
+  ): Promise<
+    | { ok: true; link: string | null; mode: 'resume' | 'new'; reason: string }
+    | { ok: false; error: string }
+  > => {
+    if (!isSuggestionId(id)) {
+      return { ok: false, error: 'not a suggestion id' };
+    }
+    if (!desktop.installed()) {
+      return {
+        ok: true,
+        link: null,
+        mode: 'resume',
+        reason: 'The Claude desktop app is not installed',
+      };
+    }
+    const info = await call(sessionLine(id), parseSessionReply);
+    if (!info.ok) {
+      return info;
+    }
+    const way = continueLink(info);
+    return way === null
+      ? { ok: true, link: null, mode: 'resume', reason: 'The run has no session to continue' }
+      : { ok: true, link: way.link, mode: way.mode, reason: '' };
   };
   return {
     list: () => call(suggestionsListLine, parseSuggestionsReply) as Promise<SuggestionsResult>,
@@ -97,6 +149,31 @@ export function createSuggestionsHandlers(where: Where): SuggestionsHandlers {
       isSuggestionId(id) && isOptionId(option) && option !== ADD_ITEM_OPTION
         ? (call(previewLine(id, option), parsePreviewReply) as Promise<SuggestionPreviewResult>)
         : Promise.resolve({ ok: false, error: 'not a suggestion option' }),
+    progress: (id, after) =>
+      isSuggestionId(id) && typeof after === 'number' && Number.isSafeInteger(after) && after >= 0
+        ? (call(progressLine(id, after), parseProgressReply) as Promise<SuggestionProgressResult>)
+        : Promise.resolve({ ok: false, error: 'not a suggestion id' }),
+    canContinue: async (id) => {
+      const way = await continueWay(id);
+      return way.ok
+        ? { ok: true, available: way.link !== null, reason: way.reason, mode: way.mode }
+        : way;
+    },
+    continueIn: async (id) => {
+      const way = await continueWay(id);
+      if (!way.ok) {
+        return way;
+      }
+      if (way.link === null) {
+        return { ok: false, error: way.reason };
+      }
+      try {
+        await desktop.open(way.link);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: failureText(error) };
+      }
+    },
     choose: (id, option) => {
       if (!isSuggestionId(id) || !isOptionId(option)) {
         return Promise.resolve({ ok: false, error: 'not a suggestion option' });

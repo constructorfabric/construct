@@ -1,8 +1,10 @@
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { agentSocketPath } from '../src/agent-socket';
 import { settingsReply } from './dashboard-shared';
-import { closeChat, expect, test, withStandIn } from './fixtures';
+import { closeChat, expect, recordOpenedLinks, test, withStandIn } from './fixtures';
+import type { Session } from './fixtures';
 import { ago, fillOnboarding, newHost, priya, project, withHostAndAgent } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
 
@@ -898,7 +900,8 @@ test('a link of a suggestion opens its page in Memory', async ({ session }) => {
 });
 
 const finalOf = (page: Page, n: number) => card(page, n).locator(`#suggestion-${id(n)}-final`);
-const replyBox = (page: Page, n: number) => card(page, n).getByRole('textbox', { name: 'Reply' });
+const replyBox = (page: Page, n: number) =>
+  card(page, n).getByRole('textbox', { name: 'Tell Construct what to change' });
 
 /** A done suggestion, open: it has the final message, one reply field and Close. */
 test('a done run shows its final message, one reply field and Close, and no steps', async ({
@@ -1464,4 +1467,532 @@ test('the preview says where the run works, and when that is the default folder'
       },
     );
   }
+});
+
+/** What the stand-in agent says of one run's steps. */
+interface Transcript {
+  running: boolean;
+  session: string;
+  entries: { seq: number; kind: 'text' | 'tool' | 'reply'; text: string }[];
+}
+
+/** Adds one step to a transcript, with the next number. */
+function step(transcript: Transcript, kind: 'text' | 'tool' | 'reply', text: string): void {
+  transcript.entries.push({ seq: (transcript.entries.at(-1)?.seq ?? 0) + 1, kind, text });
+}
+
+/** The steps of a made-up run, as a coding agent leaves them. */
+function sixSteps(running: boolean): Transcript {
+  const transcript: Transcript = { running, session: 'session-4', entries: [] };
+  step(transcript, 'text', 'I will read the study notes and the template of the script first.');
+  step(transcript, 'tool', 'Reading notes/onboarding-study.md');
+  step(transcript, 'tool', 'Reading templates/interview-script.md');
+  step(transcript, 'text', 'The template has ten questions. I will adapt them for the first week.');
+  step(transcript, 'tool', 'Writing onboarding-study-script.md');
+  step(transcript, 'tool', 'Running git status --short');
+  return transcript;
+}
+
+/**
+ * Wraps the stand-in's answers with the steps of the runs and the way to open one in the Claude
+ * desktop app. `asked` gets every line of those two commands, as the agent receives it.
+ */
+function withProgress(
+  base: (line: string) => string | Promise<string>,
+  transcripts: Record<string, Transcript>,
+  asked: string[] = [],
+  session: (line: string) => string = () =>
+    JSON.stringify({ error: 'this run has no session to continue' }),
+): (line: string) => string | Promise<string> {
+  return (line) => {
+    if (line.startsWith('suggestion-progress ')) {
+      asked.push(line);
+      const { id: wanted, after } = JSON.parse(line.slice('suggestion-progress '.length)) as {
+        id: string;
+        after: number;
+      };
+      const transcript = transcripts[wanted];
+      if (transcript === undefined) {
+        return JSON.stringify({ error: 'no suggestion has this id' });
+      }
+      return JSON.stringify({
+        running: transcript.running,
+        session: transcript.session,
+        last: transcript.entries.at(-1)?.seq ?? 0,
+        entries: transcript.entries.filter((entry) => entry.seq > after),
+      });
+    }
+    if (line.startsWith('suggestion-session ')) {
+      asked.push(line);
+      return session(line);
+    }
+    return base(line);
+  };
+}
+
+const stepsOf = (target: Locator) => target.locator('[data-run-steps] li');
+
+/** How far the list of steps is from its end, in pixels. */
+const fromEnd = (target: Locator) =>
+  target
+    .locator('[data-run-steps]')
+    .evaluate((list) => list.scrollHeight - list.scrollTop - list.clientHeight);
+
+const waited = { timeout: 15_000 };
+
+test('a running suggestion shows what the agent does as it goes, and its row shows the latest step', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const transcript = sixSteps(true);
+  const all = [suggestion(4, { run: { option: 'do_it', status: 'running', message: '' } })];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(4)]: transcript },
+      asked,
+    ),
+    async (page, app) => {
+      await showSuggestions(page);
+      await showTab(page, 'running');
+      // The row shows the latest step under its title, in one line.
+      const latest = row(page, 4).locator('[data-row-latest]');
+      await expect(latest).toHaveText('Running git status --short', waited);
+      const style = await latest.evaluate((node) => getComputedStyle(node).whiteSpace);
+      expect(style).toBe('nowrap');
+      step(transcript, 'tool', 'Using skill create-ticket');
+      await expect(latest).toHaveText('Using skill create-ticket', waited);
+
+      // The detail view shows every step, in order: the agent's words and a line for each tool.
+      const detail = await openCard(page, 4, 'running');
+      await expect(detail).toContainText('Construct is working on it.');
+      await expect(stepsOf(detail)).toHaveCount(7, waited);
+      await expect(stepsOf(detail).nth(0)).toHaveAttribute('data-step', 'text');
+      await expect(stepsOf(detail).nth(1)).toHaveText('Reading notes/onboarding-study.md');
+      await expect(stepsOf(detail).nth(1)).toHaveAttribute('data-step', 'tool');
+      await expect(stepsOf(detail).nth(6)).toHaveText('Using skill create-ticket');
+      await expect(detail.getByRole('button', { name: 'Show the steps' })).toHaveCount(0);
+      await expect(detail.getByRole('textbox')).toHaveCount(0);
+      await screenshotBothThemes(page, 'run-progress-running');
+
+      // A new step appears in place, and the list follows it while the person has not scrolled up.
+      for (let n = 0; n < 30; n += 1) {
+        step(transcript, 'tool', `Reading src/file-${String(n)}.ts`);
+      }
+      await expect(stepsOf(detail)).toHaveCount(37, waited);
+      await expect.poll(() => fromEnd(detail), waited).toBeLessThan(24);
+      step(transcript, 'text', 'Everything is read, now the changes.');
+      await expect(stepsOf(detail)).toHaveCount(38, waited);
+      await expect.poll(() => fromEnd(detail), waited).toBeLessThan(24);
+
+      // Once the person scrolls up to read, the list stays where they are.
+      await detail.locator('[data-run-steps]').evaluate((list) => {
+        list.scrollTop = 0;
+        list.dispatchEvent(new Event('scroll'));
+      });
+      step(transcript, 'tool', 'Editing src/lib.rs');
+      await expect(stepsOf(detail)).toHaveCount(39, waited);
+      expect(await detail.locator('[data-run-steps]').evaluate((list) => list.scrollTop)).toBe(0);
+
+      // Each ask is for what came after the last step it has.
+      const afters = asked.map((line) => JSON.parse(line.slice(line.indexOf('{'))).after as number);
+      expect(afters[0]).toBe(0);
+      expect(afters.at(-1)).toBeGreaterThan(30);
+      expect(afters).toEqual([...afters].sort((a, b) => a - b));
+
+      // At 760 wide nothing sticks out of the page.
+      await resize(app, page, 760, 900);
+      const width = await detail.evaluate((node) => ({
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth,
+        node: node.getBoundingClientRect().right,
+      }));
+      expect(width.scroll).toBeLessThanOrEqual(width.inner);
+      expect(width.node).toBeLessThanOrEqual(width.inner);
+    },
+  );
+});
+
+test('when the run ends the page stops asking, and the steps stay under Show the steps, above the final message', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const transcript = sixSteps(true);
+  const all = [suggestion(4, { run: { option: 'do_it', status: 'running', message: '' } })];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(4)]: transcript },
+      asked,
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const detail = await openCard(page, 4, 'running');
+      await expect(stepsOf(detail)).toHaveCount(6, waited);
+      // The run ends with one more step, which the page has not asked for yet.
+      step(transcript, 'tool', 'Running git push');
+      transcript.running = false;
+      all[0] = suggestion(4, {
+        what: 'Prepare the interview script for the onboarding study',
+        run: {
+          option: 'do_it',
+          status: 'done',
+          message: 'The script is in the study folder.',
+          began: true,
+        },
+      });
+      await expect(detail).toHaveAttribute('data-group', 'done', waited);
+      await expect(loader(page)).toHaveCount(0);
+      // Collapsed: the line that opens them, and no list.
+      const toggle = detail.getByRole('button', { name: 'Show the steps' });
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(stepsOf(detail)).toHaveCount(0);
+      // Above the final message.
+      const above = await toggle.evaluate(
+        (button, final) => {
+          const message = document.querySelector(final);
+          return message !== null && !!(button.compareDocumentPosition(message) & 4);
+        },
+        `#suggestion-${id(4)}-final`,
+      );
+      expect(above).toBe(true);
+      await screenshotBothThemes(page, 'run-progress-done-collapsed');
+      await toggle.click();
+      await expect(detail.getByRole('button', { name: 'Hide the steps' })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      await expect(stepsOf(detail)).toHaveCount(7);
+      await expect(stepsOf(detail).last()).toHaveText('Running git push');
+      await detail.locator('[data-steps-toggle]').evaluate((button) => {
+        button.scrollIntoView({ block: 'start' });
+      });
+      await screenshotBothThemes(page, 'run-progress-done-expanded');
+      // The reply field stays, with its label, and the page asks no more.
+      await expect(replyBox(page, 4)).toBeVisible();
+      await expect(detail.getByText('Tell Construct what to change')).toBeVisible();
+      const count = asked.length;
+      await page.waitForTimeout(4500);
+      expect(asked.length).toBe(count);
+    },
+  );
+});
+
+test('the steps of a finished run show for a run the page was not open for', async ({
+  session,
+}) => {
+  const all = [finished(5, 'The script is ready.', { session: 'session-5' })];
+  const transcript = sixSteps(false);
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(5)]: transcript },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const detail = await openCard(page, 5, 'done');
+      await detail.getByRole('button', { name: 'Show the steps' }).click();
+      await expect(stepsOf(detail)).toHaveCount(6);
+    },
+  );
+});
+
+test('a reply is offered to a run that failed after it began, and not to one that never began', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const stopped = 'Interrupted: the agent was restarted';
+  const all = [
+    suggestion(1, {
+      what: 'Answer the review comments on the sidebar pull request',
+      run: { option: 'do_it', status: 'failed', message: stopped, began: true },
+    }),
+    suggestion(2, {
+      what: 'Send Tom the Q3 numbers',
+      run: { option: 'do_it', status: 'failed', message: 'Claude Code is not installed.' },
+    }),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(
+        () => structuredClone(all),
+        asked,
+        null,
+        () =>
+          JSON.stringify({
+            suggestion: { ...all[0], run: { ...(all[0]?.run as Fields), status: 'running' } },
+          }),
+      ),
+      {},
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const began = await openCard(page, 1);
+      await expect(began.getByText('Tell Construct what to change')).toBeVisible();
+      await expect(began).toContainText('The run stopped before it was done');
+      await expect(began).toContainText(stopped);
+      await expect(replyBox(page, 1)).toBeVisible();
+      await expect(began.getByRole('button', { name: 'Close' })).toHaveCount(0);
+      // The options of the card are still there: the person can start again from scratch.
+      expect(await optionIds(began)).toEqual(['do_it', 'create_task', 'add_item', 'dismiss']);
+      await screenshotBothThemes(page, 'run-progress-failed-reply');
+      await replyBox(page, 1).fill('Pick it up from the second comment.');
+      await replyBox(page, 1).press('Enter');
+      await expect.poll(() => asked.length, waited).toBe(1);
+      expect(JSON.parse(asked[0]?.slice('suggestion-reply '.length) ?? '{}')).toEqual({
+        id: id(1),
+        reply: 'Pick it up from the second comment.',
+      });
+      await back(page).click();
+
+      const never = await openCard(page, 2);
+      await expect(never.getByRole('textbox')).toHaveCount(0);
+      await expect(never.getByText('Tell Construct what to change')).toHaveCount(0);
+      await expect(never).toContainText('Claude Code is not installed.');
+    },
+  );
+});
+
+const runSession = '0f8c2d1e-7b44-4c8a-9a51-3d2e6b7c9a10';
+
+/** The Claude desktop app, as far as the page can tell: a folder in the person's own Applications. */
+const withDesktopApp = (session: Session): void => {
+  mkdirSync(path.join(session.homeDir, 'Applications', 'Claude.app'), { recursive: true });
+};
+
+test('Continue in Claude opens the run’s own session by its link, and never clicks it for a check', async ({
+  session,
+}) => {
+  withDesktopApp(session);
+  const asked: string[] = [];
+  const all = [
+    finished(5, 'The script is ready.', {
+      run: { option: 'do_it', status: 'done', message: 'The script is ready.', began: true },
+    }),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(5)]: sixSteps(false) },
+      asked,
+      () =>
+        JSON.stringify({
+          session: runSession,
+          kept: true,
+          folder: '/Users/anna/work/study',
+          last: 'The script is ready.',
+        }),
+    ),
+    async (page, app) => {
+      const opened = await recordOpenedLinks(app);
+      await showSuggestions(page);
+      const detail = await openCard(page, 5, 'done');
+      const button = detail.getByRole('button', { name: 'Continue in Claude' });
+      await expect(button).toBeVisible();
+      await expect(detail).toContainText('Opens this session in the Claude desktop app.');
+      expect(await opened()).toEqual([]);
+      await detail.locator('[data-continue]').evaluate((block) => {
+        block.scrollIntoView({ block: 'center' });
+      });
+      await screenshotBothThemes(page, 'run-progress-continue');
+      await button.click();
+      await expect.poll(opened, waited).toEqual([`claude://resume?session=${runSession}`]);
+      await expect(detail.locator('[data-continue-failed]')).toHaveCount(0);
+      // The agent was asked about the suggestion and nothing more.
+      expect(new Set(asked.filter((line) => line.startsWith('suggestion-session')))).toEqual(
+        new Set([`suggestion-session {"id":"${id(5)}"}`]),
+      );
+    },
+  );
+});
+
+test('Continue in Claude starts a new session in the run’s folder when Claude Code has lost its session', async ({
+  session,
+}) => {
+  withDesktopApp(session);
+  const all = [
+    finished(5, 'The script is ready.', {
+      run: { option: 'do_it', status: 'done', message: 'The script is ready.', began: true },
+    }),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(5)]: sixSteps(false) },
+      [],
+      () =>
+        JSON.stringify({
+          session: runSession,
+          kept: false,
+          folder: '/Users/anna/work/study',
+          last: 'The script is ready.',
+        }),
+    ),
+    async (page, app) => {
+      const opened = await recordOpenedLinks(app);
+      await showSuggestions(page);
+      const detail = await openCard(page, 5, 'done');
+      await expect(detail).toContainText('no longer has this session');
+      await detail.getByRole('button', { name: 'Continue in Claude' }).click();
+      await expect.poll(async () => (await opened()).length, waited).toBe(1);
+      const link = new URL((await opened())[0] ?? '');
+      expect(`${link.protocol}//${link.host}${link.pathname}`).toBe('claude://code/new');
+      expect(link.searchParams.get('folder')).toBe('/Users/anna/work/study');
+      expect(link.searchParams.get('q')).toContain('The script is ready.');
+    },
+  );
+});
+
+test('Continue in Claude says why when the link is not taken, and is not offered when the agent has no session', async ({
+  session,
+}) => {
+  withDesktopApp(session);
+  const all = [
+    finished(5, 'The script is ready.', {
+      run: { option: 'do_it', status: 'done', message: 'The script is ready.', began: true },
+    }),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(5)]: sixSteps(false) },
+      [],
+      () =>
+        JSON.stringify({
+          session: runSession,
+          kept: true,
+          folder: '/w',
+          last: 'The script is ready.',
+        }),
+    ),
+    async (page, app) => {
+      await app.evaluate(({ shell }) => {
+        shell.openExternal = () => Promise.reject(new Error('no program takes this link'));
+      });
+      await showSuggestions(page);
+      const detail = await openCard(page, 5, 'done');
+      await detail.getByRole('button', { name: 'Continue in Claude' }).click();
+      await expect(detail.locator('[data-continue-failed]')).toHaveText(
+        'Claude did not open the session: no program takes this link',
+        waited,
+      );
+    },
+  );
+
+  // An older agent, a run with no session, an answer that is none: no button at all.
+  for (const answer of [
+    JSON.stringify({ error: 'unknown command' }),
+    JSON.stringify({ error: 'this run has no session to continue' }),
+    'not json',
+  ]) {
+    await withStandIn(
+      session,
+      withProgress(
+        agentAnswer(() => structuredClone(all)),
+        { [id(5)]: sixSteps(false) },
+        [],
+        () => answer,
+      ),
+      async (page) => {
+        await showSuggestions(page);
+        const detail = await openCard(page, 5, 'done');
+        await expect(replyBox(page, 5)).toBeVisible();
+        await page.waitForTimeout(500);
+        await expect(detail.getByRole('button', { name: 'Continue in Claude' })).toHaveCount(0);
+      },
+    );
+  }
+});
+
+test('an agent without the steps leaves the page as it was: one status, no list, no extra asks', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [suggestion(4, { run: { option: 'do_it', status: 'running', message: '' } })];
+  await withStandIn(
+    session,
+    (line) => {
+      if (line.startsWith('suggestion-progress ') || line.startsWith('suggestion-session ')) {
+        asked.push(line);
+        return JSON.stringify({ error: 'unknown command', command: line.split(' ')[0] });
+      }
+      return agentAnswer(() => structuredClone(all))(line);
+    },
+    async (page) => {
+      await showSuggestions(page);
+      await showTab(page, 'running');
+      await expect(row(page, 4)).toContainText('Working on it');
+      await expect(row(page, 4).locator('[data-row-latest]')).toHaveCount(0);
+      const detail = await openCard(page, 4, 'running');
+      await expect(detail).toContainText('This page updates when the run ends.');
+      await expect(detail.locator('[data-run-steps]')).toHaveCount(0);
+      await expect(detail.locator('[data-run-steps-starting]')).toHaveCount(0);
+      const progressAsks = (): number =>
+        asked.filter((l) => l.startsWith('suggestion-progress ')).length;
+      await expect.poll(progressAsks, waited).toBeGreaterThan(0);
+      const count = progressAsks();
+      await page.waitForTimeout(4500);
+      expect(progressAsks()).toBe(count);
+    },
+  );
+});
+
+test('a run with no step yet says it is starting', async ({ session }) => {
+  const all = [suggestion(4, { run: { option: 'do_it', status: 'running', message: '' } })];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(4)]: { running: true, session: 'session-4', entries: [] } },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      await showTab(page, 'running');
+      await expect(row(page, 4).locator('[data-row-latest]')).toHaveText('Starting up…', waited);
+      const detail = await openCard(page, 4, 'running');
+      await expect(detail.locator('[data-run-steps-starting]')).toBeVisible();
+    },
+  );
+});
+
+test('the steps of a running suggestion at 1280 and 760 wide, in both themes', async ({
+  session,
+}) => {
+  const transcript = sixSteps(true);
+  const all = [
+    suggestion(4, {
+      what: 'Prepare the interview script for the onboarding study',
+      run: { option: 'do_it', status: 'running', message: '' },
+    }),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(4)]: transcript },
+    ),
+    async (page, app) => {
+      await showSuggestions(page);
+      for (const width of [1280, 760]) {
+        await resize(app, page, width, 900);
+        await showTab(page, 'running');
+        await expect(row(page, 4).locator('[data-row-latest]')).toHaveText(
+          'Running git status --short',
+          waited,
+        );
+        await screenshotBothThemes(page, `run-progress-row-${String(width)}`);
+        const detail = await openCard(page, 4, 'running');
+        await expect(stepsOf(detail)).toHaveCount(6, waited);
+        await screenshotBothThemes(page, `run-progress-detail-${String(width)}`);
+        await back(page).click();
+      }
+    },
+  );
 });

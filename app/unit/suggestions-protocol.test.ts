@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canClose,
   canReply,
   closeLine,
   dismissLine,
@@ -7,17 +8,24 @@ import {
   followUp,
   groupOf,
   groupSuggestions,
+  hasSession,
   isSuggestionId,
+  latestStep,
+  mergeProgress,
   newCount,
   parseDismissReply,
   parsePreviewReply,
+  parseProgressReply,
+  parseSessionReply,
   parseSuggestionsReply,
+  progressLine,
   replyLine,
+  sessionLine,
   chooseLine,
   isOptionId,
   withReplying,
 } from '../src/suggestions-protocol';
-import type { Suggestion } from '../src/suggestions-protocol';
+import type { ProgressEntry, RunProgress, Suggestion } from '../src/suggestions-protocol';
 
 const one = (state: string, id = '00000000000000aa', run?: unknown) => ({
   id,
@@ -89,6 +97,7 @@ describe('the suggestions reply', () => {
       option: 'do_it',
       folder: '',
       skills: [],
+      began: false,
     });
     expect(plain?.run).toBeNull();
     expect(odd?.run).toBeNull();
@@ -205,6 +214,7 @@ describe('the page model', () => {
       option: '',
       folder: '',
       skills: [],
+      began: false,
     });
   });
 
@@ -229,6 +239,29 @@ describe('the page model', () => {
       one('dismissed', '6', { status: 'done', message: 'x' }),
     );
     expect(all.map(canReply)).toEqual([true, false, false, false, false, false]);
+  });
+
+  it('lets the person reply to a run that failed only when the agent had started', () => {
+    const all = read(
+      one('open', '1', { status: 'failed', message: 'Stopped', began: true }),
+      one('open', '2', { status: 'failed', message: 'Claude Code is not installed', began: false }),
+      // An older agent says nothing of it: no reply to a failure.
+      one('open', '3', { status: 'failed', message: 'Stopped' }),
+      one('open', '4', { status: 'failed', message: 'x', began: 'yes' }),
+      one('dismissed', '5', { status: 'failed', message: 'Stopped', began: true }),
+    );
+    expect(all.map(canReply)).toEqual([true, false, false, false, false]);
+    // Closing with the reply is for a finished run only.
+    expect(all.map(canClose)).toEqual([false, false, false, false, false]);
+    expect(all.map(hasSession)).toEqual([true, false, false, false, true]);
+    const done = read(one('open', '6', { status: 'done', message: 'x' }));
+    expect(done.map(canClose)).toEqual([true]);
+  });
+
+  it('keeps what is known of the session of a run that is shown as replied to', () => {
+    const all = read(one('open', '1', { status: 'failed', message: 'Stopped', began: true }));
+    const [shown] = withReplying(all, new Set(['1']));
+    expect(shown?.run).toMatchObject({ status: 'running', began: true });
   });
 
   it('shows a suggestion as running, with no message, while its reply is answered', () => {
@@ -312,7 +345,7 @@ describe('what Construct knows of the work, and its task', () => {
 
   it('keeps the option and the folder of a run', () => {
     const [s] = read(withTask());
-    expect(s?.run).toEqual({ ...made, skills: [] });
+    expect(s?.run).toEqual({ ...made, skills: [], began: false });
   });
 
   it('goes on with Implement it after a run that made the task, and only then', () => {
@@ -353,6 +386,7 @@ describe('what Construct knows of the work, and its task', () => {
       option: 'create_task',
       folder: '/work/atlas',
       skills: [],
+      began: false,
     });
   });
 
@@ -372,5 +406,177 @@ describe('what Construct knows of the work, and its task', () => {
       uses,
       place: null,
     });
+  });
+});
+
+describe('the steps of a run', () => {
+  const entry = (
+    seq: number,
+    text: string,
+    kind: ProgressEntry['kind'] = 'tool',
+  ): ProgressEntry => ({
+    seq,
+    kind,
+    text,
+  });
+  const progress = (
+    entries: readonly ProgressEntry[],
+    over: Partial<RunProgress> = {},
+  ): RunProgress => ({
+    running: true,
+    session: 's1',
+    last: entries.at(-1)?.seq ?? 0,
+    entries,
+    ...over,
+  });
+  const id = '00000000000000aa';
+
+  it('asks for the entries after the last one it has, with an id of the agent’s shape', () => {
+    expect(progressLine(id, 0)).toBe(`suggestion-progress {"id":"${id}","after":0}`);
+    expect(progressLine(id, 41)).toBe(`suggestion-progress {"id":"${id}","after":41}`);
+  });
+
+  it('reads the entries of a reply, and leaves out what it cannot read', () => {
+    const line = JSON.stringify({
+      running: true,
+      session: 's1',
+      last: 4,
+      entries: [
+        { seq: 1, kind: 'text', text: 'I will read the readme.' },
+        { seq: 2, kind: 'tool', text: 'Reading README.md' },
+        { seq: 3, kind: 'reply', text: '' },
+        { seq: 0, kind: 'tool', text: 'no number' },
+        { seq: 1.5, kind: 'tool', text: 'a fraction' },
+        { seq: 5, kind: 'thinking', text: 'a kind it does not know' },
+        { seq: 6, kind: 'tool' },
+        'a string',
+        null,
+      ],
+    });
+    expect(parseProgressReply(line)).toEqual({
+      ok: true,
+      running: true,
+      session: 's1',
+      last: 4,
+      entries: [
+        { seq: 1, kind: 'text', text: 'I will read the readme.' },
+        { seq: 2, kind: 'tool', text: 'Reading README.md' },
+        { seq: 3, kind: 'reply', text: '' },
+        { seq: 6, kind: 'tool', text: '' },
+      ],
+    });
+  });
+
+  it('takes the answer of an older agent as an error, and a reply that is no progress as a failure', () => {
+    expect(
+      parseProgressReply('{"error":"unknown command","command":"suggestion-progress"}'),
+    ).toEqual({ ok: false, error: 'unknown command' });
+    expect(parseProgressReply('{"error":"no suggestion has this id"}')).toEqual({
+      ok: false,
+      error: 'no suggestion has this id',
+    });
+    expect(() => parseProgressReply('{"running":true}')).toThrow();
+    expect(() => parseProgressReply('{"entries":[]}')).toThrow();
+    expect(() => parseProgressReply('[]')).toThrow();
+  });
+
+  it('adds the new entries to the ones it has, once each', () => {
+    const have = progress([entry(1, 'Reading a'), entry(2, 'Reading b')]);
+    const merged = mergeProgress(
+      have,
+      progress([entry(3, 'Reading c')], { last: 3, running: false }),
+    );
+    expect(merged.entries.map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(merged.running).toBe(false);
+    // The same entries again add nothing.
+    expect(
+      mergeProgress(merged, progress([entry(2, 'Reading b'), entry(3, 'Reading c')], { last: 3 }))
+        .entries,
+    ).toHaveLength(3);
+    // Nothing new: what it has stays.
+    expect(mergeProgress(have, progress([], { last: 2 })).entries).toEqual(have.entries);
+  });
+
+  it('starts over for another session, and for an agent that has started over', () => {
+    const have = progress([entry(1, 'old'), entry(2, 'old too')], { session: 'old' });
+    const other = mergeProgress(have, progress([entry(1, 'new')], { session: 'new' }));
+    expect(other.entries.map((e) => e.text)).toEqual(['new']);
+    // The same session, but a latest number below what it had: the agent forgot, and began again.
+    const restarted = mergeProgress(
+      have,
+      progress([entry(1, 'again')], { session: 'old', last: 1 }),
+    );
+    expect(restarted.entries.map((e) => e.text)).toEqual(['again']);
+    // Nothing known yet.
+    expect(mergeProgress(null, progress([entry(1, 'first')])).entries).toHaveLength(1);
+  });
+
+  it('keeps the most entries the agent keeps', () => {
+    const many = Array.from({ length: 230 }, (_, at) => entry(at + 1, `step ${at + 1}`));
+    const merged = mergeProgress(null, progress(many));
+    expect(merged.entries).toHaveLength(200);
+    expect(merged.entries[0]?.seq).toBe(31);
+    expect(merged.last).toBe(230);
+  });
+
+  it('gives the latest step as one line for a row', () => {
+    expect(latestStep(undefined)).toBeNull();
+    expect(latestStep(progress([]))).toBeNull();
+    expect(latestStep(progress([entry(1, 'Reading a'), entry(2, 'Running git push')]))).toBe(
+      'Running git push',
+    );
+    // The first line of a text, and a mark of a reply is no step.
+    expect(
+      latestStep(
+        progress([
+          entry(1, 'Reading a'),
+          entry(2, '\n  First line\nsecond', 'text'),
+          entry(3, '', 'reply'),
+        ]),
+      ),
+    ).toBe('First line');
+    expect(latestStep(progress([entry(1, '', 'reply')]))).toBeNull();
+  });
+});
+
+describe('where the last run left its session', () => {
+  const id = '00000000000000aa';
+
+  it('asks the agent about a suggestion by its id alone', () => {
+    expect(sessionLine(id)).toBe(`suggestion-session {"id":"${id}"}`);
+  });
+
+  it('reads the session, whether Claude Code keeps it, the folder and the last message', () => {
+    expect(
+      parseSessionReply(
+        '{"session":"0f8c-1","kept":true,"folder":"/Users/anna/atlas","last":"The script is ready."}',
+      ),
+    ).toEqual({
+      ok: true,
+      session: '0f8c-1',
+      kept: true,
+      folder: '/Users/anna/atlas',
+      last: 'The script is ready.',
+    });
+    expect(parseSessionReply('{"session":"s","kept":false}')).toEqual({
+      ok: true,
+      session: 's',
+      kept: false,
+      folder: '',
+      last: '',
+    });
+  });
+
+  it('takes an error of the agent as one, and a reply that is no session as a failure', () => {
+    expect(parseSessionReply('{"error":"this run has no session to continue"}')).toEqual({
+      ok: false,
+      error: 'this run has no session to continue',
+    });
+    expect(parseSessionReply('{"error":"unknown command"}')).toEqual({
+      ok: false,
+      error: 'unknown command',
+    });
+    expect(() => parseSessionReply('{"session":"s"}')).toThrow();
+    expect(() => parseSessionReply('{"kept":true}')).toThrow();
   });
 });

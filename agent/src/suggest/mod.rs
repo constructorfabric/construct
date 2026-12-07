@@ -53,6 +53,7 @@
 
 pub mod person;
 pub mod profile;
+pub mod progress;
 pub mod run;
 pub mod store;
 
@@ -203,6 +204,9 @@ struct Inner {
     own: std::sync::Mutex<HashSet<(String, String)>>,
     /// What stops the run going on a suggestion, by the suggestion's id.
     runs: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
+    /// What the last run of a suggestion has done so far, by the suggestion's id. In memory only:
+    /// never written to the file, the log or the status, and gone with the suggestion or the data.
+    progress: std::sync::Mutex<HashMap<String, progress::Progress>>,
     /// The person's profile, when there is a host to read and write it.
     profile: std::sync::OnceLock<Arc<dyn Profile>>,
     /// What runs the person's coding agent, when the host has one.
@@ -321,6 +325,30 @@ struct ReplyRequest {
     reply: String,
 }
 
+/// The argument of `suggestion-progress`: the id alone, or `{"id", "after"}` to get only the
+/// entries after the one numbered `after`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressRequest {
+    id: String,
+    #[serde(default)]
+    after: u64,
+}
+
+/// The argument of `suggestion-session`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionRequest {
+    id: String,
+}
+
+/// The most characters of the run's last message that `suggestion-session` gives, which is as
+/// much as a link that starts a session in the person's desktop app can carry.
+const MAX_SESSION_LAST: usize = 1500;
+
+/// The most transcripts of runs that are kept; the oldest one that is not going goes first.
+const MAX_TRANSCRIPTS: usize = 32;
+
 /// Finds suggestions in the records. Cheap to clone.
 #[derive(Clone)]
 pub struct Suggester {
@@ -339,6 +367,7 @@ impl Suggester {
                 queue: std::sync::Mutex::new(VecDeque::new()),
                 own: std::sync::Mutex::new(HashSet::new()),
                 runs: std::sync::Mutex::new(HashMap::new()),
+                progress: std::sync::Mutex::new(HashMap::new()),
                 profile: std::sync::OnceLock::new(),
                 runner: std::sync::OnceLock::new(),
                 passes: std::sync::Mutex::new(VecDeque::new()),
@@ -1146,6 +1175,7 @@ impl Suggester {
             status: store::RunStatus::Running,
             message: String::new(),
             skills: Vec::new(),
+            began: false,
         };
         match self.inner.store.begin_run(id, started.clone()) {
             Ok(store::Begin::Started) => {}
@@ -1155,19 +1185,31 @@ impl Suggester {
         }
         self.ignore(agent.tool(), &session);
         let stop = self.token_for(id);
-        let mut guard = RunGuard::new(self, id, store::RunStatus::Failed, "Stopped".to_owned());
-        let outcome = agent.start(&session, &folder, &prompt, &stop).await;
+        let progress = self.start_progress(id, &session);
+        let mut guard = RunGuard::new(
+            self,
+            id,
+            store::RunStatus::Failed,
+            "Stopped".to_owned(),
+            progress.clone(),
+        );
+        let outcome = agent
+            .start(&session, &folder, &prompt, &stop, &progress)
+            .await;
         guard.finish();
-        self.end(id, started, outcome)
+        self.end(id, started, outcome, progress.began())
     }
 
-    /// The person's `reply` goes to the same session of the
-    /// finished run of the open suggestion `id`, and the new final message replaces the old one.
+    /// The person's `reply` goes to the same session of the last run of the open suggestion `id`,
+    /// finished or failed after its session began, and the new final message replaces the old
+    /// one. The steps it takes are added to the run's transcript.
     ///
     /// # Errors
-    /// One line of why nothing ran: no open suggestion with a finished run, or an empty reply.
-    /// A reply that the agent fails or that is stopped returns the reason as the error and leaves
-    /// the run `Done` with its earlier message.
+    /// One line of why nothing ran: no open suggestion with a run to reply to (one that is not
+    /// going, and finished or failed after its session began), or an empty reply.
+    /// A reply that the agent fails or that is stopped returns the reason as the error. A
+    /// finished run is left `Done` with its earlier message; one that had failed is left failed,
+    /// with the reason of this failure.
     pub async fn reply(
         &self,
         id: &str,
@@ -1183,22 +1225,35 @@ impl Suggester {
         };
         self.ignore(&run.tool, &run.session);
         let stop = self.token_for(id);
-        // A reply that fails, or is dropped, leaves the earlier message in place as the run's.
-        let mut guard = RunGuard::new(self, id, store::RunStatus::Done, run.message.clone());
+        let progress = self.continue_progress(id, &run.session);
+        // What the run was before: a reply that fails restores it.
+        let before = run.status;
+        let finished = before == store::RunStatus::Done;
+        let mut guard = RunGuard::new(self, id, before, run.message.clone(), progress.clone());
+        let prompt = if finished {
+            run::reply_prompt(reply)
+        } else {
+            run::continue_prompt(reply)
+        };
         let outcome = agent
             .resume(
                 &run.session,
                 std::path::Path::new(&run.folder),
-                &run::reply_prompt(reply),
+                &prompt,
                 &stop,
+                &progress,
             )
             .await;
         guard.finish();
         match outcome {
-            Ok(text) => self.end(id, run, Ok(text)),
+            Ok(text) => self.end(id, run, Ok(text), true),
             Err(reason) => {
-                let kept = run.message.clone();
-                self.settle_run(id, store::RunStatus::Done, &kept, &[], None)?;
+                let kept = if finished {
+                    run.message.clone()
+                } else {
+                    reason.clone()
+                };
+                self.settle_run(id, before, &kept, &[], None, true)?;
                 Err(reason)
             }
         }
@@ -1372,18 +1427,145 @@ impl Suggester {
             .is_some()
     }
 
+    /// A new, empty transcript for the run of `session` on `id`, in place of the last one. When
+    /// the most are kept, the oldest one of a run that is not going goes.
+    fn start_progress(&self, id: &str, session: &str) -> progress::Progress {
+        let progress = progress::Progress::new(session);
+        let mut all = lock(&self.inner.progress);
+        if let Some(old) = all.insert(id.to_owned(), progress.clone()) {
+            old.wipe();
+        }
+        while all.len() > MAX_TRANSCRIPTS {
+            let oldest = all
+                .iter()
+                .filter(|(other, _)| other.as_str() != id)
+                .filter(|(other, _)| !self.inner.store.get(other).is_some_and(|s| s.is_running()))
+                .min_by_key(|(_, p)| p.made())
+                .map(|(other, _)| other.clone());
+            let Some(oldest) = oldest else { break };
+            if let Some(gone) = all.remove(&oldest) {
+                gone.wipe();
+            }
+        }
+        progress
+    }
+
+    /// The transcript a reply adds to: the one of the run's session when it is kept, else a new
+    /// one. The reply is marked in it.
+    fn continue_progress(&self, id: &str, session: &str) -> progress::Progress {
+        let kept = lock(&self.inner.progress)
+            .get(id)
+            .filter(|p| p.session() == session)
+            .cloned();
+        let progress = kept.unwrap_or_else(|| self.start_progress(id, session));
+        progress.reply();
+        progress
+    }
+
+    /// Drops what the run of `id` did.
+    fn forget_progress(&self, id: &str) {
+        if let Some(progress) = lock(&self.inner.progress).remove(id) {
+            progress.wipe();
+        }
+    }
+
+    /// The `suggestion-progress` command as one JSON line: what the last run of a suggestion has
+    /// done. The argument is the id, or `{"id", "after"}` for the entries that came after the one
+    /// numbered `after`. The answer is `{"running", "session", "last", "entries"}`: whether the
+    /// run is going, the session whose steps they are (a new run has a new one, which tells the
+    /// window to start over), the number of the latest entry, and the entries, each
+    /// `{"seq", "kind", "text"}`. A suggestion whose steps are not kept (the agent was started
+    /// since, say) answers with no entries. Nothing of the steps goes to an error.
+    #[must_use]
+    pub fn progress_line(&self, argument: &str) -> String {
+        let argument = argument.trim();
+        let request = if argument.starts_with('{') {
+            match serde_json::from_str::<ProgressRequest>(argument) {
+                Ok(request) => request,
+                Err(_) => return error_response("a progress request needs an id"),
+            }
+        } else {
+            ProgressRequest {
+                id: argument.to_owned(),
+                after: 0,
+            }
+        };
+        let id = request.id.trim();
+        if id.is_empty() {
+            return error_response("a progress request needs an id");
+        }
+        let Some(suggestion) = self.inner.store.get(id) else {
+            return error_response("no suggestion has this id");
+        };
+        let running = suggestion.is_running();
+        let session = suggestion.run.map(|r| r.session).unwrap_or_default();
+        let kept = lock(&self.inner.progress)
+            .get(id)
+            .filter(|p| p.session() == session)
+            .cloned();
+        let page = kept.map_or_else(
+            || progress::Page {
+                session,
+                last: 0,
+                entries: Vec::new(),
+            },
+            |p| p.since(request.after),
+        );
+        json!({
+            "running": running,
+            "session": page.session,
+            "last": page.last,
+            "entries": page.entries,
+        })
+        .to_string()
+    }
+
+    /// The `suggestion-session` command as one JSON line: the argument is `{"id"}`. It tells where
+    /// the last run of the suggestion left its coding-agent session, for the person's desktop app
+    /// to continue it: `{"session", "kept", "folder", "last"}`, the id of the session, whether the
+    /// coding agent still keeps it, the folder the run worked in, and the run's last message
+    /// (clipped). Only a run that finished, or failed after its session began, has one; for any
+    /// other it answers with an error. It opens nothing and runs nothing.
+    #[must_use]
+    pub fn session_line(&self, argument: &str) -> String {
+        let Some(runner) = self.inner.runner.get() else {
+            return error_response("runs are not available");
+        };
+        let Ok(request) = serde_json::from_str::<SessionRequest>(argument) else {
+            return error_response("a session request needs an id");
+        };
+        let Some(run) = self
+            .inner
+            .store
+            .get(request.id.trim())
+            .and_then(|s| s.run)
+            .filter(|r| r.takes_reply() && r.tool == runner.agent.tool())
+        else {
+            return error_response("this run has no session to continue");
+        };
+        json!({
+            "session": run.session,
+            "kept": runner.agent.keeps(&run.session),
+            "folder": run.folder,
+            "last": clip(&run.message, MAX_SESSION_LAST),
+        })
+        .to_string()
+    }
+
     fn token_for(&self, id: &str) -> tokio_util::sync::CancellationToken {
         let token = tokio_util::sync::CancellationToken::new();
         lock(&self.inner.runs).insert(id.to_owned(), token.clone());
         token
     }
 
-    /// Keeps how a run ended: its final message, or one line of why it has none.
+    /// Keeps how a run ended: its final message, or one line of why it has none. `began` is
+    /// whether the agent started, which a failed run keeps so it can still be replied to.
     fn end(
         &self,
         id: &str,
         mut run: store::Run,
         outcome: Result<run::Report, String>,
+        began: bool,
     ) -> Result<store::Run, String> {
         // The last line of a report may name the task the run made; it goes on the suggestion.
         let (status, message, skills, task) = match outcome {
@@ -1393,8 +1575,9 @@ impl Suggester {
             }
             Err(reason) => (store::RunStatus::Failed, reason, Vec::new(), None),
         };
-        self.settle_run(id, status, &message, &skills, task.as_ref())?;
+        self.settle_run(id, status, &message, &skills, task.as_ref(), began)?;
         run.status = status;
+        run.began |= began || status == store::RunStatus::Done;
         run.message = message;
         for skill in skills {
             if !run.skills.contains(&skill) {
@@ -1411,11 +1594,12 @@ impl Suggester {
         message: &str,
         skills: &[String],
         task: Option<&Task>,
+        began: bool,
     ) -> Result<(), String> {
         lock(&self.inner.runs).remove(id);
         self.inner
             .store
-            .end_run(id, status, message, skills, task)
+            .end_run(id, status, message, skills, task, began)
             .map_err(|_| "the suggestions file could not be written".to_owned())
     }
 
@@ -1546,8 +1730,12 @@ impl Suggester {
         }
         match self.inner.store.settle(id, state) {
             Ok(Some(done)) => {
-                // A suggestion that is dismissed or closed has no run going on.
+                // A suggestion that is dismissed or closed has no run going on, and one that is
+                // out of sight keeps no steps of it.
                 let _ = self.stop_run(id);
+                if !done.is_listed() {
+                    self.forget_progress(id);
+                }
                 suggestion_answer(&done)
             }
             Ok(None) => error_response("no open suggestion has this id"),
@@ -1573,16 +1761,25 @@ struct RunGuard<'a> {
     id: String,
     status: store::RunStatus,
     message: String,
+    /// What the agent did of the run: whether it began is kept with the run.
+    progress: progress::Progress,
     done: bool,
 }
 
 impl<'a> RunGuard<'a> {
-    fn new(suggester: &'a Suggester, id: &str, status: store::RunStatus, message: String) -> Self {
+    fn new(
+        suggester: &'a Suggester,
+        id: &str,
+        status: store::RunStatus,
+        message: String,
+        progress: progress::Progress,
+    ) -> Self {
         Self {
             suggester,
             id: id.to_owned(),
             status,
             message,
+            progress,
             done: false,
         }
     }
@@ -1595,9 +1792,14 @@ impl<'a> RunGuard<'a> {
 impl Drop for RunGuard<'_> {
     fn drop(&mut self) {
         if !self.done {
-            let _ = self
-                .suggester
-                .settle_run(&self.id, self.status, &self.message, &[], None);
+            let _ = self.suggester.settle_run(
+                &self.id,
+                self.status,
+                &self.message,
+                &[],
+                None,
+                self.progress.began(),
+            );
         }
     }
 }
@@ -1616,6 +1818,11 @@ impl OwnStore for Suggester {
             .store(0, std::sync::atomic::Ordering::SeqCst);
         for (_, stop) in lock(&self.inner.runs).drain() {
             stop.cancel();
+        }
+        // What a run did is part of the person's data: a run that is still being read keeps
+        // nothing more once it is wiped.
+        for (_, progress) in lock(&self.inner.progress).drain() {
+            progress.wipe();
         }
         self.inner
             .store
@@ -2432,6 +2639,96 @@ mod tests {
             kind: kind.into(),
             name: name.into(),
         }
+    }
+
+    /// An answerer that finds nothing.
+    struct Silent;
+
+    #[async_trait::async_trait]
+    impl Ask for Silent {
+        async fn ask(&self, _system: &str, _user: &str) -> Answer {
+            Answer::Text("{}".into())
+        }
+    }
+
+    /// A suggester with a store in memory and settings under a folder of its own.
+    fn quiet() -> (Suggester, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "cb-suggest-steps-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = Settings::open(&dir).unwrap();
+        let suggest = Suggester::new(
+            store::Suggestions::default(),
+            settings,
+            Arc::new(Silent),
+            Config::default(),
+        );
+        (suggest, dir)
+    }
+
+    const STEP: &str = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the notes."}]}}"#;
+
+    #[test]
+    fn what_a_run_did_goes_with_the_persons_data_and_a_stream_still_read_keeps_nothing() {
+        let (suggest, dir) = quiet();
+        let first = suggest.start_progress("a", "s1");
+        let second = suggest.start_progress("b", "s2");
+        first.read(STEP, std::path::Path::new("/w"));
+        assert_eq!(first.since(0).entries.len(), 1);
+        suggest.erase().unwrap();
+        assert!(lock(&suggest.inner.progress).is_empty());
+        assert!(first.since(0).entries.is_empty());
+        // The agent was still writing when the data was erased: what it says is dropped.
+        first.read(STEP, std::path::Path::new("/w"));
+        second.reply();
+        assert!(first.since(0).entries.is_empty());
+        assert!(second.since(0).entries.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_run_replaces_the_steps_of_the_last_and_a_reply_adds_to_them() {
+        let (suggest, dir) = quiet();
+        let first = suggest.start_progress("a", "s1");
+        first.read(STEP, std::path::Path::new("/w"));
+        // The reply goes to the session of the transcript that is kept: the same one.
+        let again = suggest.continue_progress("a", "s1");
+        assert_eq!(again.made(), first.made());
+        again.read(STEP, std::path::Path::new("/w"));
+        let seqs: Vec<_> = first.since(0).entries.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, [1, 2, 3]);
+        // A session that is not the kept one starts a transcript of its own.
+        let other = suggest.continue_progress("a", "s2");
+        assert_ne!(other.made(), first.made());
+        assert_eq!(other.session(), "s2");
+        // A new run drops what the old one did, for good.
+        let fresh = suggest.start_progress("a", "s3");
+        assert!(other.since(0).entries.is_empty() || fresh.since(0).entries.is_empty());
+        assert_eq!(lock(&suggest.inner.progress).len(), 1);
+        suggest.forget_progress("a");
+        assert!(lock(&suggest.inner.progress).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_so_many_transcripts_are_kept_and_the_oldest_goes_first() {
+        let (suggest, dir) = quiet();
+        for n in 0..(MAX_TRANSCRIPTS + 5) {
+            suggest
+                .start_progress(&format!("id{n}"), &format!("s{n}"))
+                .read(STEP, std::path::Path::new("/w"));
+        }
+        let kept = lock(&suggest.inner.progress);
+        assert_eq!(kept.len(), MAX_TRANSCRIPTS);
+        assert!(!kept.contains_key("id0") && !kept.contains_key("id4"));
+        assert!(kept.contains_key("id5"));
+        assert!(kept.contains_key(&format!("id{}", MAX_TRANSCRIPTS + 4)));
+        drop(kept);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

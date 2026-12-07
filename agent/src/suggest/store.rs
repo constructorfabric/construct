@@ -267,6 +267,19 @@ pub struct Run {
     /// The skills the run used, by name; empty when it used none. A reply adds its own.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// Whether the agent started and its session exists: a finished run did, a failed one may not
+    /// have (Claude Code was not there, the folder was gone). Only a session that began can be
+    /// replied to or continued after a failure.
+    #[serde(default)]
+    pub began: bool,
+}
+
+impl Run {
+    /// Whether a reply can go to this run: it is finished, or it failed after its session began.
+    #[must_use]
+    pub fn takes_reply(&self) -> bool {
+        self.status == RunStatus::Done || (self.status == RunStatus::Failed && self.began)
+    }
 }
 
 impl Suggestion {
@@ -278,7 +291,8 @@ impl Suggestion {
     }
 
     /// Whether a run of an option is going on it now.
-    fn is_running(&self) -> bool {
+    #[must_use]
+    pub fn is_running(&self) -> bool {
         self.run
             .as_ref()
             .is_some_and(|r| r.status == RunStatus::Running)
@@ -357,6 +371,8 @@ impl Suggestions {
             if run.status == RunStatus::Running {
                 run.status = RunStatus::Failed;
                 "Interrupted".clone_into(&mut run.message);
+                // It was started by the process that is gone: its session is there to go on with.
+                run.began = true;
             }
         }
         // A file from before the state existed: closed meant done by anyone. Only one with a
@@ -383,6 +399,12 @@ impl Suggestions {
             path: Some(path),
             inner: Arc::new(Mutex::new(Inner { list, epoch: 0 })),
         }
+    }
+
+    /// The suggestion `id`, in any state.
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<Suggestion> {
+        lock(&self.inner).list.iter().find(|s| s.id == id).cloned()
     }
 
     /// All suggestions, any state, oldest first.
@@ -680,8 +702,11 @@ impl Suggestions {
         })
     }
 
-    /// Notes that a reply goes to the finished run of the open suggestion `id`: it is running
-    /// again. Returns that run, `None` when the suggestion has no finished run to reply to.
+    /// Notes that a reply goes to the last run of the open suggestion `id`: it is running again.
+    /// A finished run takes a reply, and so does a failed one whose session began (it was
+    /// stopped or interrupted, and goes on where it was). Returns that run as it was before, so
+    /// the caller knows what to restore when the reply fails; `None` when the suggestion has no
+    /// run to reply to.
     ///
     /// # Errors
     /// When the file cannot be written.
@@ -693,9 +718,9 @@ impl Suggestions {
                 return false;
             }
             match s.run.as_mut() {
-                Some(r) if r.status == RunStatus::Done && allowed(r) => {
-                    r.status = RunStatus::Running;
+                Some(r) if r.takes_reply() && allowed(r) => {
                     found = Some(r.clone());
+                    r.status = RunStatus::Running;
                     true
                 }
                 _ => false,
@@ -704,8 +729,8 @@ impl Suggestions {
         Ok(found)
     }
 
-    /// Ends the running run of `id` with `status`, `message` and the `skills` it used. A `task` the run named is kept on
-    /// the suggestion when it has none. The run ends in memory even when the file cannot be
+    /// Ends the running run of `id` with `status`, `message` and the `skills` it used; `began` is
+    /// whether the agent started. A `task` the run named is kept on the suggestion when it has none. The run ends in memory even when the file cannot be
     /// written, so the suggestion is never left `Running` for good; the write error is returned.
     ///
     /// # Errors
@@ -717,6 +742,7 @@ impl Suggestions {
         message: &str,
         skills: &[String],
         task: Option<&Task>,
+        began: bool,
     ) -> io::Result<()> {
         let epoch = self.epoch();
         self.change_with(epoch, id, true, |s| {
@@ -724,6 +750,7 @@ impl Suggestions {
                 return false;
             };
             r.status = status;
+            r.began |= began || status == RunStatus::Done;
             message.clone_into(&mut r.message);
             for skill in skills {
                 if !r.skills.contains(skill) {
@@ -905,6 +932,7 @@ mod tests {
                 status,
                 message: String::new(),
                 skills: Vec::new(),
+                began: false,
             }),
             earlier: Vec::new(),
         }
@@ -939,7 +967,7 @@ mod tests {
             suggestion("failed", State::Open, Some(RunStatus::Running)),
         ]);
         for (id, status) in [("done", RunStatus::Done), ("failed", RunStatus::Failed)] {
-            store.end_run(id, status, "m", &[], None).unwrap();
+            store.end_run(id, status, "m", &[], None, false).unwrap();
             // The run ending is no verdict: it is open, with its run finished.
             assert_eq!(state_of(&store, id), State::Open);
         }
@@ -1023,6 +1051,100 @@ mod tests {
         assert_eq!(run.status, RunStatus::Failed);
         let listed: Vec<_> = store.listed().iter().map(|s| s.id.clone()).collect();
         assert_eq!(listed, ["closed", "open", "worked"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reply_goes_to_a_finished_run_or_a_failed_one_whose_session_began() {
+        let store = kept(vec![
+            suggestion("done", State::Open, Some(RunStatus::Done)),
+            suggestion("began", State::Open, Some(RunStatus::Failed)),
+            suggestion("never", State::Open, Some(RunStatus::Failed)),
+            suggestion("going", State::Open, Some(RunStatus::Running)),
+            suggestion("none", State::Open, None),
+            suggestion("gone", State::Dismissed, Some(RunStatus::Done)),
+        ]);
+        // A failed run that began is the one a stop or a restart left.
+        store
+            .change(store.epoch(), "began", |s| {
+                s.run.as_mut().unwrap().began = true;
+                true
+            })
+            .unwrap();
+        let status_of = |id: &str| store.get(id).unwrap().run.map(|r| r.status);
+        for (id, taken) in [
+            ("done", true),
+            ("began", true),
+            ("never", false),
+            ("going", false),
+            ("none", false),
+            ("gone", false),
+        ] {
+            let before = store.get(id).unwrap().run.map(|r| r.status);
+            let found = store.resume_run(id, |_| true).unwrap();
+            assert_eq!(found.is_some(), taken, "{id}");
+            // The run comes back as it was, and is running now.
+            assert_eq!(found.map(|r| r.status), before.filter(|_| taken), "{id}");
+            if taken {
+                assert_eq!(status_of(id), Some(RunStatus::Running), "{id}");
+            }
+        }
+        // The caller may refuse a run (another agent's).
+        let refusing = kept(vec![suggestion("done", State::Open, Some(RunStatus::Done))]);
+        assert!(refusing.resume_run("done", |_| false).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_run_that_ends_remembers_that_its_session_began() {
+        let store = kept(vec![
+            suggestion("done", State::Open, Some(RunStatus::Running)),
+            suggestion("stopped", State::Open, Some(RunStatus::Running)),
+            suggestion("never", State::Open, Some(RunStatus::Running)),
+        ]);
+        store
+            .end_run("done", RunStatus::Done, "m", &[], None, false)
+            .unwrap();
+        store
+            .end_run("stopped", RunStatus::Failed, "Stopped", &[], None, true)
+            .unwrap();
+        store
+            .end_run(
+                "never",
+                RunStatus::Failed,
+                "Claude Code is not installed",
+                &[],
+                None,
+                false,
+            )
+            .unwrap();
+        let began = |id: &str| store.get(id).unwrap().run.unwrap().began;
+        assert_eq!(
+            (began("done"), began("stopped"), began("never")),
+            (true, true, false)
+        );
+    }
+
+    #[test]
+    fn a_run_left_going_by_a_restart_can_be_continued() {
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cb-store-interrupted-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let list = vec![suggestion("going", State::Open, Some(RunStatus::Running))];
+        fs::write(dir.join(FILE), serde_json::to_vec(&list).unwrap()).unwrap();
+        let store = Suggestions::open(&dir);
+        let run = store.get("going").unwrap().run.unwrap();
+        assert_eq!(
+            (
+                run.status,
+                run.message.as_str(),
+                run.began,
+                run.takes_reply()
+            ),
+            (RunStatus::Failed, "Interrupted", true, true)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use connectors::{Author, Role, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::settings::{Settings, Update};
+use construct_agent::suggest::progress::Progress;
 use construct_agent::suggest::run::{Agent, Context, Report};
 use construct_agent::suggest::store::{RunStatus, State, Suggestions};
 use construct_agent::suggest::{Config, Suggester};
@@ -88,6 +89,7 @@ impl Agent for Gate {
         _: &Path,
         _: &str,
         stop: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         self.started.notify_one();
         tokio::select! {
@@ -101,6 +103,7 @@ impl Agent for Gate {
         _: &Path,
         _: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         Ok("again".into())
     }
