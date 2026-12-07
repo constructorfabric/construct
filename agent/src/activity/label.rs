@@ -10,7 +10,19 @@
 //! again when the model answered for it under an earlier list, or when the setup's label has an
 //! activity the list no longer holds; the new answer replaces the old label. A list that changes only
 //! the labels of a folder that names no project ([`SAME_FOR_A_REPOSITORY`]) leaves the answers for
-//! a repository or a chat app as they are.
+//! a repository or a chat app as they are, and one that changes only how a long part is cut
+//! ([`WINDOWS_FROM`]) leaves the answers for a session with no such part as they are.
+//!
+//! The time follows the labels only as far as they say when: a task of a whole session takes
+//! every minute of it, and the tasks of one part share the minutes of the part equally. So a
+//! session is asked about part by part ([`session_parts`]): each day, cut again where it was quiet
+//! for [`GAP_MINUTES`], and a part that runs on for [`WINDOW_MINUTES`] or more is cut again into
+//! windows of about that length, each asked about with its own turns, so a session of many hours
+//! and many pieces of work has tasks that hold their own hours. The window after another is told
+//! the names of the one before, to write the same name for the same work. What the setup labelled
+//! as a whole is not the labeller's to leave alone when the session is of several parts: the
+//! labeller's tasks, which hold their parts, are the ones the feed counts then
+//! ([`super::findings::Findings::with_labels`]).
 //!
 //! The instruction is the one the setup gives for the labels; the session is an excerpt of the
 //! person's own turns ([`crate::session_files::excerpt`]), with the projects and the products the
@@ -59,10 +71,19 @@ pub const DAYS: i64 = 30;
 /// The version of the list of activities and the rules the labels follow, kept with each answer.
 /// Change it when they change: the sessions of the last [`DAYS`] days answered for under an
 /// earlier one are then asked again. An answer with no version was made under the first.
-pub const LIST_VERSION: u64 = 5;
+pub const LIST_VERSION: u64 = 6;
 /// The earliest list whose answers still stand for a session in a repository or a chat app: the
-/// lists after it changed only the labels of a folder that names no project.
+/// lists after it changed only the labels of a folder that names no project, and how a long part
+/// is cut ([`WINDOWS_FROM`]).
 const SAME_FOR_A_REPOSITORY: u64 = 4;
+/// The earliest list whose answers still stand for a session in a folder that names no project:
+/// the one that began to label such a folder's work by a project of its own.
+const NO_PROJECT_FROM: u64 = 5;
+/// The list that cut a part that runs long into windows ([`WINDOW_MINUTES`]). An answer under an
+/// earlier one stands only for a session none of whose parts are cut so, whatever its folder: a
+/// part is the same as before when it is not cut, and the time of a part that is has to be asked
+/// again.
+const WINDOWS_FROM: u64 = 6;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How long a session goes on before it is labelled without waiting for the quiet.
@@ -71,6 +92,10 @@ const GOING_MINUTES: i64 = 30;
 const GROWN_MINUTES: i64 = 60;
 /// How long a session is quiet before its next records make a new part of it.
 const GAP_MINUTES: i64 = 60;
+/// How long a part runs before the next turn of the person starts a new window of it: the tasks of
+/// a window share its minutes, so a longer stretch would give them each an equal share of hours
+/// they were not done in.
+const WINDOW_MINUTES: i64 = 90;
 /// How often a pass runs.
 const EVERY: Duration = Duration::from_mins(5);
 /// The passes that wait for the profile before the sessions are labelled without it.
@@ -363,6 +388,25 @@ fn names_project(place: Place) -> bool {
 /// the names given to such work before.
 #[must_use]
 pub fn user_text_with(session: &str, known: &Known, place: Place) -> String {
+    user_text_after(session, known, place, &[])
+}
+
+/// The names of the tasks of a part, each once, in the order they come.
+fn names_of(found: &[Task]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for task in found.iter().filter(|t| !t.name.is_empty()) {
+        if !names.contains(&task.name) {
+            names.push(task.name.clone());
+        }
+    }
+    names
+}
+
+/// [`user_text_with`] for a part of a longer session that follows another: `before` holds the
+/// names of the tasks of the part before it, and the model writes the same name for the same work
+/// that goes on, so the tasks of the parts count as one.
+#[must_use]
+pub fn user_text_after(session: &str, known: &Known, place: Place, before: &[String]) -> String {
     let projects = if known.projects.is_empty() {
         "The profile has no projects: leave `project` out.".to_owned()
     } else {
@@ -390,8 +434,18 @@ pub fn user_text_with(session: &str, known: &Known, place: Place) -> String {
             Value::from(known.named.clone())
         )
     };
+    let after = if before.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nThis is a part of a longer session. The names of the tasks of the part before it, as a \
+             JSON list: {}\nWhen the same work goes on here, write its name exactly as listed; \
+             when this is other work, name it as usual.",
+            Value::from(before.to_vec())
+        )
+    };
     format!(
-        "{session}\n\n{projects}\n{products}{folder}\n\nAnswer with only the JSON array that is \
+        "{session}\n\n{projects}\n{products}{folder}{after}\n\nAnswer with only the JSON array that is \
          the `tasks` of this session, and nothing else."
     )
 }
@@ -514,12 +568,20 @@ fn add_earlier(known: &mut Known, state: &State) {
 }
 
 /// Whether the answer to a session in `place` is under an earlier list that still stands for it,
-/// for the lists since change nothing there.
-fn earlier_stands(state: &State, key: &Key, place: Place, profile_read: bool) -> bool {
-    state
-        .answered
-        .get(key)
-        .is_some_and(|a| !a.current(profile_read) && a.stands_in(profile_read, place))
+/// for the lists since change nothing there. A session with a part cut into windows (`windowed`)
+/// stands only under the list that cut them.
+fn earlier_stands(
+    state: &State,
+    key: &Key,
+    place: Place,
+    profile_read: bool,
+    windowed: bool,
+) -> bool {
+    state.answered.get(key).is_some_and(|a| {
+        !a.current(profile_read)
+            && a.stands_in(profile_read, place)
+            && (!windowed || a.list >= WINDOWS_FROM)
+    })
 }
 
 /// Where a session ran, as far as its folder names its project.
@@ -571,22 +633,59 @@ fn going_for_a_while(records: &[Record], now: OffsetDateTime) -> bool {
         .is_some_and(|first| compare_times(first, &limit).is_le())
 }
 
+/// A part of a session, labelled on its own.
+struct Part {
+    /// The minutes (as [`super::rules::minute_number`] counts them) the part starts and ends at;
+    /// both 0 for a session of one part, which is labelled whole.
+    from: i64,
+    to: i64,
+    records: Vec<Record>,
+    /// Whether the part is a window of a longer stretch ([`WINDOW_MINUTES`]).
+    window: bool,
+}
+
+/// Whether the record is a turn the person wrote.
+fn is_own(record: &Record) -> bool {
+    matches!(record, Record::Turn(t) if t.role == Role::User && t.author != Author::Unattended)
+}
+
+/// A stretch of records (each with its minute, in time order) cut into windows, each with its first
+/// minute: the stretch is cut at a turn of the person once the window before it has run for
+/// [`WINDOW_MINUTES`], so every window has a turn of the person and none is longer than that and the
+/// wait for the next turn.
+fn windows(stretch: Vec<(i64, Record)>) -> Vec<(i64, Vec<Record>)> {
+    let mut cut: Vec<(i64, Vec<Record>)> = Vec::new();
+    let mut with_turn = false;
+    for (minute, record) in stretch {
+        let own = is_own(&record);
+        let full = cut
+            .last()
+            .is_some_and(|(start, _)| minute - start >= WINDOW_MINUTES);
+        if cut.is_empty() || (own && with_turn && full) {
+            cut.push((minute, Vec::new()));
+            with_turn = false;
+        }
+        with_turn |= own;
+        if let Some((_, window)) = cut.last_mut() {
+            window.push(record);
+        }
+    }
+    cut
+}
+
 /// The parts of a session to label one by one, each with the minutes it starts and ends at: each
 /// day (in the computer's time zone) of the labelling window that holds a turn of the person, cut
-/// again where the session was quiet for [`GAP_MINUTES`] or more. The parts of a day cover it
-/// whole, from midnight to midnight. A session of one such part is labelled whole, with no
-/// minutes.
-fn session_parts(records: &[Record], since: &str) -> Vec<(i64, i64, Vec<Record>)> {
+/// again where the session was quiet for [`GAP_MINUTES`] or more, and cut again into windows where
+/// a stretch ran on for [`WINDOW_MINUTES`] or more. The parts of a day cover it whole, from
+/// midnight to midnight. A session of one such part is labelled whole, with no minutes.
+fn session_parts(records: &[Record], since: &str) -> Vec<Part> {
     use chrono::TimeZone as _;
     let local = |record: &Record| {
         chrono::DateTime::parse_from_rfc3339(record.time())
             .ok()
             .map(|t| t.with_timezone(&chrono::Local))
     };
-    let own = |part: &[Record]| {
-        part.iter()
-            .any(|r| matches!(r, Record::Turn(t) if t.role == Role::User && t.author != Author::Unattended))
-    };
+    let own = |stretch: &[(i64, Record)]| stretch.iter().any(|(_, r)| is_own(r));
     let mut days: BTreeMap<chrono::NaiveDate, Vec<(i64, Record)>> = BTreeMap::new();
     for record in records {
         if let Some(time) = local(record) {
@@ -603,31 +702,31 @@ fn session_parts(records: &[Record], since: &str) -> Vec<(i64, i64, Vec<Record>)
             .and_then(|start| chrono::Local.from_local_datetime(&start).earliest())
             .map(|t| t.timestamp().div_euclid(60))
     };
-    let mut parts: Vec<(i64, i64, Vec<Record>)> = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
     let mut outside = false;
     for (day, mut held) in days {
         held.sort_by_key(|(minute, _)| *minute);
-        // The day's records cut where the session was quiet, each piece with its first minute.
-        let mut pieces: Vec<(i64, Vec<Record>)> = Vec::new();
+        // The day's records cut where the session was quiet.
+        let mut pieces: Vec<Vec<(i64, Record)>> = Vec::new();
         let mut previous: Option<i64> = None;
         for (minute, record) in held {
             match pieces.last_mut() {
-                Some((_, piece)) if previous.is_some_and(|p| minute - p < GAP_MINUTES) => {
-                    piece.push(record);
+                Some(piece) if previous.is_some_and(|p| minute - p < GAP_MINUTES) => {
+                    piece.push((minute, record));
                 }
-                _ => pieces.push((minute, vec![record])),
+                _ => pieces.push(vec![(minute, record)]),
             }
             previous = Some(minute);
         }
         // A piece with no turn of the person joins the one before it.
-        let mut joined: Vec<(i64, Vec<Record>)> = Vec::new();
-        for (minute, piece) in pieces {
+        let mut joined: Vec<Vec<(i64, Record)>> = Vec::new();
+        for piece in pieces {
             match joined.last_mut() {
-                Some((_, before)) if !own(&piece) => before.extend(piece),
-                _ => joined.push((minute, piece)),
+                Some(before) if !own(&piece) => before.extend(piece),
+                _ => joined.push(piece),
             }
         }
-        joined.retain(|(_, piece)| own(piece));
+        joined.retain(|piece| own(piece));
         if joined.is_empty() {
             continue;
         }
@@ -638,26 +737,53 @@ fn session_parts(records: &[Record], since: &str) -> Vec<(i64, i64, Vec<Record>)
         let (Some(start), Some(end)) = (midnight(day), day.succ_opt().and_then(midnight)) else {
             continue;
         };
-        let count = joined.len();
-        let starts: Vec<i64> = joined.iter().map(|(minute, _)| *minute).collect();
-        for (index, (_, piece)) in joined.into_iter().enumerate() {
+        // Each piece that ran long is cut into windows; a window keeps whether it was cut.
+        let mut cut: Vec<(i64, bool, Vec<Record>)> = Vec::new();
+        for piece in joined {
+            let held = windows(piece);
+            let several = held.len() > 1;
+            cut.extend(
+                held.into_iter()
+                    .map(|(minute, records)| (minute, several, records)),
+            );
+        }
+        let count = cut.len();
+        let starts: Vec<i64> = cut.iter().map(|(minute, ..)| *minute).collect();
+        for (index, (_, window, records)) in cut.into_iter().enumerate() {
             let from = if index == 0 { start } else { starts[index] };
             let to = if index + 1 == count {
                 end
             } else {
                 starts[index + 1]
             };
-            parts.push((from, to, piece));
+            parts.push(Part {
+                from,
+                to,
+                records,
+                window,
+            });
         }
     }
     if parts.len() < 2 && !outside {
-        return vec![(0, 0, records.to_vec())];
+        return vec![Part {
+            from: 0,
+            to: 0,
+            records: records.to_vec(),
+            window: false,
+        }];
     }
     parts
 }
 
+/// Whether the parts hold the minutes they start and end at, so the tasks of each hold only their
+/// part of the session, and not the whole.
+fn spanned(parts: &[Part]) -> bool {
+    parts.iter().any(|part| part.from != 0 || part.to != 0)
+}
+
 /// The tasks of the parts of a session in `place` that had ended when it was labelled last, under
-/// a list that stands for it.
+/// a list that stands for it. A part is told by its minutes, so one that is cut otherwise now
+/// (into windows) is not among them and is asked again.
 fn ended_tasks(state: &State, key: &Key, profile_read: bool, place: Place) -> Vec<Task> {
     let Some(last) = state
         .answered
@@ -721,7 +847,7 @@ impl Answered {
     /// can stand too.
     fn stands_in(&self, profile_read: bool, place: Place) -> bool {
         let earliest = if names_project(place) {
-            LIST_VERSION
+            NO_PROJECT_FROM
         } else {
             SAME_FOR_A_REPOSITORY
         };
@@ -886,6 +1012,9 @@ pub struct Labeller {
     /// Sessions left alone until the agent starts again: unattended, or refused or answered with
     /// no task list [`MAX_FAILURES`] times.
     left: BTreeSet<Key>,
+    /// The sessions whose label by the setup stands, for they are of one part, each with the time
+    /// of its last record when that was seen: one that has more records since is looked at again.
+    setup_kept: BTreeMap<Key, String>,
     failures: BTreeMap<Key, u32>,
     /// The sessions answered for since the agent started, also those the file had to drop, so a
     /// full file does not make the same sessions be asked about again.
@@ -910,6 +1039,7 @@ impl Labeller {
             profile_waits: 0,
             max_bytes: usize::try_from(MAX_BYTES).unwrap_or(usize::MAX),
             left: BTreeSet::new(),
+            setup_kept: BTreeMap::new(),
             failures: BTreeMap::new(),
             answered: BTreeSet::new(),
         }
@@ -1080,6 +1210,30 @@ impl Labeller {
         }
     }
 
+    /// Takes a session that has grown out of the ones answered for, so that it is asked about
+    /// again, and says whether it was one still going that has grown since its label by
+    /// [`GROWN_MINUTES`]. A label of the setup was kept for the session as it was: once the session
+    /// has more records it may have become one of several parts, and it is looked at again.
+    fn look_again(&mut self, state: &State, key: &Key, last_time: &str, quiet_now: bool) -> bool {
+        let grew = !quiet_now
+            && state
+                .answered
+                .get(key)
+                .is_some_and(|a| grown(&a.last, last_time));
+        if grew {
+            self.answered.remove(key);
+        }
+        if self
+            .setup_kept
+            .get(key)
+            .is_some_and(|last| last != last_time)
+        {
+            self.setup_kept.remove(key);
+            self.answered.remove(key);
+        }
+        grew
+    }
+
     /// Labels the sessions of the last [`DAYS`] days that have no label, at most [`PER_PASS`],
     /// one call after another. When a call has no answer, one more session is tried before the
     /// pass ends: if that one is answered, the model is there and the first was what it cannot
@@ -1115,16 +1269,8 @@ impl Labeller {
                 let key = (source.to_owned(), info.session.clone());
                 let quiet_now = compare_times(&info.last_time, &quiet).is_le();
                 let in_window = compare_times(&info.last_time, &cutoff).is_ge();
-                // A session still going is labelled again once it has grown since its label.
-                let grew = !quiet_now
-                    && state
-                        .answered
-                        .get(&key)
-                        .is_some_and(|a| grown(&a.last, &info.last_time));
-                if grew {
-                    self.answered.remove(&key);
-                }
-                if !in_window || setup.contains(&key) || self.is_done(&key) {
+                let grew = self.look_again(&state, &key, &info.last_time, quiet_now);
+                if !in_window || self.is_done(&key) {
                     continue;
                 }
                 // Looked at before each call, so a switch turned off during a pass takes effect.
@@ -1147,7 +1293,17 @@ impl Labeller {
                     continue;
                 }
                 let place = place_of_session(&records);
-                if !grew && earlier_stands(&state, &key, place, profile_read) {
+                let parts = session_parts(&records, &cutoff);
+                // The setup labelled a session as a whole: a session of one part keeps that label,
+                // and one of several parts gets tasks that hold their own parts, which are the ones
+                // counted then.
+                if setup.contains(&key) && !spanned(&parts) {
+                    self.setup_kept.insert(key.clone(), info.last_time.clone());
+                    self.answered.insert(key);
+                    continue;
+                }
+                let windowed = parts.iter().any(|part| part.window);
+                if !grew && earlier_stands(&state, &key, place, profile_read, windowed) {
                     self.answered.insert(key);
                     continue;
                 }
@@ -1160,8 +1316,8 @@ impl Labeller {
                         source,
                         &key,
                         &info.session,
-                        &records,
-                        &cutoff,
+                        place,
+                        parts,
                         &earlier,
                         &mut sent,
                         &mut outcome,
@@ -1203,17 +1359,24 @@ impl Labeller {
         source: &str,
         key: &Key,
         session: &str,
-        records: &[Record],
-        since: &str,
+        place: Place,
+        parts: Vec<Part>,
         earlier: &[Task],
         sent: &mut usize,
         outcome: &mut Outcome,
         unavailable: &mut Option<Key>,
         refused: &mut Vec<Key>,
     ) -> Parts {
-        let place = place_of_session(records);
         let mut found_all: Vec<Task> = Vec::new();
-        for (from, to, part) in session_parts(records, since) {
+        // The names of the tasks of the part before, so the same work keeps its name.
+        let mut before: Vec<String> = Vec::new();
+        for Part {
+            from,
+            to,
+            records: part,
+            ..
+        } in parts
+        {
             // A part labelled before, which had ended by then, keeps its tasks.
             let kept: Vec<Task> = earlier
                 .iter()
@@ -1221,6 +1384,7 @@ impl Labeller {
                 .cloned()
                 .collect();
             if !kept.is_empty() {
+                before = names_of(&kept);
                 found_all.extend(kept);
                 continue;
             }
@@ -1231,7 +1395,7 @@ impl Labeller {
             *sent += 1;
             let answer = match self
                 .model
-                .ask(system, &user_text_with(&excerpt, known, place))
+                .ask(system, &user_text_after(&excerpt, known, place, &before))
                 .await
             {
                 Answer::Text(answer) => {
@@ -1263,6 +1427,7 @@ impl Labeller {
                 self.failed(key.clone());
                 return Parts::Skip;
             };
+            before = names_of(&found);
             found_all.extend(found.into_iter().map(|mut task| {
                 task.from = from;
                 task.to = to;
@@ -1388,6 +1553,135 @@ mod tests {
         assert!(user_text_with("s", &known, Place::Plain).contains(
             r#"The names given to such work before, as a JSON list: ["Pricing review"]"#
         ));
+    }
+
+    fn turn(time: &str, role: Role, author: Author) -> Record {
+        Record::Turn(connectors::Turn {
+            tool: "t".into(),
+            session: "s".into(),
+            time: time.into(),
+            folder: String::new(),
+            branch: String::new(),
+            role,
+            author,
+            text: "text".into(),
+            tools: Vec::new(),
+        })
+    }
+
+    /// The minutes of a day from `hours` and `minutes`, as the stretches count them.
+    fn at(hours: i64, minutes: i64) -> i64 {
+        hours * 60 + minutes
+    }
+
+    fn stretch(turns: &[(i64, Role, Author)]) -> Vec<(i64, Record)> {
+        turns
+            .iter()
+            .map(|(minute, role, author)| {
+                (
+                    *minute,
+                    turn(
+                        &format!("2026-11-10T{:02}:{:02}:00Z", minute / 60, minute % 60),
+                        *role,
+                        *author,
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_stretch_is_cut_at_a_turn_of_the_person_once_it_has_run_for_the_window() {
+        let person = (Role::User, Author::Person);
+        let (user, by) = person;
+        let assistant = (Role::Assistant, Author::Unknown);
+        let held = windows(stretch(&[
+            (at(9, 0), user, by),
+            (at(9, 20), assistant.0, assistant.1),
+            (at(10, 0), user, by),
+            // Past the window, but a turn of the assistant and a script's prompt do not cut it.
+            (at(10, 40), assistant.0, assistant.1),
+            (at(10, 45), Role::User, Author::Unattended),
+            (at(11, 5), user, by),
+            (at(11, 30), assistant.0, assistant.1),
+            (at(12, 0), user, by),
+        ]));
+        let starts: Vec<i64> = held.iter().map(|(minute, _)| *minute).collect();
+        assert_eq!(starts, [at(9, 0), at(11, 5)]);
+        let sizes: Vec<usize> = held.iter().map(|(_, records)| records.len()).collect();
+        assert_eq!(sizes, [5, 3]);
+        // Every window has a turn of the person, and a stretch shorter than the window is one.
+        assert!(held.iter().all(|(_, records)| records.iter().any(is_own)));
+        let short = windows(stretch(&[(at(9, 0), user, by), (at(10, 29), user, by)]));
+        assert_eq!(short.len(), 1);
+    }
+
+    #[test]
+    fn a_window_is_never_cut_before_it_holds_a_turn_of_the_person() {
+        let (user, by) = (Role::User, Author::Person);
+        let held = windows(stretch(&[
+            (at(9, 0), Role::Assistant, Author::Unknown),
+            (at(11, 0), Role::Assistant, Author::Unknown),
+            (at(11, 10), user, by),
+            (at(11, 20), user, by),
+        ]));
+        // The assistant's two hours and the first turn of the person are one window, which holds
+        // that turn; the next turn of the person cuts it.
+        let sizes: Vec<usize> = held.iter().map(|(_, records)| records.len()).collect();
+        assert_eq!(sizes, [3, 1]);
+        assert!(held.iter().all(|(_, records)| records.iter().any(is_own)));
+    }
+
+    #[test]
+    fn a_day_that_runs_for_hours_is_parts_with_minutes_that_cover_it_and_a_short_one_is_one_whole()
+    {
+        let mut records = Vec::new();
+        // Seven hours with a turn every twenty minutes, never quiet for an hour.
+        for step in 0..21 {
+            let minute = 8 * 60 + step * 20;
+            records.push(turn(
+                &format!("2026-11-10T{:02}:{:02}:00Z", minute / 60, minute % 60),
+                Role::User,
+                Author::Person,
+            ));
+        }
+        let parts = session_parts(&records, "2026-11-01T00:00:00Z");
+        assert!(parts.len() >= 4, "{}", parts.len());
+        assert!(parts.iter().all(|part| part.window));
+        // One part follows the other with no gap, and a window is a window of the day's turns.
+        for pair in parts.windows(2) {
+            assert_eq!(pair[0].to, pair[1].from);
+        }
+        assert!(parts.iter().all(|part| part.from < part.to));
+        assert_eq!(
+            parts.iter().map(|part| part.records.len()).sum::<usize>(),
+            records.len()
+        );
+        assert!(spanned(&parts));
+        // The same turns in a stretch shorter than the window are one part of the whole session.
+        let few: Vec<Record> = records.iter().take(4).cloned().collect();
+        let whole = session_parts(&few, "2026-11-01T00:00:00Z");
+        assert_eq!(whole.len(), 1);
+        assert!(!whole[0].window && !spanned(&whole));
+    }
+
+    #[test]
+    fn a_part_after_another_is_told_the_names_before_it() {
+        let known = Known::default();
+        let plain = user_text_after("s", &known, Place::NoFolder, &[]);
+        assert_eq!(plain, user_text_with("s", &known, Place::NoFolder));
+        assert!(!plain.contains("part of a longer session"));
+        let after = user_text_after(
+            "s",
+            &known,
+            Place::NoFolder,
+            &["Fix the export".to_owned(), "Review \"it\"".to_owned()],
+        );
+        assert!(
+            after.contains(r#"["Fix the export","Review \"it\""]"#),
+            "{after}"
+        );
+        assert!(after.contains("part of a longer session"));
     }
 
     #[test]

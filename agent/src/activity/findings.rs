@@ -192,9 +192,12 @@ impl Findings {
         &self.tasks
     }
 
-    /// These findings with the tasks of `labels` for the sessions they do not name already, and for
+    /// These findings with the tasks of `labels` for the sessions they do not name already, for
     /// those whose tasks hold an activity the list does not ([`super::tasks::is_stale`]): the
-    /// labeller asks about those again. What the setup labelled otherwise stays as it is.
+    /// labeller asks about those again, and for those the setup named as a whole when the labels
+    /// hold the parts of the session ([`super::tasks::has_parts`]): the tasks of a whole session
+    /// take every minute of it, hours it may have spent on other work, and the tasks of its parts
+    /// take only their own. What the setup labelled otherwise stays as it is.
     #[must_use]
     pub fn with_labels(mut self, labels: super::tasks::Tasks) -> Self {
         for (key, list) in labels {
@@ -203,7 +206,10 @@ impl Findings {
                     entry.insert(list);
                 }
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if super::tasks::is_stale(entry.get()) {
+                    let whole = !super::tasks::has_parts(entry.get());
+                    if super::tasks::is_stale(entry.get())
+                        || (whole && super::tasks::has_parts(&list))
+                    {
                         entry.insert(list);
                     }
                 }
@@ -501,6 +507,36 @@ mod tests {
         assert_eq!(name("live"), "Size the market");
         assert_eq!(name("dead"), "Plan the quarter");
         assert_eq!(name("new"), "Fix login");
+    }
+
+    #[test]
+    fn labels_of_the_parts_of_a_session_replace_the_setups_label_of_the_whole_of_it() {
+        let found = parse(
+            r#"{"tasks": [
+                {"tool": "claude", "session": "long", "name": "Set up the export", "activity": "Development"},
+                {"tool": "claude", "session": "short", "name": "Write the brief", "activity": "Requirements writing"}
+            ]}"#,
+        );
+        let labels = crate::activity::tasks::parse(&serde_json::json!({ "tasks": [
+            {"tool": "claude", "session": "long", "name": "Fix the export", "activity": "Development",
+             "from": 100, "to": 400},
+            {"tool": "claude", "session": "long", "name": "Review the pull requests", "activity": "PM review",
+             "from": 400, "to": 900},
+            {"tool": "claude", "session": "short", "name": "Other", "activity": "Development"}
+        ]}));
+        let merged = found.with_labels(labels);
+        let names = |session: &str| {
+            merged.tasks()[&("claude".to_owned(), session.to_owned())]
+                .iter()
+                .map(|t| t.name.clone())
+                .collect::<Vec<_>>()
+        };
+        // The tasks of the parts hold their own hours; a whole session's task would hold them all.
+        assert_eq!(
+            names("long"),
+            ["Fix the export", "Review the pull requests"]
+        );
+        assert_eq!(names("short"), ["Write the brief"]);
     }
 
     #[test]
