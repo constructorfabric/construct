@@ -87,11 +87,17 @@ final class Composition: ObservableObject {
     }
 
     /// The phone's copy as `Construct`, or in the Simulator's screenshot run (`--design-shots`) `FakeConstruct`, which
-    /// has a Time tracker and ticket to show without a computer.
+    /// has a Time tracker and a ticket to show without a computer. With `--design-shots-memory` it has a full example
+    /// profile instead, from a computer that has sent no Time tracker.
     private static func construct(store: CopyStore, settings: ModelSettingsStore) -> Construct {
         #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--design-shots") {
-            return FakeConstruct(scope: UiScope(), deltaDelayMillis: 0)
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--design-shots") {
+            let fake = FakeConstruct(scope: UiScope(), deltaDelayMillis: 0)
+            if arguments.contains("--design-shots-memory") {
+                fake.useExampleProfile()
+            }
+            return fake
         }
         #endif
         return PhoneConstruct(store: store, settings: settings, dispatcher: BackgroundKt.backgroundDispatcher())

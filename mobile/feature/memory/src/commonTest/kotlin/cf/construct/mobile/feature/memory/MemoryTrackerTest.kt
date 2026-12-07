@@ -77,6 +77,7 @@ class MemoryTrackerTest : MemoryTestBase() {
                         ),
                 )
 
+            holder.chooseKind("project")
             val atlas =
                 holder.state.value.rows
                     .first()
@@ -125,6 +126,7 @@ class MemoryTrackerTest : MemoryTestBase() {
                         ),
                 )
 
+            holder.chooseKind("project")
             val peek =
                 holder.state.value.rows
                     .single()
@@ -282,6 +284,8 @@ class MemoryTrackerTest : MemoryTestBase() {
             val none = holderOf(PushedMemory(this, profile))
             runCurrent()
 
+            withLastWeek.chooseKind("project")
+            none.chooseKind("project")
             val row =
                 withLastWeek.state.value.rows
                     .single()
@@ -294,35 +298,6 @@ class MemoryTrackerTest : MemoryTestBase() {
                 none.state.value.rows
                     .first()
                     .weeks,
-            )
-        }
-
-    @Test
-    fun aRowShowsOnlyAFreshNext() =
-        runTest {
-            // Today is 10 Jan: 14 days overdue is 27 Dec, 15 days is 26 Dec.
-            // An item with no day counts from when it was saved.
-            val facts =
-                listOf(
-                    thing("p1", "project", "Fresh"),
-                    commitment("a", "p1", "Overdue 14 days", due = "2025-12-27"),
-                    thing("p2", "project", "Stale"),
-                    commitment("b", "p2", "Overdue 15 days", due = "2025-12-26"),
-                    thing("p3", "project", "Saved 3 days ago"),
-                    commitment("c", "p3", "No day, saved lately", storedAt = "2026-01-07T07:00:00Z"),
-                    thing("p4", "project", "Saved long ago"),
-                    commitment("d", "p4", "No day, saved long ago", storedAt = "2025-12-20T07:00:00Z"),
-                    thing("p5", "project", "Mixed"),
-                    commitment("e", "p5", "Stale one", due = "2025-11-01"),
-                    commitment("f", "p5", "Fresh one", due = "2026-01-20"),
-                )
-            val (holder, _) = holder(facts)
-
-            assertEquals(
-                listOf("Overdue 14 days", null, "No day, saved lately", null, "Fresh one"),
-                holder.state.value.rows
-                    .sortedBy { it.id }
-                    .map { it.next?.text },
             )
         }
 }

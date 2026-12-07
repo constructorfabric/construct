@@ -20,23 +20,13 @@ enum DesignTone {
         }
     }
 
+    /// The text of a badge, and the dot before it: the dot is drawn in the colour of the text, as in the design.
     fileprivate var ink: Color {
         switch self {
         case .neutral, .outline: ConstructTheme.color(.mutedForeground)
         case .success: ConstructTheme.design(.successText)
         case .warning: ConstructTheme.design(.warningText)
         case .danger: ConstructTheme.design(.dangerText)
-        case .info: ConstructTheme.design(.infoText)
-        case .primary: ConstructTheme.design(.primaryText)
-        }
-    }
-
-    fileprivate var dot: Color {
-        switch self {
-        case .neutral, .outline: ConstructTheme.color(.borderStrong)
-        case .success: ConstructTheme.design(.success)
-        case .warning: ConstructTheme.design(.warning)
-        case .danger: ConstructTheme.design(.danger)
         case .info: ConstructTheme.design(.infoText)
         case .primary: ConstructTheme.design(.primaryText)
         }
@@ -205,19 +195,22 @@ struct DesignBadge: View {
     let text: String
     var tone = DesignTone.neutral
     var dot = false
+    /// The smaller badge of a card in a list.
+    var compact = false
 
     var body: some View {
         HStack(spacing: ConstructTheme.Space.extraSmall) {
             if dot {
-                Circle().fill(tone.dot)
+                Circle().fill(tone.ink)
                     .frame(width: ConstructTheme.ControlSize.dot, height: ConstructTheme.ControlSize.dot)
             }
             Text(text)
-                .font(.system(size: ConstructTheme.TextSize.caption, weight: .semibold))
+                .font(.system(size: compact ? ConstructTheme.TextSize.micro : ConstructTheme.TextSize.caption,
+                              weight: .semibold))
                 .foregroundColor(tone.ink)
         }
-        .padding(.horizontal, ConstructTheme.Space.small)
-        .padding(.vertical, ConstructTheme.Space.extraSmall)
+        .padding(.horizontal, compact ? ConstructTheme.ControlSize.badgeCompactSide : ConstructTheme.Space.small)
+        .padding(.vertical, compact ? ConstructTheme.ControlSize.rowGap / 2 : ConstructTheme.Space.extraSmall)
         .background(tone.fill, in: Capsule())
         .overlay {
             if tone == .outline {
@@ -228,31 +221,37 @@ struct DesignBadge: View {
     }
 }
 
-/// A chip of a row of chips: the kinds of a page. The open one is filled.
+/// A chip of a row of chips: the kinds of a page, with how many things each one holds. The open one is filled with
+/// the text colour and its text takes the page's colour.
 struct DesignChip: View {
     let title: String
+    var count: Int?
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .medium))
-                .foregroundColor(selected ? ConstructTheme.design(.primaryText) : ConstructTheme.color(.foreground))
-                .padding(.horizontal, ConstructTheme.Space.medium)
-                .frame(minHeight: ConstructTheme.ControlSize.chip)
-                .background(
-                    selected ? ConstructTheme.design(.primarySoft) : ConstructTheme.color(.card),
-                    in: Capsule()
+            HStack(spacing: ConstructTheme.ControlSize.chipGap) {
+                Text(title).fontWeight(.medium)
+                if let count {
+                    Text(String(count)).opacity(ConstructTheme.Loading.count)
+                }
+            }
+            .font(.system(size: ConstructTheme.TextSize.secondary))
+            .foregroundColor(ConstructTheme.color(selected ? .background : .mutedForeground))
+            .padding(.horizontal, ConstructTheme.Space.medium)
+            .frame(minHeight: ConstructTheme.ControlSize.chip)
+            .background(ConstructTheme.color(selected ? .foreground : .card), in: Capsule())
+            .overlay(
+                Capsule().stroke(
+                    ConstructTheme.color(selected ? .foreground : .border),
+                    lineWidth: ConstructTheme.ControlSize.stroke
                 )
-                .overlay(
-                    Capsule().stroke(
-                        selected ? ConstructTheme.design(.primaryText) : ConstructTheme.color(.border),
-                        lineWidth: ConstructTheme.ControlSize.stroke
-                    )
-                )
+            )
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count.map { "\(title) \($0)" } ?? title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

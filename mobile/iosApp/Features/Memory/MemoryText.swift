@@ -6,6 +6,7 @@ import Foundation
 enum MemoryText {
     static let nothingLearned = "Nothing is learned yet. What Construct learns about your work and life shows here."
     static let tryAgain = "Try again"
+    static let all = "All"
 
     static func space(_ space: MemorySpace) -> String {
         space == .work ? "Work" : "Personal"
@@ -33,17 +34,31 @@ enum MemoryText {
         return noun.hasSuffix("s") ? noun : noun + "s"
     }
 
-    static func searchHint(_ kind: String, space: MemorySpace) -> String {
-        "Search \(tab(kind, space: space).lowercased())…"
+    /// What the search box says it searches.
+    static func searchHint(total: Int) -> String {
+        "Search \(total) \(total == 1 ? "thing" : "things") Construct knows"
     }
+
+    /// The label of a section: its kind and how many things it lists, "Projects · 9".
+    static func sectionLabel(_ kind: String, space: MemorySpace, count: Int) -> String {
+        "\(tab(kind, space: space)) · \(count)"
+    }
+
+    static let nothingFound = "Nothing found"
 
     static func emptySpace(_ space: MemorySpace) -> String {
         "Nothing in \(Self.space(space)) yet."
     }
 
-    static func noMatch(_ search: String) -> String {
-        "Nothing matches \"\(search.trimmingCharacters(in: .whitespacesAndNewlines))\"."
+    /// The line under "Nothing found": what was searched for, or that Construct has nothing here.
+    static func nothingFoundText(_ search: String) -> String {
+        let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty
+            ? "Construct has forgotten everything here."
+            : "Construct doesn’t know anything about “\(text)” yet."
     }
+
+    static let learnsFrom = "Construct learns this from your connected tools."
 
     /// "2 h ago", "Yesterday", "Last week".
     static func ago(_ ago: Ago) -> String {
@@ -57,16 +72,6 @@ enum MemoryText {
         case .weeks: return "\(ago.count) weeks ago"
         case .date: return ago.date.map { day($0, withYear: true) } ?? ""
         }
-    }
-
-    /// The next open item with its due mark: "Send the script · Overdue · was due 23 Nov".
-    static func next(_ next: MemoryNext) -> String {
-        guard let due = next.due else { return next.text }
-        let days = next.dueInDays?.intValue ?? 0
-        // Today is the due day less the days between them; the year of today decides whether the year is shown.
-        let todayYear = parse(due).flatMap { zone.date(byAdding: .day, value: -days, to: $0) }
-            .map { zone.component(.year, from: $0) } ?? 0
-        return "\(next.text) · \(dueMark(due: due, days: days, tone: next.tone, todayYear: todayYear))"
     }
 
     /// How a due day stands, in words: "Overdue · was due 23 Nov", "Due today", "Due in 2 days · 12 Jan", "Due 3 Feb".

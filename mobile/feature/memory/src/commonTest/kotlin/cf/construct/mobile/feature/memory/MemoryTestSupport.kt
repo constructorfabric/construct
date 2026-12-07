@@ -5,6 +5,7 @@ import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
@@ -23,8 +24,9 @@ class PushedMemory(
     scope: TestScope,
     initial: List<MemoryFact>,
     private val fake: FakeConstruct = FakeConstruct(scope.backgroundScope),
+    links: List<MemoryLink> = emptyList(),
 ) : Construct by fake {
-    val facts = MutableStateFlow<Outcome<MemoryFacts>>(Outcome.Ok(MemoryFacts(initial, 1)))
+    val facts = MutableStateFlow<Outcome<MemoryFacts>>(Outcome.Ok(MemoryFacts(initial, 1, links)))
 
     override val memoryFacts: Flow<Outcome<MemoryFacts>> = facts
 
@@ -80,6 +82,7 @@ abstract class MemoryTestBase {
         due: String? = null,
         done: Boolean = false,
         storedAt: String = "2026-01-10T07:00:00Z",
+        kind: String? = null,
     ) = MemoryFact(
         id,
         "commitment",
@@ -87,6 +90,7 @@ abstract class MemoryTestBase {
         buildJsonObject {
             put("text", text)
             if (due != null) put("due", due)
+            if (kind != null) put("kind", kind)
             put("done", done)
         },
         storedAt,

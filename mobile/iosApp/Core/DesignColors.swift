@@ -11,6 +11,8 @@ enum DesignColor {
     case success, successSoft, successText
     case infoSoft, infoText
     case track
+    /// The second surface: a box set into a card.
+    case surface2
     case catBlue, catPurple, catTeal, catBrown
     /// The slice of a time chart that has no ticket.
     case noTicket
@@ -32,6 +34,7 @@ enum DesignColor {
         case .infoSoft: (0xDBEAFE, 0x263E63)
         case .infoText: (0x1D4ED8, 0x93C5FD)
         case .track: (0xEEF2F7, 0x1E293B)
+        case .surface2: (0xF8FAFC, 0x131C2E)
         case .catBlue: (0x4E79A7, 0x4E79A7)
         case .catPurple: (0xB07AA1, 0xB07AA1)
         case .catTeal: (0x499894, 0x499894)

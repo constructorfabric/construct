@@ -37,11 +37,25 @@ private fun otherKindLabel(kind: String): String {
 
 internal fun spaceLabel(space: MemorySpace): String = if (space == MemorySpace.WORK) "Work" else "Personal"
 
-/** The plural of a kind, in lower case, for "Search projects…". */
-internal fun searchHint(
+/** What the search box says it searches: "Search 42 things Construct knows". */
+internal fun searchHint(total: Int): String = "Search $total ${if (total == 1) "thing" else "things"} Construct knows"
+
+/** The line under "Nothing found": what was searched for, or that Construct has nothing here. */
+internal fun nothingFoundText(search: String): String {
+    val text = search.trim()
+    return if (text.isEmpty()) {
+        "Construct has forgotten everything here."
+    } else {
+        "Construct doesn’t know anything about “$text” yet."
+    }
+}
+
+/** The label of a section: its kind and how many things it lists, "Projects · 9". */
+internal fun sectionLabel(
     kind: String,
     space: MemorySpace,
-): String = "Search ${tabLabel(kind, space).lowercase(Locale.ENGLISH)}…"
+    count: Int,
+): String = "${tabLabel(kind, space)} · $count"
 
 /** "2 h ago", "Yesterday", "Last week". */
 internal fun agoText(ago: Ago): String =
@@ -74,15 +88,6 @@ private fun shortDay(
         val date = LocalDate.parse(day)
         date.format(DateTimeFormatter.ofPattern(if (date.year == todayYear) "d MMM" else "d MMM yyyy", Locale.ENGLISH))
     }.getOrDefault(day)
-
-/** The next open item with its due mark: "Send the script · Overdue · was due 23 Nov". */
-internal fun nextText(next: MemoryNext): String {
-    val due = next.due ?: return next.text
-    val days = next.dueInDays ?: 0
-    // Today is the due day less the days between them.
-    val todayYear = runCatching { LocalDate.parse(due).minusDays(days.toLong()).year }.getOrDefault(0)
-    return "${next.text} · ${dueMarkText(due, days, next.tone, todayYear)}"
-}
 
 /** How a due day stands, in words: "Overdue · was due 23 Nov", "Due today", "Due in 2 days · 12 Jan", "Due 3 Feb". */
 internal fun dueMarkText(

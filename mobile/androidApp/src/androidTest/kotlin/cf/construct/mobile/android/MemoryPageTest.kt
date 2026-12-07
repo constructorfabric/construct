@@ -1,0 +1,140 @@
+package cf.construct.mobile.android
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.platform.app.InstrumentationRegistry
+import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.database.SyncRecord
+import cf.construct.mobile.feature.memory.MemoryHolder
+import cf.construct.mobile.feature.memory.MemoryScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Rule
+import java.io.File
+import kotlin.test.Test
+
+/**
+ * The Memory page on the emulator over the large example profile of the fake: every kind, one kind alone, a search that
+ * finds things and one that finds none. The real state holder runs behind the real screen. A run that passes
+ * `memoryTheme` also saves a picture of each state for the pull request.
+ */
+class MemoryPageTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val theme = InstrumentationRegistry.getArguments().getString("memoryTheme")
+
+    private fun show() {
+        val construct = FakeConstruct(scope).apply { useExampleProfile() }
+        lateinit var holder: MemoryHolder
+        compose.runOnUiThread { holder = MemoryHolder(construct, scope, { SyncRecord() }) }
+        compose.setContent {
+            ConstructTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    val state by holder.state.collectAsState()
+                    MemoryScreen(state, holder::refresh, holder::chooseSpace, holder::chooseKind, holder::search)
+                }
+            }
+        }
+        compose.runOnUiThread { holder.refresh() }
+    }
+
+    private fun waitForText(text: String) =
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitForNoText(text: String) =
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+
+    private fun shot(name: String) {
+        if (theme == null) return
+        compose.waitForIdle()
+        val folder =
+            File(
+                checkNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null)),
+                "memory-shots",
+            ).apply { mkdirs() }
+        val bitmap = capture().asAndroidBitmap()
+        File(folder, "$theme-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** A slow emulator can miss the capture's deadline or get no frame; the picture is taken again a few times. */
+    private fun capture(): ImageBitmap {
+        var last: Throwable? = null
+        repeat(CAPTURE_TRIES) {
+            val taken = runCatching { compose.onRoot().captureToImage() }
+            taken.getOrNull()?.let { return it }
+            last = taken.exceptionOrNull()
+            Thread.sleep(CAPTURE_PAUSE_MS)
+        }
+        throw checkNotNull(last)
+    }
+
+    @After
+    fun stop() = scope.cancel()
+
+    @Test
+    fun everyKindIsAGroupOfCardsAndAChipPicksOneKind() {
+        show()
+        waitForText("Projects · 6")
+        compose.onNode(hasText("Products") and hasClickAction()).assertExists()
+        compose.onNodeWithText("Construct Browser onboarding").assertExists()
+        compose.onAllNodesWithText("Last worked on").onFirst().assertExists()
+        shot("memory")
+
+        compose.onNode(hasText("Projects") and hasClickAction()).performClick()
+        waitForText("Projects · 6")
+        shot("memory-kind")
+
+        compose.onNode(hasText("Products") and hasClickAction()).performClick()
+        waitForText("Products · 4")
+        waitForNoText("Projects · 6")
+
+        compose.onNode(hasText("Products") and hasClickAction()).performClick()
+        waitForText("Projects · 6")
+    }
+
+    @Test
+    fun aSearchKeepsTheThingsItFindsAndSaysSoWhenItFindsNone() {
+        show()
+        waitForText("Projects · 6")
+
+        compose.onNode(hasSetTextAction()).performTextInput("roadmap")
+        waitForText("Projects · 1")
+        waitForText("Activities · 1")
+        compose.onNodeWithText("Roadmap reviews").assertExists()
+        shot("memory-search")
+
+        compose.onNode(hasSetTextAction()).performTextReplacement("zzzz")
+        waitForText("Nothing found")
+        shot("memory-nothing")
+    }
+
+    private companion object {
+        const val WAIT_MS = 10_000L
+        const val CAPTURE_TRIES = 5
+        const val CAPTURE_PAUSE_MS = 1_000L
+    }
+}

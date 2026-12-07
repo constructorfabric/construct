@@ -1,14 +1,14 @@
 package cf.construct.mobile.feature.memory
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,22 +20,26 @@ import cf.construct.mobile.core.designsystem.ButtonTone
 import cf.construct.mobile.core.designsystem.ChipRow
 import cf.construct.mobile.core.designsystem.DesignButton
 import cf.construct.mobile.core.designsystem.DesignChip
+import cf.construct.mobile.core.designsystem.DesignIcons
 import cf.construct.mobile.core.designsystem.DesignSearch
 import cf.construct.mobile.core.designsystem.EmptyState
+import cf.construct.mobile.core.designsystem.SectionLabel
+import cf.construct.mobile.core.designsystem.SectionNote
 import cf.construct.mobile.core.designsystem.Segmented
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
- * Shows [state] and loads nothing: Work and Personal, the chips of the kinds with their counts, a search by name
- * and the things as cards. A failed read shows its reason above what is already on screen, with a button that
- * calls [onRefresh]. The time of the last sync and the computer being off are told by the frame of the page.
+ * Shows [state] and loads nothing: Work and Personal, a search, the chips of the kinds with their counts and the
+ * things as cards, a section for each kind. A failed read shows its reason above what is already on screen, with a
+ * button that calls [onRefresh]. The time of the last sync and the computer being off are told by the frame of the
+ * page.
  */
 @Composable
 fun MemoryScreen(
     state: MemoryState,
     onRefresh: () -> Unit,
     onSpace: (MemorySpace) -> Unit,
-    onKind: (String) -> Unit,
+    onKind: (String?) -> Unit,
     onSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpen: (String) -> Unit = {},
@@ -84,17 +88,13 @@ fun MemoryScreen(
 private fun Content(
     state: MemoryState,
     onSpace: (MemorySpace) -> Unit,
-    onKind: (String) -> Unit,
+    onKind: (String?) -> Unit,
     onSearch: (String) -> Unit,
     onOpen: (String) -> Unit,
 ) {
-    val kind = state.kind
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding =
-            androidx.compose.foundation.layout
-                .PaddingValues(Spacing.L.dp),
-        verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+        contentPadding = PaddingValues(Spacing.L.dp),
     ) {
         item {
             Segmented(
@@ -103,26 +103,56 @@ private fun Content(
                 onSpace,
             )
         }
-        if (kind == null) {
+        if (state.tabs.isEmpty()) {
             item { EmptyState("Nothing in ${spaceLabel(state.space)} yet", null) }
             return@LazyColumn
         }
-        item { DesignSearch(state.search, onSearch, searchHint(kind, state.space)) }
-        item {
-            ChipRow {
-                state.tabs.forEach { tab ->
-                    DesignChip(
-                        label = tabLabel(tab.kind, state.space),
-                        selected = tab.kind == kind,
-                        onClick = { onKind(tab.kind) },
-                        count = tab.count,
-                    )
-                }
+        item { DesignSearch(state.search, onSearch, searchHint(state.total), Modifier.padding(top = Spacing.M.dp)) }
+        item { Kinds(state, onKind, Modifier.padding(top = Spacing.L.dp)) }
+        if (state.sections.isEmpty()) {
+            item {
+                EmptyState(
+                    "Nothing found",
+                    nothingFoundText(state.search),
+                    Modifier.padding(top = Spacing.L.dp),
+                    icon = DesignIcons.search,
+                )
             }
         }
-        if (state.rows.isEmpty()) {
-            item { EmptyState("Nothing found", "Nothing matches \"${state.search.trim()}\".") }
+        state.sections.forEach { section ->
+            item(key = "section-${section.kind}") {
+                SectionLabel(
+                    sectionLabel(section.kind, state.space, section.rows.size),
+                    Modifier.padding(top = Spacing.L.dp),
+                )
+            }
+            itemsIndexed(section.rows, key = { _, row -> row.id }) { index, row ->
+                ThingCard(row, onOpen, Modifier.padding(top = if (index == 0) Spacing.S.dp else CARD_GAP.dp))
+            }
         }
-        items(state.rows, key = { it.id }) { row -> ThingCard(row, onOpen) }
+        item { SectionNote("Construct learns this from your connected tools.", Modifier.padding(top = Spacing.L.dp)) }
+    }
+}
+
+/** The space between two cards of a section. */
+private const val CARD_GAP = 10
+
+/** The chips: All, then one for each kind with how many things it has. The chip of the kind shown alone gives All. */
+@Composable
+private fun Kinds(
+    state: MemoryState,
+    onKind: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ChipRow(modifier) {
+        DesignChip(label = "All", selected = state.kind == null, onClick = { onKind(null) })
+        state.tabs.forEach { tab ->
+            DesignChip(
+                label = tabLabel(tab.kind, state.space),
+                selected = tab.kind == state.kind,
+                onClick = { onKind(if (tab.kind == state.kind) null else tab.kind) },
+                count = tab.count,
+            )
+        }
     }
 }

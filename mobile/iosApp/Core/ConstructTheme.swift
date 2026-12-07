@@ -50,6 +50,14 @@ enum ConstructTheme {
         static let body: CGFloat = 16
         static let secondary: CGFloat = 14
         static let caption: CGFloat = 12
+        /// The smallest text: the badge on a card and the label of a box in it.
+        static let micro: CGFloat = 11
+        /// When a thing of a list last changed.
+        static let age: CGFloat = 12.5
+        /// The initials in the round mark of a person.
+        static let mark: CGFloat = 10
+        /// The title of an empty list.
+        static let lead: CGFloat = 17
         static let section: CGFloat = 20
         static let heading: CGFloat = 22
         /// The greeting of a new chat.
@@ -89,13 +97,30 @@ enum ConstructTheme {
         /// The tile that leads a row of the design.
         static let tile: CGFloat = 32
         /// A chip of the kinds of a page.
-        static let chip: CGFloat = 36
+        static let chip: CGFloat = 32
+        /// The space between the words and the count of a chip.
+        static let chipGap: CGFloat = 6
+        /// The search box of a page.
+        static let search: CGFloat = 38
+        /// The side padding of the small badge of a card.
+        static let badgeCompactSide: CGFloat = 7
+        /// The round mark of a person on a card, the ring round it and how far each mark covers the one before.
+        static let person: CGFloat = 26
+        static let personRing: CGFloat = 2
+        static let personOverlap: CGFloat = 6
         /// A segment of a segmented control.
         static let segment: CGFloat = 34
         /// The width of the small Day and Week switch beside a period.
         static let spanSwitch: CGFloat = 112
         /// The width of a step arrow beside a period; its height stays a touch target.
         static let step: CGFloat = 32
+    }
+
+    /// The cards of a list: the space inside one, between its parts and between two.
+    enum Card {
+        static let padding: CGFloat = 14
+        static let gap: CGFloat = 6
+        static let stack: CGFloat = 10
     }
 
     /// The bars of the Dashboard page.
@@ -126,6 +151,8 @@ enum ConstructTheme {
         static let dimmed: Double = 0.45
         /// The opacity of the tint behind an icon.
         static let soft: Double = 0.16
+        /// The opacity of the count on a chip.
+        static let count: Double = 0.6
     }
 
     /// The spacing steps of the shared tokens, in points.

@@ -9,7 +9,7 @@ class MemoryTextTest {
         assertEquals("Colleagues", tabLabel("person", MemorySpace.WORK))
         assertEquals("People", tabLabel("person", MemorySpace.PERSONAL))
         assertEquals("Projects", tabLabel("project", MemorySpace.WORK))
-        assertEquals("Search colleagues…", searchHint("person", MemorySpace.WORK))
+        assertEquals("Colleagues · 3", sectionLabel("person", MemorySpace.WORK, 3))
     }
 
     @Test
@@ -23,27 +23,35 @@ class MemoryTextTest {
     }
 
     @Test
+    fun theSearchBoxSaysHowManyThingsItSearches() {
+        assertEquals("Search 42 things Construct knows", searchHint(42))
+        assertEquals("Search 1 thing Construct knows", searchHint(1))
+    }
+
+    @Test
+    fun nothingFoundNamesWhatWasSearchedFor() {
+        assertEquals("Construct doesn’t know anything about “zzz” yet.", nothingFoundText(" zzz "))
+        assertEquals("Construct has forgotten everything here.", nothingFoundText("  "))
+    }
+
+    @Test
     fun theDueWordsFollowTheDays() {
-        fun next(
+        fun mark(
             days: Int,
             tone: DueTone,
             due: String,
-        ) = nextText(MemoryNext("Send it", due, tone, days))
-        assertEquals("Send it · Overdue · was due 8 Jan", next(-2, DueTone.OVERDUE, "2026-01-08"))
-        assertEquals("Send it · Due today", next(0, DueTone.SOON, "2026-01-10"))
-        assertEquals("Send it · Due tomorrow", next(1, DueTone.SOON, "2026-01-11"))
-        assertEquals("Send it · Due in 2 days · 12 Jan", next(2, DueTone.SOON, "2026-01-12"))
-        assertEquals("Send it · Due 1 Feb", next(22, DueTone.LATER, "2026-02-01"))
-        assertEquals("Send it", nextText(MemoryNext("Send it")))
+        ) = dueMarkText(due, days, tone, 2026)
+        assertEquals("Overdue · was due 8 Jan", mark(-2, DueTone.OVERDUE, "2026-01-08"))
+        assertEquals("Due today", mark(0, DueTone.SOON, "2026-01-10"))
+        assertEquals("Due tomorrow", mark(1, DueTone.SOON, "2026-01-11"))
+        assertEquals("Due in 2 days · 12 Jan", mark(2, DueTone.SOON, "2026-01-12"))
+        assertEquals("Due 1 Feb", mark(22, DueTone.LATER, "2026-02-01"))
     }
 
     @Test
     fun aDayOfAnotherYearShowsItsYear() {
         // Today is 10 Jan 2026: a day 48 days back is in 2025.
-        assertEquals(
-            "Send it · Overdue · was due 23 Nov 2025",
-            nextText(MemoryNext("Send it", "2025-11-23", DueTone.OVERDUE, -48)),
-        )
+        assertEquals("Overdue · was due 23 Nov 2025", dueMarkText("2025-11-23", -48, DueTone.OVERDUE, 2026))
     }
 
     @Test

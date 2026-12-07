@@ -21,16 +21,6 @@ data class Ago(
     val date: String? = null,
 )
 
-/** The earliest open item around a thing: an action, promise or follow-up, with its due day when it has one. */
-data class MemoryNext(
-    val text: String,
-    /** The due day as `YYYY-MM-DD`, or null. */
-    val due: String? = null,
-    val tone: DueTone? = null,
-    /** Days from today to [due]: negative when it is past. */
-    val dueInDays: Int? = null,
-)
-
 /** A tab: one kind of thing of the chosen space, with how many things of it there are. */
 data class MemoryTab(
     /** The kind by its registered name on the computer (`project`, `person`, ...). */
@@ -69,24 +59,45 @@ data class TrackedPeek(
     val linked: List<TrackedLinks>,
 )
 
-/** One row of the list: a thing, with what the row shows of it. */
+/** A person who works on a thing, as the round mark on its card. */
+data class MemoryPerson(
+    val name: String,
+    /** The first letters of the first two words of the name. */
+    val initials: String,
+    /** A number the name decides, for the colour of the mark: the same name always gets the same colour. */
+    val shade: Int,
+)
+
+/** One card of the list: a thing, with what the card shows of it. */
 data class MemoryRow(
     val id: String,
     val kind: String,
     val name: String,
-    /** What the thing is, in a line of the profile; empty when it has none. */
-    val summary: String = "",
+    /** The status of the thing, or what a person does; empty when it has none. */
     val status: String,
-    val next: MemoryNext?,
     /** When the thing, or something it owns, last changed (RFC 3339), and the same as words. */
     val changedAt: String,
     val changed: Ago?,
+    /** The last step finished on the thing: the newest done action it owns; null when none is done. */
+    val lastWorked: String? = null,
+    /** Up to two lines of the thing's profile, kept for a thing with no [lastWorked]; empty otherwise. */
+    val keyFacts: List<PageRow> = emptyList(),
+    /** The people who work on the thing, by name, the first few. */
+    val people: List<MemoryPerson> = emptyList(),
+    /** How many more people work on the thing than [people] lists. */
+    val morePeople: Int = 0,
     /** The time the Time tracker counted for the thing; null for a thing it did not count. */
     val weeks: TrackedWeeks? = null,
     /** Set for a thing only the Time tracker knows: it has no profile entry, so the row shows its tasks. */
     val peek: TrackedPeek? = null,
     /** Whether only the Time tracker knows the thing. */
     val trackerOnly: Boolean = false,
+)
+
+/** The cards of one kind that the list shows together under the name of the kind. */
+data class MemorySection(
+    val kind: String,
+    val rows: List<MemoryRow>,
 )
 
 /** Everything the Memory screen shows, in one immutable value. */
@@ -97,15 +108,24 @@ data class MemoryState(
     /** Why the last load failed, or null. */
     val failure: String? = null,
     val space: MemorySpace = MemorySpace.WORK,
-    /** The tabs of [space], in the order of the computer's page; a kind with no thing has none. */
+    /** The kinds of [space], in the order of the computer's page; a kind with no thing has none. */
     val tabs: List<MemoryTab> = emptyList(),
-    /** The kind of the open tab, or null when [space] has no thing. */
+    /** The kind the person chose to see alone, or null for all the kinds of [space]. */
     val kind: String? = null,
     val search: String = "",
-    /** The things of the open tab whose name holds [search], in the order of their names. */
-    val rows: List<MemoryRow> = emptyList(),
+    /**
+     * The things of the chosen kind, or of every kind, whose name, summary or status holds [search]: one section per
+     * kind in the order of [tabs], the things of a section in the order of their names. A kind with no match has none.
+     */
+    val sections: List<MemorySection> = emptyList(),
     /** Whether the copy was read without a failure and holds no thing at all: nothing is learned yet. */
     val nothingLearned: Boolean = false,
     /** The page of the thing the person opened, or null for the list. Read-only: it has no Forget and no edit. */
     val page: ThingPage? = null,
-)
+) {
+    /** Every card of [sections], in order. */
+    val rows: List<MemoryRow> get() = sections.flatMap { it.rows }
+
+    /** How many things [space] has, of every kind: what the search box says it searches. */
+    val total: Int get() = tabs.sumOf { it.count }
+}

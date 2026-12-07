@@ -40,8 +40,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -85,6 +87,7 @@ private val titleSize = 17.sp
 private val labelSize = 13.sp
 private const val DISABLED_ALPHA = 0.45f
 private val smallSize = 12.sp
+private val compactSize = 11.sp
 private val hintSize = 12.5f.sp
 
 /** A white card with the design's radius; in the dark theme it has a line instead of a shadow. */
@@ -249,58 +252,20 @@ fun Avatar(
 /** The tones of a badge. */
 enum class Tone { Neutral, Outline, Danger, Warning, Success, Info, Primary }
 
-/** A small rounded label, with a dot before the text when [dot] is true. */
+/** A small rounded label, with a dot before the text when [dot] is true and a tighter one when [compact] is. */
 @Composable
 fun Badge(
     text: String,
     modifier: Modifier = Modifier,
     tone: Tone = Tone.Neutral,
     dot: Boolean = false,
+    compact: Boolean = false,
 ) {
-    val design = LocalDesignColors.current
     val scheme = MaterialTheme.colorScheme
-    val back: Color
-    val fore: Color
-    when (tone) {
-        Tone.Neutral -> {
-            back = scheme.secondary
-            fore = scheme.onSurfaceVariant
-        }
-
-        Tone.Outline -> {
-            back = Color.Transparent
-            fore = scheme.onSurfaceVariant
-        }
-
-        Tone.Danger -> {
-            back = design.dangerSoft
-            fore = design.dangerText
-        }
-
-        Tone.Warning -> {
-            back = design.warningSoft
-            fore = design.warningText
-        }
-
-        Tone.Success -> {
-            back = design.successSoft
-            fore = design.successText
-        }
-
-        Tone.Info -> {
-            back = design.infoSoft
-            fore = design.infoText
-        }
-
-        Tone.Primary -> {
-            back = scheme.primary
-            fore = scheme.onPrimary
-        }
-    }
+    val (back, fore) = badgeColors(tone)
+    val textSize = if (compact) compactSize else smallSize
     val line =
-        if (tone ==
-            Tone.Outline
-        ) {
+        if (tone == Tone.Outline) {
             Modifier.border(BorderStroke(1.dp, scheme.outlineVariant), CircleShape)
         } else {
             Modifier
@@ -310,16 +275,45 @@ fun Badge(
             .clip(CircleShape)
             .then(line)
             .background(back)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .padding(horizontal = if (compact) 7.dp else 8.dp, vertical = if (compact) 1.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (dot) Box(Modifier.size(6.dp).clip(CircleShape).background(fore))
-        Text(text, color = fore, fontSize = smallSize, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(
+            text,
+            color = fore,
+            fontSize = textSize,
+            // The design sets the line of a compact badge at 1.5 of its text; a regular one keeps the theme's line.
+            lineHeight = if (compact) textSize * BADGE_LINE else TextUnit.Unspecified,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }
 
-/** A filter chip of the design: rounded rectangle, soft blue when [selected]. */
+/** The background and the text colour of a badge of [tone]. */
+@Composable
+private fun badgeColors(tone: Tone): Pair<Color, Color> {
+    val design = LocalDesignColors.current
+    val scheme = MaterialTheme.colorScheme
+    return when (tone) {
+        Tone.Neutral -> scheme.secondary to scheme.onSurfaceVariant
+        Tone.Outline -> Color.Transparent to scheme.onSurfaceVariant
+        Tone.Danger -> design.dangerSoft to design.dangerText
+        Tone.Warning -> design.warningSoft to design.warningText
+        Tone.Success -> design.successSoft to design.successText
+        Tone.Info -> design.infoSoft to design.infoText
+        Tone.Primary -> scheme.primary to scheme.onPrimary
+    }
+}
+
+private const val BADGE_LINE = 1.5f
+
+/** The design's line of a page's text, as a multiple of the text. */
+private const val LINE = 1.4f
+
+/** A filter chip of the design: rounded rectangle, soft blue with a check when [selected]. */
 @Composable
 fun DesignChip(
     label: String,
@@ -343,6 +337,14 @@ fun DesignChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (selected) {
+            Icon(
+                DesignIcons.check,
+                contentDescription = null,
+                Modifier.size(Design.iconSmall),
+                tint = scheme.onBackground,
+            )
+        }
         Text(
             label,
             color = if (selected) scheme.onBackground else scheme.onSurface,
@@ -477,7 +479,7 @@ fun DesignAlert(
     }
 }
 
-/** The page's own empty state: a title and a line, centred. */
+/** The page's own empty state: an icon, a title and a line, centred, with the design's sizes and lines. */
 @Composable
 fun EmptyState(
     title: String?,
@@ -487,25 +489,42 @@ fun EmptyState(
     action: (@Composable () -> Unit)? = null,
 ) {
     Column(
-        modifier.fillMaxWidth().padding(horizontal = Spacing.XL.dp, vertical = Spacing.XXL.dp),
+        modifier.fillMaxWidth().padding(horizontal = Spacing.XL.dp, vertical = EMPTY_PADDING.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.S.dp),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Icon(
+                icon,
+                contentDescription = null,
+                Modifier.padding(bottom = Spacing.XS.dp).size(34.dp),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
         }
         if (title != null) {
             Text(
                 title,
                 color = MaterialTheme.colorScheme.onBackground,
                 fontSize = titleSize,
+                lineHeight = titleSize * LINE,
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        if (text != null) Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+        if (text != null) {
+            Text(
+                text,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = EMPTY_TEXT.sp,
+                lineHeight = EMPTY_TEXT.sp * LINE,
+                textAlign = TextAlign.Center,
+            )
+        }
         action?.invoke()
     }
 }
+
+private const val EMPTY_PADDING = 36
+private const val EMPTY_TEXT = 15
 
 /** The tones of a button. */
 enum class ButtonTone { Filled, Tonal, Outline, Ghost, Destructive }
