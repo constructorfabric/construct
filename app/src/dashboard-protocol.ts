@@ -367,7 +367,8 @@ function parseFilter(value: unknown): Filter | null {
   return filter;
 }
 
-function parseDays(value: unknown): DayBounds[] | null {
+/** The days of a call, as the window sends them: one at least, at most `maxDays`. */
+export function parseDays(value: unknown): DayBounds[] | null {
   if (!Array.isArray(value)) {
     return null;
   }

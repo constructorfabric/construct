@@ -139,6 +139,13 @@ interface Agent {
   sessions?: readonly SessionLine[];
   /** What a chat answered with: a conversation of one question, so a link of the answer can be clicked. */
   chat?: string;
+  /**
+   * What the agent answers to `recommendations`, one reply for each question and the last one for
+   * every question after; an agent with none does not know the command.
+   */
+  recommendations?: readonly string[];
+  /** The days the window asked the recommendations for, a question each. */
+  readonly recommendationDays: (readonly { readonly label: string }[])[];
 }
 
 /** A session of the list behind a row, as the agent sends it. */
@@ -161,6 +168,7 @@ function newAgent(overrides: Partial<Agent> = {}): Agent {
     hold: null,
     requests: [],
     sessionRequests: [],
+    recommendationDays: [],
     ...overrides,
   };
 }
@@ -277,6 +285,14 @@ async function withAgent(
           JSON.stringify({ kind: 'turn', role: 'user', text: 'Where is my tracker' }),
           JSON.stringify({ kind: 'turn', role: 'assistant', text: agent.chat }),
         ].join('\n');
+      }
+      if (line.startsWith('recommendations ')) {
+        const request = JSON.parse(line.slice('recommendations '.length)) as Pick<Request, 'days'>;
+        agent.recommendationDays.push(request.days);
+        const replies = agent.recommendations;
+        return replies === undefined
+          ? JSON.stringify({ error: 'unknown command' })
+          : (replies[Math.min(agent.recommendationDays.length, replies.length) - 1] ?? '');
       }
       if (line === 'dashboard-get') {
         return JSON.stringify({ document: agent.document });
@@ -1074,5 +1090,119 @@ test('the time is added up by task, incoming task, meeting, epic and story with 
     await expect(page.locator('#spent-by-epic')).toHaveAttribute('aria-pressed', 'true');
     await expect(rows.first()).toContainText('9 h 30 min · 62%');
     await expect(rows.last()).toContainText('5 h 55 min · 38%');
+  });
+});
+
+/** What the agent answers to `recommendations`: three cards, the first of them to build a skill. */
+const recommendationCards = JSON.stringify({
+  ok: true,
+  state: 'done',
+  recommendations: [
+    {
+      category: 'Automate',
+      activity: 'Status reporting',
+      title: 'Build a skill for the weekly status report',
+      caption: 'The status report is written again every week',
+      minutes_per_week: { low: 38, high: 56 },
+      why: 'The report has the same parts each week. Tracked: Status reporting on 12 of the last 30 days, 45 min each on average. Assuming 50–75% of that time is saved: save 38–56 min/week, excluding setup.',
+    },
+    {
+      category: 'Consolidate',
+      activity: 'Meetings',
+      title: 'Fewer, longer meeting slots',
+      caption: 'Meetings are spread over many short occurrences',
+      minutes_per_week: { low: 15, high: 30 },
+      why: 'Fewer, longer occurrences cut the time to pick the work up again. Tracked: Meetings on 20 of the last 30 days. Assuming 15–30% of that time is saved: save 15–30 min/week, excluding setup.',
+    },
+    {
+      category: 'Focus',
+      activity: 'Requirements writing',
+      title: 'A fixed slot for writing requirements',
+      caption: 'Requirements need uninterrupted time',
+      minutes_per_week: { low: 12, high: 12 },
+      why: 'One fixed slot without interruptions cuts the time lost to switching. Tracked: Requirements writing on 8 of the last 30 days.',
+    },
+  ],
+});
+
+const recommendationsWorking = JSON.stringify({ ok: true, state: 'working', recommendations: [] });
+
+test('My tracker shows up to three recommendations to save time, each with a Why?', async ({
+  session,
+}) => {
+  const agent = newAgent({ recommendations: [recommendationsWorking, recommendationCards] });
+  await withAgent(session, agent, async (page, app) => {
+    // A window the size of a desk screen has the three cards side by side, and so the screenshots do.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setSize(1400, 1000);
+    });
+    const card = page.locator('#recommendations');
+    await expect(card.getByRole('heading', { name: 'Insights & recommendations' })).toBeVisible();
+    // The agent is asking the person's model: the card waits, then shows the cards.
+    await expect(page.locator('#recommendations-working')).toBeVisible();
+    const rows = card.locator('li');
+    await expect(rows).toHaveCount(3);
+    await expect(page.locator('#recommendations-working')).toHaveCount(0);
+    await expect(rows.nth(0)).toContainText('Automate');
+    await expect(rows.nth(0)).toContainText('Build a skill for the weekly status report');
+    await expect(rows.nth(0)).toContainText('Estimated time saved');
+    await expect(rows.nth(0)).toContainText('38–56');
+    await expect(rows.nth(0)).toContainText('min / week');
+    await expect(rows.nth(1)).toContainText('Consolidate');
+    await expect(rows.nth(1)).toContainText('15–30');
+    await expect(rows.nth(2)).toContainText('Focus');
+    await expect(rows.nth(2)).toContainText('12');
+    // The card stands between the time spent and the tasks, the three cards side by side.
+    const top = async (selector: string): Promise<number> =>
+      (await page.locator(selector).boundingBox())?.y ?? Number.NaN;
+    expect(await top('#widget-time-spent')).toBeLessThan(await top('#recommendations'));
+    expect(await top('#recommendations')).toBeLessThan(await top('#widget-tasks'));
+    await expect(async () => {
+      expect(await top('#recommendation-0')).toBe(await top('#recommendation-2'));
+    }).toPass({ timeout: 5_000 });
+
+    // The cards as the design has them: the reasons closed, the card at the top of the window.
+    await card.evaluate((element) => {
+      element.scrollIntoView();
+    });
+    await screenshotBothThemes(page, 'time-tracker-recommendations');
+
+    // The reason is behind "Why?" and ends with the assumptions of the saving.
+    const why = rows.nth(0).locator('details');
+    await expect(why.locator('p')).toBeHidden();
+    await why.getByText('Why?').click();
+    await expect(why.locator('p')).toContainText('Assuming 50–75% of that time is saved');
+    await screenshotBothThemes(page, 'time-tracker-recommendations-why');
+
+    // The agent is asked for the last 30 days, the window's today the last of them.
+    const days = agent.recommendationDays.at(-1) ?? [];
+    expect(days).toHaveLength(30);
+    expect(days[0]?.label).toBe('2026-10-20');
+    expect(days.at(-1)?.label).toBe('2026-11-18');
+    // The Time tracker above it is whole.
+    await expect(page.locator('#value-time-spent')).toHaveText('22 h');
+  });
+});
+
+test('My tracker says so when no work recurs often enough to recommend a change', async ({
+  session,
+}) => {
+  const none = JSON.stringify({ ok: true, state: 'done', recommendations: [] });
+  await withAgent(session, newAgent({ recommendations: [none] }), async (page) => {
+    await expect(page.locator('#recommendations-empty')).toContainText(
+      'Recommendations will appear as more activity is tracked.',
+    );
+    await expect(page.locator('#recommendations li')).toHaveCount(0);
+  });
+});
+
+test('an agent that does not know recommendations leaves the card out and the tracker whole', async ({
+  session,
+}) => {
+  await withAgent(session, newAgent(), async (page) => {
+    await expect(page.locator('#value-time-spent')).toHaveText('22 h');
+    await expect(page.locator('#tasks-tasks')).toBeVisible();
+    await expect(page.locator('#recommendations')).toHaveCount(0);
+    await expect(page.locator('#recommendations-working')).toHaveCount(0);
   });
 });

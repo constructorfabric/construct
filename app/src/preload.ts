@@ -28,6 +28,8 @@ import type {
   SessionsResult,
   SummaryResult,
 } from './dashboard-protocol';
+import { RECOMMENDATIONS_CHANNEL } from './recommendations-protocol';
+import type { RecommendationsResult } from './recommendations-protocol';
 import {
   SUGGESTIONS_CAN_CONTINUE_CHANNEL,
   SUGGESTIONS_CHOOSE_CHANNEL,
@@ -175,6 +177,8 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(DASHBOARD_SESSIONS_CHANNEL, input) as Promise<SessionsResult>,
   getDashboardSummary: (input) =>
     ipcRenderer.invoke(DASHBOARD_SUMMARY_CHANNEL, input) as Promise<SummaryResult>,
+  getRecommendations: (input) =>
+    ipcRenderer.invoke(RECOMMENDATIONS_CHANNEL, input) as Promise<RecommendationsResult>,
   getMemoryProfile: () => ipcRenderer.invoke(MEMORY_PROFILE_CHANNEL) as Promise<ProfileResult>,
   getMemoryNode: (factId: string) =>
     ipcRenderer.invoke(MEMORY_NODE_CHANNEL, factId) as Promise<NodeResult>,

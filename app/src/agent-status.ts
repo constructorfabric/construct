@@ -11,6 +11,7 @@ import type { SuggestionsApi } from './suggestions-protocol';
 import type { ExternalApi } from './external';
 import type { MemoryApi } from './memory-protocol';
 import type { PhoneApi } from './phone-protocol';
+import type { RecommendationsApi } from './recommendations-protocol';
 import { missingGrants, parseGrants } from './screen-grants';
 import type { Grant, GrantName } from './screen-grants';
 
@@ -119,6 +120,7 @@ export type ConstructAgentApi = ModelSettingsApi &
   LinkPanelApi &
   MemoryApi &
   PhoneApi &
+  RecommendationsApi &
   SuggestionsApi & {
     readonly getStatus: () => Promise<AgentStatus>;
     /** `true` when the app runs from a place macOS will remove, so no login service was set up. */

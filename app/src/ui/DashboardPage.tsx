@@ -27,6 +27,7 @@ import { DelayedLoader } from './components/DelayedLoader';
 import { cancelRowsBack, expectRowsBack } from './focus-after-show';
 import { DashboardFlow } from './DashboardFlow';
 import { DashboardGrid } from './DashboardGrid';
+import { RecommendationsCard } from './Recommendations';
 import { DashboardWidget } from './DashboardWidgets';
 import { addDays, startOfDay } from 'date-fns';
 import { countsDay, mondayOf, pageLabel, periodAnchor } from './dashboard-period';
@@ -190,10 +191,21 @@ function Widgets({
     />
   );
   // The blocks of the Time tracker are as tall as their lists; the other widgets keep the grid.
-  return widgets.length > 0 && widgets.every(isTrackerWidget) ? (
-    <DashboardFlow widgets={widgets} render={render} />
-  ) : (
-    <DashboardGrid widgets={widgets} arrangeable={arrangeable} render={render} />
+  if (widgets.length === 0 || !widgets.every(isTrackerWidget)) {
+    return <DashboardGrid widgets={widgets} arrangeable={arrangeable} render={render} />;
+  }
+  // The recommendations stand between the time spent and the tasks, as the design has them.
+  const tasksRow = widgets.find((widget) => widget.kind === 'task_list')?.position.row;
+  const above =
+    tasksRow === undefined ? widgets : widgets.filter(({ position }) => position.row < tasksRow);
+  const below = widgets.filter((widget) => !above.includes(widget));
+  return (
+    <div className={styles.trackerStack}>
+      {above.length > 0 && <DashboardFlow widgets={above} render={render} />}
+      {/* The agent counts the recommendations from the sessions, not from the time on screen. */}
+      {source === 'ai_sessions' && <RecommendationsCard />}
+      {below.length > 0 && <DashboardFlow widgets={below} render={render} />}
+    </div>
   );
 }
 

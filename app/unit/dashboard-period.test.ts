@@ -5,6 +5,7 @@ import {
   dayBounds,
   dayLabel,
   formatMinutes,
+  lastDays,
   mondayOf,
   pageLabel,
   periodAnchor,
@@ -102,6 +103,33 @@ describe('the period of the dashboard', () => {
     expect(formatMinutes(45.6)).toBe('46 min');
     expect(formatMinutes(205)).toBe('3 h 25 min');
     expect(formatMinutes(60)).toBe('1 h 0 min');
+  });
+});
+
+describe('the last days', () => {
+  beforeEach(() => {
+    process.env.TZ = 'UTC';
+  });
+  afterEach(() => {
+    if (zone === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = zone;
+    }
+  });
+
+  it('end with today and run back, the oldest first, with no gap', () => {
+    const days = lastDays(30, new Date(2026, 10, 18, 15, 30));
+    expect(days).toHaveLength(30);
+    expect(days[0].label).toBe('2026-10-20');
+    expect(days.at(-1)?.label).toBe('2026-11-18');
+    days.slice(1).forEach((one, index) => {
+      expect(one.start).toBe(days[index]?.end);
+    });
+  });
+
+  it('are one day when one is asked for', () => {
+    expect(lastDays(1, new Date(2026, 10, 18)).map((d) => d.label)).toEqual(['2026-11-18']);
   });
 });
 
