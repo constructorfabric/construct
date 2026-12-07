@@ -20,7 +20,8 @@ enum Page: CaseIterable, Identifiable {
     }
 
     /// Whether the page's first screen has actions of its own. Only a screen with actions, or with a way back, has a
-    /// bar: the Chat list has its menu and its New chat button, and no other first screen has anything to put in one.
+    /// bar: the chat has its history button and its New chat button, and no other first screen has anything to put
+    /// in one.
     var hasActions: Bool { self == .chat }
 
     /// Whether the sync's notice shows at the top of the page. The Glasshouse page has nothing to sync: its address

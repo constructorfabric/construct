@@ -52,6 +52,8 @@ enum ConstructTheme {
         static let caption: CGFloat = 12
         static let section: CGFloat = 20
         static let heading: CGFloat = 22
+        /// The greeting of a new chat.
+        static let greeting: CGFloat = 26
         /// The one big number of a widget.
         static let display: CGFloat = 34
     }
@@ -60,6 +62,8 @@ enum ConstructTheme {
         static let small: CGFloat = 8
         static let medium: CGFloat = 12
         static let large: CGFloat = 16
+        /// A control that is a full pill at the height of a touch target.
+        static let pill: CGFloat = 22
     }
 
     enum ControlSize {
@@ -76,6 +80,8 @@ enum ConstructTheme {
         static let rowGap: CGFloat = 2
         /// The icon in the middle of an empty page.
         static let iconLarge: CGFloat = 40
+        /// The mark above the greeting of a new chat.
+        static let logo: CGFloat = 72
         /// The dot beside a status word.
         static let dot: CGFloat = 8
         /// The bar of the first copy.

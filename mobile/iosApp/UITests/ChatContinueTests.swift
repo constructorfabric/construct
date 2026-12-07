@@ -17,6 +17,7 @@ final class ChatContinueTests: ModelChatTestCase {
             .stream("Phone chat answer.", pause: 0)
         ])
         app.launch()
+        openHistory()
         let computerChat = chat("Pack for the trip", from: "Desktop")
         XCTAssertTrue(computerChat.waitForExistence(timeout: 10))
         settingsTab()
@@ -39,6 +40,8 @@ final class ChatContinueTests: ModelChatTestCase {
         XCTAssertTrue(app.alerts.staticTexts[removedFromBoth].waitForExistence(timeout: 5))
         shotInBothAppearances("chat-computer-delete")
         app.alerts.buttons["Delete"].tap()
+        assertNewChat()
+        openHistory()
         XCTAssertTrue(chat("Pack for the trip", from: "Desktop").waitForNonExistence(timeout: 10))
 
         // The note shows before the first chat of the phone, and only then.
@@ -48,11 +51,8 @@ final class ChatContinueTests: ModelChatTestCase {
         send("A chat of the phone")
         assertText("Phone chat answer.")
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
-        app.navigationBars.buttons["Chat"].tap()
         newChat()
         XCTAssertFalse(app.staticTexts[keyNote].exists)
-        // The chat is a page above the tabs, so the tab bar is back only in the list.
-        app.navigationBars.buttons["Chat"].tap()
         settingsTab()
         app.buttons["Remove key"].tap()
         XCTAssertTrue(app.buttons["Remove key"].waitForNonExistence(timeout: 10))
@@ -62,6 +62,7 @@ final class ChatContinueTests: ModelChatTestCase {
         app.launchEnvironment["CONSTRUCT_UI_TEST_CONTINUABLE_CHATS"] = "fork"
         let address = try serve([.stream("The jacket goes on top.", pause: 0)])
         app.launch()
+        openHistory()
         let fork = chat("Pack for the trip", from: "Continued")
         XCTAssertTrue(fork.waitForExistence(timeout: 10))
         XCTAssertTrue(chat("Pack for the trip", from: "Desktop").exists)
@@ -83,6 +84,8 @@ final class ChatContinueTests: ModelChatTestCase {
         app.buttons["Delete"].tap()
         XCTAssertTrue(app.alerts.staticTexts[removedFromBoth].waitForExistence(timeout: 5))
         app.alerts.buttons["Delete"].tap()
+        assertNewChat()
+        openHistory()
         XCTAssertTrue(chat("Pack for the trip", from: "Desktop").waitForExistence(timeout: 10))
         XCTAssertTrue(chat("Pack for the trip", from: "Continued").waitForNonExistence(timeout: 10))
         settingsTab()

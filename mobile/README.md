@@ -69,6 +69,11 @@ code calls that through `core/chat`:
   fork: the chat the computer made when it held lines the phone had not seen, labelled "Continued" and saying so.
   Deleting a chat of the computer or a fork removes it from the phone now and from the computer at the next sync,
   and the confirmation says so.
+- The Chat tab opens a new chat: the day, a greeting for the time of the day with the first name of the copied
+  profile (only the time of the day when it has none), and the message box at the bottom. The history button at the
+  start of the bar opens the chats below it, in groups by day (Today, Yesterday, Previous 7 days, Earlier), and New
+  chat is at the end of the bar. Opening a chat shows it in the Chat tab and closes the history
+  (`ChatState.historyOpen`).
 
 Why a C interface: Kotlin/Native cannot load the Kotlin bindings that Rust bridge generators write,
 and a C header is read by cinterop as it is. Android calls the same functions by name through JNA

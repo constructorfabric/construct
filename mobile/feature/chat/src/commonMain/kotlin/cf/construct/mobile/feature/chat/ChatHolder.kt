@@ -48,6 +48,12 @@ class ChatHolder(
         // A sync changes the list under a page that is open: the list is read again on each signal. The first
         // signal comes at once, and is the read that cannot miss a change made while the first read ran.
         scope.launch { construct.conversationChanges.collect { refreshList() } }
+        // The greeting of a new chat calls the person by the name in the profile; a failed read keeps the last name.
+        scope.launch {
+            construct.memoryFacts.collect { result ->
+                if (result is Outcome.Ok) mutable.update { it.copy(name = result.value.firstName()) }
+            }
+        }
         refresh()
     }
 
@@ -86,11 +92,21 @@ class ChatHolder(
         show(ChatThread(keyNote = !state.value.hasWrittenOnPhone))
     }
 
+    /** Opens the list of chats, read again as it opens. */
+    fun openHistory() {
+        mutable.update { it.copy(historyOpen = true, deleteFailed = false) }
+        refreshList()
+    }
+
+    fun closeHistory() {
+        mutable.update { it.copy(historyOpen = false, deleteFailed = false) }
+    }
+
     fun open(summary: ConversationSummary) {
         val current = state.value
         if (current.deleting) return
-        if (current.thread?.id == summary.id && !current.thread.loadFailed) {
-            mutable.update { it.copy(threadOpen = true) }
+        if (current.thread.id == summary.id && !current.thread.loadFailed) {
+            closeHistory()
         } else if (!current.answering) {
             loadThread(summary)
         }
@@ -115,18 +131,13 @@ class ChatHolder(
             }
     }
 
-    fun closeThread() {
-        mutable.update { it.copy(threadOpen = false, deleteFailed = false) }
-        refreshList()
-    }
-
     fun changeDraft(text: String) {
         mutable.update { it.copy(draft = text) }
     }
 
     fun send(text: String = state.value.draft) {
         val current = state.value
-        val thread = current.thread ?: return
+        val thread = current.thread
         val message = text.trim()
         if (message.isEmpty() || !current.canSend(thread)) return
 
@@ -165,7 +176,7 @@ class ChatHolder(
     }
 
     fun retry() {
-        if (state.value.thread?.reply != null) send(retryText)
+        if (state.value.thread.reply != null) send(retryText)
     }
 
     fun delete(which: String) {
@@ -175,7 +186,7 @@ class ChatHolder(
             if (which == DELETE_ALL_CONVERSATIONS) {
                 current.hasPhoneChat
             } else {
-                current.thread?.id == which && which.isNotEmpty()
+                current.thread.id == which && which.isNotEmpty()
             }
         if (!canDelete) return
         mutable.update { it.copy(deleting = true, deleteFailed = false) }
@@ -184,7 +195,7 @@ class ChatHolder(
                 is Outcome.Ok -> {
                     listRead?.cancel()
                     threadRead?.cancel()
-                    mutable.update { it.copy(thread = null, threadOpen = false, draft = "") }
+                    mutable.update { it.copy(thread = ChatThread(keyNote = true), draft = "") }
                     loadList()
                     mutable.update { it.copy(deleting = false) }
                 }
@@ -199,7 +210,7 @@ class ChatHolder(
     private fun show(thread: ChatThread) {
         threadRead?.cancel()
         retryText = ""
-        mutable.update { it.copy(thread = thread, threadOpen = true, draft = "", deleteFailed = false) }
+        mutable.update { it.copy(thread = thread, historyOpen = false, draft = "", deleteFailed = false) }
     }
 
     private fun refreshList() {
@@ -211,7 +222,13 @@ class ChatHolder(
         when (val result = construct.listConversations()) {
             is Outcome.Ok -> {
                 mutable.update {
-                    it.copy(conversations = result.value, listLoading = false, listFailed = false)
+                    val listed = it.copy(conversations = result.value, listLoading = false, listFailed = false)
+                    // The note about the key is set when a chat opens; a new chat nobody wrote in follows the list.
+                    if (listed.thread.isUntouched && !listed.answering) {
+                        listed.copy(thread = listed.thread.copy(keyNote = !listed.hasWrittenOnPhone))
+                    } else {
+                        listed
+                    }
                 }
             }
 
@@ -252,7 +269,8 @@ class ChatHolder(
     private suspend fun savedMessages(): List<ChatMessage> {
         // Start confirms the user turn. Keep it and the earlier history if the copy cannot be read.
         val beforeAnswer = messagesAtSend
-        val id = state.value.thread?.id ?: return beforeAnswer
+        val id = state.value.thread.id
+        if (id.isEmpty()) return beforeAnswer
         return when (val saved = construct.getConversation(id)) {
             is Outcome.Ok -> saved.value
             is Outcome.Failed -> beforeAnswer
@@ -275,29 +293,27 @@ class ChatHolder(
                 stopping = false,
                 modelReady = current.modelReady && !missingFromCurrentSettings,
                 thread =
-                    current.thread?.let { thread ->
-                        thread.copy(
-                            messages =
-                                when {
-                                    savedMessages != null -> savedMessages
-                                    discardOptimisticTurn -> thread.messages.dropLast(1)
-                                    else -> thread.messages
-                                },
-                            reply = reply,
-                        )
-                    },
+                    current.thread.copy(
+                        messages =
+                            when {
+                                savedMessages != null -> savedMessages
+                                discardOptimisticTurn -> current.thread.messages.dropLast(1)
+                                else -> current.thread.messages
+                            },
+                        reply = reply,
+                    ),
             )
         }
         refreshList()
     }
 
     private fun updateThread(transform: (ChatThread) -> ChatThread) {
-        mutable.update { it.copy(thread = it.thread?.let(transform)) }
+        mutable.update { it.copy(thread = transform(it.thread)) }
     }
 }
 
 private fun ChatState.canSend(thread: ChatThread): Boolean =
-    threadOpen && modelReady && !answering && !deleting && !thread.loading && !thread.loadFailed
+    modelReady && !answering && !deleting && !thread.loading && !thread.loadFailed
 
 private fun List<ChatMessage>.withDelta(delta: String): List<ChatMessage> {
     val last = lastOrNull()

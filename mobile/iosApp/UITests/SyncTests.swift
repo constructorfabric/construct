@@ -63,6 +63,7 @@ final class SyncTests: ComputerTestCase {
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(element(startingWith: "Level 1").waitForExistence(timeout: 10))
         app.tabBars.buttons["Chat"].tap()
+        openChatHistory()
         XCTAssertTrue(chat("Plan the trip").waitForExistence(timeout: 10))
         XCTAssertTrue(chat("Garden ideas").exists)
     }
@@ -83,6 +84,7 @@ final class SyncTests: ComputerTestCase {
         // Three checks pass (the app asks every 6 seconds in this run) and none of them says anything.
         XCTAssertFalse(app.staticTexts[syncing].waitForExistence(timeout: 20), "a check showed \"Syncing\"")
         XCTAssertFalse(text(startingWith: unreachable).exists)
+        openChatHistory()
         XCTAssertFalse(chat("A chat from the computer").exists)
         _ = try exchange("chat", with: fixture)
         XCTAssertTrue(chat("A chat from the computer").waitForExistence(timeout: 30), "the open list did not change")

@@ -38,6 +38,9 @@ import cf.construct.mobile.feature.status.SyncState
  * and above the page's own content the notice of the sync ("Syncing with your computer.", "not reachable"). When
  * all is fine the notice is not there. No page draws its title: the navigation bar says where the person is, and
  * TalkBack reads the title as a heading. [content] draws the selected page.
+ *
+ * A page that is itself one step down (the chats' history) gives [onPageBack] for the Back arrow, and [pageTitle]
+ * for TalkBack in place of the name of the page. [pageLeading] puts actions next to the arrow, at the start.
  */
 @Composable
 fun AppFrame(
@@ -47,6 +50,9 @@ fun AppFrame(
     onSelect: (Page) -> Unit,
     modifier: Modifier = Modifier,
     hasActions: Boolean = false,
+    onPageBack: (() -> Unit)? = null,
+    pageTitle: String? = null,
+    pageLeading: @Composable RowScope.() -> Unit = {},
     pageActions: @Composable RowScope.() -> Unit = {},
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
     content: @Composable (Page, () -> Unit) -> Unit,
@@ -56,19 +62,12 @@ fun AppFrame(
     val goBack = { computer = if (detail == ComputerPage.Overview) null else ComputerPage.Overview }
     BackHandler(enabled = detail != null, onBack = goBack)
     // The Glasshouse page is a browser: its address bar takes the place of the bar.
-    val hasBar = selected != Page.Glasshouse && (detail != null || hasActions)
+    val hasBar = selected != Page.Glasshouse && (detail != null || hasActions || onPageBack != null)
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            if (hasBar) {
-                DesignTopBar(
-                    title = detail?.title ?: stringResource(selected.title),
-                    onBack = if (detail != null) goBack else null,
-                    statusBarInset = true,
-                    actions = { if (detail == null) pageActions() },
-                )
-            }
+            if (hasBar) FrameBar(detail, selected, goBack, onPageBack, pageTitle, pageLeading, pageActions)
         },
         bottomBar = { if (detail == null) PageBar(selected, onSelect) },
     ) { padding ->
@@ -87,6 +86,26 @@ fun AppFrame(
             }
         }
     }
+}
+
+/** The top app bar: the Computer page's own while it is open, else the selected page's. */
+@Composable
+private fun FrameBar(
+    detail: ComputerPage?,
+    selected: Page,
+    goBack: () -> Unit,
+    onPageBack: (() -> Unit)?,
+    pageTitle: String?,
+    pageLeading: @Composable RowScope.() -> Unit,
+    pageActions: @Composable RowScope.() -> Unit,
+) {
+    DesignTopBar(
+        title = detail?.title ?: pageTitle ?: stringResource(selected.title),
+        onBack = if (detail != null) goBack else onPageBack,
+        statusBarInset = true,
+        leading = { if (detail == null) pageLeading() },
+        actions = { if (detail == null) pageActions() },
+    )
 }
 
 /** The title of a page that has no bar, kept for TalkBack as a heading at the top of the page: nothing is drawn. */

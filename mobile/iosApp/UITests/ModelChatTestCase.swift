@@ -9,6 +9,7 @@ class ModelChatTestCase: XCTestCase {
     let saved = "A key is saved. Leave this empty to keep it."
     let keyNote = "Chats on the phone use your own API key. "
         + "They are billed to it, apart from any subscription you have."
+    let noModel = "No model is set yet. Set one in Settings to chat."
     var provider: LocalModelProvider?
     var capture: Bool { ProcessInfo.processInfo.environment["CAPTURE_MOBILE_STATES"] == "1" }
 
@@ -59,13 +60,26 @@ class ModelChatTestCase: XCTestCase {
         replace(app.secureTextFields["API key"], with: keyValue ?? key)
     }
 
+    /// The button of the bar that starts a chat: the first screen of the Chat page has it, and so has the history.
     func newChat() {
         app.navigationBars.buttons["New chat"].tap()
-        assertText("What can I help with?")
+        assertNewChat()
+    }
+
+    /// A new chat shows the greeting for the time of the day above its message box.
+    func assertNewChat() {
+        XCTAssertTrue(app.staticTexts["chat-greeting"].waitForExistence(timeout: 15), "no greeting of a new chat")
+    }
+
+    /// The list of chats is one step below the chat: the history button at the start of the bar opens it, and the
+    /// button before the Chat title of the bar goes back to the chat.
+    func openHistory() {
+        app.navigationBars.buttons["Chat history"].tap()
+        XCTAssertTrue(app.navigationBars.buttons["Chat"].waitForExistence(timeout: 10), "the history did not open")
     }
 
     func send(_ text: String) {
-        let composer = app.textFields["Message Construct"]
+        let composer = app.textFields["Ask Construct…"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         XCTAssertTrue(composer.isEnabled, "The message box is off before the message is typed.")
         composer.tap()

@@ -44,6 +44,9 @@ final class DesignShotsTests: XCTestCase {
     private func tour(_ theme: String) {
         app.tabBars.buttons["Chat"].tap()
         shot(theme, "1-chat")
+        app.navigationBars.buttons["Chat history"].tap()
+        shot(theme, "1-chat-history")
+        back()
 
         app.tabBars.buttons["Tracker"].tap()
         XCTAssertTrue(app.staticTexts["Time spent"].waitForExistence(timeout: 20))

@@ -26,6 +26,14 @@ class ComputerTestCase: XCTestCase {
         XCTAssertTrue(app.navigationBars["Computer"].waitForExistence(timeout: 5))
     }
 
+    /// The list of chats is one step below the chat of the Chat page: the history button at the start of its bar opens
+    /// it. It stays open when the person goes to another tab and back, so a list that is already open is left as it is.
+    func openChatHistory() {
+        let button = app.navigationBars.buttons["Chat history"]
+        if button.waitForExistence(timeout: 3) { button.tap() }
+        XCTAssertTrue(app.navigationBars.buttons["Chat"].waitForExistence(timeout: 10), "the history did not open")
+    }
+
     func chat(_ title: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }

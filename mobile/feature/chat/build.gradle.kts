@@ -30,6 +30,7 @@ kotlin {
             libs.versions.androidMinSdk
                 .get()
                 .toInt()
+        androidResources { enable = true }
         withHostTest {}
     }
     iosArm64()
