@@ -84,13 +84,21 @@ test("release source must be the explicitly confirmed checkout of canonical main
 test("CI export preserves archive metadata and propagates TestFlight verification failure",
     { skip: process.platform !== "darwin" }, (t) => {
         const verificationStatus = 47;
-        const { result, calls } = runIosExport(t, release, verificationStatus);
+        const { result, calls } = runIosExport(t, release, verificationStatus, "--ci-release");
 
         assert.equal(result.status, verificationStatus, result.stderr + result.stdout);
         assert.deepEqual(calls, ["unused", "unused", "export manageAppVersionAndBuildNumber=false", "verify"]);
     });
 
-function runIosExport(t, { bundle, version, build }, verificationStatus) {
+test("a local upload keeps the build number too, so Apple does not renumber it",
+    { skip: process.platform !== "darwin" }, (t) => {
+        const { result, calls } = runIosExport(t, release, 0);
+
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.deepEqual(calls, ["export manageAppVersionAndBuildNumber=false"]);
+    });
+
+function runIosExport(t, { bundle, version, build }, verificationStatus, ...args) {
     const fixture = mkdtempSync(join(tmpdir(), "mobile-release-export-"));
     t.after(() => rmSync(fixture, { recursive: true, force: true }));
     for (const path of ["bin", "scripts", "iosApp", "tmp"]) mkdirSync(join(fixture, path));
@@ -143,7 +151,7 @@ function runIosExport(t, { bundle, version, build }, verificationStatus) {
 
     const trace = join(fixture, "trace");
     writeFileSync(trace, "");
-    const result = spawnSync("bash", [script, "--ci-release"], {
+    const result = spawnSync("bash", [script, ...args], {
         env: {
             PATH: join(fixture, "bin") + ":" + process.env.PATH,
             TMPDIR: join(fixture, "tmp"),
