@@ -82,7 +82,7 @@ const TEMPORARY: [&str; 4] = [
 
 /// Where a session in `folder` ran, `home` being the person's home folder. A folder is in a
 /// repository when it or a folder above it, below `home`, holds `.git`, as a clone and a worktree
-/// do; a folder that is gone counts as none.
+/// do, also in a temporary folder; a folder that is gone counts as none.
 #[must_use]
 pub fn place_of(folder: &str, home: Option<&Path>) -> Place {
     if folder.trim().is_empty() {
@@ -93,9 +93,7 @@ pub fn place_of(folder: &str, home: Option<&Path>) -> Place {
     let shared_in_home = home.is_some_and(|home| {
         path == home || SHARED_IN_HOME.iter().any(|name| path == home.join(name))
     });
-    let under_home = home.is_some_and(|home| path.starts_with(home));
-    let temporary = !under_home && TEMPORARY.iter().any(|t| path.starts_with(t));
-    if project.is_empty() || shared_in_home || temporary {
+    if project.is_empty() || shared_in_home {
         return Place::Shared;
     }
     let in_repository = path
@@ -103,8 +101,11 @@ pub fn place_of(folder: &str, home: Option<&Path>) -> Place {
         // A `.git` in the home folder or above it is no project's repository.
         .filter(|above| home.is_none_or(|home| !home.starts_with(above)))
         .any(|above| above.join(".git").exists());
+    let under_home = home.is_some_and(|home| path.starts_with(home));
     if in_repository {
         Place::Repository
+    } else if !under_home && TEMPORARY.iter().any(|t| path.starts_with(t)) {
+        Place::Shared
     } else {
         Place::Plain
     }
@@ -248,6 +249,8 @@ mod tests {
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::create_dir_all(&plain).unwrap();
+        // A `.git` in the home folder makes no folder below it a repository.
+        std::fs::create_dir_all(home.join(".git")).unwrap();
         let place = |folder: &Path| place_of(folder.to_str().unwrap(), Some(&home));
         assert_eq!(place_of("", Some(&home)), Place::NoFolder);
         assert_eq!(place(&repo), Place::Repository);
@@ -263,6 +266,11 @@ mod tests {
         assert_eq!(place_of("/", Some(&home)), Place::Shared);
         assert_eq!(place_of("/tmp/x", Some(&home)), Place::Shared);
         assert_eq!(place_of("/private/var/folders/ab/T", None), Place::Shared);
+        // A repository in a temporary folder is still one.
+        assert_eq!(
+            place_of(repo.to_str().unwrap(), Some(Path::new("/nobody"))),
+            Place::Repository
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 

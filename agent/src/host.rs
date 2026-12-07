@@ -653,7 +653,8 @@ mod tests {
             construct["processing"]["run_without_sensitive_data_checks"],
             true
         );
-        assert_eq!(construct["processing"]["max_tokens"], PLANNER_TOKENS);
+        // Over the gear's default of 32 000, which drops a prompt once the profile has grown.
+        assert_eq!(construct["processing"]["max_tokens"], 128_000);
         assert_eq!(construct["processing_identity"], PROCESSING_IDENTITY);
     }
 

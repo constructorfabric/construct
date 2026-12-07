@@ -1347,7 +1347,8 @@ mod tests {
             {"name":"c","activity":"Development","project":"Quarter plan"},
             {"name":"d","activity":"Development","project":"/Users/me/notes"},
             {"name":"e","activity":"Development"},
-            {"name":"f","activity":"Development","product":"Desktop app"}]"#;
+            {"name":"f","activity":"Development","product":"Desktop app"},
+            {"name":"g","activity":"Development","project":"Quarter\nplan\u0007"}]"#;
         let projects = |place| {
             read_answer_with(answer, "t", "s", &known, place)
                 .unwrap()
@@ -1363,7 +1364,8 @@ mod tests {
                 "Quarter plan",
                 "",
                 "",
-                "Desktop app"
+                "Desktop app",
+                "Quarter plan"
             ]
         );
         assert_eq!(
@@ -1374,12 +1376,13 @@ mod tests {
                 "Quarter plan",
                 "No project",
                 "No project",
-                "Desktop app"
+                "Desktop app",
+                "Quarter plan"
             ]
         );
         // A repository and a chat app keep to the profile's projects, as before.
         for place in [Place::Repository, Place::NoFolder] {
-            assert_eq!(projects(place), ["Langdock", "", "", "", "", ""]);
+            assert_eq!(projects(place), ["Langdock", "", "", "", "", "", ""]);
         }
         assert!(!user_text_with("s", &known, Place::Repository).contains("names no project"));
         assert!(user_text_with("s", &known, Place::Plain).contains(

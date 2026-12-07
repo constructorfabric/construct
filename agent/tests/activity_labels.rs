@@ -95,6 +95,7 @@ impl Rig {
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("repo").join(".git")).unwrap();
         let settings = Settings::open(&root.join("config")).unwrap();
         settings
             .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
@@ -112,15 +113,9 @@ impl Rig {
     }
 
     fn say_on(&mut self, session: &str, time: &str, author: Author, text: &str, branch: &str) {
-        // The agent's own folder, in this repository: a folder that names its project.
-        self.say_in(
-            session,
-            time,
-            author,
-            text,
-            branch,
-            env!("CARGO_MANIFEST_DIR"),
-        );
+        // A repository of the rig's own: a folder that names its project.
+        let repo = self.root.join("repo");
+        self.say_in(session, time, author, text, branch, repo.to_str().unwrap());
     }
 
     fn say_in(
@@ -1084,6 +1079,51 @@ async fn a_session_still_going_is_labelled_after_a_while_and_again_once_it_has_g
     let later = now() + time::Duration::minutes(62);
     assert_eq!(labeller.pass(later).await.labelled, 1);
     assert!(model.users().len() > first);
+    assert!(model.users().last().unwrap().contains("notes"));
+}
+
+#[tokio::test]
+async fn a_repository_session_still_going_keeps_its_answer_under_the_list_before_until_it_grows() {
+    let mut rig = Rig::new();
+    rig.say(
+        "live",
+        "2026-11-12T11:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    rig.say(
+        "live",
+        "2026-11-12T11:58:00Z",
+        Author::Person,
+        "and its agenda",
+    );
+    rig.say(
+        "live",
+        "2026-11-12T12:20:00Z",
+        Author::Person,
+        "one more point",
+    );
+    rig.workspace
+        .write(
+            LABELS_FILE,
+            r#"{"tasks":[{"tool":"claude-code","session":"live","name":"Old review","activity":"Planning"}],"sessions":[{"tool":"claude-code","session":"live","last":"2026-11-12T11:58:00Z","list":4}]}"#,
+        )
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    let mut labeller = rig.labeller(model.clone());
+    // Not grown enough yet: the answer under the list before stands for a repository.
+    let later = now() + time::Duration::minutes(22);
+    assert_eq!(labeller.pass(later).await, Outcome::default());
+    assert!(model.users().is_empty());
+    // Once it has grown it is asked again.
+    rig.say(
+        "live",
+        "2026-11-12T13:00:00Z",
+        Author::Person,
+        "the weekly review notes",
+    );
+    let later = now() + time::Duration::minutes(62);
+    assert_eq!(labeller.pass(later).await.labelled, 1);
     assert!(model.users().last().unwrap().contains("notes"));
 }
 
