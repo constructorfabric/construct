@@ -13,7 +13,9 @@ use crate::erase::OwnStore;
 use crate::records::{FileSink, Sink};
 use crate::sync::lock;
 
-/// Told of every text the store has kept. It must not block.
+/// Told of every text the store has kept, and of every read that has no new text to keep (a
+/// window whose text is the one kept already, or has none), whose `text` is then empty: the
+/// place and the time only. It must not block.
 pub type Observer = Arc<dyn Fn(&ScreenText) + Send + Sync>;
 
 /// The store of the window texts. Clones are the same store.
@@ -36,10 +38,21 @@ impl ScreenTexts {
         }
     }
 
-    /// Tells `observer` of every text this store keeps from now on, once the text is on the disk.
-    /// Set once, for all clones; a second call does nothing.
+    /// Tells `observer` of every text this store keeps from now on, once the text is on the disk,
+    /// and of every [`Self::present`] mark, whose text is empty. Set once, for all clones; a
+    /// second call does nothing.
     pub fn set_observer(&self, observer: Observer) {
         let _ = self.observer.set(observer);
+    }
+
+    /// Tells the observer that the person is in the window `read` names at its time, with no
+    /// text kept: nothing is written, and `read.text` is dropped. For a window whose text is the
+    /// one already kept, which is no new record but still shows where the person is.
+    pub fn present(&self, mut read: ScreenText) {
+        read.text.clear();
+        if let Some(observer) = self.observer.get() {
+            observer(&read);
+        }
     }
 
     /// How many times the texts were erased since this store was made.

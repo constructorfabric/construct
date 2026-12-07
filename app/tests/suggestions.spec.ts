@@ -1,5 +1,5 @@
 import { rmSync } from 'node:fs';
-import type { Locator, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { agentSocketPath } from '../src/agent-socket';
 import { settingsReply } from './dashboard-shared';
 import { closeChat, expect, test, withStandIn } from './fixtures';
@@ -308,56 +308,155 @@ test('new suggestions are short rows with their options, and a click on a row op
   );
 });
 
-test('with 30 suggestions the list shows several rows on a screen, and a row is as short as a chat of the chat list', async ({
+/** Gives the window this content size and waits until the page reports the width. */
+async function resize(
+  app: ElectronApplication,
+  page: Page,
+  width: number,
+  height: number,
+): Promise<void> {
+  await app.evaluate(
+    ({ BrowserWindow }, size) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
+    },
+    { width, height },
+  );
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+  // The list reads its own width: let it lay the rows out again.
+  await page.waitForTimeout(300);
+}
+
+/** What the rows of the list show: whether anything is cut, and where the actions stand. */
+interface RowLayout {
+  readonly id: string;
+  readonly cut: boolean;
+  readonly lines: number;
+  readonly titleLeft: number;
+  readonly rowLeft: number;
+  readonly rowRight: number;
+  readonly actions: readonly {
+    readonly left: number;
+    readonly right: number;
+    readonly top: number;
+    readonly cut: boolean;
+  }[];
+}
+
+const rowLayouts = (page: Page): Promise<RowLayout[]> =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('#suggestions-list li[data-suggestion]')].map(
+      (row) => {
+        const title = row.querySelector<HTMLElement>('[data-row-title]');
+        const where = title?.nextElementSibling;
+        if (title === null || !(where instanceof HTMLElement)) {
+          throw new Error('a row has no title or no source line');
+        }
+        const lineHeight = parseFloat(getComputedStyle(title).lineHeight);
+        const box = row.getBoundingClientRect();
+        const cut = (node: HTMLElement): boolean =>
+          node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1;
+        return {
+          id: row.dataset.suggestion ?? '',
+          cut: cut(title) || cut(where),
+          lines: Math.round(title.getBoundingClientRect().height / lineHeight),
+          titleLeft: title.getBoundingClientRect().left,
+          rowLeft: box.left,
+          rowRight: box.right,
+          actions: [...row.querySelectorAll<HTMLElement>('li[data-option] button')].map(
+            (button) => {
+              const rect = button.getBoundingClientRect();
+              return { left: rect.left, right: rect.right, top: rect.top, cut: cut(button) };
+            },
+          ),
+        };
+      },
+    ),
+  );
+
+test('with 30 suggestions every row shows its whole title, where it was seen and all its actions, laid out the same wide or narrow', async ({
   session,
 }) => {
+  const longTitle =
+    'Prepare the long interview script for the onboarding study and send it to every person who took part in the first round of the usability tests this quarter';
+  // Rows with four, two and one action, as the agent gives them.
   const many = Array.from({ length: 30 }, (_, n) =>
     suggestion(n + 1, {
-      what:
-        n === 0
-          ? 'Prepare the long interview script for the onboarding study and send it to every person who took part in the first round of the usability tests'
-          : `Answer request number ${String(n + 1)}`,
+      what: n === 0 ? longTitle : `Answer request number ${String(n + 1)}`,
+      choices: n % 3 === 0 ? options : n % 3 === 1 ? [options[1], options[3]] : [options[3]],
     }),
   );
   await withStandIn(
     session,
     agentAnswer(() => structuredClone(many)),
-    async (page) => {
+    async (page, app) => {
       await showSuggestions(page);
       await expect(tabLine(page)).toHaveText(counts(30));
-      const rows = page.locator('#suggestions-list > li');
-      await expect(rows).toHaveCount(30);
-      const view = await page.evaluate(() => window.innerHeight);
-      const shown = await rows.evaluateAll(
-        (items, height) =>
-          items.filter((item) => {
-            const box = item.getBoundingClientRect();
-            return box.top >= 0 && box.bottom <= height;
-          }).length,
-        view,
-      );
-      expect(shown).toBeGreaterThanOrEqual(6);
-      // A row is no taller than twice a line of the sidebar menu: its title and where it was seen.
-      const menu = (await openSuggestions(page).boundingBox())?.height ?? 0;
-      const tall = (await row(page, 2).boundingBox())?.height ?? 0;
-      expect(tall).toBeLessThanOrEqual(menu * 2);
-      expect(tall).toBeGreaterThan(0);
-      // A long title stays on one line, and its whole text is in the tooltip.
-      const title = row(page, 1).locator('[data-suggestion-open]');
-      const lines = await title.evaluate((button) => {
-        const text = button.querySelector('span span');
-        return text === null ? 0 : text.scrollHeight / text.clientHeight;
-      });
-      expect(lines).toBeLessThan(1.5);
-      // The keyboard reaches the tooltip: the title is then in the row and in the popup.
-      const full = 'send it to every person who took part';
-      await expect(page.getByText(full)).toHaveCount(1);
-      await page.mouse.move(1000, 400);
-      await page.locator('[data-tab="new"]').focus();
-      await page.keyboard.press('Tab');
-      await expect(title).toBeFocused();
-      await expect(page.getByText(full)).toHaveCount(2);
+      // All of them were seen at the same time, so they stand in one step of age, with its count.
+      await expect(page.locator('section[data-age]')).toHaveCount(1);
+      await expect(page.locator('section[data-age] h2')).toContainText('30');
+      await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(30);
+      const title = row(page, 1).locator('[data-row-title]');
+      await expect(title).toHaveText(longTitle);
+
+      // Narrow: the actions stand under the text, from its left edge, and nothing is cut.
+      await resize(app, page, 760, 900);
+      let layouts = await rowLayouts(page);
+      expect(layouts).toHaveLength(30);
+      expect(layouts[0]?.lines).toBeGreaterThan(1);
+      for (const layout of layouts) {
+        expect(layout.cut, `row ${layout.id} cuts its text`).toBe(false);
+        expect(layout.actions.length).toBeGreaterThan(0);
+        for (const action of layout.actions) {
+          expect(action.cut).toBe(false);
+          expect(action.left).toBeGreaterThanOrEqual(layout.rowLeft);
+          expect(action.right).toBeLessThanOrEqual(layout.rowRight);
+          expect(action.right).toBeLessThanOrEqual(760);
+        }
+        expect(layout.actions[0]?.left).toBeCloseTo(layout.titleLeft, 0);
+      }
       await screenshotBothThemes(page, 'suggestions-many');
+
+      // Wide: the actions stand at the end of the row, all ending at one edge.
+      await resize(app, page, 1400, 900);
+      layouts = await rowLayouts(page);
+      const ends = new Set<number>();
+      for (const layout of layouts) {
+        expect(layout.cut, `row ${layout.id} cuts its text`).toBe(false);
+        for (const action of layout.actions) {
+          expect(action.cut).toBe(false);
+          expect(action.right).toBeLessThanOrEqual(layout.rowRight);
+        }
+        // One line of buttons: they all stand at the same height.
+        expect(new Set(layout.actions.map((action) => action.top)).size).toBe(1);
+        ends.add(Math.round(layout.actions.at(-1)?.right ?? 0));
+      }
+      expect([...ends]).toHaveLength(1);
+      await screenshotBothThemes(page, 'suggestions-many-wide');
+    },
+  );
+});
+
+test('the list is cut by how long ago a suggestion was seen, newest step first', async ({
+  session,
+}) => {
+  await withStandIn(
+    session,
+    agentAnswer(() => [
+      suggestion(1, { time: ago(3 * 24 * 3_600_000), what: 'Answer the first request' }),
+      suggestion(2, { time: ago(20 * 60_000), what: 'Answer the second request' }),
+      suggestion(3, { time: ago(4 * 24 * 3_600_000), what: 'Answer the third request' }),
+    ]),
+    async (page) => {
+      await showSuggestions(page);
+      const steps = page.locator('section[data-age]');
+      await expect(steps).toHaveCount(2);
+      await expect(steps.nth(0)).toHaveAttribute('data-age', 'hour');
+      await expect(steps.nth(0).getByRole('heading')).toHaveText('Last hour1');
+      await expect(steps.nth(0).locator('li[data-suggestion]')).toHaveCount(1);
+      await expect(steps.nth(1)).toHaveAttribute('data-age', 'earlier');
+      await expect(steps.nth(1).getByRole('heading')).toHaveText('Earlier2');
+      await expect(steps.nth(1).locator('li[data-suggestion]')).toHaveCount(2);
+      await screenshotBothThemes(page, 'suggestions-steps');
     },
   );
 });
@@ -379,9 +478,10 @@ test('a click on an option does only the option, and back returns to the same pl
       await expect(page.locator('article[data-suggestion]')).toHaveCount(0);
       expect(asked).toEqual([`suggestion-dismiss ${id(1)}`]);
 
-      // The window scrolls the page, as the frame has no height of its own.
-      const scrolled = await page.evaluate(() => {
-        window.scrollTo(0, 400);
+      // The window scrolls the page, as the frame has no height of its own. The row is put in the
+      // middle of the window, so the click that follows does not scroll it again.
+      const scrolled = await row(page, 12).evaluate((item) => {
+        item.scrollIntoView({ block: 'center' });
         return window.scrollY;
       });
       expect(scrolled).toBeGreaterThan(100);
@@ -407,7 +507,7 @@ test('one of each state: new, in progress and done tabs, a failed run is new aga
       await showSuggestions(page);
       await expect(tabLine(page)).toHaveText(counts(3, 1, 2));
       await expect(page.getByText('Dismissed')).toHaveCount(0);
-      await expect(page.locator('#suggestions-list > li')).toHaveCount(3);
+      await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(3);
       await screenshotBothThemes(page, 'suggestions-new-with-failed-run');
 
       // A failed run is told in its detail view, which offers its options again.
@@ -421,7 +521,7 @@ test('one of each state: new, in progress and done tabs, a failed run is new aga
 
       // A run that goes on has no options to choose.
       await showTab(page, 'running');
-      await expect(page.locator('#suggestions-list > li')).toHaveCount(1);
+      await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(1);
       await expect(row(page, 4).locator('li[data-option]')).toHaveCount(0);
       await expect(row(page, 4)).toContainText('Working');
       await screenshotBothThemes(page, 'suggestions-running');
@@ -434,7 +534,7 @@ test('one of each state: new, in progress and done tabs, a failed run is new aga
 
       // Done: the run that ended, and the suggestion the person closed.
       await showTab(page, 'done');
-      await expect(page.locator('#suggestions-list > li')).toHaveCount(2);
+      await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(2);
       await expect(row(page, 5).locator('li[data-option]')).toHaveCount(0);
       await expect(row(page, 6).locator('li[data-option]')).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-done');

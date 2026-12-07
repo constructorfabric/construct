@@ -238,3 +238,24 @@ fn the_observer_is_told_of_a_kept_text_once_it_is_on_the_disk_and_the_store_is_f
         ]
     );
 }
+
+#[test]
+fn a_presence_is_told_to_the_observer_with_no_text_and_nothing_is_written() {
+    use std::sync::{Arc, Mutex};
+
+    let data = Data::new();
+    let texts = ScreenTexts::new(&data.0);
+    let told: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = told.clone();
+    texts.set_observer(Arc::new(move |text: &ScreenText| {
+        seen.lock()
+            .unwrap()
+            .push((text.time.clone(), text.text.clone()));
+    }));
+    texts.present(read("2026-11-11T10:00:00Z", WORDS));
+    assert_eq!(
+        *told.lock().unwrap(),
+        [("2026-11-11T10:00:00Z".to_owned(), String::new())]
+    );
+    assert!(texts.day("2026-11-11").unwrap().is_empty());
+}

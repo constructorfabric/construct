@@ -367,7 +367,8 @@ export function App(): ReactNode {
                 page === 'dashboard' ||
                 page === 'memory' ||
                 page === 'settings' ||
-                page === 'status'
+                page === 'status' ||
+                page === 'suggestions'
                   ? 'broad'
                   : 'normal'
               }

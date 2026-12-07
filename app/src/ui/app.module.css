@@ -1347,90 +1347,205 @@
   align-items: flex-start;
 }
 
-.suggestionGroup {
+/*
+ * The list is cut into steps of age, each a card with a top edge in the colour of its step: a title
+ * with its count, then one row for every suggestion. The room of the list, not the window, decides
+ * where the actions of a row go, so a window with the chat beside the page and a wide one are both
+ * laid out by what they hold.
+ */
+.suggestionGroups {
+  container-type: inline-size;
   display: grid;
-  gap: var(--space-4);
-  margin-bottom: var(--space-6);
-  max-width: 48rem;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
+  min-width: 0;
+  /* The bar that floats over the foot of the page does not cover the last row. */
+  padding-bottom: calc(var(--space-8) * 2);
+}
+
+.suggestionEmpty {
+  margin-top: var(--space-4);
+}
+
+.suggestionGroup {
+  --tone: var(--chart-category-blue);
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.suggestionGroup[data-age='today'] {
+  --tone: var(--chart-category-teal);
+}
+
+.suggestionGroup[data-age='yesterday'] {
+  --tone: var(--chart-category-purple);
+}
+
+.suggestionGroup[data-age='earlier'] {
+  --tone: var(--chart-category-brown);
+}
+
+.suggestionGroupTitle {
+  align-items: center;
+  display: flex;
+  font-size: var(--text-body-size);
+  font-weight: 600;
+  gap: var(--space-2);
+  line-height: var(--text-body-line-height);
+  margin: 0;
+}
+
+.suggestionGroupTitle::before {
+  background: var(--tone);
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 12%, transparent);
+  content: '';
+  height: 9px;
+  margin-inline: var(--space-1);
+  width: 9px;
+}
+
+.suggestionGroupCount {
+  background: color-mix(in srgb, var(--tone) 25%, var(--card));
+  border-radius: var(--radius-sm);
+  font-size: var(--text-meta-size);
+  font-weight: 600;
+  line-height: var(--text-body-line-height);
+  min-width: 1.5rem;
+  padding: 0 var(--space-2);
+  text-align: center;
 }
 
 .suggestionList {
-  display: grid;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--tone) 26%, var(--border));
+  border-radius: var(--radius-lg);
+  border-top: 3px solid var(--tone);
   list-style: none;
-  margin: var(--space-3) 0 0;
+  margin: 0;
+  overflow: hidden;
   padding: 0;
 }
 
-/* A row has the grid of a chat in the chat list: an icon column, then the words, then the actions. */
+/* Every row is the same: the words, and under them the actions; a wide list moves them to the end. */
 .suggestionRow {
-  align-items: center;
-  border-radius: var(--radius-md);
-  display: flex;
-  gap: var(--space-2);
+  background: color-mix(in srgb, var(--tone) 7%, var(--card));
+  border-bottom: 1px solid color-mix(in srgb, var(--tone) 18%, var(--border));
+  display: grid;
+  gap: var(--space-2) var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  padding-inline-end: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  position: relative;
+}
+
+.suggestionRow:nth-child(even) {
+  background: color-mix(in srgb, var(--tone) 3%, var(--card));
+}
+
+.suggestionRow:last-child {
+  border-bottom: 0;
 }
 
 .suggestionRow:hover {
-  background-color: var(--accent);
+  background: color-mix(in srgb, var(--tone) 12%, var(--card));
 }
 
 .suggestionRowMain {
-  align-items: center;
+  align-items: start;
   background: none;
   border: 0;
+  border-radius: var(--radius-md);
   color: inherit;
   cursor: pointer;
   display: grid;
-  flex: 1;
   font: inherit;
   gap: var(--space-2);
   grid-template-columns: var(--icon-size-sm) minmax(0, 1fr);
+  margin: 0;
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 0;
   text-align: start;
 }
 
+/* The whole row opens the suggestion; the actions are above it and do only their own. */
+.suggestionRowMain::after {
+  content: '';
+  inset: 0;
+  position: absolute;
+}
+
+/* The arrow sits level with the first line of the title. */
 .suggestionRowMain svg {
+  color: var(--muted-foreground);
   height: var(--icon-size-sm);
+  margin-top: calc((var(--text-body-line-height) - var(--icon-size-sm)) / 2);
   width: var(--icon-size-sm);
 }
 
 .suggestionRowText {
   display: grid;
+  gap: var(--space-1);
   min-width: 0;
 }
 
-.suggestionRowTitle,
-.suggestionRowWhere {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* The whole title, over as many lines as it needs. */
+.suggestionRowTitle {
+  font-size: var(--text-body-size);
+  font-weight: 500;
+  line-height: var(--text-body-line-height);
+  overflow-wrap: anywhere;
 }
 
 .suggestionRowWhere {
   color: var(--muted-foreground);
-  font-size: var(--text-meta-size, 0.75rem);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line-height);
+  overflow-wrap: anywhere;
 }
 
-.suggestionRowStatus {
-  color: var(--muted-foreground);
-  flex: none;
-  font-size: var(--text-meta-size, 0.75rem);
+/* What the row is doing, and its actions: under the title's text, not under its arrow. */
+.suggestionRowEnd {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-inline-start: calc(var(--icon-size-sm) + var(--space-2));
+  position: relative;
 }
 
 .suggestionRowActions {
   display: flex;
-  flex: none;
+  flex-wrap: wrap;
   gap: var(--space-2);
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
+@container (min-width: 54rem) {
+  .suggestionRow {
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .suggestionRowEnd {
+    justify-content: flex-end;
+    max-width: 36rem;
+    padding-inline-start: 0;
+  }
+
+  .suggestionRowActions {
+    justify-content: flex-end;
+  }
+}
+
 .suggestionDetail {
   display: grid;
   gap: var(--space-3);
+  max-width: 38rem;
   min-width: 0;
 }
 

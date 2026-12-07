@@ -14,11 +14,8 @@ import {
   TabsList,
   TabsTrigger,
   Text,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
 } from '@gears-frontx/ui-kit';
-import { ArrowLeft, ArrowUp, Lightbulb } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ChevronRight } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
@@ -42,6 +39,7 @@ import { DelayedLoader } from './components/DelayedLoader';
 import { Markdown } from './markdown/Markdown';
 import { connectorName } from './connector-name';
 import { agoText } from './memory-model';
+import { ageGroups } from './suggestion-age';
 import type { SuggestionsState } from './useSuggestions';
 
 function whenText(time: string): string {
@@ -472,9 +470,10 @@ function SuggestionDetail({
 }
 
 /**
- * One suggestion as one short row, on the grid of a chat in the chat list: an icon, the title on
- * one line (the whole of it in a tooltip) with where it was seen under it, and the actions at the end.
- * A click on the row opens the suggestion; a click on an action does only the action.
+ * One suggestion as one row, the same for every suggestion: the title in full, where it was seen
+ * under it, and the actions by name, each as long as its label. A click on the row opens the
+ * suggestion; a click on an action does only the action. A wide list puts the actions at the end
+ * of the row, a narrow one under the text.
  */
 function SuggestionRow({
   suggestion,
@@ -496,68 +495,68 @@ function SuggestionRow({
   // A new one offers its options; a done one, the step that follows; a running one, only its status.
   const actions = group === 'new' ? suggestion.choices : next === null ? [] : [next];
   const problem = failure !== null || settleFailure !== null;
+  const running = group === 'running';
   return (
     <li
       className={styles.suggestionRow}
       data-suggestion={suggestion.id}
       data-group={group ?? undefined}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              className={styles.suggestionRowMain}
-              data-suggestion-open={suggestion.id}
-              onClick={() => {
-                onOpen(suggestion.id);
-              }}
-            />
-          }
-        >
-          <Lightbulb aria-hidden />
-          <span className={styles.suggestionRowText}>
-            <span className={styles.suggestionRowTitle}>{suggestion.what}</span>
-            <span className={styles.suggestionRowWhere}>
-              {t('SuggestionsPage.Where', {
-                source: connectorName(suggestion.source),
-                time: whenText(suggestion.time),
-              })}
-            </span>
+      <button
+        type="button"
+        className={styles.suggestionRowMain}
+        data-suggestion-open={suggestion.id}
+        onClick={() => {
+          onOpen(suggestion.id);
+        }}
+      >
+        <ChevronRight aria-hidden />
+        <span className={styles.suggestionRowText}>
+          <span className={styles.suggestionRowTitle} data-row-title>
+            {suggestion.what}
           </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{suggestion.what}</TooltipContent>
-      </Tooltip>
-      {group === 'running' && (
-        <span className={styles.suggestionRowStatus} data-row-status>
-          {t('SuggestionsPage.Row.Running')}
+          <span className={styles.suggestionRowWhere}>
+            {t('SuggestionsPage.Where', {
+              source: connectorName(suggestion.source),
+              time: whenText(suggestion.time),
+            })}
+          </span>
         </span>
-      )}
-      {problem && (
-        <span className={styles.suggestionRowStatus} data-row-problem>
-          {t('SuggestionsPage.Row.Problem')}
-        </span>
-      )}
-      {actions.length > 0 && (
-        <ul className={styles.suggestionRowActions} aria-label={t('SuggestionsPage.Options')}>
-          {actions.map((choice) => (
-            <li key={choice.id} data-option={choice.id}>
-              <Button
-                size="sm"
-                variant={choice.id === 'dismiss' ? 'outline' : 'secondary'}
-                onClick={() => {
-                  if (choice.id === 'dismiss') {
-                    onDismiss(suggestion.id);
-                  } else {
-                    onChoose(suggestion.id, choice.id);
-                  }
-                }}
-              >
-                {choice.label}
-              </Button>
-            </li>
-          ))}
-        </ul>
+      </button>
+      {(running || problem || actions.length > 0) && (
+        <div className={styles.suggestionRowEnd}>
+          {running && (
+            <Badge variant="info" dot data-row-status>
+              {t('SuggestionsPage.Row.Running')}
+            </Badge>
+          )}
+          {problem && (
+            <Badge variant="warning" dot data-row-problem>
+              {t('SuggestionsPage.Row.Problem')}
+            </Badge>
+          )}
+          {actions.length > 0 && (
+            <ul className={styles.suggestionRowActions} aria-label={t('SuggestionsPage.Options')}>
+              {actions.map((choice) => (
+                <li key={choice.id} data-option={choice.id}>
+                  <Button
+                    size="sm"
+                    variant={choice.id === 'dismiss' ? 'outline' : 'secondary'}
+                    onClick={() => {
+                      if (choice.id === 'dismiss') {
+                        onDismiss(suggestion.id);
+                      } else {
+                        onChoose(suggestion.id, choice.id);
+                      }
+                    }}
+                  >
+                    {choice.label}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </li>
   );
@@ -692,7 +691,7 @@ export function SuggestionsPage({
                 setTab(value as SuggestionGroup);
               }}
             >
-              <TabsList variant="line" aria-label={t('SuggestionsPage.Tabs')}>
+              <TabsList size="sm" aria-label={t('SuggestionsPage.Tabs')}>
                 {groups.map((group) => (
                   <TabsTrigger key={group.group} value={group.group} data-tab={group.group}>
                     {t(`SuggestionsPage.Group.${group.group}`)}
@@ -708,7 +707,7 @@ export function SuggestionsPage({
               </TabsList>
             </Tabs>
             {shown.length === 0 ? (
-              <Empty id="suggestions-empty" data-tab-empty={tab}>
+              <Empty id="suggestions-empty" className={styles.suggestionEmpty} data-tab-empty={tab}>
                 <EmptyHeader>
                   <EmptyTitle>
                     {t(
@@ -721,28 +720,42 @@ export function SuggestionsPage({
                 </EmptyHeader>
               </Empty>
             ) : (
-              <ul
-                className={styles.suggestionList}
-                id="suggestions-list"
-                aria-label={t(`SuggestionsPage.Group.${tab}`)}
-                data-group={tab}
-              >
-                {shown.map((suggestion) => (
-                  <SuggestionRow
-                    key={suggestion.id}
-                    suggestion={suggestion}
-                    failure={
-                      state.dismissFailed?.id === suggestion.id ? state.dismissFailed.reason : null
-                    }
-                    settleFailure={
-                      state.settleFailed?.id === suggestion.id ? state.settleFailed.reason : null
-                    }
-                    onOpen={open}
-                    onDismiss={onDismiss}
-                    onChoose={onChoose}
-                  />
+              <div id="suggestions-list" className={styles.suggestionGroups} data-group={tab}>
+                {ageGroups(shown, new Date()).map(({ age, items }) => (
+                  <section
+                    key={age}
+                    className={styles.suggestionGroup}
+                    data-age={age}
+                    aria-labelledby={`suggestions-age-${age}`}
+                  >
+                    <h2 id={`suggestions-age-${age}`} className={styles.suggestionGroupTitle}>
+                      {t(`SuggestionsPage.Age.${age}`)}
+                      <span className={styles.suggestionGroupCount}>{items.length}</span>
+                    </h2>
+                    <ul className={styles.suggestionList}>
+                      {items.map((suggestion) => (
+                        <SuggestionRow
+                          key={suggestion.id}
+                          suggestion={suggestion}
+                          failure={
+                            state.dismissFailed?.id === suggestion.id
+                              ? state.dismissFailed.reason
+                              : null
+                          }
+                          settleFailure={
+                            state.settleFailed?.id === suggestion.id
+                              ? state.settleFailed.reason
+                              : null
+                          }
+                          onOpen={open}
+                          onDismiss={onDismiss}
+                          onChoose={onChoose}
+                        />
+                      ))}
+                    </ul>
+                  </section>
                 ))}
-              </ul>
+              </div>
             )}
           </div>
         )}
