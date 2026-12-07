@@ -10,6 +10,7 @@
 //! The text of a message is read only by [`tickets_in_text`], which returns ids and nothing else.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -53,6 +54,61 @@ pub fn project_of(folder: &str) -> String {
     let path = normalized(folder);
     let project = worktree_ending(&path).map_or(path.as_str(), |(start, _)| &path[..start]);
     project.trim_end_matches('/').to_owned()
+}
+
+/// Where a session ran, which says whether its folder can name its project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// No folder: work in a chat app.
+    NoFolder,
+    /// A folder in a git repository: the repository names the project.
+    Repository,
+    /// A folder of no repository: its name says little of the work done in it.
+    Plain,
+    /// The home folder, its desktop, documents or downloads, or a temporary folder: work of every
+    /// kind starts there, so the folder is no project.
+    Shared,
+}
+
+/// The folders of the home folder that hold work of every kind.
+const SHARED_IN_HOME: [&str; 3] = ["Desktop", "Documents", "Downloads"];
+/// The temporary folders of a Mac and of Linux.
+const TEMPORARY: [&str; 4] = [
+    "/tmp",
+    "/private/tmp",
+    "/var/folders",
+    "/private/var/folders",
+];
+
+/// Where a session in `folder` ran, `home` being the person's home folder. A folder is in a
+/// repository when it or a folder above it, below `home`, holds `.git`, as a clone and a worktree
+/// do, also in a temporary folder; a folder that is gone counts as none.
+#[must_use]
+pub fn place_of(folder: &str, home: Option<&Path>) -> Place {
+    if folder.trim().is_empty() {
+        return Place::NoFolder;
+    }
+    let project = project_of(folder);
+    let path = Path::new(&project);
+    let shared_in_home = home.is_some_and(|home| {
+        path == home || SHARED_IN_HOME.iter().any(|name| path == home.join(name))
+    });
+    if project.is_empty() || shared_in_home {
+        return Place::Shared;
+    }
+    let in_repository = path
+        .ancestors()
+        // A `.git` in the home folder or above it is no project's repository.
+        .filter(|above| home.is_none_or(|home| !home.starts_with(above)))
+        .any(|above| above.join(".git").exists());
+    let under_home = home.is_some_and(|home| path.starts_with(home));
+    if in_repository {
+        Place::Repository
+    } else if !under_home && TEMPORARY.iter().any(|t| path.starts_with(t)) {
+        Place::Shared
+    } else {
+        Place::Plain
+    }
 }
 
 /// The name of the worktree folder a working folder is in, if it is in one.
@@ -184,6 +240,39 @@ pub fn spans_a_day(first: &str, last: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_names_its_project_and_a_plain_or_shared_folder_does_not() {
+        let home = std::env::temp_dir().join(format!("place-{}", std::process::id()));
+        let repo = home.join("work/shop");
+        let plain = home.join("notes/2026-11-04-pending-items");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(&plain).unwrap();
+        // A `.git` in the home folder makes no folder below it a repository.
+        std::fs::create_dir_all(home.join(".git")).unwrap();
+        let place = |folder: &Path| place_of(folder.to_str().unwrap(), Some(&home));
+        assert_eq!(place_of("", Some(&home)), Place::NoFolder);
+        assert_eq!(place(&repo), Place::Repository);
+        assert_eq!(place(&repo.join("src")), Place::Repository);
+        assert_eq!(
+            place(&repo.join(".claude/worktrees/ABC-1")),
+            Place::Repository
+        );
+        assert_eq!(place(&plain), Place::Plain);
+        assert_eq!(place(&home.join("gone")), Place::Plain);
+        assert_eq!(place(&home), Place::Shared);
+        assert_eq!(place(&home.join("Downloads")), Place::Shared);
+        assert_eq!(place_of("/", Some(&home)), Place::Shared);
+        assert_eq!(place_of("/tmp/x", Some(&home)), Place::Shared);
+        assert_eq!(place_of("/private/var/folders/ab/T", None), Place::Shared);
+        // A repository in a temporary folder is still one.
+        assert_eq!(
+            place_of(repo.to_str().unwrap(), Some(Path::new("/nobody"))),
+            Place::Repository
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn a_session_spans_a_day_when_its_records_are_more_than_a_day_apart() {

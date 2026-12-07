@@ -54,6 +54,11 @@ const FILE_MODE: u32 = 0o600;
 const TOKEN_BYTES: usize = 32;
 /// The service account Construct runs its profile reads and writes as. It is not a person.
 const PROCESSING_IDENTITY: &str = "22222222-0000-4000-8000-000000000001";
+/// The tokens the planner may use on one prompt, over all its rounds. Every round sends the whole
+/// profile, so the gear's default of 32 000 drops almost every prompt once a profile has grown. The
+/// planner also asks for this as the length of one answer, which the model gateway cuts to
+/// [`crate::model::MAX_ANSWER_TOKENS`].
+const PLANNER_TOKENS: u64 = 128_000;
 /// The database graph storage keeps its tables in; the agent creates it when it is missing.
 pub const GRAPH_DBNAME: &str = "graph_storage";
 /// How long the host may take to answer its first call.
@@ -408,7 +413,10 @@ pub fn build_config(
         // sensitive-data check exists yet, and the user's own device holds the user's own data.
         let config = &mut value["gears"]["construct"]["config"];
         config["model"] = construct_section();
-        config["processing"] = json!({ "run_without_sensitive_data_checks": true });
+        config["processing"] = json!({
+            "run_without_sensitive_data_checks": true,
+            "max_tokens": PLANNER_TOKENS,
+        });
     }
     Ok(serde_json::from_value(value)?)
 }
@@ -645,6 +653,8 @@ mod tests {
             construct["processing"]["run_without_sensitive_data_checks"],
             true
         );
+        // Over the gear's default of 32 000, which drops a prompt once the profile has grown.
+        assert_eq!(construct["processing"]["max_tokens"], 128_000);
         assert_eq!(construct["processing_identity"], PROCESSING_IDENTITY);
     }
 

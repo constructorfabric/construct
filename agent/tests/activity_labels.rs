@@ -95,6 +95,7 @@ impl Rig {
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("repo").join(".git")).unwrap();
         let settings = Settings::open(&root.join("config")).unwrap();
         settings
             .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
@@ -112,12 +113,26 @@ impl Rig {
     }
 
     fn say_on(&mut self, session: &str, time: &str, author: Author, text: &str, branch: &str) {
+        // A repository of the rig's own: a folder that names its project.
+        let repo = self.root.join("repo");
+        self.say_in(session, time, author, text, branch, repo.to_str().unwrap());
+    }
+
+    fn say_in(
+        &mut self,
+        session: &str,
+        time: &str,
+        author: Author,
+        text: &str,
+        branch: &str,
+        folder: &str,
+    ) {
         self.sink
             .append(&Record::Turn(Turn {
                 tool: "claude-code".into(),
                 session: session.into(),
                 time: time.into(),
-                folder: "/w/atlas".into(),
+                folder: folder.into(),
                 branch: branch.into(),
                 role: Role::User,
                 author,
@@ -1068,6 +1083,51 @@ async fn a_session_still_going_is_labelled_after_a_while_and_again_once_it_has_g
 }
 
 #[tokio::test]
+async fn a_repository_session_still_going_keeps_its_answer_under_the_list_before_until_it_grows() {
+    let mut rig = Rig::new();
+    rig.say(
+        "live",
+        "2026-11-12T11:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    rig.say(
+        "live",
+        "2026-11-12T11:58:00Z",
+        Author::Person,
+        "and its agenda",
+    );
+    rig.say(
+        "live",
+        "2026-11-12T12:20:00Z",
+        Author::Person,
+        "one more point",
+    );
+    rig.workspace
+        .write(
+            LABELS_FILE,
+            r#"{"tasks":[{"tool":"claude-code","session":"live","name":"Old review","activity":"Planning"}],"sessions":[{"tool":"claude-code","session":"live","last":"2026-11-12T11:58:00Z","list":4}]}"#,
+        )
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    let mut labeller = rig.labeller(model.clone());
+    // Not grown enough yet: the answer under the list before stands for a repository.
+    let later = now() + time::Duration::minutes(22);
+    assert_eq!(labeller.pass(later).await, Outcome::default());
+    assert!(model.users().is_empty());
+    // Once it has grown it is asked again.
+    rig.say(
+        "live",
+        "2026-11-12T13:00:00Z",
+        Author::Person,
+        "the weekly review notes",
+    );
+    let later = now() + time::Duration::minutes(62);
+    assert_eq!(labeller.pass(later).await.labelled, 1);
+    assert!(model.users().last().unwrap().contains("notes"));
+}
+
+#[tokio::test]
 async fn a_day_with_a_quiet_hour_is_asked_part_by_part_and_the_parts_cover_it() {
     let mut rig = Rig::new();
     rig.say(
@@ -1199,6 +1259,7 @@ async fn the_profiles_projects_reach_the_model_and_a_task_keeps_only_one_of_them
     let profile = Fixed::new(Some(Known {
         projects: vec!["Client onboarding".to_owned(), "Pricing".to_owned()],
         products: Vec::new(),
+        ..Known::default()
     }));
     let outcome = rig
         .labeller(model.clone())
@@ -1218,6 +1279,100 @@ async fn the_profiles_projects_reach_the_model_and_a_task_keeps_only_one_of_them
 }
 
 #[tokio::test]
+async fn an_answer_under_the_list_before_folder_names_stands_for_a_repository_only() {
+    let mut rig = Rig::new();
+    rig.say(
+        "repo",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+    );
+    rig.say_in(
+        "plain",
+        "2026-11-10T10:00:00Z",
+        Author::Person,
+        "the weekly review",
+        "",
+        "/w/notes",
+    );
+    rig.workspace
+        .write(
+            LABELS_FILE,
+            r#"{"tasks":[{"tool":"claude-code","session":"repo","name":"Old review","activity":"Planning"},{"tool":"claude-code","session":"plain","name":"Old notes","activity":"Planning"}],"sessions":[{"tool":"claude-code","session":"repo","last":"2026-11-10T09:00:00Z","list":4},{"tool":"claude-code","session":"plain","last":"2026-11-10T10:00:00Z","list":4}]}"#,
+        )
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    let outcome = rig.labeller(model.clone()).pass(now()).await;
+    assert_eq!(outcome.labelled, 1);
+    assert_eq!(model.users().len(), 1);
+    assert!(model.users()[0].contains("The session ran in a folder that names no project."));
+    let mut got: Vec<(String, String)> = rig
+        .labelled()
+        .into_iter()
+        .map(|(_, session, name)| (session, name))
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            ("plain".to_owned(), "Plan the weekly review".to_owned()),
+            ("repo".to_owned(), "Old review".to_owned()),
+        ]
+    );
+    assert_eq!(
+        rig.labeller(model.clone()).pass(now()).await,
+        Outcome::default()
+    );
+    assert_eq!(model.users().len(), 1);
+}
+
+#[tokio::test]
+async fn a_folder_that_names_no_project_gets_the_models_name_and_the_next_session_reuses_it() {
+    let mut rig = Rig::new();
+    // A folder that is gone is in no repository.
+    rig.say_in(
+        "a",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+        "",
+        "/w/notes",
+    );
+    let model = Arc::new(Fake::default());
+    model.answers(Answer::Text(
+        r#"[{"name":"Plan the review","activity":"Roadmap planning","project":"Quarter plan"}]"#
+            .to_owned(),
+    ));
+    let profile = Fixed::new(Some(Known {
+        projects: vec!["Pricing".to_owned()],
+        ..Known::default()
+    }));
+    let mut labeller = rig.labeller(model.clone()).with_profile(profile);
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    assert!(model.users()[0].contains("The session ran in a folder that names no project."));
+
+    rig.say_in(
+        "b",
+        "2026-11-11T09:00:00Z",
+        Author::Person,
+        "the weekly review",
+        "",
+        "/w/notes",
+    );
+    model.answers(Answer::Text(
+        r#"[{"name":"Check the plan","activity":"Roadmap planning","project":"quarter PLAN"}]"#
+            .to_owned(),
+    ));
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    assert!(model.users()[1].contains(r#"as a JSON list: ["Quarter plan"]"#));
+    let projects: Vec<String> = label_tasks(&rig)
+        .iter()
+        .map(|t| t["project"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(projects, ["Quarter plan", "Quarter plan"]);
+}
+
+#[tokio::test]
 async fn a_product_is_written_as_the_profile_or_an_earlier_label_has_it_and_a_link_is_none() {
     let mut rig = Rig::new();
     rig.say(
@@ -1234,6 +1389,7 @@ async fn a_product_is_written_as_the_profile_or_an_earlier_label_has_it_and_a_li
     let profile = Fixed::new(Some(Known {
         projects: Vec::new(),
         products: vec!["Glasshouse".to_owned()],
+        ..Known::default()
     }));
     let mut labeller = rig.labeller(model.clone()).with_profile(profile);
     assert_eq!(labeller.pass(now()).await.labelled, 1);
@@ -1303,6 +1459,7 @@ async fn a_pass_waits_for_the_profile_then_labels_without_it_and_asks_again_once
     *profile.0.lock().unwrap() = Some(Known {
         projects: vec!["Pricing".to_owned()],
         products: Vec::new(),
+        ..Known::default()
     });
     let mut fresh = rig.labeller(model.clone()).with_profile(profile);
     assert_eq!(fresh.pass(now()).await.labelled, 1);
@@ -1329,6 +1486,7 @@ fn the_work_projects_and_products_of_a_profile_are_read_each_once() {
         Known {
             projects: vec!["Pricing".to_owned(), "Launch plan".to_owned()],
             products: vec!["Atlas".to_owned()],
+            ..Known::default()
         }
     );
     assert!(profile_known(b"nope").is_none());
