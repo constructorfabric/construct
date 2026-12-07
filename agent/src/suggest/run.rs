@@ -760,6 +760,17 @@ pub fn implement_instruction(task: &Task) -> String {
     )
 }
 
+/// What Create a task asks of the agent: the ticket, and then, in the same run, its work. Nobody
+/// else picks the task up, so the run does not stop at the ticket. The line the answerer wrote
+/// for the option is not part of it: it is the answerer's guess, this is what the option does.
+#[must_use]
+pub const fn create_task_instruction() -> &'static str {
+    "Create a task in the tracker and do its work. First make the ticket with the person's skill \
+     for it. Then, in this same run, do the work of the task, the way Do it does and through to \
+     the same end: no autopilot and no other person picks the task up after you, so a ticket with \
+     no work done is not what was asked."
+}
+
 const CREATE_SKILLS: &[&str] = &["create-ticket", "create-task", "create-issue"];
 const REFINE_SKILLS: &[&str] = &[
     "refine-task",
@@ -917,13 +928,46 @@ pub fn prompt(
          request is complete or a specific blocker stops you. Do not stop to ask the person for \
          approval; make the reasonable choice and say it. End with a short final report: what you \
          did, what is left, and what you need from the person, if anything. That report is the \
-         only thing the person is shown.\n\n\
-         If you made a task in the tracker, or the work is on a task, make the last line of your \
+         only thing the person is shown.\n\n",
+    );
+    out.push_str(REPOSITORY_WORK);
+    out.push_str(
+        "\nIf you made a task in the tracker, or the work is on a task, make the last line of your \
          final report exactly `Task: <id> <link>`: the id as the tracker names it and the address \
-         of its page. With no task, leave that line out.\n",
+         of its page. With no task, leave that line out. The line of the pull request or merge \
+         request, if there is one, comes just before it.\n",
     );
     out
 }
+
+/// What a run does when its work changes a git repository: a branch in a worktree of its own, a
+/// commit by the repository's rules, a push and a pull request, never the person's checkout and
+/// never the default branch. Work that changes no repository is not touched by it.
+const REPOSITORY_WORK: &str = "\
+## Work in a git repository
+
+When the work changes files in a git repository, it ends in a pull request (a merge request, on \
+GitLab), not in loose edits:
+
+- Do not work in the person's own checkout, whatever branch it is on, and never push to the \
+default branch. Fetch the remote and make a new branch from its default branch in a separate git \
+worktree: where the repository's own instructions say worktrees go, else in a new folder next to \
+the checkout. Do all of the work there.
+- Commit as the repository's own instructions say: its CLAUDE.md, its contributing guide, its \
+hooks and commit conventions, and the person's skills for commits.
+- Push the branch, and open the pull request or merge request with what the remote and the folder \
+offer: the person's own skill for it, else `gh` for GitHub, `glab` for GitLab, or the command line \
+of whatever the host is.
+- End your final report with the link of the pull request or merge request, on its own line: \
+`Pull request: <link>`.
+- If you cannot push, or cannot open one (no access, no command line for the host, no remote), \
+leave the branch committed in its worktree and say exactly that in your report: what failed, the \
+name of the branch and the folder of the worktree. Do not push anywhere else, and do not fall back \
+to editing the person's checkout.
+
+Work that changes no repository (a document in a plain folder, a reply in a chat, a summary) needs \
+none of this: do it as the request asks, with no branch and no pull request.
+";
 
 /// The prompt of a reply: the person's words, in the same session.
 #[must_use]
@@ -932,7 +976,9 @@ pub fn reply_prompt(reply: &str) -> String {
         "The person replied to your report; their message is below. Do what they ask, under the \
          same rules. When they ask for work, carry it through rather than ending after an \
          inspection or partial progress. If blocked, say what you tried and what would unblock \
-         it. End with a short final report, which replaces your last one.\n\n---\n\n{}",
+         it. End with a short final report, which replaces your last one: keep in it the line of \
+         the pull request or merge request and the `Task:` line of your last report, if it had \
+         them, and when the work changes, change it on the same branch and push to that.\n\n---\n\n{}",
         reply.trim()
     )
 }
@@ -1342,5 +1388,131 @@ mod tests {
             dir.join("busy")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The prompts of the three options that run the agent, for one request: (option, prompt).
+    fn prompts_of_the_options() -> Vec<(&'static str, String)> {
+        let (context, uses) = (Context::default(), Uses::default());
+        let plain = suggestion_with("Fix the typo in the README", None);
+        let made = task("PRJ-9", "https://t.example/issue/PRJ-9");
+        let on_task = suggestion_with("Fix the typo in the README", Some(made.clone()));
+        vec![
+            (
+                "do_it",
+                prompt(&plain, "Do it Fixes the typo.", false, &context, &uses),
+            ),
+            (
+                "create_task",
+                prompt(&plain, create_task_instruction(), false, &context, &uses),
+            ),
+            (
+                "implement",
+                prompt(
+                    &on_task,
+                    &implement_instruction(&made),
+                    true,
+                    &context,
+                    &uses,
+                ),
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_option_works_on_a_branch_in_a_worktree_and_ends_in_a_pull_request() {
+        for (option, text) in prompts_of_the_options() {
+            for part in [
+                "When the work changes files in a git repository, it ends in a pull request",
+                "Do not work in the person's own checkout",
+                "never push to the default branch",
+                "make a new branch from its default branch in a separate git worktree",
+                "Commit as the repository's own instructions say",
+                "CLAUDE.md",
+                "the person's skills for commits",
+                "Push the branch, and open the pull request or merge request",
+                "`gh` for GitHub, `glab` for GitLab",
+                "the person's own skill for it",
+                "End your final report with the link of the pull request or merge request",
+                "`Pull request: <link>`",
+                "leave the branch committed in its worktree and say exactly that in your report",
+                "do not fall back to editing the person's checkout",
+            ] {
+                assert!(
+                    text.to_lowercase().contains(&part.to_lowercase()),
+                    "{option}: {part}\n{text}"
+                );
+            }
+            // Work that changes no repository is left out of it.
+            assert!(
+                text.contains("Work that changes no repository (a document in a plain folder"),
+                "{option}\n{text}"
+            );
+            // No claim that work goes straight to the main line or into the person's checkout.
+            let lower = text.to_lowercase();
+            for claim in [
+                "push to main",
+                "push to master",
+                "push it to main",
+                "commit to main",
+                "commit on main",
+                "directly to the default branch",
+                "work in the person's checkout",
+                "edit the person's checkout",
+            ] {
+                assert!(!lower.contains(claim), "{option}: {claim}\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_task_line_stays_the_last_and_the_pull_request_line_comes_before_it() {
+        for (option, text) in prompts_of_the_options() {
+            let pull = text.find("`Pull request: <link>`").unwrap();
+            let task = text.find("`Task: <id> <link>`").unwrap();
+            assert!(pull < task, "{option}\n{text}");
+            assert!(
+                text.contains("The line of the pull request or merge request, if there is one, comes just before it."),
+                "{option}\n{text}"
+            );
+            // The git rules are part of how to work, before the end of the prompt.
+            assert!(text.find("## How to work").unwrap() < pull, "{option}");
+        }
+    }
+
+    #[test]
+    fn create_a_task_makes_the_ticket_and_then_does_its_work_in_the_same_run() {
+        let prompts = prompts_of_the_options();
+        let text = |option: &str| &prompts.iter().find(|(o, _)| *o == option).unwrap().1;
+        let made = text("create_task");
+        for part in [
+            "Create a task in the tracker and do its work",
+            "First make the ticket with the person's skill for it",
+            "in this same run, do the work of the task, the way Do it does",
+            "no autopilot and no other person picks the task up after you",
+        ] {
+            assert!(made.contains(part), "{part}\n{made}");
+        }
+        // Do it and Implement it say nothing of making a ticket.
+        for other in ["do_it", "implement"] {
+            assert!(!text(other).contains("First make the ticket"), "{other}");
+        }
+        // Implement it goes on with the task that is there.
+        assert!(
+            text("implement").contains("Implement it: do the work of the task PRJ-9"),
+            "{}",
+            text("implement")
+        );
+    }
+
+    #[test]
+    fn a_reply_keeps_the_pull_request_and_the_task_lines_of_the_report_it_replaces() {
+        let text = reply_prompt("Also fix the title.");
+        for part in [
+            "keep in it the line of the pull request or merge request and the `Task:` line",
+            "change it on the same branch and push to that",
+            "Also fix the title.",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
     }
 }

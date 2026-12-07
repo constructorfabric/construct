@@ -1130,6 +1130,8 @@ impl Suggester {
         let instruction = match &suggestion.task {
             Some(task) if implement => run::implement_instruction(task),
             _ if implement => return Err("this option does not run the agent".into()),
+            // The ticket and its work in one run: what the option does is not the answerer's line.
+            _ if option == CREATE_TASK => run::create_task_instruction().to_owned(),
             _ if choice.does.is_empty() => suggestion.line.clone(),
             _ => format!("{} {}", choice.label, choice.does),
         };
@@ -2196,11 +2198,15 @@ fn system_text() -> String {
          - \"{DO_IT}\": the work is something a coding assistant on the person's own computer \
          could do itself: fix or write a document, a deck or slides, code, a draft of a message \
          or a reply, a summary, a spreadsheet. Offer it for every request or idea of that kind, \
-         first in the list, whoever asked and however big the work is.\n\
+         first in the list, whoever asked and however big the work is. Choosing it, the assistant \
+         does the work, and work on code ends in a pull request: its \"does\" says what is done \
+         and, for code, the pull request.\n\
          - \"{CREATE_TASK}\": a ticket in the tracker would fit the work: a deliverable or a \
          piece of work with a deadline, work that needs planning or a follow-up, work of a team. \
          Give it next to \"{DO_IT}\" when the work is of both kinds; not for a small fix that \
-         takes minutes.\n\
+         takes minutes. Choosing it, the assistant makes the ticket and then does the work of it \
+         in the same run, with no one else to wait for: its \"does\" says both (a ticket, and the \
+         work done), not the ticket alone.\n\
          - \"{ADD_ITEM}\": the person keeps it as an item of their own. It fits any suggestion, \
          and it is the only option for what no assistant can do for the person: a meeting, a \
          call, going somewhere, a personal errand, something only the person can say or decide. \
