@@ -7,15 +7,22 @@
 
 use std::fmt;
 use std::fs;
+use std::future::Future;
 use std::io;
+use std::mem::ManuallyDrop;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use postgresql_embedded::{PostgreSQL, Settings, VersionReq};
 
 use crate::ipc::{absolute_env_path, create_private_dir};
+
+mod postmaster;
+
+pub use postmaster::running_postmaster;
 
 /// The PostgreSQL release bundled into the binary (set in `.cargo/config.toml`).
 const POSTGRESQL_VERSION: &str = env!("POSTGRESQL_VERSION");
@@ -36,6 +43,18 @@ const DATA_STARTED: &str = "construct-started";
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// Failed checks in a row before the database counts as gone.
 const WATCH_FAILURES: u32 = 3;
+/// Failed starts in a row before `status` says `failed`; until then the database is `starting`
+/// and a try again is on its way. A start that meets the PostgreSQL of the agent before, still
+/// stopping, is mended by the next try.
+const FAILED_AFTER: u32 = 3;
+/// The pauses after the first failed starts; the last one is then repeated.
+const RETRY_PAUSES: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
+const RETRY_PAUSE_LAST: Duration = Duration::from_secs(60);
 
 /// What the agent tells in `status`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +88,10 @@ pub mod reason {
     pub const UNPACK: &str = "PostgreSQL cannot be unpacked";
     pub const OLD_POSTGRES: &str = "a PostgreSQL left by an earlier agent cannot be stopped";
     pub const START: &str = "PostgreSQL does not start";
+    /// The PostgreSQL of the agent before is still shutting down; the start waits for it.
+    pub const PREVIOUS_STOPPING: &str = "waiting for the previous PostgreSQL to stop";
+    /// A start failed, and the next try has not failed yet (see `FAILED_AFTER`).
+    pub const TRYING_AGAIN: &str = "PostgreSQL did not start; trying again";
     /// Running PostgreSQL stopped accepting connections.
     pub const STOPPED_ANSWERING: &str = "PostgreSQL stopped answering";
     pub const WAITING_FOR_DATABASE: &str = "waiting for the database";
@@ -220,8 +243,124 @@ fn pgvector_reason(e: &io::Error, otherwise: &'static str) -> &'static str {
 
 /// A running PostgreSQL. Call [`Database::stop`] before the agent exits.
 pub struct Database {
-    postgres: PostgreSQL,
+    /// Never dropped by Rust: the crate's own drop stops whatever PostgreSQL runs on the data
+    /// directory, also one of another agent. [`Database`]'s drop stops only the agent's own.
+    postgres: ManuallyDrop<PostgreSQL>,
     paths: Paths,
+    /// The postmaster this agent started, from its `postmaster.pid`; `None` until it has
+    /// started, or when the file could not be read. Another agent of ours may share the data
+    /// directory for a moment while the agents of an update overlap, and a stop must not take
+    /// its PostgreSQL down.
+    pid: Option<u32>,
+}
+
+impl Drop for Database {
+    /// A database that was not stopped (a panic) is asked to stop, but only the agent's own.
+    fn drop(&mut self) {
+        use postmaster::Processes;
+        if let Some(pid) = self.pid
+            && stop_target(self.pid, postmaster::pid_in_file(&self.paths.data_dir)) == Stop::Ours
+            && postmaster::System.alive(pid)
+        {
+            postmaster::System.interrupt(pid);
+        }
+    }
+}
+
+/// Whether the agent has begun to start its own PostgreSQL. When a stop signal comes before it
+/// has, a PostgreSQL on the data directory is somebody else's (one that is still stopping, or
+/// one of another agent), and not the agent's to stop.
+#[derive(Clone, Debug, Default)]
+pub struct Launch(Arc<AtomicBool>);
+
+impl Launch {
+    fn set(&self, begun: bool) {
+        self.0.store(begun, Ordering::SeqCst);
+    }
+
+    fn begun(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// What a stop does about the postmaster `postmaster.pid` names.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    /// It is the one the agent started, or the agent does not know which it started.
+    Ours,
+    /// No file: PostgreSQL has stopped already.
+    Gone,
+    /// Another agent's PostgreSQL has taken the data directory; it is left running.
+    Another(u32),
+}
+
+fn stop_target(started: Option<u32>, on_disk: Option<u32>) -> Stop {
+    match (started, on_disk) {
+        (_, None) => Stop::Gone,
+        (Some(ours), Some(on_disk)) if on_disk != ours => Stop::Another(on_disk),
+        _ => Stop::Ours,
+    }
+}
+
+/// The pause after the `failures`-th failed start in a row: 2 s, 5 s, 15 s, 30 s, then a minute.
+#[must_use]
+pub fn retry_pause(failures: u32) -> Duration {
+    usize::try_from(failures.saturating_sub(1))
+        .ok()
+        .and_then(|i| RETRY_PAUSES.get(i))
+        .copied()
+        .unwrap_or(RETRY_PAUSE_LAST)
+}
+
+/// Starts the database, and starts it again, with growing pauses, until it is up; a start that
+/// fails is never final. `status` tells `starting` (with the reason `TRYING_AGAIN`) for the
+/// first failures, then `failed` with the reason of the last one, and `failed` is called each
+/// time to mark what depends on the database. The caller marks the database `ready`.
+///
+/// The future is cancel-safe: drop it to stop trying (a stop signal), then call
+/// [`stop_leftover`].
+pub async fn start_until_up(
+    paths: &Paths,
+    health: &Health,
+    launch: &Launch,
+    failed: impl Fn(),
+) -> Database {
+    retry_start(health, failed, retry_pause, || {
+        Database::start_with(paths.clone(), health, launch)
+    })
+    .await
+}
+
+async fn retry_start<T, Fut>(
+    health: &Health,
+    failed: impl Fn(),
+    pause: impl Fn(u32) -> Duration,
+    mut attempt: impl FnMut() -> Fut,
+) -> T
+where
+    Fut: Future<Output = Result<T, Error>>,
+{
+    let mut failures = 0_u32;
+    loop {
+        match attempt().await {
+            Ok(done) => return done,
+            Err(e) => {
+                failures = failures.saturating_add(1);
+                let wait = pause(failures);
+                eprintln!(
+                    "database failed: {e}; trying again in {} s (failed {failures} in a row)",
+                    wait.as_secs()
+                );
+                if failures >= FAILED_AFTER {
+                    health.fail(e.reason());
+                    failed();
+                } else {
+                    health.wait(reason::TRYING_AGAIN);
+                }
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
 }
 
 fn settings(paths: &Paths) -> Result<Settings, Error> {
@@ -272,47 +411,54 @@ fn discard_failed_unpack(paths: &Paths) {
     let _ = fs::remove_dir_all(&paths.install_dir);
 }
 
-/// The PID in `postmaster.pid`, when it belongs to a running `postgres` that was started on
-/// this data directory. A stale file whose PID the system has given to another program
-/// does not match, so that program is never stopped.
-#[must_use]
-pub fn running_postmaster(data_dir: &Path) -> Option<u32> {
-    let text = fs::read_to_string(data_dir.join("postmaster.pid")).ok()?;
-    let pid: u32 = text.lines().next()?.trim().parse().ok()?;
-    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let args: Vec<String> = cmdline
-        .split(|b| *b == 0)
-        .map(|a| String::from_utf8_lossy(a).into_owned())
-        .collect();
-    let program = args.first()?;
-    if Path::new(program).file_name()? != "postgres" {
-        return None;
-    }
-    let dir = args
-        .iter()
-        .position(|a| a == "-D")
-        .and_then(|i| args.get(i + 1))?;
-    (Path::new(dir) == data_dir).then_some(pid)
-}
-
 impl Database {
-    /// Unpack and initialize (first run), copy pgvector in, stop a leftover PostgreSQL of a
-    /// dead agent, start, and check that pgvector is available.
+    /// [`Database::start_with`] for a caller that has no `status` to keep.
     ///
     /// # Errors
     /// Fails when a step cannot be done; the message names the step.
     pub async fn start(paths: Paths) -> Result<Self, Error> {
+        Self::start_with(paths, &Health::default(), &Launch::default()).await
+    }
+
+    /// Wait for the PostgreSQL of an agent before to stop, unpack and initialize (first run),
+    /// copy pgvector in, start, and check that pgvector is available. While it waits for the
+    /// old PostgreSQL `health` says `starting` with the reason `PREVIOUS_STOPPING`; `launch`
+    /// tells when the agent begins to start its own.
+    ///
+    /// # Errors
+    /// Fails when a step cannot be done; the message names the step.
+    pub async fn start_with(paths: Paths, health: &Health, launch: &Launch) -> Result<Self, Error> {
+        launch.set(false);
         create_private_dir(&paths.socket_dir)
             .map_err(|e| err("socket directory", e).because(reason::DATA_DIRECTORY))?;
         if let Some(parent) = paths.data_dir.parent() {
             create_private_dir(parent)
                 .map_err(|e| err("data directory", e).because(reason::DATA_DIRECTORY))?;
         }
+        // First of all, before anything is removed from the data directory: a PostgreSQL of the
+        // agent before may be running on it, or still shutting down (its shutdown checkpoint can
+        // take long on a busy disk), and a start on top of it fails on its `postmaster.pid`.
+        // That agent may be gone, or be one that an update has not stopped yet.
+        let waited = postmaster::wait_for_previous(
+            &postmaster::System,
+            &paths.data_dir,
+            (postmaster::STOP_LIMIT, postmaster::POLL),
+            || health.wait(reason::PREVIOUS_STOPPING),
+        )
+        .await?;
+        if waited {
+            health.set(State::Starting);
+        }
         discard_partial_setup(&paths)
             .map_err(|e| err("discard a partial first run", e).because(reason::DATA_DIRECTORY))?;
-        let mut postgres = PostgreSQL::new(settings(&paths)?);
-        if let Err(e) = postgres.setup().await {
-            discard_failed_unpack(&paths);
+        let mut database = Self {
+            postgres: ManuallyDrop::new(PostgreSQL::new(settings(&paths)?)),
+            paths,
+            pid: None,
+        };
+        let paths = &database.paths.clone();
+        if let Err(e) = database.postgres.setup().await {
+            discard_failed_unpack(paths);
             return Err(err("set up PostgreSQL", e).because(reason::UNPACK));
         }
         fs::write(paths.install_dir.join(INSTALL_DONE), "")
@@ -321,7 +467,7 @@ impl Database {
             .map_err(|e| err("write pg_hba.conf", e).because(reason::DATA_DIRECTORY))?;
         let _ = fs::remove_file(paths.socket_dir.join("initdb.pw"));
 
-        let installation = postgres.settings().installation_dir.clone();
+        let installation = database.postgres.settings().installation_dir.clone();
         let release = installation
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -331,24 +477,28 @@ impl Database {
             err("install pgvector", e).because(why)
         })?;
 
-        // A `postmaster.pid` of a running PostgreSQL means its agent was killed outside
-        // systemd. It is stopped first, so this agent owns the process. A stale file is
-        // cleaned up by PostgreSQL itself.
-        if let Some(pid) = running_postmaster(&paths.data_dir) {
-            postgres.stop().await.map_err(|e| {
-                err(&format!("stop the old PostgreSQL (pid {pid})"), e)
-                    .because(reason::OLD_POSTGRES)
-            })?;
+        launch.set(true);
+        if let Err(e) = database.postgres.start().await {
+            launch.set(false);
+            return Err(err("start PostgreSQL", e));
         }
-        postgres
-            .start()
-            .await
-            .map_err(|e| err("start PostgreSQL", e))?;
-        fs::write(paths.data_dir.join(DATA_STARTED), "")
-            .map_err(|e| err("mark data", e).because(reason::DATA_DIRECTORY))?;
-        let database = Self { postgres, paths };
-        database.check_pgvector().await?;
+        database.pid = postmaster::pid_in_file(&paths.data_dir);
+        if let Err(e) = database.finish_start().await {
+            // A failed start leaves nothing running, so the next try begins clean.
+            if let Err(stop) = database.stop().await {
+                eprintln!("{stop}");
+            }
+            launch.set(false);
+            return Err(e);
+        }
         Ok(database)
+    }
+
+    /// What follows once PostgreSQL runs: the mark that it has started, and the pgvector check.
+    async fn finish_start(&self) -> Result<(), Error> {
+        fs::write(self.paths.data_dir.join(DATA_STARTED), "")
+            .map_err(|e| err("mark data", e).because(reason::DATA_DIRECTORY))?;
+        self.check_pgvector().await
     }
 
     #[must_use]
@@ -452,11 +602,23 @@ impl Database {
         }
     }
 
-    /// Stop PostgreSQL (fast shutdown) and wait for it.
+    /// Stop PostgreSQL (fast shutdown) and wait for it. A PostgreSQL of another agent that has
+    /// taken the data directory meanwhile (the agents of an update overlap for a moment) is left
+    /// running: it is not this agent's to stop.
     ///
     /// # Errors
     /// Fails when `pg_ctl stop` fails.
     pub async fn stop(&self) -> Result<(), Error> {
+        match stop_target(self.pid, postmaster::pid_in_file(&self.paths.data_dir)) {
+            Stop::Gone => return Ok(()),
+            Stop::Another(pid) => {
+                eprintln!(
+                    "database: the PostgreSQL of pid {pid} is not this agent's; left running"
+                );
+                return Ok(());
+            }
+            Stop::Ours => {}
+        }
         self.postgres
             .stop()
             .await
@@ -464,14 +626,22 @@ impl Database {
     }
 }
 
-/// Stop the PostgreSQL that runs on `paths.data_dir`, if there is one; used when the agent
-/// is told to stop while it is still starting up.
-pub async fn stop_leftover(paths: &Paths) {
+/// Stop the PostgreSQL this agent has begun to start, if one runs on `paths.data_dir`; used
+/// when the agent is told to stop while it is still starting up. Before `launch` says the agent
+/// has begun, a PostgreSQL there is another's (one that stops by itself, or of another agent)
+/// and is left alone.
+pub async fn stop_leftover(paths: &Paths, launch: &Launch) {
+    if !launch.begun() {
+        return;
+    }
     let Some(pid) = running_postmaster(&paths.data_dir) else {
         return;
     };
     let result = match settings(paths) {
-        Ok(s) => PostgreSQL::new(s).stop().await.map_err(|e| e.to_string()),
+        Ok(s) => {
+            let postgres = ManuallyDrop::new(PostgreSQL::new(s));
+            postgres.stop().await.map_err(|e| e.to_string())
+        }
         Err(e) => Err(e.to_string()),
     };
     if let Err(e) = result {
@@ -659,6 +829,8 @@ mod tests {
             reason::UNPACK,
             reason::OLD_POSTGRES,
             reason::START,
+            reason::PREVIOUS_STOPPING,
+            reason::TRYING_AGAIN,
             reason::STOPPED_ANSWERING,
             reason::WAITING_FOR_DATABASE,
             reason::NO_DATABASE,
@@ -669,6 +841,123 @@ mod tests {
             assert!(!text.is_empty() && text.len() <= 80, "{text}");
             assert!(!text.contains(['/', '\\', '\n']), "{text}");
         }
+    }
+
+    #[test]
+    fn the_pauses_between_starts_grow_to_a_minute() {
+        let pauses: Vec<u64> = (1..=8).map(|n| retry_pause(n).as_secs()).collect();
+        assert_eq!(pauses, [2, 5, 15, 30, 60, 60, 60, 60]);
+        assert_eq!(retry_pause(0).as_secs(), 2);
+        assert_eq!(retry_pause(u32::MAX).as_secs(), 60);
+    }
+
+    fn tiny_pause(_failures: u32) -> Duration {
+        Duration::from_millis(1)
+    }
+
+    #[tokio::test]
+    async fn a_start_that_fails_is_tried_again_until_the_database_is_up() {
+        let health = Health::default();
+        let marked_failed = std::cell::Cell::new(0_u32);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let calls = std::cell::Cell::new(0_u32);
+        let database = retry_start(
+            &health,
+            || marked_failed.set(marked_failed.get() + 1),
+            tiny_pause,
+            || {
+                // What `status` tells when this try begins.
+                seen.borrow_mut().push(health.to_json());
+                calls.set(calls.get() + 1);
+                let n = calls.get();
+                async move {
+                    if n < 6 {
+                        Err(err(
+                            "start PostgreSQL",
+                            "lock file \"postmaster.pid\" already exists",
+                        ))
+                    } else {
+                        Ok("up")
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(database, "up");
+        assert_eq!(calls.get(), 6);
+        let starting = serde_json::json!({"state": "starting"});
+        let again = serde_json::json!({"state": "starting", "reason": reason::TRYING_AGAIN});
+        let failed = serde_json::json!({"state": "failed", "reason": reason::START});
+        // `failed` only after the first tries have failed, and it stays until the database is up.
+        assert_eq!(
+            *seen.borrow(),
+            [
+                starting,
+                again.clone(),
+                again,
+                failed.clone(),
+                failed.clone(),
+                failed
+            ]
+        );
+        // The part that needs the database is marked each time the database is failed.
+        assert_eq!(marked_failed.get(), 3);
+        health.set(State::Ready);
+        assert_eq!(health.to_json(), serde_json::json!({"state": "ready"}));
+    }
+
+    #[tokio::test]
+    async fn a_start_that_works_the_first_time_is_not_marked_failed() {
+        let health = Health::default();
+        let done = retry_start(
+            &health,
+            || panic!("nothing failed"),
+            tiny_pause,
+            || async { Ok::<_, Error>(7) },
+        )
+        .await;
+        assert_eq!(done, 7);
+        assert_eq!(health.get(), State::Starting);
+    }
+
+    #[tokio::test]
+    async fn the_pause_between_tries_is_waited_and_grows() {
+        let health = Health::default();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let calls = std::cell::Cell::new(0_u32);
+        let began = std::time::Instant::now();
+        retry_start(
+            &health,
+            || {},
+            |failures| {
+                asked.borrow_mut().push(failures);
+                Duration::from_millis(30 * u64::from(failures))
+            },
+            || {
+                calls.set(calls.get() + 1);
+                let n = calls.get();
+                async move {
+                    if n < 4 {
+                        Err(err("start PostgreSQL", "no"))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(*asked.borrow(), [1, 2, 3]);
+        assert!(began.elapsed() >= Duration::from_millis(30 + 60 + 90));
+    }
+
+    #[test]
+    fn a_stop_leaves_the_postgresql_of_another_agent_running() {
+        assert_eq!(stop_target(Some(10), Some(10)), Stop::Ours);
+        assert_eq!(stop_target(Some(10), None), Stop::Gone);
+        assert_eq!(stop_target(Some(10), Some(11)), Stop::Another(11));
+        // The agent did not learn which one it started: it stops what is there, as it always did.
+        assert_eq!(stop_target(None, Some(11)), Stop::Ours);
+        assert_eq!(stop_target(None, None), Stop::Gone);
     }
 
     #[test]
