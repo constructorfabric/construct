@@ -66,6 +66,8 @@ pub fn timing() -> Timing {
         failed: Duration::from_millis(20),
         refused: Duration::from_millis(50),
         call: Duration::from_millis(600),
+        person: Duration::from_secs(5),
+        route: Duration::from_millis(500),
     }
 }
 

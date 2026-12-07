@@ -31,7 +31,11 @@ export interface SuggestionsHandlers {
   readonly close: (id: unknown) => Promise<SuggestionCloseResult>;
   /** Answers when the run the reply started has ended, which takes as long as the work does. */
   readonly reply: (id: unknown, reply: unknown) => Promise<SuggestionReplyResult>;
-  /** Answers when the run the option started has ended; Add as my item answers at once. */
+  /**
+   * Answers when the run the option started has ended; Add as my item answers when the host has
+   * kept the commitment, about 30 seconds at most when the host is well and about a minute and a
+   * half when its first call fails.
+   */
   readonly choose: (id: unknown, option: unknown) => Promise<SuggestionChooseResult>;
   /** The skills and preferences the run of the option would use. Answers at once. */
   readonly preview: (id: unknown, option: unknown) => Promise<SuggestionPreviewResult>;
@@ -42,6 +46,14 @@ const limits = { ...settingsLimits, maxReplyChars: 2 * 1024 * 1024 };
 
 /** A reply goes to a run that works unattended; the agent answers when it has ended. */
 const replyLimits = { ...limits, deadlineMs: 2 * 60 * 60 * 1000 };
+
+/**
+ * Add as my item waits for the host, which plans the commitment with the person's model: a call of
+ * the agent to the host takes up to 27 seconds, the agent makes a second one when the first fails,
+ * waits for the call in progress before them, and reads the profile before and after. The deadline
+ * is past all of that, so the app never gives up before the host does.
+ */
+export const addItemLimits = { ...limits, deadlineMs: 2 * 60 * 1000 };
 
 export function createSuggestionsHandlers(where: Where): SuggestionsHandlers {
   const call = async <T extends { ok: boolean }>(
@@ -92,7 +104,7 @@ export function createSuggestionsHandlers(where: Where): SuggestionsHandlers {
       return call(
         chooseLine(id, option),
         parseDismissReply,
-        option === ADD_ITEM_OPTION ? limits : replyLimits,
+        option === ADD_ITEM_OPTION ? addItemLimits : replyLimits,
       ) as Promise<SuggestionChooseResult>;
     },
   };

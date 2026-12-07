@@ -3,15 +3,16 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createSuggestionsHandlers } from '../src/suggestions-calls';
+import { addItemLimits, createSuggestionsHandlers } from '../src/suggestions-calls';
 
-// A fake agent that records the lines it gets and answers each with `reply`.
+// A fake agent that records the lines it gets and answers each with `reply`, after `delayMs`.
 async function withFakeAgent(
   reply: string,
   check: (
     handlers: ReturnType<typeof createSuggestionsHandlers>,
     lines: readonly string[],
   ) => Promise<void>,
+  delayMs = 0,
 ): Promise<void> {
   const runtimeDir = mkdtempSync(path.join(tmpdir(), 'cb-unit-'));
   mkdirSync(path.join(runtimeDir, 'construct'));
@@ -20,7 +21,9 @@ async function withFakeAgent(
     client.setEncoding('utf8');
     client.once('data', (data: string) => {
       lines.push(data.trim());
-      client.end(`${reply}\n`);
+      setTimeout(() => {
+        client.end(`${reply}\n`);
+      }, delayMs);
     });
   });
   await new Promise<void>((resolve) => {
@@ -125,6 +128,20 @@ describe('the suggestions handlers', () => {
       },
     );
   });
+
+  it('wait for Add as my item past the five seconds the other quick commands get', async () => {
+    // The agent asks the host to plan the commitment, which takes as long as the host's model.
+    await withFakeAgent(
+      '{"suggestion":{"id":"00000000000000aa","kind":"request","state":"closed"}}',
+      async (handlers, lines) => {
+        expect(await handlers.choose('00000000000000aa', 'add_item')).toEqual({ ok: true });
+        expect(lines).toEqual(['suggestion-add-item 00000000000000aa']);
+      },
+      5500,
+    );
+    // The deadline covers the agent's two calls of 27 seconds each, with what it does around them.
+    expect(addItemLimits.deadlineMs).toBeGreaterThanOrEqual(2 * 60 * 1000);
+  }, 20_000);
 
   it('send nothing for a bad id or an option of another shape', async () => {
     await withFakeAgent('{"suggestion":{}}', async (handlers, lines) => {

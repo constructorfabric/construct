@@ -19,12 +19,19 @@ pub(super) enum Answer {
     Nothing,
     /// The call did not end in an answer worth keeping; a new call may.
     Failed(String),
+    /// The host's model gave no usable answer in the tries the host makes itself (`model_failed`).
+    /// A new call at once starts the same tries again, so a call that can wait for a later round
+    /// leaves it for that.
+    GaveUp(String),
 }
+
+/// The reason of an answer whose model calls all failed: the host tried them three times.
+const MODEL_FAILED: &str = "model_failed";
 
 /// Reasons a nothing-stored answer can give that a second call may get past.
 const TRANSIENT: [&str; 7] = [
     "timeout",
-    "model_failed",
+    MODEL_FAILED,
     "processing_failed",
     "rerun_limit",
     "no_planner",
@@ -51,7 +58,9 @@ fn read_answer(body: &str) -> Answer {
         },
         Some("nothing_changed") => {
             let reason = value["reason"].as_str().unwrap_or("unknown");
-            if TRANSIENT.contains(&reason) {
+            if reason == MODEL_FAILED {
+                Answer::GaveUp(format!("the host stored nothing: {reason}"))
+            } else if TRANSIENT.contains(&reason) {
                 Answer::Failed(format!("the host stored nothing: {reason}"))
             } else {
                 Answer::Nothing
@@ -139,7 +148,8 @@ mod tests {
         assert_eq!(nothing("personalization_off"), Answer::Nothing);
         assert_eq!(nothing("token_cap"), Answer::Nothing);
         assert!(matches!(nothing("timeout"), Answer::Failed(_)));
-        assert!(matches!(nothing("model_failed"), Answer::Failed(_)));
+        // The host's model failed in all of its tries: not worth another call at once.
+        assert!(matches!(nothing("model_failed"), Answer::GaveUp(_)));
         assert!(matches!(read_answer("nope"), Answer::Failed(_)));
     }
 }

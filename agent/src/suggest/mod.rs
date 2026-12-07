@@ -667,7 +667,9 @@ impl Suggester {
     /// it, until the queue is empty or nobody answers (the rest waits for the next pass).
     async fn look(&self) -> Outcome {
         let mut total = Outcome::default();
-        while !lock(&self.inner.queue).is_empty() {
+        // A request the person waits on (Add as my item) has the model first: the records wait in
+        // the queue for the next pass, and nothing is lost.
+        while !lock(&self.inner.queue).is_empty() && !self.person_waits() {
             let one = self.call().await;
             total.add(one);
             if one.unavailable {
@@ -675,6 +677,14 @@ impl Suggester {
             }
         }
         total
+    }
+
+    /// Whether a request of the person waits on the host now.
+    fn person_waits(&self) -> bool {
+        self.inner
+            .profile
+            .get()
+            .is_some_and(|profile| profile.person_waits())
     }
 
     /// The next records that fit a call, in the order they came: at most [`PER_PASS`] and
@@ -1412,7 +1422,11 @@ impl Suggester {
     /// things the suggestion is linked to, so the host's planner links the commitment to the
     /// same nodes (the thing it is about owns it, the person who asked is its counterpart, the
     /// ticket tracks it). When the profile then shows the commitment, it is added to the
-    /// suggestion's links. Blocking: it calls the host.
+    /// suggestion's links. A commitment the profile holds in these words already (an earlier press
+    /// whose answer was lost) is linked as it is, and the host is not asked. Blocking: it calls
+    /// the host, which plans the statement with the person's model and takes up to about a
+    /// minute when the first call fails; the person is waiting, so it goes before the agent's own
+    /// facts and suggestions calls.
     ///
     /// # Errors
     /// One line of why nothing was kept: no open suggestion with this option, no host, the host
@@ -1449,38 +1463,45 @@ impl Suggester {
                 }
             }
         }
-        let stored = profile.remember(&[statement_of(&now)], &go)?;
-        if !go() {
-            return Err("collection was switched off or erased meanwhile".into());
-        }
-        let after = profile.things().ok_or("Memory cannot be read now")?;
-        // The commitment is the one that is new; failing that, one the profile already had in
-        // these words. A fact that is no commitment (a person alone) keeps nothing.
         let wanted = flat(&clip(suggestion.what.trim(), MAX_TEXT)).to_lowercase();
         let is_commitment = |t: &&Link| t.kind == "commitment";
-        let new: Vec<&Link> = after
-            .iter()
-            .filter(is_commitment)
-            .filter(|t| !before.iter().any(|b| b.id == t.id))
-            .collect();
-        let commitment = new
-            .iter()
-            .find(|t| flat(&t.name).to_lowercase() == wanted)
-            .copied()
-            // Only one new commitment is this statement's when the host stored something; with
-            // another writer's among them there are two, and none is guessed.
-            .or_else(|| match new[..] {
-                [one] if stored > 0 => Some(one),
-                _ => None,
-            })
-            .or_else(|| {
-                after
-                    .iter()
-                    .filter(is_commitment)
-                    .find(|t| flat(&t.name).to_lowercase() == wanted)
-            })
-            .cloned()
-            .ok_or("Memory did not keep it as a commitment")?;
+        let in_these_words = |things: &[Link]| {
+            things
+                .iter()
+                .filter(is_commitment)
+                .find(|t| flat(&t.name).to_lowercase() == wanted)
+                .cloned()
+        };
+        // The profile may hold it already, from an earlier press whose answer was lost, or from
+        // the person's own words: it is then linked as it is, and the host is not asked again.
+        let commitment = if let Some(held) = in_these_words(&before) {
+            held
+        } else {
+            let stored = profile.remember(&[statement_of(&now)], &go)?;
+            if !go() {
+                return Err("collection was switched off or erased meanwhile".into());
+            }
+            let after = profile.things().ok_or("Memory cannot be read now")?;
+            // The commitment is the one that is new; failing that, one the profile already had in
+            // these words. A fact that is no commitment (a person alone) keeps nothing.
+            let new: Vec<&Link> = after
+                .iter()
+                .filter(is_commitment)
+                .filter(|t| !before.iter().any(|b| b.id == t.id))
+                .collect();
+            new.iter()
+                .find(|t| flat(&t.name).to_lowercase() == wanted)
+                .copied()
+                // Only one new commitment is this statement's when the host stored something; with
+                // another writer's among them there are two, and none is guessed.
+                .or_else(|| match new[..] {
+                    [one] if stored > 0 => Some(one),
+                    _ => None,
+                })
+                .cloned()
+                .or_else(|| in_these_words(&after))
+                .ok_or("Memory did not keep it as a commitment")?
+        };
         now.links.retain(|l| l.id != commitment.id);
         now.links.push(commitment);
         match self.inner.store.keep_item(epoch, id, &now.links) {
