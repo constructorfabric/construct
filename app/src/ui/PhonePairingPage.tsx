@@ -6,6 +6,7 @@ import type { PairingOffer, PhonePage } from '../phone-protocol';
 import { startPoller } from '../status-poller';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { BackHeader } from './components/BackHeader';
 import { ButtonRow } from './components/ButtonRow';
 
 type OfferState =
@@ -126,12 +127,12 @@ export function PhonePairingPage({
 
   return (
     <div className={styles.phonePairing}>
-      <Button id="phone-pairing-back" variant="secondary" onClick={onBack}>
-        {t('PhonePairing.Back')}
-      </Button>
-      <Heading typography="display" render={<h1 />}>
-        {t('PhonePairing.Title')}
-      </Heading>
+      <BackHeader
+        id="phone-pairing-back"
+        title={t('PhonePairing.Title')}
+        typography="display"
+        onBack={onBack}
+      />
       <Text tone="muted">{t('PhonePairing.Instructions')}</Text>
       {error !== null && (
         <Alert variant="destructive" role="alert">

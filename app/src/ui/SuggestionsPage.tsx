@@ -16,7 +16,7 @@ import {
   TabsTrigger,
   Text,
 } from '@gears-frontx/ui-kit';
-import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, CircleCheck } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronRight, CircleCheck } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
@@ -41,6 +41,7 @@ import type {
 } from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { BackHeader } from './components/BackHeader';
 import { DelayedLoader } from './components/DelayedLoader';
 import { Markdown } from './markdown/Markdown';
 import { connectorName } from './connector-name';
@@ -535,7 +536,6 @@ function ProgressSummary({
 /** Everything a suggestion holds, on a page of its own with a way back to the list. */
 function SuggestionDetail({
   suggestion,
-  backLabel,
   failure,
   settleFailure,
   onBack,
@@ -550,7 +550,6 @@ function SuggestionDetail({
   stepsSupported,
 }: {
   readonly suggestion: Suggestion;
-  readonly backLabel: string;
   readonly progress: RunProgress | undefined;
   readonly stepsSupported: boolean;
   readonly draft: string;
@@ -573,26 +572,16 @@ function SuggestionDetail({
       data-suggestion={suggestion.id}
       data-group={group ?? undefined}
     >
-      <Button
+      <BackHeader
         id="suggestions-back"
-        variant="link"
-        size="sm"
-        onClick={onBack}
-        className={styles.backLink}
-      >
-        <ArrowLeft aria-hidden />
-        {backLabel}
-      </Button>
-      <header className={styles.suggestionDetailHeader}>
-        <Heading typography="heading-1" render={<h2 />}>
-          {suggestion.what}
-        </Heading>
-        <Text typography="meta" tone="muted">
-          {suggestion.kind === 'idea'
+        title={suggestion.what}
+        description={
+          suggestion.kind === 'idea'
             ? t('SuggestionsPage.Idea')
-            : t('SuggestionsPage.From', { name: suggestion.from })}
-        </Text>
-      </header>
+            : t('SuggestionsPage.From', { name: suggestion.from })
+        }
+        onBack={onBack}
+      />
       {group === 'running' && (
         <WorkingNow id={suggestion.id} progress={progress} supported={stepsSupported} />
       )}
@@ -927,7 +916,6 @@ export function SuggestionsPage({
       <SuggestionDetail
         key={opened.id}
         suggestion={opened}
-        backLabel={t('SuggestionsPage.Back', { tab: t(`SuggestionsPage.Group.${openedGroup}`) })}
         failure={
           state.kind === 'ready' && state.dismissFailed?.id === opened.id
             ? state.dismissFailed.reason

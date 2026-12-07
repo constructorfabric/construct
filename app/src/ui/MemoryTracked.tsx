@@ -1,8 +1,8 @@
 import { Alert, Badge, Button, Heading, Text } from '@gears-frontx/ui-kit';
-import { ArrowLeft } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { BackHeader } from './components/BackHeader';
 import type { TrackedLinks, TrackedPage, TrackedPart } from './memory-model';
 import { kindNoun, weeksText } from './memory-text';
 import { Panel, Rows } from './MemoryPanel';
@@ -99,28 +99,17 @@ export function TrackedLinked({
  */
 export function MemoryTracked({
   page,
-  backLabel,
   onBack,
   onOpen,
 }: {
   /** `null` when those days no longer count it. */
   readonly page: TrackedPage | null;
-  readonly backLabel: string;
   readonly onBack: () => void;
   readonly onOpen: (id: string) => void;
 }): ReactNode {
   return (
     <>
-      <Button
-        id="memory-back"
-        variant="link"
-        size="sm"
-        onClick={onBack}
-        className={styles.backLink}
-      >
-        <ArrowLeft aria-hidden />
-        {backLabel}
-      </Button>
+      <BackHeader id="memory-back" onBack={onBack} />
       {page === null ? (
         <Alert id="memory-tracked-gone">{t('MemoryPage.Tracked.Gone')}</Alert>
       ) : (

@@ -202,3 +202,18 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+/*
+ * The header stands in the page's own column, so its arrow lines up with the page under it, and it
+ * takes the column's whole width even where the page lines its blocks up at the start.
+ */
+.backHeader {
+  --page-header-inset: 0;
+  align-self: stretch;
+}
+
+/* A title is the page's name, so it wraps and is read whole; the doubled class outranks the kit's. */
+.backHeaderTitle.backHeaderTitle {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
