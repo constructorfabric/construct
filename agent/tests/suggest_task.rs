@@ -853,6 +853,7 @@ async fn the_agent_trait_is_what_the_tasks_ride_on() {
             _folder: &std::path::Path,
             _prompt: &str,
             _stop: &tokio_util::sync::CancellationToken,
+            _progress: &construct_agent::suggest::progress::Progress,
         ) -> Result<Report, String> {
             Ok("Made it.\n**Task:** [PRJ-9](https://tracker.example/issue/PRJ-9)".into())
         }
@@ -862,6 +863,7 @@ async fn the_agent_trait_is_what_the_tasks_ride_on() {
             _folder: &std::path::Path,
             _reply: &str,
             _stop: &tokio_util::sync::CancellationToken,
+            _progress: &construct_agent::suggest::progress::Progress,
         ) -> Result<Report, String> {
             Err("no".into())
         }

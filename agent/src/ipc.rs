@@ -851,6 +851,14 @@ mod unix {
                 || error_response("suggestions are not available"),
                 |s| s.preview_line(argument),
             ),
+            ("suggestion-progress", _) => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                |s| s.progress_line(argument),
+            ),
+            ("suggestion-session", _) => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                |s| s.session_line(argument),
+            ),
             ("suggestion-dismiss", _) => shared.suggest.map_or_else(
                 || error_response("suggestions are not available"),
                 |s| s.settle_line(argument, SuggestionState::Dismissed),

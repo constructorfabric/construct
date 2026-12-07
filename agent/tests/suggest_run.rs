@@ -20,6 +20,7 @@ use construct_agent::erase::OwnStore;
 use construct_agent::ipc::{Server, request as socket_request};
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
+use construct_agent::suggest::progress::Progress;
 use construct_agent::suggest::run::{Agent, ClaudeCode, Context, FolderInfo, Report, Uses};
 use construct_agent::suggest::store::{RunStatus, State, Suggestion, Suggestions};
 use construct_agent::suggest::{Config, Runner, Suggester};
@@ -199,12 +200,22 @@ impl Rig {
             r#"#!/bin/sh
 d="$FAKE_DIR"
 printf '%s|%s|mds=%s|key=%s|chatvar=%s\n' "$*" "$(pwd -P)" "${CLAUDE_CODE_DISABLE_CLAUDE_MDS-unset}" "${ANTHROPIC_API_KEY-unset}" "${CLAUDECODE-unset}" >> "$d/calls"
+p="$(pwd -P)"
 # "deaf" never reads its input, as a stuck agent would not.
 [ "$(cat "$d/mode")" = deaf ] && exec sleep 30
 cat > "$d/stdin"
 n=$(wc -l < "$d/calls" | tr -d ' ')
 case "$(cat "$d/mode")" in
   hang) sleep 30 & echo $! > "$d/child"; wait ;;
+  steps|live) echo '{"type":"system","subtype":"init"}'
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I will read the readme."},{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"'"$p"'/README.md"}}]}}'
+    echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"SECRET-FILE-CONTENT"}]}}'
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"git push"}},{"type":"tool_use","id":"c","name":"Skill","input":{"skill":"create-ticket"}}]}}'
+    echo 'not json at all'
+    if [ "$(cat "$d/mode")" = live ]; then sleep 30 & echo $! > "$d/child"; wait; fi
+    echo '{"type":"result","is_error":false,"result":"Final report with steps"}' ;;
+  many) i=0; while [ $i -lt 250 ]; do echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"'"$p"'/f'$i'"}}]}}'; i=$((i+1)); done
+    echo '{"type":"result","is_error":false,"result":"Read them all"}' ;;
   skills) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Skill","input":{"skill":"zulip"}},{"type":"tool_use","id":"b","name":"Bash","input":{"command":"ls"}}]}}'; echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c","name":"Skill","input":{"skill":"commit"}}]}}'; echo '{"type":"result","is_error":false,"result":"Done with skills"}' ;;
   fail) printf '%s\n' '{"type":"result","is_error":true,"result":"Not signed in\nrun claude login"}' ;;
   *) echo '{"type":"system","subtype":"init"}'; echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"Final report $n\"}" ;;
@@ -217,7 +228,8 @@ esac
         let env = |k: &str, v: &str| (k.into(), v.into());
         ClaudeCode::new(Search {
             path: None,
-            home: None,
+            // Where the sessions of this Claude Code are looked for.
+            home: Some(self.root.join("home")),
             system: false,
             env: vec![
                 env("PATH", "/usr/bin:/bin"),
@@ -478,6 +490,7 @@ impl Agent for Double {
         folder: &Path,
         prompt: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         self.seen.lock().unwrap().push(format!(
             "start {session} {} {}",
@@ -492,6 +505,7 @@ impl Agent for Double {
         _: &Path,
         reply: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         self.seen
             .lock()
@@ -548,6 +562,7 @@ impl Agent for Flaky {
         _: &Path,
         _: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         if self.hang {
             std::future::pending::<()>().await;
@@ -560,6 +575,7 @@ impl Agent for Flaky {
         _: &Path,
         _: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         if self.hang {
             std::future::pending::<()>().await;
@@ -650,6 +666,7 @@ impl Agent for Breaker {
         _: &Path,
         _: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         std::fs::remove_file(&self.file).unwrap();
         std::fs::create_dir(&self.file).unwrap();
@@ -661,6 +678,7 @@ impl Agent for Breaker {
         _: &Path,
         _: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         Ok("second".into())
     }
@@ -738,7 +756,8 @@ async fn a_stop_ends_a_run_whose_agent_does_not_read_its_input() {
     // Larger than a pipe holds (64 KB on Linux), so the write cannot finish unread.
     let prompt = "x".repeat(512 * 1024);
     let folder = rig.root.clone();
-    let running = claude.start("session", &folder, &prompt, &stop);
+    let progress = Progress::new("session");
+    let running = claude.start("session", &folder, &prompt, &stop, &progress);
     let stopping = async {
         rig.started().await;
         stop.cancel();
@@ -790,6 +809,7 @@ impl Agent for Probe {
         _: &Path,
         _: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         self.suggest.offer(&Turn {
             tool: "claude-code".into(),
@@ -811,6 +831,7 @@ impl Agent for Probe {
         _: &Path,
         _: &str,
         _: &CancellationToken,
+        _: &Progress,
     ) -> Result<Report, String> {
         Ok("second".into())
     }
@@ -883,7 +904,7 @@ async fn a_reply_goes_only_to_a_finished_run_of_an_open_suggestion() {
         assert!(rig.suggest.stop_run(&rig.id));
     };
     let (run, ()) = tokio::join!(running, replying);
-    // A failed (stopped) run is not resumed.
+    // A run stopped before the agent said anything has no session to go on with.
     assert_eq!(run.unwrap().status, RunStatus::Failed);
     let ok = rig.claude("ok");
     let refused = rig.suggest.reply(&rig.id, "more", &ok).await;
@@ -1564,4 +1585,493 @@ async fn a_file_from_before_the_states_loads_closed_with_a_run_as_done_and_witho
     assert_eq!(states[1], ("bare".to_owned(), State::Irrelevant));
     assert!(reopened.all()[0].run.as_ref().unwrap().skills.is_empty());
     assert_eq!(reopened.listed().len(), 1);
+}
+
+/// What `suggestion-progress` answers for the suggestion of the rig, after `after`.
+fn progress_of(rig: &Rig, after: u64) -> serde_json::Value {
+    let line = rig
+        .suggest
+        .progress_line(&json!({ "id": rig.id, "after": after }).to_string());
+    serde_json::from_str(&line).unwrap()
+}
+
+/// The `(kind, text)` of the entries of an answer of `suggestion-progress`.
+fn entries_of(answer: &serde_json::Value) -> Vec<(String, String)> {
+    answer["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["kind"].as_str().unwrap().to_owned(),
+                e["text"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// What the stream of the fake `claude` in `steps` and `live` mode comes to.
+fn the_steps() -> Vec<(String, String)> {
+    [
+        ("text", "I will read the readme."),
+        ("tool", "Reading README.md"),
+        ("tool", "Running git push"),
+        ("tool", "Using skill create-ticket"),
+    ]
+    .map(|(kind, text)| (kind.to_owned(), text.to_owned()))
+    .to_vec()
+}
+
+#[tokio::test]
+async fn the_steps_of_a_run_are_there_in_order_while_it_goes_and_after_it_ends() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("live");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let watching = async {
+        rig.started().await;
+        let mut seen = progress_of(&rig, 0);
+        for _ in 0..200 {
+            if seen["entries"].as_array().unwrap().len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            seen = progress_of(&rig, 0);
+        }
+        // The run is still going, and what it did so far is there, in the order it did it.
+        assert_eq!(seen["running"], true, "{seen}");
+        assert_eq!(entries_of(&seen), the_steps(), "{seen}");
+        assert_eq!(seen["last"], 4, "{seen}");
+        let seqs: Vec<u64> = seen["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["seq"].as_u64().unwrap())
+            .collect();
+        assert_eq!(seqs, [1, 2, 3, 4]);
+        // A reader that has seen up to 2 gets the rest only; one that has seen all gets none.
+        let newer = progress_of(&rig, 2);
+        assert_eq!(entries_of(&newer), the_steps()[2..], "{newer}");
+        assert!(
+            progress_of(&rig, 4)["entries"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (run, ()) = tokio::join!(running, watching);
+    let run = run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Stopped")
+    );
+    // After the end the same steps are there, and the run is no longer going.
+    let after = progress_of(&rig, 0);
+    assert_eq!(after["running"], false, "{after}");
+    assert_eq!(entries_of(&after), the_steps(), "{after}");
+    assert_eq!(after["session"], run.session);
+    // No result of a call, no line that is not JSON, and nothing of it in the suggestion's file.
+    assert!(!after.to_string().contains("SECRET-FILE-CONTENT"));
+    let file = std::fs::read_to_string(rig.root.join("data/suggestions.json")).unwrap();
+    assert!(!file.contains("I will read the readme"), "{file}");
+    assert!(!file.contains("git push"), "{file}");
+}
+
+#[tokio::test]
+async fn a_finished_runs_steps_stay_and_an_id_is_needed_to_ask() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    let first = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("steps"))
+        .await
+        .unwrap();
+    assert_eq!(first.message, "Final report with steps");
+    let done = progress_of(&rig, 0);
+    assert_eq!(done["running"], false);
+    assert_eq!(done["session"], first.session);
+    assert_eq!(entries_of(&done), the_steps());
+    // The id alone is a request for everything.
+    let bare = rig.suggest.progress_line(&rig.id);
+    assert_eq!(
+        entries_of(&serde_json::from_str(&bare).unwrap()),
+        the_steps()
+    );
+    // Nothing is known of a suggestion that does not exist, and an id is needed.
+    let missing = rig.suggest.progress_line(r#"{"id":"nope"}"#);
+    assert_eq!(
+        missing,
+        json!({ "error": "no suggestion has this id" }).to_string()
+    );
+    for bad in [
+        "",
+        "{}",
+        r#"{"id":"a","extra":1}"#,
+        r#"{"id":"a","after":-1}"#,
+    ] {
+        assert!(rig.suggest.progress_line(bad).contains("error"), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_started_again_has_the_steps_of_its_own_session_only() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    // A run that failed, and is chosen again.
+    let failed = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("fail"))
+        .await
+        .unwrap();
+    assert_eq!(failed.status, RunStatus::Failed);
+    let again = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &context, &rig.claude("steps"))
+        .await
+        .unwrap();
+    assert_ne!(again.session, failed.session);
+    let all = progress_of(&rig, 0);
+    assert_eq!(all["session"], again.session);
+    assert_eq!(entries_of(&all), the_steps());
+    assert_eq!(all["last"], 4);
+}
+
+#[tokio::test]
+async fn the_transcript_is_capped_whatever_the_agent_does() {
+    let rig = Rig::new().await;
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("many"))
+        .await
+        .unwrap();
+    let all = progress_of(&rig, 0);
+    let entries = all["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 200, "{all}");
+    assert_eq!(all["last"], 250);
+    assert_eq!(entries[0]["seq"], 51);
+    assert_eq!(entries[0]["text"], "Reading f50");
+    assert_eq!(entries[199]["text"], "Reading f249");
+}
+
+#[tokio::test]
+async fn a_run_that_was_stopped_goes_on_with_a_reply_in_its_own_session() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    let claude = rig.claude("live");
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let stopping = async {
+        rig.started().await;
+        for _ in 0..200 {
+            if progress_of(&rig, 0)["entries"].as_array().unwrap().len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (stopped, ()) = tokio::join!(running, stopping);
+    let stopped = stopped.unwrap();
+    assert_eq!(stopped.status, RunStatus::Failed);
+    // The agent had started, so the run says so and takes a reply.
+    let kept = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert!(kept.began && kept.takes_reply(), "{kept:?}");
+    let ok = rig.claude("steps");
+    let went_on = rig
+        .suggest
+        .reply(&rig.id, "Carry on, and add a test.", &ok)
+        .await
+        .unwrap();
+    assert_eq!(
+        (went_on.status, went_on.message.as_str()),
+        (RunStatus::Done, "Final report with steps")
+    );
+    // It resumed the same session in the same folder, told it that it had not finished.
+    let call = rig.calls().pop().unwrap();
+    assert!(
+        call.starts_with(&format!(
+            "-p --output-format stream-json --verbose --permission-mode auto --resume {}|{}|",
+            stopped.session,
+            rig.atlas.display()
+        )),
+        "{call}"
+    );
+    let prompt = rig.stdin();
+    assert!(prompt.contains("did not finish"), "{prompt}");
+    assert!(prompt.contains("Carry on, and add a test."), "{prompt}");
+    // The steps of the reply follow those of the run, after a mark of the reply.
+    let all = progress_of(&rig, 0);
+    let kinds: Vec<String> = entries_of(&all).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(
+        kinds,
+        [
+            "text", "tool", "tool", "tool", "reply", "text", "tool", "tool", "tool"
+        ]
+    );
+    assert_eq!(all["session"], stopped.session);
+    assert_eq!(all["running"], false);
+}
+
+#[tokio::test]
+async fn a_reply_that_fails_leaves_a_failed_run_with_the_reason() {
+    let rig = Rig::new().await;
+    let context = rig.context();
+    let claude = rig.claude("live");
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let stopping = async {
+        rig.started().await;
+        for _ in 0..200 {
+            if progress_of(&rig, 0)["entries"].as_array().unwrap().len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (_, ()) = tokio::join!(running, stopping);
+    let refused = rig
+        .suggest
+        .reply(&rig.id, "again", &rig.claude("fail"))
+        .await;
+    assert_eq!(refused.unwrap_err(), "Not signed in");
+    let kept = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert_eq!(
+        (kept.status, kept.message.as_str(), kept.began),
+        (RunStatus::Failed, "Not signed in", true)
+    );
+    // It can still be tried again.
+    let ok = rig.suggest.reply(&rig.id, "again", &rig.claude("ok")).await;
+    assert_eq!(ok.unwrap().status, RunStatus::Done);
+}
+
+#[tokio::test]
+async fn a_run_whose_agent_never_started_has_no_session_to_reply_to() {
+    let rig = Rig::new().await;
+    let missing = rig
+        .claude("ok")
+        .with_program(rig.root.join("bin/no-such-claude"));
+    let run = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &missing)
+        .await
+        .unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Claude Code does not start")
+    );
+    let kept = rig.suggest.store().open_ones().remove(0).run.unwrap();
+    assert!(!kept.began && !kept.takes_reply(), "{kept:?}");
+    let refused = rig.suggest.reply(&rig.id, "again", &rig.claude("ok")).await;
+    assert_eq!(refused.unwrap_err(), "no finished run to reply to");
+    assert!(rig.calls().is_empty());
+    // And it is told in the suggestion that the app reads.
+    let listed = rig.suggest.list_line();
+    assert!(listed.contains("\"began\":false"), "{listed}");
+    // The steps of a run that never started are none.
+    assert!(
+        progress_of(&rig, 0)["entries"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn dismissing_drops_the_steps_and_closing_a_finished_run_keeps_them() {
+    let rig = Rig::new().await;
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("steps"))
+        .await
+        .unwrap();
+    assert_eq!(entries_of(&progress_of(&rig, 0)), the_steps());
+    // Closed: Construct did it, the suggestion stays in the list with its steps.
+    let _ = rig.suggest.settle_line(&rig.id, State::Closed);
+    assert_eq!(entries_of(&progress_of(&rig, 0)), the_steps());
+
+    let other = Rig::new().await;
+    other
+        .suggest
+        .run_option(&other.id, "do_it", &other.context(), &other.claude("steps"))
+        .await
+        .unwrap();
+    let _ = other.suggest.settle_line(&other.id, State::Dismissed);
+    let gone = progress_of(&other, 0);
+    assert!(gone["entries"].as_array().unwrap().is_empty(), "{gone}");
+    assert_eq!(gone["last"], 0);
+}
+
+#[tokio::test]
+async fn erasing_the_data_drops_the_steps_of_a_run_that_is_still_read() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("live");
+    let context = rig.context();
+    let running = rig.suggest.run_option(&rig.id, "do_it", &context, &claude);
+    let erasing = async {
+        rig.started().await;
+        for _ in 0..200 {
+            if progress_of(&rig, 0)["entries"].as_array().unwrap().len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let id = rig.id.clone();
+        rig.suggest.erase().unwrap();
+        // Nothing of the suggestion, and so of what its run did, is left to ask for.
+        let line = rig.suggest.progress_line(&id);
+        assert!(line.contains("no suggestion has this id"), "{line}");
+        assert!(rig.suggest.store().all().is_empty());
+    };
+    let (run, ()) = tokio::join!(running, erasing);
+    // The erase stopped the run; there is no suggestion left, and no step of it.
+    assert_eq!(run.unwrap().status, RunStatus::Failed);
+    let line = rig.suggest.progress_line(&rig.id);
+    assert!(line.contains("no suggestion has this id"), "{line}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_progress_command_is_served_over_the_socket() {
+    let rig = Rig::new().await;
+    rig.run_on(rig.claude("steps"));
+    let path = rig.root.join("agent.sock");
+    let server = Server::bind(&path)
+        .unwrap()
+        .with_suggest(rig.suggest.clone());
+    std::thread::spawn(move || server.serve());
+    let bare_path = rig.root.join("bare.sock");
+    let bare = Server::bind(&bare_path).unwrap();
+    std::thread::spawn(move || bare.serve());
+    let ask = |path: PathBuf, line: String| async move {
+        let answer = tokio::task::spawn_blocking(move || {
+            socket_request(&path, &line, Duration::from_secs(30)).unwrap()
+        })
+        .await
+        .unwrap();
+        serde_json::from_str::<serde_json::Value>(&answer).unwrap()
+    };
+    let ran = ask(
+        path.clone(),
+        format!(
+            "suggestion-run {}",
+            json!({ "id": rig.id, "option": "do_it" })
+        ),
+    )
+    .await;
+    assert_eq!(ran["suggestion"]["run"]["status"], "done", "{ran}");
+    // The run the app reads says its session began.
+    assert_eq!(ran["suggestion"]["run"]["began"], true, "{ran}");
+
+    let all = ask(path.clone(), format!("suggestion-progress {}", rig.id)).await;
+    assert_eq!(entries_of(&all), the_steps(), "{all}");
+    assert_eq!(all["running"], false);
+    let newer = ask(
+        path.clone(),
+        format!(
+            "suggestion-progress {}",
+            json!({ "id": rig.id, "after": 3 })
+        ),
+    )
+    .await;
+    assert_eq!(entries_of(&newer), the_steps()[3..], "{newer}");
+    assert!(ask(path.clone(), "suggestion-progress".into()).await["error"].is_string());
+    assert_eq!(
+        ask(bare_path, format!("suggestion-progress {}", rig.id)).await,
+        json!({ "error": "suggestions are not available" })
+    );
+}
+
+/// Makes the session of `session` as a Claude Code that keeps it would: its file in `projects`.
+fn keep_session(rig: &Rig, session: &str) {
+    let projects = rig.root.join("home/.claude/projects/-w");
+    std::fs::create_dir_all(&projects).unwrap();
+    std::fs::write(projects.join(format!("{session}.jsonl")), "{}\n").unwrap();
+}
+
+/// What `suggestion-session` answers for the suggestion of the rig.
+async fn session_of(rig: &Rig) -> serde_json::Value {
+    answered(
+        &rig.suggest,
+        Suggester::session_line,
+        json!({ "id": rig.id }),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_session_of_a_finished_run_is_told_with_whether_claude_code_keeps_it() {
+    let rig = Rig::new().await;
+    rig.run_on(rig.claude("ok"));
+    // No run yet.
+    assert_eq!(
+        session_of(&rig).await,
+        json!({ "error": "this run has no session to continue" })
+    );
+    let ran = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "do_it" }),
+    )
+    .await;
+    let run = &ran["suggestion"]["run"];
+    let session = run["session"].as_str().unwrap().to_owned();
+    // Its session, folder and last message, and that Claude Code does not keep the session yet.
+    assert_eq!(
+        session_of(&rig).await,
+        json!({
+            "session": session,
+            "kept": false,
+            "folder": run["folder"],
+            "last": run["message"],
+        })
+    );
+    keep_session(&rig, &session);
+    assert_eq!(session_of(&rig).await["kept"], true);
+    // Nothing ran for the lookups.
+    assert_eq!(rig.calls().len(), 1);
+    // The caller names the suggestion and nothing else: more is refused.
+    for bad in [
+        json!({ "id": rig.id, "session": "x" }),
+        json!({ "id": rig.id, "folder": "/" }),
+        json!({}),
+    ] {
+        let line = rig.suggest.session_line(&bad.to_string());
+        assert!(line.contains("error"), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_id_that_is_not_the_shape_of_one_is_never_looked_up() {
+    let rig = Rig::new().await;
+    let claude = rig.claude("ok");
+    keep_session(&rig, "good-id-1");
+    assert!(claude.keeps("good-id-1"));
+    assert!(!claude.keeps("other-id-2"));
+    for bad in [
+        "",
+        "../x",
+        "a/b",
+        "a b",
+        "a;b",
+        "x\n--other",
+        &"a".repeat(65),
+    ] {
+        assert!(!claude.keeps(bad), "{bad:?}");
+    }
+    assert!(rig.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_never_began_has_no_session_to_continue() {
+    let rig = Rig::new().await;
+    let missing = rig
+        .claude("ok")
+        .with_program(rig.root.join("bin/no-such-claude"));
+    rig.run_on(rig.claude("ok"));
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &missing)
+        .await
+        .unwrap();
+    keep_session(&rig, "whatever");
+    assert_eq!(
+        session_of(&rig).await,
+        json!({ "error": "this run has no session to continue" })
+    );
 }

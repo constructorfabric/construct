@@ -11,6 +11,9 @@
 //! [`scrubbed_env`](crate::claude_code)). Its session is written by Claude Code like any session
 //! of the person, so the suggester is told to skip it ([`Suggester::ignore`]).
 //!
+//! What the agent does is read as it goes into a bounded transcript in memory ([`Progress`]), for
+//! the window to show; nothing of it goes to a log.
+//!
 //! Nothing of the prompt or the agent's text goes to a log.
 
 use std::fmt::Write as _;
@@ -25,6 +28,7 @@ use tokio::process::Command;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
+use super::progress::Progress;
 use super::store::{CREATE_TASK, IMPLEMENT, Suggestion, Task};
 use crate::claude_chat::{Group, end_process};
 use crate::claude_code::{Search, find, scrubbed_env};
@@ -61,13 +65,14 @@ pub trait Agent: Send + Sync {
     fn new_session(&self) -> String;
 
     /// Starts the session `session` in `folder` with `prompt` and waits for its final message.
-    /// A cancelled `stop` ends it at once.
+    /// A cancelled `stop` ends it at once. What the agent does goes to `progress` as it goes.
     async fn start(
         &self,
         session: &str,
         folder: &Path,
         prompt: &str,
         stop: &CancellationToken,
+        progress: &Progress,
     ) -> Result<Report, String>;
 
     /// Resumes the session `session` in the same `folder` with the person's `reply`.
@@ -77,7 +82,15 @@ pub trait Agent: Send + Sync {
         folder: &Path,
         reply: &str,
         stop: &CancellationToken,
+        progress: &Progress,
     ) -> Result<Report, String>;
+
+    /// Whether the coding agent still keeps the session `session`, so that another program of the
+    /// person's (its desktop app) can pick it up. An agent that does not say keeps none.
+    fn keeps(&self, session: &str) -> bool {
+        let _ = session;
+        false
+    }
 }
 
 /// What a finished run gives back: its final message and the skills it used.
@@ -126,6 +139,36 @@ impl ClaudeCode {
         self
     }
 
+    /// The `claude` to run: the one given, else the one found.
+    fn program_path(&self) -> Option<PathBuf> {
+        self.program
+            .clone()
+            .or_else(|| find(&self.search).map(|f| f.path))
+    }
+
+    /// Where the person's Claude Code keeps its state: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
+    fn config_dir(&self) -> Option<PathBuf> {
+        self.search
+            .env
+            .iter()
+            .find(|(name, _)| name == "CLAUDE_CONFIG_DIR")
+            .map(|(_, value)| PathBuf::from(value))
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| self.search.home.as_ref().map(|home| home.join(".claude")))
+    }
+
+    /// Whether Claude Code still has the session: its file is in a folder of `projects`.
+    fn has_session(&self, session: &str) -> bool {
+        let Some(projects) = self.config_dir().map(|dir| dir.join("projects")) else {
+            return false;
+        };
+        std::fs::read_dir(projects)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|dir| dir.path().join(format!("{session}.jsonl")).is_file())
+    }
+
     async fn go(
         &self,
         resume: bool,
@@ -133,14 +176,13 @@ impl ClaudeCode {
         folder: &Path,
         text: &str,
         stop: &CancellationToken,
+        progress: &Progress,
     ) -> Result<Report, String> {
         if !folder.is_dir() {
             return Err("The folder to work in is not there".to_owned());
         }
         let program = self
-            .program
-            .clone()
-            .or_else(|| find(&self.search).map(|f| f.path))
+            .program_path()
             .ok_or_else(|| "Claude Code is not installed".to_owned())?;
         let mut command = Command::new(program);
         command
@@ -189,6 +231,7 @@ impl ClaudeCode {
                 next = timeout(IDLE_LIMIT, lines.next_line()) => match next {
                     Ok(Ok(Some(line))) => {
                         note_skills(&line, &mut skills);
+                        progress.read(&line, folder);
                         if let Some(done) = result_of(&line) {
                             result = Some(done);
                             break false;
@@ -227,8 +270,10 @@ impl Agent for ClaudeCode {
         folder: &Path,
         prompt: &str,
         stop: &CancellationToken,
+        progress: &Progress,
     ) -> Result<Report, String> {
-        self.go(false, session, folder, prompt, stop).await
+        self.go(false, session, folder, prompt, stop, progress)
+            .await
     }
 
     async fn resume(
@@ -237,8 +282,19 @@ impl Agent for ClaudeCode {
         folder: &Path,
         reply: &str,
         stop: &CancellationToken,
+        progress: &Progress,
     ) -> Result<Report, String> {
-        self.go(true, session, folder, reply, stop).await
+        self.go(true, session, folder, reply, stop, progress).await
+    }
+
+    fn keeps(&self, session: &str) -> bool {
+        // The id names a file below, so only the shape the agent gives its sessions is taken.
+        !session.is_empty()
+            && session.len() <= 64
+            && session
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && self.has_session(session)
     }
 }
 
@@ -979,6 +1035,20 @@ pub fn reply_prompt(reply: &str) -> String {
          it. End with a short final report, which replaces your last one: keep in it the line of \
          the pull request or merge request and the `Task:` line of your last report, if it had \
          them, and when the work changes, change it on the same branch and push to that.\n\n---\n\n{}",
+        reply.trim()
+    )
+}
+
+/// The prompt of a reply to a run that did not finish (it was stopped, or ended in an error): the
+/// session goes on from where it was, with the person's words.
+#[must_use]
+pub fn continue_prompt(reply: &str) -> String {
+    format!(
+        "Your last run on this request did not finish: it was stopped, or ended in an error. The \
+         person's message is below. Pick the work up where it stopped, do what they ask, and \
+         carry it through under the same rules. If blocked, say what you tried and what would \
+         unblock it. End with a short final report: keep in it the line of the pull request or \
+         merge request and the `Task:` line, if there are any.\n\n---\n\n{}",
         reply.trim()
     )
 }
