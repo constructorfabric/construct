@@ -3,7 +3,14 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import type { ElectronApplication } from '@playwright/test';
 import { firstCells, now, writeEarlierDashboard } from './dashboard-shared';
-import { expect, expectNoPolicyViolations, openApp, test as base, windowText } from './fixtures';
+import {
+  expect,
+  expectNoPolicyViolations,
+  openApp,
+  restartAgent,
+  test as base,
+  windowText,
+} from './fixtures';
 import type { Session } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
 
@@ -47,26 +54,72 @@ function seedSessions(session: Session): void {
  */
 const zone = 'America/New_York';
 
-const test = base.extend<{ dashboard: { app: ElectronApplication; page: Page } }>({
+/** Writes a stored session of `tool`, as the agent stores it: two prompts three minutes apart. */
+function writeStoredSession(session: Session, tool: string, id: string, hour: number): void {
+  const dir = path.join(session.recordsDir, tool);
+  mkdirSync(dir, { recursive: true });
+  for (const minute of [0, 3]) {
+    appendFileSync(
+      path.join(dir, `${id}.jsonl`),
+      `${JSON.stringify({
+        kind: 'turn',
+        tool,
+        session: id,
+        time: new Date(Date.UTC(2026, 10, 17, hour, minute)).toISOString(),
+        folder: '',
+        branch: '',
+        role: 'user',
+        text: `secret words in ${tool}`,
+      })}\n`,
+    );
+  }
+}
+
+interface Tracker {
+  readonly app: ElectronApplication;
+  readonly page: Page;
+}
+
+/** Opens the window on the Time tracker, once its table by project has `projects` rows. */
+async function withTracker(
+  session: Session,
+  projects: number,
+  use: (tracker: Tracker) => Promise<void>,
+): Promise<void> {
+  const { app, page } = await openApp({ ...session, env: { ...session.env, TZ: zone } });
+  await page.clock.install({ time: now });
+  // The page counts when it opens, and the agent reads the session files every few seconds.
+  await expect(async () => {
+    await page.reload();
+    await page.getByRole('button', { name: 'My tracker', exact: true }).click();
+    await expect(page.locator('#table-by-project tbody tr')).toHaveCount(projects, {
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 60_000 });
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1400, 1000);
+  });
+  try {
+    await use({ app, page });
+    await expectNoPolicyViolations(page);
+  } finally {
+    await app.close();
+  }
+}
+
+const test = base.extend<{ dashboard: Tracker; appSources: Tracker }>({
   dashboard: async ({ session }, use) => {
     seedSessions(session);
-    const { app, page } = await openApp({ ...session, env: { ...session.env, TZ: zone } });
-    await page.clock.install({ time: now });
-    // The page counts when it opens, and the agent reads the session files every few seconds.
-    await expect(async () => {
-      await page.reload();
-      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
-      await expect(page.locator('#table-by-project tbody tr')).toHaveCount(2, { timeout: 2_000 });
-    }).toPass({ timeout: 60_000 });
-    await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.setSize(1400, 1000);
-    });
-    try {
-      await use({ app, page });
-      await expectNoPolicyViolations(page);
-    } finally {
-      await app.close();
-    }
+    await withTracker(session, 2, use);
+  },
+  // A session of the ChatGPT app and one of the Claude app, stored before the agent starts: the
+  // store is built from the stored files at a start.
+  appSources: async ({ session }, use) => {
+    writeEarlierDashboard(session);
+    writeStoredSession(session, 'chatgpt', 'chatgpt-session-1', 9);
+    writeStoredSession(session, 'claude-app', 'claude-session-1', 11);
+    await restartAgent(session);
+    await withTracker(session, 1, use);
   },
 });
 
@@ -97,7 +150,7 @@ test('a click on a project row opens its sessions, which add up to the row, a pa
   await expect(first.nth(0)).toHaveText('2026-11-17 03:00');
   await expect(first.nth(1)).toHaveText('2026-11-17 03:02');
   await expect(first.nth(2)).toHaveText('2 min');
-  await expect(first.nth(3)).toHaveText('claude-code');
+  await expect(first.nth(3)).toHaveText('Claude Code');
   await expect(first.nth(4)).toHaveText('billing');
   await expect(first.nth(5)).toHaveText('No ticket');
   await expect(first.nth(6)).toHaveText('00-billi');
@@ -122,6 +175,21 @@ test('a click on a project row opens its sessions, which add up to the row, a pa
 
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('the sessions of the ChatGPT and Claude apps name their app', async ({
+  appSources: { page },
+}) => {
+  const row = page.locator('#table-by-project tbody tr', { hasText: 'No project' });
+  await row.locator('td').nth(2).click();
+  await expect(page.getByRole('dialog', { name: 'Sessions of No project' })).toBeVisible();
+  await expect(rows(page)).toHaveCount(2);
+  expect((await rows(page).locator('td:nth-child(4)').allTextContents()).sort()).toEqual([
+    'ChatGPT',
+    'Claude',
+  ]);
+  await screenshotBothThemes(page, 'dashboard-drilldown-app-sources');
+  expect(await windowText(page)).not.toContain('secret words');
 });
 
 test('a click on a bar opens the sessions of its day', async ({ dashboard: { page } }) => {

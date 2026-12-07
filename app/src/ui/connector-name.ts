@@ -12,7 +12,9 @@ export function connectorName(name: string): string {
           ? t('StatusPage.Connector.claude-app')
           : name === 'screen-text'
             ? t('StatusPage.Connector.screen-text')
-            : name;
+            : name === 'chat'
+              ? t('StatusPage.Connector.chat')
+              : name;
 }
 
 /**

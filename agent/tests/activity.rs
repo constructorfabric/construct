@@ -274,17 +274,17 @@ async fn the_stored_minutes_give_the_time_of_a_period() {
 
 #[tokio::test]
 #[ignore = "starts PostgreSQL; run with --ignored"]
-async fn the_chat_of_the_app_is_not_stored_as_activity() {
+async fn the_chat_of_the_app_is_one_session_of_its_own_in_no_project() {
     let stand = Stand::new("act-chat").await;
     let store = stand.store().await;
-    let chat = |time: &str| {
+    let chat = |time: &str, role: Role| {
         Record::Turn(Turn {
             tool: "chat".into(),
             session: "c".into(),
             time: time.into(),
             folder: String::new(),
             branch: String::new(),
-            role: Role::User,
+            role,
             author: Author::Unknown,
             text: "hello".into(),
             tools: Vec::new(),
@@ -298,42 +298,60 @@ async fn the_chat_of_the_app_is_not_stored_as_activity() {
         "/w/x",
         "main",
     );
-    let sink = sink_with(&stand, &[work, chat("2026-11-11T11:00:00Z")]);
+    let sink = sink_with(
+        &stand,
+        &[
+            work,
+            chat("2026-11-11T11:00:10Z", Role::User),
+            chat("2026-11-11T11:02:40Z", Role::Assistant),
+        ],
+    );
     let days = [Day {
         label: "2026-11-11".into(),
         start: minute_number("2026-11-11T00:00").unwrap(),
         end: minute_number("2026-11-12T00:00").unwrap(),
     }];
-    let by_tool = |store: Store| {
+    let report = |store: Store, grouping: Grouping| {
         let days = days.clone();
-        async move {
-            store
-                .activity(&days, Kind::Both, Grouping::Tool)
-                .await
-                .unwrap()
-        }
+        async move { store.activity(&days, Kind::Both, grouping).await.unwrap() }
+    };
+    let parts = |report: &construct_agent::activity::rules::Report, key: &str| {
+        report.groups.iter().find(|g| g.key == key).map(|g| g.parts)
+    };
+    let chats = |sessions: Vec<Session>| -> Vec<(String, String, i64)> {
+        sessions
+            .into_iter()
+            .filter(|s| s.tool == "chat")
+            .map(|s| (s.session, s.folder, s.active_minutes))
+            .collect()
     };
 
-    // A rebuild leaves the chat out.
+    // A rebuild counts the chat as a tool of its own: one session, active at 11:00 and 11:02.
     store.rebuild(&sink).await.unwrap();
-    let report = by_tool(store.clone()).await;
-    let tools: Vec<&str> = report.groups.iter().map(|g| g.key.as_str()).collect();
-    assert_eq!(tools, ["claude"]);
-    let total = report.total_parts;
-
-    // So does a record applied while the agent runs, and the time of the week does not change.
-    store.apply(&chat("2026-11-11T12:00:00Z")).await.unwrap();
-    let report = by_tool(store.clone()).await;
-    assert_eq!(report.groups.len(), 1);
-    assert_eq!(report.total_parts, total);
-    assert!(
-        store
-            .sessions()
-            .await
-            .unwrap()
-            .iter()
-            .all(|s| s.tool != "chat")
+    assert_eq!(
+        chats(store.sessions().await.unwrap()),
+        [("c".to_owned(), String::new(), 2)]
     );
+    let by_tool = report(store.clone(), Grouping::Tool).await;
+    let mut tools: Vec<&str> = by_tool.groups.iter().map(|g| g.key.as_str()).collect();
+    tools.sort_unstable();
+    assert_eq!(tools, ["chat", "claude"]);
+    let chat_parts = parts(&by_tool, "chat").unwrap();
+    assert!(chat_parts > 0);
+    let by_project = report(store.clone(), Grouping::Project).await;
+    assert_eq!(parts(&by_project, "No project"), Some(chat_parts));
+
+    // A record applied while the agent runs adds to the same session.
+    store
+        .apply(&chat("2026-11-11T11:05:00Z", Role::User))
+        .await
+        .unwrap();
+    assert_eq!(
+        chats(store.sessions().await.unwrap()),
+        [("c".to_owned(), String::new(), 3)]
+    );
+    let later = report(store.clone(), Grouping::Tool).await;
+    assert!(parts(&later, "chat").unwrap() > chat_parts);
     store.close().await;
     stand.finish().await;
 }

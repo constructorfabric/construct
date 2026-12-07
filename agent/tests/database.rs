@@ -690,10 +690,27 @@ fn provider() -> String {
 
 #[test]
 #[ignore = "starts PostgreSQL; run with --ignored"]
-fn a_chat_message_while_the_agent_runs_is_not_stored_as_activity() {
+fn a_chat_message_while_the_agent_runs_is_stored_as_activity_of_the_chat() {
+    assert_eq!(
+        chat_activity_after_a_message("actchat", true),
+        "1|",
+        "the chat message is not one session in no project"
+    );
+}
+
+#[test]
+#[ignore = "starts PostgreSQL; run with --ignored"]
+fn a_chat_message_while_collection_is_off_is_not_added_to_the_running_store() {
+    assert_eq!(chat_activity_after_a_message("actchatoff", false), "0|-");
+}
+
+/// Sends one chat message to an agent whose collection is on or off, and answers what the store
+/// holds of the chat a few seconds later: the number of its sessions and the folder of the first,
+/// `-` when there is none.
+fn chat_activity_after_a_message(name: &str, collecting: bool) -> String {
     use std::io::{Read, Write};
 
-    let stand = Stand::new("actchat");
+    let stand = Stand::new(name);
     let home = stand.root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let config = config_dir_from(
@@ -702,9 +719,8 @@ fn a_chat_message_while_the_agent_runs_is_not_stored_as_activity() {
         cfg!(target_os = "macos"),
     )
     .unwrap();
-    let update = serde_json::json!({ "answered": true, "model": {
-        "base_url": provider(), "model": "m", "api_key": "k"
-    } });
+    let update = serde_json::json!({ "answered": true, "collection": { "enabled": collecting },
+        "model": { "base_url": provider(), "model": "m", "api_key": "k" } });
     Settings::open(&config)
         .unwrap()
         .apply(Update::parse(&update.to_string()).unwrap())
@@ -725,21 +741,16 @@ fn a_chat_message_while_the_agent_runs_is_not_stored_as_activity() {
     let mut answer = String::new();
     socket.read_to_string(&mut answer).unwrap();
     assert!(answer.contains("fine"), "{answer}");
-    // The follower reads the chat log within a second or two; give it several
-    // rounds and see that nothing of the chat was stored as activity.
     let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        assert_eq!(
-            stand.sql_in(
-                "activity",
-                "select count(*) from activity.sessions where tool = 'chat'",
-            ),
-            "0",
-            "the chat message reached the store as activity"
-        );
+    let query = "select count(*) || '|' || coalesce(min(folder), '-') \
+                 from activity.sessions where tool = 'chat'";
+    let mut stored = stand.sql_in("activity", query);
+    while stored != "1|" && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(300));
+        stored = stand.sql_in("activity", query);
     }
     agent.terminate();
+    stored
 }
 
 fn status_is_ready(stand: &Stand) {

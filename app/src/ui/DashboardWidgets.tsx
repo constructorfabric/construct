@@ -25,6 +25,7 @@ import { t } from '../translation';
 import styles from './app.module.css';
 import { dateOfLabel, dayLabel, formatMinutes, periodDays, rangeLabel } from './dashboard-period';
 import { DaySummary } from './DaySummary';
+import { connectorName } from './connector-name';
 import { SessionsDialog } from './SessionsDialog';
 import { sourceOf } from './dashboard-source';
 import { drillSource } from './drill-source';
@@ -196,6 +197,11 @@ function projectsOf(document: DashboardDocument, name: string): string[] {
   return Object.hasOwn(document.projectNames, name) ? named : [name, ...named];
 }
 
+/** What a row of a table is called: a tool by its name for people, any other group by its key. */
+function groupName(groupBy: GroupBy, key: string): string {
+  return groupBy === 'tool' ? connectorName(key) : key;
+}
+
 function GroupTable({
   id,
   groupBy,
@@ -269,6 +275,7 @@ function GroupTable({
       <TableBody>
         {byTime(groups).map((group) => {
           const percent = Math.round(group.share * 100);
+          const name = groupName(groupBy, group.key);
           return (
             <TableRow
               key={group.key}
@@ -284,7 +291,7 @@ function GroupTable({
                     className={styles.openName}
                     aria-label={t(
                       screen ? 'DashboardPage.Drill.Blocks.Open' : 'DashboardPage.Drill.Open',
-                      { name: group.key },
+                      { name },
                     )}
                     onClick={(event) => {
                       // The row opens it once.
@@ -292,7 +299,7 @@ function GroupTable({
                       onOpen(group.key);
                     }}
                   >
-                    {group.key}
+                    {name}
                   </button>
                   {rowActions !== null && (
                     // A click in the menu, or in a dialog it opens, is not a click on the row.
@@ -312,7 +319,7 @@ function GroupTable({
                   <Progress
                     className={styles.shareBar}
                     value={percent}
-                    aria-label={t('DashboardPage.Share.Of', { name: group.key })}
+                    aria-label={t('DashboardPage.Share.Of', { name })}
                   />
                   <span className={styles.shareText}>{percent}%</span>
                 </span>
@@ -455,6 +462,7 @@ export function DashboardWidget({
       {drill !== null && (
         <SessionsDialog
           source={drill}
+          label={groupName(groupBy, drill.group)}
           screen={screen}
           onClose={() => {
             setDrill(null);

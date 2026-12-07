@@ -621,8 +621,12 @@ fn with_chat(
         .and_then(|dir| {
             Chat::new(settings.clone(), &dir, handle.clone(), Deadlines::default())
                 .map(|chat| {
-                    chat.with_link(link.clone())
-                        .with_recorder(activity.recorder())
+                    let collecting = settings.clone();
+                    chat.with_link(link.clone()).with_recorder(
+                        activity.recorder_while(move || {
+                            collecting.collects(construct_agent::chat::SOURCE)
+                        }),
+                    )
                 })
                 .map(|chat| {
                     let workspace = dir.join(construct_agent::workspace::DIR_NAME);

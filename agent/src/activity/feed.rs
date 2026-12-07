@@ -374,6 +374,19 @@ impl Feed {
         Arc::new(move |record| feed.push(record))
     }
 
+    /// Like [`Feed::recorder`], for a sink that stores its records whether collection is on or
+    /// off (the chat): a record is pushed only while `counts` says so when it is stored. A build
+    /// reads the files and counts them all.
+    #[must_use]
+    pub fn recorder_while(&self, counts: impl Fn() -> bool + Send + Sync + 'static) -> Recorder {
+        let feed = self.clone();
+        Arc::new(move |record| {
+            if counts() {
+                feed.push(record);
+            }
+        })
+    }
+
     /// Queues a record that is on the disk. It never waits for the store. A record the store
     /// ignores is not queued, and none is while nothing drains the queue: before the first build,
     /// while a failed build waits to be tried again, and when the store cannot be opened (the
@@ -1023,6 +1036,35 @@ mod tests {
         }));
         assert!(lock(&feed.0.queue).records.is_empty());
         feed.push(&mark);
+        assert_eq!(lock(&feed.0.queue).records.len(), 1);
+    }
+
+    #[test]
+    fn a_record_is_queued_only_while_its_recorder_counts() {
+        let feed = Feed::new();
+        feed.set(Phase::Ready, None);
+        let counting = Arc::new(AtomicBool::new(false));
+        let record = feed.recorder_while({
+            let counting = Arc::clone(&counting);
+            move || counting.load(Ordering::SeqCst)
+        });
+        let turn = |time: &str| {
+            Record::Turn(connectors::Turn {
+                tool: "chat".into(),
+                session: "c".into(),
+                time: time.into(),
+                folder: String::new(),
+                branch: String::new(),
+                role: connectors::Role::User,
+                author: connectors::Author::Unknown,
+                text: "hello".into(),
+                tools: Vec::new(),
+            })
+        };
+        record(&turn("2026-11-11T10:00:00Z"));
+        assert!(lock(&feed.0.queue).records.is_empty());
+        counting.store(true, Ordering::SeqCst);
+        record(&turn("2026-11-11T10:01:00Z"));
         assert_eq!(lock(&feed.0.queue).records.len(), 1);
     }
 }
