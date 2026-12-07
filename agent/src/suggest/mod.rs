@@ -797,11 +797,12 @@ impl Suggester {
     ///
     /// A record later than the suggestion, from any source, settles it: `done` (it was done or
     /// answered) or `not_relevant` (replaced, refused, withdrawn) closes an open suggestion, and
-    /// a held request before it was ever shown. A held request is closed only by one of the two
-    /// words: no word, or any other, leaves it held. `moved_on` is for a held request only: a
-    /// record that shows the person on other work, and not the request again, releases it. The
-    /// time of the record is its own, so what was queued while the computer slept judges no more
-    /// than it did when it was read.
+    /// a held request before it was ever shown. An open suggestion with a run going on it is not
+    /// closed by a verdict: it stays in progress, and is listed as done when the run ends. A held
+    /// request is closed only by one of the two words: no word, or any other, leaves it held.
+    /// `moved_on` is for a held request only: a record that shows the person on other work, and
+    /// not the request again, releases it. The time of the record is its own, so what was queued
+    /// while the computer slept judges no more than it did when it was read.
     fn settle_verdicts(
         &self,
         epoch: u64,
@@ -836,8 +837,10 @@ impl Suggester {
                     }
                 }
                 (State::Open, None | Some("done" | "not_relevant")) => {
+                    // A run going on it keeps it open: the run is its own work, and the verdict
+                    // may be the run's own doing (it answered the request in the same chat).
                     if store
-                        .settle(&done.id, State::Closed)
+                        .settle_idle(&done.id, State::Closed)
                         .is_ok_and(|s| s.is_some())
                     {
                         outcome.closed += 1;
