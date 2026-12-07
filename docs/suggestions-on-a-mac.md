@@ -65,9 +65,15 @@ none, and the card says who asks you to do what. An idea starts a card only when
 A request is held at the moment it is read: no card shows it, and the **Suggestions** page and its count
 do not count it. What you do next decides. If the next records show you answering or doing it (a reply in
 the same chat, a session or a window about it), it is closed and never shown. If they show you on other
-work (another window, application or session), the card appears at once, and says where it was seen. With
-nothing else read it stays held: there is no waiting time, and a restart of the agent keeps it held. The
-times below were taken before this, when a card was listed as soon as the message was read. In the
+work (another window, application or session), the card appears at once, and says where it was seen. This
+needs no new text: a window whose text has not changed since it was last read still tells that you are in
+it, with its place and the time and nothing else kept. A place is the application, the window title and the
+address, without an unread counter such as "(3)" or a spinner glyph. An application whose title never
+changes (a chat) is one place for all its conversations, so a move between them counts only when the text
+read there no longer shows the request. A pass runs every 20 seconds while records are waiting
+(`CONSTRUCT_SUGGEST_EVERY_SECS` sets it). With nothing else read it stays held: there is no waiting time,
+and a restart of the agent keeps it held. A held request is closed only when the finder says it was done
+or withdrawn; an answer with no verdict never loses it. The times below were taken before this, when a card was listed as soon as the message was read. In the
 `status` of the agent, `suggestions.held_now` is how many are held, and each pass says how many it held
 (`held`), showed (`released`) and closed before they were shown (`closed_held`). A suggestion you asked
 for yourself, and an idea, is a card at once.

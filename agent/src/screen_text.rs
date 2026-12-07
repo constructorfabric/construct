@@ -42,6 +42,16 @@ impl ScreenTexts {
         let _ = self.observer.set(observer);
     }
 
+    /// Tells the observer that the person is in the window `read` names at its time, with no
+    /// text kept: nothing is written, and `read.text` is dropped. For a window whose text is the
+    /// one already kept, which is no new record but still shows where the person is.
+    pub fn present(&self, mut read: ScreenText) {
+        read.text.clear();
+        if let Some(observer) = self.observer.get() {
+            observer(&read);
+        }
+    }
+
     /// How many times the texts were erased since this store was made.
     #[must_use]
     pub fn erasures(&self) -> u64 {

@@ -389,7 +389,29 @@ impl ScreenReads {
         if !self.collecting() {
             return Outcome::Off;
         }
+        let Some(time) = rfc3339(inner.clock.now()) else {
+            return Outcome::Failed("the time of the read");
+        };
+        let mut stored = ScreenText {
+            time: time.clone(),
+            application: reading
+                .app
+                .as_ref()
+                .map(|app| app.name.clone())
+                .unwrap_or_default(),
+            title: reading
+                .window_title
+                .clone()
+                .or_else(|| reading.tab.as_ref().map(|tab| tab.title.clone()))
+                .unwrap_or_default(),
+            address: reading.tab.as_ref().map(|tab| tab.url.clone()),
+            private: reading.tab.as_ref().is_some_and(|tab| tab.private),
+            text: String::new(),
+        };
+        // A window with no text, or the text already kept, is no new record, but the person is
+        // in it: its place and the time are told, with no text.
         if text.trim().is_empty() {
+            inner.store.present(stored);
             return Outcome::Empty;
         }
         {
@@ -405,28 +427,12 @@ impl ScreenReads {
                 .iter()
                 .any(|(window, last)| window == identity && *last == text)
             {
+                drop(watch);
+                inner.store.present(stored);
                 return Outcome::Same;
             }
         }
-        let Some(time) = rfc3339(inner.clock.now()) else {
-            return Outcome::Failed("the time of the read");
-        };
-        let stored = ScreenText {
-            time: time.clone(),
-            application: reading
-                .app
-                .as_ref()
-                .map(|app| app.name.clone())
-                .unwrap_or_default(),
-            title: reading
-                .window_title
-                .clone()
-                .or_else(|| reading.tab.as_ref().map(|tab| tab.title.clone()))
-                .unwrap_or_default(),
-            address: reading.tab.as_ref().map(|tab| tab.url.clone()),
-            private: reading.tab.as_ref().is_some_and(|tab| tab.private),
-            text: text.clone(),
-        };
+        stored.text.clone_from(&text);
         if let Err(e) = inner.store.keep(stored) {
             eprintln!("screen text: not kept: {}", e.kind());
             return Outcome::Failed("the read could not be written");

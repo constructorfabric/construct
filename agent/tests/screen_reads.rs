@@ -322,6 +322,51 @@ fn a_read_with_the_text_of_the_last_one_is_not_stored() {
 }
 
 #[test]
+fn a_read_with_the_text_of_the_last_one_still_tells_the_place_and_the_time_and_no_text() {
+    let rig = rig();
+    let told: Arc<Mutex<Vec<connectors::ScreenText>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = told.clone();
+    rig.store
+        .set_observer(Arc::new(move |read: &connectors::ScreenText| {
+            seen.lock().unwrap().push(read.clone());
+        }));
+    assert_eq!(rig.stored_at(0, 60), vec![5]);
+    let told = told.lock().unwrap();
+    // The text once, kept; then every read of the same text tells where the person is, with no
+    // text, and nothing is written for it.
+    assert_eq!(rig.kept().len(), 1);
+    assert_eq!(told[0].text, WORDS);
+    let marks: Vec<_> = told.iter().skip(1).collect();
+    assert!(!marks.is_empty(), "{told:?}");
+    assert!(marks.iter().all(|mark| mark.text.is_empty()));
+    assert!(
+        marks
+            .iter()
+            .all(|mark| (&mark.application, &mark.title) == (&told[0].application, &told[0].title))
+    );
+    assert!(marks.iter().all(|mark| mark.time == told[0].time));
+    assert!(!format!("{marks:?}").contains(WORDS));
+}
+
+#[test]
+fn a_window_that_shows_no_text_tells_its_place_and_stores_none() {
+    let rig = rig();
+    let told: Arc<Mutex<Vec<connectors::ScreenText>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = told.clone();
+    rig.store
+        .set_observer(Arc::new(move |read: &connectors::ScreenText| {
+            seen.lock().unwrap().push(read.clone());
+        }));
+    rig.window.show("  \n");
+    rig.step(0);
+    assert_eq!(rig.step(5), Outcome::Empty);
+    assert!(rig.kept().is_empty());
+    let told = told.lock().unwrap();
+    assert_eq!(told.len(), 1);
+    assert!(told[0].text.is_empty());
+}
+
+#[test]
 fn the_same_text_in_another_window_is_stored() {
     let rig = rig();
     assert_eq!(rig.stored_at(0, 10), vec![5]);

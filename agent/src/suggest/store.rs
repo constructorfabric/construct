@@ -9,8 +9,10 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
+use connectors::SCREEN_TEXT;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::sync::lock;
@@ -54,6 +56,51 @@ pub enum State {
     /// It is not relevant any more: replaced, refused, withdrawn, or done by the person without
     /// Construct. It is in no list, and stays in the file so the same request does not come back.
     Irrelevant,
+}
+
+/// The glyphs a title shows while something goes on (a spinner, a dot that says it is working):
+/// they change with every look and say nothing of where the person is.
+const SPINNERS: &str = "\u{2733}\u{2736}\u{273B}\u{273D}\u{2722}\u{273A}\u{2739}\u{2737}\u{2738}\
+    \u{00B7}\u{2022}\u{25CF}\u{25CB}\u{25D0}\u{25D1}\u{25D2}\u{25D3}\u{23FA}";
+
+/// An unread counter in a title: `(3)`, `[12]`, `(99+)`, `(1,234)`, `(2 new)`, and `3 unread`.
+static COUNTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)[(\[]\s*\d[\d.,]*\s*\+?\s*(?:new|unread|messages?|notifications?)?\s*[)\]]|\b\d[\d.,]*\+?\s+(?:new|unread|messages?|notifications?)\b",
+    )
+    .unwrap_or_else(|_| unreachable!("the pattern is a constant"))
+});
+
+/// `text` as a place: the counters and the spinners a title shows are taken out and the white
+/// space is one space, so that the same window with another unread count is the same place.
+#[must_use]
+pub fn plain_place(text: &str) -> String {
+    let counted = COUNTER.replace_all(text, " ");
+    counted
+        .chars()
+        .map(|c| {
+            if SPINNERS.contains(c) || ('\u{2800}'..='\u{28FF}').contains(&c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What tells a place: the source and, for the text of a window, its place with no counter or
+/// spinner in it. Two places with the same key are the same place.
+#[must_use]
+pub fn place_key(source: &str, session: &str) -> (String, String) {
+    let session = if source == SCREEN_TEXT {
+        plain_place(session)
+    } else {
+        session.to_owned()
+    };
+    (source.to_owned(), session)
 }
 
 /// What can be done about a suggestion.
@@ -398,11 +445,12 @@ impl Suggestions {
     /// When the file cannot be written.
     pub fn seen_again(&self, epoch: u64, id: &str, seen: Seen) -> io::Result<()> {
         self.change(epoch, id, |s| {
-            let here = (&s.source, &s.session) == (&seen.source, &seen.session);
+            let key = place_key(&seen.source, &seen.session);
+            let here = place_key(&s.source, &s.session) == key;
             let known = s
                 .also
                 .iter()
-                .any(|a| (&a.source, &a.session) == (&seen.source, &seen.session));
+                .any(|a| place_key(&a.source, &a.session) == key);
             if matches!(s.state, State::Open | State::Held)
                 && !here
                 && !known
@@ -432,6 +480,25 @@ impl Suggestions {
             if same {
                 return false;
             }
+            // The place it was first seen in stays among the places it was seen in: a record from
+            // there is still no sign that the person left.
+            let old = Seen {
+                source: std::mem::take(&mut s.source),
+                session: std::mem::take(&mut s.session),
+                time: std::mem::take(&mut s.time),
+            };
+            let key = place_key(&with.source, &with.session);
+            if place_key(&old.source, &old.session) != key
+                && !s.also.iter().any(|a| {
+                    place_key(&a.source, &a.session) == place_key(&old.source, &old.session)
+                })
+            {
+                if s.also.len() >= MAX_ALSO {
+                    s.also.remove(0);
+                }
+                s.also.push(old);
+            }
+            s.also.retain(|a| place_key(&a.source, &a.session) != key);
             s.what = with.what;
             s.line = with.line;
             s.quote = with.quote;

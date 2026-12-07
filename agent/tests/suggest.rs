@@ -781,7 +781,7 @@ async fn a_record_of_a_source_the_finder_has_no_code_for_closes_a_suggestion() {
     rig.suggest
         .offer(&turn("claude-app", "m1", 1, "Sent the Q3 numbers to Anna"));
     rig.fake
-        .says(&json!({ "done": [{ "id": request_id, "by": 0 }] }));
+        .says(&json!({ "done": [{ "id": request_id, "by": 0, "verdict": "done" }] }));
     assert_eq!(rig.suggest.pass().await.closed, 1);
     assert_eq!(rig.suggest.store().all()[1].state, State::Irrelevant);
 }
@@ -1104,7 +1104,7 @@ async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
         shown["totals"],
         json!({ "passes": 5, "asked": 4, "new": 1, "known": 1, "closed": 0,
                 "held": 1, "released": 0, "closed_held": 0,
-                "unreadable": 1, "missing": 1, "dropped": 0 })
+                "unreadable": 1, "missing": 1, "dropped": 0, "bad_fields": 0 })
     );
     let text = shown.to_string();
     assert!(!text.contains(secret) && !text.contains("numbers") && !text.contains("Anna"));
@@ -1686,9 +1686,13 @@ async fn a_record_of_the_same_place_or_an_earlier_one_or_a_different_word_releas
     let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
     let moved = |by: usize| json!({ "done": [{ "id": id, "by": by, "verdict": "moved_on" }] });
 
-    // The window it was seen in, read again later: the same place.
-    rig.suggest
-        .offer_window(&window("Zulip", "Presentation", 2, "Another message there"));
+    // The window it was seen in, read again later, with the request still on it: the same place.
+    rig.suggest.offer_window(&window(
+        "Zulip",
+        "Presentation",
+        2,
+        &format!("{ASK}\nAnother message there"),
+    ));
     rig.fake.says(&moved(0));
     assert_eq!(rig.suggest.pass().await.released, 0);
 
@@ -1711,15 +1715,19 @@ async fn a_record_of_the_same_place_or_an_earlier_one_or_a_different_word_releas
     assert_eq!(rig.suggest.store().held_ones().len(), 1);
     assert!(rig.suggest.store().open_ones().is_empty());
 
-    // A place the request was seen in too (the same request, read in another window) is not
-    // "another place" either.
+    // A place the request was seen in too (the same request, read in another window) shows the
+    // request again.
     rig.suggest.offer_window(&window("Slack", "Anna", 3, ASK));
     let mut again = request(0, "Anna", "Send the Q3 numbers by Friday", "Q3 numbers");
     again["same_as"] = json!(id);
     rig.fake.says(&json!({ "suggestions": [again] }));
     assert_eq!(rig.suggest.pass().await.known, 1);
-    rig.suggest
-        .offer_window(&window("Slack", "Anna", 0, "More of that chat"));
+    rig.suggest.offer_window(&window(
+        "Slack",
+        "Anna",
+        0,
+        &format!("{ASK}\nMore of that chat"),
+    ));
     rig.fake.says(&moved(0));
     assert_eq!(rig.suggest.pass().await.released, 0);
 
@@ -2016,4 +2024,399 @@ async fn nothing_of_a_record_goes_to_the_status_when_requests_are_held_and_relea
         !text.contains("Zulip") && !text.contains("parser"),
         "{text}"
     );
+}
+
+// What the person's next place shows, with no new text, a verdict that is not one, a field of
+// the wrong type, and the places a request was seen in.
+
+/// A read of a window whose text has not changed since the last one: its place and the time,
+/// no text.
+fn presence(application: &str, title: &str, minutes_ago: i64) -> ScreenText {
+    window(application, title, minutes_ago, "")
+}
+
+/// A record of a terminal, later than the request.
+fn later_work(rig: &Rig, minutes_ago: i64) {
+    rig.suggest.offer_window(&window(
+        "Terminal",
+        "claude — api",
+        minutes_ago,
+        "Claude Code: refactoring the parser",
+    ));
+}
+
+#[tokio::test]
+async fn a_window_read_with_no_new_text_releases_a_held_request_with_no_call() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    let calls = rig.fake.calls();
+    // An idle terminal whose text is the one already kept: its place and time come, no text.
+    rig.suggest
+        .offer_window(&presence("Terminal", "claude — api", 1));
+    assert!(rig.suggest.store().held_ones().is_empty());
+    let open = rig.suggest.store().open_ones();
+    assert_eq!((open.len(), open[0].id.as_str()), (1, id.as_str()));
+    assert!(open[0].session.starts_with("Zulip"));
+    // Nothing is asked, and the next pass counts what was shown.
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.released, outcome.asked), (1, 0));
+    assert_eq!(rig.fake.calls(), calls);
+    assert_eq!(rig.suggest.status()["last"]["released"], 1);
+    assert_eq!(rig.suggest.status()["totals"]["released"], 1);
+    // It is on the disk, and the pass after counts nothing more.
+    assert_eq!(rig.reopened().store().open_ones().len(), 1);
+    assert_eq!(rig.suggest.pass().await.released, 0);
+}
+
+#[tokio::test]
+async fn a_window_read_with_no_new_text_before_the_request_was_found_releases_it_when_found() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.suggest
+        .offer_window(&window("Zulip", "Presentation", 5, ASK));
+    // The person goes on while the finder has not looked yet.
+    rig.suggest
+        .offer_window(&presence("Terminal", "claude — api", 1));
+    rig.fake.says(&json!({ "suggestions": [request(
+        0, "Anna", "Send the Q3 numbers by Friday", "send me the Q3 numbers"
+    )] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.held, outcome.released), (1, 1, 1));
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+    assert!(rig.suggest.store().held_ones().is_empty());
+}
+
+#[tokio::test]
+async fn a_read_of_the_same_place_an_earlier_time_or_a_place_it_was_seen_in_releases_nothing() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    // The same window with an unread counter in its title.
+    rig.suggest
+        .offer_window(&presence("Zulip", "(3) Presentation", 2));
+    // Another place, but a time before the request.
+    rig.suggest
+        .offer_window(&presence("Terminal", "claude — api", 30));
+    // Another place that is the person's own app, and one read with the switch off.
+    rig.suggest
+        .offer_window(&presence("Construct Browser", "Suggestions", 1));
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+
+    // The same request seen again in a second window: its place too.
+    rig.suggest.offer_window(&window("Slack", "Anna", 3, ASK));
+    let mut again = request(
+        0,
+        "Anna",
+        "Send the Q3 numbers by Friday",
+        "send me the Q3 numbers",
+    );
+    again["same_as"] = json!(id);
+    rig.fake.says(&json!({ "suggestions": [again] }));
+    assert_eq!(rig.suggest.pass().await.known, 1);
+    rig.suggest.offer_window(&presence("Slack", "Anna", 0));
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+    assert!(rig.suggest.store().open_ones().is_empty());
+
+    // Another place and a later time releases it.
+    rig.suggest
+        .offer_window(&presence("Terminal", "claude — api", 0));
+    assert!(rig.suggest.store().held_ones().is_empty());
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn a_window_read_with_no_text_asks_nothing_and_keeps_nothing_when_windows_are_off() {
+    let rig = Rig::new();
+    // The person did not switch the window texts on.
+    rig.suggest
+        .offer_window(&presence("Terminal", "claude — api", 1));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.released), (0, 0));
+    assert_eq!(rig.fake.calls(), 0);
+}
+
+#[tokio::test]
+async fn an_unread_counter_or_a_spinner_in_a_title_does_not_make_another_place() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "(3) Presentation", 5).await;
+    let held = rig.suggest.store().held_ones()[0].clone();
+    // The place keeps no counter.
+    assert!(!held.session.contains("(3)"), "{}", held.session);
+    let moved = || json!({ "done": [{ "id": id, "by": 0, "verdict": "moved_on" }] });
+    // The same window with another count, and with its text changed: still the same place.
+    for (n, title) in [
+        "(4) Presentation",
+        "(12) Presentation",
+        "[2] Presentation",
+        "Presentation",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let minutes = 4 - i64::try_from(n).unwrap();
+        rig.suggest.offer_window(&window(
+            "Zulip",
+            title,
+            minutes.max(1),
+            &format!("{ASK}\nAnother message {n}"),
+        ));
+        rig.fake.says(&moved());
+        assert_eq!(rig.suggest.pass().await.released, 0, "{title}");
+        rig.suggest
+            .offer_window(&presence("Zulip", title, minutes.max(1)));
+    }
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+
+    // A spinner glyph that turns, in a terminal title.
+    let rig = Rig::new();
+    let _ = hold_from_window(&rig, "Terminal", "✳ Claude Code", 5).await;
+    for title in [
+        "✶ Claude Code",
+        "✻ Claude Code",
+        "· Claude Code",
+        "⠙ Claude Code",
+    ] {
+        rig.suggest.offer_window(&presence("Terminal", title, 1));
+    }
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+    // Another conversation of a chat whose title is its name is another title, so another place.
+    rig.suggest
+        .offer_window(&presence("Terminal", "Claude Code — other project", 0));
+    assert!(rig.suggest.store().held_ones().is_empty());
+}
+
+#[tokio::test]
+async fn in_an_application_with_one_title_a_conversation_that_shows_no_request_releases_it() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Slack", "Slack", 5).await;
+    let moved = || json!({ "done": [{ "id": id, "by": 0, "verdict": "moved_on" }] });
+    // The same window and the same title, and still the request on it: it stays held.
+    rig.suggest.offer_window(&window(
+        "Slack",
+        "Slack",
+        3,
+        &format!("{ASK}\nBob: lunch at noon?"),
+    ));
+    rig.fake.says(&moved());
+    assert_eq!(rig.suggest.pass().await.released, 0);
+    // Another conversation in it, which shows the person on other work: shown.
+    rig.suggest.offer_window(&window(
+        "Slack",
+        "Slack",
+        1,
+        "Bob: the deploy finished, the dashboards look fine",
+    ));
+    rig.fake.says(&moved());
+    assert_eq!(rig.suggest.pass().await.released, 1);
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn a_held_request_is_closed_only_by_a_done_or_not_relevant_verdict() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    // No verdict, a null one, an empty one, an unknown word and a verdict of another type: the
+    // request stays held, whatever the record is.
+    let verdicts = [
+        json!({ "id": id, "by": 0 }),
+        json!({ "id": id, "by": 0, "verdict": null }),
+        json!({ "id": id, "by": 0, "verdict": "" }),
+        json!({ "id": id, "by": 0, "verdict": "later" }),
+        json!({ "id": id, "by": 0, "verdict": 5 }),
+        json!({ "id": id, "by": 0, "verdict": false }),
+    ];
+    for (n, verdict) in verdicts.into_iter().enumerate() {
+        // The same place, so that nothing else releases it.
+        rig.suggest.offer_window(&window(
+            "Zulip",
+            "Presentation",
+            4,
+            &format!("{ASK}\nMore {n}"),
+        ));
+        rig.fake.says(&json!({ "done": [verdict] }));
+        let outcome = rig.suggest.pass().await;
+        assert_eq!((outcome.closed, outcome.released), (0, 0), "{n}");
+        assert_eq!(rig.suggest.store().held_ones().len(), 1, "{n}");
+    }
+    // A verdict of a wrong type is a field left off, and counted.
+    assert_eq!(rig.suggest.status()["totals"]["bad_fields"], 2);
+    // The words that close it close it, in any case.
+    for word in ["Done", "NOT-RELEVANT"] {
+        let rig = Rig::new();
+        let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+        rig.suggest
+            .offer(&turn("claude-code", "s5", 1, "I sent Anna the Q3 numbers"));
+        rig.fake
+            .says(&json!({ "done": [{ "id": id, "by": 0, "verdict": word }] }));
+        let outcome = rig.suggest.pass().await;
+        assert_eq!((outcome.closed, outcome.closed_held), (1, 1), "{word}");
+        assert!(rig.suggest.store().held_ones().is_empty());
+        assert!(rig.suggest.store().open_ones().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn moved_on_is_read_in_any_case_with_a_dash_or_a_space() {
+    for word in ["moved_on", "Moved_on", "MOVED-ON", "moved-on", " Moved On "] {
+        let rig = Rig::new();
+        let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+        later_work(&rig, 1);
+        rig.fake
+            .says(&json!({ "done": [{ "id": id, "by": 0, "verdict": word }] }));
+        let outcome = rig.suggest.pass().await;
+        assert_eq!((outcome.released, outcome.closed), (1, 0), "{word}");
+        assert_eq!(rig.suggest.store().open_ones().len(), 1, "{word}");
+    }
+}
+
+#[tokio::test]
+async fn a_record_number_or_a_field_of_the_wrong_type_costs_the_field_not_the_suggestion() {
+    let bad = [
+        json!(-1),
+        json!(false),
+        json!(1.5),
+        json!([1]),
+        json!({ "n": 1 }),
+    ];
+    for field in ["done_by", "moved_on_by"] {
+        for value in &bad {
+            let rig = Rig::new();
+            rig.windows_on();
+            rig.suggest
+                .offer_window(&window("Zulip", "Presentation", 5, ASK));
+            later_work(&rig, 1);
+            let mut item = request(
+                0,
+                "Anna",
+                "Send the Q3 numbers by Friday",
+                "send me the Q3 numbers",
+            );
+            item[field] = value.clone();
+            rig.fake.says(&json!({ "suggestions": [item] }));
+            let outcome = rig.suggest.pass().await;
+            // The request is kept, held, with the field left off.
+            assert_eq!(
+                (
+                    outcome.added,
+                    outcome.held,
+                    outcome.released,
+                    outcome.bad_fields
+                ),
+                (1, 1, 0, 1),
+                "{field} {value}"
+            );
+            assert_eq!(rig.suggest.store().held_ones().len(), 1);
+            assert_eq!(rig.suggest.status()["totals"]["bad_fields"], 1);
+        }
+    }
+    // The other fields of the item are read as before, and a number in a string is the number.
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.suggest
+        .offer_window(&window("Zulip", "Presentation", 5, ASK));
+    later_work(&rig, 1);
+    let mut item = request(
+        0,
+        "Anna",
+        "Send the Q3 numbers by Friday",
+        "send me the Q3 numbers",
+    );
+    item["moved_on_by"] = json!("1");
+    item["changed"] = json!("yes");
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(
+        (outcome.added, outcome.released, outcome.bad_fields),
+        (1, 1, 1)
+    );
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn a_verdict_by_the_same_request_seen_again_in_a_second_window_does_not_release_it() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    // The same request, in other words, in a second window; the answerer finds it again and also
+    // says the person moved on by that very record.
+    rig.suggest.offer_window(&window(
+        "Slack",
+        "Anna",
+        2,
+        "Anna: could you send the Q3 figures today",
+    ));
+    let mut again = request(
+        0,
+        "Anna",
+        "Send the Q3 numbers by Friday",
+        "send the Q3 figures today",
+    );
+    again["same_as"] = json!(id);
+    rig.fake.says(&json!({
+        "suggestions": [again],
+        "done": [{ "id": id, "by": 0, "verdict": "moved_on" }],
+    }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.known, outcome.released), (1, 0));
+    let held = rig.suggest.store().held_ones();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].also.len(), 1);
+    assert!(held[0].also[0].session.starts_with("Slack"));
+}
+
+#[tokio::test]
+async fn a_request_that_is_rewritten_keeps_the_place_it_was_first_seen_in() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    let first = rig.suggest.store().held_ones()[0].session.clone();
+    rig.suggest
+        .offer_window(&window("Slack", "Anna", 2, "Anna: make it the Q4 numbers"));
+    let mut changed = request(
+        0,
+        "Anna",
+        "Send the Q4 numbers by Friday",
+        "make it the Q4 numbers",
+    );
+    changed["same_as"] = json!(id);
+    changed["changed"] = json!(true);
+    rig.fake.says(&json!({ "suggestions": [changed] }));
+    rig.suggest.pass().await;
+    let held = rig.suggest.store().held_ones();
+    assert_eq!(held.len(), 1);
+    assert!(held[0].what.contains("Q4"));
+    assert!(held[0].session.starts_with("Slack"));
+    assert!(
+        held[0].also.iter().any(|a| a.session == first),
+        "{:?}",
+        held[0].also
+    );
+    // The first place is still a place it was seen in: the person there is not gone.
+    rig.suggest
+        .offer_window(&presence("Zulip", "(2) Presentation", 1));
+    rig.suggest.offer_window(&presence("Slack", "Anna", 0));
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+    rig.suggest
+        .offer_window(&presence("Terminal", "claude — api", 0));
+    assert!(rig.suggest.store().held_ones().is_empty());
+}
+
+#[test]
+fn the_pass_runs_every_twenty_seconds_by_default() {
+    assert_eq!(Config::default().every, std::time::Duration::from_secs(20));
+}
+
+#[test]
+fn a_place_has_no_unread_counter_and_no_spinner() {
+    use construct_agent::suggest::store::plain_place;
+    for (title, plain) in [
+        ("(3) Inbox - Gmail", "Inbox - Gmail"),
+        ("Inbox (1,234) - Gmail", "Inbox - Gmail"),
+        ("(99+) Zulip", "Zulip"),
+        ("[2] Anna | Slack", "Anna | Slack"),
+        ("Slack - 3 new messages", "Slack - messages"),
+        ("✳ Claude Code", "Claude Code"),
+        ("⠹ Claude Code", "Claude Code"),
+        ("Plan (v2) review", "Plan (v2) review"),
+        ("Quarter 3 numbers", "Quarter 3 numbers"),
+    ] {
+        assert_eq!(plain_place(title), plain, "{title}");
+    }
 }
