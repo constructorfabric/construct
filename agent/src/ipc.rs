@@ -21,6 +21,10 @@
 //! `memory-match <JSON object>` asks which entry of the profile each name of the Time tracker that
 //! Memory could not match by itself stands for (see `memory_match`): it answers at once, with the
 //! matches kept or `working` while the model is asked.
+//! `recommendations <JSON object>` (`{"days": [...]}`, the last 30 days, as `dashboard-numbers`
+//! takes them) answers up to three recommendations to save time, at least one of them to build a
+//! skill or an agent when recurring work allows it, or an empty list (see `recommendation_cards`):
+//! `state` is `working` while the model is asked.
 //! `dashboard-get` answers the current dashboard document and, when the file does not pass its
 //! type, the error with its place (see `dashboard_document`). `dashboard-hide <JSON object>`,
 //! `dashboard-show <JSON object>` (`{"project": <folder>}`) and `dashboard-rename <JSON object>`
@@ -201,6 +205,7 @@ mod unix {
     use crate::memory_match::Matcher;
     use crate::model::{ModelHealth, ModelState};
     use crate::phone::Service as Phones;
+    use crate::recommendation_cards::Recommender;
     use crate::screen::Screen;
     use crate::settings::{Harness, Settings, Update};
     use crate::suggest::Suggester;
@@ -251,6 +256,7 @@ mod unix {
         phones: Option<Phones>,
         suggest: Option<Suggester>,
         matcher: Option<Matcher>,
+        recommender: Option<Recommender>,
     }
 
     impl Server {
@@ -295,6 +301,7 @@ mod unix {
                 phones: None,
                 suggest: None,
                 matcher: None,
+                recommender: None,
             })
         }
 
@@ -406,6 +413,14 @@ mod unix {
             self
         }
 
+        /// Serve `recommendations` from this recommender. Without it the command answers an
+        /// error.
+        #[must_use]
+        pub fn with_recommender(mut self, recommender: Recommender) -> Self {
+            self.recommender = Some(recommender);
+            self
+        }
+
         /// Serve `memory-match` from this matcher. Without it the command answers an error.
         #[must_use]
         pub fn with_matcher(mut self, matcher: Matcher) -> Self {
@@ -465,6 +480,7 @@ mod unix {
                         let phones = self.phones.clone();
                         let suggest = self.suggest.clone();
                         let matcher = self.matcher.clone();
+                        let recommender = self.recommender.clone();
                         thread::spawn(move || {
                             let shared = Shared {
                                 database: &database,
@@ -485,6 +501,7 @@ mod unix {
                                 phones: phones.as_ref(),
                                 suggest: suggest.as_ref(),
                                 matcher: matcher.as_ref(),
+                                recommender: recommender.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
                                 eprintln!("connection error: {e}");
@@ -616,6 +633,7 @@ mod unix {
         phones: Option<&'a Phones>,
         suggest: Option<&'a Suggester>,
         matcher: Option<&'a Matcher>,
+        recommender: Option<&'a Recommender>,
     }
 
     /// The `screen` row of `status`, with the state of the window text reads as its `text` part.
@@ -776,6 +794,10 @@ mod unix {
                     Err(reason) => error_response(&reason),
                 }
             }
+            ("recommendations", _) => shared.recommender.map_or_else(
+                || error_response("recommendations are not available"),
+                |recommender| recommender.answer(argument),
+            ),
             ("memory-match", _) => shared.matcher.map_or_else(
                 || error_response("memory-match is not available"),
                 |matcher| matcher.answer(argument),

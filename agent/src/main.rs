@@ -169,6 +169,20 @@ fn run() -> std::io::Result<()> {
                 rt.handle().clone(),
             );
             sync_numbers = Some(numbers.clone());
+            // The recommendations of the Time tracker: counted from the tracked time, worded by
+            // the model of the person.
+            let recommender = settings.as_ref().and_then(|settings| {
+                let gateway = construct_agent::activity::label::gateway(settings, &model_state)?;
+                Some(construct_agent::recommendation_cards::Recommender::new(
+                    std::sync::Arc::new(gateway),
+                    numbers.clone(),
+                    rt.handle().clone(),
+                ))
+            });
+            let server = match recommender {
+                Some(recommender) => server.with_recommender(recommender),
+                None => server,
+            };
             let read = numbers.clone();
             let tool = construct_agent::chat::dashboard_view::tool(
                 dashboard.clone(),

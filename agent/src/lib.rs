@@ -67,6 +67,8 @@ pub mod phone;
 #[cfg(unix)]
 pub mod profile_build;
 #[cfg(unix)]
+pub mod recommendation_cards;
+#[cfg(unix)]
 pub mod recommendations;
 pub mod records;
 #[cfg(unix)]
