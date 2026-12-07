@@ -25,6 +25,10 @@
 //! tools outside the app (see `memory_tools`); `claude-memory-get`, `claude-memory-connect` and
 //! `claude-memory-disconnect` add this agent to the person's Claude Code as the server of those
 //! reads, or take it out (see `claude_mcp`).
+//! `recommendations <JSON object>` (`{"days": [...]}`, the last 30 days, as `dashboard-numbers`
+//! takes them) answers up to three recommendations to save time, at least one of them to build a
+//! skill or an agent when recurring work allows it, or an empty list (see `recommendation_cards`):
+//! `state` is `working` while the model is asked.
 //! `dashboard-get` answers the current dashboard document and, when the file does not pass its
 //! type, the error with its place (see `dashboard_document`). `dashboard-hide <JSON object>`,
 //! `dashboard-show <JSON object>` (`{"project": <folder>}`) and `dashboard-rename <JSON object>`
@@ -215,6 +219,7 @@ mod unix {
     use crate::memory_tools::Memory;
     use crate::model::{ModelHealth, ModelState};
     use crate::phone::Service as Phones;
+    use crate::recommendation_cards::Recommender;
     use crate::screen::Screen;
     use crate::settings::{Harness, Settings, Update};
     use crate::suggest::Suggester;
@@ -268,6 +273,7 @@ mod unix {
         matcher: Option<Matcher>,
         memory: Option<Memory>,
         claude_memory: Option<ClaudeMemory>,
+        recommender: Option<Recommender>,
     }
 
     impl Server {
@@ -315,6 +321,7 @@ mod unix {
                 matcher: None,
                 memory: None,
                 claude_memory: None,
+                recommender: None,
             })
         }
 
@@ -434,6 +441,14 @@ mod unix {
             self
         }
 
+        /// Serve `recommendations` from this recommender. Without it the command answers an
+        /// error.
+        #[must_use]
+        pub fn with_recommender(mut self, recommender: Recommender) -> Self {
+            self.recommender = Some(recommender);
+            self
+        }
+
         /// Serve `memory-match` from this matcher. Without it the command answers an error.
         #[must_use]
         pub fn with_matcher(mut self, matcher: Matcher) -> Self {
@@ -511,6 +526,7 @@ mod unix {
                         let matcher = self.matcher.clone();
                         let memory = self.memory.clone();
                         let claude_memory = self.claude_memory.clone();
+                        let recommender = self.recommender.clone();
                         thread::spawn(move || {
                             let shared = Shared {
                                 database: &database,
@@ -534,6 +550,7 @@ mod unix {
                                 matcher: matcher.as_ref(),
                                 memory: memory.as_ref(),
                                 claude_memory: claude_memory.as_ref(),
+                                recommender: recommender.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
                                 eprintln!("connection error: {e}");
@@ -668,6 +685,7 @@ mod unix {
         matcher: Option<&'a Matcher>,
         memory: Option<&'a Memory>,
         claude_memory: Option<&'a ClaudeMemory>,
+        recommender: Option<&'a Recommender>,
     }
 
     /// The answer to `dashboard-render`: the text the chat's tool gives for `arguments`, cut as the
@@ -841,6 +859,10 @@ mod unix {
                     Err(reason) => error_response(&reason),
                 }
             }
+            ("recommendations", _) => shared.recommender.map_or_else(
+                || error_response("recommendations are not available"),
+                |recommender| recommender.answer(argument),
+            ),
             ("memory-match", _) => shared.matcher.map_or_else(
                 || error_response("memory-match is not available"),
                 |matcher| matcher.answer(argument),
