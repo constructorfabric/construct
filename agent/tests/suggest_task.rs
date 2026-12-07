@@ -130,6 +130,7 @@ impl Rig {
             tools: Vec::new(),
         });
         self.suggest.pass().await;
+        suggest_support::show_held(&self.suggest);
     }
 
     fn all(&self) -> Vec<Suggestion> {
@@ -480,6 +481,7 @@ async fn the_answerer_is_told_of_the_task_of_a_known_suggestion() {
             tools: Vec::new(),
         });
         suggest.pass().await;
+        suggest_support::show_held(&suggest);
     }
     let calls = spy.0.lock().unwrap().clone();
     assert!(calls[0].contains("\"task\""), "{}", calls[0]);
