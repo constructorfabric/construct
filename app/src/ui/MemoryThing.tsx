@@ -282,8 +282,8 @@ function Forget({
             size="sm"
             disabled={disabled}
             aria-label={t('MemoryPage.Forget.Aria', { name })}
+            icon={<Trash2 aria-hidden />}
           >
-            <Trash2 aria-hidden />
             {t('MemoryPage.Forget')}
           </Button>
         }
@@ -373,8 +373,8 @@ export function MemoryThing({
         size="sm"
         onClick={onBack}
         className={styles.backLink}
+        icon={<ArrowLeft aria-hidden />}
       >
-        <ArrowLeft aria-hidden />
         {backLabel}
       </Button>
       {notice?.kind === 'failed' && notice.id === id && (
