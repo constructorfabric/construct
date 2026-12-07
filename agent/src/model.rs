@@ -251,11 +251,29 @@ impl ModelGateway {
     }
 }
 
-/// `body` with its `model` set to `model`. A body that is not a JSON object goes on as it is.
+/// The longest answer a call may ask the model for, in tokens. The planner asks for what is left
+/// of its budget for a whole prompt, which a model with a smaller limit for one answer refuses;
+/// this is the gear's default budget, the most a call asked for before it was raised.
+pub const MAX_ANSWER_TOKENS: u64 = 32_000;
+
+/// The fields in which a request asks for the length of the answer.
+const ANSWER_LENGTH: [&str; 2] = ["max_tokens", "max_completion_tokens"];
+
+/// `body` with its `model` set to `model` and an answer length over [`MAX_ANSWER_TOKENS`] cut to
+/// it. A body that is not a JSON object goes on as it is.
 fn with_model(body: Bytes, model: &str) -> Bytes {
     match serde_json::from_slice::<serde_json::Value>(&body) {
         Ok(serde_json::Value::Object(mut map)) => {
             map.insert("model".into(), model.into());
+            for field in ANSWER_LENGTH {
+                if let Some(length) = map.get_mut(field)
+                    && length
+                        .as_u64()
+                        .is_some_and(|asked| asked > MAX_ANSWER_TOKENS)
+                {
+                    *length = MAX_ANSWER_TOKENS.into();
+                }
+            }
             serde_json::to_vec(&map).map_or(body, Bytes::from)
         }
         _ => body,
@@ -466,6 +484,21 @@ fn answer_response(status: StatusCode, body: Bytes) -> Response<Body> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_answer_length_is_cut_and_a_short_one_kept() {
+        let body = |text: &str| {
+            let sent = with_model(Bytes::from(text.to_owned()), "m");
+            serde_json::from_slice::<serde_json::Value>(&sent).unwrap()
+        };
+        let long = body(r#"{"model":"x","max_tokens":128000,"max_completion_tokens":127000}"#);
+        assert_eq!(long["model"], "m");
+        assert_eq!(long["max_tokens"], MAX_ANSWER_TOKENS);
+        assert_eq!(long["max_completion_tokens"], MAX_ANSWER_TOKENS);
+        let short = body(r#"{"max_tokens":500}"#);
+        assert_eq!(short["max_tokens"], 500);
+        assert!(body("{}").get("max_tokens").is_none());
+    }
 
     #[test]
     fn the_key_is_in_no_debug_output() {

@@ -55,7 +55,9 @@ const TOKEN_BYTES: usize = 32;
 /// The service account Construct runs its profile reads and writes as. It is not a person.
 const PROCESSING_IDENTITY: &str = "22222222-0000-4000-8000-000000000001";
 /// The tokens the planner may use on one prompt, over all its rounds. Every round sends the whole
-/// profile, so the gear's default of 32 000 drops almost every prompt once a profile has grown.
+/// profile, so the gear's default of 32 000 drops almost every prompt once a profile has grown. The
+/// planner also asks for this as the length of one answer, which the model gateway cuts to
+/// [`crate::model::MAX_ANSWER_TOKENS`].
 const PLANNER_TOKENS: u64 = 128_000;
 /// The database graph storage keeps its tables in; the agent creates it when it is missing.
 pub const GRAPH_DBNAME: &str = "graph_storage";
