@@ -777,6 +777,9 @@ should point at JDK 17; without it the script looks for one, also in Homebrew.
   and update the pull request if the number would collide or fall behind. Fetch `origin/main`
   and run the upload from a clean checkout of the merged commit. Before uploading, the script checks
   the archive's version and build number against the project and leaves the project file unchanged.
+  Every upload, from a Mac or from CI, tells Apple not to manage the number, so the build shows in
+  TestFlight under exactly the number in the project file and is never renumbered. Choose a number
+  that App Store Connect does not have yet.
   Keep `MARKETING_VERSION` unless the release calls for a new app version. The
   upload uses the App Store Connect API key when `APP_STORE_CONNECT_KEY_PATH` (the `.p8` file, kept
   outside the repository), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID` are all set,

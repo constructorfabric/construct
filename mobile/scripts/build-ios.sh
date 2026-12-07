@@ -131,12 +131,11 @@ testflight() {
 
 upload() {
   local out=build/ios-release
-  local version_options=
   archive "$out" "${auth[@]}"
 
-  if [ "$ci_release" = true ]; then
-    version_options='  <key>manageAppVersionAndBuildNumber</key><false/>'
-  fi
+  # Apple must not renumber the build: with the default, an upload whose number is already taken
+  # (a second upload of the same commit, say) comes back under a different number than the one
+  # chosen in the project file. Every upload, from a Mac or from CI, sends exactly that number.
   cat >"$out/ExportOptions.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -146,7 +145,7 @@ upload() {
   <key>destination</key><string>upload</string>
   <key>teamID</key><string>$team</string>
   <key>signingStyle</key><string>automatic</string>
-$version_options
+  <key>manageAppVersionAndBuildNumber</key><false/>
 </dict>
 </plist>
 EOF
