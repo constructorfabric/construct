@@ -97,7 +97,7 @@ fn uninstall() -> std::io::Result<()> {
 // One sequence of start-up and shutdown steps; split it when a part grows its own logic.
 #[allow(clippy::too_many_lines)]
 fn run() -> std::io::Result<()> {
-    use construct_agent::database::{self, Database, Health, State};
+    use construct_agent::database::{self, Health, State};
     use construct_agent::follow::Stats;
     use construct_agent::host;
     use tokio::signal::unix::{SignalKind, signal};
@@ -405,48 +405,50 @@ fn run() -> std::io::Result<()> {
         };
         tokio::pin!(stop_signal);
         // The start future lives only inside this block, so a signal drops it before
-        // the leftover PostgreSQL is stopped.
+        // the leftover PostgreSQL is stopped. A database that does not start is tried again
+        // with growing pauses, so the host and the activity store start once it is up.
+        let launch = database::Launch::default();
         let started = {
-            let start = Database::start(paths.clone());
-            tokio::select! {
-                res = start => Ok(res),
-                sig = &mut stop_signal => Err(sig),
+            let start = database::start_until_up(&paths, &health, &launch, || {
+                construct_health.fail(database::reason::NO_DATABASE);
+                activity.off(database::reason::NO_DATABASE);
+            });
+            tokio::pin!(start);
+            loop {
+                tokio::select! {
+                    db = &mut start => break Ok(db),
+                    sig = &mut stop_signal => break Err(sig),
+                    // An erasure asked for now has no gear to reset; it is told so at once.
+                    Some(reply) = reset_rx.recv() => {
+                        let _ = reply.send(Err(database::reason::NO_DATABASE.into()));
+                    }
+                }
             }
         };
         let database = match started {
-            Ok(Ok(db)) => {
+            Ok(db) => {
                 health.set(State::Ready);
                 eprintln!("database ready on {}", db.paths().socket_dir.display());
-                Some(db)
-            }
-            Ok(Err(e)) => {
-                health.fail(e.reason());
-                eprintln!("database failed: {e}");
-                None
+                db
             }
             Err(sig) => {
                 eprintln!("{sig} while the database was starting; stopping");
-                database::stop_leftover(&paths).await;
+                database::stop_leftover(&paths, &launch).await;
                 return Ok(());
             }
         };
         // The activity store is a copy of the records, made in a task of its own: the host does
         // not wait for it and a stop signal cancels it. Without it the agent still runs.
-        let activity_task = if let Some(db) = database.as_ref() {
-            start_activity(
-                db,
-                &activity,
-                settings.as_ref().map(|s| (s, &model_state)),
-                &link,
-            )
-            .await
-        } else {
-            activity.off("the database is not running");
-            None
-        };
-        // The Construct host needs the database; without one it does not start.
+        let activity_task = start_activity(
+            &database,
+            &activity,
+            settings.as_ref().map(|s| (s, &model_state)),
+            &link,
+        )
+        .await;
+        // The Construct host needs the database.
         let started = start_construct_until_stopped(
-            database.as_ref(),
+            &database,
             &host_paths,
             (&health, &construct_health),
             settings.as_ref().map(|s| (s, &model_state)),
@@ -458,7 +460,7 @@ fn run() -> std::io::Result<()> {
             Err(sig) => {
                 eprintln!("{sig} while the Construct host was starting; stopped");
                 stop_activity(activity_task).await;
-                stop_all(None, database.as_ref()).await;
+                stop_all(None, Some(&database)).await;
                 return Ok(());
             }
         };
@@ -474,7 +476,7 @@ fn run() -> std::io::Result<()> {
             }));
         }
         let result = loop {
-            let watch = watch_database(database.as_ref(), &health);
+            let watch = watch_database(&database, &health);
             let watch_host = watch_construct(host.as_mut(), &construct_health);
             let reset = tokio::select! {
                 sig = &mut stop_signal => {
@@ -491,7 +493,7 @@ fn run() -> std::io::Result<()> {
             };
             let done = reset_construct(
                 &mut host,
-                database.as_ref(),
+                &database,
                 &host_paths,
                 &construct_health,
                 model,
@@ -501,7 +503,7 @@ fn run() -> std::io::Result<()> {
             let _ = reset.send(done);
         };
         stop_activity(activity_task).await;
-        stop_all(host, database.as_ref()).await;
+        stop_all(host, Some(&database)).await;
         result
     });
     // Only now may the follower stop: it is the last thing running besides the exit.
@@ -909,12 +911,12 @@ fn spawn_follower(
     )
 }
 
-/// [`start_construct`] (no host without a database) until it ends, or until `stop_signal` fires (`Err` with the signal's
+/// [`start_construct`] until it ends, or until `stop_signal` fires (`Err` with the signal's
 /// name) or PostgreSQL stops answering (no host). In both cases the host that was begun is
 /// stopped, and awaited, before this returns, so the caller may stop the database at once.
 #[cfg(unix)]
 async fn start_construct_until_stopped<S>(
-    db: Option<&construct_agent::database::Database>,
+    db: &construct_agent::database::Database,
     paths: &construct_agent::host::Paths,
     (health, construct_health): (
         &construct_agent::database::Health,
@@ -931,10 +933,6 @@ where
 {
     use construct_agent::database::{State, reason};
 
-    let Some(db) = db else {
-        construct_health.fail(reason::NO_DATABASE);
-        return Ok(None);
-    };
     construct_health.set(State::Starting);
     let abort = tokio_util::sync::CancellationToken::new();
     let start = start_construct(db, paths, construct_health, model, &abort);
@@ -947,7 +945,7 @@ where
             Err(sig)
         }
         // `watch_database` reports it; do not wait for the host's own timeout.
-        () = watch_database(Some(db), health) => {
+        () = watch_database(db, health) => {
             abort.cancel();
             stop_all(start.await, None).await;
             construct_health.fail(reason::NO_DATABASE);
@@ -997,7 +995,7 @@ async fn start_construct(
 #[cfg(unix)]
 async fn reset_construct(
     host: &mut Option<construct_agent::host::Host>,
-    db: Option<&construct_agent::database::Database>,
+    db: &construct_agent::database::Database,
     paths: &construct_agent::host::Paths,
     health: &construct_agent::database::Health,
     model: Option<(
@@ -1009,9 +1007,6 @@ async fn reset_construct(
     use construct_agent::database::State;
     use construct_agent::host::GRAPH_DBNAME;
 
-    let Some(db) = db else {
-        return Err("the database is not running".into());
-    };
     link.clear();
     if let Some(old) = host.take()
         && let Err(e) = old.stop().await
@@ -1136,15 +1131,13 @@ async fn stop_activity(task: Option<tokio::task::JoinHandle<()>>) {
 /// itself keeps running.
 #[cfg(unix)]
 async fn watch_database(
-    database: Option<&construct_agent::database::Database>,
+    db: &construct_agent::database::Database,
     health: &construct_agent::database::Health,
 ) {
     use construct_agent::database::reason;
-    if let Some(db) = database {
-        db.watch().await;
-        health.fail(reason::STOPPED_ANSWERING);
-        eprintln!("database failed: PostgreSQL stopped answering");
-    }
+    db.watch().await;
+    health.fail(reason::STOPPED_ANSWERING);
+    eprintln!("database failed: PostgreSQL stopped answering");
     std::future::pending::<()>().await;
 }
 
