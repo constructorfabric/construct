@@ -35,6 +35,9 @@ struct ChatMessagesScreen: View {
                                 ToolRun(run: run, emphasized: emphasized)
                             }
                         }
+                        if state.answering && thread.messages.last?.role == .user {
+                            AnswerStarting()
+                        }
                         if let reply = visibleReply {
                             replyNotice(reply)
                         }
@@ -89,49 +92,102 @@ private struct ChatMessageRow: View {
         switch message.role {
         case .user:
             Text(message.text)
+                .foregroundStyle(ConstructTheme.color(.primaryForeground))
                 .padding(.horizontal, ConstructTheme.Space.large)
                 .padding(.vertical, ConstructTheme.Space.medium)
-                .background {
-                    RoundedRectangle(cornerRadius: ConstructTheme.Radius.large).strokeBorder(
-                        ConstructTheme.color(.borderStrong),
-                        lineWidth: ConstructTheme.ControlSize.stroke
-                    )
-                }
+                .background(
+                    ConstructTheme.color(.primary),
+                    in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.large)
+                )
                 .frame(maxWidth: bubbleWidth, alignment: .trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .foregroundStyle(ConstructTheme.color(.foreground))
         case .assistant:
-            ChatAnswer(text: message.text)
-                .foregroundStyle(ConstructTheme.color(.foreground))
+            HStack(alignment: .top, spacing: ConstructTheme.Space.medium) {
+                AssistantAvatar()
+                ChatAnswer(text: message.text)
+                    .foregroundStyle(ConstructTheme.color(.foreground))
+            }
         case .tool:
-            InlineNotice(text: message.text, icon: "ChatTool", emphasized: emphasized, busy: emphasized)
+            ToolChip(text: message.text, busy: emphasized)
+                .padding(.leading, AssistantAvatar.column)
         }
     }
 }
 
-/// Tool lines in a row: while the answer is on the newest call, the line is that call; then the count of tools.
+/// The round mark that leads an answer.
+private struct AssistantAvatar: View {
+    /// The width an answer's lead takes, so a line under it starts where the answer's text does.
+    static let column = ConstructTheme.ControlSize.tile + ConstructTheme.Space.medium
+
+    var body: some View {
+        FeatureIcon("ChatAssistant", size: ConstructTheme.ControlSize.smallIcon)
+            .foregroundStyle(ConstructTheme.design(.primaryText))
+            .frame(width: ConstructTheme.ControlSize.tile, height: ConstructTheme.ControlSize.tile)
+            .background(ConstructTheme.design(.primarySoft), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// Shown from the send until the answer's first line: the mark of the answer and a spinner.
+private struct AnswerStarting: View {
+    var body: some View {
+        HStack(spacing: ConstructTheme.Space.medium) {
+            AssistantAvatar()
+            ProgressView().controlSize(.small)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Construct is answering")
+    }
+}
+
+/// A tool call as a small pill with its icon, or with a spinner while it is the one the answer is on.
+private struct ToolChip: View {
+    let text: String
+    var busy = false
+
+    var body: some View {
+        HStack(spacing: ConstructTheme.Space.extraSmall) {
+            if busy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: ConstructTheme.ControlSize.smallIcon, height: ConstructTheme.ControlSize.smallIcon)
+                    .accessibilityHidden(true)
+            } else {
+                FeatureIcon("ChatTool", size: ConstructTheme.ControlSize.smallIcon)
+            }
+            Text(text)
+                .font(.system(size: ConstructTheme.TextSize.caption, weight: busy ? .semibold : .regular))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(ConstructTheme.color(.mutedForeground))
+        .padding(.horizontal, ConstructTheme.Space.medium)
+        .padding(.vertical, ConstructTheme.Space.extraSmall)
+        .background(ConstructTheme.color(.muted), in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.large))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Tool lines in a row: while the answer is on the newest call, the pill is that call; then the count of tools. A
+/// touch on the pill shows or hides the lines.
 private struct ToolRun: View {
     let run: ThreadRowTools
     let emphasized: Bool
     @State private var open = false
 
     var body: some View {
-        DisclosureGroup(isExpanded: $open) {
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+            Button { open.toggle() } label: {
+                ToolChip(text: emphasized ? run.lines.last ?? run.summary : run.summary, busy: emphasized)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
                 ForEach(Array(run.lines.enumerated()), id: \.offset) { _, line in
-                    InlineNotice(text: line, icon: "ChatTool")
+                    ToolChip(text: line)
                 }
             }
-            .padding(.top, ConstructTheme.Space.small)
-        } label: {
-            InlineNotice(
-                text: emphasized ? run.lines.last ?? run.summary : run.summary,
-                icon: "ChatTool",
-                emphasized: emphasized,
-                busy: emphasized
-            )
         }
-        .tint(ConstructTheme.color(.mutedForeground))
+        .padding(.leading, AssistantAvatar.column)
     }
 }
 

@@ -13,22 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import cf.construct.mobile.core.model.ConversationOrigin
-import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
-
-@Composable
-fun ChatListMenu(
-    state: ChatState,
-    onDelete: (String) -> Unit,
-) {
-    ChatMenu(
-        enabled =
-            !state.answering && !state.deleting && state.conversations.any { it.origin == ConversationOrigin.PHONE },
-        all = true,
-        deleteReachesComputer = false,
-        onDelete = { onDelete(DELETE_ALL_CONVERSATIONS) },
-    )
-}
 
 /** [deleteReachesComputer]: whether deleting the chat also removes it from the computer, at the next sync. */
 @Composable

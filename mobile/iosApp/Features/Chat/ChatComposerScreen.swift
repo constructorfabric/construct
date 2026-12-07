@@ -8,46 +8,43 @@ struct ChatComposerScreen: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: ConstructTheme.Space.small) {
-            HStack(spacing: ConstructTheme.Space.none) {
-                TextField("Message Construct", text: Binding(get: actions.draft, set: actions.edit), axis: .vertical)
-                    .focused($focused)
-                    .lineLimit(1...5)
-                    .foregroundStyle(ConstructTheme.color(.foreground))
-                    .disabled(!available || !state.modelReady || state.deleting)
-                    .padding(.vertical, ConstructTheme.Space.small)
-                if state.answering {
-                    ChatComposerButton(
-                        title: "Stop",
-                        icon: "ChatStop",
-                        iconSize: ConstructTheme.ControlSize.smallIcon,
-                        enabled: !state.stopping,
-                        filled: false,
-                        action: actions.stop
-                    )
-                }
+        HStack(spacing: ConstructTheme.Space.none) {
+            TextField("Ask Construct…", text: Binding(get: actions.draft, set: actions.edit), axis: .vertical)
+                .focused($focused)
+                .lineLimit(1...5)
+                .foregroundStyle(ConstructTheme.color(.foreground))
+                .disabled(!available || !state.modelReady || state.deleting)
+                .padding(.vertical, ConstructTheme.Space.small)
+            if state.answering {
                 ChatComposerButton(
-                    title: "Send",
-                    icon: "ChatSend",
-                    iconSize: ConstructTheme.ControlSize.sendIcon,
-                    enabled: canSend,
-                    filled: true,
-                    action: send
+                    title: "Stop",
+                    icon: "ChatStop",
+                    iconSize: ConstructTheme.ControlSize.smallIcon,
+                    enabled: !state.stopping,
+                    filled: false,
+                    action: actions.stop
                 )
             }
-            .padding(.leading, ConstructTheme.Space.large)
-            .padding(.trailing, ConstructTheme.Space.extraSmall)
-            .frame(minHeight: ConstructTheme.ControlSize.composer)
-            .overlay {
-                RoundedRectangle(cornerRadius: ConstructTheme.Radius.large)
-                    .strokeBorder(ConstructTheme.color(.borderStrong), lineWidth: ConstructTheme.ControlSize.stroke)
-                    .allowsHitTesting(false)
-            }
-            Text(state.modelName.isEmpty ? "Model: not set" : "Model: \(state.modelName)")
-                .font(.caption)
-                .foregroundStyle(ConstructTheme.color(.mutedForeground))
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
+            ChatComposerButton(
+                title: "Send",
+                icon: "ChatSend",
+                iconSize: ConstructTheme.ControlSize.sendIcon,
+                enabled: canSend,
+                filled: true,
+                action: send
+            )
+        }
+        .padding(.leading, ConstructTheme.Space.large)
+        .padding(.trailing, ConstructTheme.Space.extraSmall)
+        .frame(minHeight: ConstructTheme.ControlSize.touch)
+        .background(
+            ConstructTheme.color(.card),
+            in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.pill)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: ConstructTheme.Radius.pill)
+                .strokeBorder(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
+                .allowsHitTesting(false)
         }
         .padding(.bottom, ConstructTheme.Space.extraSmall)
     }
@@ -81,7 +78,7 @@ private struct ChatComposerButton: View {
                 )
                 .background(ConstructTheme.color(enabled && filled ? .primary : .muted), in: Circle())
                 .overlay {
-                    if !enabled || !filled {
+                    if !filled {
                         Circle().strokeBorder(
                             ConstructTheme.color(.borderStrong),
                             lineWidth: ConstructTheme.ControlSize.stroke

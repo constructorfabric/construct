@@ -7,11 +7,9 @@ data class ChatListActions(
 )
 
 data class ChatThreadActions(
-    val onBack: () -> Unit,
     val onChangeDraft: (String) -> Unit,
     val onSend: (String) -> Unit,
     val onStop: () -> Unit,
     val onRetry: () -> Unit,
-    val onDelete: (String) -> Unit,
     val onOpenSettings: () -> Unit,
 )

@@ -11,6 +11,7 @@ import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.ConversationSummary
+import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.valueOrNull
 import kotlinx.coroutines.CompletableDeferred
@@ -25,8 +26,6 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -43,7 +42,7 @@ class ChatHolderTest {
             holder.stop()
             runCurrent()
 
-            val thread = assertNotNull(holder.state.value.thread)
+            val thread = holder.state.value.thread
             assertEquals(ChatReply.Stopped, thread.reply)
             assertEquals(ChatMessage(ChatRole.ASSISTANT, "Here is "), thread.messages.last())
             assertTrue(thread.messages.any { it.role == ChatRole.TOOL })
@@ -53,16 +52,14 @@ class ChatHolderTest {
             runCurrent()
             assertEquals(
                 thread.id,
-                holder.state.value.thread
-                    ?.id,
+                holder.state.value.thread.id,
             )
             assertTrue(holder.state.value.answering)
             val retriedMessage =
-                holder.state.value.thread
-                    ?.messages
-                    ?.lastOrNull { it.role == ChatRole.USER }
+                holder.state.value.thread.messages
+                    .lastOrNull { it.role == ChatRole.USER }
             assertEquals(ChatMessage(ChatRole.USER, "A new question"), retriedMessage)
-            val messages = assertNotNull(holder.state.value.thread).messages
+            val messages = holder.state.value.thread.messages
             assertEquals(2, messages.count { it.role == ChatRole.USER })
         }
 
@@ -125,18 +122,18 @@ class ChatHolderTest {
             holder.newChat()
             holder.send("Hello")
             runCurrent()
-            val unanswered = assertNotNull(holder.state.value.thread).messages
+            val unanswered = holder.state.value.thread.messages
             assertEquals(listOf(ChatRole.USER, ChatRole.TOOL), unanswered.map { it.role })
 
             holder.retry()
             runCurrent()
-            val failedThread = assertNotNull(holder.state.value.thread)
+            val failedThread = holder.state.value.thread
             assertEquals(unanswered, failedThread.messages)
             assertEquals(ChatReply.Failed("unreachable"), failedThread.reply)
 
             holder.retry()
             runCurrent()
-            val answeredThread = assertNotNull(holder.state.value.thread)
+            val answeredThread = holder.state.value.thread
             assertEquals(unanswered + ChatMessage(ChatRole.ASSISTANT, "An answer"), answeredThread.messages)
         }
 
@@ -172,13 +169,13 @@ class ChatHolderTest {
             holder.newChat()
             holder.send("Hello")
             runCurrent()
-            val failed = assertNotNull(holder.state.value.thread)
+            val failed = holder.state.value.thread
             assertEquals(ChatReply.Failed("cannot save"), failed.reply)
             assertEquals(listOf(user), failed.messages)
 
             holder.retry()
             runCurrent()
-            val answered = assertNotNull(holder.state.value.thread)
+            val answered = holder.state.value.thread
             assertEquals(listOf(user, ChatMessage(ChatRole.ASSISTANT, "Saved answer")), answered.messages)
         }
 
@@ -212,7 +209,7 @@ class ChatHolderTest {
             val state = holder.state.value
             assertFalse(state.answering)
             assertFalse(state.modelReady)
-            val failed = assertNotNull(state.thread)
+            val failed = state.thread
             assertTrue(failed.messages.isEmpty())
             assertEquals(ChatReply.Failed(NO_CHAT_MODEL), failed.reply)
             holder.retry()
@@ -225,7 +222,7 @@ class ChatHolderTest {
             holder.retry()
             runCurrent()
             assertEquals(List(2) { ChatInput("", "Hello") }, inputs)
-            val answered = assertNotNull(holder.state.value.thread)
+            val answered = holder.state.value.thread
             assertEquals("phone-chat", answered.id)
             assertEquals(
                 listOf(ChatMessage(ChatRole.USER, "Hello"), ChatMessage(ChatRole.ASSISTANT, "An answer")),
@@ -275,12 +272,12 @@ class ChatHolderTest {
             val failed = holder.state.value
             assertFalse(failed.answering)
             assertTrue(failed.modelReady)
-            assertEquals(ChatReply.Failed(NO_CHAT_MODEL), failed.thread?.reply)
+            assertEquals(ChatReply.Failed(NO_CHAT_MODEL), failed.thread.reply)
 
             holder.retry()
             runCurrent()
             assertEquals(listOf("Old model", "New model"), modelsUsed)
-            val answered = assertNotNull(holder.state.value.thread)
+            val answered = holder.state.value.thread
             assertEquals(
                 listOf(ChatMessage(ChatRole.USER, "Hello"), ChatMessage(ChatRole.ASSISTANT, "An answer")),
                 answered.messages,
@@ -307,14 +304,16 @@ class ChatHolderTest {
             runCurrent()
             assertEquals(
                 ChatReply.Failed("key refused"),
-                holder.state.value.thread
-                    ?.reply,
+                holder.state.value.thread.reply,
             )
-            assertTrue(assertNotNull(holder.state.value.thread).messages.isEmpty())
+            assertTrue(
+                holder.state.value.thread.messages
+                    .isEmpty(),
+            )
 
             holder.retry()
             runCurrent()
-            val thread = assertNotNull(holder.state.value.thread)
+            val thread = holder.state.value.thread
             assertEquals(listOf("Hello"), thread.messages.filter { it.role == ChatRole.USER }.map { it.text })
             assertEquals(FakeConstruct.CANNED_ANSWER.joinToString(""), thread.messages.last().text)
         }
@@ -329,13 +328,13 @@ class ChatHolderTest {
             assertEquals(ConversationOrigin.COMPUTER, computer.origin)
             holder.open(computer)
             runCurrent()
-            val opened = assertNotNull(holder.state.value.thread)
+            val opened = holder.state.value.thread
             assertFalse(opened.continued)
             assertTrue(opened.messages.any { it.role == ChatRole.TOOL })
 
             holder.send("Carry on from the phone")
             runCurrent()
-            val written = assertNotNull(holder.state.value.thread)
+            val written = holder.state.value.thread
             assertEquals(computer.id, written.id)
             val carriedOn = ChatMessage(ChatRole.USER, "Carry on from the phone")
             assertEquals(opened.messages + carriedOn, written.messages.take(opened.messages.size + 1))
@@ -344,8 +343,8 @@ class ChatHolderTest {
 
             holder.delete(computer.id)
             runCurrent()
-            assertNull(holder.state.value.thread)
-            assertFalse(holder.state.value.threadOpen)
+            assertTrue(holder.state.value.thread.isUntouched)
+            assertFalse(holder.state.value.historyOpen)
             assertFalse(holder.hasChat(computer.id))
         }
 
@@ -356,19 +355,19 @@ class ChatHolderTest {
             val forked = holder.chatFrom(ConversationOrigin.CONTINUED)
             holder.open(forked)
             runCurrent()
-            val opened = assertNotNull(holder.state.value.thread)
+            val opened = holder.state.value.thread
             assertTrue(opened.continued)
             assertTrue(opened.continuedNote.contains("continued on the phone"))
 
             holder.send("More on the phone")
             runCurrent()
-            val written = assertNotNull(holder.state.value.thread)
+            val written = holder.state.value.thread
             assertTrue(written.continued)
             assertTrue(written.messages.any { it == ChatMessage(ChatRole.USER, "More on the phone") })
 
             holder.delete(forked.id)
             runCurrent()
-            assertNull(holder.state.value.thread)
+            assertTrue(holder.state.value.thread.isUntouched)
             assertFalse(holder.hasChat(forked.id))
         }
 
@@ -380,7 +379,6 @@ class ChatHolderTest {
             holder.newChat()
             holder.send("A chat of the phone")
             runCurrent()
-            holder.closeThread()
             runCurrent()
             assertTrue(holder.state.value.hasPhoneChat)
 
@@ -405,27 +403,24 @@ class ChatHolderTest {
                     .first(),
             )
             runCurrent()
-            assertTrue(assertNotNull(holder.state.value.thread).keyNote)
-            holder.closeThread()
+            assertTrue(holder.state.value.thread.keyNote)
 
             holder.newChat()
-            assertTrue(assertNotNull(holder.state.value.thread).keyNote)
+            assertTrue(holder.state.value.thread.keyNote)
             holder.send("The first chat")
             runCurrent()
             assertTrue(holder.state.value.hasPhoneChat)
             // The note stays for the chat it was shown in; it does not go while the person reads it.
-            assertTrue(assertNotNull(holder.state.value.thread).keyNote)
-            holder.closeThread()
+            assertTrue(holder.state.value.thread.keyNote)
 
             holder.newChat()
-            assertFalse(assertNotNull(holder.state.value.thread).keyNote)
-            holder.closeThread()
+            assertFalse(holder.state.value.thread.keyNote)
             holder.open(
                 holder.state.value.conversations
                     .first { it.origin == ConversationOrigin.COMPUTER },
             )
             runCurrent()
-            assertFalse(assertNotNull(holder.state.value.thread).keyNote)
+            assertFalse(holder.state.value.thread.keyNote)
         }
 
     @Test
@@ -437,11 +432,10 @@ class ChatHolderTest {
             assertTrue(holder.state.value.hasWrittenOnPhone)
 
             holder.newChat()
-            assertFalse(assertNotNull(holder.state.value.thread).keyNote)
-            holder.closeThread()
+            assertFalse(holder.state.value.thread.keyNote)
             holder.open(holder.chatFrom(ConversationOrigin.COMPUTER))
             runCurrent()
-            assertFalse(assertNotNull(holder.state.value.thread).keyNote)
+            assertFalse(holder.state.value.thread.keyNote)
         }
 
     @Test
@@ -459,7 +453,7 @@ class ChatHolderTest {
             holder.newChat()
 
             assertTrue(holder.state.value.listLoading)
-            assertTrue(assertNotNull(holder.state.value.thread).keyNote)
+            assertTrue(holder.state.value.thread.keyNote)
         }
 
     @Test
@@ -470,13 +464,175 @@ class ChatHolderTest {
             holder.newChat()
             holder.send("Wait for model setup")
             assertFalse(holder.state.value.modelReady)
-            assertTrue(assertNotNull(holder.state.value.thread).messages.isEmpty())
+            assertTrue(
+                holder.state.value.thread.messages
+                    .isEmpty(),
+            )
 
             settings.saveProvider("https://example.test/v1", "Example model", "sample")
             holder.refresh()
             runCurrent()
             assertTrue(holder.state.value.modelReady)
             assertEquals("Example model", holder.state.value.modelName)
+        }
+
+    @Test
+    fun theChatOpensOnANewChatWithTheListOneStepDown() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope))
+            val state = holder.state.value
+
+            assertTrue(state.thread.isUntouched)
+            assertFalse(state.historyOpen)
+            assertEquals(listOf("c1", "c2"), state.conversations.map { it.id })
+        }
+
+    @Test
+    fun theHistoryOpensOverTheChatAndClosesBackToIt() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope))
+            holder.changeDraft("Half a question")
+
+            holder.openHistory()
+            assertTrue(holder.state.value.historyOpen)
+            holder.closeHistory()
+
+            val state = holder.state.value
+            assertFalse(state.historyOpen)
+            assertTrue(state.thread.isUntouched)
+            assertEquals("Half a question", state.draft)
+        }
+
+    @Test
+    fun theHistoryReadsTheListAgainAsItOpens() =
+        runTest {
+            val fake = FakeConstruct(backgroundScope)
+            var listed = fake.listConversations().valueOrNull().orEmpty()
+            val construct =
+                object : Construct by fake {
+                    override suspend fun listConversations(): Outcome<List<ConversationSummary>> = Outcome.Ok(listed)
+                }
+            val holder = holder(construct)
+            listed = listOf(ConversationSummary("c3", "From the computer", "2026-11-09T10:00:00Z")) + listed
+
+            holder.openHistory()
+            runCurrent()
+
+            assertEquals(
+                listOf("c3", "c1", "c2"),
+                holder.state.value.conversations
+                    .map { it.id },
+            )
+        }
+
+    @Test
+    fun openingAChatFromTheHistoryShowsItAndClosesTheHistory() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope))
+            val computer = holder.chatFrom(ConversationOrigin.COMPUTER)
+            holder.openHistory()
+
+            holder.open(computer)
+            runCurrent()
+
+            val state = holder.state.value
+            assertFalse(state.historyOpen)
+            assertEquals(computer.id, state.thread.id)
+            assertTrue(state.thread.messages.isNotEmpty())
+        }
+
+    @Test
+    fun openingTheChatThatIsShownJustClosesTheHistory() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope))
+            val computer = holder.chatFrom(ConversationOrigin.COMPUTER)
+            holder.open(computer)
+            runCurrent()
+            val shown = holder.state.value.thread
+            holder.openHistory()
+
+            holder.open(computer)
+
+            assertFalse(holder.state.value.historyOpen)
+            assertEquals(shown, holder.state.value.thread)
+        }
+
+    @Test
+    fun aNewChatFromTheHistoryClosesItAndStartsOver() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope))
+            holder.open(holder.chatFrom(ConversationOrigin.COMPUTER))
+            runCurrent()
+            holder.openHistory()
+
+            holder.newChat()
+
+            assertFalse(holder.state.value.historyOpen)
+            assertTrue(holder.state.value.thread.isUntouched)
+        }
+
+    @Test
+    fun theHistoryOpensWhileAnAnswerRunsAndTheAnswerKeepsGoing() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope, deltaDelayMillis = 100))
+            holder.newChat()
+            holder.send("A question")
+            runCurrent()
+            assertTrue(holder.state.value.answering)
+
+            holder.openHistory()
+            holder.open(holder.chatFrom(ConversationOrigin.COMPUTER))
+            holder.newChat()
+
+            val state = holder.state.value
+            assertTrue(state.historyOpen)
+            assertTrue(state.answering)
+            assertEquals(
+                ChatRole.USER,
+                state.thread.messages
+                    .first()
+                    .role,
+            )
+        }
+
+    @Test
+    fun deletingEverythingLeavesTheHistoryOpenOnAnEmptyList() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope))
+            holder.newChat()
+            holder.send("A chat of the phone")
+            runCurrent()
+            runCurrent()
+            assertTrue(holder.state.value.hasPhoneChat)
+            holder.openHistory()
+
+            holder.delete(DELETE_ALL_CONVERSATIONS)
+            runCurrent()
+
+            val state = holder.state.value
+            assertTrue(state.historyOpen)
+            assertFalse(state.hasPhoneChat)
+            assertTrue(state.thread.isUntouched)
+        }
+
+    @Test
+    fun aNewChatNobodyWroteInFollowsTheListForTheNoteAboutTheKey() =
+        runTest {
+            val fake = FakeConstruct(backgroundScope)
+            var listed = fake.listConversations().valueOrNull().orEmpty()
+            val construct =
+                object : Construct by fake {
+                    override suspend fun listConversations(): Outcome<List<ConversationSummary>> = Outcome.Ok(listed)
+                }
+            val holder = holder(construct)
+            assertTrue(holder.state.value.thread.keyNote)
+
+            // A sync brings a chat the phone wrote in before: the key is known to work, so the note goes.
+            listed = listed.map { if (it.id == "c2") it.copy(origin = ConversationOrigin.PHONE) else it }
+            holder.refresh()
+            runCurrent()
+
+            assertFalse(holder.state.value.thread.keyNote)
         }
 
     private fun ChatHolder.chatFrom(origin: ConversationOrigin): ConversationSummary =

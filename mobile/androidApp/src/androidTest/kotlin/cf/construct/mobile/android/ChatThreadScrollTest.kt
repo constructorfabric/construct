@@ -25,10 +25,13 @@ class ChatThreadScrollTest {
         val messages = List(40) { ChatMessage(ChatRole.USER, "Earlier message $it") }
         val thread = mutableStateOf(ChatThread(id = "phone-chat", messages = messages))
         val answering = mutableStateOf(true)
-        val actions = ChatThreadActions({}, {}, {}, {}, {}, {}, {})
+        val actions = ChatThreadActions({}, {}, {}, {}, {})
         compose.setContent {
             ConstructTheme {
-                ChatThreadScreen(ChatState(modelReady = true, answering = answering.value), thread.value, actions)
+                ChatThreadScreen(
+                    ChatState(modelReady = true, answering = answering.value, thread = thread.value),
+                    actions,
+                )
             }
         }
 

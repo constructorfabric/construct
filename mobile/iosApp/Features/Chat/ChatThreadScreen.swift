@@ -1,6 +1,8 @@
 import ConstructShared
 import SwiftUI
 
+/// The chat itself, the first screen of the Chat page: a new chat with its greeting, or the chat that was opened.
+/// The bar has the history button at its start and New chat at its end, and for a saved chat a menu to delete it.
 struct ChatThreadScreen: View {
     let state: ChatState
     let thread: ChatThread
@@ -17,7 +19,7 @@ struct ChatThreadScreen: View {
                     .padding(ConstructTheme.Space.large)
                     .frame(maxHeight: .infinity, alignment: .top)
             } else if thread.messages.isEmpty && thread.reply == nil {
-                newChat
+                ChatWelcomeScreen(name: state.name)
             } else {
                 ChatMessagesScreen(state: state, thread: thread, actions: actions, openSettings: openSettings)
             }
@@ -26,8 +28,14 @@ struct ChatThreadScreen: View {
         .safeAreaInset(edge: .bottom, spacing: ConstructTheme.Space.none) { footer }
         .background(ConstructTheme.color(.background))
         .toolbar {
-            if !thread.id.isEmpty && !thread.loading && !thread.loadFailed {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button(action: actions.openHistory) {
+                    FeatureIcon("ChatHistory")
+                }
+                .accessibilityLabel("Chat history")
+            }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if !thread.id.isEmpty && !thread.loading && !thread.loadFailed {
                     Menu {
                         Button("Delete", role: .destructive) { confirmDelete = true }
                     } label: {
@@ -36,6 +44,11 @@ struct ChatThreadScreen: View {
                     .accessibilityLabel("Conversation actions")
                     .disabled(state.answering || state.deleting)
                 }
+                Button(action: actions.newChat) {
+                    FeatureIcon("ChatNew")
+                }
+                .accessibilityLabel("New chat")
+                .disabled(state.answering || state.deleting)
             }
         }
         .alert("Delete this conversation?", isPresented: $confirmDelete) {
@@ -50,38 +63,6 @@ struct ChatThreadScreen: View {
         let removed = "This removes the conversation and its messages"
         if thread.origin == .phone { return "\(removed)." }
         return "\(removed) from the phone and, at the next sync, from the computer."
-    }
-
-    private var newChat: some View {
-        GeometryReader { space in
-            ScrollView {
-                VStack(spacing: ConstructTheme.Space.small) {
-                    Text("What can I help with?")
-                        .font(.system(size: ConstructTheme.TextSize.heading, weight: .semibold))
-                        .multilineTextAlignment(.center)
-                        .padding(.bottom, ConstructTheme.Space.small)
-                    example("What do you know about me?")
-                    example("I mostly write Rust")
-                }
-                .frame(maxWidth: .infinity, minHeight: space.size.height)
-                .padding(.horizontal, ConstructTheme.Space.large)
-            }
-        }
-    }
-
-    private func example(_ prompt: String) -> some View {
-        Button {
-            actions.send(prompt)
-        } label: {
-            Text(prompt)
-                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
-                .padding(.horizontal, ConstructTheme.Space.large)
-                .frame(minHeight: ConstructTheme.ControlSize.touch)
-                .background {
-                    Capsule().strokeBorder(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
-                }
-        }
-        .disabled(!state.modelReady || state.answering || state.deleting)
     }
 
     private var footer: some View {

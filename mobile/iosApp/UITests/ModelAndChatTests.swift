@@ -56,21 +56,24 @@ final class ModelAndChatTests: ModelChatTestCase {
             .stream("Another answer.", pause: 0)
         ])
         app.launch()
+        assertNewChat()
+        openHistory()
         XCTAssertTrue(chat("Plan my week").waitForExistence(timeout: 10))
         newChat()
-        assertText("No model is set yet. Set one in Settings to chat.")
+        assertText(noModel)
         shot("chat-nomodel")
 
         app.buttons["Open Settings"].tap()
         openModel()
         setUpModel(address: address)
         app.tabBars.buttons["Chat"].tap()
-        assertText("Model: \(model)")
-        shot("chat-new")
+        assertNewChat()
+        XCTAssertTrue(app.staticTexts[noModel].waitForNonExistence(timeout: 10))
+        shotInBothAppearances("chat-new")
         send("Stop this answer")
         assertText("A partial answer.")
-        XCTAssertNotEqual(app.textFields["Message Construct"].value as? String, "Stop this answer")
-        shot("chat-answering")
+        XCTAssertNotEqual(app.textFields["Ask Construct…"].value as? String, "Stop this answer")
+        shotInBothAppearances("chat-answering")
         app.buttons["Stop"].tap()
         assertText("Stopped. The part that was written is kept.")
         assertText("A partial answer.")
@@ -79,20 +82,35 @@ final class ModelAndChatTests: ModelChatTestCase {
         app.buttons["Try again"].tap()
         assertText("A complete answer.")
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
-        shot("chat-thread")
-        app.buttons["Conversation actions"].tap()
-        app.buttons["Delete"].tap()
-        app.alerts.buttons["Delete"].tap()
-        XCTAssertTrue(chat("Plan my week").waitForExistence(timeout: 10))
-        XCTAssertFalse(chat("Stop this answer").exists)
+        shotInBothAppearances("chat-thread")
+        deleteTheOpenChat()
 
         newChat()
         send("Delete this too")
         assertText("Another answer.")
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
-        app.navigationBars.buttons["Chat"].tap()
-        assertCompactList(newest: "Delete this too")
-        shot("chat-list")
+        openHistory()
+        assertNewestFirst("Delete this too")
+        shotInBothAppearances("chat-list")
+        deleteAllChatsOfThePhone()
+        settingsTab()
+        app.buttons["Remove key"].tap()
+        XCTAssertTrue(app.buttons["Remove key"].waitForNonExistence(timeout: 10))
+    }
+
+    /// Deleting the chat that is open leaves a new chat, and the history no longer has the deleted one.
+    private func deleteTheOpenChat() {
+        app.buttons["Conversation actions"].tap()
+        app.buttons["Delete"].tap()
+        app.alerts.buttons["Delete"].tap()
+        assertNewChat()
+        openHistory()
+        XCTAssertTrue(chat("Plan my week").waitForExistence(timeout: 10))
+        XCTAssertFalse(chat("Stop this answer").exists)
+    }
+
+    /// Delete all, from the menu of the history, removes the chats of the phone and keeps the ones of the computer.
+    private func deleteAllChatsOfThePhone() {
         app.buttons["Chat actions"].tap()
         app.buttons["Delete all"].tap()
         XCTAssertTrue(app.alerts["Delete all conversations?"].waitForExistence(timeout: 5))
@@ -100,14 +118,12 @@ final class ModelAndChatTests: ModelChatTestCase {
         app.alerts.buttons["Yes, delete all"].tap()
         XCTAssertTrue(chat("Delete this too").waitForNonExistence(timeout: 10))
         XCTAssertTrue(chat("Plan my week").exists)
-        settingsTab()
-        app.buttons["Remove key"].tap()
-        XCTAssertTrue(app.buttons["Remove key"].waitForNonExistence(timeout: 10))
     }
 
     func testChatShowsProviderReasons() throws {
         let address = try serve([])
         app.launch()
+        openHistory()
         XCTAssertTrue(chat("What do you know about me?").waitForExistence(timeout: 10))
 
         settingsTab()
@@ -126,7 +142,7 @@ final class ModelAndChatTests: ModelChatTestCase {
         app.buttons["Save"].tap()
         assertText("Saved.")
         app.tabBars.buttons["Chat"].tap()
-        assertText("Model: missing-model")
+        XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
         app.buttons["Try again"].tap()
         assertText("The provider has no model with this name.", timeout: 40)
         XCTAssertEqual(app.scrollViews.staticTexts.matching(identifier: "Check the key").count, 1)
@@ -140,12 +156,15 @@ final class ModelAndChatTests: ModelChatTestCase {
     func testEmptyCopyShowsTheNewChatAction() {
         app.launchEnvironment["CONSTRUCT_UI_TEST_EMPTY_COPY"] = "1"
         app.launch()
-        assertText("No chats yet")
+        assertNewChat()
         assertText(keyNote)
         shotInBothAppearances("chat-empty-key-note")
+        openHistory()
+        assertText("No chats yet")
+        assertText(keyNote)
         shot("chat-empty")
         app.buttons["new-chat-empty-state"].tap()
-        assertText("What can I help with?")
+        assertNewChat()
     }
 
     func testUnreachableProviderOffersSettingsAndChatReflectsKeyRemoval() throws {
@@ -157,27 +176,26 @@ final class ModelAndChatTests: ModelChatTestCase {
         fillModel(address: address)
         app.buttons["Save"].tap()
         app.tabBars.buttons["Chat"].tap()
-        newChat()
-        assertText("Model: \(model)")
+        assertNewChat()
         send("Check the address")
         assertText("Nothing answered at the model address.", timeout: 40)
         app.buttons["Open Settings"].tap()
         openModel()
         app.buttons["Remove key"].tap()
         app.tabBars.buttons["Chat"].tap()
-        assertText("No model is set yet. Set one in Settings to chat.")
+        assertText(noModel)
     }
 
-    private func assertCompactList(newest title: String) {
+    /// The history has the chat of the phone above the chat of the computer, each marked with the device it was
+    /// written on for VoiceOver.
+    private func assertNewestFirst(_ title: String) {
         let phoneChat = chat(title)
         let desktopChat = chat("What do you know about me?")
         XCTAssertTrue(phoneChat.waitForExistence(timeout: 10))
         XCTAssertTrue(desktopChat.exists)
         XCTAssertTrue(phoneChat.label.contains("This phone"))
         XCTAssertTrue(desktopChat.label.contains("Desktop"))
-        let rowSpacing = desktopChat.frame.minY - phoneChat.frame.minY
-        XCTAssertGreaterThan(rowSpacing, 0)
-        XCTAssertLessThan(rowSpacing, 80)
+        XCTAssertGreaterThan(desktopChat.frame.minY, phoneChat.frame.minY)
     }
 
     private static let toolCall = """

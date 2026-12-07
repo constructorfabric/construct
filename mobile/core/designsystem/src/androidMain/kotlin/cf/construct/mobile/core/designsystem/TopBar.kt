@@ -24,9 +24,9 @@ import androidx.compose.ui.unit.dp
 private val barHeight = 56.dp
 
 /**
- * The top bar of the design: a Back arrow when [onBack] is given and the [actions] at the end. No title is drawn,
- * as on no page of the design: the tab bar says where the person is. The [title] is kept for TalkBack, as a
- * heading. A page has a bar only when it has a Back arrow or actions.
+ * The top bar of the design: a Back arrow when [onBack] is given, then the [leading] actions, and the [actions] at the
+ * end. No title is drawn, as on no page of the design: the tab bar says where the person is. The [title] is kept for
+ * TalkBack, as a heading. A page has a bar only when it has a Back arrow or actions.
  */
 @Composable
 fun DesignTopBar(
@@ -34,6 +34,7 @@ fun DesignTopBar(
     title: String? = null,
     onBack: (() -> Unit)? = null,
     statusBarInset: Boolean = false,
+    leading: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val inset = if (statusBarInset) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier
@@ -45,6 +46,7 @@ fun DesignTopBar(
             if (onBack != null) {
                 DesignIconButton(DesignIcons.back, "Back", onBack, tint = MaterialTheme.colorScheme.onBackground)
             }
+            leading()
             // As tall as the bar: a node with no height is not on screen, and TalkBack skips it.
             Spacer(
                 Modifier.weight(1f).fillMaxHeight().semantics {

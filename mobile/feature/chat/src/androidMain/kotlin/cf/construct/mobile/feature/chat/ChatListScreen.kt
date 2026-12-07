@@ -1,5 +1,6 @@
 package cf.construct.mobile.feature.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,30 +13,34 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cf.construct.mobile.core.designsystem.DesignCard
+import cf.construct.mobile.core.designsystem.Design
 import cf.construct.mobile.core.designsystem.SmallControls
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.model.ConversationOrigin
 import cf.construct.mobile.core.model.ConversationSummary
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 
 @Composable
 fun ChatListScreen(
@@ -74,48 +79,85 @@ private fun ConversationList(
     state: ChatState,
     actions: ChatListActions,
 ) {
+    val groups = remember(state.conversations) { historyGroups(state.conversations) }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            contentPadding =
-                PaddingValues(
-                    start = Spacing.L.dp,
-                    end = Spacing.L.dp,
-                    top = Spacing.S.dp,
-                    bottom = chatFabClearance,
-                ),
-            verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
-        ) {
-            items(state.conversations, key = { it.id }) { summary ->
-                val active = state.thread?.id == summary.id
-                DesignCard {
-                    ConversationRow(
-                        summary = summary,
-                        answering = state.answering && active,
-                        enabled = !state.deleting && (!state.answering || active),
-                        onClick = { actions.onOpen(summary) },
-                    )
+        Column(Modifier.fillMaxSize()) {
+            if (state.deleteFailed) {
+                ChatNotice(
+                    "The conversations could not be deleted.",
+                    modifier = Modifier.padding(horizontal = Spacing.L.dp, vertical = Spacing.S.dp),
+                    error = true,
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding =
+                    PaddingValues(start = Spacing.L.dp, end = Spacing.L.dp, bottom = chatFabClearance),
+            ) {
+                for ((group, chats) in groups) {
+                    item(key = "group-${group.name}") { GroupHeader(group.label) }
+                    // One card a group, drawn a row at a time so a long history is not all made at once.
+                    itemsIndexed(chats, key = { _, summary -> summary.id }) { index, summary ->
+                        val active = state.thread.id == summary.id
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape(first = index == 0, last = index == chats.lastIndex))
+                                .background(MaterialTheme.colorScheme.surface),
+                        ) {
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    Modifier.padding(horizontal = Spacing.L.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
+                            ConversationRow(
+                                summary = summary,
+                                answering = state.answering && active,
+                                enabled = !state.deleting && (!state.answering || active),
+                                onClick = { actions.onOpen(summary) },
+                            )
+                        }
+                    }
                 }
             }
         }
         if (!state.answering && !state.deleting) {
-            FloatingActionButton(
+            ExtendedFloatingActionButton(
                 onClick = actions.onNew,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.L.dp),
                 shape = MaterialTheme.shapes.large,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Icon(ChatIcons.plus, contentDescription = "New chat")
-            }
-        }
-        if (state.deleteFailed) {
-            ChatNotice(
-                "The conversations could not be deleted.",
-                modifier = Modifier.align(Alignment.BottomStart).padding(Spacing.L.dp),
-                error = true,
+                icon = { Icon(ChatIcons.compose, contentDescription = null) },
+                text = { Text("New chat", fontWeight = FontWeight.SemiBold) },
             )
         }
     }
+}
+
+@Composable
+private fun GroupHeader(label: String) {
+    Text(
+        label,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = Spacing.XS.dp, top = Spacing.L.dp, bottom = Spacing.S.dp)
+                .semantics { heading() },
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+private fun cardShape(
+    first: Boolean,
+    last: Boolean,
+): RoundedCornerShape {
+    val top = if (first) CornerSize(Design.radius) else ZeroCornerSize
+    val bottom = if (last) CornerSize(Design.radius) else ZeroCornerSize
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomEnd = bottom, bottomStart = bottom)
 }
 
 @Composable
@@ -127,32 +169,27 @@ private fun ConversationRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    Column(
+    val origin = originLabel(summary.origin)
+    Row(
         Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
+            // Where the chat was started is not drawn, but a screen reader still says it.
+            .semantics { stateDescription = origin }
             .padding(horizontal = Spacing.L.dp, vertical = Spacing.M.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
-        ) {
+        Column(Modifier.weight(1f)) {
             Text(
                 summary.title.ifBlank { "Untitled" },
-                modifier = Modifier.weight(1f),
-                style = type.titleMedium,
+                style = type.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(chatDate(summary.time), style = type.bodySmall, color = scheme.onSurfaceVariant)
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
-        ) {
             if (answering) {
                 Row(
-                    Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.XS.dp),
                 ) {
@@ -162,32 +199,23 @@ private fun ConversationRow(
             } else {
                 Text(
                     summary.preview.replace('\n', ' '),
-                    modifier = Modifier.weight(1f),
                     style = type.bodyMedium,
                     color = scheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = PREVIEW_LINES,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            OriginLabel(summary.origin)
         }
+        Text(chatDate(summary.time), style = type.bodyMedium, color = scheme.onSurfaceVariant)
     }
 }
 
-@Composable
-private fun OriginLabel(origin: ConversationOrigin) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
-    val (icon, label) =
-        when (origin) {
-            ConversationOrigin.PHONE -> ChatIcons.phone to "This phone"
-            ConversationOrigin.COMPUTER -> ChatIcons.computer to "Desktop"
-            ConversationOrigin.CONTINUED -> ChatIcons.phone to "Continued"
-        }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
-        Icon(icon, null, Modifier.size(SmallControls.icon), tint = color)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = color)
+private fun originLabel(origin: ConversationOrigin): String =
+    when (origin) {
+        ConversationOrigin.PHONE -> "This phone"
+        ConversationOrigin.COMPUTER -> "Desktop"
+        ConversationOrigin.CONTINUED -> "Continued"
     }
-}
 
 @Composable
 private fun EmptyChats(
@@ -210,25 +238,10 @@ private fun EmptyChats(
         )
         ChatNotice(keyNote)
         OutlinedButton(onClick = onNew, modifier = Modifier.heightIn(min = SmallControls.action)) {
-            Icon(ChatIcons.plus, null, Modifier.size(SmallControls.icon))
+            Icon(ChatIcons.compose, null, Modifier.size(SmallControls.icon))
             Text("New chat", Modifier.padding(start = Spacing.S.dp))
         }
     }
 }
 
-private val chatDateFormat = DateTimeFormatter.ofPattern("EEE, MMM d")
-private val chatWeekdayFormat = DateTimeFormatter.ofPattern("EEE")
-
-private fun chatDate(time: String): String =
-    try {
-        val today = LocalDate.now()
-        val date = Instant.parse(time).atZone(ZoneId.systemDefault()).toLocalDate()
-        when {
-            date == today -> "Today"
-            date == today.minusDays(1) -> "Yesterday"
-            date in today.minusWeeks(1)..today -> date.format(chatWeekdayFormat)
-            else -> date.format(chatDateFormat)
-        }
-    } catch (_: DateTimeParseException) {
-        time
-    }
+private const val PREVIEW_LINES = 2

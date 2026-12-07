@@ -2,6 +2,21 @@ import Combine
 import ConstructShared
 import SwiftUI
 
+/// What the chat page does for its screens: the chat itself, the history one step below it and the composer.
+struct ChatActions {
+    let newChat: () -> Void
+    let open: (ConversationSummary) -> Void
+    let openHistory: () -> Void
+    let closeHistory: () -> Void
+    let refresh: () -> Void
+    let draft: () -> String
+    let edit: (String) -> Void
+    let send: (String) -> Void
+    let stop: () -> Void
+    let retry: () -> Void
+    let delete: (String) -> Void
+}
+
 struct ChatPage: View {
     @StateObject private var model: ChatPageModel
     let active: Bool
@@ -38,17 +53,12 @@ private struct ChatNavigation: View {
     let openSettings: () -> Void
 
     var body: some View {
-        ChatListScreen(state: state.value, actions: actions)
+        ChatThreadScreen(state: state.value, thread: state.value.thread, actions: actions, openSettings: openSettings)
             .navigationDestination(isPresented: Binding(
-                get: { state.value.threadOpen },
-                set: { if !$0 { actions.close() } }
+                get: { state.value.historyOpen },
+                set: { if !$0 { actions.closeHistory() } }
             )) {
-                if let thread = state.value.thread {
-                    ChatThreadScreen(state: state.value, thread: thread, actions: actions, openSettings: openSettings)
-                        .navigationTitle(thread.title.isEmpty ? "New chat" : thread.title)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar(.hidden, for: .tabBar)
-                }
+                ChatHistoryScreen(state: state.value, actions: actions)
             }
             .onChange(of: active) { if $0 { actions.refresh() } }
     }
@@ -77,7 +87,8 @@ private final class ChatPageModel: ObservableObject {
         ChatActions(
             newChat: { [holder] in holder.doNewChat() },
             open: { [holder] in holder.open(summary: $0) },
-            close: { [holder] in holder.closeThread() },
+            openHistory: { [holder] in holder.openHistory() },
+            closeHistory: { [holder] in holder.closeHistory() },
             refresh: { [holder] in holder.refresh() },
             draft: { [holder] in holder.state.value.draft },
             edit: { [holder] in holder.changeDraft(text: $0) },

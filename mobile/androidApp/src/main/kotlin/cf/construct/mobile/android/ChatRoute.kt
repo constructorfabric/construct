@@ -1,6 +1,11 @@
 package cf.construct.mobile.android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -8,13 +13,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.keys.ModelSettingsStore
+import cf.construct.mobile.feature.chat.ChatBarActions
+import cf.construct.mobile.feature.chat.ChatHistoryButton
 import cf.construct.mobile.feature.chat.ChatHolder
 import cf.construct.mobile.feature.chat.ChatListActions
-import cf.construct.mobile.feature.chat.ChatListMenu
 import cf.construct.mobile.feature.chat.ChatListScreen
 import cf.construct.mobile.feature.chat.ChatThreadActions
 import cf.construct.mobile.feature.chat.ChatThreadScreen
@@ -38,12 +45,10 @@ internal fun ChatRoute(
     val actions =
         remember(chat) {
             ChatThreadActions(
-                onBack = chat.holder::closeThread,
                 onChangeDraft = chat.holder::changeDraft,
                 onSend = chat.holder::send,
                 onStop = chat.holder::stop,
                 onRetry = chat.holder::retry,
-                onDelete = chat.holder::delete,
                 onOpenSettings = openSettings,
             )
         }
@@ -51,31 +56,34 @@ internal fun ChatRoute(
         fromChat = false
         selected = Page.Chat
     }
+    val onChat = selected == Page.Chat
+    // The list of chats is one step down from the chat: Back goes to the chat.
+    val inHistory = onChat && state.historyOpen
+    BackHandler(enabled = inHistory, onBack = chat.holder::closeHistory)
 
-    val thread = state.thread
-    if (selected == Page.Chat && state.threadOpen && thread != null) {
-        BackHandler(onBack = actions.onBack)
-        ChatThreadScreen(state, thread, actions)
-    } else {
-        AppFrame(
-            sync = sync,
-            onTryAgain = onTryAgain,
-            selected = selected,
-            onSelect = {
-                fromChat = false
-                selected = it
-            },
-            hasActions = selected == Page.Chat,
-            pageActions = {
-                if (selected == Page.Chat) ChatListMenu(state, chat.holder::delete)
-            },
-            computerContent = computerContent,
-        ) { page, openComputer ->
-            if (page == Page.Chat) {
-                ChatListScreen(state, chat.listActions)
-            } else {
-                otherPage(page, openComputer)
+    AppFrame(
+        sync = sync,
+        onTryAgain = onTryAgain,
+        selected = selected,
+        onSelect = {
+            fromChat = false
+            selected = it
+        },
+        hasActions = onChat,
+        onPageBack = chat.holder::closeHistory.takeIf { inHistory },
+        pageTitle = "History".takeIf { inHistory },
+        pageLeading = { if (onChat && !inHistory) ChatHistoryButton(chat.holder::openHistory) },
+        pageActions = { if (onChat) ChatBarActions(state, chat.holder::newChat, chat.holder::delete) },
+        computerContent = computerContent,
+    ) { page, openComputer ->
+        if (page == Page.Chat) {
+            // The tabs below already keep the page off the navigation bar: what it pads for the keyboard is only
+            // the part of the keyboard that is over the page.
+            Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.navigationBars)) {
+                if (state.historyOpen) ChatListScreen(state, chat.listActions) else ChatThreadScreen(state, actions)
             }
+        } else {
+            otherPage(page, openComputer)
         }
     }
 }

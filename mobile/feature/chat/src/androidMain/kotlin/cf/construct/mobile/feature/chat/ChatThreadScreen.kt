@@ -1,28 +1,35 @@
 package cf.construct.mobile.feature.chat
 
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -34,32 +41,38 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cf.construct.mobile.core.designsystem.DesignTopBar
 import cf.construct.mobile.core.designsystem.SmallControls
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
-import cf.construct.mobile.core.model.ConversationOrigin
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
+/**
+ * The chat the Chat page opens on: a welcome for a new chat, else the messages, with the composer below. The bar
+ * over it belongs to the page's frame, which has the chat's actions.
+ */
 @Composable
 fun ChatThreadScreen(
     state: ChatState,
-    thread: ChatThread,
     actions: ChatThreadActions,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
-        modifier = modifier,
-        topBar = { ThreadBar(state, thread, actions) },
-        bottomBar = { ThreadFooter(state, thread, actions) },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+    val thread = state.thread
+    Column(modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 thread.loading -> {
                     ChatLoading("Loading the conversation", Modifier.align(Alignment.Center))
@@ -73,12 +86,8 @@ fun ChatThreadScreen(
                     )
                 }
 
-                thread.messages.isEmpty() && thread.reply == null -> {
-                    NewThread(
-                        canSend = state.modelReady,
-                        onSend = actions.onSend,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                thread.isUntouched -> {
+                    Welcome(state.name, Modifier.align(Alignment.Center))
                 }
 
                 else -> {
@@ -86,30 +95,8 @@ fun ChatThreadScreen(
                 }
             }
         }
+        ThreadFooter(state, thread, actions)
     }
-}
-
-@Composable
-private fun ThreadBar(
-    state: ChatState,
-    thread: ChatThread,
-    actions: ChatThreadActions,
-) {
-    DesignTopBar(
-        title = thread.title.ifBlank { "New chat" },
-        onBack = actions.onBack,
-        statusBarInset = true,
-        actions = {
-            if (thread.id.isNotEmpty() && !thread.loadFailed) {
-                ChatMenu(
-                    enabled = !state.answering && !state.deleting && !thread.loading,
-                    all = false,
-                    deleteReachesComputer = thread.origin != ConversationOrigin.PHONE,
-                    onDelete = { actions.onDelete(thread.id) },
-                )
-            }
-        },
-    )
 }
 
 @Composable
@@ -121,9 +108,8 @@ private fun ThreadFooter(
     Column(
         Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = Spacing.L.dp),
+            .padding(start = Spacing.L.dp, end = Spacing.L.dp, top = Spacing.XS.dp, bottom = Spacing.S.dp),
     ) {
         if (!state.modelReady && !thread.loading && !thread.loadFailed) {
             val notice = if (state.modelReadFailed) "The model settings could not be read." else NO_MODEL_TEXT
@@ -141,31 +127,32 @@ private fun ThreadFooter(
     }
 }
 
+/** What a new chat opens on: the logo, the day, and a greeting by the part of the day. */
 @Composable
-private fun NewThread(
-    canSend: Boolean,
-    onSend: (String) -> Unit,
+private fun Welcome(
+    name: String,
     modifier: Modifier,
 ) {
+    // Read when the welcome is drawn: a chat left open over midnight says the new day once it is opened again.
+    val now = remember { LocalDateTime.now() }
     Column(
         modifier.padding(Spacing.L.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.S.dp),
     ) {
+        Image(painterResource(R.drawable.chat_logo_mark), contentDescription = null, modifier = Modifier.size(chatLogo))
         Text(
-            "What can I help with?",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(bottom = Spacing.S.dp),
+            now.format(dayFormat),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        for (example in listOf("What do you know about me?", "I mostly write Rust")) {
-            OutlinedButton(
-                onClick = { onSend(example) },
-                enabled = canSend,
-                modifier = Modifier.heightIn(min = SmallControls.action),
-            ) { Text(example) }
-        }
+        Text(
+            greeting(now.hour, name),
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -178,13 +165,8 @@ private fun ThreadMessages(
     val list = rememberLazyListState()
     val messages = thread.messages
     val reply = thread.reply.takeUnless { (it as? ChatReply.Failed)?.modelMissing == true && !state.modelReady }
-    val newestRow =
-        when {
-            state.deleteFailed -> "delete"
-            reply != null -> "reply"
-            messages.isNotEmpty() -> messages.lastIndex
-            else -> null
-        }
+    val typing = isTyping(state, messages)
+    val newestRow = newestRow(state, reply, messages)
     var previousNewestRow by remember { mutableStateOf(newestRow) }
     SideEffect {
         // Override the previous row's key for the next layout only if the reader was at the newest end.
@@ -208,6 +190,9 @@ private fun ThreadMessages(
             if (reply != null) {
                 item("reply") { ReplyNotice(reply, state.modelReady, actions) }
             }
+            if (typing) {
+                item("typing") { TypingAnswer() }
+            }
             // A row's first message is its identity: messages are only ever added at the end or grown.
             items(threadRows(messages).asReversed(), key = { row -> row.first }) { row ->
                 ThreadRowItem(row, emphasized = isMoving(row, messages, state.answering))
@@ -219,6 +204,25 @@ private fun ThreadMessages(
         }
     }
 }
+
+/** The answer has started, but nothing of it is there yet: the person's message is still the newest line. */
+private fun isTyping(
+    state: ChatState,
+    messages: List<ChatMessage>,
+): Boolean = state.answering && messages.lastOrNull()?.role == ChatRole.USER
+
+/** The key or index of the row at the newest end, so the list knows when something new came in. */
+private fun newestRow(
+    state: ChatState,
+    reply: ChatReply?,
+    messages: List<ChatMessage>,
+): Any? =
+    when {
+        state.deleteFailed -> "delete"
+        reply != null -> "reply"
+        messages.isNotEmpty() -> messages.lastIndex
+        else -> null
+    }
 
 @Composable
 private fun ThreadRowItem(
@@ -250,11 +254,14 @@ private fun ThreadMessage(
         }
 
         ChatRole.ASSISTANT -> {
-            MarkdownAnswer(message.text)
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
+                AssistantAvatar()
+                Box(Modifier.weight(1f)) { MarkdownAnswer(message.text) }
+            }
         }
 
         ChatRole.TOOL -> {
-            ChatNotice(message.text, icon = ChatIcons.tool, emphasized = emphasized, busy = emphasized)
+            ToolChip(message.text, Modifier.padding(start = answerIndent), busy = emphasized)
         }
     }
 }
@@ -266,27 +273,26 @@ private fun ToolRun(
     emphasized: Boolean,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
-        ChatNotice(
-            if (emphasized) row.lines.last() else row.summary,
-            modifier =
-                Modifier
-                    .heightIn(min = SmallControls.action)
-                    .toggleable(value = open, role = Role.Button, onValueChange = { open = it }),
-            icon = if (open) ChatIcons.unfolded else ChatIcons.folded,
-            emphasized = emphasized,
-            busy = emphasized,
-        )
+    Column(Modifier.padding(start = answerIndent), verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
+        // The chip is small, the touch target under it is not.
+        Box(
+            Modifier
+                .heightIn(min = SmallControls.action)
+                .toggleable(value = open, role = Role.Button, onValueChange = { open = it }),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            ToolChip(
+                if (emphasized) row.lines.last() else row.summary,
+                busy = emphasized,
+                trailing = if (open) ChatIcons.unfolded else ChatIcons.folded,
+            )
+        }
         if (open) {
-            for (line in row.lines) {
-                ChatNotice(
-                    line,
-                    modifier = Modifier.padding(start = SmallControls.icon + Spacing.S.dp),
-                    icon = ChatIcons.tool,
-                )
-            }
+            for (line in row.lines) ToolChip(line)
         }
     }
 }
 
+private val dayFormat = DateTimeFormatter.ofPattern("EEEE d MMMM")
+private val answerIndent = chatAvatar + Spacing.S.dp
 private const val USER_BUBBLE_FRACTION = 0.82f

@@ -12,8 +12,12 @@ data class ChatState(
     val conversations: List<ConversationSummary> = emptyList(),
     val listLoading: Boolean = true,
     val listFailed: Boolean = false,
-    val thread: ChatThread? = null,
-    val threadOpen: Boolean = false,
+    /** The chat the page shows: the new chat the page opens on, or the one the person went on with. */
+    val thread: ChatThread = ChatThread(keyNote = true),
+    /** Whether the list of chats is open, one step down from the chat. */
+    val historyOpen: Boolean = false,
+    /** What the greeting of a new chat calls the person: the first name in the linked profile, or empty. */
+    val name: String = "",
     val modelName: String = "",
     val modelReady: Boolean = false,
     val modelReadFailed: Boolean = false,
@@ -44,6 +48,9 @@ data class ChatThread(
     /** Whether the note about the key shows above the composer. It is set when the chat opens and stays all along. */
     val keyNote: Boolean = false,
 ) {
+    /** A new chat nobody has written in yet. */
+    val isUntouched: Boolean get() = id.isEmpty() && messages.isEmpty() && reply == null && !loading && !loadFailed
+
     /** A chat the computer forked when it had lines the phone had not seen: the phone goes on from its own copy. */
     val continued: Boolean get() = origin == ConversationOrigin.CONTINUED
 
