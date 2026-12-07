@@ -478,7 +478,11 @@ fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
     if !seen || turn.facts_changed {
         blocks.push(json!({ "type": "text", "text": format!(
             "{HARNESS_OPEN}\nA note from the app, not from the user, to read before you answer. \
-             What is known about the user: {}\nThis replaces any earlier such note.\n\
+             What is known about the user: {}\nThis replaces any earlier such note. When the user asks \
+             what you know about them, give the overall picture of the person, put together from all \
+             the facts: who they are, their role, the broad themes they work on, the key people \
+             around them and how they work. Never list tickets, pull requests or other single items, \
+             unless the user asks for those.\n\
              {HARNESS_CLOSE}",
             chat_core::handoff::quote(turn.facts)
         )}));
