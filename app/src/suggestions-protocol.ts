@@ -21,6 +21,12 @@ export interface SuggestionRun {
   readonly folder: string;
   /** The names of the skills the run used; empty when it used none, or an older agent says nothing. */
   readonly skills: readonly string[];
+  /**
+   * Whether the agent started, so the run has a session to go on in. A finished run always has;
+   * a failed one does when it was stopped or interrupted, and not when Claude Code never started.
+   * An older agent says nothing, which reads as no.
+   */
+  readonly began: boolean;
 }
 
 export interface SuggestionChoice {
@@ -106,6 +112,63 @@ export type SuggestionPreviewResult =
   | { readonly ok: true; readonly uses: SuggestionUses; readonly place: SuggestionPlace | null }
   | { readonly ok: false; readonly error: string };
 
+/** One step of a run: what the agent said, or one short line of what it did. */
+export interface ProgressEntry {
+  /** Grows with every entry of a run; the page asks for the ones after the last it has. */
+  readonly seq: number;
+  /** `reply` marks where the person's reply went to the session; it has no text. */
+  readonly kind: 'text' | 'tool' | 'reply';
+  readonly text: string;
+}
+
+/** What the run of a suggestion has done so far, as the agent tells it. */
+export interface RunProgress {
+  /** Whether the run is going now. */
+  readonly running: boolean;
+  /** The session whose steps these are: a new run has a new one, and the page starts over. */
+  readonly session: string;
+  /** The number of the latest entry, 0 when there is none. */
+  readonly last: number;
+  readonly entries: readonly ProgressEntry[];
+}
+
+export type SuggestionProgressResult =
+  | ({ readonly ok: true } & RunProgress)
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Where the last run of a suggestion left its coding-agent session, as the agent tells it: the
+ * session, whether Claude Code still keeps it, the folder the run worked in, and its last message.
+ */
+export interface SessionInfo {
+  readonly session: string;
+  readonly kept: boolean;
+  readonly folder: string;
+  readonly last: string;
+}
+
+export type SuggestionSessionResult =
+  | ({ readonly ok: true } & SessionInfo)
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Whether the run of a suggestion can be continued in the Claude desktop app, and if not, why.
+ * `mode` is how: `resume` picks the run's own session up, `new` starts a session in the run's
+ * folder with its last message, for a session Claude Code no longer keeps.
+ */
+export type SuggestionContinueCheck =
+  | {
+      readonly ok: true;
+      readonly available: boolean;
+      readonly reason: string;
+      readonly mode: 'resume' | 'new';
+    }
+  | { readonly ok: false; readonly error: string };
+
+export type SuggestionContinueResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
 export interface SuggestionsApi {
   readonly getSuggestions: () => Promise<SuggestionsResult>;
   readonly dismissSuggestion: (id: string) => Promise<SuggestionDismissResult>;
@@ -114,6 +177,12 @@ export interface SuggestionsApi {
   readonly chooseSuggestion: (id: string, option: string) => Promise<SuggestionChooseResult>;
   /** The skills and preferences the run of an option would use; nothing runs. */
   readonly previewSuggestion: (id: string, option: string) => Promise<SuggestionPreviewResult>;
+  /** What the run has done after the entry numbered `after` (0 for all). Answers at once. */
+  readonly getSuggestionProgress: (id: string, after: number) => Promise<SuggestionProgressResult>;
+  /** Whether the run can be opened in the Claude desktop app now. Answers at once. */
+  readonly canContinueSuggestion: (id: string) => Promise<SuggestionContinueCheck>;
+  /** Opens the run's session in the Claude desktop app. */
+  readonly continueSuggestion: (id: string) => Promise<SuggestionContinueResult>;
 }
 
 export const SUGGESTIONS_LIST_CHANNEL = 'suggestions:list';
@@ -122,6 +191,9 @@ export const SUGGESTIONS_CLOSE_CHANNEL = 'suggestions:close';
 export const SUGGESTIONS_REPLY_CHANNEL = 'suggestions:reply';
 export const SUGGESTIONS_CHOOSE_CHANNEL = 'suggestions:choose';
 export const SUGGESTIONS_PREVIEW_CHANNEL = 'suggestions:preview';
+export const SUGGESTIONS_PROGRESS_CHANNEL = 'suggestions:progress';
+export const SUGGESTIONS_CAN_CONTINUE_CHANNEL = 'suggestions:can-continue';
+export const SUGGESTIONS_CONTINUE_CHANNEL = 'suggestions:continue';
 
 /** Every suggestion in any state, newest first. */
 export const suggestionsListLine = 'suggestions-all';
@@ -163,6 +235,16 @@ export function chooseLine(id: string, option: string): string {
 
 export function previewLine(id: string, option: string): string {
   return `suggestion-preview ${JSON.stringify({ id, option })}`;
+}
+
+/** The steps of the run after the entry numbered `after`; the agent knows the id alone as well. */
+export function progressLine(id: string, after: number): string {
+  return `suggestion-progress ${JSON.stringify({ id, after })}`;
+}
+
+/** Where the last run of the suggestion left its session; the agent runs nothing for it. */
+export function sessionLine(id: string): string {
+  return `suggestion-session ${JSON.stringify({ id })}`;
 }
 
 /** The most characters of a reply the app sends. */
@@ -210,6 +292,7 @@ function parseRun(value: unknown): SuggestionRun | null {
         option: text(value.option),
         folder: text(value.folder),
         skills: strings(value.skills),
+        began: value.began === true,
       };
 }
 
@@ -313,6 +396,98 @@ export function parsePreviewReply(line: string): SuggestionPreviewResult {
   };
 }
 
+function parseEntry(value: unknown): ProgressEntry | null {
+  if (
+    !isRecord(value) ||
+    typeof value.seq !== 'number' ||
+    !Number.isSafeInteger(value.seq) ||
+    value.seq < 1
+  ) {
+    return null;
+  }
+  const kind = value.kind === 'text' || value.kind === 'tool' || value.kind === 'reply';
+  return kind
+    ? { seq: value.seq, kind: value.kind as ProgressEntry['kind'], text: text(value.text) }
+    : null;
+}
+
+/**
+ * Turns the reply of `suggestion-progress` into a result. An agent that does not know the command
+ * answers with an error, which the page takes as no live steps; an entry it cannot read is left out.
+ */
+export function parseProgressReply(line: string): SuggestionProgressResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (!Array.isArray(reply.entries) || typeof reply.running !== 'boolean') {
+    throw new Error('the agent reply is not the progress of a run');
+  }
+  const last = typeof reply.last === 'number' && reply.last >= 0 ? reply.last : 0;
+  return {
+    ok: true,
+    running: reply.running,
+    session: text(reply.session),
+    last,
+    entries: reply.entries.map(parseEntry).filter((entry) => entry !== null),
+  };
+}
+
+/** Turns the reply of `suggestion-session` into a result. */
+export function parseSessionReply(line: string): SuggestionSessionResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (typeof reply.session !== 'string' || typeof reply.kept !== 'boolean') {
+    throw new Error('the agent reply is not the session of a run');
+  }
+  return {
+    ok: true,
+    session: reply.session,
+    kept: reply.kept,
+    folder: text(reply.folder),
+    last: text(reply.last),
+  };
+}
+
+/**
+ * The entries of `have` and those that `next` brings, for the run of one session. A reader that
+ * asked for what came after the last entry it had gets the entries that follow; another session
+ * (a new run) or a latest number below what it had (the agent started over) replaces what it had.
+ * The most entries kept are those the agent keeps.
+ */
+export function mergeProgress(
+  have: RunProgress | null,
+  next: RunProgress,
+  limit = 200,
+): RunProgress {
+  const sameRun = have !== null && have.session === next.session && next.last >= have.last;
+  const known = sameRun ? have.entries : [];
+  const seen = known.at(-1)?.seq ?? 0;
+  const entries = [...known, ...next.entries.filter((entry) => entry.seq > seen)];
+  return { ...next, entries: entries.slice(Math.max(0, entries.length - limit)) };
+}
+
+/**
+ * The latest thing the run did, as one line for its row: the first line of the last text or tool
+ * entry. `null` when the run has no step yet.
+ */
+export function latestStep(progress: RunProgress | undefined): string | null {
+  for (const entry of [...(progress?.entries ?? [])].reverse()) {
+    const line =
+      entry.kind === 'reply'
+        ? undefined
+        : entry.text.split('\n').find((part) => part.trim() !== '');
+    if (line !== undefined) {
+      return line.trim();
+    }
+  }
+  return null;
+}
+
 /** The tabs of the page, in the order they show. */
 export type SuggestionGroup = 'new' | 'running' | 'done';
 
@@ -374,9 +549,28 @@ export function groupSuggestions(
   }));
 }
 
-/** Whether the person can reply to the suggestion and close it: it is open and its run is done. */
+/**
+ * Whether the person can reply to the suggestion: it is open and its run is done, or its run
+ * failed after the agent had started (it was stopped or interrupted), so the session goes on.
+ */
 export function canReply(suggestion: Suggestion): boolean {
+  const run = suggestion.run;
+  return (
+    suggestion.state === 'open' &&
+    run !== null &&
+    (run.status === 'done' || (run.status === 'failed' && run.began))
+  );
+}
+
+/** Whether the person can close the suggestion with their reply: its run is done. */
+export function canClose(suggestion: Suggestion): boolean {
   return suggestion.state === 'open' && suggestion.run?.status === 'done';
+}
+
+/** Whether the run has a session the Claude desktop app could open: it is not going, and began. */
+export function hasSession(suggestion: Suggestion): boolean {
+  const run = suggestion.run;
+  return run !== null && (run.status === 'done' || (run.status === 'failed' && run.began));
 }
 
 /**
@@ -410,6 +604,7 @@ export function withReplying(
             option: s.run?.option ?? '',
             folder: s.run?.folder ?? '',
             skills: [],
+            began: s.run?.began ?? false,
           },
         }
       : s,

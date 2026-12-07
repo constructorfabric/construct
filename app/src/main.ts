@@ -43,13 +43,17 @@ import {
   DASHBOARD_SESSIONS_CHANNEL,
   DASHBOARD_SUMMARY_CHANNEL,
 } from './dashboard-protocol';
+import { claudeDesktopInstalled } from './claude-desktop';
 import { createSuggestionsHandlers } from './suggestions-calls';
 import {
+  SUGGESTIONS_CAN_CONTINUE_CHANNEL,
   SUGGESTIONS_CHOOSE_CHANNEL,
   SUGGESTIONS_CLOSE_CHANNEL,
+  SUGGESTIONS_CONTINUE_CHANNEL,
   SUGGESTIONS_DISMISS_CHANNEL,
   SUGGESTIONS_LIST_CHANNEL,
   SUGGESTIONS_PREVIEW_CHANNEL,
+  SUGGESTIONS_PROGRESS_CHANNEL,
   SUGGESTIONS_REPLY_CHANNEL,
 } from './suggestions-protocol';
 import { createClaudeMemoryHandlers } from './claude-memory-calls';
@@ -355,7 +359,13 @@ function startApp(): void {
     ipcMain.handle(CLAUDE_MEMORY_GET_CHANNEL, () => claudeMemory.get());
     ipcMain.handle(CLAUDE_MEMORY_CONNECT_CHANNEL, () => claudeMemory.connect());
     ipcMain.handle(CLAUDE_MEMORY_DISCONNECT_CHANNEL, () => claudeMemory.disconnect());
-    const suggestions = createSuggestionsHandlers({ env: process.env, platform: process.platform });
+    const suggestions = createSuggestionsHandlers(
+      { env: process.env, platform: process.platform },
+      {
+        installed: () => claudeDesktopInstalled(process.env.HOME, existsSync),
+        open: (link) => shell.openExternal(link),
+      },
+    );
     ipcMain.handle(SUGGESTIONS_LIST_CHANNEL, () => suggestions.list());
     ipcMain.handle(SUGGESTIONS_DISMISS_CHANNEL, (_event, id: unknown) => suggestions.dismiss(id));
     ipcMain.handle(SUGGESTIONS_CLOSE_CHANNEL, (_event, id: unknown) => suggestions.close(id));
@@ -367,6 +377,15 @@ function startApp(): void {
     );
     ipcMain.handle(SUGGESTIONS_REPLY_CHANNEL, (_event, id: unknown, reply: unknown) =>
       suggestions.reply(id, reply),
+    );
+    ipcMain.handle(SUGGESTIONS_PROGRESS_CHANNEL, (_event, id: unknown, after: unknown) =>
+      suggestions.progress(id, after),
+    );
+    ipcMain.handle(SUGGESTIONS_CAN_CONTINUE_CHANNEL, (_event, id: unknown) =>
+      suggestions.canContinue(id),
+    );
+    ipcMain.handle(SUGGESTIONS_CONTINUE_CHANNEL, (_event, id: unknown) =>
+      suggestions.continueIn(id),
     );
     ipcMain.handle(SETUP_START_CHANNEL, () => setup.start());
     ipcMain.handle(SETUP_STATUS_CHANNEL, () => setup.status());

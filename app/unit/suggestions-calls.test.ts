@@ -4,6 +4,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { addItemLimits, createSuggestionsHandlers } from '../src/suggestions-calls';
+import type { DesktopHost } from '../src/suggestions-calls';
+
+/** A computer with the Claude desktop app on it, which records the links it is asked to open. */
+function desktopWith(installed: boolean, opened: string[] = []): DesktopHost {
+  return {
+    installed: () => installed,
+    open: (link) => {
+      opened.push(link);
+      return Promise.resolve();
+    },
+  };
+}
 
 // A fake agent that records the lines it gets and answers each with `reply`, after `delayMs`.
 async function withFakeAgent(
@@ -13,6 +25,7 @@ async function withFakeAgent(
     lines: readonly string[],
   ) => Promise<void>,
   delayMs = 0,
+  desktop: DesktopHost = desktopWith(true),
 ): Promise<void> {
   const runtimeDir = mkdtempSync(path.join(tmpdir(), 'cb-unit-'));
   mkdirSync(path.join(runtimeDir, 'construct'));
@@ -31,7 +44,10 @@ async function withFakeAgent(
   });
   try {
     await check(
-      createSuggestionsHandlers({ env: { XDG_RUNTIME_DIR: runtimeDir }, platform: 'linux' }),
+      createSuggestionsHandlers(
+        { env: { XDG_RUNTIME_DIR: runtimeDir }, platform: 'linux' },
+        desktop,
+      ),
       lines,
     );
   } finally {
@@ -212,6 +228,184 @@ describe('the suggestions handlers', () => {
         ok: false,
         error: 'no open suggestion has this id',
       });
+    });
+  });
+
+  it('ask for the steps of a run after the last entry known, by an id of the agent’s shape', async () => {
+    await withFakeAgent(
+      '{"running":true,"session":"s1","last":2,"entries":[{"seq":2,"kind":"tool","text":"Reading a"}]}',
+      async (handlers, lines) => {
+        expect(await handlers.progress('00000000000000aa', 1)).toEqual({
+          ok: true,
+          running: true,
+          session: 's1',
+          last: 2,
+          entries: [{ seq: 2, kind: 'tool', text: 'Reading a' }],
+        });
+        expect(lines).toEqual(['suggestion-progress {"id":"00000000000000aa","after":1}']);
+      },
+    );
+  });
+
+  it('send nothing for the steps of what is not a suggestion, or after what is not a count', async () => {
+    await withFakeAgent('{}', async (handlers, lines) => {
+      for (const [id, after] of [
+        ['nope', 0],
+        ['00000000000000aa\nsettings-get', 0],
+        ['00000000000000aa', -1],
+        ['00000000000000aa', 1.5],
+        ['00000000000000aa', '0'],
+        ['00000000000000aa', Number.NaN],
+      ] as const) {
+        expect(await handlers.progress(id, after)).toEqual({
+          ok: false,
+          error: 'not a suggestion id',
+        });
+      }
+      expect(lines).toEqual([]);
+    });
+  });
+
+  it('take the answer of an agent without the steps as an error the page can read', async () => {
+    await withFakeAgent(
+      '{"error":"unknown command","command":"suggestion-progress"}',
+      async (handlers) => {
+        expect(await handlers.progress('00000000000000aa', 0)).toEqual({
+          ok: false,
+          error: 'unknown command',
+        });
+      },
+    );
+  });
+
+  const kept = JSON.stringify({
+    session: '0f8c2d1e-7b44-4c8a-9a51-3d2e6b7c9a10',
+    kept: true,
+    folder: '/Users/anna/work/atlas',
+    last: 'The script is ready.',
+  });
+  const gone = JSON.stringify({
+    session: '0f8c2d1e-7b44-4c8a-9a51-3d2e6b7c9a10',
+    kept: false,
+    folder: '/Users/anna/work/atlas',
+    last: 'The script is ready.',
+  });
+  const ask = 'suggestion-session {"id":"00000000000000aa"}';
+
+  it('continue a run by the link of its own session while Claude Code keeps it, and never click for a check', async () => {
+    const opened: string[] = [];
+    await withFakeAgent(
+      kept,
+      async (handlers, lines) => {
+        expect(await handlers.canContinue('00000000000000aa')).toEqual({
+          ok: true,
+          available: true,
+          reason: '',
+          mode: 'resume',
+        });
+        // The check opens nothing.
+        expect(opened).toEqual([]);
+        expect(await handlers.continueIn('00000000000000aa')).toEqual({ ok: true });
+        expect(opened).toEqual(['claude://resume?session=0f8c2d1e-7b44-4c8a-9a51-3d2e6b7c9a10']);
+        expect(lines).toEqual([ask, ask]);
+      },
+      0,
+      desktopWith(true, opened),
+    );
+  });
+
+  it('start a new session in the run’s folder with its last message when Claude Code has lost the session', async () => {
+    const opened: string[] = [];
+    await withFakeAgent(
+      gone,
+      async (handlers) => {
+        expect(await handlers.canContinue('00000000000000aa')).toEqual({
+          ok: true,
+          available: true,
+          reason: '',
+          mode: 'new',
+        });
+        expect(await handlers.continueIn('00000000000000aa')).toEqual({ ok: true });
+        expect(opened).toHaveLength(1);
+        const link = new URL(opened[0] ?? '');
+        expect(link.protocol).toBe('claude:');
+        expect(link.host).toBe('code');
+        expect(link.pathname).toBe('/new');
+        expect(link.searchParams.get('folder')).toBe('/Users/anna/work/atlas');
+        expect(link.searchParams.get('q')).toContain('The script is ready.');
+      },
+      0,
+      desktopWith(true, opened),
+    );
+  });
+
+  it('offer nothing without the desktop app, and ask the agent nothing then', async () => {
+    const opened: string[] = [];
+    await withFakeAgent(
+      kept,
+      async (handlers, lines) => {
+        expect(await handlers.canContinue('00000000000000aa')).toEqual({
+          ok: true,
+          available: false,
+          reason: 'The Claude desktop app is not installed',
+          mode: 'resume',
+        });
+        expect(await handlers.continueIn('00000000000000aa')).toEqual({
+          ok: false,
+          error: 'The Claude desktop app is not installed',
+        });
+        expect(opened).toEqual([]);
+        expect(lines).toEqual([]);
+      },
+      0,
+      desktopWith(false, opened),
+    );
+  });
+
+  it('say why when the agent has no session, or cannot be asked, and open nothing', async () => {
+    for (const answer of [
+      '{"error":"this run has no session to continue"}',
+      '{"error":"unknown command"}',
+      'not json',
+    ]) {
+      const opened: string[] = [];
+      await withFakeAgent(
+        answer,
+        async (handlers) => {
+          expect((await handlers.canContinue('00000000000000aa')).ok).toBe(false);
+          expect((await handlers.continueIn('00000000000000aa')).ok).toBe(false);
+          expect(opened).toEqual([]);
+        },
+        0,
+        desktopWith(true, opened),
+      );
+    }
+  });
+
+  it('say why when the desktop app does not take the link', async () => {
+    await withFakeAgent(
+      kept,
+      async (handlers) => {
+        expect(await handlers.continueIn('00000000000000aa')).toEqual({
+          ok: false,
+          error: 'no handler',
+        });
+      },
+      0,
+      {
+        installed: () => true,
+        open: () => Promise.reject(new Error('no handler')),
+      },
+    );
+  });
+
+  it('ask the agent about the session of an id of its shape only', async () => {
+    await withFakeAgent('{}', async (handlers, lines) => {
+      for (const id of ['', 'x', '00000000000000aa --x', 7, null]) {
+        expect(await handlers.canContinue(id)).toEqual({ ok: false, error: 'not a suggestion id' });
+        expect(await handlers.continueIn(id)).toEqual({ ok: false, error: 'not a suggestion id' });
+      }
+      expect(lines).toEqual([]);
     });
   });
 });
