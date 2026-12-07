@@ -321,7 +321,8 @@ async fn an_answer_with_a_task_offers_implement_it_and_not_create_a_task() {
     let s = rig.only();
     let task = s.task.as_ref().unwrap();
     assert_eq!((task.id.as_str(), task.link.as_str()), ("PRJ-9", PAGE));
-    assert_eq!(ids(&s), ["implement", "do_it", "dismiss"]);
+    // Do it is first wherever the answerer put it; Implement it takes the place of Create a task.
+    assert_eq!(ids(&s), ["do_it", "implement", "dismiss"]);
 
     // With no task named, there is no Implement it, however it is asked for.
     let rig = Rig::new();

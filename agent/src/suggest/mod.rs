@@ -1844,8 +1844,11 @@ fn moved_past(by: &Turn, time: &str, quote: &str, place: Place) -> bool {
     }
 }
 
-/// The options named, only the known ones, once each, then Dismiss. Implement it is the host's,
-/// never the answerer's: it is there when the suggestion has a `task`, and Create a task is not.
+/// The options named, only the known ones, once each, Do it first wherever the answerer put it
+/// (the page offers the first one that runs the agent), then Dismiss. An answer that names no
+/// known option leaves the person with Add as my item, not with Dismiss alone. Implement it is
+/// the host's, never the answerer's: it is there when the suggestion has a `task`, and Create a
+/// task is not.
 fn choices(named: &[Named], task: Option<&Task>) -> Vec<Choice> {
     let mut out: Vec<Choice> = Vec::new();
     for option in named {
@@ -1859,6 +1862,17 @@ fn choices(named: &[Named], task: Option<&Task>) -> Vec<Choice> {
             id: option.id.clone(),
             label: label.to_owned(),
             does: clip(option.does.trim(), MAX_TEXT),
+        });
+    }
+    if let Some(at) = out.iter().position(|c| c.id == DO_IT) {
+        let do_it = out.remove(at);
+        out.insert(0, do_it);
+    }
+    if out.is_empty() {
+        out.push(Choice {
+            id: ADD_ITEM.to_owned(),
+            label: "Add as my item".to_owned(),
+            does: "Keeps it as an item of your own.".to_owned(),
         });
     }
     out.push(Choice {
@@ -2153,8 +2167,22 @@ fn system_text() -> String {
          suggestion asks (a new deadline, say) and \"what\" is its new text, else omit, \"done_by\": <number of a later record that already did or answered this item, or omit>, \"moved_on_by\": <number of a later record from another place that shows the person on other work, or omit>, \"date\": \"<the date the \
          message shows, as YYYY-MM-DD, worked out from the person's current time given below when \
          it says \\\"yesterday\\\" or a weekday; omit it when the message shows no date>\"}}.\n\
-         Use only the options that fit. The same request in another record is the same \
-         suggestion: give its id in \"same_as\".\n\
+         \"options\" lists what the person can do about it, each only when it fits, with \
+         \"{DO_IT}\" first when it fits:\n\
+         - \"{DO_IT}\": the work is something a coding assistant on the person's own computer \
+         could do itself: fix or write a document, a deck or slides, code, a draft of a message \
+         or a reply, a summary, a spreadsheet. Offer it for every request or idea of that kind, \
+         first in the list, whoever asked and however big the work is.\n\
+         - \"{CREATE_TASK}\": a ticket in the tracker would fit the work: a deliverable or a \
+         piece of work with a deadline, work that needs planning or a follow-up, work of a team. \
+         Give it next to \"{DO_IT}\" when the work is of both kinds; not for a small fix that \
+         takes minutes.\n\
+         - \"{ADD_ITEM}\": the person keeps it as an item of their own. It fits any suggestion, \
+         and it is the only option for what no assistant can do for the person: a meeting, a \
+         call, going somewhere, a personal errand, something only the person can say or decide. \
+         Such a suggestion has \"{ADD_ITEM}\" and neither \"{DO_IT}\" nor \"{CREATE_TASK}\".\n\
+         The same request in another record is the same suggestion: give its id in \
+         \"same_as\".\n\
          \"facts\" lists what the record or the profile states about the work the suggestion is \
          about: the project, the repository, the people, the activity, whatever else is there. \
          Give a fact only when it is stated, never a guess, and leave \"facts\" out when there is \
