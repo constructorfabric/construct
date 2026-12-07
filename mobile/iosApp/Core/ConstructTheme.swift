@@ -92,6 +92,10 @@ enum ConstructTheme {
         static let chip: CGFloat = 36
         /// A segment of a segmented control.
         static let segment: CGFloat = 34
+        /// The width of the small Day and Week switch beside a period.
+        static let spanSwitch: CGFloat = 112
+        /// The width of a step arrow beside a period; its height stays a touch target.
+        static let step: CGFloat = 32
     }
 
     /// The bars of the Dashboard page.
@@ -106,6 +110,10 @@ enum ConstructTheme {
         static let share: CGFloat = 6
         /// The widest the share bar of a table row is.
         static let shareWidth: CGFloat = 96
+        /// The stacked bar that splits a total, the gap between its parts and the least a part shows.
+        static let stack: CGFloat = 14
+        static let stackGap: CGFloat = 2
+        static let stackPart: CGFloat = 3
     }
 
     /// The loading line of a web page, along the bottom of the address bar, and the look of a control that has

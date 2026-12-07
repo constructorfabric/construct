@@ -1,7 +1,8 @@
 import ConstructShared
 import SwiftUI
 
-/// A task: its name under its project, activity type and ticket, and its time. Nothing on it can be changed.
+/// A task, a row of the Tasks card: its name over its project, activity type and ticket, and its time at the end.
+/// Nothing on it can be changed.
 struct TaskRow: View {
     let task: TrackerTask
     let index: Int
@@ -15,7 +16,7 @@ struct TaskRow: View {
             VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
                 Button(action: open) {
                     Text(task.name)
-                        .font(.system(size: ConstructTheme.TextSize.body))
+                        .font(.system(size: ConstructTheme.TextSize.body, weight: .medium))
                         .foregroundColor(ConstructTheme.color(.foreground))
                         .multilineTextAlignment(.leading)
                 }
@@ -33,9 +34,11 @@ struct TaskRow: View {
             }
             Spacer(minLength: ConstructTheme.Space.medium)
             Text(TimeTrackerText.minutes(task.minutes))
-                .font(.system(size: ConstructTheme.TextSize.body))
+                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
                 .foregroundColor(ConstructTheme.color(.foreground))
         }
+        .padding(.horizontal, ConstructTheme.Space.large)
+        .padding(.vertical, ConstructTheme.Space.medium)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tracker-task-\(index)")
     }
@@ -44,6 +47,9 @@ struct TaskRow: View {
     private var meta: AttributedString {
         var text = AttributedString("\(task.project) · \(task.activity) · ")
         var ticket = AttributedString(TimeTrackerText.ticket(task))
+        if TimeTrackerText.hasTicket(task) {
+            ticket.font = .system(size: ConstructTheme.TextSize.caption, weight: .semibold, design: .monospaced)
+        }
         if !task.ticketUrl.isEmpty, let url = URL(string: task.ticketUrl) {
             ticket.link = url
             ticket.foregroundColor = ConstructTheme.color(.linkForeground)

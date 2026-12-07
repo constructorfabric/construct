@@ -64,6 +64,8 @@ struct TitledCard<Content: View, Action: View>: View {
     let title: String
     var tint: DesignColor?
     var icon = "checkmark"
+    /// Whether a hairline sits between the head and the rows; the design's cards of numbers have none.
+    var divided = true
     @ViewBuilder let action: Action
     @ViewBuilder let content: Content
 
@@ -79,16 +81,18 @@ struct TitledCard<Content: View, Action: View>: View {
                 action
             }
             .padding(.horizontal, ConstructTheme.Space.large)
-            .padding(.vertical, ConstructTheme.Space.medium)
-            RowDivider(inset: ConstructTheme.Space.none)
+            .padding(.top, ConstructTheme.Space.medium)
+            .padding(.bottom, divided ? ConstructTheme.Space.medium : ConstructTheme.Space.extraSmall)
+            if divided { RowDivider(inset: ConstructTheme.Space.none) }
             content
         }
     }
 }
 
 extension TitledCard where Action == EmptyView {
-    init(title: String, tint: DesignColor? = nil, icon: String = "checkmark", @ViewBuilder content: () -> Content) {
-        self.init(title: title, tint: tint, icon: icon, action: { EmptyView() }, content: content)
+    init(title: String, tint: DesignColor? = nil, icon: String = "checkmark", divided: Bool = true,
+         @ViewBuilder content: () -> Content) {
+        self.init(title: title, tint: tint, icon: icon, divided: divided, action: { EmptyView() }, content: content)
     }
 }
 
@@ -352,20 +356,20 @@ struct StackBar: View {
     let parts: [(weight: Double, color: Color)]
 
     var body: some View {
-        let total = parts.reduce(0) { $0 + $1.weight }
+        let shown = parts.filter { $0.weight > 0 }
+        let total = shown.reduce(0) { $0 + $1.weight }
         GeometryReader { box in
-            HStack(spacing: ConstructTheme.ControlSize.stroke) {
-                ForEach(parts.indices, id: \.self) { index in
-                    if parts[index].weight > 0, total > 0 {
-                        Rectangle()
-                            .fill(parts[index].color)
-                            .frame(width: box.size.width * CGFloat(parts[index].weight / total))
-                    }
+            let room = box.size.width - ConstructTheme.Chart.stackGap * CGFloat(max(shown.count - 1, 0))
+            HStack(spacing: ConstructTheme.Chart.stackGap) {
+                ForEach(shown.indices, id: \.self) { index in
+                    Rectangle()
+                        .fill(shown[index].color)
+                        .frame(width: max(room * CGFloat(shown[index].weight / total), ConstructTheme.Chart.stackPart))
                 }
             }
             .clipShape(Capsule())
         }
-        .frame(height: ConstructTheme.Chart.share)
+        .frame(height: ConstructTheme.Chart.stack)
         .accessibilityHidden(true)
     }
 }

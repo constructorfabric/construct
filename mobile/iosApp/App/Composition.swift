@@ -97,10 +97,12 @@ final class Composition: ObservableObject {
         return PhoneConstruct(store: store, settings: settings, dispatcher: BackgroundKt.backgroundDispatcher())
     }
 
-    /// The copy's record, or in the screenshot run a record of a computer that has sent its Time tracker.
+    /// The copy's record, or in the screenshot run a record of a computer that has sent its Time tracker (with
+    /// `--design-shots-nothing`, the copy's own, which has none).
     private static func record(_ store: CopyStore) -> () -> SyncRecord {
         #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--design-shots") {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--design-shots"), !arguments.contains("--design-shots-nothing") {
             let sample = SyncRecord(
                 computer: "sample", resetMarker: nil, factsToken: nil, chatsToken: nil, dashboardToken: "sample",
                 zone: TimeZone.current.identifier, firstCopyDone: true, syncedAt: nil

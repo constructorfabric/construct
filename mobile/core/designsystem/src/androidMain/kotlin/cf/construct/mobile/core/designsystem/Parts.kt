@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +41,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -60,11 +63,22 @@ object Design {
     val rowMin = 48.dp
     val dot = 9.dp
     val barHeight = 14.dp
+    val barGap = 2.dp
+    val barPart = 3.dp
     val progressHeight = 6.dp
     val iconSmall = 16.dp
     val icon = 24.dp
     val iconTile = 19.dp
     val iconTileSmall = 16.dp
+
+    /** The width of the small Day and Week switch beside a period. */
+    val spanSwitch = 132.dp
+
+    /** The width of a step arrow beside a period; its height stays a touch target. */
+    val step = 32.dp
+
+    /** The large number of a card, such as the total of a period. */
+    val display = 32.sp
 }
 
 private val titleSize = 17.sp
@@ -120,7 +134,13 @@ fun TitledCard(
 /** The line between the rows of a card; [inset] is how far from the start it begins. */
 @Composable
 fun RowDivider(inset: Int = Spacing.L) {
-    HorizontalDivider(Modifier.padding(start = inset.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    RowDivider(inset.dp)
+}
+
+/** The line between the rows of a card, beginning [inset] from the start: after a dot, for a row that has one. */
+@Composable
+fun RowDivider(inset: Dp) {
+    HorizontalDivider(Modifier.padding(start = inset), color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 /** A row of a card: [lead], a column of [title] and [sub], and [trail]. It taps when [onClick] is given. */
@@ -563,7 +583,7 @@ fun DesignButton(
     }
 }
 
-/** A round icon action with a 48 dp touch area. */
+/** A round icon action with a 48 dp touch area; [width] can make it narrower, so two sit close together. */
 @Composable
 fun DesignIconButton(
     icon: ImageVector,
@@ -572,10 +592,11 @@ fun DesignIconButton(
     modifier: Modifier = Modifier,
     tint: Color = MaterialTheme.colorScheme.onSurface,
     enabled: Boolean = true,
+    width: Dp = Design.touch,
 ) {
     Box(
         modifier
-            .size(Design.touch)
+            .size(width = width, height = Design.touch)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
@@ -615,22 +636,34 @@ fun ProgressLine(
     }
 }
 
-/** One stacked bar split by [parts] (weight, colour). */
+/**
+ * One stacked bar split by [parts] (weight, colour), with a small gap between the parts. A part is never thinner than
+ * [Design.barPart], so a small share still shows.
+ */
 @Composable
 fun StackBar(
     parts: List<Pair<Float, Color>>,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val shown = parts.filter { it.first > 0f }
+    val total = shown.sumOf { it.first.toDouble() }.toFloat()
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .height(Design.barHeight)
             .clip(CircleShape)
             .background(LocalDesignColors.current.track),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        parts.filter { it.first > 0f }.forEach { (weight, color) ->
-            Box(Modifier.weight(weight).height(Design.barHeight).background(color))
+        val room = maxWidth - Design.barGap * (shown.size - 1).coerceAtLeast(0)
+        Row(horizontalArrangement = Arrangement.spacedBy(Design.barGap)) {
+            shown.forEach { (weight, color) ->
+                Box(
+                    Modifier
+                        .width((room * (weight / total)).coerceAtLeast(Design.barPart))
+                        .height(Design.barHeight)
+                        .background(color),
+                )
+            }
         }
     }
 }

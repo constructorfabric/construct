@@ -93,6 +93,11 @@ struct TimeTrackerContent: View {
             } else if state.sent {
                 TrackerNumbers(state: state, actions: actions, extras: extras) { ticket = $0 }
             }
+            Text(TimeTrackerText.updated(state.updatedAt))
+                .font(.system(size: ConstructTheme.TextSize.caption))
+                .foregroundColor(ConstructTheme.color(.mutedForeground))
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("tracker-updated")
         }
     }
 }
@@ -110,18 +115,19 @@ private struct TrackerEmpty: View {
                 .frame(width: ConstructTheme.ControlSize.iconLarge, height: ConstructTheme.ControlSize.iconLarge)
             Text(TimeTrackerText.emptyTitle)
                 .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
+                .foregroundColor(ConstructTheme.color(.foreground))
             Text(TimeTrackerText.emptyText)
                 .font(.system(size: ConstructTheme.TextSize.secondary))
+                .foregroundColor(ConstructTheme.color(.mutedForeground))
                 .multilineTextAlignment(.center)
         }
-        .foregroundColor(ConstructTheme.color(.mutedForeground))
         .padding(.horizontal, ConstructTheme.Space.extraLarge)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tracker-empty")
     }
 }
 
-/// The time of the last update, and the controls that move the page: day or week, back, forward, a date.
+/// The period with its step arrows, the Day and Week switch beside it, and the way back from an earlier period.
 private struct TrackerHeader: View {
     let state: TimeTrackerState
     let actions: TimeTrackerActions
@@ -131,37 +137,37 @@ private struct TrackerHeader: View {
     private var weeks: Bool { state.span == .week }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
-            Text(TimeTrackerText.updated(state.updatedAt))
-                .font(.system(size: ConstructTheme.TextSize.secondary))
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
-                .accessibilityIdentifier("tracker-updated")
-            DesignSegmented(
-                options: [(TrackerSpan.day, "Day"), (TrackerSpan.week, "Week")],
-                selection: Binding(get: { state.span }, set: { actions.showSpan($0) })
-            )
-            .accessibilityIdentifier("tracker-span")
-            HStack(spacing: ConstructTheme.Space.small) {
-                step("chevron.left", label: weeks ? "Previous week" : "Previous day", id: "tracker-previous") {
-                    actions.previous()
+        VStack(spacing: ConstructTheme.Space.small) {
+            HStack(spacing: ConstructTheme.Space.medium) {
+                HStack(spacing: ConstructTheme.Space.none) {
+                    step("chevron.left", label: weeks ? "Previous week" : "Previous day", id: "tracker-previous") {
+                        actions.previous()
+                    }
+                    Button { picking = true } label: {
+                        Text(TimeTrackerText.period(rangeText, age: state.age, span: state.span))
+                            .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
+                            .foregroundColor(ConstructTheme.color(.foreground))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: ConstructTheme.ControlSize.touch)
+                    }
+                    .accessibilityLabel(TimeTrackerText.period(rangeText, age: state.age, span: state.span))
+                    .accessibilityHint("Picks a date")
+                    .accessibilityIdentifier("tracker-date")
+                    step("chevron.right", label: weeks ? "Next week" : "Next day", id: "tracker-next",
+                         enabled: state.canGoNext) {
+                        actions.next()
+                    }
                 }
-                Button { picking = true } label: {
-                    Text(rangeText)
-                        .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-                        .foregroundColor(ConstructTheme.color(.linkForeground))
-                        .frame(maxWidth: .infinity, minHeight: ConstructTheme.ControlSize.touch)
-                }
-                .accessibilityLabel(rangeText)
-                .accessibilityHint("Picks a date")
-                .accessibilityIdentifier("tracker-date")
-                step("chevron.right", label: weeks ? "Next week" : "Next day", id: "tracker-next",
-                     enabled: state.canGoNext) {
-                    actions.next()
-                }
+                DesignSegmented(
+                    options: [(TrackerSpan.day, "Day"), (TrackerSpan.week, "Week")],
+                    selection: Binding(get: { state.span }, set: { actions.showSpan($0) })
+                )
+                .frame(width: ConstructTheme.ControlSize.spanSwitch)
+                .accessibilityIdentifier("tracker-span")
             }
             if !state.onToday {
-                Button(weeks ? "This week" : "Today", action: actions.showToday)
-                    .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
+                Button(TimeTrackerText.backToCurrent(state.span), action: actions.showToday)
+                    .font(.system(size: ConstructTheme.TextSize.secondary, weight: .medium))
                     .foregroundColor(ConstructTheme.color(.linkForeground))
                     .frame(minHeight: ConstructTheme.ControlSize.touch)
                     .accessibilityIdentifier("tracker-today")
@@ -180,7 +186,7 @@ private struct TrackerHeader: View {
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .frame(width: ConstructTheme.ControlSize.touch, height: ConstructTheme.ControlSize.touch)
+                .frame(width: ConstructTheme.ControlSize.step, height: ConstructTheme.ControlSize.touch)
         }
         .disabled(!enabled)
         .foregroundStyle(enabled ? ConstructTheme.color(.linkForeground) : ConstructTheme.color(.mutedForeground))
@@ -236,59 +242,21 @@ private struct TrackerNumbers: View {
         return extras?.tickets[task.ticket] == nil ? nil : { openTicket(task.ticket) }
     }
 
+    private var periodName: String { TimeTrackerText.periodName(age: state.age, span: state.span) }
+
+    /// Where the divider of a time row starts: after its dot, as the design has it.
+    private var legendInset: CGFloat {
+        ConstructTheme.Space.large + ConstructTheme.ControlSize.dot + ConstructTheme.Space.medium
+    }
+
+    private func color(_ row: SpentRow, _ index: Int) -> Color {
+        row.name == TimeTrackerText.noTicket ? ConstructTheme.design(.noTicket) : ConstructTheme.slice(index)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(TimeTrackerText.spent)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: ConstructTheme.Space.medium)
-                    Text(TimeTrackerText.minutes(state.totalMinutes))
-                        .accessibilityIdentifier("tracker-total")
-                }
-                .font(.system(size: ConstructTheme.TextSize.section, weight: .semibold))
-                .foregroundColor(ConstructTheme.color(.foreground))
-                DesignSegmented(
-                    options: [SpentBy.project, .activity, .ticket].map { ($0, TimeTrackerText.name($0)) },
-                    selection: Binding(get: { state.by }, set: { actions.showBy($0) })
-                )
-                .accessibilityIdentifier("tracker-by")
-                ForEach(state.spent, id: \.name) { row in
-                    // A ticket with a link opens in its tracker; the rest open their sessions.
-                    Button {
-                        if let url = URL(string: row.ticketUrl), !row.ticketUrl.isEmpty {
-                            openURL(url)
-                        } else {
-                            actions.openRow(row.name)
-                        }
-                    } label: {
-                        SpentRowView(row: row, grouping: state.by)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(ConstructTheme.Space.large)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card()
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
-                Text(TimeTrackerText.tasksTitle)
-                    .font(.system(size: ConstructTheme.TextSize.section, weight: .semibold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                    .accessibilityAddTraits(.isHeader)
-                if state.tasks.isEmpty {
-                    Text(TimeTrackerText.noTasks)
-                        .font(.system(size: ConstructTheme.TextSize.secondary))
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
-                }
-                ForEach(Array(state.tasks.enumerated()), id: \.offset) { index, task in
-                    TaskRow(
-                        task: task,
-                        index: index,
-                        open: { actions.openTask(task) },
-                        details: ticketAction(task)
-                    )
-                }
-            }
+            spentCard
+            tasksCard
             if !state.activities.isEmpty {
                 TrackerActivities(groups: state.activities)
             }
@@ -297,61 +265,106 @@ private struct TrackerNumbers: View {
             }
         }
     }
+
+    private var spentCard: some View {
+        TitledCard(title: TimeTrackerText.spent, tint: .catBlue, icon: "clock", divided: false) {
+            DesignSegmented(
+                options: [SpentBy.project, .activity, .ticket].map { ($0, TimeTrackerText.name($0)) },
+                selection: Binding(get: { state.by }, set: { actions.showBy($0) })
+            )
+            .padding(.horizontal, ConstructTheme.Space.large)
+            .padding(.vertical, ConstructTheme.Space.small)
+            .accessibilityIdentifier("tracker-by")
+            if state.totalMinutes == 0 {
+                Text(TimeTrackerText.noTime(periodName))
+                    .font(.system(size: ConstructTheme.TextSize.secondary))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .frame(maxWidth: .infinity)
+                    .padding(ConstructTheme.Space.extraLarge)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.small) {
+                    Text(TimeTrackerText.minutes(state.totalMinutes))
+                        .font(.system(size: ConstructTheme.TextSize.display, weight: .bold))
+                        .foregroundColor(ConstructTheme.color(.foreground))
+                        .accessibilityIdentifier("tracker-total")
+                    Text(TimeTrackerText.inTotal(periodName))
+                        .font(.system(size: ConstructTheme.TextSize.secondary))
+                        .foregroundColor(ConstructTheme.color(.mutedForeground))
+                }
+                .padding(.horizontal, ConstructTheme.Space.large)
+                .padding(.top, ConstructTheme.Space.small)
+                .padding(.bottom, ConstructTheme.Space.medium)
+                StackBar(parts: state.spent.enumerated().map { index, row in
+                    (Double(row.minutes), color(row, index))
+                })
+                .padding(.horizontal, ConstructTheme.Space.large)
+                .padding(.bottom, ConstructTheme.Space.small)
+                ForEach(Array(state.spent.enumerated()), id: \.element.name) { index, row in
+                    if index > 0 { RowDivider(inset: legendInset) }
+                    // A ticket with a link opens in its tracker; the rest open their sessions.
+                    Button {
+                        if let url = URL(string: row.ticketUrl), !row.ticketUrl.isEmpty {
+                            openURL(url)
+                        } else {
+                            actions.openRow(row.name)
+                        }
+                    } label: {
+                        SpentRowView(row: row, grouping: state.by, color: color(row, index))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Color.clear.frame(height: ConstructTheme.Space.small)
+            }
+        }
+    }
+
+    private var tasksCard: some View {
+        TitledCard(title: TimeTrackerText.tasksTitle, divided: false) {
+            if state.tasks.isEmpty {
+                Text(TimeTrackerText.noTasks)
+                    .font(.system(size: ConstructTheme.TextSize.secondary))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .frame(maxWidth: .infinity)
+                    .padding(ConstructTheme.Space.extraLarge)
+            }
+            ForEach(Array(state.tasks.enumerated()), id: \.offset) { index, task in
+                if index > 0 { RowDivider() }
+                TaskRow(
+                    task: task,
+                    index: index,
+                    open: { actions.openTask(task) },
+                    details: ticketAction(task)
+                )
+            }
+            Color.clear.frame(height: ConstructTheme.Space.small)
+        }
+    }
 }
 
-/// A row of the time spent: its name and time, its share of the whole as a bar and a percent, and its tasks.
+/// A row of the time spent: a dot in its colour on the bar, its name, its tasks or project, and its time and share.
 private struct SpentRowView: View {
     let row: SpentRow
     let grouping: SpentBy
+    let color: Color
 
-    private var detail: String {
-        let base = "\(row.percent)% · \(TimeTrackerText.tasks(row.tasks))"
-        return grouping == .ticket && !row.project.isEmpty ? "\(base) · \(row.project)" : base
+    /// A ticket names its project under it; the others count their tasks.
+    private var sub: String {
+        grouping == .ticket && !row.project.isEmpty ? row.project : TimeTrackerText.tasks(row.tasks)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(row.name)
-                    .font(.system(size: ConstructTheme.TextSize.body))
-                Spacer(minLength: ConstructTheme.Space.medium)
-                Text(TimeTrackerText.minutes(row.minutes))
-                    .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-            }
-            .foregroundColor(ConstructTheme.color(.cardForeground))
-            HStack(spacing: ConstructTheme.Space.small) {
-                share
-                Text(detail)
-                    .font(.system(size: ConstructTheme.TextSize.caption))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-            }
-        }
-        .contentShape(Rectangle())
+        DesignRow(
+            title: row.name,
+            sub: sub,
+            lead: {
+                Circle()
+                    .fill(color)
+                    .frame(width: ConstructTheme.ControlSize.dot, height: ConstructTheme.ControlSize.dot)
+            },
+            trail: { TrailText("\(TimeTrackerText.minutes(row.minutes)) · \(row.percent)%") }
+        )
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("tracker-spent-\(row.name)")
-    }
-
-    private var share: some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(ConstructTheme.color(.muted))
-            Capsule()
-                .fill(ConstructTheme.color(.chart1))
-                .frame(width: ConstructTheme.Chart.shareWidth * CGFloat(min(max(row.percent, 0), 100)) / 100)
-        }
-        .frame(width: ConstructTheme.Chart.shareWidth, height: ConstructTheme.Chart.share)
-        .accessibilityHidden(true)
-    }
-}
-
-private extension View {
-    /// The card of the dashboard's widgets: its background, border and radius.
-    func card() -> some View {
-        background(ConstructTheme.color(.card))
-            .clipShape(RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium))
-            .overlay(
-                RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
-                    .stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
-            )
     }
 }

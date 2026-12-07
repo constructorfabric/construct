@@ -6,6 +6,9 @@ import cf.construct.mobile.core.model.TrackerTask
 /** The ways the time spent is added up, as the computer's Time tracker has them. */
 enum class SpentBy { PROJECT, ACTIVITY, TICKET }
 
+/** How far back the period the page stands on is: the one of today, the one right before it, or an earlier one. */
+enum class PeriodAge { CURRENT, PREVIOUS, EARLIER }
+
 /** A date as the computer's calendar names it: no time zone, so that Swift and Kotlin read it the same. */
 data class TrackerDay(
     val year: Int,
@@ -90,6 +93,8 @@ data class TimeTrackerState(
     val zoneName: String? = null,
     /** Whether the page stands on today, or on the week of today when it counts weeks. */
     val onToday: Boolean = true,
+    /** How far back the period is: today or this week, yesterday or last week, or earlier. */
+    val age: PeriodAge = PeriodAge.CURRENT,
     /** Whether a day or a week after the one shown can hold time: nothing is counted for the future. */
     val canGoNext: Boolean = false,
     /** When the copy was last brought up to date (RFC 3339), or null if it never was. */
