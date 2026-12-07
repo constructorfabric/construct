@@ -1,0 +1,347 @@
+//! A Model Context Protocol server on stdin and stdout (`construct-agent mcp`), which another
+//! tool on this computer, such as Claude Code, starts to read the person's memory. Each line is one
+//! JSON-RPC message. Its two tools only read, and each is one command of the running agent:
+//! `search_memory` is `memory-search` and `read_memory_entry` is `memory-entry` (see
+//! `memory_tools`). The server keeps nothing and writes no log line of what it is asked or answers.
+
+use std::io::{self, BufRead, Write};
+
+use serde_json::{Value, json};
+
+/// The name the tool knows the server by.
+pub const SERVER_NAME: &str = "construct";
+/// The protocol versions the server speaks, the newest first; it answers a client that asks for
+/// another one with the newest.
+const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/// How many entries a search answers when it is not told.
+pub const DEFAULT_LIMIT: usize = 20;
+/// The most entries a search answers.
+pub const MAX_LIMIT: usize = 50;
+const SEARCH: &str = "search_memory";
+const READ: &str = "read_memory_entry";
+
+/// What the server tells the model about itself.
+const INSTRUCTIONS: &str = "Construct's memory of the person: the people, projects, products, \
+tickets, commitments and decisions it learned from their chats, tools and screen. Search it \
+before answering a question about the person's work, colleagues or promises, then read an entry \
+by its id to see what it owns and links to.";
+
+fn tools() -> Value {
+    json!([
+        {
+            "name": SEARCH,
+            "title": "Search my memory",
+            "description": "Search what Construct knows about the person's work: people, projects, \
+    products, tickets, commitments and decisions. Answers the matching entries with their id, kind \
+    and fields, those that hold the most words of the query first.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Words to look for, such as a name or a topic." },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_LIMIT,
+                        "description": format!("The most entries to answer ({DEFAULT_LIMIT} when left out).")
+                    }
+                },
+                "required": ["query"]
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        },
+        {
+            "name": READ,
+            "title": "Read a memory entry",
+            "description": "Read one entry of Construct's memory by its id (from search_memory), \
+    with the entries it owns, such as a person's commitments, and the entries it links to.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The id of the entry." }
+                },
+                "required": ["id"]
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }
+    ])
+}
+
+fn result(id: &Value, result: &Value) -> String {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
+}
+
+fn failure(id: &Value, code: i64, message: &str) -> String {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string()
+}
+
+/// A tool's answer: the agent's reply as its text, or the reason as an error the model reads.
+fn tool_answer(reply: Result<String, String>) -> Value {
+    let text = |text: &str, error: bool| json!({ "content": [ { "type": "text", "text": text } ], "isError": error });
+    match reply {
+        Ok(line) => match serde_json::from_str::<Value>(&line) {
+            Ok(value) => match value["error"].as_str() {
+                Some(reason) => text(reason, true),
+                None => text(&line, false),
+            },
+            Err(_) => text("the answer of Construct could not be read", true),
+        },
+        Err(reason) => text(&reason, true),
+    }
+}
+
+/// The agent command of a tool call, or why the call is not one.
+fn command(params: &Value) -> Result<String, String> {
+    let arguments = &params["arguments"];
+    match params["name"].as_str() {
+        Some(SEARCH) => {
+            let query = arguments["query"]
+                .as_str()
+                .ok_or("search_memory needs a query")?;
+            let mut request = json!({ "query": query });
+            if let Some(limit) = arguments["limit"].as_u64() {
+                request["limit"] = limit.into();
+            }
+            Ok(format!("memory-search {request}"))
+        }
+        Some(READ) => {
+            let id = arguments["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("read_memory_entry needs an id")?;
+            Ok(format!("memory-entry {}", json!({ "id": id })))
+        }
+        _ => Err("there is no such tool".to_owned()),
+    }
+}
+
+/// The answer to one line from the client, or `None` for a notification, which has none. `ask`
+/// sends a command to the running agent and answers its reply line.
+pub fn answer(line: &str, ask: &dyn Fn(&str) -> Result<String, String>) -> Option<String> {
+    let Ok(message) = serde_json::from_str::<Value>(line) else {
+        return Some(failure(&Value::Null, -32700, "the line is not JSON"));
+    };
+    // A batch or a bare value would otherwise wait forever for an answer.
+    if !message.is_object() {
+        return Some(failure(&Value::Null, -32600, "the line is not one request"));
+    }
+    let id = message.get("id")?;
+    let params = &message["params"];
+    Some(match message["method"].as_str() {
+        Some("initialize") => {
+            let asked = params["protocolVersion"].as_str();
+            let version = VERSIONS
+                .into_iter()
+                .find(|v| Some(*v) == asked)
+                .unwrap_or(VERSIONS[0]);
+            result(
+                id,
+                &json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": SERVER_NAME, "title": "Construct", "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": INSTRUCTIONS,
+                }),
+            )
+        }
+        Some("ping") => result(id, &json!({})),
+        Some("tools/list") => result(id, &json!({ "tools": tools() })),
+        Some("tools/call") => match command(params) {
+            Ok(line) => result(id, &tool_answer(ask(&line))),
+            Err(reason) => failure(id, -32602, &reason),
+        },
+        _ => failure(id, -32601, "the server has no such method"),
+    })
+}
+
+/// Answers the lines of `input` on `output` until `input` ends.
+///
+/// # Errors
+/// A failed read or write of the streams.
+pub fn serve(
+    input: impl BufRead,
+    mut output: impl Write,
+    ask: &dyn Fn(&str) -> Result<String, String>,
+) -> io::Result<()> {
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = answer(&line, ask) {
+            writeln!(output, "{reply}")?;
+            output.flush()?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn reply(line: &str, ask: &dyn Fn(&str) -> Result<String, String>) -> Value {
+        serde_json::from_str(&answer(line, ask).unwrap()).unwrap()
+    }
+
+    fn never(_: &str) -> Result<String, String> {
+        panic!("the agent is asked nothing here")
+    }
+
+    #[test]
+    fn initialize_answers_the_version_the_client_asks_for_when_it_speaks_it() {
+        let got = reply(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#,
+            &never,
+        );
+        assert_eq!(got["id"], 1);
+        assert_eq!(got["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(got["result"]["serverInfo"]["name"], "construct");
+        assert!(got["result"]["capabilities"]["tools"].is_object());
+    }
+
+    #[test]
+    fn initialize_answers_its_newest_version_to_one_it_does_not_speak() {
+        let got = reply(
+            r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#,
+            &never,
+        );
+        assert_eq!(got["result"]["protocolVersion"], VERSIONS[0]);
+    }
+
+    #[test]
+    fn a_notification_has_no_answer() {
+        assert_eq!(
+            answer(
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                &never
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_tools_are_the_two_reads() {
+        let got = reply(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, &never);
+        let names: Vec<&str> = got["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, [SEARCH, READ]);
+    }
+
+    #[test]
+    fn a_search_is_the_agents_memory_search_and_answers_its_reply() {
+        let asked = Mutex::new(Vec::new());
+        let ask = |line: &str| {
+            asked.lock().unwrap().push(line.to_owned());
+            Ok(r#"{"entries":[{"id":"p1"}]}"#.to_owned())
+        };
+        let got = reply(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_memory","arguments":{"query":"Maria","limit":5}}}"#,
+            &ask,
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [r#"memory-search {"limit":5,"query":"Maria"}"#]
+        );
+        assert_eq!(got["result"]["isError"], false);
+        assert_eq!(
+            got["result"]["content"][0]["text"],
+            r#"{"entries":[{"id":"p1"}]}"#
+        );
+    }
+
+    #[test]
+    fn a_read_is_the_agents_memory_entry() {
+        let asked = Mutex::new(Vec::new());
+        let ask = |line: &str| {
+            asked.lock().unwrap().push(line.to_owned());
+            Ok(r#"{"entry":{"id":"p1"}}"#.to_owned())
+        };
+        reply(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_memory_entry","arguments":{"id":"p1"}}}"#,
+            &ask,
+        );
+        assert_eq!(*asked.lock().unwrap(), [r#"memory-entry {"id":"p1"}"#]);
+    }
+
+    #[test]
+    fn an_agent_that_refuses_or_is_not_running_is_an_error_the_model_reads() {
+        let refused = reply(
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"search_memory","arguments":{"query":"x"}}}"#,
+            &|_: &str| Ok(r#"{"error":"Construct did not answer"}"#.to_owned()),
+        );
+        assert_eq!(refused["result"]["isError"], true);
+        assert_eq!(
+            refused["result"]["content"][0]["text"],
+            "Construct did not answer"
+        );
+        let stopped = reply(
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search_memory","arguments":{"query":"x"}}}"#,
+            &|_: &str| Err("Construct is not running".to_owned()),
+        );
+        assert_eq!(stopped["result"]["isError"], true);
+        assert_eq!(
+            stopped["result"]["content"][0]["text"],
+            "Construct is not running"
+        );
+    }
+
+    #[test]
+    fn a_call_without_its_argument_or_of_another_tool_is_refused_without_asking() {
+        let no_query = reply(
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_memory","arguments":{}}}"#,
+            &never,
+        );
+        assert_eq!(no_query["error"]["code"], -32602);
+        let other = reply(
+            r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"forget","arguments":{}}}"#,
+            &never,
+        );
+        assert_eq!(other["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn an_unknown_method_a_line_that_is_not_json_and_one_that_is_not_a_request_are_errors() {
+        let unknown = reply(
+            r#"{"jsonrpc":"2.0","id":9,"method":"resources/list"}"#,
+            &never,
+        );
+        assert_eq!(unknown["error"]["code"], -32601);
+        let broken = reply("{not json", &never);
+        assert_eq!(broken["error"]["code"], -32700);
+        assert_eq!(broken["id"], Value::Null);
+        for line in [r#"[{"jsonrpc":"2.0","id":3,"method":"ping"}]"#, "42"] {
+            let refused = reply(line, &never);
+            assert_eq!(refused["error"]["code"], -32600, "{line}");
+            assert_eq!(refused["id"], Value::Null);
+        }
+    }
+
+    #[test]
+    fn serve_answers_each_request_on_a_line_of_its_own_and_skips_notifications() {
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "\n\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+            "\n"
+        );
+        let mut out = Vec::new();
+        serve(input.as_bytes(), &mut out, &never).unwrap();
+        let lines: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["id"], 1);
+        assert_eq!(lines[1]["id"], 2);
+        assert_eq!(lines[1]["result"], json!({}));
+    }
+}

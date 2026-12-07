@@ -15,6 +15,8 @@ pub mod claude_chat;
 #[cfg(unix)]
 pub mod claude_code;
 #[cfg(unix)]
+pub mod claude_mcp;
+#[cfg(unix)]
 pub mod claude_model;
 #[cfg(unix)]
 pub mod claude_setup;
@@ -52,8 +54,11 @@ pub mod mac_signals;
 pub mod mac_window_text;
 #[cfg(unix)]
 pub mod manage;
+pub mod mcp;
 #[cfg(unix)]
 pub mod memory_match;
+#[cfg(unix)]
+pub mod memory_tools;
 #[cfg(unix)]
 pub mod model;
 #[cfg(unix)]

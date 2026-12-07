@@ -2,6 +2,7 @@ import { isCount, isRecord } from './agent-json';
 import { isHarness } from './agent-settings';
 import type { Harness, ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
+import type { ClaudeMemoryApi } from './claude-memory-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
 import type { LinkPanelApi } from './link-panel';
@@ -110,6 +111,7 @@ export type AgentStatus =
 
 export type ConstructAgentApi = ModelSettingsApi &
   ChatApi &
+  ClaudeMemoryApi &
   DashboardApi &
   DashboardSetupApi &
   ExternalApi &

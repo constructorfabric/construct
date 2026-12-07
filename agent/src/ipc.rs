@@ -21,6 +21,10 @@
 //! `memory-match <JSON object>` asks which entry of the profile each name of the Time tracker that
 //! Memory could not match by itself stands for (see `memory_match`): it answers at once, with the
 //! matches kept or `working` while the model is asked.
+//! `memory-search <JSON object>` and `memory-entry <JSON object>` read the person's memory for the
+//! tools outside the app (see `memory_tools`); `claude-memory-get`, `claude-memory-connect` and
+//! `claude-memory-disconnect` add this agent to the person's Claude Code as the server of those
+//! reads, or take it out (see `claude_mcp`).
 //! `dashboard-get` answers the current dashboard document and, when the file does not pass its
 //! type, the error with its place (see `dashboard_document`). `dashboard-hide <JSON object>`,
 //! `dashboard-show <JSON object>` (`{"project": <folder>}`) and `dashboard-rename <JSON object>`
@@ -190,6 +194,7 @@ mod unix {
     use super::{MAX_REQUEST, error_response, status_response, unknown_command_response};
     use crate::activity::Feed;
     use crate::chat::{self, Chat};
+    use crate::claude_mcp::ClaudeMemory;
     use crate::dashboard_details::Details;
     use crate::dashboard_document::Dashboard;
     use crate::dashboard_numbers::Numbers;
@@ -199,6 +204,7 @@ mod unix {
     use crate::follow::Stats;
     use crate::manage::Manager;
     use crate::memory_match::Matcher;
+    use crate::memory_tools::Memory;
     use crate::model::{ModelHealth, ModelState};
     use crate::phone::Service as Phones;
     use crate::screen::Screen;
@@ -251,6 +257,8 @@ mod unix {
         phones: Option<Phones>,
         suggest: Option<Suggester>,
         matcher: Option<Matcher>,
+        memory: Option<Memory>,
+        claude_memory: Option<ClaudeMemory>,
     }
 
     impl Server {
@@ -295,6 +303,8 @@ mod unix {
                 phones: None,
                 suggest: None,
                 matcher: None,
+                memory: None,
+                claude_memory: None,
             })
         }
 
@@ -413,6 +423,21 @@ mod unix {
             self
         }
 
+        /// Serve `memory-search` and `memory-entry` from this memory. Without it they answer an
+        /// error.
+        #[must_use]
+        pub fn with_memory(mut self, memory: Memory) -> Self {
+            self.memory = Some(memory);
+            self
+        }
+
+        /// Serve the `claude-memory-*` commands. Without it they answer an error.
+        #[must_use]
+        pub fn with_claude_memory(mut self, claude_memory: ClaudeMemory) -> Self {
+            self.claude_memory = Some(claude_memory);
+            self
+        }
+
         /// Show the screen samples as the `screen` row of `status`.
         #[must_use]
         pub fn with_screen(mut self, screen: Screen) -> Self {
@@ -465,6 +490,8 @@ mod unix {
                         let phones = self.phones.clone();
                         let suggest = self.suggest.clone();
                         let matcher = self.matcher.clone();
+                        let memory = self.memory.clone();
+                        let claude_memory = self.claude_memory.clone();
                         thread::spawn(move || {
                             let shared = Shared {
                                 database: &database,
@@ -485,6 +512,8 @@ mod unix {
                                 phones: phones.as_ref(),
                                 suggest: suggest.as_ref(),
                                 matcher: matcher.as_ref(),
+                                memory: memory.as_ref(),
+                                claude_memory: claude_memory.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
                                 eprintln!("connection error: {e}");
@@ -616,6 +645,8 @@ mod unix {
         phones: Option<&'a Phones>,
         suggest: Option<&'a Suggester>,
         matcher: Option<&'a Matcher>,
+        memory: Option<&'a Memory>,
+        claude_memory: Option<&'a ClaudeMemory>,
     }
 
     /// The `screen` row of `status`, with the state of the window text reads as its `text` part.
@@ -784,6 +815,30 @@ mod unix {
                 || error_response("memory-erase is not available"),
                 Manager::erase,
             ),
+            ("memory-search", _) => shared.memory.map_or_else(
+                || error_response("the memory is not available"),
+                |memory| memory.search_reply(argument),
+            ),
+            ("memory-entry", _) => shared.memory.map_or_else(
+                || error_response("the memory is not available"),
+                |memory| memory.entry_reply(argument),
+            ),
+            ("claude-memory-get", _) if argument.is_empty() => shared.claude_memory.map_or_else(
+                || error_response("Claude Code is not available"),
+                ClaudeMemory::get,
+            ),
+            ("claude-memory-connect", _) if argument.is_empty() => {
+                shared.claude_memory.map_or_else(
+                    || error_response("Claude Code is not available"),
+                    ClaudeMemory::connect,
+                )
+            }
+            ("claude-memory-disconnect", _) if argument.is_empty() => {
+                shared.claude_memory.map_or_else(
+                    || error_response("Claude Code is not available"),
+                    ClaudeMemory::disconnect,
+                )
+            }
             ("suggestions-list", _) if argument.is_empty() => shared.suggest.map_or_else(
                 || error_response("suggestions are not available"),
                 Suggester::list_line,

@@ -11,7 +11,9 @@ commands:
   status             ask the running agent for its status
   backfill           send the prompts already collected to Construct (costs a model call each):
                      backfill [--days N] [--limit N] [--dry-run]
-  run                run the agent in the foreground (the service runs this)";
+  run                run the agent in the foreground (the service runs this)
+  mcp                serve the person's memory to a tool such as Claude Code, as an MCP server
+                     on stdin and stdout; the agent must be running";
 
 fn main() -> ExitCode {
     let cmd = std::env::args().nth(1);
@@ -22,6 +24,7 @@ fn main() -> ExitCode {
         Some("status") => return status(),
         Some("backfill") => return backfill(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("run") => run_in_foreground(),
+        Some("mcp") => return mcp(),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -141,6 +144,25 @@ fn run() -> std::io::Result<()> {
         .with_activity(activity.clone())
         .with_model(model_state.clone())
         .with_service(login_service());
+    let server = match &settings {
+        Some(settings) => server.with_memory(construct_agent::memory_tools::Memory::new(
+            link.clone(),
+            settings.clone(),
+        )),
+        None => server,
+    };
+    // Claude Code starts this binary as the server of the person's memory.
+    let server = match agent_exe() {
+        // `agent_exe` answers only a path that is valid UTF-8.
+        Ok(exe) => server.with_claude_memory(construct_agent::claude_mcp::ClaudeMemory::new(
+            construct_agent::claude_code::Search::from_env(),
+            exe.to_string_lossy().into_owned(),
+        )),
+        Err(e) => {
+            eprintln!("claude code memory unavailable: {e}");
+            server
+        }
+    };
     let phones = open_phones(&rt);
     let server = match &phones {
         Some(phones) => server.with_phones(phones.clone()),
@@ -1225,6 +1247,37 @@ fn backfill(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `mcp`: the MCP server of the person's memory on stdin and stdout, each tool call one command
+/// of the running agent.
+#[cfg(unix)]
+fn mcp() -> ExitCode {
+    let ask = |line: &str| {
+        construct_agent::ipc::socket_path()
+            .and_then(|path| {
+                construct_agent::ipc::request(&path, line, std::time::Duration::from_secs(30))
+            })
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+                    "Construct is not running on this computer: open the Construct app".to_owned()
+                }
+                _ => format!("Construct did not answer: {e}"),
+            })
+    };
+    match construct_agent::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &ask) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn mcp() -> ExitCode {
+    eprintln!("error: unsupported platform");
+    ExitCode::FAILURE
 }
 
 #[cfg(not(unix))]
