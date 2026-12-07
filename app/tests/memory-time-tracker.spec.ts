@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { gridPlaces, settingsReply, widget } from './dashboard-shared';
 import { expect, test } from './fixtures';
-import { newHost, openMemory, withHostAndAgent } from './memory-host';
+import { newHost, openMemory, thingHeader, withHostAndAgent } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
 
 /** A recorded week: each task with its project, activity, product and minutes. */
@@ -127,8 +127,10 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       // A project only the Time tracker knows opens a page of its tasks and activities.
       await cards.getByRole('button', { name: 'Roadmap', exact: true }).click();
       const tracked = page.locator('#memory-thing[data-source="time-tracker"]');
-      await expect(tracked.getByRole('heading', { name: 'Roadmap', level: 1 })).toBeVisible();
-      await expect(tracked).toContainText('Time tracker: this week 1 h, last week 1 h');
+      // The title and what the Time tracker counted are in the header, under the arrow's row.
+      const header = thingHeader(page);
+      await expect(header.getByRole('heading', { name: 'Roadmap', level: 1 })).toBeVisible();
+      await expect(header).toContainText('Time tracker: this week 1 h, last week 1 h');
       await expect(tracked).toContainText('Plan the quarter');
       // What only the Time tracker counted is said in one quiet line, not in a banner.
       await expect(tracked.locator('#memory-tracked-note')).toHaveText(
@@ -150,8 +152,10 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       await page.getByRole('tab', { name: /^Products/ }).click();
       await expect(names(page)).toHaveText(['Atlas']);
       await cards.getByRole('button', { name: 'Atlas', exact: true }).click();
-      await expect(tracked.getByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
-      await expect(tracked).toContainText('Time tracker: this week 3 h, last week 3 h');
+      await expect(
+        thingHeader(page).getByRole('heading', { name: 'Atlas', level: 1 }),
+      ).toBeVisible();
+      await expect(thingHeader(page)).toContainText('Time tracker: this week 3 h, last week 3 h');
       await expect(tracked.getByRole('button', { name: 'Mobile app', exact: true })).toBeVisible();
       await expect(tracked).not.toContainText('Activities');
       await screenshotBothThemes(page, 'memory-tracked-product');
@@ -159,9 +163,11 @@ test('Memory lists the projects and activities the Time tracker counted, under i
       // The profile holds Mobile app: its own page opens, with what the Time tracker counted for it.
       const own = page.locator('#memory-thing:not([data-source])');
       await expect(
-        own.getByRole('heading', { name: 'Mobile app', level: 1, exact: true }),
+        thingHeader(page).getByRole('heading', { name: 'Mobile app', level: 1, exact: true }),
       ).toBeVisible();
-      await expect(own).toContainText('Time tracker: this week 4 h 30 min, last week 4 h 30 min');
+      await expect(thingHeader(page)).toContainText(
+        'Time tracker: this week 4 h 30 min, last week 4 h 30 min',
+      );
       await expect(own).toContainText('Fix login');
       await expect(own.getByRole('button', { name: 'Development', exact: true })).toBeVisible();
       await expect(own.getByRole('button', { name: 'Documentation', exact: true })).toBeVisible();
@@ -338,10 +344,14 @@ test('a name the Time tracker writes another way takes the profile entry the age
         ],
       });
       await cards.getByRole('button', { name: 'construct', exact: true }).click();
-      const own = page.locator('#memory-thing:not([data-source])');
-      await expect(own.getByRole('heading', { name: 'construct', level: 1 })).toBeVisible();
-      await expect(own).toContainText('Active');
-      await expect(own).toContainText('Time tracker: this week 1 h 30 min, last week 1 h 30 min');
+      await expect(page.locator('#memory-thing:not([data-source])')).toBeVisible();
+      await expect(
+        thingHeader(page).getByRole('heading', { name: 'construct', level: 1 }),
+      ).toBeVisible();
+      await expect(thingHeader(page)).toContainText('Active');
+      await expect(thingHeader(page)).toContainText(
+        'Time tracker: this week 1 h 30 min, last week 1 h 30 min',
+      );
       await screenshotBothThemes(page, 'memory-matched-by-agent');
     },
   );

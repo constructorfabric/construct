@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { settingsReply } from './dashboard-shared';
 import { closeChat, expect, test, windowText } from './fixtures';
 import type { Session } from './fixtures';
@@ -7,6 +7,7 @@ import {
   newHost,
   openMemory,
   project,
+  thingHeader,
   token,
   withHostAndAgent,
 } from './memory-host';
@@ -148,18 +149,23 @@ test('the project page has the sections and shows Priya Shah and her promise', a
       .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
       .click();
     const thing = page.locator('#memory-thing');
-    await expect(
-      thing.getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
-    ).toBeVisible();
     await expect(back(page)).toBeVisible();
     await expect(back(page)).toHaveText('');
     await expect(back(page)).toHaveAttribute('id', 'memory-back');
-    // The kind and the status are chips under the title, with the age beside them.
-    const meta = thing.locator('#memory-thing-meta');
+    // The arrow, the title, the kind and the status with the age under it, and Forget are one
+    // header, and the page's cards follow it.
+    const header = thingHeader(page);
+    await expect(
+      header.getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
+    ).toBeVisible();
+    const meta = header.locator('#memory-thing-meta');
     await expect(meta).toContainText('Project');
     await expect(meta).toContainText('Active');
     await expect(meta).toContainText('1 h ago');
-    await expect(thing.getByRole('button', { name: /^Forget / }).locator('svg')).toBeVisible();
+    await expect(header.getByRole('button', { name: /^Forget / }).locator('svg')).toBeVisible();
+    await expect(thing.getByRole('heading', { level: 1 })).toHaveCount(0);
+    await expect(thing.getByRole('button', { name: /^Forget / })).toHaveCount(0);
+    await expect(thing.locator('#memory-thing-meta')).toHaveCount(0);
     await expect(thing).toContainText('1 overdue');
     await expect(thing).toContainText('1 due in the next 2 days');
     for (const section of [
@@ -204,6 +210,49 @@ test('the project page has the sections and shows Priya Shah and her promise', a
   });
 });
 
+test('Forget is at the end of the header: beside the title where the page is wide, under the badges where it is narrow', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  await inMemoryPage(session, host, async (page) => {
+    host.announce();
+    await openMemory(page).click();
+    await card(page, 'Construct Browser onboarding')
+      .getByRole('button', { name: 'Construct Browser onboarding', exact: true })
+      .click();
+    const header = thingHeader(page);
+    const box = async (locator: Locator) => {
+      const found = await locator.boundingBox();
+      if (found === null) {
+        throw new Error('not shown');
+      }
+      return found;
+    };
+    const forget = header.getByRole('button', { name: /^Forget / });
+    const title = header.getByRole('heading', { level: 1 });
+    const meta = header.locator('#memory-thing-meta');
+
+    // The chat takes room from the page, and the kit's header puts its actions on a line of their own.
+    await expect(async () => {
+      const [asked, kinds] = [await box(forget), await box(meta)];
+      expect(asked.y).toBeGreaterThanOrEqual(kinds.y + kinds.height);
+      expect(asked.x).toBeCloseTo((await box(header)).x, 0);
+    }).toPass();
+    await screenshotBothThemes(page, 'memory-project-narrow');
+
+    // With the page wide, they are at the end of the row of the title, inside the header.
+    await closeChat(page);
+    await expect(async () => {
+      const [asked, name, whole] = [await box(forget), await box(title), await box(header)];
+      expect(asked.y).toBeLessThan(name.y + name.height);
+      expect(asked.x + asked.width).toBeCloseTo(whole.x + whole.width, 0);
+      expect(asked.y + asked.height).toBeLessThanOrEqual(whole.y + whole.height);
+    }).toPass();
+    await screenshotBothThemes(page, 'memory-project-wide');
+  });
+});
+
 test('a linked thing opens its own page and Back returns, step by step', async ({ session }) => {
   const host = newHost(session);
   fillOnboarding(host);
@@ -215,8 +264,10 @@ test('a linked thing opens its own page and Back returns, step by step', async (
       .click();
     await page.locator('#memory-thing').getByRole('button', { name: 'Priya Shah' }).click();
     const thing = page.locator('#memory-thing');
-    await expect(thing.getByRole('heading', { name: 'Priya Shah', level: 1 })).toBeVisible();
-    await expect(thing).toContainText('Colleague');
+    await expect(
+      thingHeader(page).getByRole('heading', { name: 'Priya Shah', level: 1 }),
+    ).toBeVisible();
+    await expect(thingHeader(page)).toContainText('Colleague');
     await expect(thing).toContainText('Product designer');
     await expect(thing).toContainText('Designs the onboarding screens.');
     await expect(thing).toContainText('Design');
@@ -228,9 +279,7 @@ test('a linked thing opens its own page and Back returns, step by step', async (
 
     await back(page).click();
     await expect(
-      page
-        .locator('#memory-thing')
-        .getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
+      thingHeader(page).getByRole('heading', { name: 'Construct Browser onboarding', level: 1 }),
     ).toBeVisible();
     await back(page).click();
     await expect(page.locator('#memory-cards')).toBeVisible();
@@ -255,7 +304,7 @@ test('All lists every kind in its own section, and a click anywhere on a card op
     // The body of the card, not its title, is clicked.
     await card(page, 'Q1 roadmap').getByText('Planning').click();
     await expect(
-      page.locator('#memory-thing').getByRole('heading', { name: 'Q1 roadmap', level: 1 }),
+      thingHeader(page).getByRole('heading', { name: 'Q1 roadmap', level: 1 }),
     ).toBeVisible();
     await back(page).click();
     await expect(page.locator('#memory-cards')).toBeVisible();
@@ -484,6 +533,11 @@ test('a thing the gear no longer has says so on its page', async ({ session }) =
     host.nodes = host.nodes.filter((node) => node.id !== 'construct:t:project-roadmap');
     await card(page, 'Q1 roadmap').getByRole('button', { name: 'Q1 roadmap', exact: true }).click();
     await expect(page.locator('#memory-missing')).toContainText('not in your memory any more');
+    // The header still names the thing, with nothing to forget.
+    await expect(
+      thingHeader(page).getByRole('heading', { name: 'Q1 roadmap', level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Forget / })).toHaveCount(0);
     await back(page).click();
     await expect(page.locator('#memory-cards')).toBeVisible();
   });
