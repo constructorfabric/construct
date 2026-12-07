@@ -875,10 +875,6 @@
   color: var(--muted-foreground);
 }
 
-.backLink {
-  align-self: flex-start;
-}
-
 .thingHeader {
   align-items: center;
   display: flex;
@@ -1775,11 +1771,6 @@
   min-width: 0;
   /* The bar that floats over the foot of the page does not cover the reply and its buttons. */
   padding-bottom: calc(var(--space-8) * 2);
-}
-
-.suggestionDetailHeader {
-  display: grid;
-  gap: var(--space-1);
 }
 
 .suggestionQuote {

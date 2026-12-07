@@ -17,12 +17,13 @@ import {
   VisuallyHidden,
 } from '@gears-frontx/ui-kit';
 import { format } from 'date-fns';
-import { ArrowLeft, Check, Trash2 } from 'lucide-react';
+import { Check, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { NodeResult } from '../memory-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { BackHeader } from './components/BackHeader';
 import { DelayedLoader } from './components/DelayedLoader';
 import { learnedSourceName } from './connector-name';
 import { agoText, dayText, dueMark, isThingKind, pageOf } from './memory-model';
@@ -318,7 +319,6 @@ export function MemoryThing({
   name,
   tracked,
   profile,
-  backLabel,
   notice,
   deleting,
   readNode,
@@ -334,7 +334,6 @@ export function MemoryThing({
   readonly tracked: TrackedPart | null;
   /** The profile as it was read; a new read makes this page read its node again. */
   readonly profile: unknown;
-  readonly backLabel: string;
   readonly notice: DeleteNotice | null;
   readonly deleting: boolean;
   readonly readNode: (factId: string, fresh?: boolean) => Promise<NodeResult>;
@@ -367,16 +366,7 @@ export function MemoryThing({
   const page = read.kind === 'ready' ? read.page : null;
   return (
     <>
-      <Button
-        id="memory-back"
-        variant="link"
-        size="sm"
-        onClick={onBack}
-        className={styles.backLink}
-        icon={<ArrowLeft aria-hidden />}
-      >
-        {backLabel}
-      </Button>
+      <BackHeader id="memory-back" onBack={onBack} />
       {notice?.kind === 'failed' && notice.id === id && (
         <Alert id="memory-delete-failed" variant="destructive" role="alert">
           {t('MemoryPage.Forget.Failed', { name: notice.name, reason: notice.reason })}

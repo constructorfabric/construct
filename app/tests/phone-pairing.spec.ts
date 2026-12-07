@@ -96,6 +96,17 @@ test('pairing shows the exact QR offer and each phone’s pairing time, and unpa
       await expect(rows.filter({ hasText: first.name })).toHaveCount(0);
       await expect(rows.filter({ hasText: second.name })).toBeVisible();
       expect(unpairRequest).toBe('phone-unpair {"id":"first","ack_only":true}');
+
+      // The way back is an arrow named Back, in the header beside the page's title.
+      const back = page.locator('#phone-pairing-back');
+      await expect(back).toHaveAccessibleName('Back');
+      await expect(back).toHaveText('');
+      await expect(
+        page.locator('header').getByRole('heading', { name: 'Pair a phone', level: 1 }),
+      ).toBeVisible();
+      await back.click();
+      await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+      await expect(page.locator('#phone-pairing-back')).toHaveCount(0);
     },
   );
 });

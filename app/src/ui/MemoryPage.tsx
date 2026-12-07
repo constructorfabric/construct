@@ -471,18 +471,8 @@ export function MemoryPage({
   }, [book]);
   const list: ListState = { space, setSpace, kind, setKind };
   const open = stack.at(-1);
-  const openedFrom = stack.at(-2);
   const nameOf = (id: string | undefined): string =>
     book?.things.find((thing) => thing.id === id)?.name ?? '';
-  const tabs = book === null ? [] : tabsOf(book, space);
-  const shownKind = tabs.find((tab) => tab.kind === kind)?.kind ?? allKind;
-  const backLabel =
-    openedFrom === undefined
-      ? t('MemoryPage.Back.List', {
-          space: t(`MemoryPage.Space.${space}`),
-          things: shownKind === allKind ? t('MemoryPage.Tab.all') : tabLabel(shownKind, space),
-        })
-      : t('MemoryPage.Back.Thing', { name: nameOf(openedFrom) });
   const banner =
     state.kind === 'ready' ? (
       <>
@@ -557,7 +547,6 @@ export function MemoryPage({
               <MemoryTracked
                 key={open}
                 page={trackedPageOf(book, open)}
-                backLabel={backLabel}
                 onBack={() => {
                   setStack(stack.slice(0, -1));
                 }}
@@ -572,7 +561,6 @@ export function MemoryPage({
                 name={nameOf(open)}
                 tracked={trackedPartOf(book, open)}
                 profile={state}
-                backLabel={backLabel}
                 notice={notice}
                 deleting={deleting}
                 readNode={readNode}

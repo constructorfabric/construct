@@ -319,9 +319,15 @@ test('new suggestions are short rows with their options, and a click on a row op
       await expect(page.locator('#suggestions-list')).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-detail-new');
 
+      // Back is an arrow in the header, beside the title, named Back and not by where it goes.
+      await expect(back(page)).toHaveAccessibleName('Back');
+      await expect(back(page)).toHaveText('');
+      await expect(
+        page.locator('header').getByRole('heading', { name: requestWhat }),
+      ).toBeVisible();
       // Back returns to the list, on the tab it came from.
-      await expect(back(page)).toHaveText('Back to New');
       await back(page).click();
+      await expect(page.locator('[data-tab="new"]')).toHaveAttribute('aria-selected', 'true');
       await expect(tabLine(page)).toHaveText(counts(2));
       await expect(row(page, 1)).toBeVisible();
 
@@ -563,8 +569,9 @@ test('one of each state: new, in progress and done tabs, a failed run is new aga
       await expect(loader(running)).toBeVisible();
       await expect(running.locator('[data-run-status="running"]')).toBeVisible();
       await screenshotBothThemes(page, 'suggestions-detail-running');
-      await expect(back(page)).toHaveText('Back to In progress');
+      await expect(back(page)).toHaveAccessibleName('Back');
       await back(page).click();
+      await expect(page.locator('[data-tab="running"]')).toHaveAttribute('aria-selected', 'true');
 
       // Done: the run that ended, and the suggestion the person closed.
       await showTab(page, 'done');
