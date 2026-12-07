@@ -4,9 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.designsystem.DesignTopBar
@@ -29,9 +34,10 @@ import cf.construct.mobile.feature.status.SyncNoticeRow
 import cf.construct.mobile.feature.status.SyncState
 
 /**
- * The frame every page sits in: the top app bar with the page title, the navigation bar, and above the page's
- * own content the notice of the sync ("Syncing with your computer.", "not reachable"). When all is fine the
- * notice is not there. [content] draws the selected page.
+ * The frame every page sits in: the navigation bar, a top app bar when the page has actions or is one step down,
+ * and above the page's own content the notice of the sync ("Syncing with your computer.", "not reachable"). When
+ * all is fine the notice is not there. No page draws its title: the navigation bar says where the person is, and
+ * TalkBack reads the title as a heading. [content] draws the selected page.
  */
 @Composable
 fun AppFrame(
@@ -49,16 +55,15 @@ fun AppFrame(
     val detail = computer
     val goBack = { computer = if (detail == ComputerPage.Overview) null else ComputerPage.Overview }
     BackHandler(enabled = detail != null, onBack = goBack)
+    // The Glasshouse page is a browser: its address bar takes the place of the bar.
+    val hasBar = selected != Page.Glasshouse && (detail != null || hasActions)
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            // The pages of the tabs have no title: the navigation bar says where the person is. A bar is drawn when
-            // the page has actions or is one step down. The Glasshouse page is a browser: its address bar takes the
-            // place of the bar.
-            if (selected != Page.Glasshouse && (detail != null || hasActions)) {
+            if (hasBar) {
                 DesignTopBar(
-                    title = detail?.title,
+                    title = detail?.title ?: stringResource(selected.title),
                     onBack = if (detail != null) goBack else null,
                     statusBarInset = true,
                     actions = { if (detail == null) pageActions() },
@@ -78,9 +83,21 @@ fun AppFrame(
                 } else {
                     computerContent(detail) { computer = it }
                 }
+                if (!hasBar) PageHeading(detail?.title ?: stringResource(selected.title))
             }
         }
     }
+}
+
+/** The title of a page that has no bar, kept for TalkBack as a heading at the top of the page: nothing is drawn. */
+@Composable
+private fun PageHeading(title: String) {
+    Spacer(
+        Modifier.size(1.dp).semantics {
+            contentDescription = title
+            heading()
+        },
+    )
 }
 
 enum class ComputerPage(

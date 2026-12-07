@@ -13,4 +13,9 @@ final class PageTests: XCTestCase {
             XCTAssertNotNil(UIImage(named: page.icon), "\(page.title) has no icon \(page.icon)")
         }
     }
+
+    /// Only a first screen with actions has a bar; no other first screen draws a title.
+    func testOnlyTheChatPageHasActionsOnItsFirstScreen() {
+        XCTAssertEqual(Page.allCases.filter(\.hasActions), [.chat])
+    }
 }

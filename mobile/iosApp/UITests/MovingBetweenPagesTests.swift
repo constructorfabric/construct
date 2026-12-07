@@ -18,15 +18,18 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertEqual(app.tabBars.buttons.allElementsBoundByIndex.map(\.label), titles)
     }
 
-    func testEveryTabShowsItsPageAndTitle() {
+    func testEveryTabShowsItsPageAndKeepsItsTitleOffTheScreen() {
         for title in titles {
             app.tabBars.buttons[title].tap()
             XCTAssertTrue(app.tabBars.buttons[title].isSelected, "\(title) is not selected")
             if title == "Glasshouse" {
                 XCTAssertTrue(app.buttons["glasshouse-host"].waitForExistence(timeout: 5), "no address bar")
             } else {
-                let bar = app.navigationBars[title]
-                XCTAssertTrue(bar.waitForExistence(timeout: 5), "no navigation bar titled \(title)")
+                XCTAssertTrue(app.firstScreen(title).waitForExistence(timeout: 5), "no screen titled \(title)")
+                XCTAssertEqual(
+                    app.navigationBars[title].exists, title == "Chat",
+                    "\(title) has the wrong bar: only a page with actions has one"
+                )
             }
         }
     }
@@ -36,7 +39,7 @@ final class MovingBetweenPagesTests: XCTestCase {
     func testNoPageTellsAboutTheComputerWhenThePhoneIsNotPaired() {
         for title in titles {
             app.tabBars.buttons[title].tap()
-            let page = title == "Glasshouse" ? app.buttons["glasshouse-host"] : app.navigationBars[title]
+            let page = title == "Glasshouse" ? app.buttons["glasshouse-host"] : app.firstScreen(title)
             XCTAssertTrue(page.waitForExistence(timeout: 5), "\(title) did not open")
             XCTAssertFalse(app.staticTexts["Syncing with your computer."].exists, "a sync notice on \(title)")
             let unreachable = NSPredicate(format: "label BEGINSWITH %@", "The computer is not reachable")
@@ -51,7 +54,7 @@ final class MovingBetweenPagesTests: XCTestCase {
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
         app.tabBars.buttons["Tracker"].tap()
-        XCTAssertTrue(app.navigationBars["Tracker"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.firstScreen("Tracker").waitForExistence(timeout: 5))
         XCTAssertFalse(projectRow.exists, "Tracker shows the list of Memory")
     }
 }

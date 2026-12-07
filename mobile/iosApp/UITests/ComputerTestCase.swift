@@ -17,7 +17,7 @@ class ComputerTestCase: XCTestCase {
 
     func openComputer(capturing name: String? = nil) {
         app.tabBars.buttons["Settings"].tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
         if let name { shot(name) }
         let row = app.descendants(matching: .any)["open-computer"].firstMatch
         for _ in 0..<3 where !row.isHittable { app.swipeUp() }

@@ -69,7 +69,7 @@ final class TrackerTests: ComputerTestCase {
 
     private func openTracker() {
         app.tabBars.buttons["Tracker"].tap()
-        XCTAssertTrue(app.navigationBars["Tracker"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.firstScreen("Tracker").waitForExistence(timeout: 5))
     }
 
     private func element(_ identifier: String) -> XCUIElement {

@@ -31,7 +31,7 @@ final class ComputerPageTests: ComputerTestCase {
 
     private func verifyCopyRemoved() {
         app.navigationBars["Computer"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(button(startingWith: "Construct Browser onboarding").waitForNonExistence(timeout: 10))
         app.tabBars.buttons["Chat"].tap()
@@ -41,7 +41,7 @@ final class ComputerPageTests: ComputerTestCase {
     /// Another page tells that the computer is not reachable, with its own Try again, and nothing when it is.
     private func verifyNotice(reachable: Bool) {
         app.navigationBars["Computer"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
         app.tabBars.buttons["Memory"].tap()
         let unreachable = text(startingWith: "The computer is not reachable")
         if reachable {
