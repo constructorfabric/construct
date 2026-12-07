@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use construct_agent::chat::Chat;
 use construct_agent::chat::tool::ChatTools;
 use construct_agent::chat::tool::standard_tools;
+use construct_agent::chat::{Chat, INSTRUCTION};
 use construct_agent::dashboard::ACTIVITY_FILE;
 use construct_agent::dashboard_numbers::respond;
 use construct_agent::ipc::Server;
@@ -508,6 +508,34 @@ fn the_tool_list_is_the_same_in_every_request_and_holds_the_tool_once() {
         results[1].contains("Total: 0 min (0 sessions)"),
         "{results:?}"
     );
+}
+
+#[test]
+fn every_request_carries_the_instruction_that_sends_a_time_question_to_the_tool() {
+    let stand = Stand::new(vec![Turn::Text("Hello.")]);
+    is_done(&stand.say());
+    let body: Value = serde_json::from_str(&stand.bodies.lock().unwrap()[0]).unwrap();
+    let system = body["messages"][0]["content"].as_str().unwrap();
+    assert_eq!(system, INSTRUCTION);
+    // The tool is in the list the request carries, and the instruction names it for the time.
+    assert!(
+        tool_lists(&stand)[0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "render_dashboard")
+    );
+    for phrase in [
+        "the overall picture of the person",
+        "Never list tickets, pull requests or other single items, unless the user asks for those",
+        "`render_dashboard`",
+        "once with each `group_by` of `project`, `ticket`, `activity` and `task`, and answer only after all four",
+        "never answer from the facts alone",
+        "each with its time and its share of the total",
+        "never answer with a bare list of what was done",
+    ] {
+        assert!(system.contains(phrase), "the instruction lacks: {phrase}");
+    }
 }
 
 #[test]
