@@ -56,7 +56,7 @@ final class SyncTests: ComputerTestCase {
         XCTAssertTrue(app.staticTexts["Paired computer"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts[justSynced].exists)
         app.navigationBars["Computer"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
     }
 
     private func verifyPagesHoldTheComputersData() {
@@ -112,7 +112,7 @@ final class SyncTests: ComputerTestCase {
         XCTAssertTrue(app.buttons["Syncing…"].waitForExistence(timeout: 10))
         XCTAssertTrue(button.waitForExistence(timeout: 20))
         app.navigationBars["Computer"].buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
     }
 
     /// "Not reachable" shows once with "Try again", not on the Glasshouse page, and goes when a sync works.

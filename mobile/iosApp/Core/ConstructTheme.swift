@@ -4,8 +4,8 @@ import UIKit
 
 /// The iPhone theme. The colours come from the tokens both apps share and follow the light or dark
 /// appearance of the phone. The text sizes, radii and control sizes below are the agreed base look of
-/// the phone apps. The navigation bar and the tab bar keep the heights and the title size the system
-/// gives them, and the tab bar keeps the system's own look too.
+/// the phone apps. The navigation bar and the tab bar keep the heights the system gives them, and the tab bar keeps
+/// the system's own look too.
 enum ConstructTheme {
     /// A shared colour role, in the light or the dark values depending on the appearance.
     static func color(_ role: ColorRole) -> Color {
@@ -27,15 +27,23 @@ enum ConstructTheme {
         )
     }
 
-    /// Paints the navigation bar with the surface colour and a hairline, in both appearances. Its height, the
-    /// title size and the selected state stay the system's. The tab bar is not painted: it is the system's own bar.
+    /// Paints the navigation bar as the design does, in both appearances: no title is drawn, and the bar is the page's
+    /// own background at the top of a page and a blurred bar with a hairline once the page scrolls under it. A bar
+    /// holds a back button or actions, and the title stays for VoiceOver. Its height and the selected state stay the
+    /// system's. The tab bar is not painted: it is the system's own bar.
     static func styleNavigationBar() {
-        let navigation = UINavigationBarAppearance()
-        navigation.configureWithOpaqueBackground()
-        navigation.backgroundColor = UIColor(color(.surface))
-        navigation.shadowColor = UIColor(color(.border))
-        UINavigationBar.appearance().standardAppearance = navigation
-        UINavigationBar.appearance().scrollEdgeAppearance = navigation
+        let hidden: [NSAttributedString.Key: Any] = [.foregroundColor: UIColor.clear]
+        let scrolled = UINavigationBarAppearance()
+        scrolled.configureWithDefaultBackground()
+        scrolled.shadowColor = UIColor(color(.border))
+        scrolled.titleTextAttributes = hidden
+        scrolled.largeTitleTextAttributes = hidden
+        let top = UINavigationBarAppearance()
+        top.configureWithTransparentBackground()
+        top.titleTextAttributes = hidden
+        top.largeTitleTextAttributes = hidden
+        UINavigationBar.appearance().standardAppearance = scrolled
+        UINavigationBar.appearance().scrollEdgeAppearance = top
     }
 
     enum TextSize {
