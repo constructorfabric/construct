@@ -527,7 +527,7 @@ impl Store {
         self.cache.screen.drop_kept();
     }
 
-    /// Every session, ordered by tool and session.
+    /// Every session the store holds, those nobody typed in too, ordered by tool and session.
     ///
     /// # Errors
     /// Fails when the query is refused.
@@ -587,9 +587,11 @@ impl Store {
             .map_err(|e| err("read the minutes", e))
     }
 
-    /// The active minutes of every session, with what the rules need to know of it, in the
-    /// order of tool and session. Read in one snapshot, so the answer is of one state of the store;
-    /// callers that ask while the store does not change share one read.
+    /// The active minutes of every session a person typed in, with what the rules need to know of
+    /// it, in the order of tool and session. A session nobody typed in (see
+    /// [`rules::is_unattended`]) is not listed, so no report counts it. Read in one snapshot, so
+    /// the answer is of one state of the store; callers that ask while the store does not change
+    /// share one read.
     ///
     /// # Errors
     /// Fails when the query is refused or a stored minute cannot be read.
@@ -654,6 +656,15 @@ impl Store {
             let Some(texts) = minutes.remove(&(tool.clone(), session.clone())) else {
                 continue;
             };
+            // A session nobody typed in is kept in the store, so that a person who types in it
+            // later brings it all in, and is no part of what the reports count.
+            if rules::is_unattended(
+                row.try_get("person_prompts").map_err(fail)?,
+                row.try_get("unattended_prompts").map_err(fail)?,
+                row.try_get("unknown_prompts").map_err(fail)?,
+            ) {
+                continue;
+            }
             let numbers = texts
                 .iter()
                 .map(|text| {
@@ -671,11 +682,8 @@ impl Store {
                     .get(&(tool.clone(), session.clone()))
                     .cloned()
                     .unwrap_or_else(|| upload_task(&tool, &session)),
-                unattended: rules::is_unattended(
-                    row.try_get("person_prompts").map_err(fail)?,
-                    row.try_get("unattended_prompts").map_err(fail)?,
-                    row.try_get("unknown_prompts").map_err(fail)?,
-                ),
+                // The sessions that ran unattended are left out above.
+                unattended: false,
                 tool,
                 session,
                 minutes: numbers,
@@ -909,12 +917,31 @@ async fn has_blocks(conn: &mut PgConnection) -> Result<bool, Error> {
         .map_err(|e| err("look for screen blocks", e))
 }
 
-/// The project of every session, each once, in order.
+/// The project of every session a person typed in, each once, in order. A session nobody typed in
+/// (see [`rules::is_unattended`]) names no project, as it counts no time.
 async fn project_folders(conn: &mut PgConnection) -> Result<Vec<String>, Error> {
-    sqlx::query_scalar("select distinct project from activity.sessions order by project")
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(|e| err("read the projects", e))
+    let rows = sqlx::query(
+        "select project, person_prompts, unattended_prompts, unknown_prompts
+         from activity.sessions order by project",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|e| err("read the projects", e))?;
+    let fail = |e| err("read the projects", e);
+    let mut folders: Vec<String> = Vec::new();
+    for row in &rows {
+        let project: String = row.try_get("project").map_err(fail)?;
+        if rules::is_unattended(
+            row.try_get("person_prompts").map_err(fail)?,
+            row.try_get("unattended_prompts").map_err(fail)?,
+            row.try_get("unknown_prompts").map_err(fail)?,
+        ) || folders.last() == Some(&project)
+        {
+            continue;
+        }
+        folders.push(project);
+    }
+    Ok(folders)
 }
 
 /// Stores one look at the screen. A look at a second the store has one of changes nothing.

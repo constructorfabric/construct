@@ -30,7 +30,7 @@ import { SessionsDialog } from './SessionsDialog';
 import { sourceOf } from './dashboard-source';
 import { drillSource } from './drill-source';
 import type { SessionsSource } from './useSessions';
-import type { Split, WidgetNumbers } from './useDashboard';
+import type { WidgetNumbers } from './useDashboard';
 import { takeRowsBack } from './focus-after-show';
 import { ProjectMenu } from './ProjectMenu';
 import type { ProjectActions } from './ProjectMenu';
@@ -67,14 +67,12 @@ function Total({ id, numbers }: { readonly id: string; readonly numbers: number 
 function Bars({
   id,
   days,
-  split,
   sessions,
   screen,
   onOpen,
 }: {
   readonly id: string;
   readonly days: readonly DayMinutes[];
-  readonly split: readonly Split[] | null;
   readonly sessions: Whose;
   /** The bars are the time on screen: one series. */
   readonly screen: boolean;
@@ -83,11 +81,11 @@ function Bars({
 }): ReactNode {
   const [ref, { width, height }] = useSize<HTMLDivElement>();
   const single: Series = sessions === 'unattended' ? 'unattended' : 'own';
-  const series: Series[] = screen ? ['screen'] : split === null ? [single] : ['own', 'unattended'];
-  const rows = days.map((day, index) => ({
+  const series: Series[] = screen ? ['screen'] : [single];
+  const rows = days.map((day) => ({
     label: day.label,
-    own: split?.[index]?.own ?? (single === 'own' && !screen ? day.minutes : 0),
-    unattended: split?.[index]?.unattended ?? (single === 'unattended' ? day.minutes : 0),
+    own: single === 'own' && !screen ? day.minutes : 0,
+    unattended: single === 'unattended' ? day.minutes : 0,
     screen: screen ? day.minutes : 0,
   }));
   return (
@@ -432,7 +430,6 @@ export function DashboardWidget({
         <Bars
           id={`chart-${widget.id}`}
           days={numbers.numbers.days}
-          split={numbers.split}
           sessions={sessions}
           screen={screen}
           onOpen={open}

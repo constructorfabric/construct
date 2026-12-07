@@ -477,6 +477,40 @@ async fn a_run_stored_before_its_project_is_named_again_when_the_project_appears
 
 #[tokio::test]
 #[ignore = "starts PostgreSQL; run with --ignored"]
+async fn a_session_nobody_typed_in_names_no_project_until_a_person_types_in_it() {
+    let stand = Stand::new("scr-script-names").await;
+    let store = stand.store().await;
+    let Record::Turn(person) = session_records().remove(0) else {
+        unreachable!()
+    };
+    let script = Turn {
+        author: Author::Unattended,
+        ..person.clone()
+    };
+    store
+        .apply_screen(&line(
+            "2026-11-11T10:00:00Z",
+            "2026-11-11T10:00:55Z",
+            12,
+            terminal(),
+        ))
+        .await
+        .unwrap();
+    // The folder of a session of scripts is no name for the time on screen, as it counts no time.
+    assert!(!store.apply(&Record::Turn(script)).await.unwrap());
+    // A person who types in that session makes it one.
+    let typed = Turn {
+        time: "2026-11-11T09:05:00Z".into(),
+        text: "hello again".into(),
+        ..person
+    };
+    assert!(store.apply(&Record::Turn(typed)).await.unwrap());
+    store.close().await;
+    stand.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "starts PostgreSQL; run with --ignored"]
 async fn applying_a_record_says_whether_the_projects_changed() {
     let stand = Stand::new("scr-changed").await;
     let store = stand.store().await;

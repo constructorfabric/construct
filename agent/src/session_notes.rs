@@ -7,8 +7,9 @@
 //! about the person and their work, with no fixed list of what to look for. A session longer than
 //! a call is cut into parts at line breaks, and each part is read.
 //!
-//! Every session counts, the person's own turns and the unattended ones an agent ran: the session
-//! files mark the latter `(unattended)`, and the text of the files goes to the call as it is.
+//! Every session a person typed in counts, the person's own turns and the unattended ones an agent
+//! ran in it: the session files mark the latter `(unattended)`, and the text of the files goes to
+//! the call as it is. A session nobody typed in has no file.
 //!
 //! The notes of a call are one file in [`DIR`] of the workspace, written whole after the call
 //! answered. Its head lists the units (a session, or a part of one) it read, so the files are the

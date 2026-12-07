@@ -309,12 +309,10 @@ pub fn minute_number(time: &str) -> Option<i64> {
     Some(parsed.unix_timestamp().div_euclid(60))
 }
 
-/// Whether a session counts as unattended: it has prompts from scripts and none from a person
-/// or from an author that is not known.
-#[must_use]
-pub fn is_unattended(person_prompts: i64, unattended_prompts: i64, unknown_prompts: i64) -> bool {
-    unattended_prompts > 0 && person_prompts == 0 && unknown_prompts == 0
-}
+/// Whether a session counts as unattended (see [`crate::records::is_unattended`], where the one rule
+/// of what is kept is written): the sessions it holds are left out of Memory, of the Time tracker and
+/// of the suggestions. It lives with the record store, which every platform builds.
+pub use crate::records::is_unattended;
 
 /// Two looks of one chat this many seconds apart, or fewer, with no look of anything else between
 /// them, are one stretch with the chat in front: every minute between them is its.

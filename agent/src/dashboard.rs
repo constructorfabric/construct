@@ -102,8 +102,12 @@ pub enum Sessions {
     /// Sessions the user wrote the prompts of.
     Own,
     /// Sessions of scripts and unattended runs.
+    // No report counts them (see `rules::is_unattended`), so a widget with this id counts nothing.
+    // It stays so that a saved widget keeps its meaning, and the model is not offered it. The
+    // doc comments above are the text of the schema, which is a fixture: they are not changed.
     Unattended,
     /// Both.
+    // The same as `Own`, as the sessions nobody typed in are not counted.
     All,
 }
 

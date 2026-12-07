@@ -26,6 +26,8 @@
 //! A request is a JSON object: `days` (needed), and either `widget` (the id of a widget of the
 //! document; its own sessions, filter and grouping count) or `sessions` (`own`, `unattended`,
 //! `all`; `own` when left out), `source` (`ai_sessions` when left out), `filter` and `group_by`.
+//! The sessions nobody typed in are not counted, so `all` counts what `own` does and `unattended`
+//! counts nothing.
 //! The settings of the page (hidden projects and names) come from the document, so a request is
 //! refused while there is none that is usable. The only things of a request an error repeats are a short widget id and the label of a day.
 

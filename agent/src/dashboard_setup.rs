@@ -736,7 +736,10 @@ impl Inner {
             Err(_) => return End::Failed("the session files could not be written".into()),
         };
         if files.sessions() == 0 {
-            return End::Failed("there is no session to read in this period".into());
+            return End::Failed(
+                "there is no session to read in this period: sessions nobody typed in (scripts, jobs of agents) are left out"
+                    .into(),
+            );
         }
         if let Some(roots) = &self.rules {
             // Only a help to the session: a failure here leaves the run as it was without it.

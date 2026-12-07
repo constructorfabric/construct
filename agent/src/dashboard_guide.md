@@ -45,7 +45,9 @@ defaults of every widget; a widget may have its own.
   `on_screen`: `project`, `ticket`, `app`, `site` or `day`. Time with none is `No site`,
   `No project` or `No ticket`.
 - `period`: `today`, `this_week`, `last_week`, `this_month`, `last_month`, `last_7_days`, `last_30_days`.
-- `sessions` (`ai_sessions` only): `own` (the user's prompts), `unattended` (scripts) or `all`.
+- `sessions` (`ai_sessions` only): `own` or `all`, which count the same: the sessions a person typed in. The sessions
+  nobody typed in (scripts, the jobs of agents) are never counted. An older widget may have `unattended`, which counts
+  nothing; do not write it.
 - `filter`: `projects`, `tickets` and `tools` (`ai_sessions` only), each a list of names.
 - `payload.hidden_projects` (projects left out) and `payload.project_names` (a name to show for a
   project, by its own name) apply to both sources.
