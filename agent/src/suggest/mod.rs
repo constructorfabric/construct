@@ -1200,13 +1200,15 @@ impl Suggester {
         self.end(id, started, outcome, progress.began())
     }
 
-    /// The person's `reply` goes to the same session of the last run of the open suggestion `id`,
+    /// The person's `reply` goes to the same session of the last run of the suggestion `id`,
     /// finished or failed after its session began, and the new final message replaces the old
-    /// one. The steps it takes are added to the run's transcript.
+    /// one. The suggestion is open, or closed with a finished run: a closed one stays closed, and
+    /// shows as going until the reply ends. The steps it takes are added to the run's transcript.
     ///
     /// # Errors
-    /// One line of why nothing ran: no open suggestion with a run to reply to (one that is not
-    /// going, and finished or failed after its session began), or an empty reply.
+    /// One line of why nothing ran: no open suggestion, or closed one with a finished run, to
+    /// reply to (a run that is not going, and finished or failed after its session began), or an
+    /// empty reply.
     /// A reply that the agent fails or that is stopped returns the reason as the error. A
     /// finished run is left `Done` with its earlier message; one that had failed is left failed,
     /// with the reason of this failure.

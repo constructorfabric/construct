@@ -127,22 +127,18 @@ describe('the page model', () => {
   });
 
   it('puts an open suggestion by its run: running, done, or new again after a failure', () => {
-    const [none, running, done, failed, closed, dismissed] = read(
+    const [none, running, done, failed, closed, replying, dismissed] = read(
       one('open', '1'),
       one('open', '2', { status: 'running' }),
       one('open', '3', { status: 'done', message: 'Sent.' }),
       one('open', '4', { status: 'failed', message: 'no folder' }),
       one('closed', '5', { status: 'done' }),
-      one('dismissed', '6', { status: 'failed' }),
+      one('closed', '6', { status: 'running' }),
+      one('dismissed', '7', { status: 'failed' }),
     );
-    expect([none, running, done, failed, closed, dismissed].map((s) => s && groupOf(s))).toEqual([
-      'new',
-      'running',
-      'done',
-      'new',
-      'done',
-      null,
-    ]);
+    expect(
+      [none, running, done, failed, closed, replying, dismissed].map((s) => s && groupOf(s)),
+    ).toEqual(['new', 'running', 'done', 'new', 'done', 'running', null]);
   });
 
   it('counts only the new ones, for the sidebar', () => {
@@ -229,7 +225,7 @@ describe('the page model', () => {
     expect(odd?.run?.skills).toEqual([]);
   });
 
-  it('lets the person reply and close only an open suggestion whose run is done', () => {
+  it('lets the person reply to an open suggestion whose run is done, and close only that one', () => {
     const all = read(
       one('open', '1', { status: 'done', message: 'x' }),
       one('open', '2', { status: 'running' }),
@@ -238,7 +234,39 @@ describe('the page model', () => {
       one('closed', '5', { status: 'done', message: 'x' }),
       one('dismissed', '6', { status: 'done', message: 'x' }),
     );
-    expect(all.map(canReply)).toEqual([true, false, false, false, false, false]);
+    expect(all.map(canReply)).toEqual([true, false, false, false, true, false]);
+    expect(all.map(canClose)).toEqual([true, false, false, false, false, false]);
+  });
+
+  it('lets the person reply to a closed suggestion only when its run is done', () => {
+    const all = read(
+      one('closed', '1', { status: 'done', message: 'x' }),
+      one('closed', '2', { status: 'running' }),
+      one('closed', '3', { status: 'failed', message: 'x', began: true }),
+      one('closed', '4'),
+      one('dismissed', '5', { status: 'done', message: 'x' }),
+    );
+    expect(all.map(canReply)).toEqual([true, false, false, false, false]);
+  });
+
+  it('shows a closed suggestion in progress while a reply to it is answered, then done again', () => {
+    const all = read(one('closed', '1', { status: 'done', message: 'The old final message.' }));
+    expect(groupOf(all[0] as Suggestion)).toBe('done');
+    const [replying] = withReplying(all, new Set(['1']));
+    expect(replying?.run).toMatchObject({ status: 'running', message: '' });
+    expect(groupOf(replying as Suggestion)).toBe('running');
+    expect(canReply(replying as Suggestion)).toBe(false);
+    // What the agent lists while it runs, and after it: the same state, with the new message.
+    const [going, again] = read(
+      one('closed', '3', { status: 'running' }),
+      one('closed', '4', { status: 'done', message: 'The new final message.' }),
+    );
+    expect([going, again].map((s) => s && groupOf(s))).toEqual(['running', 'done']);
+    expect(again?.run?.message).toBe('The new final message.');
+    // A closed suggestion with no run (kept in Memory) is done, and has no reply.
+    const [kept] = read(one('closed', '2'));
+    expect(groupOf(kept as Suggestion)).toBe('done');
+    expect(canReply(kept as Suggestion)).toBe(false);
   });
 
   it('lets the person reply to a run that failed only when the agent had started', () => {

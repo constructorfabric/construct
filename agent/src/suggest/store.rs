@@ -367,12 +367,19 @@ impl Suggestions {
         };
         // A run cannot outlive the process that went with it.
         let mut list: Vec<Suggestion> = list;
-        for run in list.iter_mut().filter_map(|s| s.run.as_mut()) {
-            if run.status == RunStatus::Running {
-                run.status = RunStatus::Failed;
-                "Interrupted".clone_into(&mut run.message);
-                // It was started by the process that is gone: its session is there to go on with.
-                run.began = true;
+        for s in &mut list {
+            let closed = s.state == State::Closed;
+            for run in s.run.iter_mut().filter(|r| r.status == RunStatus::Running) {
+                if closed {
+                    // Only a reply runs on a closed suggestion, and it keeps the earlier message
+                    // until the new one comes: the card is as it was, done.
+                    run.status = RunStatus::Done;
+                } else {
+                    run.status = RunStatus::Failed;
+                    "Interrupted".clone_into(&mut run.message);
+                    // It was started by the process that is gone: its session is there to go on with.
+                    run.began = true;
+                }
             }
         }
         // A file from before the state existed: closed meant done by anyone. Only one with a
@@ -702,11 +709,12 @@ impl Suggestions {
         })
     }
 
-    /// Notes that a reply goes to the last run of the open suggestion `id`: it is running again.
-    /// A finished run takes a reply, and so does a failed one whose session began (it was
-    /// stopped or interrupted, and goes on where it was). Returns that run as it was before, so
-    /// the caller knows what to restore when the reply fails; `None` when the suggestion has no
-    /// run to reply to.
+    /// Notes that a reply goes to the last run of the suggestion `id`: it is running again. A
+    /// finished run takes a reply, and so does a failed one whose session began (it was stopped
+    /// or interrupted, and goes on where it was). The suggestion is open, or closed with a
+    /// finished run (it stays closed while the reply runs, and after it). Returns that run as it
+    /// was before, so the caller knows what to restore when the reply fails; `None` when the
+    /// suggestion has no run to reply to.
     ///
     /// # Errors
     /// When the file cannot be written.
@@ -714,11 +722,16 @@ impl Suggestions {
         let epoch = self.epoch();
         let mut found = None;
         self.change(epoch, id, |s| {
-            if s.state != State::Open {
+            if !matches!(s.state, State::Open | State::Closed) {
                 return false;
             }
+            let closed = s.state == State::Closed;
             match s.run.as_mut() {
-                Some(r) if r.takes_reply() && allowed(r) => {
+                Some(r)
+                    if r.takes_reply()
+                        && (!closed || r.status == RunStatus::Done)
+                        && allowed(r) =>
+                {
                     found = Some(r.clone());
                     r.status = RunStatus::Running;
                     true
@@ -1063,14 +1076,21 @@ mod tests {
             suggestion("going", State::Open, Some(RunStatus::Running)),
             suggestion("none", State::Open, None),
             suggestion("gone", State::Dismissed, Some(RunStatus::Done)),
+            suggestion("closed", State::Closed, Some(RunStatus::Done)),
+            suggestion("closed-failed", State::Closed, Some(RunStatus::Failed)),
+            suggestion("closed-none", State::Closed, None),
+            suggestion("hidden", State::Irrelevant, Some(RunStatus::Done)),
+            suggestion("held", State::Held, Some(RunStatus::Done)),
         ]);
         // A failed run that began is the one a stop or a restart left.
-        store
-            .change(store.epoch(), "began", |s| {
-                s.run.as_mut().unwrap().began = true;
-                true
-            })
-            .unwrap();
+        for id in ["began", "closed-failed"] {
+            store
+                .change(store.epoch(), id, |s| {
+                    s.run.as_mut().unwrap().began = true;
+                    true
+                })
+                .unwrap();
+        }
         let status_of = |id: &str| store.get(id).unwrap().run.map(|r| r.status);
         for (id, taken) in [
             ("done", true),
@@ -1079,6 +1099,12 @@ mod tests {
             ("going", false),
             ("none", false),
             ("gone", false),
+            // A closed suggestion takes a reply when its run is done, and stays closed.
+            ("closed", true),
+            ("closed-failed", false),
+            ("closed-none", false),
+            ("hidden", false),
+            ("held", false),
         ] {
             let before = store.get(id).unwrap().run.map(|r| r.status);
             let found = store.resume_run(id, |_| true).unwrap();
@@ -1089,6 +1115,8 @@ mod tests {
                 assert_eq!(status_of(id), Some(RunStatus::Running), "{id}");
             }
         }
+        assert_eq!(state_of(&store, "closed"), State::Closed);
+        assert!(store.listed().iter().any(|s| s.id == "closed"));
         // The caller may refuse a run (another agent's).
         let refusing = kept(vec![suggestion("done", State::Open, Some(RunStatus::Done))]);
         assert!(refusing.resume_run("done", |_| false).unwrap().is_none());
@@ -1144,6 +1172,40 @@ mod tests {
                 run.takes_reply()
             ),
             (RunStatus::Failed, "Interrupted", true, true)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reply_left_going_by_a_restart_leaves_a_closed_suggestion_done_with_its_message() {
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cb-store-closed-reply-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut closed = suggestion("closed", State::Closed, Some(RunStatus::Running));
+        "The old final message.".clone_into(&mut closed.run.as_mut().unwrap().message);
+        let open = suggestion("open", State::Open, Some(RunStatus::Running));
+        fs::write(
+            dir.join(FILE),
+            serde_json::to_vec(&vec![closed, open]).unwrap(),
+        )
+        .unwrap();
+        let store = Suggestions::open(&dir);
+        // Only a reply runs on a closed suggestion: it is done, as it was, and still listed.
+        let run = store.get("closed").unwrap().run.unwrap();
+        assert_eq!(
+            (run.status, run.message.as_str()),
+            (RunStatus::Done, "The old final message.")
+        );
+        assert_eq!(state_of(&store, "closed"), State::Closed);
+        assert!(store.listed().iter().any(|s| s.id == "closed"));
+        // An open suggestion's run is failed, to be continued, as before.
+        let run = store.get("open").unwrap().run.unwrap();
+        assert_eq!(
+            (run.status, run.message.as_str()),
+            (RunStatus::Failed, "Interrupted")
         );
         let _ = fs::remove_dir_all(&dir);
     }
