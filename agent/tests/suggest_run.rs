@@ -969,6 +969,210 @@ async fn a_reply_dropped_midway_leaves_the_run_done_with_its_message() {
     assert!(!rig.suggest.stop_run(&rig.id));
 }
 
+/// The suggestion of the rig as the store keeps it, in any state.
+fn kept(rig: &Rig) -> Suggestion {
+    rig.suggest.store().get(&rig.id).unwrap()
+}
+
+/// What the page is given for the suggestion of the rig: the state and the run's status and message.
+fn listed(rig: &Rig) -> (String, String, String) {
+    let all: serde_json::Value = serde_json::from_str(&rig.suggest.all_line()).unwrap();
+    let one = all["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == json!(rig.id))
+        .unwrap_or_else(|| panic!("not listed: {all}"));
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+    (
+        text(&one["state"]),
+        text(&one["run"]["status"]),
+        text(&one["run"]["message"]),
+    )
+}
+
+#[tokio::test]
+async fn a_reply_goes_on_in_the_session_of_a_closed_suggestion_whose_run_is_done() {
+    let rig = Rig::new().await;
+    let first = rig
+        .suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let _ = rig.suggest.settle_line(&rig.id, State::Closed);
+    assert_eq!(listed(&rig).0, "closed");
+    let went_on = rig
+        .suggest
+        .reply(&rig.id, "Also add a test.", &rig.claude("steps"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (went_on.status, went_on.message.as_str()),
+        (RunStatus::Done, "Final report with steps")
+    );
+    // Closed and done as before, with the new message in place of the old one.
+    assert_eq!(
+        listed(&rig),
+        (
+            "closed".into(),
+            "done".into(),
+            "Final report with steps".into()
+        )
+    );
+    assert_eq!(kept(&rig).run.unwrap().session, first.session);
+    // The same session, in the same folder, with the reply as its prompt.
+    let call = rig.calls().pop().unwrap();
+    assert!(
+        call.starts_with(&format!(
+            "-p --output-format stream-json --verbose --permission-mode auto --resume {}|{}|",
+            first.session,
+            rig.atlas.display()
+        )),
+        "{call}"
+    );
+    assert!(rig.stdin().contains("Also add a test."), "{}", rig.stdin());
+    // The steps of the reply follow those of the run, and the card can be replied to again.
+    let kinds: Vec<String> = entries_of(&progress_of(&rig, 0))
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(kinds[0], "reply");
+    let again = rig
+        .suggest
+        .reply(&rig.id, "And a changelog line.", &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+    assert_eq!(listed(&rig).0, "closed");
+}
+
+#[tokio::test]
+async fn a_closed_suggestion_is_going_while_its_reply_runs_and_a_stopped_reply_leaves_it_done() {
+    let rig = Rig::new().await;
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap();
+    let _ = rig.suggest.settle_line(&rig.id, State::Closed);
+    let live = rig.claude("live");
+    let replying = rig.suggest.reply(&rig.id, "More.", &live);
+    let watching = async {
+        for _ in 0..200 {
+            if rig.calls().len() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(rig.calls().len(), 2, "the reply never started");
+        // The suggestion is closed, and its run is going: the page shows it in progress.
+        let going = kept(&rig);
+        assert!(
+            going.state == State::Closed && going.is_running(),
+            "{going:?}"
+        );
+        assert_eq!(listed(&rig).0, "closed");
+        assert_eq!(listed(&rig).1, "running");
+        // Nothing else is taken while it goes, and Close has nothing to settle.
+        let refused = rig
+            .suggest
+            .reply(&rig.id, "again", &rig.claude("live"))
+            .await;
+        assert_eq!(refused.unwrap_err(), "no finished run to reply to");
+        assert_eq!(rig.calls().len(), 2);
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (stopped, ()) = tokio::join!(replying, watching);
+    assert!(stopped.is_err(), "{stopped:?}");
+    // The reply failed: the card is as it was, closed and done with the earlier message.
+    assert_eq!(
+        listed(&rig),
+        ("closed".into(), "done".into(), "Final report 1".into())
+    );
+    // And it can be replied to once more.
+    let ok = rig
+        .suggest
+        .reply(&rig.id, "Once more.", &rig.claude("ok"))
+        .await;
+    assert_eq!(ok.unwrap().message, "Final report 3");
+    assert_eq!(listed(&rig).0, "closed");
+}
+
+#[tokio::test]
+async fn a_failed_reply_leaves_a_closed_suggestion_closed_and_done_with_its_message() {
+    let rig = Rig::new().await;
+    let flaky = Flaky { hang: false };
+    rig.suggest
+        .run_option(&rig.id, "do_it", &rig.context(), &flaky)
+        .await
+        .unwrap();
+    let _ = rig.suggest.settle_line(&rig.id, State::Closed);
+    let failed = rig.suggest.reply(&rig.id, "more", &flaky).await;
+    assert_eq!(failed.unwrap_err(), "Agent stopped unexpectedly");
+    let held = || ("closed".into(), "done".into(), "first".into());
+    assert_eq!(listed(&rig), held());
+    // A reply that is dropped midway leaves it so too.
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(200),
+        rig.suggest.reply(&rig.id, "more", &Flaky { hang: true }),
+    )
+    .await;
+    assert!(cancelled.is_err());
+    assert_eq!(listed(&rig), held());
+    assert!(!rig.suggest.stop_run(&rig.id));
+    // Then a reply that works ends it done again, with the new message, still closed.
+    let ok = rig.suggest.reply(&rig.id, "more", &Double::default()).await;
+    assert_eq!(ok.unwrap().message, "second");
+    assert_eq!(
+        listed(&rig),
+        ("closed".into(), "done".into(), "second".into())
+    );
+}
+
+#[tokio::test]
+async fn a_dismissed_or_irrelevant_suggestion_and_one_with_no_run_take_no_reply() {
+    let double = Double::default();
+    // The person said no after a run: it stays dismissed, and the run is not resumed.
+    let dismissed = Rig::new().await;
+    dismissed
+        .suggest
+        .run_option(&dismissed.id, "do_it", &dismissed.context(), &double)
+        .await
+        .unwrap();
+    let _ = dismissed
+        .suggest
+        .settle_line(&dismissed.id, State::Dismissed);
+    // Out of sight for another reason, with a finished run: no reply either.
+    let hidden = Rig::new().await;
+    hidden
+        .suggest
+        .run_option(&hidden.id, "do_it", &hidden.context(), &double)
+        .await
+        .unwrap();
+    assert!(
+        hidden
+            .suggest
+            .store()
+            .settle(&hidden.id, State::Irrelevant)
+            .unwrap()
+            .is_some()
+    );
+    // The person did it themselves, with no run of Construct: it is out of sight.
+    let none = Rig::new().await;
+    let _ = none.suggest.settle_line(&none.id, State::Closed);
+    assert_eq!(kept(&none).state, State::Irrelevant);
+    for (rig, state) in [
+        (&dismissed, State::Dismissed),
+        (&hidden, State::Irrelevant),
+        (&none, State::Irrelevant),
+    ] {
+        let refused = rig.suggest.reply(&rig.id, "more", &double).await;
+        assert_eq!(refused.unwrap_err(), "no finished run to reply to");
+        assert_eq!(kept(rig).state, state);
+    }
+    // Only the two starts of the first two runs reached the agent.
+    assert_eq!(double.seen.lock().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn erasing_the_data_stops_a_run() {
     let rig = Rig::new().await;

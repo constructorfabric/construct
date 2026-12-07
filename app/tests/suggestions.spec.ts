@@ -1,9 +1,10 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { ElectronApplication, Locator, Page } from '@playwright/test';
+import { USER_NAME_CHANNEL } from '../src/agent-status';
 import { agentSocketPath } from '../src/agent-socket';
 import { settingsReply } from './dashboard-shared';
-import { closeChat, expect, recordOpenedLinks, test, withStandIn } from './fixtures';
+import { closeChat, expect, gate, recordOpenedLinks, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { ago, fillOnboarding, newHost, priya, project, withHostAndAgent } from './memory-host';
 import { screenshotBothThemes } from './screenshots';
@@ -668,10 +669,10 @@ test('only a run that is running shows a loader: a failed run, a done one and a 
     suggestion(1, {}),
     suggestion(2, { run: { option: 'do_it', status: 'failed', message: 'It did not start.' } }),
     finished(3, 'Done.'),
-    // A suggestion the person closed is Done, whatever its last run says.
+    // A suggestion the person closed is Done.
     suggestion(4, {
       state: 'closed',
-      run: { option: 'do_it', status: 'running', message: '' },
+      run: { option: 'do_it', status: 'done', message: 'Sent.' },
     }),
     suggestion(5, { run: { option: 'do_it', status: 'running', message: '' } }),
   ];
@@ -941,10 +942,12 @@ test('a done run shows its final message, one reply field and Close, and no step
       await expect(running.getByRole('textbox')).toHaveCount(0);
       await expect(running.getByRole('button', { name: 'Close' })).toHaveCount(0);
       await back(page).click();
-      // A closed suggestion keeps its message to read, and cannot be replied to.
-      await openCard(page, 6, 'done');
+      // A closed suggestion keeps its message to read, and takes a reply: it is closed already,
+      // so there is no Close.
+      const closed = await openCard(page, 6, 'done');
       await expect(finalOf(page, 6)).toHaveText('Sent to Priya.');
-      await expect(card(page, 6).getByRole('textbox')).toHaveCount(0);
+      await expect(replyBox(page, 6)).toBeVisible();
+      await expect(closed.getByRole('button', { name: 'Close' })).toHaveCount(0);
     },
   );
 });
@@ -990,7 +993,7 @@ test('the detail view of a done suggestion lists exactly the skills its run used
   );
 });
 
-test('Close sends one command and keeps the final message to read, with no reply field', async ({
+test('Close sends one command and keeps the final message to read, with the reply field to go on', async ({
   session,
 }) => {
   const asked: string[] = [];
@@ -1003,7 +1006,8 @@ test('Close sends one command and keeps the final message to read, with no reply
       await openCard(page, 5, 'done');
       await card(page, 5).getByRole('button', { name: 'Close' }).click();
       await expect(card(page, 5).getByRole('button', { name: 'Close' })).toHaveCount(0);
-      await expect(card(page, 5).getByRole('textbox')).toHaveCount(0);
+      // Closed is not the end: the person can still say what to change.
+      await expect(replyBox(page, 5)).toBeVisible();
       await expect(finalOf(page, 5)).toHaveText('The script is ready.');
       expect(asked).toEqual([`suggestion-close ${id(5)}`]);
     },
@@ -1213,6 +1217,116 @@ test('a reply that fails says so and keeps the earlier final message with its fi
       // The text comes back with the field, to send again.
       await expect(replyBox(page, 5)).toHaveValue('Please add a closing question.');
       await screenshotBothThemes(page, 'suggestions-reply-failed');
+    },
+  );
+});
+
+/** Shows another name than the account's in the sidebar, so that a screenshot shows nobody real. */
+async function showAccountName(app: ElectronApplication, page: Page, name: string): Promise<void> {
+  await app.evaluate(
+    ({ ipcMain }, { channel, shown }) => {
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, () => shown);
+    },
+    { channel: USER_NAME_CHANNEL, shown: name },
+  );
+  await page.reload();
+}
+
+test('a closed suggestion with a finished run takes a reply: in progress while it runs, Done again with the new message', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [
+    finished(5, 'The script is ready.', { state: 'closed' }),
+    suggestion(6, {
+      state: 'closed',
+      from: 'Priya Shah',
+      what: 'Book the room for the usability test',
+    }),
+  ];
+  const ended = gate();
+  await withStandIn(
+    session,
+    agentAnswer(
+      () => all,
+      asked,
+      null,
+      async () => {
+        // The agent keeps the suggestion closed while the session goes on with its run.
+        const run = all[0]?.run as { status: string };
+        run.status = 'running';
+        await ended.promise;
+        all[0] = finished(5, 'The script now has twelve questions.', { state: 'closed' });
+        return JSON.stringify({ suggestion: all[0] });
+      },
+    ),
+    async (page, app) => {
+      await showAccountName(app, page, 'Anna');
+      await showSuggestions(page);
+      await expect(tabLine(page)).toHaveText(counts(0, 0, 2));
+      const closed = await openCard(page, 5, 'done');
+      await expect(closed).toHaveAttribute('data-group', 'done');
+      await expect(finalOf(page, 5)).toHaveText('The script is ready.');
+      // Closed already: the field to say what to change, and no Close. A closed suggestion that
+      // Construct did not run has no field.
+      await expect(replyBox(page, 5)).toBeVisible();
+      await expect(closed.getByRole('button', { name: 'Close' })).toHaveCount(0);
+      // The end of the card, above the chat bar that floats over the page.
+      await page.mouse.wheel(0, 600);
+      await expect(closed.getByText('Construct carries on in the same session')).toBeInViewport();
+      await screenshotBothThemes(page, 'suggestions-closed-reply');
+      await replyBox(page, 5).fill('Please make it twelve questions.');
+      await replyBox(page, 5).press('Enter');
+      // Back among those in progress: the status, no old message, no field.
+      await expect(closed).toHaveAttribute('data-group', 'running');
+      await expect(closed).toContainText('Construct is working on it.');
+      await expect(loader(closed)).toBeVisible();
+      await expect(closed).not.toContainText('The script is ready.');
+      await expect(closed.getByRole('textbox')).toHaveCount(0);
+      expect(asked).toHaveLength(1);
+      expect(JSON.parse((asked[0] as string).slice('suggestion-reply '.length))).toEqual({
+        id: id(5),
+        reply: 'Please make it twelve questions.',
+      });
+      ended.release();
+      await expect(closed).toHaveAttribute('data-group', 'done');
+      await expect(loader(closed)).toHaveCount(0);
+      await expect(finalOf(page, 5)).toHaveText('The script now has twelve questions.');
+      await expect(replyBox(page, 5)).toHaveValue('');
+      await back(page).click();
+      await expect(tabLine(page)).toHaveText(counts(0, 0, 2));
+      const bare = await openCard(page, 6, 'done');
+      await expect(bare.getByRole('textbox')).toHaveCount(0);
+    },
+  );
+});
+
+test('a reply to a closed suggestion that fails says so and leaves the card closed and done, with its field', async ({
+  session,
+}) => {
+  const all = [finished(5, 'The script is ready.', { state: 'closed' })];
+  await withStandIn(
+    session,
+    agentAnswer(
+      () => all,
+      [],
+      null,
+      () => JSON.stringify({ error: 'Claude Code is not installed on this computer.' }),
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const closed = await openCard(page, 5, 'done');
+      await replyBox(page, 5).fill('Please add a closing question.');
+      await closed.getByRole('button', { name: 'Send' }).click();
+      await expect(closed.getByRole('alert')).toHaveText(
+        'That did not work: Claude Code is not installed on this computer.',
+      );
+      await expect(closed).toHaveAttribute('data-group', 'done');
+      await expect(finalOf(page, 5)).toHaveText('The script is ready.');
+      await expect(replyBox(page, 5)).toHaveValue('Please add a closing question.');
+      await back(page).click();
+      await expect(tabLine(page)).toHaveText(counts(0, 0, 1));
     },
   );
 });

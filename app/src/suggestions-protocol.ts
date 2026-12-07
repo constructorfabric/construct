@@ -496,14 +496,15 @@ export const groupOrder: readonly SuggestionGroup[] = ['new', 'running', 'done']
 /**
  * The tab a suggestion shows in. An open one is new until a run starts; a run that failed puts it
  * back among the new ones, with its options to choose again. A run that ended, or a suggestion
- * the person closed, is done. A dismissed one shows in none: the agent may still list it.
+ * the person closed, is done, unless a reply to it is going: it is in progress until that ends. A
+ * dismissed one shows in none: the agent may still list it.
  */
 export function groupOf(suggestion: Suggestion): SuggestionGroup | null {
   if (suggestion.state === 'dismissed') {
     return null;
   }
   if (suggestion.state === 'closed') {
-    return 'done';
+    return suggestion.run?.status === 'running' ? 'running' : 'done';
   }
   switch (suggestion.run?.status) {
     case 'running':
@@ -550,15 +551,20 @@ export function groupSuggestions(
 }
 
 /**
- * Whether the person can reply to the suggestion: it is open and its run is done, or its run
- * failed after the agent had started (it was stopped or interrupted), so the session goes on.
+ * Whether the person can reply to the suggestion: its run is done (also when they closed it), or
+ * it is open and its run failed after the agent had started (it was stopped or interrupted), so
+ * the session goes on.
  */
 export function canReply(suggestion: Suggestion): boolean {
   const run = suggestion.run;
+  if (run === null) {
+    return false;
+  }
+  if (suggestion.state === 'closed') {
+    return run.status === 'done';
+  }
   return (
-    suggestion.state === 'open' &&
-    run !== null &&
-    (run.status === 'done' || (run.status === 'failed' && run.began))
+    suggestion.state === 'open' && (run.status === 'done' || (run.status === 'failed' && run.began))
   );
 }
 
