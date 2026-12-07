@@ -29,14 +29,18 @@
 //! open from then on, with where it was seen; with nothing else read it stays held, for there is
 //! no waiting time. A window whose text has not changed since its last read keeps no new text,
 //! but its place and the time are told ([`Suggester::offer_window`] with an empty text): that
-//! alone shows the person in another place, and releases a held request the moment it is read.
-//! A place is the application, the window and the address, with no unread counter or spinner of
-//! a title in it. An application whose title never changes (a chat) is one place for all its
-//! conversations: a move between them is told by the text read, which the answerer judges, and
-//! counts only when it no longer shows the words of the request. The time of a record is its
-//! own, never the time of the pass, so a computer that was asleep releases nothing by waking. A
-//! held request is kept in the file, and a restart
-//! neither releases nor loses it; with no answerer it stays held. An idea, and a suggestion the
+//! alone shows the person in another place, and releases a held request that was read from a
+//! window, the moment it is read: one that was typed in a session is left to the answerer, and
+//! so is one whose place still has a record waiting (the person's answer may be in it). The
+//! windows of this app itself give such a mark and nothing else; their text is never read. A
+//! place is the application, the window and the address, with no unread counter or spinner of a
+//! title in it. An application whose title never changes (a chat) is one place for all its
+//! conversations, and the answerer's `moved_on` releases from the place a request was seen in
+//! only when the quote of the request is the words that were on the screen and are not on the
+//! text read now; from another place it releases when that text does not show the request. The
+//! time of a record is its own, never the time of the pass, so a computer that was asleep
+//! releases nothing by waking. A held request is kept in the file, and a restart neither
+//! releases nor loses it; with no answerer it stays held. An idea, and a suggestion the
 //! person asked for themselves, are open at once.
 //!
 //! The same request seen again is the same suggestion (one id, from its kind, who asked and what;
@@ -216,6 +220,9 @@ struct Inner {
     presence: std::sync::Mutex<VecDeque<(String, String)>>,
     /// Held requests that a presence released since the last pass; the next pass counts them.
     released_by_presence: std::sync::atomic::AtomicUsize,
+    /// How many passes are looking now: what they give the answerer is out of the queue, so a
+    /// presence leaves its release to the end of the pass.
+    looking: std::sync::atomic::AtomicUsize,
 }
 
 /// The most places the presence remembers.
@@ -340,6 +347,7 @@ impl Suggester {
                 user: std::sync::OnceLock::new(),
                 presence: std::sync::Mutex::new(VecDeque::new()),
                 released_by_presence: std::sync::atomic::AtomicUsize::new(0),
+                looking: std::sync::atomic::AtomicUsize::new(0),
             }),
         }
     }
@@ -464,14 +472,12 @@ impl Suggester {
 
     /// What the store of the window texts calls with every text it keeps: queues it as one
     /// record, or as the parts of one when it is longer than a call. A text of this app's own
-    /// windows is left out. A read with no text is no record: it says the person is in that
-    /// window (its text has not changed since the last read of it), see [`Self::note_presence`].
-    /// It never blocks.
+    /// windows is left out, and so is the text of a read that has none: such a read says only
+    /// that the person is in that window (its text has not changed since the last read of it, or
+    /// it is one of this app's own), see [`Self::note_presence`]. It never blocks.
     pub fn offer_window(&self, read: &ScreenText) {
-        if read.application == OWN_APPLICATION {
-            return;
-        }
-        if read.text.trim().is_empty() {
+        // The text of this app's own windows is never offered or read here: they give a mark.
+        if read.application == OWN_APPLICATION || read.text.trim().is_empty() {
             self.note_presence(read);
             return;
         }
@@ -489,11 +495,11 @@ impl Suggester {
         });
     }
 
-    /// The person is in the window `read` names at its time, which has no new text: no text is
-    /// kept, only the place and the time, in memory. A held request that was seen in other
-    /// places only, and before this time, is released at once: the person has gone on to another
-    /// place, and there is nothing to read in it that could say more. A request that is held
-    /// later, by a pass that was on its way, is released by it as well.
+    /// The person is in the window `read` names at its time, which has no new text to read: no
+    /// text is kept, only the place and the time, in memory. A request that was read from a
+    /// window, before this time and not in this place, is released at once ([`Self::release_left`]):
+    /// the person has gone on to another place. A request found later, by a pass that was on its
+    /// way, is released at the end of that pass.
     fn note_presence(&self, read: &ScreenText) {
         let inner = &self.inner;
         if !inner.settings.collects(SCREEN_TEXT) {
@@ -507,21 +513,49 @@ impl Suggester {
             if marks.len() >= MAX_PRESENCE {
                 marks.pop_front();
             }
-            marks.push_back((place.clone(), read.time.clone()));
+            marks.push_back((place, read.time.clone()));
         }
-        let store = &inner.store;
+        // While a pass is looking, what it was given is out of the queue and its answer may be
+        // the person's reply: the pass releases at its end.
+        if inner.looking.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            let released = self.release_left();
+            inner
+                .released_by_presence
+                .fetch_add(released, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Releases the held requests that were read from a window and that the person has left
+    /// since, by the places they were last in (see [`Self::note_presence`]), and not while a
+    /// record from one of the request's own places waits to be asked: the person's reply may be in
+    /// it, and a card that is shown for it would close again. Returns how many it released.
+    fn release_left(&self) -> usize {
+        let store = &self.inner.store;
         let epoch = store.epoch();
+        let marks: Vec<(String, String)> = lock(&self.inner.presence).iter().cloned().collect();
+        if marks.is_empty() {
+            return 0;
+        }
         let mut released = 0;
         for held in store.held_ones() {
-            if left_for(&held, &place, &read.time)
+            if marks
+                .iter()
+                .any(|(place, time)| left_for(&held, place, time))
+                && !self.waiting_in(&held)
                 && store.release(epoch, &held.id).unwrap_or(false)
             {
                 released += 1;
             }
         }
-        inner
-            .released_by_presence
-            .fetch_add(released, std::sync::atomic::Ordering::SeqCst);
+        released
+    }
+
+    /// Whether a record later than `held`, from a place it was seen in, waits in the queue.
+    fn waiting_in(&self, held: &Suggestion) -> bool {
+        lock(&self.inner.queue).iter().any(|r| {
+            compare_times(&r.turn.time, &held.time).is_gt()
+                && seen_in(held, &r.turn.tool, &r.turn.session)
+        })
     }
 
     /// The observer to give the store of the window texts.
@@ -541,7 +575,13 @@ impl Suggester {
     /// One look: the queued turns go to one call, and what it finds is kept. With nothing queued
     /// nothing is asked.
     pub async fn pass(&self) -> Outcome {
+        let looking = &self.inner.looking;
+        looking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut outcome = self.look().await;
+        looking.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        // A request that was kept while the person was already in another place is shown now,
+        // and one whose answer was in the call is closed by then.
+        outcome.released += self.release_left();
         // What a presence released between the passes is counted by the pass that follows.
         outcome.released += self
             .inner
@@ -815,7 +855,8 @@ impl Suggester {
     }
 
     /// Releases the held request `id` when `by` shows the person on something else (see
-    /// [`moved_past`]): the request is open from now on.
+    /// [`moved_past`]): the request is open from now on. A record from a place the request was
+    /// seen in releases it only by the words of its quote.
     fn release_if_moved_on(
         &self,
         epoch: u64,
@@ -827,7 +868,17 @@ impl Suggester {
         let Some(held) = known.iter().find(|s| s.id == id && s.state == State::Held) else {
             return;
         };
-        if moved_past(by, &held.time, &held.quote)
+        let place = if same_place(&held.source, &held.session, by) {
+            Place::Same {
+                exact_quote: exact_quote(&held.source, &held.quote, &held.what),
+            }
+        } else if seen_in(held, &by.tool, &by.session) {
+            // Another place the request was seen in: its words were not taken from there.
+            Place::Same { exact_quote: false }
+        } else {
+            Place::Other
+        };
+        if moved_past(by, &held.time, &held.quote, place)
             && self.inner.store.release(epoch, id).unwrap_or(false)
         {
             outcome.released += 1;
@@ -835,15 +886,16 @@ impl Suggester {
     }
 
     /// The record of the batch that shows the person on other work after the request `item`
-    /// found in `turn`, in words `quote`: a later one that does not show the request again. Only
-    /// a request can be held, so only a request has one.
+    /// found in `turn`, in words `quote` (of `what`): a later one that does not show the request
+    /// again, and from the place of the request only by the rule of [`moved_past`]. Only a
+    /// request can be held, so only a request has one.
     fn moved_on_by<'a>(
         &self,
         item: &Item,
         kind: Kind,
         batch: &'a [Record],
         turn: &Turn,
-        quote: &str,
+        (quote, what): (&str, &str),
     ) -> Option<&'a Turn> {
         if kind != Kind::Request {
             return None;
@@ -852,17 +904,16 @@ impl Suggester {
             .filter(|n| *n != item.record)
             .and_then(|n| batch.get(n))
             .map(|r| &r.turn)
-            .filter(|by| self.allowed(by) && moved_past(by, &turn.time, quote))
-    }
-
-    /// Releases the held request `s` when the person was in another place after it was read, by
-    /// the places they were last in (see [`Self::note_presence`]). Whether it was.
-    fn release_if_left(&self, epoch: u64, s: &Suggestion) -> bool {
-        s.state == State::Held
-            && lock(&self.inner.presence)
-                .iter()
-                .any(|(place, time)| left_for(s, place, time))
-            && self.inner.store.release(epoch, &s.id).unwrap_or(false)
+            .filter(|by| {
+                let place = if same_place(&turn.tool, &turn.session, by) {
+                    Place::Same {
+                        exact_quote: exact_quote(&turn.tool, quote, what),
+                    }
+                } else {
+                    Place::Other
+                };
+                self.allowed(by) && moved_past(by, &turn.time, quote, place)
+            })
     }
 
     fn keep(
@@ -919,7 +970,7 @@ impl Suggester {
             // work (one in this very call included). An idea is the person's own and is open at
             // once.
             let quote = quote_of(&item.quote, &what, turn);
-            let moved_on = self.moved_on_by(&item, kind, batch, turn, &quote);
+            let moved_on = self.moved_on_by(&item, kind, batch, turn, (&quote, &what));
             let state = match kind {
                 Kind::Request if moved_on.is_none() => State::Held,
                 _ => State::Open,
@@ -948,11 +999,10 @@ impl Suggester {
                     outcome.added += 1;
                     if kind == Kind::Request {
                         outcome.held += 1;
-                        // Released at once: a later record of the call, or a place the person
-                        // went to meanwhile, which had nothing new to read.
-                        outcome.released += usize::from(
-                            moved_on.is_some() || self.release_if_left(epoch, &suggestion),
-                        );
+                        // Shown at once when a later record of the call shows the person on
+                        // other work; one who went to another place with nothing new to read
+                        // releases it at the end of the pass.
+                        outcome.released += usize::from(moved_on.is_some());
                     }
                 }
                 Ok(Put::Known) => {
@@ -1534,6 +1584,10 @@ impl OwnStore for Suggester {
 
     fn erase(&self) -> Result<(), String> {
         lock(&self.inner.queue).clear();
+        lock(&self.inner.presence).clear();
+        self.inner
+            .released_by_presence
+            .store(0, std::sync::atomic::Ordering::SeqCst);
         for (_, stop) in lock(&self.inner.runs).drain() {
             stop.cancel();
         }
@@ -1714,10 +1768,16 @@ fn quote_of(quote: &str, what: &str, turn: &Turn) -> String {
     }
 }
 
-/// Whether `suggestion` was seen in the window `place` names (a [`place_of`]), the first one or
-/// another. The counters and the spinners of a title are no part of a place.
-fn seen_at(suggestion: &Suggestion, place: &str) -> bool {
-    let key = store::place_key(SCREEN_TEXT, place);
+/// Whether the record `by` comes from the place named by `source` and `session`, the counters
+/// and spinners of a window title left out.
+fn same_place(source: &str, session: &str, by: &Turn) -> bool {
+    store::place_key(source, session) == store::place_key(&by.tool, &by.session)
+}
+
+/// Whether `suggestion` was seen in the place of `source` and `session`, the first one or
+/// another.
+fn seen_in(suggestion: &Suggestion, source: &str, session: &str) -> bool {
+    let key = store::place_key(source, session);
     store::place_key(&suggestion.source, &suggestion.session) == key
         || suggestion
             .also
@@ -1725,10 +1785,13 @@ fn seen_at(suggestion: &Suggestion, place: &str) -> bool {
             .any(|a| store::place_key(&a.source, &a.session) == key)
 }
 
-/// Whether the person, in the window `place` at `time`, has left the request `held`: it is
-/// later than the request and a place the request was not seen in.
+/// Whether the person, in the window `place` at `time`, has left the request `held`: it was
+/// read from a window (one typed in a session is for the answerer to judge), the time is later
+/// than the request and the place is not one the request was seen in.
 fn left_for(held: &Suggestion, place: &str, time: &str) -> bool {
-    compare_times(time, &held.time).is_gt() && !seen_at(held, place)
+    held.source == SCREEN_TEXT
+        && compare_times(time, &held.time).is_gt()
+        && !seen_in(held, SCREEN_TEXT, place)
 }
 
 /// The fewest characters of a quote that tell a record shows the request again.
@@ -1741,12 +1804,44 @@ fn shows_request(text: &str, quote: &str) -> bool {
     quote.chars().count() >= MIN_SHOWN && flat(text).to_lowercase().contains(&quote)
 }
 
-/// Whether `by` shows the person on something else than the request that was read at `time`,
-/// in words `quote`: it is later, and it does not show the request again. A record of the same
-/// place counts too when it shows no more of the request: an application whose title never
-/// changes (a chat) is the same place for every conversation in it.
-fn moved_past(by: &Turn, time: &str, quote: &str) -> bool {
-    compare_times(&by.time, time).is_gt() && !shows_request(&by.text, quote)
+/// Whether the words of the request are no longer in `text`: the quote is long enough to tell,
+/// and it is not there.
+fn gone_from(text: &str, quote: &str) -> bool {
+    flat(quote).chars().count() >= MIN_SHOWN && !shows_request(text, quote)
+}
+
+/// Whether the quote of a request is the words that were on the screen. When the answerer's
+/// quote is not in the text, the quote kept is the request in one sentence (see [`quote_of`]):
+/// it was never on the screen, and a text without it says nothing.
+fn exact_quote(source: &str, quote: &str, what: &str) -> bool {
+    source == SCREEN_TEXT && !quote.is_empty() && quote != clip(what.trim(), MAX_QUOTE)
+}
+
+/// Where a record comes from, against the place a request was seen in.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Another window, application or session.
+    Other,
+    /// The place of the request, or another it was seen in. Only a window whose quote is the
+    /// words from the screen (`exact_quote`) can tell the person left the request in it.
+    Same { exact_quote: bool },
+}
+
+/// Whether `by` shows the person on something else than the request that was read at `time`, in
+/// words `quote`: it is later, and from another place it does not show the request again. From
+/// the place the request was seen in, a record counts only when it is a window text, the quote is
+/// the words from the screen and they are no longer on it (an application whose title never
+/// changes, a chat, is the same place for every conversation in it); a typed session never.
+fn moved_past(by: &Turn, time: &str, quote: &str, place: Place) -> bool {
+    if compare_times(&by.time, time).is_le() {
+        return false;
+    }
+    match place {
+        Place::Other => !shows_request(&by.text, quote),
+        Place::Same { exact_quote } => {
+            exact_quote && by.tool == SCREEN_TEXT && gone_from(&by.text, quote)
+        }
+    }
 }
 
 /// The options named, only the known ones, once each, then Dismiss. Implement it is the host's,
@@ -2085,13 +2180,15 @@ fn system_text() -> String {
          - \"done\": the record shows the person answering or doing the request: a reply in the \
          same chat, a session or a window about it.\n\
          - \"not_relevant\": the record shows the request replaced, refused or withdrawn.\n\
-         - \"moved_on\": the record shows the person working on something else, unrelated to the \
-         request: from another place than the ones the request was seen in (another window, \
-         application or session) or, in an application that has one title for everything (a \
-         chat), from the same window showing another conversation or page and no longer the \
-         request's words. This is the usual one when the person simply goes on to other work: \
-         that is \"moved_on\", never \"not_relevant\", for the request is not withdrawn. Only a \
-         held request gets it.\n\
+         - \"moved_on\": the record is from another place than the ones the request was seen in \
+         (another window, application or session) and shows the person working on something \
+         else, unrelated to the request. This is the usual one when the person simply goes on to \
+         other work: that is \"moved_on\", never \"not_relevant\", for the request is not \
+         withdrawn. Only a held request gets it.\n\
+         A record from a place the request was seen in is not \"moved_on\", with one exception: a \
+         window of an application that has one title for everything (a chat), when the record \
+         shows another conversation or page and the words quoted for the request are no longer \
+         on it (the host checks that). A record from the same typed session never is.\n\
          A record that still is about the request, or shows its words again, is none of these: \
          leave it out, and the request stays held. For an item you find now, \
          \"done_by\" is a later record that did or answered it, and \"moved_on_by\" a later record \

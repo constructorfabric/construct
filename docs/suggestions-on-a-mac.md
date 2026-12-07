@@ -68,10 +68,13 @@ the same chat, a session or a window about it), it is closed and never shown. If
 work (another window, application or session), the card appears at once, and says where it was seen. This
 needs no new text: a window whose text has not changed since it was last read still tells that you are in
 it, with its place and the time and nothing else kept. A place is the application, the window title and the
-address, without an unread counter such as "(3)" or a spinner glyph. An application whose title never
-changes (a chat) is one place for all its conversations, so a move between them counts only when the text
-read there no longer shows the request. A pass runs every 20 seconds while records are waiting
-(`CONSTRUCT_SUGGEST_EVERY_SECS` sets it). With nothing else read it stays held: there is no waiting time,
+address, without an unread counter such as "(3)" or a spinner glyph. Opening the Suggestions page of the app
+counts as being somewhere else too, with its place and the time only: the text of the app's own windows is
+never read. Such a mark releases only a request that was read from a window; one that was typed in a
+session is left to the finder, and so is one whose window still has a record waiting. An application whose
+title never changes (a chat) is one place for all its conversations, so a move between them counts only
+when the text read there no longer holds the words of the request, as they were on the screen. A pass
+runs every 20 seconds while records are waiting (`CONSTRUCT_SUGGEST_EVERY_SECS` sets it). With nothing else read it stays held: there is no waiting time,
 and a restart of the agent keeps it held. A held request is closed only when the finder says it was done
 or withdrawn; an answer with no verdict never loses it. The times below were taken before this, when a card was listed as soon as the message was read. In the
 `status` of the agent, `suggestions.held_now` is how many are held, and each pass says how many it held
