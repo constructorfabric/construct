@@ -257,9 +257,10 @@ its address bar takes their place.
     ends; a layer that is no longer in the canvas then is left alone and only the field goes. If the field has no canvas
     layer, as on a system that changed, nothing is changed and the page says in one line, with "OK", that a screenshot
     cannot be blocked. The way is the one of the secure window layer in Expo's `expo-screen-capture`
-    (`SecureWindowCanvas.swift`, `ScreenCaptureModule.swift`), written again here with its lessons: the moved tree is
-    asked to draw again right after the move, one turn of the run loop later and 0.1 s later; protecting twice, and
-    putting back twice, change nothing; and what was moved is what is put back. A view put inside a secure field,
+    (`SecureWindowCanvas.swift`, `ScreenCaptureModule.swift`), written again here with its lessons: protecting twice, and
+    putting back twice, change nothing; and what was moved is what is put back. The moved tree is not asked to draw
+    again: that was tried, and it blanked the layers whose picture the system set itself (the icons and the glass of
+    the tab bar), so the bar was not the system's after a visit to the page. A view put inside a secure field,
     instead of a layer, is reported not to work on iOS 18 and later. The Simulator does not apply the protection to
     what it draws, so a screenshot of it shows the page; the check that a screenshot and a recording of a real iPhone
     show no page is done from a TestFlight build. Pull to refresh and a turn of the phone are not in the app (it is

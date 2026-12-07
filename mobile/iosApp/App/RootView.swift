@@ -21,7 +21,7 @@ struct RootView: View {
             startAddress: GlasshouseStartAddress.configured(),
             version: GlasshouseStartAddress.appVersion()
         ))
-        ConstructTheme.styleBars()
+        ConstructTheme.styleNavigationBar()
     }
 
     var body: some View {

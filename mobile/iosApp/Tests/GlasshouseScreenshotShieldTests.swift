@@ -115,41 +115,19 @@ final class GlasshouseScreenshotShieldTests: XCTestCase {
 
     // MARK: Drawing again
 
-    func testTheMovedLayerTreeIsAskedToDrawAgainRightAfterOnTheNextTurnAndATenthOfASecondLater() async throws {
+    /// Asking every layer of the window to draw again blanked the layers whose picture the system set itself, the
+    /// icons and the glass of the tab bar, so the move leaves the drawing alone.
+    func testNeitherTheMoveNorPuttingBackAsksTheTreeToDrawAgain() async throws {
         let content = CountingLayer()
         let child = CountingLayer()
         content.addSublayer(child)
         let tree = Tree(content: content)
         let (shield, _) = shield(FakeField())
         shield.protect(tree.content)
-        XCTAssertEqual([content.redraws, child.redraws], [1, 1], "no redraw right after the move")
-        try await Task.sleep(nanoseconds: 20_000_000)
-        XCTAssertGreaterThanOrEqual(content.redraws, 2, "no redraw on the next turn")
-        XCTAssertGreaterThanOrEqual(child.redraws, 2, "the redraw did not reach the sublayer")
-        try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual([content.redraws, child.redraws], [3, 3], "no redraw a tenth of a second later")
-    }
-
-    func testPuttingTheLayerBackAsksForTheSameRedraws() async throws {
-        let content = CountingLayer()
-        let tree = Tree(content: content)
-        let (shield, _) = shield(FakeField())
-        shield.protect(tree.content)
-        try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual(content.redraws, 3)
-        shield.restore()
-        XCTAssertEqual(content.redraws, 4, "no redraw right after the layer was put back")
-        try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual(content.redraws, 6)
-    }
-
-    func testATryThatFailedAsksForNoRedraw() async throws {
-        let content = CountingLayer()
-        let tree = Tree(content: content)
-        let (shield, _) = shield(FakeField(canvas: false))
-        shield.protect(tree.content)
         try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(content.redraws, 0)
+        shield.restore()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual([content.redraws, child.redraws], [0, 0])
     }
 
     // MARK: A layer that something else took out of the canvas

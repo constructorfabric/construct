@@ -52,10 +52,6 @@ final class GlasshouseScreenshotShield {
         let canvas: CALayer
     }
 
-    /// Moving a layer can drop the drawing that was waiting for it, so its tree is asked to draw again right after
-    /// the move, one turn of the run loop later, and after this many seconds.
-    static let lateRedraw: TimeInterval = 0.1
-
     private let makeField: @MainActor () -> SecureCanvasField
     private var move: Move?
 
@@ -92,7 +88,6 @@ final class GlasshouseScreenshotShield {
         content.removeFromSuperlayer()
         canvas.addSublayer(content)
         move = Move(content: content, parent: parent, index: index, field: field, canvas: canvas)
-        redraw(content)
         return true
     }
 
@@ -108,29 +103,11 @@ final class GlasshouseScreenshotShield {
         move.content.removeFromSuperlayer()
         let place = min(move.index, move.parent.sublayers?.count ?? 0)
         move.parent.insertSublayer(move.content, at: UInt32(place))
-        redraw(move.content)
     }
 
     /// The parent changed its size: the field follows it, so the canvas covers what the layer covers.
     func parentResized() {
         guard let move else { return }
         move.field.fit(to: move.parent.bounds)
-    }
-
-    private func redraw(_ layer: CALayer) {
-        layer.setNeedsDisplayInTree()
-        DispatchQueue.main.async { [weak layer] in
-            layer?.setNeedsDisplayInTree()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lateRedraw) { [weak layer] in
-            layer?.setNeedsDisplayInTree()
-        }
-    }
-}
-
-private extension CALayer {
-    func setNeedsDisplayInTree() {
-        setNeedsDisplay()
-        sublayers?.forEach { $0.setNeedsDisplayInTree() }
     }
 }
