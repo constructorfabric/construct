@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,8 +45,9 @@ fun DesignTopBar(
             if (onBack != null) {
                 DesignIconButton(DesignIcons.back, "Back", onBack, tint = MaterialTheme.colorScheme.onBackground)
             }
+            // As tall as the bar: a node with no height is not on screen, and TalkBack skips it.
             Spacer(
-                Modifier.weight(1f).semantics {
+                Modifier.weight(1f).fillMaxHeight().semantics {
                     if (!title.isNullOrBlank()) {
                         contentDescription = title
                         heading()

@@ -4,9 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -75,7 +78,7 @@ internal class PairingFixture(
         waitForText("Not paired")
         capture("not-paired")
         compose.onNodeWithText("Enter address and code").assertIsEnabled().performClick()
-        waitForText("Pair with a computer")
+        waitForHeading("Pair with a computer")
         capture("manual")
         compose.onNodeWithTag("computer-address").performTextInput(offer[0])
         compose.onNodeWithTag("computer-code").performTextInput(offer[1])
@@ -164,6 +167,15 @@ internal class PairingFixture(
 
     /** Waits until a node has exactly this text. */
     fun waitForText(text: String) = waitUntil { shownExactly(text) }
+
+    /** Waits until the page's title is there for TalkBack as a heading: a page draws no title of its own. */
+    fun waitForHeading(title: String) =
+        waitUntil {
+            compose
+                .onAllNodes(hasContentDescription(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
 
     /** Waits until a node has this text in it. */
     fun waitForTextContaining(text: String) = waitUntil { shownContaining(text) }
