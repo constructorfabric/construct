@@ -13,6 +13,7 @@ import {
   spentByValues,
   shares,
   spentRows,
+  spentTabs,
   tasksCsv,
   tasksOf,
   trackerLabel,
@@ -430,5 +431,23 @@ describe('the period of the toolbar where the clocks change', () => {
     expect(reachesToday(new Date(2026, 2, 23), 'week', new Date(2026, 2, 29))).toBe(true);
     expect(reachesToday(new Date(2026, 2, 22), 'week', new Date(2026, 2, 29))).toBe(false);
     expect(reachesToday(new Date(2026, 9, 25), 'day', new Date(2026, 9, 25))).toBe(true);
+  });
+});
+
+describe('spentTabs', () => {
+  it("offers the design's three tabs when the block is grouped by one of them", () => {
+    expect(spentTabs('project', 'project')).toEqual(['project', 'activity', 'ticket']);
+    expect(spentTabs('ticket', 'activity')).toEqual(['project', 'activity', 'ticket']);
+  });
+
+  it('adds the grouping the block is written with, and keeps it when another tab is chosen', () => {
+    // The block is grouped by task: the Tasks tab is there, and stays once Projects is chosen.
+    expect(spentTabs('task', 'task')).toEqual(['project', 'activity', 'ticket', 'task']);
+    expect(spentTabs('task', 'project')).toEqual(['project', 'activity', 'ticket', 'task']);
+    expect(spentTabs('epic', 'ticket')).toEqual(['project', 'activity', 'ticket', 'epic']);
+  });
+
+  it('keeps the tab that is chosen, though the block is written with another', () => {
+    expect(spentTabs('project', 'meeting')).toEqual(['project', 'activity', 'ticket', 'meeting']);
   });
 });

@@ -20,7 +20,8 @@ const hidePanel = (): void => {
  * The page a link of a chat answer opened, beside the chat: back, forward, reload, the address,
  * the system browser and close above it (a page of the app has neither reload nor the browser). A web page is a view of the main process that this
  * component only gives a box to; a `construct://` page is one of the app's own, drawn in `page`,
- * which is `null` for a page the app does not have yet.
+ * which is `null` for a page the app does not have yet. A web page opened over a page of the app
+ * leaves `page` in its place, out of sight and not unmounted, so that it comes back as it was.
  */
 export function LinkPanel({
   panel: state,
@@ -30,6 +31,8 @@ export function LinkPanel({
   readonly page: ReactNode;
 }): ReactNode {
   const own = state.page !== null;
+  // The page of the app that the panel shows, or holds under a web page.
+  const held = state.page ?? state.parked;
   const step = (which: 'back' | 'forward' | 'reload') => () => {
     state.step(which);
   };
@@ -100,7 +103,12 @@ export function LinkPanel({
           {t('LinkPanel.DownloadRefused')}
         </p>
       ) : null}
-      {state.page === null ? (
+      {held === null ? null : (
+        <div id="link-panel-page" className={styles.page} hidden={!own}>
+          {page ?? <ConstructPlaceholder page={held} />}
+        </div>
+      )}
+      {own ? null : (
         <BrowserBox
           id="link-panel"
           problem={state.problem}
@@ -108,10 +116,6 @@ export function LinkPanel({
           hide={hidePanel}
           reload={step('reload')}
         />
-      ) : (
-        <div id="link-panel-page" className={styles.page}>
-          {page ?? <ConstructPlaceholder page={state.page} />}
-        </div>
       )}
     </section>
   );

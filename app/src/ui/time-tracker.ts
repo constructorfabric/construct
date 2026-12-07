@@ -38,6 +38,15 @@ export const spentByValues: readonly SpentBy[] = [
 /** The groupings the page offers as tabs, as in the design; another one shows only while the block is grouped by it. */
 export const shownBy: readonly SpentBy[] = ['project', 'activity', 'ticket'];
 
+/**
+ * The tabs of Time spent: the design's three, and the grouping the block is written with (`named`)
+ * or the one the person has chosen, which another tab does not take away: the person can always
+ * come back to the grouping the block opened on.
+ */
+export function spentTabs(named: SpentBy, chosen: SpentBy): SpentBy[] {
+  return spentByValues.filter((one) => shownBy.includes(one) || one === named || one === chosen);
+}
+
 /** The groupings whose rows hold the time that belongs to none of them as one `Unassigned` row. */
 export const unassignedBy: readonly SpentBy[] = ['incoming', 'meeting', 'epic', 'story'];
 
