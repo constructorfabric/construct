@@ -17,9 +17,10 @@
 //! the working folder, which work in a chat app does not have, and writes a product the way it was
 //! written before. A session labelled while the profile could not be read is asked again once it
 //! can be. A session that ran unattended, with no
-//! turn a person wrote, is never sent, nor one that is still being written. The collection
-//! switches of Settings are the off switch: a source that is off is not read. The text of a
-//! session is in no log line.
+//! turn a person wrote, is never sent, nor one that is still being written. The sessions are those
+//! of the collected tools and of the app's own chat. The collection switches of Settings are the
+//! off switch: a source that is off is not read, and the chat is off while collection is. The text
+//! of a session is in no log line.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -972,7 +973,7 @@ impl Labeller {
         let mut sent = 0;
         let mut refused: Vec<Key> = Vec::new();
         let mut unavailable: Option<Key> = None;
-        'sources: for source in TOOLS {
+        'sources: for source in TOOLS.into_iter().chain([crate::chat::SOURCE]) {
             let Ok(listed) = self.sink.list_sessions(source) else {
                 continue;
             };

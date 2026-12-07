@@ -6,6 +6,7 @@ describe('learnedSourceName', () => {
     expect(learnedSourceName('mcp.manage_facts')).toBe('Your AI tools, through Construct');
     expect(learnedSourceName('claude-code')).toBe('Claude Code');
     expect(learnedSourceName('codex')).toBe('Codex');
+    expect(learnedSourceName('chat')).toBe('Chat');
   });
 
   it('shows a source the app has no name for as the agent sent it', () => {

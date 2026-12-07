@@ -128,6 +128,24 @@ impl Rig {
         self.sink.flush_session("claude-code", session).unwrap();
     }
 
+    /// A turn the person wrote in the app's own chat.
+    fn say_in_chat(&mut self, session: &str, time: &str, text: &str) {
+        self.sink
+            .append(&Record::Turn(Turn {
+                tool: "chat".into(),
+                session: session.into(),
+                time: time.into(),
+                folder: String::new(),
+                branch: String::new(),
+                role: Role::User,
+                author: Author::Unknown,
+                text: text.into(),
+                tools: Vec::new(),
+            }))
+            .unwrap();
+        self.sink.flush_session("chat", session).unwrap();
+    }
+
     fn labeller(&self, model: Arc<Fake>) -> Labeller {
         Labeller::new(
             self.workspace.clone(),
@@ -326,6 +344,35 @@ async fn a_source_that_is_off_is_not_read() {
         Outcome::default()
     );
     assert!(model.users().is_empty());
+}
+
+#[tokio::test]
+async fn a_chat_of_the_app_is_labelled_as_its_own_session_and_not_while_collection_is_off() {
+    let mut rig = Rig::new();
+    rig.say_in_chat("c", "2026-11-11T09:00:00Z", "prepare the weekly review");
+    rig.settings
+        .apply(Update::parse(r#"{"collection":{"enabled":false}}"#).unwrap())
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    assert_eq!(
+        rig.labeller(model.clone()).pass(now()).await,
+        Outcome::default()
+    );
+    assert!(model.users().is_empty());
+
+    rig.settings
+        .apply(Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap())
+        .unwrap();
+    let outcome = rig.labeller(model.clone()).pass(now()).await;
+    assert_eq!(outcome.labelled, 1);
+    assert_eq!(
+        rig.labelled(),
+        [(
+            "chat".to_owned(),
+            "c".to_owned(),
+            "Plan the weekly review".to_owned()
+        )]
+    );
 }
 
 #[tokio::test]

@@ -201,10 +201,13 @@ test('a dashboard changed by chat shows on the page, and a wrong change is repai
   await expect(page.locator('#table-by-project')).toBeVisible();
   await screenshotBothThemes(page, 'dashboard-chat-repaired');
 
-  // "Where did my time go this week?": the model's numbers are the page's.
-  const total = await page.locator('#value-total').innerText();
+  // "Where did my time go this week?": the model's numbers are the page's. The question is time in
+  // the chat, so the page is read after it.
   await openChat(page);
   provider.calls = [{ name: 'render_dashboard', arguments: {} }];
-  await say(page, provider, 'Where did my time go this week?', `This week you worked ${total}.`);
-  expect(results(provider, 1)[0]).toContain(`Total: ${total}`);
+  await say(page, provider, 'Where did my time go this week?', 'Here is where it went.');
+  const total = /Total: (.+?) \(/.exec(results(provider, 1)[0] ?? '')?.[1];
+  expect(total).toBeDefined();
+  await openDashboard(page);
+  await expect(page.locator('#value-total')).toHaveText(total ?? '', { timeout: followMs });
 });

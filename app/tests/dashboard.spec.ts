@@ -100,7 +100,7 @@ const groupsOf: Record<string, { key: string; minutes: number; sessions: number 
     { key: 'alpha-1', minutes: 45, sessions: 2 },
   ],
   tool: [
-    { key: 'claude', minutes: 30, sessions: 4 },
+    { key: 'chat', minutes: 30, sessions: 4 },
     { key: 'codex', minutes: 60, sessions: 2 },
   ],
 };
@@ -360,7 +360,13 @@ test('a document with other positions draws the widgets there', async ({ session
     expect(await placeOf(page, 'by-tool')).toEqual([0, 0, 5, 4]);
     expect(await placeOf(page, 'total')).toEqual([7, 1, 5, 2]);
     expect(await placeOf(page, 'per-day')).toEqual([2, 5, 10, 3]);
-    expect(await firstCells(page, 'by-tool')).toEqual(['codex', 'claude']);
+    expect(await firstCells(page, 'by-tool')).toEqual(['Codex', 'Chat']);
+    await page.getByRole('button', { name: 'Show the sessions of Codex', exact: true }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Sessions of Codex', exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
 
     // A gap above a widget is kept: nothing slides up to close it.
     const tool = await boxOf(page, 'by-tool');

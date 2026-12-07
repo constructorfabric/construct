@@ -299,8 +299,8 @@ impl Store {
     }
 
     /// Applies one record. The same record twice changes nothing. Records that carry no
-    /// activity (tool calls and results, and the turns and marks of the app's own chat) and
-    /// records without a usable time are ignored.
+    /// activity (tool calls and results, and the text of a window) and records without a usable
+    /// time are ignored.
     /// Returns true when the record changed the projects the store knows while it holds blocks of
     /// the time on screen: they were named without it, and only [`Store::rebuild`] names them
     /// again.
@@ -818,12 +818,10 @@ fn upload_task(tool: &str, session: &str) -> Vec<tasks::Task> {
 }
 
 /// Whether the store counts the record at all: tool calls and results carry no activity, and
-/// neither does anything the chat of the app wrote (time in the chat is not work time) or the
-/// text of a window (reading is not AI time).
+/// neither does the text of a window (reading is not AI time).
 fn is_activity(record: &Record) -> bool {
     match record {
-        Record::Turn(turn) => turn.tool != crate::chat::SOURCE,
-        Record::Mark(mark) => mark.tool != crate::chat::SOURCE,
+        Record::Turn(_) | Record::Mark(_) => true,
         Record::ToolCall(_) | Record::ToolResult(_) | Record::ScreenText(_) => false,
     }
 }
@@ -1177,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn time_in_the_chat_is_not_activity() {
+    fn time_in_the_chat_is_activity() {
         let turn = |tool: &str| {
             Record::Turn(Turn {
                 tool: tool.into(),
@@ -1203,8 +1201,8 @@ mod tests {
         };
         assert!(is_activity(&turn("claude")));
         assert!(is_activity(&mark("claude")));
-        assert!(!is_activity(&turn("chat")));
-        assert!(!is_activity(&mark("chat")));
+        assert!(is_activity(&turn("chat")));
+        assert!(is_activity(&mark("chat")));
     }
 
     #[test]

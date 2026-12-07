@@ -19,6 +19,7 @@ import { format } from 'date-fns';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { connectorName } from './connector-name';
 import { formatMinutes, secondsText } from './dashboard-period';
 import { useSessions } from './useSessions';
 import type { SessionsSource } from './useSessions';
@@ -131,7 +132,7 @@ export function SessionsDialog({
                   <TableCell>{clockText(row.start)}</TableCell>
                   <TableCell>{clockText(row.end)}</TableCell>
                   <TableCell>{formatMinutes(row.minutes)}</TableCell>
-                  <TableCell>{row.tool}</TableCell>
+                  <TableCell>{connectorName(row.tool)}</TableCell>
                   <TableCell>{row.project}</TableCell>
                   <TableCell>
                     {row.ticketUrl === '' ? (
