@@ -277,6 +277,13 @@ impl Suggestion {
             .is_some_and(|r| r.status == RunStatus::Done)
     }
 
+    /// Whether a run of an option is going on it now.
+    fn is_running(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|r| r.status == RunStatus::Running)
+    }
+
     /// The state that closing this suggestion leaves it in: done when a run finished, else out of
     /// sight.
     fn closed_state(&self) -> State {
@@ -359,6 +366,18 @@ impl Suggestions {
             if !s.links.iter().any(|l| l.kind == "commitment") {
                 s.state = s.closed_state();
             }
+        }
+        // A suggestion closed while its run was going (a verdict of the finder did it, before
+        // such a verdict left a running suggestion alone) was left out of sight, though the run
+        // went on and finished: the run did the work, so it is listed as done. This is after a run
+        // left going is failed, so a run that was cut short does not bring one back, and only
+        // `Irrelevant` is touched: a dismissed suggestion stays dismissed, and one that never
+        // had a finished run stays out of sight.
+        for s in list
+            .iter_mut()
+            .filter(|s| s.state == State::Irrelevant && s.done_by_run())
+        {
+            s.state = State::Closed;
         }
         Self {
             path: Some(path),
@@ -512,17 +531,41 @@ impl Suggestions {
         })
     }
 
-    /// Moves an open suggestion to `state`. A dismissed or closed one stays as it is.
+    /// Moves an open suggestion to `state`, as the person's own Close or Dismiss does, run or no
+    /// run: the caller stops the run that is going. A dismissed or closed one stays as it is.
     ///
     /// Returns the suggestion after the change, `None` when no open one has this id.
     ///
     /// # Errors
     /// When the file cannot be written.
     pub fn settle(&self, id: &str, state: State) -> io::Result<Option<Suggestion>> {
+        self.settle_when(id, state, |_| true)
+    }
+
+    /// Like [`Self::settle`], for what is not the person's own doing (a verdict of the finder): an
+    /// open suggestion with a run going on it is left as it is, open and in progress. When the run
+    /// ends it is listed as done (or open again, when the run failed), and a later verdict closes
+    /// it as the run left it.
+    ///
+    /// Returns the suggestion after the change, `None` when no open one without a run going has
+    /// this id.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn settle_idle(&self, id: &str, state: State) -> io::Result<Option<Suggestion>> {
+        self.settle_when(id, state, |s| !s.is_running())
+    }
+
+    fn settle_when(
+        &self,
+        id: &str,
+        state: State,
+        allowed: impl FnOnce(&Suggestion) -> bool,
+    ) -> io::Result<Option<Suggestion>> {
         let epoch = self.epoch();
         let mut done = None;
         let changed = self.change(epoch, id, |s| {
-            if s.state != State::Open {
+            if s.state != State::Open || !allowed(s) {
                 return false;
             }
             s.state = if state == State::Closed {
@@ -832,6 +875,152 @@ mod tests {
             id: id.into(),
             link: link.into(),
         }
+    }
+
+    fn suggestion(id: &str, state: State, run: Option<RunStatus>) -> Suggestion {
+        Suggestion {
+            id: id.into(),
+            kind: Kind::Request,
+            from: "Anna".into(),
+            what: "Fix the export".into(),
+            line: "I would fix the export.".into(),
+            source: "claude-code".into(),
+            session: "s1".into(),
+            time: "2026-12-05T09:00:00Z".into(),
+            quote: "please fix the export".into(),
+            also: Vec::new(),
+            choices: Vec::new(),
+            links: Vec::new(),
+            facts: Vec::new(),
+            task: None,
+            state,
+            run: run.map(|status| Run {
+                option: DO_IT.into(),
+                tool: "claude-code".into(),
+                session: "r1".into(),
+                folder: "/w".into(),
+                status,
+                message: String::new(),
+                skills: Vec::new(),
+            }),
+            earlier: Vec::new(),
+        }
+    }
+
+    /// A store with the suggestions `list`, in memory.
+    fn kept(list: Vec<Suggestion>) -> Suggestions {
+        let store = Suggestions::default();
+        for s in list {
+            assert_eq!(store.put(store.epoch(), s).unwrap(), Put::Added);
+        }
+        store
+    }
+
+    fn state_of(store: &Suggestions, id: &str) -> State {
+        store.all().iter().find(|s| s.id == id).unwrap().state
+    }
+
+    #[test]
+    fn a_verdict_leaves_a_suggestion_with_a_run_going_open() {
+        let store = kept(vec![suggestion("a", State::Open, Some(RunStatus::Running))]);
+        assert_eq!(store.settle_idle("a", State::Closed).unwrap(), None);
+        assert_eq!(state_of(&store, "a"), State::Open);
+        assert_eq!(store.open_ones().len(), 1);
+        assert!(store.listed()[0].is_running());
+    }
+
+    #[test]
+    fn once_the_run_has_ended_a_verdict_closes_the_suggestion_as_the_run_left_it() {
+        let store = kept(vec![
+            suggestion("done", State::Open, Some(RunStatus::Running)),
+            suggestion("failed", State::Open, Some(RunStatus::Running)),
+        ]);
+        for (id, status) in [("done", RunStatus::Done), ("failed", RunStatus::Failed)] {
+            store.end_run(id, status, "m", &[], None).unwrap();
+            // The run ending is no verdict: it is open, with its run finished.
+            assert_eq!(state_of(&store, id), State::Open);
+        }
+        assert!(store.settle_idle("done", State::Closed).unwrap().is_some());
+        assert!(
+            store
+                .settle_idle("failed", State::Closed)
+                .unwrap()
+                .is_some()
+        );
+        // The run did the work in one, and nothing in the other.
+        assert_eq!(state_of(&store, "done"), State::Closed);
+        assert_eq!(state_of(&store, "failed"), State::Irrelevant);
+    }
+
+    #[test]
+    fn a_verdict_closes_a_suggestion_with_no_run_or_a_failed_one_as_before() {
+        let store = kept(vec![
+            suggestion("none", State::Open, None),
+            suggestion("failed", State::Open, Some(RunStatus::Failed)),
+            suggestion("done", State::Open, Some(RunStatus::Done)),
+        ]);
+        for id in ["none", "failed", "done"] {
+            assert!(store.settle_idle(id, State::Closed).unwrap().is_some());
+        }
+        assert_eq!(state_of(&store, "none"), State::Irrelevant);
+        assert_eq!(state_of(&store, "failed"), State::Irrelevant);
+        assert_eq!(state_of(&store, "done"), State::Closed);
+    }
+
+    #[test]
+    fn the_persons_own_close_or_dismiss_settles_a_suggestion_with_a_run_going() {
+        let store = kept(vec![
+            suggestion("close", State::Open, Some(RunStatus::Running)),
+            suggestion("dismiss", State::Open, Some(RunStatus::Running)),
+        ]);
+        assert!(store.settle("close", State::Closed).unwrap().is_some());
+        assert!(store.settle("dismiss", State::Dismissed).unwrap().is_some());
+        assert_eq!(state_of(&store, "close"), State::Irrelevant);
+        assert_eq!(state_of(&store, "dismiss"), State::Dismissed);
+    }
+
+    #[test]
+    fn a_suggestion_closed_while_its_run_went_is_listed_as_done_when_the_file_is_read() {
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cb-store-repair-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let list = vec![
+            // Closed by a verdict while its run went; the run then finished.
+            suggestion("worked", State::Irrelevant, Some(RunStatus::Done)),
+            // Dismissed by the person, with a finished run: it stays dismissed.
+            suggestion("dismissed", State::Dismissed, Some(RunStatus::Done)),
+            // Its run was cut short, or failed, or there was none: nothing was done.
+            suggestion("interrupted", State::Irrelevant, Some(RunStatus::Running)),
+            suggestion("failed", State::Irrelevant, Some(RunStatus::Failed)),
+            suggestion("bare", State::Irrelevant, None),
+            // Open and closed ones are as they were.
+            suggestion("open", State::Open, Some(RunStatus::Done)),
+            suggestion("closed", State::Closed, Some(RunStatus::Done)),
+        ];
+        fs::write(dir.join(FILE), serde_json::to_vec(&list).unwrap()).unwrap();
+        let store = Suggestions::open(&dir);
+        let states: Vec<_> = store.all().iter().map(|s| s.state).collect();
+        assert_eq!(
+            states,
+            [
+                State::Closed,
+                State::Dismissed,
+                State::Irrelevant,
+                State::Irrelevant,
+                State::Irrelevant,
+                State::Open,
+                State::Closed,
+            ]
+        );
+        // The run left going is failed first, and a failed one never comes back.
+        let run = store.all()[2].run.clone().unwrap();
+        assert_eq!(run.status, RunStatus::Failed);
+        let listed: Vec<_> = store.listed().iter().map(|s| s.id.clone()).collect();
+        assert_eq!(listed, ["closed", "open", "worked"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
