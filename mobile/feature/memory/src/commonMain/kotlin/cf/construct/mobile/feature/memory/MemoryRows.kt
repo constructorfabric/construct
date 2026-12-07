@@ -25,6 +25,9 @@ internal val tabKinds: Map<MemorySpace, List<String>> =
 
 private val thingKinds: Set<String> = tabKinds.getValue(MemorySpace.WORK).toSet()
 
+/** The kinds of the entries a thing owns, and of the sources: they show on a thing's page, not as things. */
+private val ENTRY_KINDS: Set<String> = setOf("commitment", "decision", "question", "metric", "source")
+
 /** A day is due soon when it falls today or in the next two days. */
 internal const val DUE_SOON = 2
 private const val MINUTES_PER_HOUR = 60
@@ -36,7 +39,13 @@ private const val TWO_WEEKS = 14
 private const val FRESH_DAYS = 14
 private const val TWO_MONTHS = 60
 
-internal fun MemoryFact.isThing(): Boolean = entityKind in thingKinds
+/**
+ * Whether the computer's Memory page lists the fact as a thing: a kind it names, or any other kind but the entries and
+ * `me` when no thing owns the fact and it has a name.
+ */
+internal fun MemoryFact.isThing(): Boolean =
+    entityKind in thingKinds ||
+        (entityKind != "me" && entityKind !in ENTRY_KINDS && owner == null && nameText().isNotEmpty())
 
 internal fun MemoryFact.spaceOfThing(): MemorySpace =
     if (space ==
@@ -65,11 +74,15 @@ internal class Book(
             .entries
             .associate { it.value to it.key }
 
-    fun tabs(space: MemorySpace): List<MemoryTab> =
-        tabKinds.getValue(space).mapNotNull { kind ->
-            val count = things.count { it.entityKind == kind && it.spaceOfThing() == space }
-            if (count == 0) null else MemoryTab(kind, count)
-        }
+    /** The kinds the space has things of, with counts: the kinds the page names first, then the others by name. */
+    fun tabs(space: MemorySpace): List<MemoryTab> {
+        val counts = things.filter { it.spaceOfThing() == space }.groupingBy { it.entityKind }.eachCount()
+        val named = tabKinds.getValue(space)
+        val kinds =
+            named.filter { it in counts } +
+                counts.keys.filter { it !in named }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        return kinds.map { MemoryTab(it, counts.getValue(it)) }
+    }
 
     /** The things of one tab whose name holds [search] (any case), by name. */
     fun things(

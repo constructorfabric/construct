@@ -357,6 +357,23 @@ class ThingPageTest {
         }
 
     @Test
+    fun aThingNamedByAnotherFieldShowsItAsItsNameAndNotAsARow() =
+        runTest {
+            val standard =
+                fact("cs1", "coding_standard") {
+                    put("label", "Small commits")
+                    put("scope", "Every repository")
+                }
+            val (holder, _) = holder(facts + standard)
+
+            holder.openThing("cs1")
+
+            val page = assertNotNull(holder.state.value.page)
+            assertEquals("Small commits", page.name)
+            assertEquals(listOf(PageRow("Scope", "Every repository")), page.rows)
+        }
+
+    @Test
     fun aThingWithNothingOwnedHasEmptySections() =
         runTest {
             val (holder, _) = holder()

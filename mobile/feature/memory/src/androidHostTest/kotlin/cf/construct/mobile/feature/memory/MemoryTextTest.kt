@@ -13,6 +13,16 @@ class MemoryTextTest {
     }
 
     @Test
+    fun aKindWithNoNameIsItsKindInWordsInThePlural() {
+        assertEquals("Workflows", tabLabel("workflow", MemorySpace.WORK))
+        assertEquals("Coding standards", tabLabel("coding_standard", MemorySpace.WORK))
+        assertEquals("Communication styles", tabLabel("communication-style", MemorySpace.WORK))
+        assertEquals("Autonomy policys", tabLabel("autonomy_policy", MemorySpace.WORK))
+        assertEquals("Open source hygienes", tabLabel("open_source_hygiene", MemorySpace.WORK))
+        assertEquals("Process", tabLabel("process", MemorySpace.WORK))
+    }
+
+    @Test
     fun theDueWordsFollowTheDays() {
         fun next(
             days: Int,

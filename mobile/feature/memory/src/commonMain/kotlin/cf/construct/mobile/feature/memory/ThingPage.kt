@@ -150,8 +150,10 @@ private fun rowsOf(
     links: List<MemoryLink>,
     byId: Map<String, MemoryFact>,
 ): List<PageRow> {
+    // The field that names the thing shows as its name, not again as a row.
+    val shown = shownFields + listOfNotNull(thing.nameKey())
     val fields =
-        thing.fields()?.entries.orEmpty().filter { it.key !in shownFields }.mapNotNull { (key, value) ->
+        thing.fields()?.entries.orEmpty().filter { it.key !in shown }.mapNotNull { (key, value) ->
             val text = value.scalar()
             if (text.isEmpty()) null else PageRow(fieldName(key), text)
         }

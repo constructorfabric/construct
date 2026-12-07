@@ -3,6 +3,7 @@ package cf.construct.mobile.core.model
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 
 /**
  * One thing of the person's linked profile: a person, a project, a product, a commitment. [entityKind] is the
@@ -27,16 +28,32 @@ data class MemoryFact(
     val cut: Boolean = false,
 ) {
     /**
-     * What a plain list shows for the thing: a string as it is, the `name` of an object that has one (or else its
-     * `title`), and any other value as its JSON text.
+     * The field the computer's Memory page names the thing by: the first of `name`, `title`, `label` and `text` that
+     * holds text or a number; null when the thing is no object or none of them does.
      */
-    fun displayText(): String {
-        val shown = (value as? JsonObject)?.let { it.text("name") ?: it.text("title") }
-        return shown ?: (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: value.toString()
+    fun nameKey(): String? {
+        val fields = value as? JsonObject ?: return null
+        return NAME_FIELDS.firstOrNull { fields.text(it).orEmpty().isNotEmpty() }
     }
 
-    private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+    /** The name the computer's Memory page gives the thing, from its [nameKey]; empty when it has none. */
+    fun nameText(): String = nameKey()?.let { (value as JsonObject).text(it) }.orEmpty()
+
+    /**
+     * What a plain list shows for the thing: a string as it is, the [nameText] of an object that has one, and any
+     * other value as its JSON text.
+     */
+    fun displayText(): String =
+        nameText().ifEmpty {
+            (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: value.toString()
+        }
+
+    private fun JsonObject.text(key: String): String? =
+        (get(key) as? JsonPrimitive)?.takeIf { it.isString || it.doubleOrNull != null }?.content
 }
+
+/** The fields a thing may be named by, in the order the computer's page tries them. */
+private val NAME_FIELDS: List<String> = listOf("name", "title", "label", "text")
 
 /** A link of the profile from one thing to another, of the kind [link], such as `works_on`. */
 data class MemoryLink(
