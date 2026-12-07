@@ -19,6 +19,11 @@ enum TimeTrackerText {
         task.ticket.isEmpty ? noTicket : task.ticket
     }
 
+    /// Whether the task has a ticket: the computer sends "No ticket" for a task without one.
+    static func hasTicket(_ task: TrackerTask) -> Bool {
+        !task.ticket.isEmpty && task.ticket != noTicket
+    }
+
     static func occurrences(_ count: Int32) -> String {
         count == 1 ? "1 occurrence" : "\(count) occurrences"
     }

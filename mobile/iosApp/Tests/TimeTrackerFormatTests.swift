@@ -15,6 +15,19 @@ final class TimeTrackerFormatTests: XCTestCase {
         XCTAssertEqual(TimeTrackerText.tasks(3), "3 tasks")
     }
 
+    func testATaskHasATicketUnlessTheComputerSaysItHasNone() {
+        func task(_ ticket: String) -> TrackerTask {
+            TrackerTask(
+                name: "Plan", product: "atlas", activity: "Planning", ticket: ticket, project: "Atlas",
+                minutes: 10, sessions: 1, unclear: false, ticketUrl: ""
+            )
+        }
+        XCTAssertTrue(TimeTrackerText.hasTicket(task("ATL-1")))
+        XCTAssertFalse(TimeTrackerText.hasTicket(task("")))
+        XCTAssertFalse(TimeTrackerText.hasTicket(task("No ticket")))
+        XCTAssertEqual(TimeTrackerText.ticket(task("")), "No ticket")
+    }
+
     func testAnUnsentPeriodNamesItsSpan() {
         XCTAssertTrue(TimeTrackerText.notSent(.day).hasSuffix("this day."))
         XCTAssertTrue(TimeTrackerText.notSent(.week).hasSuffix("this week."))

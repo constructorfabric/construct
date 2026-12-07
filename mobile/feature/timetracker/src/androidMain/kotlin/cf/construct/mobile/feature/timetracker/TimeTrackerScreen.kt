@@ -354,7 +354,7 @@ private fun taskMeta(task: TrackerTask): AnnotatedString {
     val ticket = SpanStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
     return buildAnnotatedString {
         append("${task.project} · ${task.activity} · ")
-        if (task.ticket.isEmpty()) {
+        if (task.ticket.isEmpty() || task.ticket == TrackerText.NO_TICKET) {
             append(TrackerText.NO_TICKET)
         } else if (task.ticketUrl.isEmpty()) {
             withStyle(ticket) { append(task.ticket) }

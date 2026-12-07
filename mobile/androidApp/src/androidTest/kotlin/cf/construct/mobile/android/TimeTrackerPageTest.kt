@@ -165,16 +165,14 @@ class TimeTrackerPageTest {
         File(folder, "$theme-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** A slow emulator can miss the capture's redraw deadline; the picture is taken again a few times. */
+    /** A slow emulator can miss the capture's deadline or get no frame; the picture is taken again a few times. */
     private fun capture(): androidx.compose.ui.graphics.ImageBitmap {
         var last: Throwable? = null
         repeat(CAPTURE_TRIES) {
-            try {
-                return compose.onRoot().captureToImage()
-            } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
-                last = failure
-                Thread.sleep(CAPTURE_PAUSE_MS)
-            }
+            val taken = runCatching { compose.onRoot().captureToImage() }
+            taken.getOrNull()?.let { return it }
+            last = taken.exceptionOrNull()
+            Thread.sleep(CAPTURE_PAUSE_MS)
         }
         throw checkNotNull(last)
     }

@@ -47,7 +47,7 @@ struct TaskRow: View {
     private var meta: AttributedString {
         var text = AttributedString("\(task.project) · \(task.activity) · ")
         var ticket = AttributedString(TimeTrackerText.ticket(task))
-        if !task.ticket.isEmpty {
+        if TimeTrackerText.hasTicket(task) {
             ticket.font = .system(size: ConstructTheme.TextSize.caption, weight: .semibold, design: .monospaced)
         }
         if !task.ticketUrl.isEmpty, let url = URL(string: task.ticketUrl) {
