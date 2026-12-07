@@ -171,7 +171,12 @@ class SyncEngine(
         progress: (StepProgress) -> Unit,
     ): FactsUpdate {
         progress(StepProgress(SyncStep.MEMORY))
-        val read = channel.pages("sync-facts") { progress(StepProgress(SyncStep.MEMORY, copied = it)) }
+        // The step counts the facts the person has, the things of the profile, and not the old facts that come
+        // first on the page or the links and sources that come after the things.
+        val read =
+            channel.pages("sync-facts", counted = { thing(it) != null }) {
+                progress(StepProgress(SyncStep.MEMORY, copied = it))
+            }
         // A page with no thing at all comes from a computer that cannot serve the linked profile: its facts are kept
         // as things, so the copy is not left empty (and not stuck empty under the token of that page).
         val things = read.items.mapNotNull(::thing).ifEmpty { read.items.mapNotNull(::legacyFact) }
@@ -179,8 +184,9 @@ class SyncEngine(
         // A link or a source of a thing that is not in the copy would point at nothing.
         val links = read.items.mapNotNull(::link).filter { it.from in ids && it.to in ids }
         val learned = read.items.mapNotNull(::learned).filter { it.factId in ids }
-        // The count is of the items of the page, as it is while the pages come, so the two agree.
-        progress(StepProgress(SyncStep.MEMORY, read.items.size, read.items.size, done = true))
+        // The last count is of the things the copy keeps. With things on the page it is the count the pages came
+        // with, so the two agree; a computer that sends only old facts has them counted once they are all here.
+        progress(StepProgress(SyncStep.MEMORY, things.size, things.size, done = true))
         return FactsUpdate(read.token, MemoryFacts(things, null, links, learned))
     }
 
@@ -279,8 +285,9 @@ class SyncEngine(
     ): DashboardUpdate {
         progress(StepProgress(SyncStep.DASHBOARD))
         val document = channel.document()
+        // The step counts the numbers, as it does at the end, and not the Time tracker items beside them.
         val read =
-            channel.pages("sync-dashboard", token = document.token) {
+            channel.pages("sync-dashboard", token = document.token, counted = { dashboardNumbers(it) != null }) {
                 progress(StepProgress(SyncStep.DASHBOARD, copied = it))
             }
         val numbers = read.items.mapNotNull(::dashboardNumbers)

@@ -107,23 +107,27 @@ internal fun ComputerChannel.page(
 /**
  * Reads every page of a part, from position [from]. The token of the first page is held to on every later one,
  * so a part that changed meanwhile is [PartChanged] and not a mix of two states. A position that does not move
- * forward would loop for ever, and is a [Cut].
+ * forward would loop for ever, and is a [Cut]. After each page, [onItems] is given how many of the items so far
+ * are [counted] (all of them, unless a step counts only some kinds).
  */
 internal fun ComputerChannel.pages(
     command: String,
     id: String? = null,
     from: Int = 0,
     token: String? = null,
+    counted: (JsonObject) -> Boolean = { true },
     onItems: (Int) -> Unit = {},
 ): Pages {
     var after = from
     var pinned = token
     val items = mutableListOf<JsonObject>()
+    var count = 0
     while (true) {
         val page = page(command, after, pinned, id)
         pinned = page.tokenHeldTo(pinned)
         items += page.items
-        onItems(items.size)
+        count += page.items.count(counted)
+        onItems(count)
         val next = page.next ?: return Pages(pinned, items)
         if (next <= after) throw Cut()
         after = next

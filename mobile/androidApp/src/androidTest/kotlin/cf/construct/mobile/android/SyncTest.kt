@@ -102,7 +102,8 @@ class SyncTest {
     private fun verifyPagesHoldTheComputersData() {
         fixture.backToSettings()
         compose.onNodeWithText("Memory").performClick()
-        fixture.waitUntilDisplayed("Level 1")
+        // The exact text: "Level 10" to "Level 12" are on the page too, and a match of a part finds four rows.
+        fixture.waitForText("Level 1")
         compose.onNodeWithText("Chat").performClick()
         fixture.waitUntilDisplayed("Plan the trip")
         assertTrue(fixture.shownContaining("Garden ideas"))
