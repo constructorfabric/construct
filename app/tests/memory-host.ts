@@ -378,3 +378,7 @@ export async function withHostAndAgent(
 }
 
 export const openMemory = (page: Page) => page.getByRole('button', { name: 'Memory', exact: true });
+
+/** The header of a thing's page: the one the Back arrow is in, with the title and what goes with it. */
+export const thingHeader = (page: Page) =>
+  page.locator('header').filter({ has: page.locator('#memory-back') });

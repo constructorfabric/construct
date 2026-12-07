@@ -217,3 +217,16 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+/*
+ * Below 64rem the kit puts the actions on a line of their own, and a page column of this app never
+ * reaches it. A column that holds the title and the buttons side by side keeps them in one row, the
+ * buttons at the end; a narrower one has them on their own line, as the kit does.
+ */
+@container page-header (width >= 30rem) {
+  .backHeaderActions.backHeaderActions {
+    flex-basis: auto;
+    margin-block: 0;
+    margin-inline-start: var(--space-2);
+  }
+}

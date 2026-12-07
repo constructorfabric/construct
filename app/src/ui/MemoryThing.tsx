@@ -11,7 +11,6 @@ import {
   AlertDialogTrigger,
   Badge,
   Button,
-  Heading,
   StatusDot,
   Text,
   VisuallyHidden,
@@ -364,9 +363,55 @@ export function MemoryThing({
   }, [id, profile, readNode]);
   const now = new Date();
   const page = read.kind === 'ready' ? read.page : null;
+  // The lists name the thing before its read is back, so the title is there from the first moment.
+  const title = name || page?.thing.name;
   return (
     <>
-      <BackHeader id="memory-back" onBack={onBack} />
+      <BackHeader
+        id="memory-back"
+        title={title}
+        typography="display"
+        description={
+          page === null ? undefined : (
+            <span id="memory-thing-meta" className={styles.thingMeta}>
+              <Badge size="xs" variant="secondary">
+                {kindNoun(page.thing.kind, page.thing.space)}
+              </Badge>
+              {page.thing.status !== '' && (
+                <Badge size="xs" variant="outline">
+                  {page.thing.status}
+                </Badge>
+              )}
+              <Text typography="meta" tone="muted" render={<span />}>
+                {[
+                  tracked === null
+                    ? ''
+                    : t('MemoryPage.Tracked.Recent', { weeks: weeksText(tracked.weeks) }),
+                  agoText(page.changed, now),
+                ]
+                  .filter((part) => part !== '')
+                  .join(' · ')}
+              </Text>
+            </span>
+          )
+        }
+        actions={
+          page === null ? undefined : (
+            <Forget
+              name={name || page.thing.name}
+              disabled={deleting}
+              onForget={() => {
+                onForget(
+                  id,
+                  name || page.thing.name,
+                  page.thing.kind === 'activity' && page.thing.space === 'work',
+                );
+              }}
+            />
+          )
+        }
+        onBack={onBack}
+      />
       {notice?.kind === 'failed' && notice.id === id && (
         <Alert id="memory-delete-failed" variant="destructive" role="alert">
           {t('MemoryPage.Forget.Failed', { name: notice.name, reason: notice.reason })}
@@ -387,42 +432,6 @@ export function MemoryThing({
       >
         {page !== null && (
           <div id="memory-thing">
-            <div className={styles.thingHeader}>
-              <Heading typography="display" render={<h1 />}>
-                {name || page.thing.name}
-              </Heading>
-              <Forget
-                name={name || page.thing.name}
-                disabled={deleting}
-                onForget={() => {
-                  onForget(
-                    id,
-                    name || page.thing.name,
-                    page.thing.kind === 'activity' && page.thing.space === 'work',
-                  );
-                }}
-              />
-            </div>
-            <div id="memory-thing-meta" className={styles.thingMeta}>
-              <Badge size="xs" variant="secondary">
-                {kindNoun(page.thing.kind, page.thing.space)}
-              </Badge>
-              {page.thing.status !== '' && (
-                <Badge size="xs" variant="outline">
-                  {page.thing.status}
-                </Badge>
-              )}
-              <Text typography="meta" tone="muted" render={<span />}>
-                {[
-                  tracked === null
-                    ? ''
-                    : t('MemoryPage.Tracked.Recent', { weeks: weeksText(tracked.weeks) }),
-                  agoText(page.changed, now),
-                ]
-                  .filter((part) => part !== '')
-                  .join(' · ')}
-              </Text>
-            </div>
             {(page.counts.overdue > 0 || page.counts.dueSoon > 0) && (
               <p className={styles.thingCounts}>
                 {page.counts.overdue > 0 && (

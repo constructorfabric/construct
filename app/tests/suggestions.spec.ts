@@ -898,9 +898,7 @@ test('a link of a suggestion opens its page in Memory', async ({ session }) => {
       await showSuggestions(page);
       const detail = await openCard(page, 1);
       await detail.getByRole('button', { name: 'Priya Shah' }).click();
-      await expect(
-        page.locator('#memory-thing').getByRole('heading', { name: 'Priya Shah', level: 1 }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Priya Shah', level: 1 })).toBeVisible();
       await expect(page.locator('#memory-thing')).toContainText('Designs the onboarding screens.');
     },
   );

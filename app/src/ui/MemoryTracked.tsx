@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Heading, Text } from '@gears-frontx/ui-kit';
+import { Alert, Badge, Button, Text } from '@gears-frontx/ui-kit';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
@@ -109,24 +109,28 @@ export function MemoryTracked({
 }): ReactNode {
   return (
     <>
-      <BackHeader id="memory-back" onBack={onBack} />
+      <BackHeader
+        id="memory-back"
+        title={page?.thing.name}
+        typography="display"
+        description={
+          page === null ? undefined : (
+            <span className={styles.thingMeta}>
+              <Badge size="xs" variant="secondary">
+                {kindNoun(page.thing.kind, page.thing.space)}
+              </Badge>
+              <Text typography="meta" tone="muted" render={<span />}>
+                {t('MemoryPage.Tracked.Recent', { weeks: weeksText(page.weeks) })}
+              </Text>
+            </span>
+          )
+        }
+        onBack={onBack}
+      />
       {page === null ? (
         <Alert id="memory-tracked-gone">{t('MemoryPage.Tracked.Gone')}</Alert>
       ) : (
         <div id="memory-thing" data-source="time-tracker">
-          <div className={styles.thingHeader}>
-            <Heading typography="display" render={<h1 />}>
-              {page.thing.name}
-            </Heading>
-          </div>
-          <div className={styles.thingMeta}>
-            <Badge size="xs" variant="secondary">
-              {kindNoun(page.thing.kind, page.thing.space)}
-            </Badge>
-            <Text typography="meta" tone="muted" render={<span />}>
-              {t('MemoryPage.Tracked.Recent', { weeks: weeksText(page.weeks) })}
-            </Text>
-          </div>
           <Text id="memory-tracked-note" typography="meta" tone="muted" render={<p />}>
             {t('MemoryPage.Tracked.Note')}
           </Text>
