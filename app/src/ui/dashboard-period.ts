@@ -40,6 +40,11 @@ export function weekBounds(date: Date): [DayBounds, ...DayBounds[]] {
   return run(mondayOf(date), 7);
 }
 
+/** The `count` days that end with the day of `today`, the oldest first; `count` is at least one. */
+export function lastDays(count: number, today: Date): [DayBounds, ...DayBounds[]] {
+  return run(addDays(startOfDay(today), 1 - count), count);
+}
+
 /** A day as the page names it, `Nov 16`. */
 export function shortDate(date: Date): string {
   return format(date, 'MMM d');

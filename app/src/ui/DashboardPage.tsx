@@ -27,6 +27,7 @@ import { DelayedLoader } from './components/DelayedLoader';
 import { cancelRowsBack, expectRowsBack } from './focus-after-show';
 import { DashboardFlow } from './DashboardFlow';
 import { DashboardGrid } from './DashboardGrid';
+import { RecommendationsCard } from './Recommendations';
 import { DashboardWidget } from './DashboardWidgets';
 import { addDays, startOfDay } from 'date-fns';
 import { countsDay, mondayOf, pageLabel, periodAnchor } from './dashboard-period';
@@ -191,7 +192,11 @@ function Widgets({
   );
   // The blocks of the Time tracker are as tall as their lists; the other widgets keep the grid.
   return widgets.length > 0 && widgets.every(isTrackerWidget) ? (
-    <DashboardFlow widgets={widgets} render={render} />
+    <>
+      <DashboardFlow widgets={widgets} render={render} />
+      {/* The agent counts the recommendations from the sessions, not from the time on screen. */}
+      {source === 'ai_sessions' && <RecommendationsCard />}
+    </>
   ) : (
     <DashboardGrid widgets={widgets} arrangeable={arrangeable} render={render} />
   );
