@@ -15,6 +15,9 @@
 //!   sessions get no part of it.
 //! * When the person has the screen switched on, the minutes of a session come from what was in
 //!   front of them, not from its log: see [`with_looks`]. Without looks, the log is the measure.
+//! * The tasks of a session labelled by parts share a minute with the tasks of the part it is in
+//!   (see [`part_at`]); a minute no part holds goes to the part nearest to it. The store tidies the
+//!   tasks of a session before the rules see them ([`super::tidy`]).
 //! * The caller says where each day starts and ends. A block that crosses the end of a day is
 //!   cut there, and a minute outside every day is not counted.
 //!
@@ -109,6 +112,47 @@ fn line_part(part: &str) -> String {
 /// shares it. A multiple of every count of keys up to [`super::tasks::MAX_TASKS`].
 const WEIGHT: u64 = 840;
 
+/// The tasks of a session that share a minute, by their place in `tasks` (which is not empty): the
+/// tasks of the part of the session the minute is in, and the tasks of the whole of it, which take
+/// every minute. A minute that no part holds (a stretch the labels skipped, or one after the last
+/// of them) goes to the tasks of the part nearest to it, the earlier one when two are as near:
+/// the work there is most likely the work next to it, where spread over every task of a session
+/// of weeks it would leave each a sliver of a minute. Parts that are not a real span of minutes
+/// are no part, and a session of no real part shares the minute between all its tasks.
+pub(crate) fn part_at(tasks: &[super::tasks::Task], minute: i64) -> Vec<usize> {
+    let whole_or_here =
+        |t: &super::tasks::Task| (t.from == 0 && t.to == 0) || (t.from <= minute && minute < t.to);
+    let here: Vec<usize> = (0..tasks.len())
+        .filter(|&i| whole_or_here(&tasks[i]))
+        .collect();
+    if !here.is_empty() {
+        return here;
+    }
+    // How far the part is from the minute, in minutes; 1 for the minute next to it.
+    let apart = |t: &super::tasks::Task| {
+        if minute < t.from {
+            t.from.saturating_sub(minute)
+        } else {
+            minute.saturating_sub(t.to).saturating_add(1)
+        }
+    };
+    let real = |t: &&super::tasks::Task| t.from < t.to;
+    let Some(nearest) = tasks
+        .iter()
+        .filter(real)
+        .map(|t| (apart(t), t.from, t.to))
+        .min()
+    else {
+        return (0..tasks.len()).collect();
+    };
+    (0..tasks.len())
+        .filter(|&i| {
+            let t = &tasks[i];
+            real(&t) && (apart(t), t.from, t.to) == nearest
+        })
+        .collect()
+}
+
 /// The keys a session counts under in a grouping: one, except for the groupings that tell the
 /// tasks of a session apart, which have one for each task.
 fn group_keys(
@@ -120,19 +164,13 @@ fn group_keys(
 ) -> Vec<String> {
     let project = || names[&session.project].clone();
     let default = super::tasks::Task::default();
-    // A minute goes to the tasks of the part of the session it is in; tasks of the whole session
-    // take every minute, and a minute of no part takes them all.
-    let in_part: Vec<&super::tasks::Task> = session
-        .tasks
-        .iter()
-        .filter(|t| (t.from == 0 && t.to == 0) || (t.from <= minute && minute < t.to))
-        .collect();
     let tasks: Vec<&super::tasks::Task> = if session.tasks.is_empty() {
         vec![&default]
-    } else if in_part.is_empty() {
-        session.tasks.iter().collect()
     } else {
-        in_part
+        part_at(&session.tasks, minute)
+            .into_iter()
+            .map(|i| &session.tasks[i])
+            .collect()
     };
     // A task's project is the one of the profile the labeller chose; the folder stands for it when
     // it chose none.
@@ -222,7 +260,8 @@ pub struct SessionMinutes {
     pub area: String,
     /// The grouping the setup findings give the session, empty when they give none.
     pub collection: String,
-    /// The tasks the setup gave the session, one for each activity; none when it gave none.
+    /// The tasks the setup gave the session, one for each activity (and for each part of it, when it
+    /// is labelled by parts); none when it gave none.
     pub tasks: Vec<super::tasks::Task>,
     /// True when every prompt of the session came from a script. A session with a prompt by a
     /// person, or by an author that is not known, counts as the user's own.

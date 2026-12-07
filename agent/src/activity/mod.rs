@@ -47,6 +47,7 @@ pub mod label;
 pub mod rules;
 pub mod screen_time;
 pub mod tasks;
+pub mod tidy;
 pub mod upload;
 pub mod urgent;
 
@@ -691,7 +692,12 @@ impl Store {
         }
         findings.link_tickets(&mut sessions);
         // Where the person had the screen on, what was in front of them tells the minutes.
-        Ok(rules::with_looks(&sessions, &looks))
+        let mut sessions = rules::with_looks(&sessions, &looks);
+        // The tasks are tidied by the minutes that count, whatever period a page asks for.
+        for session in &mut sessions {
+            tidy::tidy(session);
+        }
+        Ok(sessions)
     }
 
     /// The time of the sessions in the days the caller gives, by the rules in [`rules`].
