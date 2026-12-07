@@ -417,6 +417,9 @@ export function App(): ReactNode {
                   onClose={suggestions.close}
                   onChoose={suggestions.choose}
                   onReply={suggestions.reply}
+                  onInstruct={suggestions.instruct}
+                  drafts={suggestions.drafts}
+                  onDraft={suggestions.setDraft}
                   onOpenThing={(id) => {
                     openPage('memory');
                     setMemoryThing(id);

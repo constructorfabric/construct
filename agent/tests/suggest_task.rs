@@ -603,7 +603,10 @@ async fn create_a_task_records_the_task_and_implement_it_goes_on_in_the_same_fol
         .suggest
         .run_option(&id, "implement", &rig.context(), &claude)
         .await;
-    assert_eq!(again.unwrap_err(), "a run is going on this suggestion");
+    assert_eq!(
+        again.unwrap_err(),
+        "this suggestion has a finished run; reply to it"
+    );
 }
 
 #[tokio::test]

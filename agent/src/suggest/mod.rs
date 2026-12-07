@@ -78,8 +78,8 @@ use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
 use store::{
-    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, Kind, Link, Put, Seen, State,
-    Suggestion, Suggestions, Task, label_of, with_task,
+    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, INSTRUCT, Kind, Link, Put,
+    Seen, State, Suggestion, Suggestions, Task, label_of, with_task,
 };
 
 /// The most turns waiting for a pass; the oldest go first when more come.
@@ -301,20 +301,38 @@ pub struct Runner {
     pub generic_folder: Option<PathBuf>,
 }
 
-/// The argument of `suggestion-preview`.
+/// The argument of `suggestion-preview`. The `instruction` goes with the option `instruct` and
+/// with no other; it is what the person has typed so far, and may be missing or empty.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PreviewRequest {
     id: String,
     option: String,
+    #[serde(default)]
+    instruction: Option<String>,
 }
 
-/// The argument of `suggestion-run`.
+/// The argument of `suggestion-run`. The `instruction` goes with the option `instruct` and with no
+/// other: it is what the person typed for a suggestion that offers nothing to run.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunRequest {
     id: String,
     option: String,
+    #[serde(default)]
+    instruction: Option<String>,
+}
+
+/// What one run is made of, once it is known what the person asked for and where it works.
+struct Job<'a> {
+    /// What the run records as the option it was started for.
+    option: &'a str,
+    folder: PathBuf,
+    /// The first part of the prompt: what to do.
+    instruction: String,
+    /// What the run is for: an option, the work of the task the suggestion has, or the words the
+    /// person typed.
+    work: run::Work<'a>,
 }
 
 /// The argument of `suggestion-reply`.
@@ -1164,14 +1182,101 @@ impl Suggester {
             _ if choice.does.is_empty() => suggestion.line.clone(),
             _ => format!("{} {}", choice.label, choice.does),
         };
-        let uses = context.uses(&suggestion, Some(&folder));
-        let prompt = run::prompt(&suggestion, &instruction, implement, context, &uses);
+        let job = Job {
+            option,
+            folder,
+            instruction,
+            work: if implement {
+                run::Work::Implement
+            } else {
+                run::Work::Option
+            },
+        };
+        self.start(&suggestion, &job, context, agent).await
+    }
+
+    /// Runs the person's coding agent on what the person typed for the open suggestion `id`, and
+    /// returns when it ends. Only a suggestion that offers nothing to run takes one: the page
+    /// shows the field for no other. The run is recorded as the option `instruct`; as for any
+    /// run, one that failed or was stopped says so in one line, and the person can send again.
+    ///
+    /// # Errors
+    /// One line of why nothing ran: an empty or too long instruction, no such open suggestion,
+    /// a suggestion that has an option to run, a run going already, no folder to work in.
+    pub async fn run_instruction(
+        &self,
+        id: &str,
+        instruction: &str,
+        context: &run::Context,
+        agent: &dyn run::Agent,
+    ) -> Result<store::Run, String> {
+        let id = id.trim();
+        let text = Self::words_of(instruction, "an instruction")?;
+        let suggestion = self
+            .inner
+            .store
+            .open_ones()
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or("no open suggestion has this id")?;
+        Self::takes_instruction(&suggestion)?;
+        // The words count for the folder as the suggestion's own text does: a repository they
+        // name is the one the run goes to.
+        let folder = run::choose_place_for_words(&suggestion, text, context)
+            .map(|p| p.folder)
+            .ok_or("no folder to work in")?;
+        let job = Job {
+            option: INSTRUCT,
+            folder,
+            instruction: run::person_instruction(text),
+            work: run::Work::Typed(text),
+        };
+        self.start(&suggestion, &job, context, agent).await
+    }
+
+    /// The words the person typed, trimmed: not empty, and of up to [`run::MAX_WORDS`] characters.
+    /// `what` names them in the line of why they are not taken.
+    fn words_of<'a>(typed: &'a str, what: &str) -> Result<&'a str, String> {
+        let text = typed.trim();
+        if text.is_empty() {
+            return Err(format!("{what} is needed"));
+        }
+        if text.chars().count() > run::MAX_WORDS {
+            return Err(format!("{what} is of up to {} characters", run::MAX_WORDS));
+        }
+        Ok(text)
+    }
+
+    /// Whether the words of the person can run `suggestion`: none of its options does.
+    fn takes_instruction(suggestion: &Suggestion) -> Result<(), String> {
+        if suggestion
+            .choices
+            .iter()
+            .any(|c| c.id != ADD_ITEM && c.id != DISMISS)
+        {
+            return Err("this suggestion has an option to run".into());
+        }
+        Ok(())
+    }
+
+    /// Starts the run of `job` for `suggestion`, and returns when it ends: what the options and
+    /// the instruction share.
+    async fn start(
+        &self,
+        suggestion: &Suggestion,
+        job: &Job<'_>,
+        context: &run::Context,
+        agent: &dyn run::Agent,
+    ) -> Result<store::Run, String> {
+        let id = suggestion.id.as_str();
+        let uses = context.uses_for_words(suggestion, job.work.words(), Some(&job.folder));
+        let prompt = run::prompt(suggestion, &job.instruction, job.work, context, &uses);
         let session = agent.new_session();
         let started = store::Run {
-            option: option.to_owned(),
+            option: job.option.to_owned(),
             tool: agent.tool().to_owned(),
             session: session.clone(),
-            folder: folder.to_string_lossy().into_owned(),
+            folder: job.folder.to_string_lossy().into_owned(),
             status: store::RunStatus::Running,
             message: String::new(),
             skills: Vec::new(),
@@ -1180,6 +1285,9 @@ impl Suggester {
         match self.inner.store.begin_run(id, started.clone()) {
             Ok(store::Begin::Started) => {}
             Ok(store::Begin::Busy) => return Err("a run is going on this suggestion".into()),
+            Ok(store::Begin::Finished) => {
+                return Err("this suggestion has a finished run; reply to it".into());
+            }
             Ok(store::Begin::Missing) => return Err("no open suggestion has this id".into()),
             Err(_) => return Err("the suggestions file could not be written".into()),
         }
@@ -1194,7 +1302,7 @@ impl Suggester {
             progress.clone(),
         );
         let outcome = agent
-            .start(&session, &folder, &prompt, &stop, &progress)
+            .start(&session, &job.folder, &prompt, &stop, &progress)
             .await;
         guard.finish();
         self.end(id, started, outcome, progress.began())
@@ -1219,9 +1327,7 @@ impl Suggester {
         agent: &dyn run::Agent,
     ) -> Result<store::Run, String> {
         let id = id.trim();
-        if reply.trim().is_empty() {
-            return Err("a reply is needed".into());
-        }
+        let reply = Self::words_of(reply, "a reply")?;
         let Ok(Some(run)) = self.inner.store.resume_run(id, |r| r.tool == agent.tool()) else {
             return Err("no finished run to reply to".into());
         };
@@ -1262,8 +1368,9 @@ impl Suggester {
     }
 
     /// The `suggestion-run` command as one JSON line, for a thread that is not on the runtime: the
-    /// argument is `{"id", "option"}`; the answer is the suggestion with its finished run, or an
-    /// error. Blocks until the run ends. The folders come from the sessions the records hold,
+    /// argument is `{"id", "option"}`, or `{"id", "option": "instruct", "instruction"}` for what
+    /// the person typed; the answer is the suggestion with its finished run, or an error. Blocks
+    /// until the run ends. The folders come from the sessions the records hold,
     /// most recent first, and what Memory holds about the suggestion is the things it links to.
     /// No part of the argument goes to an error.
     #[must_use]
@@ -1274,17 +1381,29 @@ impl Suggester {
         let Ok(request) = serde_json::from_str::<RunRequest>(argument) else {
             return error_response("a run needs an id and an option");
         };
+        // An instruction goes with the option `instruct` and that option goes with an instruction.
+        if (request.option == INSTRUCT) != request.instruction.is_some() {
+            return error_response("only the option instruct takes an instruction, and needs one");
+        }
         let id = request.id.trim();
         let Some(suggestion) = self.inner.store.all().into_iter().find(|s| s.id == id) else {
             return error_response("no open suggestion has this id");
         };
         let context = self.run_context(runner, &suggestion);
-        let outcome = runner.handle.block_on(self.run_option(
-            id,
-            &request.option,
-            &context,
-            runner.agent.as_ref(),
-        ));
+        let outcome = match &request.instruction {
+            Some(instruction) => runner.handle.block_on(self.run_instruction(
+                id,
+                instruction,
+                &context,
+                runner.agent.as_ref(),
+            )),
+            None => runner.handle.block_on(self.run_option(
+                id,
+                &request.option,
+                &context,
+                runner.agent.as_ref(),
+            )),
+        };
         self.run_answer(id, outcome)
     }
 
@@ -1366,16 +1485,36 @@ impl Suggester {
         else {
             return error_response("no open suggestion has this id");
         };
-        if !suggestion
-            .choices
-            .iter()
-            .any(|c| c.id == request.option && c.id != ADD_ITEM && c.id != DISMISS)
+        let context = self.run_context(runner, &suggestion);
+        let (place, uses) = if request.option == INSTRUCT {
+            // What the person has typed so far counts as it will when it is sent.
+            let typed = request.instruction.as_deref().unwrap_or_default().trim();
+            if typed.chars().count() > run::MAX_WORDS {
+                return error_response("an instruction is too long");
+            }
+            if let Err(reason) = Self::takes_instruction(&suggestion) {
+                return error_response(&reason);
+            }
+            let place = run::choose_place_for_words(&suggestion, typed, &context);
+            let uses = context.uses_for_words(
+                &suggestion,
+                typed,
+                place.as_ref().map(|p| p.folder.as_path()),
+            );
+            (place, uses)
+        } else if request.instruction.is_some()
+            || !suggestion
+                .choices
+                .iter()
+                .any(|c| c.id == request.option && c.id != ADD_ITEM && c.id != DISMISS)
         {
             return error_response("this option does not run the agent");
-        }
-        let context = self.run_context(runner, &suggestion);
-        let place = run::choose_place(&suggestion, &request.option, &context);
-        let mut answer = json!({ "uses": context.uses(&suggestion, place.as_ref().map(|p| p.folder.as_path())) });
+        } else {
+            let place = run::choose_place(&suggestion, &request.option, &context);
+            let uses = context.uses(&suggestion, place.as_ref().map(|p| p.folder.as_path()));
+            (place, uses)
+        };
+        let mut answer = json!({ "uses": uses });
         // Where it would work, when there is a place: none is made up.
         if let Some(place) = place {
             answer["folder"] = place.folder.to_string_lossy().into_owned().into();

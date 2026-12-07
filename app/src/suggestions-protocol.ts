@@ -95,6 +95,14 @@ export type SuggestionReplyResult = SuggestionDismissResult;
 /** The answer to an option: it comes when the run the option started has ended. */
 export type SuggestionChooseResult = SuggestionDismissResult;
 
+/**
+ * The answer to what the person typed: it comes when the run it started has ended. A run that
+ * ended in failure is an answer too, so the page can keep the words for the next try.
+ */
+export type SuggestionInstructResult =
+  | { readonly ok: true; readonly failed: boolean }
+  | { readonly ok: false; readonly error: string };
+
 /** What the run of an option uses of the person's setup, as the agent lists it. */
 export interface SuggestionUses {
   readonly skills: readonly string[];
@@ -175,8 +183,20 @@ export interface SuggestionsApi {
   readonly closeSuggestion: (id: string) => Promise<SuggestionCloseResult>;
   readonly replyToSuggestion: (id: string, reply: string) => Promise<SuggestionReplyResult>;
   readonly chooseSuggestion: (id: string, option: string) => Promise<SuggestionChooseResult>;
-  /** The skills and preferences the run of an option would use; nothing runs. */
-  readonly previewSuggestion: (id: string, option: string) => Promise<SuggestionPreviewResult>;
+  /** Runs the coding agent on what the person typed, for a suggestion with no option to run. */
+  readonly instructSuggestion: (
+    id: string,
+    instruction: string,
+  ) => Promise<SuggestionInstructResult>;
+  /**
+   * The folder, skills and preferences the run of an option would use; nothing runs. For the
+   * option `instruct` the words typed so far are given too.
+   */
+  readonly previewSuggestion: (
+    id: string,
+    option: string,
+    instruction?: string,
+  ) => Promise<SuggestionPreviewResult>;
   /** What the run has done after the entry numbered `after` (0 for all). Answers at once. */
   readonly getSuggestionProgress: (id: string, after: number) => Promise<SuggestionProgressResult>;
   /** Whether the run can be opened in the Claude desktop app now. Answers at once. */
@@ -190,6 +210,7 @@ export const SUGGESTIONS_DISMISS_CHANNEL = 'suggestions:dismiss';
 export const SUGGESTIONS_CLOSE_CHANNEL = 'suggestions:close';
 export const SUGGESTIONS_REPLY_CHANNEL = 'suggestions:reply';
 export const SUGGESTIONS_CHOOSE_CHANNEL = 'suggestions:choose';
+export const SUGGESTIONS_INSTRUCT_CHANNEL = 'suggestions:instruct';
 export const SUGGESTIONS_PREVIEW_CHANNEL = 'suggestions:preview';
 export const SUGGESTIONS_PROGRESS_CHANNEL = 'suggestions:progress';
 export const SUGGESTIONS_CAN_CONTINUE_CHANNEL = 'suggestions:can-continue';
@@ -233,8 +254,13 @@ export function chooseLine(id: string, option: string): string {
     : `suggestion-run ${JSON.stringify({ id, option })}`;
 }
 
-export function previewLine(id: string, option: string): string {
-  return `suggestion-preview ${JSON.stringify({ id, option })}`;
+/**
+ * What the run of `option` would use. For the option `instruct` the words typed so far go too: the
+ * folder, the skills and the preferences follow what they name.
+ */
+export function previewLine(id: string, option: string, instruction?: string): string {
+  const request = instruction === undefined ? { id, option } : { id, option, instruction };
+  return `suggestion-preview ${JSON.stringify(request)}`;
 }
 
 /** The steps of the run after the entry numbered `after`; the agent knows the id alone as well. */
@@ -247,12 +273,20 @@ export function sessionLine(id: string): string {
   return `suggestion-session ${JSON.stringify({ id })}`;
 }
 
-/** The most characters of a reply the app sends. */
-export const maxReplyText = 4000;
+/** The most characters of the words the app sends for a suggestion: a reply, or an instruction. */
+export const maxWordsText = 4000;
 
 /** The reply is free text, so the line carries it as JSON: one line whatever the reply holds. */
 export function replyLine(id: string, reply: string): string {
   return `suggestion-reply ${JSON.stringify({ id, reply })}`;
+}
+
+/** The option that records a run of what the person typed; no suggestion offers it as a button. */
+export const INSTRUCT_OPTION = 'instruct';
+
+/** An instruction is free text too: it goes in the same line as a run, as JSON. */
+export function instructLine(id: string, instruction: string): string {
+  return `suggestion-run ${JSON.stringify({ id, option: INSTRUCT_OPTION, instruction })}`;
 }
 
 function text(value: unknown): string {
@@ -374,6 +408,23 @@ export function parseDismissReply(line: string): SuggestionDismissResult {
     throw new Error('the agent reply is not a dismissed suggestion');
   }
   return { ok: true };
+}
+
+/**
+ * Turns the reply of `suggestion-run` with an instruction into a result: the suggestion with its
+ * run, which may have ended in failure.
+ */
+export function parseInstructReply(line: string): SuggestionInstructResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (!isRecord(reply.suggestion)) {
+    throw new Error('the agent reply is not a suggestion');
+  }
+  const run = parseRun(reply.suggestion.run);
+  return { ok: true, failed: run?.status === 'failed' };
 }
 
 /** Turns the reply of `suggestion-preview` into a result; anything else is an error. */
@@ -577,6 +628,19 @@ export function canClose(suggestion: Suggestion): boolean {
 export function hasSession(suggestion: Suggestion): boolean {
   const run = suggestion.run;
   return run !== null && (run.status === 'done' || (run.status === 'failed' && run.began));
+}
+
+/**
+ * Whether the person can tell Construct what to do: the suggestion is new and none of its options
+ * runs the agent (Add as my item and Dismiss do not), so there is nothing to choose. A run of the
+ * words that failed after its session began is gone on with by the reply, not by a second field.
+ */
+export function canInstruct(suggestion: Suggestion): boolean {
+  return (
+    groupOf(suggestion) === 'new' &&
+    !canReply(suggestion) &&
+    suggestion.choices.every((choice) => choice.id === 'dismiss' || choice.id === ADD_ITEM_OPTION)
+  );
 }
 
 /**

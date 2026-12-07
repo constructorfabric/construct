@@ -5,11 +5,14 @@ import {
   chooseLine,
   closeLine,
   dismissLine,
-  maxReplyText,
+  instructLine,
+  maxWordsText,
   replyLine,
   ADD_ITEM_OPTION,
+  INSTRUCT_OPTION,
   isOptionId,
   isSuggestionId,
+  parseInstructReply,
   parsePreviewReply,
   parseProgressReply,
   parseSessionReply,
@@ -26,6 +29,7 @@ import type {
   SuggestionContinueCheck,
   SuggestionContinueResult,
   SuggestionDismissResult,
+  SuggestionInstructResult,
   SuggestionPreviewResult,
   SuggestionProgressResult,
   SuggestionReplyResult,
@@ -45,8 +49,14 @@ export interface SuggestionsHandlers {
    * half when its first call fails.
    */
   readonly choose: (id: unknown, option: unknown) => Promise<SuggestionChooseResult>;
+  /** Answers when the run of the typed words has ended, which takes as long as the work does. */
+  readonly instruct: (id: unknown, instruction: unknown) => Promise<SuggestionInstructResult>;
   /** The skills and preferences the run of the option would use. Answers at once. */
-  readonly preview: (id: unknown, option: unknown) => Promise<SuggestionPreviewResult>;
+  readonly preview: (
+    id: unknown,
+    option: unknown,
+    instruction?: unknown,
+  ) => Promise<SuggestionPreviewResult>;
   /**
    * What the run has done after the entry numbered `after`. Answers at once; an agent that does
    * not know the command answers with its error.
@@ -133,10 +143,10 @@ export function createSuggestionsHandlers(where: Where, desktop: DesktopHost): S
       if (!isSuggestionId(id)) {
         return Promise.resolve({ ok: false, error: 'not a suggestion id' });
       }
-      if (typeof reply !== 'string' || reply.trim() === '' || reply.length > maxReplyText) {
+      if (typeof reply !== 'string' || reply.trim() === '' || reply.length > maxWordsText) {
         return Promise.resolve({
           ok: false,
-          error: `a reply is needed, of up to ${maxReplyText} characters`,
+          error: `a reply is needed, of up to ${maxWordsText} characters`,
         });
       }
       return call(
@@ -145,10 +155,47 @@ export function createSuggestionsHandlers(where: Where, desktop: DesktopHost): S
         replyLimits,
       ) as Promise<SuggestionReplyResult>;
     },
-    preview: (id, option) =>
-      isSuggestionId(id) && isOptionId(option) && option !== ADD_ITEM_OPTION
-        ? (call(previewLine(id, option), parsePreviewReply) as Promise<SuggestionPreviewResult>)
-        : Promise.resolve({ ok: false, error: 'not a suggestion option' }),
+    instruct: (id, instruction) => {
+      if (!isSuggestionId(id)) {
+        return Promise.resolve({ ok: false, error: 'not a suggestion id' });
+      }
+      if (
+        typeof instruction !== 'string' ||
+        instruction.trim() === '' ||
+        instruction.length > maxWordsText
+      ) {
+        return Promise.resolve({
+          ok: false,
+          error: `an instruction is needed, of up to ${maxWordsText} characters`,
+        });
+      }
+      return call(
+        instructLine(id, instruction),
+        parseInstructReply,
+        replyLimits,
+      ) as Promise<SuggestionInstructResult>;
+    },
+    preview: (id, option, instruction) => {
+      const refused = Promise.resolve<SuggestionPreviewResult>({
+        ok: false,
+        error: 'not a suggestion option',
+      });
+      if (!isSuggestionId(id) || !isOptionId(option) || option === ADD_ITEM_OPTION) {
+        return refused;
+      }
+      if (instruction === undefined) {
+        return call(previewLine(id, option), parsePreviewReply) as Promise<SuggestionPreviewResult>;
+      }
+      // The words typed so far go with the option instruct and with no other.
+      return option === INSTRUCT_OPTION &&
+        typeof instruction === 'string' &&
+        instruction.length <= maxWordsText
+        ? (call(
+            previewLine(id, option, instruction),
+            parsePreviewReply,
+          ) as Promise<SuggestionPreviewResult>)
+        : refused;
+    },
     progress: (id, after) =>
       isSuggestionId(id) && typeof after === 'number' && Number.isSafeInteger(after) && after >= 0
         ? (call(progressLine(id, after), parseProgressReply) as Promise<SuggestionProgressResult>)

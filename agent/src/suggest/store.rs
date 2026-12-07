@@ -110,6 +110,9 @@ pub const ADD_ITEM: &str = "add_item";
 pub const DISMISS: &str = "dismiss";
 /// Goes on with the task a suggestion has: only a suggestion that has a task offers it.
 pub const IMPLEMENT: &str = "implement";
+/// The run of what the person typed for a suggestion that offers nothing to run. It is no option of
+/// any suggestion and has no label: the answerer cannot name it, and the run records it.
+pub const INSTRUCT: &str = "instruct";
 
 /// The label the person sees for an option, or `None` for a name that is no option.
 #[must_use]
@@ -321,6 +324,8 @@ pub enum Begin {
     Started,
     /// A run is going on this suggestion.
     Busy,
+    /// The last run of this suggestion is finished: it is replied to, not started again.
+    Finished,
     /// No open suggestion has this id.
     Missing,
 }
@@ -677,7 +682,7 @@ impl Suggestions {
     /// When the file cannot be written.
     pub fn begin_run(&self, id: &str, run: Run) -> io::Result<Begin> {
         let epoch = self.epoch();
-        let mut busy = false;
+        let mut refused = None;
         let changed = self.change(epoch, id, |s| {
             if s.state != State::Open {
                 return false;
@@ -688,7 +693,7 @@ impl Suggestions {
                     && last.status == RunStatus::Done
                     && s.task.is_some();
                 if last.status != RunStatus::Failed && !goes_on {
-                    busy = true;
+                    refused = Some(last.status);
                     return false;
                 }
             }
@@ -702,10 +707,12 @@ impl Suggestions {
         })?;
         Ok(if changed {
             Begin::Started
-        } else if busy {
-            Begin::Busy
         } else {
-            Begin::Missing
+            match refused {
+                Some(RunStatus::Done) => Begin::Finished,
+                Some(_) => Begin::Busy,
+                None => Begin::Missing,
+            }
         })
     }
 

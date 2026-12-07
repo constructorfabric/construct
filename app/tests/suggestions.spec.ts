@@ -1216,6 +1216,7 @@ test('a reply that fails says so and keeps the earlier final message with its fi
       await expect(replyBox(page, 5)).toBeVisible();
       // The text comes back with the field, to send again.
       await expect(replyBox(page, 5)).toHaveValue('Please add a closing question.');
+      await expect(replyBox(page, 5)).toBeFocused();
       await screenshotBothThemes(page, 'suggestions-reply-failed');
     },
   );
@@ -2112,6 +2113,398 @@ test('the steps of a running suggestion at 1280 and 760 wide, in both themes', a
         await screenshotBothThemes(page, `run-progress-detail-${String(width)}`);
         await back(page).click();
       }
+    },
+  );
+});
+
+/** A suggestion the agent found nothing to run for: only Add as my item and Dismiss. */
+const nothingToRun = (n: number, fields: Fields = {}): Fields =>
+  suggestion(n, {
+    what: 'Sort out the vendor contract with Mikhail',
+    line: 'Construct could not tell what to do about it.',
+    choices: [options[2], options[3]],
+    ...fields,
+  });
+
+const instructBox = (page: Page, n: number) =>
+  card(page, n).getByRole('textbox', { name: 'Tell Construct what to do' });
+
+test('a suggestion with no action has a field to say what to do, and sending it runs the words, with its steps', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [nothingToRun(1)];
+  // Nothing has run yet, so there are no steps; the run brings them.
+  const transcript: Transcript = { running: false, session: 'session-1', entries: [] };
+  let finish: () => void = () => undefined;
+  const ended = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(
+        () => structuredClone(all),
+        asked,
+        null,
+        undefined,
+        async () => {
+          all[0] = nothingToRun(1, {
+            run: { option: 'instruct', status: 'running', message: '', began: true },
+          });
+          transcript.entries.push(...sixSteps(true).entries);
+          transcript.running = true;
+          await ended;
+          transcript.running = false;
+          all[0] = nothingToRun(1, {
+            run: {
+              option: 'instruct',
+              status: 'done',
+              message: 'The contract is sorted.',
+              began: true,
+            },
+          });
+          return JSON.stringify({ suggestion: all[0] });
+        },
+      ),
+      { [id(1)]: transcript },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const open = await openCard(page, 1);
+      // Nothing to choose but Add as my item and Dismiss; the field is there for the rest.
+      expect(await optionIds(open)).toEqual(['add_item', 'dismiss']);
+      // The preview is under the field, and only there: no option has one of its own.
+      await expect(open.locator('[data-preview]')).toHaveCount(1);
+      await expect(
+        open.locator('[data-instruction] [data-preview] [data-preview-list="skills"] li'),
+      ).toHaveText(['review', 'deploy-checklist', 'slides']);
+      await expect(open.locator('[data-instruction]')).toContainText(
+        'Construct has no action for this one.',
+      );
+      await expect(open.getByText('Tell Construct what to change')).toHaveCount(0);
+      await expect(instructBox(page, 1)).toHaveAttribute(
+        'placeholder',
+        'Say what to do about this',
+      );
+      await expect(open.getByRole('button', { name: 'Send' })).toBeDisabled();
+      await open.locator('[data-instruction]').evaluate((block) => {
+        block.scrollIntoView({ block: 'center' });
+      });
+      await screenshotBothThemes(page, 'suggestions-instruct');
+
+      await instructBox(page, 1).fill('Read the contract and list what to change.\nKeep it short.');
+      await instructBox(page, 1).press('Enter');
+      // As for any run: its status at once, and what the agent does as it goes.
+      await expect(open).toHaveAttribute('data-group', 'running');
+      await expect(open).toContainText('Construct is working on it.');
+      await expect(open.locator('[data-instruction]')).toHaveCount(0);
+      await expect(stepsOf(open)).toHaveCount(6, waited);
+      await expect(open.getByRole('textbox')).toHaveCount(0);
+      await screenshotBothThemes(page, 'suggestions-instruct-running');
+      finish();
+      await expect(open).toHaveAttribute('data-group', 'done', waited);
+      await expect(finalOf(page, 1)).toHaveText('The contract is sorted.');
+      await expect(open.locator('[data-instruction]')).toHaveCount(0);
+      // The steps stay under their line, and the follow-up is the one field of a finished run.
+      await open.getByRole('button', { name: 'Show the steps' }).click();
+      await expect(stepsOf(open)).toHaveCount(6);
+      await expect(replyBox(page, 1)).toBeVisible();
+      // The words were taken and ran well: the one text of the card is empty, not the old words.
+      await expect(replyBox(page, 1)).toHaveValue('');
+      await expect(open.getByRole('textbox')).toHaveCount(1);
+      expect(asked.filter((line) => line.startsWith('suggestion-run '))).toHaveLength(1);
+      expect(JSON.parse((asked[0] as string).slice('suggestion-run '.length))).toEqual({
+        id: id(1),
+        option: 'instruct',
+        instruction: 'Read the contract and list what to change.\nKeep it short.',
+      });
+    },
+  );
+});
+
+test('the run of what the person typed is followed up, closed and continued in Claude as any other run', async ({
+  session,
+}) => {
+  withDesktopApp(session);
+  const asked: string[] = [];
+  const all = [
+    nothingToRun(1, {
+      run: {
+        option: 'instruct',
+        status: 'done',
+        message: 'The contract is sorted.',
+        began: true,
+      },
+    }),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(
+        () => all,
+        asked,
+        null,
+        () => JSON.stringify({ suggestion: all[0] }),
+      ),
+      { [id(1)]: sixSteps(false) },
+      asked,
+      () =>
+        JSON.stringify({
+          session: runSession,
+          kept: true,
+          folder: '/Users/anna/work/contracts',
+          last: 'The contract is sorted.',
+        }),
+    ),
+    async (page, app) => {
+      const opened = await recordOpenedLinks(app);
+      await showSuggestions(page);
+      const open = await openCard(page, 1, 'done');
+      await expect(open.locator('[data-instruction]')).toHaveCount(0);
+      await expect(open.getByText('Tell Construct what to change')).toBeVisible();
+      await expect(open.getByRole('button', { name: 'Close' })).toBeVisible();
+      await expect(open.getByRole('button', { name: 'Continue in Claude' })).toBeVisible();
+
+      // A follow-up goes to the run as a reply, and its words leave the field.
+      await replyBox(page, 1).fill('Also list what Mikhail owes us.');
+      await replyBox(page, 1).press('Enter');
+      await expect
+        .poll(() => asked.filter((line) => line.startsWith('suggestion-reply ')), waited)
+        .toHaveLength(1);
+      expect(
+        JSON.parse(asked.find((line) => line.startsWith('suggestion-reply '))?.slice(17) ?? '{}'),
+      ).toEqual({
+        id: id(1),
+        reply: 'Also list what Mikhail owes us.',
+      });
+      await expect(replyBox(page, 1)).toHaveValue('');
+
+      // Close keeps the card to read, with the field to go on.
+      await open.getByRole('button', { name: 'Close' }).click();
+      await expect(open.getByRole('button', { name: 'Close' })).toHaveCount(0);
+      expect(asked.filter((line) => line.startsWith('suggestion-close '))).toEqual([
+        `suggestion-close ${id(1)}`,
+      ]);
+      await expect(replyBox(page, 1)).toBeVisible();
+      await expect(finalOf(page, 1)).toHaveText('The contract is sorted.');
+
+      // Continue in Claude opens the session of the run, and nothing was opened before.
+      expect(await opened()).toEqual([]);
+      await open.getByRole('button', { name: 'Continue in Claude' }).click();
+      await expect.poll(opened, waited).toEqual([`claude://resume?session=${runSession}`]);
+      await expect(open.locator('[data-continue-failed]')).toHaveCount(0);
+    },
+  );
+});
+
+test('a run of what the person typed that failed after it began is gone on with by the follow-up, with the words kept', async ({
+  session,
+}) => {
+  const all = [nothingToRun(1)];
+  await withStandIn(
+    session,
+    agentAnswer(
+      () => structuredClone(all),
+      [],
+      null,
+      undefined,
+      () => {
+        all[0] = nothingToRun(1, {
+          run: {
+            option: 'instruct',
+            status: 'failed',
+            message: 'Interrupted: the agent was restarted',
+            began: true,
+          },
+        });
+        return JSON.stringify({ suggestion: all[0] });
+      },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const open = await openCard(page, 1);
+      await instructBox(page, 1).fill('Sort out the contract.');
+      await instructBox(page, 1).press('Enter');
+      await expect(open).toHaveAttribute('data-group', 'new', waited);
+      // One field, not two: the words are in the follow-up, which picks the run up where it was.
+      await expect(open.getByText('Tell Construct what to change')).toBeVisible();
+      await expect(open.locator('[data-instruction]')).toHaveCount(0);
+      await expect(open.getByRole('textbox')).toHaveCount(1);
+      await expect(replyBox(page, 1)).toHaveValue('Sort out the contract.');
+      // The follow-up took the field's place, and the keyboard went with it.
+      await expect(replyBox(page, 1)).toBeFocused();
+      await expect(open).toContainText('The run stopped before it was done');
+      expect(await optionIds(open)).toEqual(['add_item', 'dismiss']);
+      await screenshotBothThemes(page, 'suggestions-instruct-failed-began');
+    },
+  );
+});
+
+test('a suggestion with an action to run has no field for what to do, and one with none has it', async ({
+  session,
+}) => {
+  await withStandIn(
+    session,
+    agentAnswer(() => [suggestion(1, {}), nothingToRun(2)]),
+    async (page) => {
+      await showSuggestions(page);
+      // The options are the way to run it: no field of any kind, and its own preview.
+      const optioned = await openCard(page, 1);
+      await expect(optioned.getByRole('textbox')).toHaveCount(0);
+      await expect(optioned.getByText('Tell Construct what to do')).toHaveCount(0);
+      await expect(optioned.locator('[data-instruction]')).toHaveCount(0);
+      await expect(optioned.locator('[data-preview]')).toHaveCount(1);
+      await back(page).click();
+      // Nothing to run: the field is there, with the preview of what the words would use.
+      const bare = await openCard(page, 2);
+      await expect(bare.getByRole('textbox')).toHaveCount(1);
+      await expect(instructBox(page, 2)).toBeVisible();
+      await expect(bare.locator('[data-instruction]')).toHaveCount(1);
+      await expect(bare.locator('[data-instruction] [data-preview]')).toHaveCount(1);
+      await expect(bare.getByText('Tell Construct what to change')).toHaveCount(0);
+    },
+  );
+});
+
+test('words the agent refuses, or whose run failed, stay in the field to be sent again', async ({
+  session,
+}) => {
+  const all = [nothingToRun(1)];
+  const answers: (() => string)[] = [
+    () => JSON.stringify({ error: 'a run is going on this suggestion' }),
+    () => {
+      all[0] = nothingToRun(1, {
+        run: {
+          option: 'instruct',
+          status: 'failed',
+          message: 'Claude Code is not installed on this computer.',
+        },
+      });
+      return JSON.stringify({ suggestion: all[0] });
+    },
+  ];
+  await withStandIn(
+    session,
+    agentAnswer(
+      () => all,
+      [],
+      null,
+      undefined,
+      () => (answers.shift() ?? (() => '{}'))(),
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      const open = await openCard(page, 1);
+      await instructBox(page, 1).fill('Sort out the contract.');
+      await open.getByRole('button', { name: 'Send' }).click();
+      await expect(open.getByRole('alert')).toHaveText(
+        'That did not work: a run is going on this suggestion',
+      );
+      await expect(instructBox(page, 1)).toHaveValue('Sort out the contract.');
+      // The field came back after the send, and the keyboard is in it to go on typing.
+      await expect(instructBox(page, 1)).toBeFocused();
+
+      // The agent takes it, the run fails: the suggestion is new again, with its words kept.
+      await open.getByRole('button', { name: 'Send' }).click();
+      await expect(open).toContainText(
+        'The last run failed: Claude Code is not installed on this computer.',
+      );
+      await expect(open).toHaveAttribute('data-group', 'new');
+      await expect(instructBox(page, 1)).toHaveValue('Sort out the contract.');
+      await expect(instructBox(page, 1)).toBeFocused();
+      await screenshotBothThemes(page, 'suggestions-instruct-failed');
+    },
+  );
+});
+
+test('the preview under the field follows the words typed: a link in them names the folder', async ({
+  session,
+}) => {
+  const asked: string[] = [];
+  const all = [nothingToRun(1)];
+  const link = 'Fix the typo in https://github.com/acme/atlas/pull/12';
+  const base = agentAnswer(() => structuredClone(all));
+  await withStandIn(
+    session,
+    (line) => {
+      if (line.startsWith('suggestion-preview ')) {
+        asked.push(line);
+        const words =
+          (JSON.parse(line.slice('suggestion-preview '.length)) as { instruction?: string })
+            .instruction ?? '';
+        return JSON.stringify({
+          uses: usesOfRun,
+          folder: words.includes('acme/atlas') ? '/Users/anna/work/atlas' : '/Users/anna/work',
+          generic: !words.includes('acme/atlas'),
+        });
+      }
+      return base(line);
+    },
+    async (page) => {
+      await showSuggestions(page);
+      const open = await openCard(page, 1);
+      const preview = open.locator('[data-instruction] [data-preview]');
+      // Nothing typed: where the agent works when it knows nothing more, and what it would use.
+      await expect(preview.locator('[data-preview-folder]')).toHaveText(
+        /your default folder, \/Users\/anna\/work\./,
+      );
+      await expect(preview.locator('[data-preview-list="skills"] li')).toHaveText([
+        'review',
+        'deploy-checklist',
+        'slides',
+      ]);
+      // The words are asked about once they rest, and the folder follows the link in them.
+      await instructBox(page, 1).fill(link);
+      await expect(preview.locator('[data-preview-folder]')).toHaveText(
+        /It works in \/Users\/anna\/work\/atlas\./,
+        waited,
+      );
+      await expect(preview.locator('[data-preview-folder]')).not.toContainText('default');
+      const typed = asked
+        .map((line) => JSON.parse(line.slice('suggestion-preview '.length)) as Fields)
+        .filter((request) => request.instruction !== undefined);
+      expect(typed.at(-1)).toEqual({ id: id(1), option: 'instruct', instruction: link });
+      // Emptied again, it is the default folder once more.
+      await instructBox(page, 1).fill('');
+      await expect(preview.locator('[data-preview-folder]')).toHaveText(
+        /your default folder/,
+        waited,
+      );
+      await open.locator('[data-instruction]').evaluate((block) => {
+        block.scrollIntoView({ block: 'center' });
+      });
+      await screenshotBothThemes(page, 'suggestions-instruct-preview');
+    },
+  );
+});
+
+test('the words typed in a field stay when the person leaves the page and comes back', async ({
+  session,
+}) => {
+  const all = [nothingToRun(1), finished(5, 'The script is ready.')];
+  await withStandIn(
+    session,
+    agentAnswer(() => all),
+    async (page) => {
+      await showSuggestions(page);
+      await openCard(page, 1);
+      await instructBox(page, 1).fill('Sort out the contract.');
+      await back(page).click();
+      await openCard(page, 5, 'done');
+      await replyBox(page, 5).fill('Please add a closing question.');
+      await back(page).click();
+      // Another page takes the place of this one; this one is gone from the screen.
+      await page.getByRole('button', { name: 'Memory', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Memory', level: 1 })).toBeVisible();
+      await expect(page.locator('#suggestions-back')).toHaveCount(0);
+      await openSuggestions(page).click();
+      await expect(instructBox(page, 1)).toHaveCount(0);
+      await openCard(page, 1);
+      await expect(instructBox(page, 1)).toHaveValue('Sort out the contract.');
+      await back(page).click();
+      await openCard(page, 5, 'done');
+      await expect(replyBox(page, 5)).toHaveValue('Please add a closing question.');
     },
   );
 });
