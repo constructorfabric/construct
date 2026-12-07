@@ -12,6 +12,8 @@ enum DesignColor {
     case infoSoft, infoText
     case track
     case catBlue, catPurple, catTeal, catBrown
+    /// The slice of a time chart that has no ticket.
+    case noTicket
 
     /// The light and the dark value, as 0xRRGGBB.
     fileprivate var values: (light: Int, dark: Int) {
@@ -34,6 +36,7 @@ enum DesignColor {
         case .catPurple: (0xB07AA1, 0xB07AA1)
         case .catTeal: (0x499894, 0x499894)
         case .catBrown: (0x9C755F, 0x9C755F)
+        case .noTicket: (0x94A3B8, 0x64748B)
         }
     }
 }
@@ -45,6 +48,17 @@ extension ConstructTheme {
         return Color(uiColor: UIColor { traits in
             rgb(traits.userInterfaceStyle == .dark ? values.dark : values.light)
         })
+    }
+
+    /// The colours of the slices of a time chart, in order, the same in both appearances: Android's
+    /// `DesignColors.chart`.
+    private static let slices = [
+        0x4E79A7, 0xB07AA1, 0x499894, 0x9C755F, 0xF28E2B, 0xE15759, 0x59A14F, 0x76B7B2, 0xEDC948
+    ]
+
+    /// The colour of the slice at [index] of a time chart; it starts over after the last.
+    static func slice(_ index: Int) -> Color {
+        Color(uiColor: rgb(slices[index % slices.count]))
     }
 
     private static func rgb(_ number: Int) -> UIColor {

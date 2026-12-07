@@ -433,6 +433,30 @@ class TimeTrackerHolderTest {
         }
 
     @Test
+    fun tellsHowFarBackThePeriodIsSoThePageCanSayTodayYesterdayAndLastWeek() =
+        runTest {
+            val holder = holder(copy())
+            runCurrent()
+            assertEquals(PeriodAge.CURRENT, holder.state.value.age)
+            holder.previous()
+            runCurrent()
+            assertEquals(PeriodAge.PREVIOUS, holder.state.value.age)
+            holder.previous()
+            runCurrent()
+            assertEquals(PeriodAge.EARLIER, holder.state.value.age)
+
+            holder.showSpan(TrackerSpan.WEEK)
+            runCurrent()
+            assertEquals(PeriodAge.CURRENT, holder.state.value.age)
+            holder.previous()
+            runCurrent()
+            assertEquals(PeriodAge.PREVIOUS, holder.state.value.age)
+            holder.previous()
+            runCurrent()
+            assertEquals(PeriodAge.EARLIER, holder.state.value.age)
+        }
+
+    @Test
     fun aPeriodTheComputerDidNotSendIsNotSentAndNotZero() =
         runTest {
             val copy = copy()

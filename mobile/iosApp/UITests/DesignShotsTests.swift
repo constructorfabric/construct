@@ -23,6 +23,25 @@ final class DesignShotsTests: XCTestCase {
         tour("dark")
     }
 
+    /// The Tracker of a computer that has sent nothing yet, in both themes.
+    func testTrackerWithNothingForTheScreenshots() throws {
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
+        app.launchArguments = ["--design-shots", "--design-shots-nothing"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        open("open-appearance")
+        for theme in ["light", "dark"] {
+            open("appearance-\(theme)")
+            app.tabBars.buttons["Tracker"].tap()
+            XCTAssertTrue(app.descendants(matching: .any)["tracker-empty"].waitForExistence(timeout: 20))
+            shot(theme, "2-tracker-nothing")
+            app.tabBars.buttons["Settings"].tap()
+        }
+    }
+
     private func shot(_ theme: String, _ name: String) {
         Thread.sleep(forTimeInterval: 1.5)
         let data = XCUIScreen.main.screenshot().pngRepresentation
@@ -48,23 +67,7 @@ final class DesignShotsTests: XCTestCase {
         shot(theme, "1-chat-history")
         back()
 
-        app.tabBars.buttons["Tracker"].tap()
-        XCTAssertTrue(app.staticTexts["Time spent"].waitForExistence(timeout: 20))
-        shot(theme, "2-tracker")
-        app.swipeUp()
-        app.swipeUp()
-        shot(theme, "2-tracker-more")
-        let ticket = app.buttons["tracker-ticket-0"]
-        if ticket.waitForExistence(timeout: 5) {
-            ticket.tap()
-            shot(theme, "2-tracker-ticket")
-            back()
-        }
-        app.swipeDown()
-        app.swipeDown()
-        app.buttons["Plan"].firstMatch.tap()
-        shot(theme, "3-plan")
-        app.buttons["My tracker"].firstMatch.tap()
+        trackerTour(theme)
 
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(app.textFields["memory-search"].waitForExistence(timeout: 20))
@@ -86,5 +89,30 @@ final class DesignShotsTests: XCTestCase {
         back()
         open("open-appearance")
         shot(theme, "5-settings-appearance")
+    }
+
+    /// The Tracker tab on a day and on a week, its tickets and its Plan.
+    private func trackerTour(_ theme: String) {
+        app.tabBars.buttons["Tracker"].tap()
+        XCTAssertTrue(app.staticTexts["Time spent"].waitForExistence(timeout: 20))
+        shot(theme, "2-tracker")
+        let span = app.descendants(matching: .any)["tracker-span"].firstMatch
+        span.buttons["Week"].tap()
+        shot(theme, "2-tracker-week")
+        span.buttons["Day"].tap()
+        app.swipeUp()
+        app.swipeUp()
+        shot(theme, "2-tracker-more")
+        let ticket = app.buttons["tracker-ticket-0"]
+        if ticket.waitForExistence(timeout: 5) {
+            ticket.tap()
+            shot(theme, "2-tracker-ticket")
+            back()
+        }
+        app.swipeDown()
+        app.swipeDown()
+        app.buttons["Plan"].firstMatch.tap()
+        shot(theme, "3-plan")
+        app.buttons["My tracker"].firstMatch.tap()
     }
 }

@@ -7,21 +7,21 @@ struct TrackerActivities: View {
     let groups: [ActivityGroup]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
-            Text(TimeTrackerText.activitiesTitle)
-                .font(.system(size: ConstructTheme.TextSize.section, weight: .semibold))
-                .foregroundColor(ConstructTheme.color(.foreground))
-                .accessibilityAddTraits(.isHeader)
-            ForEach(groups, id: \.name) { group in
+        TitledCard(title: TimeTrackerText.activitiesTitle, divided: false) {
+            ForEach(Array(groups.enumerated()), id: \.element.name) { groupIndex, group in
+                if groupIndex > 0 { RowDivider() }
                 Text(group.name)
-                    .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                ForEach(group.rows, id: \.name) { row in
+                    .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .padding(.horizontal, ConstructTheme.Space.large)
+                    .padding(.top, ConstructTheme.Space.medium)
+                ForEach(Array(group.rows.enumerated()), id: \.element.name) { rowIndex, row in
+                    if rowIndex > 0 { RowDivider() }
                     ActivityRowView(row: row)
                 }
             }
+            Color.clear.frame(height: ConstructTheme.Space.small)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("tracker-activities")
     }
 }
@@ -48,10 +48,12 @@ struct ActivityRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(TimeTrackerText.minutes(row.minutes))
-                .font(.system(size: ConstructTheme.TextSize.body))
+                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
                 .foregroundColor(ConstructTheme.color(.foreground))
                 .fixedSize()
         }
+        .padding(.horizontal, ConstructTheme.Space.large)
+        .padding(.vertical, ConstructTheme.Space.small)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tracker-activity-\(row.name)")
     }

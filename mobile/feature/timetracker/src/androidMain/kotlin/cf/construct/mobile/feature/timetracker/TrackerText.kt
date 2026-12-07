@@ -39,7 +39,9 @@ internal object TrackerText {
 
     fun occurrences(count: Int) = if (count == 1) "1 occurrence" else "$count occurrences"
 
-    fun taskDetail(task: TrackerTask) = "${task.project} · ${task.activity} · ${task.ticket.ifEmpty { "No ticket" }}"
+    fun taskDetail(task: TrackerTask) = "${task.project} · ${task.activity} · ${task.ticket.ifEmpty { NO_TICKET }}"
+
+    fun openTicket(ticket: String) = "Open $ticket"
 
     fun notSent(span: TrackerSpan) =
         if (span == TrackerSpan.WEEK) {
@@ -62,6 +64,47 @@ internal object TrackerText {
                     .format(moment)
         }
     }
+}
+
+/** The words that name the period the page stands on. */
+internal object TrackerPeriodText {
+    /**
+     * The period beside the step arrows: "Today · Mon, Dec 7", "Last week · Nov 30 – Dec 6". An earlier one is only
+     * its dates.
+     */
+    fun period(
+        range: String,
+        age: PeriodAge,
+        span: TrackerSpan,
+    ): String {
+        val name =
+            when (age) {
+                PeriodAge.CURRENT -> if (span == TrackerSpan.WEEK) "This week" else "Today"
+                PeriodAge.PREVIOUS -> if (span == TrackerSpan.WEEK) "Last week" else "Yesterday"
+                PeriodAge.EARLIER -> null
+            }
+        return if (name == null) range else "$name · $range"
+    }
+
+    /** The period as a phrase: "today", "last week", "that day". */
+    fun periodName(
+        age: PeriodAge,
+        span: TrackerSpan,
+    ): String {
+        val week = span == TrackerSpan.WEEK
+        return when (age) {
+            PeriodAge.CURRENT -> if (week) "this week" else "today"
+            PeriodAge.PREVIOUS -> if (week) "last week" else "yesterday"
+            PeriodAge.EARLIER -> if (week) "that week" else "that day"
+        }
+    }
+
+    fun inTotal(name: String) = "in total $name"
+
+    fun noTime(name: String) = "No time tracked $name"
+
+    /** The link back from an earlier period. */
+    fun backToCurrent(span: TrackerSpan) = if (span == TrackerSpan.WEEK) "Back to this week" else "Back to today"
 }
 
 /** The days of the computer's calendar as the phone words them: its own language and order. */

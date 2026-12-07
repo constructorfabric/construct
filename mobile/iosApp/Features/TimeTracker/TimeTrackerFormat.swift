@@ -13,8 +13,10 @@ enum TimeTrackerText {
         count == 1 ? "1 task" : "\(count) tasks"
     }
 
+    static let noTicket = "No ticket"
+
     static func ticket(_ task: TrackerTask) -> String {
-        task.ticket.isEmpty ? "No ticket" : task.ticket
+        task.ticket.isEmpty ? noTicket : task.ticket
     }
 
     static func occurrences(_ count: Int32) -> String {
@@ -32,6 +34,39 @@ enum TimeTrackerText {
     static let sessionsNotSent = "The computer has not sent these sessions yet. Sync again on Wi-Fi with it."
     static let emptyTitle = "Nothing from your computer yet"
     static let emptyText = "Pair this phone with your computer on the Settings page, and its Time tracker shows here."
+
+    /// The period beside the step arrows: "Today · Mon, Dec 7", "Last week · Nov 30 – Dec 6". An earlier one is
+    /// only its dates.
+    static func period(_ range: String, age: PeriodAge, span: TrackerSpan) -> String {
+        switch (age, span) {
+        case (.current, .day): "Today · \(range)"
+        case (.current, .week): "This week · \(range)"
+        case (.previous, .day): "Yesterday · \(range)"
+        case (.previous, .week): "Last week · \(range)"
+        default: range
+        }
+    }
+
+    /// The period as a phrase: "today", "last week", "that day".
+    static func periodName(age: PeriodAge, span: TrackerSpan) -> String {
+        switch (age, span) {
+        case (.current, .day): "today"
+        case (.current, .week): "this week"
+        case (.previous, .day): "yesterday"
+        case (.previous, .week): "last week"
+        case (_, .day): "that day"
+        default: "that week"
+        }
+    }
+
+    static func inTotal(_ name: String) -> String { "in total \(name)" }
+
+    static func noTime(_ name: String) -> String { "No time tracked \(name)" }
+
+    /// The link back from an earlier period.
+    static func backToCurrent(_ span: TrackerSpan) -> String {
+        span == .week ? "Back to this week" : "Back to today"
+    }
 
     static func notSent(_ span: TrackerSpan) -> String {
         span == .week

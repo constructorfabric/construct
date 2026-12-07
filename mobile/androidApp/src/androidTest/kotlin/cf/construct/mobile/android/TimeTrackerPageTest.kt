@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -231,7 +232,10 @@ class TimeTrackerPageTest {
         compose.onNodeWithTag("tracker-total").assertTextEquals("2 h 40 min")
         compose.onNodeWithTag("tracker-spent-project-Atlas").assertExists()
         compose.onNodeWithTag("tracker-spent-project-Harbor").assertExists()
-        compose.onNodeWithText("84% · 2 tasks", substring = true).assertExists()
+        compose.onNodeWithTag("tracker-spent-project-Atlas").assertTextContains("2 h 15 min · 84%", substring = true)
+        compose.onNodeWithTag("tracker-date").assertTextContains("Today · Tue, Dec 1")
+        compose.onNodeWithText("in total today").assertExists()
+        compose.onAllNodesWithTag("tracker-today").assertCountEquals(0)
         compose.onAllNodesWithTag("tracker-task-0").assertCountEquals(1)
         compose.onAllNodesWithTag("tracker-task-2").assertCountEquals(1)
         compose.onAllNodesWithTag("tracker-not-sent").assertCountEquals(0)
@@ -252,13 +256,14 @@ class TimeTrackerPageTest {
         show(copy())
         waitFor("tracker-total")
         compose.onNodeWithText("Week").performClick()
-        compose.onNodeWithText("Nov 30 – Dec 6").assertExists()
+        compose.onNodeWithText("This week · Nov 30 – Dec 6").assertExists()
         compose.onNodeWithTag("tracker-total").assertTextEquals("11 h 30 min")
         shot("week")
 
         compose.onNodeWithTag("tracker-previous").performClick()
         waitFor("tracker-not-sent")
         compose.onNodeWithText("Your computer has not sent the Time tracker for this week.").assertExists()
+        compose.onNodeWithText("Last week · Nov 23 – Nov 29").assertExists()
         compose.onAllNodesWithTag("tracker-total").assertCountEquals(0)
         compose.onNodeWithTag("tracker-next").assertIsEnabled()
         shot("week-not-sent")
@@ -271,10 +276,28 @@ class TimeTrackerPageTest {
         compose.onNodeWithTag("tracker-previous").performClick()
         waitFor("tracker-not-sent")
         compose.onNodeWithText("Your computer has not sent the Time tracker for this day.").assertExists()
+        compose.onNodeWithText("Yesterday · Mon, Nov 30").assertExists()
         compose.onAllNodesWithTag("tracker-total").assertCountEquals(0)
+        compose.onNodeWithText("Back to today").assertExists()
         compose.onNodeWithTag("tracker-today").performClick()
         waitFor("tracker-total")
         shot("day-not-sent")
+    }
+
+    @Test
+    fun aDayTheComputerSentWithNoTimeSaysSoInWordsAndShowsNoBar() {
+        val copy = copy()
+        copy.held[TrackerSpan.DAY to "2026-11-30"] =
+            TimeTrackerPeriod(TrackerSpan.DAY, "2026-11-30", 0, 0, listOf(DayMinutes("2026-11-30", 0)), emptyList())
+        show(copy)
+        waitFor("tracker-total")
+        compose.onNodeWithTag("tracker-previous").performClick()
+        compose.waitUntil(WAIT_MS) {
+            compose.onAllNodesWithText("No time tracked yesterday").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithTag("tracker-total").assertCountEquals(0)
+        compose.onAllNodesWithTag("tracker-not-sent").assertCountEquals(0)
+        shot("day-no-time")
     }
 
     @Test

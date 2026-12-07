@@ -260,6 +260,7 @@ class TimeTrackerHolder(
                 today = today.toTrackerDay(),
                 zoneName = remembered.zone,
                 onToday = last >= today,
+                age = ageOf(chosen.span, first, today),
                 canGoNext = first(chosen.span, day.plus(length(chosen.span), DateTimeUnit.DAY)) <= today,
                 updatedAt = remembered.syncedAt,
             )
@@ -317,6 +318,20 @@ class TimeTrackerHolder(
             day: LocalDate,
         ): LocalDate =
             if (span == TrackerSpan.WEEK) day.plus(-(day.dayOfWeek.isoDayNumber - 1), DateTimeUnit.DAY) else day
+
+        /** How far back the period that starts on [start] is from the one of [today]. */
+        fun ageOf(
+            span: TrackerSpan,
+            start: LocalDate,
+            today: LocalDate,
+        ): PeriodAge {
+            val current = first(span, today)
+            return when {
+                start >= current -> PeriodAge.CURRENT
+                start == current.plus(-length(span), DateTimeUnit.DAY) -> PeriodAge.PREVIOUS
+                else -> PeriodAge.EARLIER
+            }
+        }
 
         fun last(
             span: TrackerSpan,
