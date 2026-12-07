@@ -8,7 +8,9 @@
 //! for [`QUIET_MINUTES`], and a later turn does not ask again. When the list of activities or the
 //! rules of the labels change ([`LIST_VERSION`]), a session of the last [`DAYS`] days is asked
 //! again when the model answered for it under an earlier list, or when the setup's label has an
-//! activity the list no longer holds; the new answer replaces the old label.
+//! activity the list no longer holds; the new answer replaces the old label. A list that changes only
+//! the labels of a folder that names no project ([`SAME_FOR_A_REPOSITORY`]) leaves the answers for
+//! a repository or a chat app as they are.
 //!
 //! The instruction is the one the setup gives for the labels; the session is an excerpt of the
 //! person's own turns ([`crate::session_files::excerpt`]), with the projects and the products the
@@ -32,6 +34,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use super::assign::{self, Place};
 use super::feed::{FINDINGS_FILE, Feed};
 use super::tasks::{self, Task, Tasks};
 use crate::chat::setup::LABELLING;
@@ -56,7 +59,10 @@ pub const DAYS: i64 = 30;
 /// The version of the list of activities and the rules the labels follow, kept with each answer.
 /// Change it when they change: the sessions of the last [`DAYS`] days answered for under an
 /// earlier one are then asked again. An answer with no version was made under the first.
-pub const LIST_VERSION: u64 = 4;
+pub const LIST_VERSION: u64 = 5;
+/// The earliest list whose answers still stand for a session in a repository or a chat app: the
+/// lists after it changed only the labels of a folder that names no project.
+const SAME_FOR_A_REPOSITORY: u64 = 4;
 /// How long a session is quiet before it is labelled, so it is not labelled half done.
 const QUIET_MINUTES: i64 = 10;
 /// How long a session goes on before it is labelled without waiting for the quiet.
@@ -91,6 +97,9 @@ pub enum Answer {
 pub struct Known {
     pub projects: Vec<String>,
     pub products: Vec<String>,
+    /// The names earlier labels gave to the work of folders that name no project, which the model
+    /// reuses for the same work.
+    pub named: Vec<String>,
 }
 
 /// The person's profile, read on each pass.
@@ -324,6 +333,11 @@ pub fn system_text() -> String {
          Each task has also `project`: the project of the person's profile the work is for, written \
          exactly as the list of the profile's projects after the session gives it, and only when the \
          session shows the work is for it; when none of them fits, leave it out, never make one up. \
+         Only when the text after the session says the session ran in a folder that names no \
+         project, and none of the profile's projects fits, give `project` a short name of the \
+         project the work is for: a few words, never a task, a ticket, a link or a folder; write a \
+         name given there exactly as given when it is that work, and leave `project` out when the \
+         session is no project's work. \
          `product` is the name of a product, never a link, a ticket, a pull request or a folder; when \
          it is one of the known products listed after the session, write it exactly as listed, also \
          when the session spells it another way, and a new name only when none of them is it.\n\
@@ -335,13 +349,20 @@ pub fn system_text() -> String {
 /// The user text: the session and the way to answer.
 #[must_use]
 pub fn user_text(session: &str) -> String {
-    user_text_with(session, &Known::default())
+    user_text_with(session, &Known::default(), Place::NoFolder)
 }
 
-/// The user text with the projects of the person's profile, which the model picks from, and the
-/// known products, whose names it reuses.
+/// Whether the work of a session in `place` takes a project the model names: its folder names
+/// none.
+fn names_project(place: Place) -> bool {
+    matches!(place, Place::Plain | Place::Shared)
+}
+
+/// The user text with the projects of the person's profile, which the model picks from, the
+/// known products, whose names it reuses, and, for a session in a folder that names no project,
+/// the names given to such work before.
 #[must_use]
-pub fn user_text_with(session: &str, known: &Known) -> String {
+pub fn user_text_with(session: &str, known: &Known, place: Place) -> String {
     let projects = if known.projects.is_empty() {
         "The profile has no projects: leave `project` out.".to_owned()
     } else {
@@ -358,9 +379,20 @@ pub fn user_text_with(session: &str, known: &Known) -> String {
             Value::from(known.products.clone())
         )
     };
+    let folder = if !names_project(place) {
+        String::new()
+    } else if known.named.is_empty() {
+        "\nThe session ran in a folder that names no project.".to_owned()
+    } else {
+        format!(
+            "\nThe session ran in a folder that names no project. The names given to such work \
+             before, as a JSON list: {}",
+            Value::from(known.named.clone())
+        )
+    };
     format!(
-        "{session}\n\n{projects}\n{products}\n\nAnswer with only the JSON array that is the \
-         `tasks` of this session, and nothing else."
+        "{session}\n\n{projects}\n{products}{folder}\n\nAnswer with only the JSON array that is \
+         the `tasks` of this session, and nothing else."
     )
 }
 
@@ -369,8 +401,11 @@ pub fn user_text_with(session: &str, known: &Known) -> String {
 /// session are set here, never read from the answer.
 #[must_use]
 pub fn read_answer(text: &str, tool: &str, id: &str) -> Option<Vec<Task>> {
-    read_answer_with(text, tool, id, &Known::default())
+    read_answer_with(text, tool, id, &Known::default(), Place::NoFolder)
 }
+
+/// The longest project name the model may give, in characters.
+const MAX_NAMED: usize = 60;
 
 /// Whether a product name is a link or a path rather than a name. A slash alone does not make a
 /// path ("CI/CD", "A/B testing"): a path starts as one, holds a backslash, or is one word whose
@@ -393,9 +428,17 @@ fn is_no_product(name: &str) -> bool {
 
 /// [`read_answer`] where a task's project is kept only when it is one of the known projects, and
 /// a product that is a known one in another case takes the known spelling; a product that is a
-/// link or a path is none.
+/// link or a path is none. For a session in `place` whose folder names no project, a project the
+/// model names, or else the product, is kept too, and a shared folder's work with neither is
+/// [`assign::NO_PROJECT`].
 #[must_use]
-pub fn read_answer_with(text: &str, tool: &str, id: &str, known: &Known) -> Option<Vec<Task>> {
+pub fn read_answer_with(
+    text: &str,
+    tool: &str,
+    id: &str,
+    known: &Known,
+    place: Place,
+) -> Option<Vec<Task>> {
     let start = text.find('[')?;
     let end = text.rfind(']')? + 1;
     let Value::Array(entries) = serde_json::from_str::<Value>(text.get(start..end)?).ok()? else {
@@ -421,17 +464,79 @@ pub fn read_answer_with(text: &str, tool: &str, id: &str, known: &Known) -> Opti
                     .find(|one| one.eq_ignore_ascii_case(name.trim()))
                     .cloned()
             };
-            task.project = spelled(&known.projects, &task.project).unwrap_or_default();
             // A known product is the person's own name for it, whatever it holds.
             task.product = match spelled(&known.products, &task.product) {
                 Some(known) => known,
                 None if is_no_product(&task.product) => String::new(),
                 None => task.product,
             };
+            // Where the folder names no project, the product names it when the model gave none.
+            let named = match task.project.trim() {
+                "" if names_project(place) => task.product.as_str(),
+                named => named,
+            };
+            task.project = match spelled(&known.projects, named) {
+                Some(profile) => profile,
+                None if names_project(place)
+                    && !named.is_empty()
+                    && named.chars().count() <= MAX_NAMED
+                    && !is_no_product(named) =>
+                {
+                    spelled(&known.named, named).unwrap_or_else(|| named.to_owned())
+                }
+                None => String::new(),
+            };
+            // A folder where work of every kind starts never names the project.
+            if place == Place::Shared && task.project.is_empty() {
+                assign::NO_PROJECT.clone_into(&mut task.project);
+            }
             task
         })
         .collect();
     Some(found)
+}
+
+/// Adds to `known` the products the labels so far name, and the projects they named that the
+/// profile does not have, for the model to reuse.
+fn add_earlier(known: &mut Known, state: &State) {
+    for product in state.products() {
+        add_known(&mut known.products, product);
+    }
+    for project in state.projects() {
+        let of_profile = known
+            .projects
+            .iter()
+            .any(|one| one.eq_ignore_ascii_case(&project));
+        if !of_profile && project != assign::NO_PROJECT {
+            add_known(&mut known.named, project);
+        }
+    }
+}
+
+/// Whether the answer to a session in `place` is under an earlier list that still stands for it,
+/// for the lists since change nothing there.
+fn earlier_stands(state: &State, key: &Key, place: Place, profile_read: bool) -> bool {
+    state
+        .answered
+        .get(key)
+        .is_some_and(|a| !a.current(profile_read) && a.stands_in(profile_read, place))
+}
+
+/// Where a session ran, as far as its folder names its project.
+fn place_of_session(records: &[Record]) -> Place {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    assign::place_of(folder_of(records), home.as_deref())
+}
+
+/// The working folder of a session: that of its first turn that has one, empty for a chat app.
+fn folder_of(records: &[Record]) -> &str {
+    records
+        .iter()
+        .find_map(|r| match r {
+            Record::Turn(t) if !t.folder.is_empty() => Some(t.folder.as_str()),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// Whether the person wrote nothing in the session: it ran unattended, or has no turn of theirs.
@@ -551,12 +656,13 @@ fn session_parts(records: &[Record], since: &str) -> Vec<(i64, i64, Vec<Record>)
     parts
 }
 
-/// The tasks of the parts of a session that had ended when it was labelled last, under this list.
-fn ended_tasks(state: &State, key: &Key, profile_read: bool) -> Vec<Task> {
+/// The tasks of the parts of a session in `place` that had ended when it was labelled last, under
+/// a list that stands for it.
+fn ended_tasks(state: &State, key: &Key, profile_read: bool, place: Place) -> Vec<Task> {
     let Some(last) = state
         .answered
         .get(key)
-        .filter(|a| a.current(profile_read))
+        .filter(|a| a.stands_in(profile_read, place))
         .and_then(|a| super::rules::minute_number(&a.last))
     else {
         return Vec::new();
@@ -610,20 +716,50 @@ impl Answered {
     fn current(&self, profile_read: bool) -> bool {
         self.list == LIST_VERSION && (self.profile || !profile_read)
     }
+
+    /// Whether the answer stands for a session in `place`, where an answer under an earlier list
+    /// can stand too.
+    fn stands_in(&self, profile_read: bool, place: Place) -> bool {
+        let earliest = if names_project(place) {
+            LIST_VERSION
+        } else {
+            SAME_FOR_A_REPOSITORY
+        };
+        self.list >= earliest && (self.profile || !profile_read)
+    }
 }
 
 impl State {
-    /// The products the labels under this list name, the most used first.
+    /// The products the labels that still stand name, the most used first.
     fn products(&self) -> Vec<String> {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for (key, list) in &self.tasks {
             if self
                 .answered
                 .get(key)
-                .is_some_and(|a| a.list == LIST_VERSION)
+                .is_some_and(|a| a.list >= SAME_FOR_A_REPOSITORY)
             {
                 for task in list.iter().filter(|t| !t.product.is_empty()) {
                     *counts.entry(task.product.as_str()).or_default() += 1;
+                }
+            }
+        }
+        let mut order: Vec<(&str, usize)> = counts.into_iter().collect();
+        order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        order.into_iter().map(|(name, _)| name.to_owned()).collect()
+    }
+
+    /// The projects the labels that still stand name, the most used first.
+    fn projects(&self) -> Vec<String> {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for (key, list) in &self.tasks {
+            if self
+                .answered
+                .get(key)
+                .is_some_and(|a| a.list >= SAME_FOR_A_REPOSITORY)
+            {
+                for task in list.iter().filter(|t| !t.project.is_empty()) {
+                    *counts.entry(task.project.as_str()).or_default() += 1;
                 }
             }
         }
@@ -966,9 +1102,7 @@ impl Labeller {
         };
         let mut state = self.read_state();
         self.remember(&state, profile_read);
-        for product in state.products() {
-            add_known(&mut known.products, product);
-        }
+        add_earlier(&mut known, &state);
         let system = system_text();
         let mut sent = 0;
         let mut refused: Vec<Key> = Vec::new();
@@ -982,13 +1116,12 @@ impl Labeller {
                 let quiet_now = compare_times(&info.last_time, &quiet).is_le();
                 let in_window = compare_times(&info.last_time, &cutoff).is_ge();
                 // A session still going is labelled again once it has grown since its label.
-                if !quiet_now
-                    && self.answered.contains(&key)
+                let grew = !quiet_now
                     && state
                         .answered
                         .get(&key)
-                        .is_some_and(|a| grown(&a.last, &info.last_time))
-                {
+                        .is_some_and(|a| grown(&a.last, &info.last_time));
+                if grew {
                     self.answered.remove(&key);
                 }
                 if !in_window || setup.contains(&key) || self.is_done(&key) {
@@ -1013,7 +1146,12 @@ impl Labeller {
                     outcome.skipped += 1;
                     continue;
                 }
-                let earlier = ended_tasks(&state, &key, profile_read);
+                let place = place_of_session(&records);
+                if !grew && earlier_stands(&state, &key, place, profile_read) {
+                    self.answered.insert(key);
+                    continue;
+                }
+                let earlier = ended_tasks(&state, &key, profile_read, place);
                 // A session of several days or parts is labelled part by part, each part's tasks with its time.
                 let found = match self
                     .ask_parts(
@@ -1073,6 +1211,7 @@ impl Labeller {
         unavailable: &mut Option<Key>,
         refused: &mut Vec<Key>,
     ) -> Parts {
+        let place = place_of_session(records);
         let mut found_all: Vec<Task> = Vec::new();
         for (from, to, part) in session_parts(records, since) {
             // A part labelled before, which had ended by then, keeps its tasks.
@@ -1092,7 +1231,7 @@ impl Labeller {
             *sent += 1;
             let answer = match self
                 .model
-                .ask(system, &user_text_with(&excerpt, known))
+                .ask(system, &user_text_with(&excerpt, known, place))
                 .await
             {
                 Answer::Text(answer) => {
@@ -1119,7 +1258,7 @@ impl Labeller {
                     return Parts::Skip;
                 }
             };
-            let Some(found) = read_answer_with(&answer, source, session, known) else {
+            let Some(found) = read_answer_with(&answer, source, session, known, place) else {
                 outcome.unreadable += 1;
                 self.failed(key.clone());
                 return Parts::Skip;
@@ -1180,8 +1319,8 @@ mod tests {
     #[test]
     fn a_known_product_with_a_slash_is_taken_in_its_known_spelling() {
         let known = Known {
-            projects: Vec::new(),
             products: vec!["work/tools".to_owned()],
+            ..Known::default()
         };
         let found = read_answer_with(
             r#"[{"name":"n","activity":"Development","product":"WORK/TOOLS"},
@@ -1189,10 +1328,63 @@ mod tests {
             "t",
             "s",
             &known,
+            Place::NoFolder,
         )
         .unwrap();
         assert_eq!(found[0].product, "work/tools");
         assert_eq!(found[1].product, "");
+    }
+
+    #[test]
+    fn a_folder_that_names_no_project_takes_the_name_the_model_gives_or_the_product() {
+        let known = Known {
+            projects: vec!["Langdock".to_owned()],
+            named: vec!["Pricing review".to_owned()],
+            ..Known::default()
+        };
+        let answer = r#"[{"name":"a","activity":"Development","project":"langdock"},
+            {"name":"b","activity":"Development","project":"PRICING REVIEW"},
+            {"name":"c","activity":"Development","project":"Quarter plan"},
+            {"name":"d","activity":"Development","project":"/Users/me/notes"},
+            {"name":"e","activity":"Development"},
+            {"name":"f","activity":"Development","product":"Desktop app"}]"#;
+        let projects = |place| {
+            read_answer_with(answer, "t", "s", &known, place)
+                .unwrap()
+                .into_iter()
+                .map(|t| t.project)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            projects(Place::Plain),
+            [
+                "Langdock",
+                "Pricing review",
+                "Quarter plan",
+                "",
+                "",
+                "Desktop app"
+            ]
+        );
+        assert_eq!(
+            projects(Place::Shared),
+            [
+                "Langdock",
+                "Pricing review",
+                "Quarter plan",
+                "No project",
+                "No project",
+                "Desktop app"
+            ]
+        );
+        // A repository and a chat app keep to the profile's projects, as before.
+        for place in [Place::Repository, Place::NoFolder] {
+            assert_eq!(projects(place), ["Langdock", "", "", "", "", ""]);
+        }
+        assert!(!user_text_with("s", &known, Place::Repository).contains("names no project"));
+        assert!(user_text_with("s", &known, Place::Plain).contains(
+            r#"The names given to such work before, as a JSON list: ["Pricing review"]"#
+        ));
     }
 
     #[test]
