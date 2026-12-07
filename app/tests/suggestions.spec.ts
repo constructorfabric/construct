@@ -42,6 +42,13 @@ function suggestion(n: number, fields: Fields): Fields {
   };
 }
 
+const finished = (n: number, message: string, fields: Fields = {}): Fields =>
+  suggestion(n, {
+    what: 'Prepare the interview script for the onboarding study',
+    run: { option: 'do_it', status: 'done', message },
+    ...fields,
+  });
+
 const links = [
   { id: project, name: 'Construct Browser onboarding' },
   { id: priya, name: 'Priya Shah' },
@@ -222,6 +229,21 @@ async function openCard(page: Page, n: number, tab: Tab = 'new'): Promise<Locato
 }
 
 const back = (page: Page) => page.locator('#suggestions-back');
+
+/** The turning loader of a row or a detail view, and the line of counts at the top of In progress. */
+const loader = (target: Page | Locator) => target.locator('[data-run-loader]');
+const progressLine = (page: Page) => page.locator('[data-progress-summary]');
+
+/** The animations that run on the loaders of the page right now, by name. */
+const turning = (page: Page) =>
+  loader(page).evaluateAll((items) =>
+    items.map((item) =>
+      item
+        .getAnimations()
+        .filter((animation) => animation.playState === 'running')
+        .map((animation) => (animation as CSSAnimation).animationName),
+    ),
+  );
 
 /** The ids of the options of a row or a detail view, in the order shown. */
 const optionIds = (target: Locator) =>
@@ -519,15 +541,25 @@ test('one of each state: new, in progress and done tabs, a failed run is new aga
       await screenshotBothThemes(page, 'suggestions-detail-failed');
       await back(page).click();
 
-      // A run that goes on has no options to choose.
+      // No loader anywhere among the new ones.
+      await expect(loader(page)).toHaveCount(0);
+      await expect(progressLine(page)).toHaveCount(0);
+
+      // A run that goes on has no options to choose, a turning loader, and the line of counts.
       await showTab(page, 'running');
       await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(1);
       await expect(row(page, 4).locator('li[data-option]')).toHaveCount(0);
-      await expect(row(page, 4)).toContainText('Working');
+      await expect(row(page, 4)).toContainText('Working on it');
+      await expect(loader(row(page, 4))).toBeVisible();
+      await expect(loader(page)).toHaveCount(1);
+      expect(await turning(page)).toEqual([['_spin_1avxn_6']]);
+      await expect(progressLine(page)).toHaveText('1 working now · 2 done');
       await screenshotBothThemes(page, 'suggestions-running');
       const running = await openCard(page, 4, 'running');
       await expect(running).toContainText('Construct is working on it.');
       await expect(running.locator('li[data-option]')).toHaveCount(0);
+      await expect(loader(running)).toBeVisible();
+      await expect(running.locator('[data-run-status="running"]')).toBeVisible();
       await screenshotBothThemes(page, 'suggestions-detail-running');
       await expect(back(page)).toHaveText('Back to In progress');
       await back(page).click();
@@ -537,10 +569,160 @@ test('one of each state: new, in progress and done tabs, a failed run is new aga
       await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(2);
       await expect(row(page, 5).locator('li[data-option]')).toHaveCount(0);
       await expect(row(page, 6).locator('li[data-option]')).toHaveCount(0);
+      await expect(loader(page)).toHaveCount(0);
+      await expect(progressLine(page)).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-done');
       await expect(page.locator(`[data-suggestion="${id(7)}"]`)).toHaveCount(0);
-      await openCard(page, 5, 'done');
+      const done = await openCard(page, 5, 'done');
+      await expect(loader(done)).toHaveCount(0);
+      await expect(done.locator('[data-run-status]')).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-detail-done');
+    },
+  );
+});
+
+/** A running suggestion among new and done ones, as the agent lists them. */
+const progressList = [
+  suggestion(1, { what: 'Reply to the vendor about the invoice', time: ago(25 * 60_000) }),
+  suggestion(2, {
+    kind: 'idea',
+    from: 'you',
+    what: 'Write the design changes up as a ticket',
+    time: ago(3 * 3_600_000),
+  }),
+  suggestion(3, {
+    from: 'Tom Hale',
+    what: 'Send Tom the Q3 numbers',
+    time: ago(40 * 60_000),
+    run: { option: 'do_it', status: 'running', message: '' },
+  }),
+  suggestion(4, {
+    what: 'Prepare the long interview script for the onboarding study and send it to every person who took part in the first round of the usability tests',
+    time: ago(2 * 3_600_000),
+    run: { option: 'do_it', status: 'running', message: '' },
+  }),
+  finished(5, 'The script is in the study folder.', { time: ago(5 * 3_600_000) }),
+  finished(6, 'Sent to Priya.', {
+    what: 'Book the room for the usability test',
+    time: ago(30 * 3_600_000),
+  }),
+  suggestion(7, {
+    what: 'Join the vendor call on Monday',
+    time: ago(4 * 24 * 3_600_000),
+    state: 'closed',
+  }),
+];
+
+test('a suggestion that is being worked on shows a turning loader and the count of working and done ones, in both widths and themes', async ({
+  session,
+}) => {
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone(progressList)),
+    async (page, app) => {
+      await showSuggestions(page);
+      await expect(tabLine(page)).toHaveText(counts(2, 2, 3));
+      for (const width of [1280, 760]) {
+        await resize(app, page, width, 900);
+        await showTab(page, 'new');
+        await expect(loader(page)).toHaveCount(0);
+        await screenshotBothThemes(page, `suggestions-progress-new-${String(width)}`);
+
+        await showTab(page, 'running');
+        await expect(progressLine(page)).toHaveText('2 working now · 3 done');
+        await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(2);
+        await expect(loader(page)).toHaveCount(2);
+        expect(await turning(page)).toEqual([['_spin_1avxn_6'], ['_spin_1avxn_6']]);
+        await screenshotBothThemes(page, `suggestions-progress-${String(width)}`);
+
+        await showTab(page, 'done');
+        await expect(loader(page)).toHaveCount(0);
+        await screenshotBothThemes(page, `suggestions-progress-done-${String(width)}`);
+      }
+      await resize(app, page, 1280, 900);
+      const detail = await openCard(page, 3, 'running');
+      await expect(detail.locator('[data-run-status="running"]')).toContainText(
+        'Construct is working on it.',
+      );
+      await expect(loader(detail)).toBeVisible();
+      await screenshotBothThemes(page, 'suggestions-progress-detail');
+      await resize(app, page, 760, 900);
+      await screenshotBothThemes(page, 'suggestions-progress-detail-760');
+    },
+  );
+});
+
+test('only a run that is running shows a loader: a failed run, a done one and a closed suggestion do not', async ({
+  session,
+}) => {
+  const all = [
+    suggestion(1, {}),
+    suggestion(2, { run: { option: 'do_it', status: 'failed', message: 'It did not start.' } }),
+    finished(3, 'Done.'),
+    // A suggestion the person closed is Done, whatever its last run says.
+    suggestion(4, {
+      state: 'closed',
+      run: { option: 'do_it', status: 'running', message: '' },
+    }),
+    suggestion(5, { run: { option: 'do_it', status: 'running', message: '' } }),
+  ];
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone(all)),
+    async (page) => {
+      await showSuggestions(page);
+      await expect(tabLine(page)).toHaveText(counts(2, 1, 2));
+      for (const tab of ['new', 'done'] as const) {
+        await showTab(page, tab);
+        await expect(loader(page)).toHaveCount(0);
+        await expect(page.locator('[data-row-status]')).toHaveCount(0);
+      }
+      await showTab(page, 'running');
+      await expect(progressLine(page)).toHaveText('1 working now · 2 done');
+      await expect(loader(page)).toHaveCount(1);
+      await expect(loader(row(page, 5))).toBeVisible();
+      const closed = await openCard(page, 4, 'done');
+      await expect(loader(closed)).toHaveCount(0);
+      await expect(closed.locator('[data-run-status]')).toHaveCount(0);
+    },
+  );
+});
+
+test('with nothing running the In progress tab says so, with the number of done ones and no loader', async ({
+  session,
+}) => {
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone([suggestion(1, {}), finished(5, 'Done.')])),
+    async (page) => {
+      await showSuggestions(page);
+      await showTab(page, 'running');
+      await expect(page.locator('#suggestions-empty')).toContainText('Nothing in progress');
+      await expect(progressLine(page)).toHaveText('0 working now · 1 done');
+      await expect(loader(page)).toHaveCount(0);
+    },
+  );
+});
+
+test('the loader turns slower when the person asks for less motion', async ({ session }) => {
+  await withStandIn(
+    session,
+    agentAnswer(() => structuredClone(progressList)),
+    async (page) => {
+      await showSuggestions(page);
+      await showTab(page, 'running');
+      const duration = () =>
+        loader(page)
+          .first()
+          .evaluate((item) => getComputedStyle(item).animationDuration);
+      await expect.poll(duration).toBe('1s');
+      // The DevTools protocol sets the preference; `page.emulateMedia` does not reach an Electron window.
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+      });
+      await expect.poll(duration).toBe('2.4s');
+      await expect(loader(page)).toHaveCount(2);
     },
   );
 });
@@ -719,13 +901,6 @@ const finalOf = (page: Page, n: number) => card(page, n).locator(`#suggestion-${
 const replyBox = (page: Page, n: number) => card(page, n).getByRole('textbox', { name: 'Reply' });
 
 /** A done suggestion, open: it has the final message, one reply field and Close. */
-const finished = (n: number, message: string, fields: Fields = {}): Fields =>
-  suggestion(n, {
-    what: 'Prepare the interview script for the onboarding study',
-    run: { option: 'do_it', status: 'done', message },
-    ...fields,
-  });
-
 test('a done run shows its final message, one reply field and Close, and no steps', async ({
   session,
 }) => {
@@ -885,12 +1060,16 @@ test('Do it shows the status at once, then the final message with its reply fiel
       await expect(tabLine(page)).toHaveText(counts(1, 1));
       await expect(sidebarCount(page)).toHaveText('1');
       await showTab(page, 'running');
-      await expect(row(page, 1)).toContainText('Working');
+      await expect(row(page, 1)).toContainText('Working on it');
+      await expect(loader(row(page, 1))).toBeVisible();
+      await expect(progressLine(page)).toHaveText('1 working now · 0 done');
       const detail = await openCard(page, 1, 'running');
       await expect(detail).toContainText('Construct is working on it.');
+      await expect(loader(detail)).toBeVisible();
       finish();
-      // The detail view stays on the suggestion while it moves to Done.
+      // The detail view stays on the suggestion while it moves to Done, and the loader stops with the run.
       await expect(detail).toHaveAttribute('data-group', 'done');
+      await expect(loader(page)).toHaveCount(0);
       await expect(finalOf(page, 1)).toHaveText('The deck is in the shared folder.');
       expect(asked).toEqual([`suggestion-run {"id":"${id(1)}","option":"do_it"}`]);
       await back(page).click();
@@ -981,12 +1160,14 @@ test('a reply shows the status at once, then the new final message in place of t
       const running = card(page, 5);
       await expect(running).toHaveAttribute('data-group', 'running');
       await expect(running).toContainText('Construct is working on it.');
+      await expect(loader(running)).toBeVisible();
       await expect(running).not.toContainText('The script is ready.');
       await expect(running.getByRole('textbox')).toHaveCount(0);
       await expect(running.getByRole('button', { name: 'Close' })).toHaveCount(0);
       await screenshotBothThemes(page, 'suggestions-reply-running');
       finish();
       await expect(running).toHaveAttribute('data-group', 'done');
+      await expect(loader(running)).toHaveCount(0);
       await expect(finalOf(page, 5)).toHaveText('The script now has twelve questions.');
       await expect(page.getByText('The script is ready.')).toHaveCount(0);
       await expect(replyBox(page, 5)).toHaveValue('');
