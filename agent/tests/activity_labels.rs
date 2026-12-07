@@ -15,6 +15,9 @@ use construct_agent::activity::label::{
     Answer, Ask, Known, LABELS_FILE, LIST_VERSION, Labeller, MAX_FAILURES, MAX_SESSION, Outcome,
     PER_PASS, Profile, profile_known, read_answer,
 };
+use construct_agent::activity::rules::{
+    Day, Grouping, Kind, PARTS_PER_MINUTE, SessionMinutes, calculate_named, minute_number,
+};
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
 use construct_agent::workspace::Workspace;
@@ -1204,10 +1207,12 @@ async fn a_session_labelled_again_asks_only_the_parts_that_had_not_ended() {
             .labelled,
         1
     );
-    // The day of the competitors had ended: only today is asked again.
+    // The day of the competitors had ended: only today is asked again, and it has run past an hour
+    // and a half now, so in its two windows.
     let users = model.users();
-    assert_eq!(users.len(), 3);
-    assert!(users[2].contains("notes") && !users[2].contains("competitors"));
+    assert_eq!(users.len(), 4);
+    assert!(users[2].contains("weekly") && !users[2].contains("notes"));
+    assert!(users[3].contains("notes") && !users[3].contains("competitors"));
     let names: Vec<String> = rig
         .labelled()
         .into_iter()
@@ -1215,6 +1220,262 @@ async fn a_session_labelled_again_asks_only_the_parts_that_had_not_ended() {
         .collect();
     assert!(names.contains(&"Compare the rivals".to_owned()));
     assert!(names.contains(&"Plan the weekly review".to_owned()));
+}
+
+/// A session of six hours on one day with a turn every twenty-five minutes, never quiet for an
+/// hour: eight turns about the competitors, then seven about the weekly review.
+fn say_a_long_stretch(rig: &mut Rig, session: &str) {
+    for step in 0..15 {
+        let minute = 9 * 60 + step * 25;
+        let topic = if step < 8 {
+            "look at the competitors of Atlas"
+        } else {
+            "prepare the weekly review"
+        };
+        rig.say(
+            session,
+            &format!("2026-11-10T{:02}:{:02}:00Z", minute / 60, minute % 60),
+            Author::Person,
+            &format!("{topic} step{step:02}"),
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stretch_of_many_hours_is_asked_window_by_window_and_the_time_follows_the_work() {
+    let mut rig = Rig::new();
+    say_a_long_stretch(&mut rig, "stretch");
+    let model = Arc::new(Fake::default());
+    assert_eq!(rig.labeller(model.clone()).pass(now()).await.labelled, 1);
+    // Four windows, each asked with its own turns and no other.
+    let users = model.users();
+    assert_eq!(users.len(), 4);
+    let steps: Vec<Vec<usize>> = users
+        .iter()
+        .map(|user| {
+            (0..15)
+                .filter(|step| user.contains(&format!("step{step:02}")))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            vec![0, 1, 2, 3],
+            vec![4, 5, 6, 7],
+            vec![8, 9, 10, 11],
+            vec![12, 13, 14]
+        ]
+    );
+    // The first knows of no window before it; each next one is told the names the one before gave.
+    assert!(!users[0].contains("part of a longer session"));
+    assert!(users[1].contains(r#"["Compare the rivals"]"#));
+    assert!(users[2].contains(r#"["Compare the rivals"]"#));
+    assert!(users[3].contains(r#"["Plan the weekly review"]"#));
+    // Each window's task holds its window: the windows follow one another and cover the day.
+    let tasks = label_tasks(&rig);
+    let spans: Vec<(i64, i64)> = tasks
+        .iter()
+        .map(|t| (t["from"].as_i64().unwrap(), t["to"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(spans.len(), 4);
+    for pair in spans.windows(2) {
+        assert_eq!(pair[0].1, pair[1].0);
+    }
+    assert!((23 * 60..=25 * 60).contains(&(spans[3].1 - spans[0].0)));
+    // And the Time tracker's numbers: the first 200 minutes of the 351 active ones are the rivals'
+    // and the last 151 the review's, not an equal half of each minute.
+    let labels: serde_json::Value =
+        serde_json::from_str(&rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap()).unwrap();
+    let found = construct_agent::activity::tasks::parse(&labels);
+    let first = minute_number("2026-11-10T09:00").unwrap();
+    let session = SessionMinutes {
+        tasks: found[&("claude-code".to_owned(), "stretch".to_owned())].clone(),
+        tool: "claude-code".into(),
+        session: "stretch".into(),
+        project: "repo".into(),
+        ticket: String::new(),
+        ticket_url: String::new(),
+        unattended: false,
+        area: String::new(),
+        collection: String::new(),
+        minutes: (first..first + 351).collect(),
+    };
+    let days = [Day {
+        label: "days".into(),
+        start: minute_number("2026-11-09T00:00").unwrap(),
+        end: minute_number("2026-11-12T00:00").unwrap(),
+    }];
+    let names = std::collections::BTreeMap::from([("repo".to_owned(), "repo".to_owned())]);
+    let report = calculate_named(&[session], &days, Kind::Both, Grouping::Task, &names).unwrap();
+    let minutes = |name: &str| {
+        report
+            .groups
+            .iter()
+            .find(|g| g.key.starts_with(name))
+            .map(|g| g.parts / PARTS_PER_MINUTE)
+    };
+    assert_eq!(minutes("Compare the rivals"), Some(200));
+    assert_eq!(minutes("Plan the weekly review"), Some(151));
+}
+
+#[tokio::test]
+async fn a_session_the_setup_labelled_as_a_whole_is_labelled_by_parts_when_it_has_several() {
+    let mut rig = Rig::new();
+    rig.say(
+        "wide",
+        "2026-11-09T12:00:00Z",
+        Author::Person,
+        "look at the competitors of Atlas",
+    );
+    rig.say(
+        "wide",
+        "2026-11-11T12:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    rig.say(
+        "narrow",
+        "2026-11-11T09:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    let findings = r#"{"tasks":[{"tool":"claude-code","session":"wide","name":"Look at rivals","activity":"Market analysis"},{"tool":"claude-code","session":"narrow","name":"Plan","activity":"Roadmap planning"}]}"#;
+    rig.workspace.write("findings.json", findings).unwrap();
+    let model = Arc::new(Fake::default());
+    let mut labeller = rig.labeller(model.clone());
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    // Only the session of several parts is asked, part by part; the one of one part keeps the
+    // setup's label, and the setup's file is left as it is.
+    let users = model.users();
+    assert_eq!(users.len(), 2);
+    assert!(users.iter().all(|u| u.contains("session: wide")));
+    assert_eq!(
+        rig.workspace.read_whole("findings.json", 1 << 20).unwrap(),
+        findings
+    );
+    // What the Time tracker counts is the labeller's tasks for the one, the setup's for the other.
+    let labels = rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap();
+    let merged = construct_agent::activity::findings::Findings::try_parse(findings)
+        .unwrap()
+        .with_labels(construct_agent::activity::tasks::parse(
+            &serde_json::from_str(&labels).unwrap(),
+        ));
+    let names = |session: &str| {
+        merged.tasks()[&("claude-code".to_owned(), session.to_owned())]
+            .iter()
+            .map(|t| t.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("wide"),
+        ["Compare the rivals", "Plan the weekly review"]
+    );
+    assert_eq!(names("narrow"), ["Plan"]);
+    // Once is enough, also in a new process.
+    let asked = model.users().len();
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
+    assert_eq!(
+        rig.labeller(model.clone()).pass(now()).await,
+        Outcome::default()
+    );
+    assert_eq!(model.users().len(), asked);
+}
+
+#[tokio::test]
+async fn a_setup_label_stands_for_a_session_of_one_part_until_it_has_grown_to_several() {
+    let mut rig = Rig::new();
+    rig.say(
+        "live",
+        "2026-11-12T11:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    rig.say(
+        "live",
+        "2026-11-12T11:30:00Z",
+        Author::Person,
+        "and its agenda",
+    );
+    rig.workspace
+        .write(
+            "findings.json",
+            r#"{"tasks":[{"tool":"claude-code","session":"live","name":"Plan","activity":"Roadmap planning"}]}"#,
+        )
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    let mut labeller = rig.labeller(model.clone());
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
+    assert!(model.users().is_empty());
+    // Hours later it has run on for much longer than a window: it is labelled by windows now.
+    for hour in 12..15 {
+        rig.say(
+            "live",
+            &format!("2026-11-12T{hour}:00:00Z"),
+            Author::Person,
+            "the weekly review notes",
+        );
+    }
+    let later = now() + time::Duration::minutes(180);
+    assert_eq!(labeller.pass(later).await.labelled, 1);
+    assert!(model.users().len() >= 2);
+}
+
+#[tokio::test]
+async fn answers_under_the_list_before_stand_for_a_session_with_no_window_and_not_for_one_with() {
+    let mut rig = Rig::new();
+    rig.say(
+        "short",
+        "2026-11-10T09:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    rig.say(
+        "short",
+        "2026-11-10T09:20:00Z",
+        Author::Person,
+        "and its agenda",
+    );
+    say_a_long_stretch(&mut rig, "stretch");
+    rig.workspace
+        .write(
+            LABELS_FILE,
+            r#"{"tasks":[{"tool":"claude-code","session":"short","name":"Old review","activity":"Roadmap planning"},{"tool":"claude-code","session":"stretch","name":"Old stretch","activity":"Roadmap planning"}],"sessions":[{"tool":"claude-code","session":"short","last":"2026-11-10T09:20:00Z","list":5},{"tool":"claude-code","session":"stretch","last":"2026-11-10T14:50:00Z","list":5}]}"#,
+        )
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    assert_eq!(rig.labeller(model.clone()).pass(now()).await.labelled, 1);
+    // The session of one part is as it was; the one cut into windows is asked in each of them.
+    assert_eq!(model.users().len(), 4);
+    assert!(model.users().iter().all(|u| u.contains("session: stretch")));
+    let names: Vec<(String, String)> = rig
+        .labelled()
+        .into_iter()
+        .map(|(_, session, name)| (session, name))
+        .collect();
+    assert!(names.contains(&("short".to_owned(), "Old review".to_owned())));
+    assert!(!names.iter().any(|(_, name)| name == "Old stretch"));
+    assert_eq!(names.iter().filter(|(s, _)| s == "stretch").count(), 4);
+    let labels: serde_json::Value =
+        serde_json::from_str(&rig.workspace.read_whole(LABELS_FILE, 1 << 20).unwrap()).unwrap();
+    let list_of = |session: &str| {
+        labels["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session"] == session)
+            .unwrap()["list"]
+            .clone()
+    };
+    assert_eq!(list_of("short"), 5);
+    assert_eq!(list_of("stretch"), LIST_VERSION);
+    // Once is enough, also in a new process.
+    let asked = model.users().len();
+    assert_eq!(
+        rig.labeller(model.clone()).pass(now()).await,
+        Outcome::default()
+    );
+    assert_eq!(model.users().len(), asked);
 }
 
 /// A profile, or none while it cannot be read; it can change between passes.
@@ -1295,10 +1556,19 @@ async fn an_answer_under_the_list_before_folder_names_stands_for_a_repository_on
         "",
         "/w/notes",
     );
+    // The list before this one is the one that began to label such a folder's work: it stands.
+    rig.say_in(
+        "plain5",
+        "2026-11-10T11:00:00Z",
+        Author::Person,
+        "the weekly review",
+        "",
+        "/w/notes",
+    );
     rig.workspace
         .write(
             LABELS_FILE,
-            r#"{"tasks":[{"tool":"claude-code","session":"repo","name":"Old review","activity":"Planning"},{"tool":"claude-code","session":"plain","name":"Old notes","activity":"Planning"}],"sessions":[{"tool":"claude-code","session":"repo","last":"2026-11-10T09:00:00Z","list":4},{"tool":"claude-code","session":"plain","last":"2026-11-10T10:00:00Z","list":4}]}"#,
+            r#"{"tasks":[{"tool":"claude-code","session":"repo","name":"Old review","activity":"Planning"},{"tool":"claude-code","session":"plain","name":"Old notes","activity":"Planning"},{"tool":"claude-code","session":"plain5","name":"Notes five","activity":"Planning"}],"sessions":[{"tool":"claude-code","session":"repo","last":"2026-11-10T09:00:00Z","list":4},{"tool":"claude-code","session":"plain","last":"2026-11-10T10:00:00Z","list":4},{"tool":"claude-code","session":"plain5","last":"2026-11-10T11:00:00Z","list":5}]}"#,
         )
         .unwrap();
     let model = Arc::new(Fake::default());
@@ -1316,6 +1586,7 @@ async fn an_answer_under_the_list_before_folder_names_stands_for_a_repository_on
         got,
         [
             ("plain".to_owned(), "Plan the weekly review".to_owned()),
+            ("plain5".to_owned(), "Notes five".to_owned()),
             ("repo".to_owned(), "Old review".to_owned()),
         ]
     );

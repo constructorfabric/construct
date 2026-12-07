@@ -36,8 +36,9 @@ pub const UNNAMED: &str = "Unnamed task";
 pub const UNASSIGNED: &str = "Unassigned";
 /// The longest name or product kept, in characters.
 pub const MAX_NAME: usize = 80;
-/// The most tasks kept for one session.
-pub const MAX_TASKS: usize = 128;
+/// The most tasks kept for one session. A session of many days has a few tasks for each hour or two
+/// of its parts, so this holds a month of work.
+pub const MAX_TASKS: usize = 512;
 
 /// What the model says of a session, once checked. Empty text means it said nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,6 +105,13 @@ pub fn activity_of(text: &str) -> String {
 #[must_use]
 pub fn is_stale(list: &[Task]) -> bool {
     list.iter().any(|task| task.activity.is_empty())
+}
+
+/// Whether a session's tasks hold the minutes of the parts of the session they are for, rather than
+/// being the tasks of the whole of it, which take every minute of it.
+#[must_use]
+pub fn has_parts(list: &[Task]) -> bool {
+    list.iter().any(|task| task.from != 0 || task.to != 0)
 }
 
 /// A name written all in small letters, with a capital first letter, so `rolos` and `Rolos` are
@@ -299,7 +307,9 @@ mod tests {
         let same = parse(&json!({ "tasks": [entry("a"), entry("a"), entry("b")] }));
         let key = ("t".to_owned(), "s".to_owned());
         assert_eq!(same[&key].len(), 2);
-        let many: Vec<Value> = (0..150).map(|i| entry(&format!("task {i}"))).collect();
+        let many: Vec<Value> = (0..MAX_TASKS + 20)
+            .map(|i| entry(&format!("task {i}")))
+            .collect();
         let capped = parse(&json!({ "tasks": many }));
         assert_eq!(capped[&key].len(), MAX_TASKS);
         assert_eq!(capped[&key][0].name, "task 0");
