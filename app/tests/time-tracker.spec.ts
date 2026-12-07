@@ -3,8 +3,10 @@ import { expect, gate, recordOpenedLinks, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import type { StandInWidget } from './dashboard-shared';
-import { screenshotBothThemes } from './screenshots';
+import { screenshotBothThemes, screenshotWindowBothThemes } from './screenshots';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
 interface Task {
@@ -133,6 +135,16 @@ interface Agent {
   readonly requests: Request[];
   /** What the window asked for the sessions of a task. */
   readonly sessionRequests: { group?: string; widget?: string; group_by?: string }[];
+  /** The sessions a list of a task or a ticket shows. */
+  sessions?: readonly SessionLine[];
+  /** What a chat answered with: a conversation of one question, so a link of the answer can be clicked. */
+  chat?: string;
+}
+
+/** A session of the list behind a row, as the agent sends it. */
+interface SessionLine {
+  readonly ticket: string;
+  readonly ticketUrl: string;
 }
 
 /** The Time tracker's document: what the agent writes by default. */
@@ -221,6 +233,8 @@ async function withAgent(
   session: Session,
   agent: Agent,
   check: (page: Page, app: ElectronApplication) => Promise<void>,
+  /** The window opens on the chat, not on the tracker, when this is `false`. */
+  { onTracker = true }: { readonly onTracker?: boolean } = {},
 ): Promise<void> {
   await withStandIn(
     session,
@@ -239,7 +253,30 @@ async function withAgent(
             group_by?: string;
           },
         );
-        return JSON.stringify({ total: 3, next_offset: null, sessions: [] });
+        const sessions = (agent.sessions ?? []).map((one) => ({
+          start: '2026-11-18T09:00:00Z',
+          end: '2026-11-18T10:00:00Z',
+          minutes: 60,
+          tool: 'claude_code',
+          project: 'Mobile app',
+          ticket: one.ticket,
+          ticket_url: one.ticketUrl,
+          session: 'a1b2c3d4',
+        }));
+        return JSON.stringify({ total: sessions.length || 3, next_offset: null, sessions });
+      }
+      if (agent.chat !== undefined && line === 'chat-list') {
+        return JSON.stringify({
+          conversations: [
+            { conversation: 'c-1', title: 'Where is my tracker', time: '2026-11-18T10:00:00Z' },
+          ],
+        });
+      }
+      if (agent.chat !== undefined && line.startsWith('chat-get ')) {
+        return [
+          JSON.stringify({ kind: 'turn', role: 'user', text: 'Where is my tracker' }),
+          JSON.stringify({ kind: 'turn', role: 'assistant', text: agent.chat }),
+        ].join('\n');
       }
       if (line === 'dashboard-get') {
         return JSON.stringify({ document: agent.document });
@@ -257,7 +294,9 @@ async function withAgent(
     async (page, app) => {
       await page.clock.install({ time: now });
       await page.reload();
-      await page.getByRole('button', { name: 'My tracker', exact: true }).click();
+      if (onTracker) {
+        await page.getByRole('button', { name: 'My tracker', exact: true }).click();
+      }
       await check(page, app);
     },
   );
@@ -426,43 +465,170 @@ test('the name of a task in the task list opens the sessions of its task', async
 
 const panel = (page: Page) => page.locator('#link-panel');
 
-test('a ticket with an address opens in a window beside the chat and one without is plain text', async ({
+/** A made-up tracker on this machine: each address answers with the page of the ticket it names. */
+async function startTicketSite(): Promise<{
+  readonly url: string;
+  readonly close: () => Promise<void>;
+}> {
+  const server = createServer((request, response) => {
+    const ticket = (request.url ?? '').split('/').pop() ?? '';
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end(
+      `<!doctype html><meta charset="utf-8"><title>${ticket}</title>
+       <body style="font-family:system-ui;margin:0;background:#f6f7f9;color:#1c2330">
+       <header style="background:#2b4a8b;color:#fff;padding:14px 24px;font-weight:600">Example tracker</header>
+       <main style="padding:24px 32px"><h1 style="margin:0 0 8px">${ticket}</h1>
+       <p style="color:#566">Open · Priority: High · Assignee: Demo user</p>
+       <p>A made-up ticket the test opens.</p></main></body>`,
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
+}
+
+/** The week's tasks, with an address on `site` for the tickets MOB-214 and MOB-220. */
+const tasksOnSite = (site: string): readonly Task[] =>
+  weekTasks.map((task) =>
+    task.ticket === 'MOB-214' || task.ticket === 'MOB-220'
+      ? { ...task, ticketUrl: `${site}/issue/${task.ticket}` }
+      : task,
+  );
+
+/** Where the main process has put the web pages it draws over the window, in the window's pixels. */
+const drawnViews = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow }) =>
+    (BrowserWindow.getAllWindows()[0]?.contentView.children ?? [])
+      .filter((child) => 'webContents' in child && child.getVisible())
+      .map((child) => child.getBounds()),
+  );
+
+/** What a person reads on the tracker: the period, the view, the grouping and the first rows. */
+async function trackerAsSeen(page: Page): Promise<unknown> {
+  return {
+    period: await page.locator('#dashboard-period').textContent(),
+    day: await page.locator('#tracker-view-day').getAttribute('aria-selected'),
+    tabs: await page
+      .locator('[id^="spent-by-"]')
+      .evaluateAll((tabs) => tabs.map((tab) => `${tab.id}:${tab.getAttribute('aria-pressed')}`)),
+    rows: await page.locator('#spent-time-spent li').allTextContents(),
+  };
+}
+
+test('a ticket opens in the app’s own browser beside the tracker, which keeps its tabs, day and view', async ({
   session,
 }) => {
-  const agent = newAgent();
-  await withAgent(session, agent, async (page, app) => {
-    const outside = await recordOpenedLinks(app);
-    const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
-    // PLAN-31 has no address: its key is text, not a button.
-    await expect(tasks.nth(1)).toContainText('PLAN-31');
-    await expect(tasks.nth(1).getByRole('button', { name: /PLAN-31/ })).toHaveCount(0);
-    await tasks.first().scrollIntoViewIfNeeded();
-    await screenshotBothThemes(page, 'time-tracker-ticket-link');
-    await expect(panel(page)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
-    // The ticket is in the browser window over the page, and the chat is still beside it.
-    await expect(panel(page)).toBeVisible();
-    await expect(page.locator('#link-panel-address')).toHaveText(
-      'https://tracker.example/issue/MOB-214',
-    );
-    const chat = await page.locator('#chat-dock').boundingBox();
-    const opened = await panel(page).boundingBox();
-    expect(chat !== null && opened !== null && opened.x >= chat.x + chat.width).toBe(true);
-    // The page stays under the window on the same week.
-    await expect(page.locator('#dashboard-period')).toHaveText('This week · Nov 16 – Nov 22');
-    await screenshotBothThemes(page, 'time-tracker-ticket-window');
-    // The system browser and the sessions were not opened.
-    expect(await outside()).toEqual([]);
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    expect(agent.sessionRequests).toEqual([]);
-    // Closing the window gives the page back.
-    await panel(page).getByRole('button', { name: 'Close' }).click();
-    await expect(panel(page)).toHaveCount(0);
-    await expect(page.locator('#value-time-spent')).toHaveText('22 h');
-  });
+  const site = await startTicketSite();
+  try {
+    const agent = newAgent({ matched: tasksOnSite(site.url) });
+    await withAgent(session, agent, async (page, app) => {
+      const outside = await recordOpenedLinks(app);
+      // The person is looking at one day, the time grouped by tickets.
+      await page.locator('#tracker-view-day').click();
+      await page.locator('#spent-by-ticket').click();
+      await expect(page.locator('#spent-by-ticket')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#dashboard-period')).toHaveText('Today · Wed, Nov 18');
+      const seen = await trackerAsSeen(page);
+      await expect(page.locator('#chat-dock')).toBeVisible();
+      expect(await drawnViews(app)).toEqual([]);
+
+      await page
+        .locator('#spent-time-spent')
+        .getByRole('button', { name: 'Open MOB-214 in its tracker' })
+        .click();
+      await expect(panel(page)).toBeVisible();
+      await expect(page.locator('#link-panel-address')).toHaveText(`${site.url}/issue/MOB-214`);
+      // The web page is a view of the window's own: the browser of the app, not the system's.
+      await expect.poll(async () => (await drawnViews(app)).length).toBe(1);
+      const [view] = await drawnViews(app);
+      // Nothing of the tracker is under it: the cards and the controls end before the view.
+      for (const selector of [
+        '#widget-time-spent',
+        '#widget-tasks',
+        '#spent-by-ticket',
+        '#tracker-view-week',
+        '#dashboard-period',
+      ]) {
+        const box = await page.locator(selector).boundingBox();
+        expect(box, selector).not.toBeNull();
+        expect((box?.x ?? 0) + (box?.width ?? 0), selector).toBeLessThanOrEqual((view?.x ?? 0) + 1);
+      }
+      // The view is wide enough to read a ticket in.
+      expect(view?.width).toBeGreaterThanOrEqual(300);
+      // The same day, the same grouping, the same rows; the chat column gave its room.
+      expect(await trackerAsSeen(page)).toEqual(seen);
+      await expect(page.locator('#chat-dock')).toBeHidden();
+      await screenshotWindowBothThemes(app, page, 'time-tracker-ticket-window');
+
+      // The tabs still work with the window open.
+      await page.locator('#spent-by-project').click();
+      await expect(page.locator('#spent-by-project')).toHaveAttribute('aria-pressed', 'true');
+      await page.locator('#spent-by-ticket').click();
+      expect(await trackerAsSeen(page)).toEqual(seen);
+
+      // The system browser and the sessions were not opened.
+      expect(await outside()).toEqual([]);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      expect(agent.sessionRequests).toEqual([]);
+
+      // Closing the window gives the tracker back as it was, and the chat its column.
+      await panel(page).getByRole('button', { name: 'Close' }).click();
+      await expect(panel(page)).toHaveCount(0);
+      await expect(page.locator('#chat-dock')).toBeVisible();
+      expect(await drawnViews(app)).toEqual([]);
+      expect(await trackerAsSeen(page)).toEqual(seen);
+      await screenshotWindowBothThemes(app, page, 'time-tracker-ticket-closed');
+    });
+  } finally {
+    await site.close();
+  }
 });
 
-test('a ticket in the Time spent rows opens beside the chat, and one with no address opens its sessions', async ({
+test('a ticket of the task list opens beside the tracker, and one without an address is plain text', async ({
+  session,
+}) => {
+  const site = await startTicketSite();
+  try {
+    const agent = newAgent({ matched: tasksOnSite(site.url) });
+    await withAgent(session, agent, async (page, app) => {
+      const outside = await recordOpenedLinks(app);
+      const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
+      // PLAN-31 has no address: its key is text, not a button.
+      await expect(tasks.nth(1)).toContainText('PLAN-31');
+      await expect(tasks.nth(1).getByRole('button', { name: /PLAN-31/ })).toHaveCount(0);
+      await tasks.first().scrollIntoViewIfNeeded();
+      await expect(panel(page)).toHaveCount(0);
+      await page.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
+      await expect(panel(page)).toBeVisible();
+      await expect(page.locator('#link-panel-address')).toHaveText(`${site.url}/issue/MOB-214`);
+      // The tracker stays on the same week, with its list, and the other ticket is one click away.
+      await expect(page.locator('#dashboard-period')).toHaveText('This week · Nov 16 – Nov 22');
+      await expect(page.locator('#value-time-spent')).toHaveText('22 h');
+      await page.getByRole('button', { name: 'Open MOB-220 in its tracker' }).click();
+      await expect(page.locator('#link-panel-address')).toHaveText(`${site.url}/issue/MOB-220`);
+      await expect(panel(page)).toHaveCount(1);
+      expect(await outside()).toEqual([]);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      expect(agent.sessionRequests).toEqual([]);
+      await panel(page).getByRole('button', { name: 'Close' }).click();
+      await expect(panel(page)).toHaveCount(0);
+      await expect(page.locator('#value-time-spent')).toHaveText('22 h');
+    });
+  } finally {
+    await site.close();
+  }
+});
+
+test('a ticket in the Time spent rows opens in the browser window, and one with no address opens its sessions', async ({
   session,
 }) => {
   const agent = newAgent();
@@ -478,12 +644,122 @@ test('a ticket in the Time spent rows opens beside the chat, and one with no add
     expect(await outside()).toEqual([]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(agent.sessionRequests).toEqual([]);
-    // The window covers the rows: close it, and PLAN-31, which has no address, opens its
+    // The rows are still there beside the window. PLAN-31, which has no address, opens its
     // sessions, grouped by ticket.
-    await panel(page).getByRole('button', { name: 'Close' }).click();
     await spent.getByRole('button', { name: 'Open the sessions of PLAN-31' }).click();
     await expect(page.getByRole('dialog')).toContainText('PLAN-31');
     expect(agent.sessionRequests[0]).toMatchObject({ group: 'PLAN-31', group_by: 'ticket' });
+  });
+});
+
+test('a ticket in the sessions of a task opens in the browser window, not the system browser', async ({
+  session,
+}) => {
+  const agent = newAgent({
+    sessions: [{ ticket: 'MOB-214', ticketUrl: 'https://tracker.example/issue/MOB-214' }],
+  });
+  await withAgent(session, agent, async (page, app) => {
+    const outside = await recordOpenedLinks(app);
+    await page.getByRole('button', { name: 'Open the sessions of Fix iOS login bug' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
+    // The list gives way to the window; the tracker under it is as it was.
+    await expect(dialog).toHaveCount(0);
+    await expect(panel(page)).toBeVisible();
+    await expect(page.locator('#link-panel-address')).toHaveText(
+      'https://tracker.example/issue/MOB-214',
+    );
+    await expect(page.locator('#value-time-spent')).toHaveText('22 h');
+    expect(await outside()).toEqual([]);
+  });
+});
+
+test('a ticket opened from the tracker in the panel beside the chat leaves the tracker under it', async ({
+  session,
+}) => {
+  const site = await startTicketSite();
+  try {
+    const agent = newAgent({
+      matched: tasksOnSite(site.url),
+      chat: 'It is here: [tracker](construct://time-tracker)',
+    });
+    await withAgent(
+      session,
+      agent,
+      async (page, app) => {
+        await page.locator('#chat-conversations li').first().click();
+        await page.locator('[data-role=assistant]').getByRole('link', { name: 'tracker' }).click();
+        const held = page.locator('#link-panel-page');
+        await expect(held).toBeVisible();
+        await expect(page.locator('#link-panel-address')).toHaveText('construct://time-tracker');
+        // The person is on one day, grouped by tickets.
+        await page.locator('#tracker-view-day').click();
+        await page.locator('#spent-by-ticket').click();
+        const seen = await trackerAsSeen(page);
+        await screenshotWindowBothThemes(app, page, 'time-tracker-panel');
+
+        await held.getByRole('button', { name: 'Open MOB-214 in its tracker' }).first().click();
+        await expect(page.locator('#link-panel-address')).toHaveText(`${site.url}/issue/MOB-214`);
+        await expect.poll(async () => (await drawnViews(app)).length).toBe(1);
+        // The tracker is out of sight, not gone, and Back leads to it.
+        await expect(held).toBeHidden();
+        await expect(held).toHaveCount(1);
+        await expect(panel(page).getByRole('button', { name: 'Back' })).toBeEnabled();
+        await screenshotWindowBothThemes(app, page, 'time-tracker-panel-ticket');
+
+        // Back gives the tracker back as it was.
+        await panel(page).getByRole('button', { name: 'Back' }).click();
+        await expect(held).toBeVisible();
+        await expect(page.locator('#link-panel-address')).toHaveText('construct://time-tracker');
+        expect(await drawnViews(app)).toEqual([]);
+        expect(await trackerAsSeen(page)).toEqual(seen);
+
+        // So does Close, which ends the ticket and not the panel.
+        await held.getByRole('button', { name: 'Open MOB-214 in its tracker' }).first().click();
+        await expect(held).toBeHidden();
+        await panel(page).getByRole('button', { name: 'Close' }).click();
+        await expect(held).toBeVisible();
+        await expect(page.locator('#link-panel-address')).toHaveText('construct://time-tracker');
+        expect(await trackerAsSeen(page)).toEqual(seen);
+        // A second Close ends the panel.
+        await panel(page).getByRole('button', { name: 'Close' }).click();
+        await expect(panel(page)).toHaveCount(0);
+      },
+      { onTracker: false },
+    );
+  } finally {
+    await site.close();
+  }
+});
+
+test('the grouping the block is written with keeps its tab when another one is chosen', async ({
+  session,
+}) => {
+  const agent = newAgent({
+    document: gridPlaces([
+      widget('time-spent', 'time_spent', [0, 0, 12, 6], { group_by: 'task' }),
+      trackerWidgets[1] as StandInWidget,
+    ]),
+  });
+  await withAgent(session, agent, async (page) => {
+    const tabs = page.locator('[id^="spent-by-"]');
+    const rows = page.locator('#spent-time-spent li');
+    await expect(tabs).toHaveText(['Projects', 'Activity types', 'Tickets', 'Tasks']);
+    await expect(page.locator('#spent-by-task')).toHaveAttribute('aria-pressed', 'true');
+    await expect(rows).toHaveCount(9);
+    // Projects, Tickets and back: the Tasks tab does not go.
+    for (const [by, count] of [
+      ['project', 4],
+      ['ticket', 7],
+      ['task', 9],
+      ['activity', 6],
+      ['task', 9],
+    ] as const) {
+      await page.locator(`#spent-by-${by}`).click();
+      await expect(page.locator(`#spent-by-${by}`)).toHaveAttribute('aria-pressed', 'true');
+      await expect(rows).toHaveCount(count);
+      await expect(tabs).toHaveText(['Projects', 'Activity types', 'Tickets', 'Tasks']);
+    }
   });
 });
 

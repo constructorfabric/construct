@@ -25,9 +25,9 @@ import {
   filterTasks,
   noTicket,
   segmentColour,
-  shownBy,
   spentByValues,
   spentRows,
+  spentTabs,
   tasksCsv,
   tasksOf,
   trackerPeriod,
@@ -131,13 +131,11 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
           }}
           aria-label={t('TimeTracker.SpentBy')}
         >
-          {spentByValues
-            .filter((one) => shownBy.includes(one) || one === by)
-            .map((one) => (
-              <ToggleGroupItem key={one} value={one} id={`spent-by-${one}`}>
-                {t(`TimeTracker.By.${one}`)}
-              </ToggleGroupItem>
-            ))}
+          {spentTabs(named, by).map((one) => (
+            <ToggleGroupItem key={one} value={one} id={`spent-by-${one}`}>
+              {t(`TimeTracker.By.${one}`)}
+            </ToggleGroupItem>
+          ))}
         </ToggleGroup>
       }
     >
@@ -241,6 +239,11 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
           screen={false}
           onClose={() => {
             setDrill(null);
+          }}
+          // The list gives way to the ticket's window; the block under it stays as it is.
+          onOpenLink={(address) => {
+            setDrill(null);
+            props.onOpenLink(address);
           }}
         />
       )}
@@ -396,6 +399,10 @@ export function TaskListCard(props: TrackerProps): ReactNode {
           screen={false}
           onClose={() => {
             setDrill(null);
+          }}
+          onOpenLink={(address) => {
+            setDrill(null);
+            props.onOpenLink(address);
           }}
         />
       )}

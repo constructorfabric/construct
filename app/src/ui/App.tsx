@@ -75,7 +75,8 @@ export function App(): ReactNode {
   const compact = page === 'glasshouse' && !chatIsPage ? glasshouseCollapsed : collapsed;
   // The thing of Memory a suggestion's link opened; the sidebar's own Memory item opens the list.
   const [memoryThing, setMemoryThing] = useState<string | null>(null);
-  // A ticket of the tracker is open in the browser window over the page, beside the chat column.
+  // A ticket of the tracker is open in the browser window beside the page, which keeps its day, its
+  // view and its tabs.
   const [ticketOnPage, setTicketOnPage] = useState(false);
   const openPage = (target: Page): void => {
     setMemoryThing(null);
@@ -126,12 +127,30 @@ export function App(): ReactNode {
   const openLink = useCallback((address: string): void => {
     openLinkNow.current(address);
   }, []);
-  // A ticket of the tracker opens in the browser window beside the chat: over the page when the
-  // chat is a column beside it, else in the panel the chat has.
-  const openTicket = (address: string): void => {
+  // A ticket of the tracker opens in the app's own browser and the tracker stays as it is. On its
+  // page, the browser window takes the right of the page area and the tracker keeps the left. As a
+  // page of the panel beside the chat, the tracker stays under the browser, which Back and Close
+  // end.
+  const openTicketOnPage = (address: string): void => {
     openLink(address);
-    setTicketOnPage(!chatIsPage && constructPage(address) !== 'glasshouse');
+    setTicketOnPage(constructPage(address) !== 'glasshouse');
   };
+  const openTicketInPanel = (address: string): void => {
+    linkPanel.openAddress(address, true);
+  };
+  const ticketOpen = ticketOnPage && page === 'dashboard' && linkPanel.open && !chatIsPage;
+  const closeTicket = (): void => {
+    setTicketOnPage(false);
+    linkPanel.close();
+  };
+  // The window ends with its page: a link opened later does not come up as a ticket.
+  const panelWasOpen = useRef(false);
+  useEffect(() => {
+    if (panelWasOpen.current && !linkPanel.open) {
+      setTicketOnPage(false);
+    }
+    panelWasOpen.current = linkPanel.open;
+  }, [linkPanel.open]);
   // On first start the chat walks the person through the tools, connecting them and the first
   // read. Nothing is collected until the first step is answered; the end opens Memory.
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
@@ -167,7 +186,13 @@ export function App(): ReactNode {
   // ⌘J (Ctrl+J elsewhere) closes the chat and opens it again, from any page.
   const toggleChat = useRef<() => void>(() => undefined);
   toggleChat.current = () => {
-    if (chatMode === 'closed') {
+    // The chat gives way to a ticket's window; asking for it ends the window, not the tracker.
+    if (ticketOpen) {
+      closeTicket();
+      if (chatMode === 'closed') {
+        openChat();
+      }
+    } else if (chatMode === 'closed') {
       openChat();
     } else {
       setChatMode('closed');
@@ -300,8 +325,9 @@ export function App(): ReactNode {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset render={<main className={styles.workspace} />}>
+        {/* While a ticket is open beside the tracker the chat column gives its room to the window; it is only hidden. */}
         <ChatDock
-          mode={chatMode}
+          mode={ticketOpen ? 'closed' : chatMode}
           banner={banner}
           title={
             chat.state.conversations.find(
@@ -336,7 +362,7 @@ export function App(): ReactNode {
                   />
                 )
               }
-              onScreen={chatMode !== 'closed'}
+              onScreen={chatMode !== 'closed' && !ticketOpen}
               onOpenLink={openLink}
               onOpenSettings={() => {
                 openPage('settings');
@@ -346,11 +372,11 @@ export function App(): ReactNode {
               <LinkPanel
                 panel={linkPanel}
                 page={
-                  linkPanel.page === 'time-tracker' ? (
+                  (linkPanel.page ?? linkPanel.parked) === 'time-tracker' ? (
                     <DashboardPage
                       status={status}
                       onOpenSettings={() => openPage('settings')}
-                      onOpenLink={openLink}
+                      onOpenLink={openTicketInPanel}
                     />
                   ) : null
                 }
@@ -380,7 +406,7 @@ export function App(): ReactNode {
                 <DashboardPage
                   status={status}
                   onOpenSettings={() => openPage('settings')}
-                  onOpenLink={openTicket}
+                  onOpenLink={openTicketOnPage}
                 />
               ) : page === 'glasshouse' ? (
                 <GlasshousePage />
@@ -408,15 +434,15 @@ export function App(): ReactNode {
                 />
               )}
             </PageFrame>
-            {/* The page stays under the window with its day and view: closing the window gives it back. */}
-            {ticketOnPage && page === 'dashboard' && linkPanel.open ? (
+            {/* The page keeps its day, view and tabs beside the window; closing the window gives it all of the area. */}
+            {ticketOpen ? (
               <div className={styles.ticketWindow}>
-                <LinkPanel panel={linkPanel} page={null} />
+                <LinkPanel panel={{ ...linkPanel, close: closeTicket }} page={null} />
               </div>
             ) : null}
           </div>
         )}
-        {chatMode === 'closed' && page !== 'glasshouse' ? (
+        {chatMode === 'closed' && page !== 'glasshouse' && !ticketOpen ? (
           <AskBar onOpen={() => showChat('side')} />
         ) : null}
       </SidebarInset>

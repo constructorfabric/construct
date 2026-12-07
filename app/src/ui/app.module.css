@@ -12,7 +12,7 @@
   max-height: 100vh;
 }
 
-/* The area of the page beside a chat column; a ticket's window opens over it. */
+/* The area of the page beside a chat column; a ticket's window opens beside the page in it. */
 .pageArea {
   display: flex;
   flex: 1;
@@ -20,25 +20,23 @@
   position: relative;
 }
 
-/* The browser window of a ticket covers two thirds of the page from the right; the page keeps its
-   width underneath. The page scrolls as a whole, so the window stays as tall as the screen. */
+/* The browser window of a ticket takes the right half of the page area and the page keeps the left
+   half, whole, with its tabs, day and view. The page scrolls as a whole, so the window stays as tall
+   as the screen. */
 .ticketWindow {
-  bottom: 0;
-  pointer-events: none;
-  position: absolute;
-  right: 0;
+  align-self: flex-start;
+  display: flex;
+  flex: 1 1 0;
+  height: 100vh;
+  min-width: 0;
+  position: sticky;
   top: 0;
-  width: 66.667%;
-  z-index: 5;
 }
 
 .ticketWindow > section {
   background: var(--background);
-  box-shadow: 0 12px 40px -8px color-mix(in oklab, var(--foreground) 28%, transparent);
-  height: 100vh;
-  pointer-events: auto;
-  position: sticky;
-  top: 0;
+  flex: 1;
+  min-width: 0;
 }
 
 /* The chat and the page side by side, right of the sidebar. */
