@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canClose,
+  canInstruct,
   canReply,
   closeLine,
   dismissLine,
@@ -9,12 +10,15 @@ import {
   groupOf,
   groupSuggestions,
   hasSession,
+  instructLine,
   isSuggestionId,
   latestStep,
   mergeProgress,
   newCount,
   parseDismissReply,
+  parseInstructReply,
   parsePreviewReply,
+  previewLine,
   parseProgressReply,
   parseSessionReply,
   parseSuggestionsReply,
@@ -290,6 +294,82 @@ describe('the page model', () => {
     const all = read(one('open', '1', { status: 'failed', message: 'Stopped', began: true }));
     const [shown] = withReplying(all, new Set(['1']));
     expect(shown?.run).toMatchObject({ status: 'running', began: true });
+  });
+
+  it('puts what the person typed in a run command as one JSON line whatever it holds', () => {
+    const line = instructLine('00000000000000aa', 'Fix it,\nthen "push"');
+    expect(line.includes('\n')).toBe(false);
+    expect(line.startsWith('suggestion-run ')).toBe(true);
+    expect(JSON.parse(line.slice('suggestion-run '.length))).toEqual({
+      id: '00000000000000aa',
+      option: 'instruct',
+      instruction: 'Fix it,\nthen "push"',
+    });
+  });
+
+  it('asks for the preview with the words typed so far only when there are some', () => {
+    expect(previewLine('00000000000000aa', 'do_it')).toBe(
+      'suggestion-preview {"id":"00000000000000aa","option":"do_it"}',
+    );
+    const line = previewLine('00000000000000aa', 'instruct', 'Fix "it"\nnow');
+    expect(line.includes('\n')).toBe(false);
+    expect(JSON.parse(line.slice('suggestion-preview '.length))).toEqual({
+      id: '00000000000000aa',
+      option: 'instruct',
+      instruction: 'Fix "it"\nnow',
+    });
+  });
+
+  it('reads whether the run of an instruction ended in failure', () => {
+    const answer = (run: unknown): string =>
+      JSON.stringify({ suggestion: { id: '00000000000000aa', run } });
+    expect(parseInstructReply(answer({ status: 'done', message: 'ok' }))).toEqual({
+      ok: true,
+      failed: false,
+    });
+    expect(parseInstructReply(answer({ status: 'failed', message: 'No claude' }))).toEqual({
+      ok: true,
+      failed: true,
+    });
+    expect(parseInstructReply('{"error":"an instruction is needed"}')).toEqual({
+      ok: false,
+      error: 'an instruction is needed',
+    });
+  });
+
+  it('lets the person say what to do only about a new suggestion with nothing to run', () => {
+    const bare = [
+      { id: 'add_item', label: 'Add as my item', does: 'Keeps it.' },
+      { id: 'dismiss', label: 'Dismiss', does: 'Hides it.' },
+    ];
+    const none = { ...one('open', '1'), choices: bare };
+    const all = read(
+      none,
+      { ...none, id: '2', run: { status: 'failed', message: 'x' } },
+      { ...none, id: '3', run: { status: 'running' } },
+      { ...none, id: '4', run: { status: 'done', message: 'x' } },
+      { ...none, id: '5', state: 'closed' },
+      { ...none, id: '6', state: 'dismissed' },
+      one('open', '7'),
+      {
+        ...none,
+        id: '8',
+        choices: [...bare, { id: 'implement', label: 'Implement it', does: '' }],
+      },
+      // A run that failed after the agent started is gone on with by a reply, as any run is.
+      { ...none, id: '9', run: { status: 'failed', message: 'Stopped', began: true } },
+    );
+    expect(all.map(canInstruct)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it('shows a suggestion as running, with no message, while its reply is answered', () => {

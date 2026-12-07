@@ -54,6 +54,45 @@ impl Ask for Finder {
     }
 }
 
+/// The scripted answerer of a request that offers nothing to run: only Add as my item.
+struct Bare;
+
+#[async_trait]
+impl Ask for Bare {
+    async fn ask(&self, _system: &str, _user: &str) -> Answer {
+        Answer::Text(
+            json!({ "suggestions": [{
+                "record": 0, "kind": "request", "from": "Anna", "to": NAME,
+                "what": "Fix the export, see https://github.com/acme/atlas/issues/7",
+                "quote": "please fix the export https://github.com/acme/atlas/issues/7",
+                "line": "I could not tell what to do about it.",
+                "options": [{ "id": "add_item", "does": "Adds it to your list." }],
+            }] })
+            .to_string(),
+        )
+    }
+}
+
+/// The scripted answerer of a request that names no repository and offers nothing to run: the
+/// words of the person are the only place a link can come from.
+struct NoLink;
+
+#[async_trait]
+impl Ask for NoLink {
+    async fn ask(&self, _system: &str, _user: &str) -> Answer {
+        Answer::Text(
+            json!({ "suggestions": [{
+                "record": 0, "kind": "request", "from": "Anna", "to": NAME,
+                "what": "Fix the export Anna asked for",
+                "quote": "please fix the export",
+                "line": "I could not tell what to do about it.",
+                "options": [{ "id": "add_item", "does": "Adds it to your list." }],
+            }] })
+            .to_string(),
+        )
+    }
+}
+
 struct Rig {
     root: PathBuf,
     /// The folder with the git remote of the linked repository.
@@ -80,6 +119,10 @@ fn now() -> String {
 
 impl Rig {
     async fn new() -> Self {
+        Self::answered_by(Arc::new(Finder)).await
+    }
+
+    async fn answered_by(finder: Arc<dyn Ask>) -> Self {
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "cb-suggest-run-{}-{}",
             std::process::id(),
@@ -102,7 +145,7 @@ impl Rig {
         let suggest = Suggester::new(
             Suggestions::open(&root.join("data")),
             settings,
-            Arc::new(Finder),
+            finder,
             Config::default(),
         );
         name_the_person(&suggest);
@@ -444,6 +487,393 @@ async fn only_agent_options_run() {
             .await
             .unwrap_err(),
         "no folder to work in"
+    );
+}
+
+#[tokio::test]
+async fn what_the_person_types_runs_for_a_suggestion_that_offers_nothing_to_run() {
+    let rig = Rig::answered_by(Arc::new(Bare)).await;
+    let ids = |s: &Suggestion| s.choices.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&rig.suggestion()), ["add_item", "dismiss"]);
+    // No option of its own to run: the typed words are the only way to have the agent work.
+    assert_eq!(
+        rig.suggest
+            .run_option(&rig.id, "instruct", &rig.context(), &rig.claude("ok"))
+            .await
+            .unwrap_err(),
+        "this option does not run the agent"
+    );
+    let run = rig
+        .suggest
+        .run_instruction(
+            &rig.id,
+            "  Fix it and open a pull request.  ",
+            &rig.context(),
+            &rig.claude("ok"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Done);
+    assert_eq!(run.message, "Final report 1");
+    let kept = rig.suggestion().run.unwrap();
+    assert_eq!(
+        (kept.option.as_str(), kept.status),
+        ("instruct", RunStatus::Done)
+    );
+    // The words come first, as what to do, and the request follows as the background.
+    let prompt = rig.stdin();
+    let words = prompt.find("Fix it and open a pull request.").unwrap();
+    assert!(words < prompt.find("## The request").unwrap(), "{prompt}");
+    assert!(prompt.contains("Anna asked:"), "{prompt}");
+    // The same place the options choose: the repository the request links to.
+    assert!(
+        rig.calls()[0].contains(&format!("|{}|", rig.atlas.display())),
+        "{}",
+        rig.calls()[0]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_instruction_leaves_the_suggestion_to_be_instructed_again() {
+    let rig = Rig::answered_by(Arc::new(Bare)).await;
+    let context = rig.context();
+    let failed = rig
+        .suggest
+        .run_instruction(&rig.id, "Fix it.", &context, &rig.claude("fail"))
+        .await
+        .unwrap();
+    assert_eq!(failed.status, RunStatus::Failed);
+    let again = rig
+        .suggest
+        .run_instruction(&rig.id, "Fix it, then.", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(again.status, RunStatus::Done);
+    assert_ne!(again.session, failed.session);
+}
+
+#[tokio::test]
+async fn an_instruction_is_taken_only_whole_and_only_where_nothing_else_runs() {
+    // This suggestion offers Do it: the person chooses it, and types nothing.
+    let rig = Rig::new().await;
+    let refused = rig
+        .suggest
+        .run_instruction(&rig.id, "Fix it.", &rig.context(), &rig.claude("ok"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "this suggestion has an option to run");
+    assert!(rig.calls().is_empty());
+
+    let bare = Rig::answered_by(Arc::new(Bare)).await;
+    let (context, claude) = (bare.context(), bare.claude("ok"));
+    let long = "x".repeat(4001);
+    for (id, text, why) in [
+        (bare.id.as_str(), "   ", "an instruction is needed"),
+        (
+            bare.id.as_str(),
+            long.as_str(),
+            "an instruction is of up to 4000 characters",
+        ),
+        ("nope", "Fix it.", "no open suggestion has this id"),
+    ] {
+        let refused = bare
+            .suggest
+            .run_instruction(id, text, &context, &claude)
+            .await
+            .unwrap_err();
+        assert_eq!(refused, why);
+    }
+    assert!(bare.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_socket_command_takes_an_instruction_only_with_the_option_instruct() {
+    let rig = Rig::answered_by(Arc::new(Bare)).await;
+    rig.run_on(rig.claude("ok"));
+    let ran = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "instruct", "instruction": "Fix it." }),
+    )
+    .await;
+    assert_eq!(ran["suggestion"]["run"]["status"], "done", "{ran}");
+    assert_eq!(ran["suggestion"]["run"]["option"], "instruct", "{ran}");
+    assert!(rig.stdin().contains("Fix it."));
+
+    let other = Rig::answered_by(Arc::new(Bare)).await;
+    other.run_on(other.claude("ok"));
+    for argument in [
+        json!({ "id": other.id, "option": "instruct" }),
+        json!({ "id": other.id, "option": "do_it", "instruction": "Fix it." }),
+    ] {
+        let refused = answered(&other.suggest, Suggester::run_line, argument).await;
+        assert_eq!(
+            refused["error"], "only the option instruct takes an instruction, and needs one",
+            "{refused}"
+        );
+    }
+    assert!(other.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_repository_the_words_name_is_where_the_run_goes_though_the_request_names_none() {
+    let link = "https://github.com/acme/atlas/pull/12";
+    let rig = Rig::answered_by(Arc::new(NoLink)).await;
+    assert!(rig.suggestion().what.find("https://").is_none());
+    assert!(rig.suggestion().quote.find("https://").is_none());
+    let run = rig
+        .suggest
+        .run_instruction(
+            &rig.id,
+            &format!("Fix the typo in {link}"),
+            &rig.context(),
+            &rig.claude("ok"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(run.folder, rig.atlas.to_string_lossy());
+    assert_eq!(started_in(&rig), rig.atlas.to_string_lossy());
+    // The prompt lists the link, holds the words under a rule, and does not repeat that
+    // Construct could not tell what to do.
+    let prompt = rig.stdin();
+    assert!(prompt.contains(&format!("Links:\n- {link}")), "{prompt}");
+    assert!(
+        prompt.contains(&format!("---\n\nFix the typo in {link}")),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("What Construct would do"), "{prompt}");
+    assert!(!prompt.contains("I could not tell"), "{prompt}");
+    assert!(
+        prompt.contains("Anna asked: Fix the export Anna asked for"),
+        "{prompt}"
+    );
+
+    // The same request with words that name nothing goes where the person works most.
+    let plain = Rig::answered_by(Arc::new(NoLink)).await;
+    plain
+        .suggest
+        .run_instruction(
+            &plain.id,
+            "Fix the typo.",
+            &plain.context(),
+            &plain.claude("ok"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started_in(&plain), plain.other.to_string_lossy());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_preview_of_the_words_says_where_they_would_run_as_they_are_typed() {
+    let rig = Rig::answered_by(Arc::new(NoLink)).await;
+    written(&rig, "a1", &rig.atlas, Author::Person, 600);
+    written(&rig, "o1", &rig.other, Author::Person, 5);
+    runner(&rig, None);
+    let preview = |argument: serde_json::Value| -> serde_json::Value {
+        serde_json::from_str(&rig.suggest.preview_line(&argument.to_string())).unwrap()
+    };
+    let id = &rig.id;
+    // Nothing typed yet, or words with no link: where the person works most.
+    for argument in [
+        json!({ "id": id, "option": "instruct" }),
+        json!({ "id": id, "option": "instruct", "instruction": "  " }),
+        json!({ "id": id, "option": "instruct", "instruction": "Fix the typo." }),
+    ] {
+        let answer = preview(argument);
+        assert_eq!(answer["folder"], rig.other.to_string_lossy().as_ref());
+        assert!(answer["uses"]["skills"].is_array(), "{answer}");
+    }
+    // A link in the words moves it to the repository they name.
+    let answer = preview(json!({
+        "id": id,
+        "option": "instruct",
+        "instruction": "Fix the typo in https://github.com/acme/atlas/pull/12",
+    }));
+    assert_eq!(answer["folder"], rig.atlas.to_string_lossy().as_ref());
+    assert_eq!(answer["generic"], false);
+    // The skills of that folder are the ones the words bear on.
+    skill(&rig.atlas.join(".claude"), "atlas-typo");
+    let answer = preview(json!({
+        "id": id,
+        "option": "instruct",
+        "instruction": "Fix the typo in https://github.com/acme/atlas/pull/12",
+    }));
+    assert_eq!(answer["uses"]["skills"], json!(["atlas-typo"]), "{answer}");
+    let answer = preview(json!({
+        "id": id,
+        "option": "instruct",
+        "instruction": "Write the minutes of the call.",
+    }));
+    assert_eq!(answer["uses"]["skills"], json!([]), "{answer}");
+    // Nothing runs, and the words go with the option instruct and with no other.
+    assert!(rig.calls().is_empty());
+    let too_long = "x".repeat(4001);
+    for argument in [
+        json!({ "id": id, "option": "do_it", "instruction": "Fix it." }),
+        json!({ "id": id, "option": "instruct", "instruction": too_long }),
+    ] {
+        assert!(preview(argument)["error"].is_string());
+    }
+    // A suggestion that has an option to run is run by the option, not by words.
+    let other = Rig::new().await;
+    runner(&other, None);
+    let answer: serde_json::Value = serde_json::from_str(
+        &other
+            .suggest
+            .preview_line(&json!({ "id": other.id, "option": "instruct" }).to_string()),
+    )
+    .unwrap();
+    assert_eq!(answer["error"], "this suggestion has an option to run");
+}
+
+#[tokio::test]
+async fn a_second_instruction_is_refused_while_one_runs_and_once_one_has_finished() {
+    let rig = Rig::answered_by(Arc::new(Bare)).await;
+    let context = rig.context();
+    let claude = rig.claude("hang");
+    let running = rig
+        .suggest
+        .run_instruction(&rig.id, "Fix it.", &context, &claude);
+    let double = Double::default();
+    let second = async {
+        rig.started().await;
+        let refused = rig
+            .suggest
+            .run_instruction(&rig.id, "Fix it again.", &context, &double)
+            .await;
+        assert_eq!(refused.unwrap_err(), "a run is going on this suggestion");
+        assert!(rig.suggest.stop_run(&rig.id));
+    };
+    let (run, ()) = tokio::join!(running, second);
+    assert_eq!(run.unwrap().message, "Stopped");
+    // A stopped run is sent again; a finished one is replied to.
+    let done = rig
+        .suggest
+        .run_instruction(&rig.id, "Fix it.", &context, &rig.claude("ok"))
+        .await
+        .unwrap();
+    assert_eq!(done.status, RunStatus::Done);
+    let again = rig
+        .suggest
+        .run_instruction(&rig.id, "Fix it once more.", &context, &double)
+        .await;
+    assert_eq!(
+        again.unwrap_err(),
+        "this suggestion has a finished run; reply to it"
+    );
+    assert!(double.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn dismissing_a_suggestion_stops_the_run_of_what_the_person_typed() {
+    let rig = Rig::answered_by(Arc::new(Bare)).await;
+    let claude = rig.claude("hang");
+    let context = rig.context();
+    let running = rig
+        .suggest
+        .run_instruction(&rig.id, "Fix it.", &context, &claude);
+    let dismissing = async {
+        rig.started().await;
+        let line = rig.suggest.settle_line(&rig.id, State::Dismissed);
+        assert!(line.contains("suggestion"), "{line}");
+    };
+    let (run, ()) = tokio::join!(running, dismissing);
+    let run = run.unwrap();
+    assert_eq!(
+        (run.status, run.message.as_str()),
+        (RunStatus::Failed, "Stopped")
+    );
+}
+
+#[tokio::test]
+async fn words_are_counted_in_characters_so_the_limit_holds_for_any_script() {
+    // A failed run is sent again, so one rig takes every size; a refused one never starts.
+    let rig = Rig::answered_by(Arc::new(Bare)).await;
+    let (context, fails) = (rig.context(), rig.claude("fail"));
+    let run = |text: String| {
+        let (suggest, id, context, fails) = (&rig.suggest, &rig.id, &context, &fails);
+        async move { suggest.run_instruction(id, &text, context, fails).await }
+    };
+    // 4000 characters are taken whatever they weigh in bytes (a Cyrillic letter is two, an emoji
+    // four), and 4001 are not; the spaces around them are not counted.
+    for unit in ["x", "я", "😀"] {
+        let ran = run(format!(" {} ", unit.repeat(4000))).await.unwrap();
+        assert_eq!(ran.status, RunStatus::Failed, "{unit}");
+        let refused = run(unit.repeat(4001)).await.unwrap_err();
+        assert_eq!(
+            refused, "an instruction is of up to 4000 characters",
+            "{unit}"
+        );
+    }
+    assert_eq!(rig.calls().len(), 3);
+    // A reply has the same limit.
+    let ok = rig.claude("ok");
+    rig.suggest
+        .run_instruction(&rig.id, "Fix it.", &context, &ok)
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.suggest
+            .reply(&rig.id, &"я".repeat(4001), &ok)
+            .await
+            .unwrap_err(),
+        "a reply is of up to 4000 characters"
+    );
+    assert_eq!(rig.calls().len(), 4);
+    rig.suggest
+        .reply(&rig.id, &"я".repeat(4000), &ok)
+        .await
+        .unwrap();
+    assert_eq!(rig.calls().len(), 5);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_run_of_what_the_person_typed_has_steps_a_reply_and_a_session_to_continue_as_any_run() {
+    let rig = Rig::answered_by(Arc::new(Bare)).await;
+    rig.run_on(rig.claude("steps"));
+    let ran = answered(
+        &rig.suggest,
+        Suggester::run_line,
+        json!({ "id": rig.id, "option": "instruct", "instruction": "Fix it." }),
+    )
+    .await;
+    let run = &ran["suggestion"]["run"];
+    assert_eq!(run["option"], "instruct", "{ran}");
+    assert_eq!(run["status"], "done", "{ran}");
+    // Its steps are there, in its own session.
+    let steps = progress_of(&rig, 0);
+    assert_eq!(steps["session"], run["session"], "{steps}");
+    assert_eq!(entries_of(&steps), the_steps(), "{steps}");
+    // Its session can be continued in the Claude desktop app, with its last message.
+    let session = session_of(&rig).await;
+    assert_eq!(session["session"], run["session"], "{session}");
+    assert_eq!(session["last"], run["message"], "{session}");
+    // A reply goes on in the same session and the same folder, and its steps follow those of the run.
+    let replied = answered(
+        &rig.suggest,
+        Suggester::reply_line,
+        json!({ "id": rig.id, "reply": "Also add a test." }),
+    )
+    .await;
+    assert_eq!(replied["suggestion"]["run"]["session"], run["session"]);
+    let call = rig.calls().pop().unwrap();
+    assert!(
+        call.contains(&format!("--resume {}", run["session"].as_str().unwrap())),
+        "{call}"
+    );
+    assert!(
+        call.contains(&format!("|{}|", rig.atlas.display())),
+        "{call}"
+    );
+    let kinds: Vec<String> = entries_of(&progress_of(&rig, 0))
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "text", "tool", "tool", "tool", "reply", "text", "tool", "tool", "tool"
+        ]
     );
 }
 
@@ -882,7 +1312,10 @@ async fn a_second_run_on_a_running_or_finished_suggestion_is_refused() {
         .suggest
         .run_option(&rig.id, "do_it", &context, &double)
         .await;
-    assert_eq!(again.unwrap_err(), "a run is going on this suggestion");
+    assert_eq!(
+        again.unwrap_err(),
+        "this suggestion has a finished run; reply to it"
+    );
     assert!(double.seen.lock().unwrap().is_empty());
 }
 

@@ -29,7 +29,7 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::progress::Progress;
-use super::store::{CREATE_TASK, IMPLEMENT, Suggestion, Task};
+use super::store::{CREATE_TASK, IMPLEMENT, INSTRUCT, Suggestion, Task};
 use crate::claude_chat::{Group, end_process};
 use crate::claude_code::{Search, find, scrubbed_env};
 
@@ -427,11 +427,24 @@ impl Context {
     /// words of their description are. A preference is kept when a word of it is in the text too.
     #[must_use]
     pub fn uses(&self, suggestion: &Suggestion, folder: Option<&Path>) -> Uses {
+        self.uses_for_words(suggestion, "", folder)
+    }
+
+    /// What a run of `suggestion` in `folder` uses when the person typed `words` for it: the
+    /// words bear on the skills and preferences as the text of the suggestion does.
+    #[must_use]
+    pub fn uses_for_words(
+        &self,
+        suggestion: &Suggestion,
+        words_typed: &str,
+        folder: Option<&Path>,
+    ) -> Uses {
         let skills = self.skills_of(folder);
         let names: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
         let create_skill = skill_like(&names, CREATE_SKILLS).map(str::to_owned);
         let refine_skill = skill_like(&names, REFINE_SKILLS).map(str::to_owned);
-        let request = request_words(suggestion);
+        let mut request = request_words(suggestion);
+        request.extend(words(words_typed, 3));
         let mut skills: Vec<String> = skills
             .into_iter()
             .filter(|s| s.bears_on(&request))
@@ -649,8 +662,29 @@ pub struct Place {
 /// the generic folder. Only a folder that is there counts.
 #[must_use]
 pub fn choose_place(suggestion: &Suggestion, option: &str, context: &Context) -> Option<Place> {
+    place_for(suggestion, option, "", context)
+}
+
+/// Where the agent works for the words the person typed for `suggestion`. The links in the words
+/// count as those of the suggestion's own text: a repository the person names is the one the run
+/// goes to.
+#[must_use]
+pub fn choose_place_for_words(
+    suggestion: &Suggestion,
+    words_typed: &str,
+    context: &Context,
+) -> Option<Place> {
+    place_for(suggestion, INSTRUCT, words_typed, context)
+}
+
+fn place_for(
+    suggestion: &Suggestion,
+    option: &str,
+    words_typed: &str,
+    context: &Context,
+) -> Option<Place> {
     let mut text = format!(
-        "{} {} {}",
+        "{} {} {} {words_typed}",
         suggestion.what, suggestion.line, suggestion.quote
     );
     for link in suggestion
@@ -816,6 +850,20 @@ pub fn implement_instruction(task: &Task) -> String {
     )
 }
 
+/// The most characters of the words the person types for a suggestion, an instruction or a reply.
+pub const MAX_WORDS: usize = 4000;
+
+/// What the person's own words ask of the agent, for a suggestion that offers nothing to run.
+/// The words are the person's, so they come in whole, under a rule, as a reply's do.
+#[must_use]
+pub fn person_instruction(text: &str) -> String {
+    format!(
+        "The person says below what to do about the request that follows. Do what they ask, in \
+         their own words.\n\n---\n\n{}",
+        text.trim()
+    )
+}
+
 /// What Create a task asks of the agent: the ticket, and then, in the same run, its work. Nobody
 /// else picks the task up, so the run does not stop at the ticket. The line the answerer wrote
 /// for the option is not part of it: it is the answerer's guess, this is what the option does.
@@ -846,15 +894,17 @@ fn skill_like<'a>(skills: &'a [String], needles: &[&str]) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-/// The request as the prompt tells it. With `implement` the request is the task, and the request
-/// that led to it is background; otherwise it is the request, with the task it has, if any.
-fn request_section(out: &mut String, suggestion: &Suggestion, implement: bool) {
+/// The request as the prompt tells it. For `Work::Implement` the request is the task, and the
+/// request that led to it is background; otherwise it is the request, with the task it has, if
+/// any. For `Work::Typed` the line of what Construct would do is left out: the person's words say
+/// what to do, and the line only says that Construct did not know.
+fn request_section(out: &mut String, suggestion: &Suggestion, work: Work<'_>) {
     let quote = suggestion.quote.replace('\n', "\n> ");
     let seen = format!(
         "Seen in {} session {} at {}. Quote:\n\n> {quote}\n",
         suggestion.source, suggestion.session, suggestion.time
     );
-    if let (Some(task), true) = (&suggestion.task, implement) {
+    if let (Some(task), Work::Implement) = (&suggestion.task, work) {
         let _ = write!(out, "The request is the task {}", task.id);
         if !task.link.is_empty() {
             let _ = write!(out, ", at {}", task.link);
@@ -867,11 +917,11 @@ fn request_section(out: &mut String, suggestion: &Suggestion, implement: bool) {
         );
         return;
     }
-    let _ = write!(
-        out,
-        "{} asked: {}\n\nWhat Construct would do: {}\n\n{seen}",
-        suggestion.from, suggestion.what, suggestion.line,
-    );
+    let _ = write!(out, "{} asked: {}\n\n", suggestion.from, suggestion.what);
+    if !matches!(work, Work::Typed(_)) {
+        let _ = write!(out, "What Construct would do: {}\n\n", suggestion.line);
+    }
+    out.push_str(&seen);
     if let Some(task) = &suggestion.task {
         let _ = write!(out, "\nThe task of this request: {}", task.id);
         if !task.link.is_empty() {
@@ -916,16 +966,41 @@ fn ticket_skills(out: &mut String, uses: &Uses) {
     );
 }
 
+/// What a run is for, which shapes how the prompt tells the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work<'a> {
+    /// An option of the suggestion: the request is the suggestion's own.
+    Option,
+    /// The work of the task the suggestion has: the request is the task, and the request that led
+    /// to it is only background.
+    Implement,
+    /// What the person typed for a suggestion that offers nothing to run. The line of what
+    /// Construct would do is left out of the request: the words are the ask.
+    Typed(&'a str),
+}
+
+impl Work<'_> {
+    /// The words the person typed for the run; none for an option.
+    #[must_use]
+    pub fn words(&self) -> &str {
+        match self {
+            Work::Typed(text) => text,
+            Work::Option | Work::Implement => "",
+        }
+    }
+}
+
 /// The prompt of the first turn: the option's instruction, the request with its quote and links,
 /// the task and the facts Construct has about the work, what Memory holds about the linked things,
 /// and the skills and preferences in `uses`. Like the autopilot's, it says to carry the work
-/// through and to end with a short final report. With `implement` the request is the task of the
-/// suggestion, and the request that led to it is only background.
+/// through and to end with a short final report. For `Work::Implement` the request is the task of
+/// the suggestion, and the request that led to it is only background. The links in the words the
+/// person typed are listed with those of the request.
 #[must_use]
 pub fn prompt(
     suggestion: &Suggestion,
     instruction: &str,
-    implement: bool,
+    work: Work<'_>,
     context: &Context,
     uses: &Uses,
 ) -> String {
@@ -934,8 +1009,8 @@ pub fn prompt(
     out.push_str("## What to do\n\n");
     out.push_str(instruction.trim());
     out.push_str("\n\n## The request\n\n");
-    request_section(&mut out, suggestion, implement);
-    let mut text = format!("{} {}", suggestion.what, suggestion.quote);
+    request_section(&mut out, suggestion, work);
+    let mut text = format!("{} {} {}", suggestion.what, suggestion.quote, work.words());
     for fact in &suggestion.facts {
         text.push(' ');
         text.push_str(&fact.link);
@@ -1469,18 +1544,30 @@ mod tests {
         vec![
             (
                 "do_it",
-                prompt(&plain, "Do it Fixes the typo.", false, &context, &uses),
+                prompt(
+                    &plain,
+                    "Do it Fixes the typo.",
+                    Work::Option,
+                    &context,
+                    &uses,
+                ),
             ),
             (
                 "create_task",
-                prompt(&plain, create_task_instruction(), false, &context, &uses),
+                prompt(
+                    &plain,
+                    create_task_instruction(),
+                    Work::Option,
+                    &context,
+                    &uses,
+                ),
             ),
             (
                 "implement",
                 prompt(
                     &on_task,
                     &implement_instruction(&made),
-                    true,
+                    Work::Implement,
                     &context,
                     &uses,
                 ),

@@ -122,6 +122,48 @@ describe('the suggestions handlers', () => {
     );
   });
 
+  it('send what the person typed as one run line, and nothing for a bad id or empty or long words', async () => {
+    await withFakeAgent(
+      '{"suggestion":{"id":"00000000000000aa","kind":"idea","state":"open","run":{"status":"done","message":"ok"}}}',
+      async (handlers, lines) => {
+        expect(await handlers.instruct('00000000000000aa', 'Fix it\nnow')).toEqual({
+          ok: true,
+          failed: false,
+        });
+        expect(lines).toEqual([
+          'suggestion-run {"id":"00000000000000aa","option":"instruct","instruction":"Fix it\\nnow"}',
+        ]);
+        for (const [id, instruction] of [
+          ['x y', 'Fix it'],
+          ['00000000000000aa', '  '],
+          ['00000000000000aa', 7],
+          ['00000000000000aa', 'a'.repeat(4001)],
+        ] as const) {
+          expect((await handlers.instruct(id, instruction)).ok).toBe(false);
+        }
+        expect(lines).toHaveLength(1);
+      },
+    );
+  });
+
+  it('tell that the run of an instruction failed, and why the agent refuses one', async () => {
+    await withFakeAgent(
+      '{"suggestion":{"id":"00000000000000aa","kind":"idea","state":"open","run":{"status":"failed","message":"No claude"}}}',
+      async (handlers) => {
+        expect(await handlers.instruct('00000000000000aa', 'Fix it')).toEqual({
+          ok: true,
+          failed: true,
+        });
+      },
+    );
+    await withFakeAgent('{"error":"this suggestion has an option to run"}', async (handlers) => {
+      expect(await handlers.instruct('00000000000000aa', 'Fix it')).toEqual({
+        ok: false,
+        error: 'this suggestion has an option to run',
+      });
+    });
+  });
+
   it('say why when the agent refuses a reply', async () => {
     await withFakeAgent('{"error":"no finished run to reply to"}', async (handlers) => {
       expect(await handlers.reply('00000000000000aa', 'Yes')).toEqual({
@@ -219,6 +261,36 @@ describe('the suggestions handlers', () => {
         expect((await handlers.preview(id, option)).ok).toBe(false);
       }
       expect(lines).toHaveLength(1);
+    });
+  });
+
+  it('asks for the preview of the words typed so far, for the option instruct and no other', async () => {
+    const reply = JSON.stringify({
+      uses: { skills: [], preferences: [] },
+      folder: '/w/atlas',
+      generic: false,
+    });
+    await withFakeAgent(reply, async (handlers, lines) => {
+      const link = 'Fix the typo in https://github.com/acme/atlas/pull/12';
+      expect(await handlers.preview('00000000000000aa', 'instruct', link)).toEqual({
+        ok: true,
+        uses: { skills: [], preferences: [] },
+        place: { folder: '/w/atlas', generic: false },
+      });
+      expect((await handlers.preview('00000000000000aa', 'instruct', '')).ok).toBe(true);
+      expect(lines).toEqual([
+        `suggestion-preview ${JSON.stringify({ id: '00000000000000aa', option: 'instruct', instruction: link })}`,
+        'suggestion-preview {"id":"00000000000000aa","option":"instruct","instruction":""}',
+      ]);
+      // Words go with no other option, are text, and are not longer than a send takes.
+      for (const [option, words] of [
+        ['do_it', 'Fix it'],
+        ['instruct', 7],
+        ['instruct', 'a'.repeat(4001)],
+      ] as const) {
+        expect((await handlers.preview('00000000000000aa', option, words)).ok).toBe(false);
+      }
+      expect(lines).toHaveLength(2);
     });
   });
 

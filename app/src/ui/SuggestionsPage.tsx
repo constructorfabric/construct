@@ -21,14 +21,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
+  INSTRUCT_OPTION,
   canClose,
+  canInstruct,
   canReply,
   followUp,
   groupOf,
   groupSuggestions,
   hasSession,
   latestStep,
-  maxReplyText,
+  maxWordsText,
 } from '../suggestions-protocol';
 import type {
   ProgressEntry,
@@ -60,28 +62,50 @@ function runOption(suggestion: Suggestion): string | null {
   return suggestion.choices.find((c) => c.id !== 'dismiss' && c.id !== ADD_ITEM_OPTION)?.id ?? null;
 }
 
+/** How long the typed words rest before the preview asks again: it follows the typing. */
+const previewRestMs = 300;
+
 /**
- * What the run will use: the skills and the preferences the agent lists for the option, the same
- * list its prompt carries. Nothing is shown while the agent has not answered or cannot.
+ * What the run will use: the folder it works in, and the skills and the preferences the agent
+ * lists for the option, the same list its prompt carries. For the words the person is typing it
+ * follows them, once they rest: a link in them can change the folder. Nothing is shown while the
+ * agent has not answered or cannot.
  */
-function RunPreview({ id, option }: { readonly id: string; readonly option: string }): ReactNode {
+function RunPreview({
+  id,
+  option,
+  instruction,
+}: {
+  readonly id: string;
+  readonly option: string;
+  /** The words typed so far, for the option `instruct`; `undefined` for any other. */
+  readonly instruction?: string;
+}): ReactNode {
   const [uses, setUses] = useState<SuggestionUses | null>(null);
   const [place, setPlace] = useState<SuggestionPlace | null>(null);
   useEffect(() => {
     let current = true;
-    void window.constructAgent
-      .previewSuggestion(id, option)
-      .then((result) => {
-        if (current && result.ok) {
-          setUses(result.uses);
-          setPlace(result.place);
-        }
-      })
-      .catch(() => undefined);
+    const ask = (): void => {
+      void window.constructAgent
+        .previewSuggestion(id, option, instruction)
+        .then((result) => {
+          if (current && result.ok) {
+            setUses(result.uses);
+            setPlace(result.place);
+          }
+        })
+        .catch(() => undefined);
+    };
+    // The one that is shown stays until the next answer comes, so typing does not make it blink.
+    const timer = window.setTimeout(
+      ask,
+      instruction === undefined || instruction === '' ? 0 : previewRestMs,
+    );
     return () => {
       current = false;
+      window.clearTimeout(timer);
     };
-  }, [id, option]);
+  }, [id, option, instruction]);
   if (uses === null) {
     return null;
   }
@@ -136,22 +160,57 @@ function RunPreview({ id, option }: { readonly id: string; readonly option: stri
   );
 }
 
-/** The one field of a finished suggestion: Enter sends, Shift+Enter is a new line. */
-function ReplyField({
+/**
+ * The one field of a card, with its label above and a line under it: what to change about a
+ * finished run, or what to do about a suggestion that offers nothing to run. A card shows one of
+ * the two, so they share the words it keeps. Enter sends, Shift+Enter is a new line. `children` are
+ * what sits under the line, such as Close.
+ */
+function WordsField({
   id,
+  field,
+  label,
+  placeholder,
+  hint,
   draft,
   onDraft,
-  onReply,
+  onSend,
+  refocus,
+  onRefocused,
+  children,
 }: {
   readonly id: string;
-  /** Kept by the page, so a reply the agent refuses comes back with its text. */
+  readonly field: 'reply' | 'instruction';
+  readonly label: string;
+  readonly placeholder: string;
+  readonly hint: string;
+  /** Kept by the page, so words the agent refuses come back with their text. */
   readonly draft: string;
   readonly onDraft: (id: string, text: string) => void;
-  readonly onReply: (id: string, text: string) => void;
+  readonly onSend: (id: string, text: string) => void;
+  /**
+   * The field takes the keyboard focus when it is there, unless the person has put it on
+   * something else: a send hid the field while it ran, and the focus fell to the page.
+   */
+  readonly refocus: boolean;
+  readonly onRefocused: () => void;
+  readonly children?: ReactNode;
 }): ReactNode {
+  const fieldId = `suggestion-${id}-${field}`;
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!refocus) {
+      return;
+    }
+    const held = document.activeElement;
+    if (held === null || held === document.body) {
+      box.current?.focus();
+    }
+    onRefocused();
+  }, [refocus, onRefocused]);
   const send = (): void => {
     if (draft.trim() !== '') {
-      onReply(id, draft.trim());
+      onSend(id, draft.trim());
     }
   };
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -161,27 +220,40 @@ function ReplyField({
     }
   };
   return (
-    <InputGroup>
-      <InputGroupTextarea
-        id={`suggestion-${id}-reply`}
-        rows={2}
-        maxLength={maxReplyText}
-        value={draft}
-        onChange={(event) => {
-          onDraft(id, event.target.value);
-        }}
-        onKeyDown={onKeyDown}
-        placeholder={t('SuggestionsPage.ReplyPlaceholder')}
-      />
-      <InputGroupAddon align="block-end">
-        <Button
-          icon={<ArrowUp />}
-          aria-label={t('SuggestionsPage.Send')}
-          disabled={draft.trim() === ''}
-          onClick={send}
+    <div
+      className={styles.suggestionWords}
+      {...(field === 'reply' ? { 'data-reply': id } : { 'data-instruction': id })}
+    >
+      <Text typography="label" render={<label htmlFor={fieldId} />}>
+        {label}
+      </Text>
+      <InputGroup>
+        <InputGroupTextarea
+          id={fieldId}
+          ref={box}
+          rows={2}
+          maxLength={maxWordsText}
+          value={draft}
+          onChange={(event) => {
+            onDraft(id, event.target.value);
+          }}
+          onKeyDown={onKeyDown}
+          placeholder={placeholder}
         />
-      </InputGroupAddon>
-    </InputGroup>
+        <InputGroupAddon align="block-end">
+          <Button
+            icon={<ArrowUp />}
+            aria-label={t('SuggestionsPage.Send')}
+            disabled={draft.trim() === ''}
+            onClick={send}
+          />
+        </InputGroupAddon>
+      </InputGroup>
+      <Text typography="meta" tone="muted">
+        {hint}
+      </Text>
+      {children}
+    </div>
   );
 }
 
@@ -544,7 +616,10 @@ function SuggestionDetail({
   onChoose,
   draft,
   onDraft,
+  refocus,
+  onRefocused,
   onReply,
+  onInstruct,
   onOpenThing,
   progress,
   stepsSupported,
@@ -554,6 +629,10 @@ function SuggestionDetail({
   readonly stepsSupported: boolean;
   readonly draft: string;
   readonly onDraft: (id: string, text: string) => void;
+  /** The field of the card is to take the keyboard focus, once it is there. */
+  readonly refocus: boolean;
+  readonly onRefocused: () => void;
+  readonly onInstruct: (id: string, text: string) => void;
   readonly failure: string | null;
   readonly settleFailure: string | null;
   readonly onBack: () => void;
@@ -651,19 +730,23 @@ function SuggestionDetail({
       )}
       {next !== null && <RunPreview id={suggestion.id} option={next.id} />}
       {canReply(suggestion) && (
-        <div className={styles.suggestionReply} data-reply={suggestion.id}>
-          <Text typography="label" render={<label htmlFor={`suggestion-${suggestion.id}-reply`} />}>
-            {t('SuggestionsPage.ReplyLabel')}
-          </Text>
-          <ReplyField id={suggestion.id} draft={draft} onDraft={onDraft} onReply={onReply} />
-          <Text typography="meta" tone="muted">
-            {t(
-              suggestion.run?.status === 'failed'
-                ? 'SuggestionsPage.ReplyHint.Failed'
-                : 'SuggestionsPage.ReplyHint',
-            )}
-          </Text>
-          <div className={styles.suggestionReplyActions}>
+        <WordsField
+          id={suggestion.id}
+          field="reply"
+          label={t('SuggestionsPage.ReplyLabel')}
+          placeholder={t('SuggestionsPage.ReplyPlaceholder')}
+          hint={t(
+            suggestion.run?.status === 'failed'
+              ? 'SuggestionsPage.ReplyHint.Failed'
+              : 'SuggestionsPage.ReplyHint',
+          )}
+          draft={draft}
+          onDraft={onDraft}
+          onSend={onReply}
+          refocus={refocus}
+          onRefocused={onRefocused}
+        >
+          <div className={styles.suggestionWordsActions}>
             {canClose(suggestion) && (
               <Button
                 variant="outline"
@@ -677,7 +760,7 @@ function SuggestionDetail({
             )}
             <ContinueInClaude id={suggestion.id} status={suggestion.run?.status ?? ''} />
           </div>
-        </div>
+        </WordsField>
       )}
       {!canReply(suggestion) && group !== 'running' && hasSession(suggestion) && (
         <ContinueInClaude id={suggestion.id} status={suggestion.run?.status ?? ''} />
@@ -686,6 +769,22 @@ function SuggestionDetail({
         <Alert variant="destructive" role="alert">
           {t('SuggestionsPage.SettleFailed', { reason: settleFailure })}
         </Alert>
+      )}
+      {canInstruct(suggestion) && (
+        <WordsField
+          id={suggestion.id}
+          field="instruction"
+          label={t('SuggestionsPage.Instruct')}
+          placeholder={t('SuggestionsPage.InstructPlaceholder')}
+          hint={t('SuggestionsPage.Instruct.Hint')}
+          draft={draft}
+          onDraft={onDraft}
+          onSend={onInstruct}
+          refocus={refocus}
+          onRefocused={onRefocused}
+        >
+          <RunPreview id={suggestion.id} option={INSTRUCT_OPTION} instruction={draft.trim()} />
+        </WordsField>
       )}
       {group === 'new' && choices.length > 0 && (
         <ul className={styles.suggestionOptions} aria-label={t('SuggestionsPage.Options')}>
@@ -844,6 +943,9 @@ export function SuggestionsPage({
   onClose,
   onChoose,
   onReply,
+  onInstruct,
+  drafts,
+  onDraft,
   onOpenThing,
 }: {
   readonly state: SuggestionsState;
@@ -851,24 +953,31 @@ export function SuggestionsPage({
   readonly onClose: (id: string) => void;
   readonly onChoose: (id: string, option: string) => void;
   readonly onReply: (id: string, text: string) => Promise<boolean>;
+  /** Answers true when the run of the words ended well. */
+  readonly onInstruct: (id: string, text: string) => Promise<boolean>;
+  /** The words typed in the card fields, kept by the app so they survive leaving the page. */
+  readonly drafts: Readonly<Record<string, string>>;
+  readonly onDraft: (id: string, text: string) => void;
   readonly onOpenThing: (id: string) => void;
 }): ReactNode {
-  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  // The card whose field is to have the keyboard focus again: its words were refused or its run
+  // failed, and the field comes back without the focus the Send had.
+  const [refocus, setRefocus] = useState<string | null>(null);
   const [tab, setTab] = useState<SuggestionGroup>('new');
   const [openId, setOpenId] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const place = useRef<number | null>(null);
-  const setDraft = (id: string, text: string): void => {
-    setDrafts((current) => ({ ...current, [id]: text }));
-  };
-  // The text stays until the agent has taken the reply, so a refused one can be sent again.
-  const reply = (id: string, text: string): void => {
-    void onReply(id, text).then((taken) => {
-      if (taken) {
-        setDraft(id, '');
-      }
-    });
-  };
+  const keeping =
+    (send: (id: string, text: string) => Promise<boolean>) =>
+    (id: string, text: string): void => {
+      void send(id, text).then((taken) => {
+        if (!taken) {
+          setRefocus(id);
+        }
+      });
+    };
+  const reply = keeping(onReply);
+  const instruct = keeping(onInstruct);
   const groups = groupSuggestions(state.kind === 'ready' ? state.suggestions : []);
   const opened =
     state.kind === 'ready' && openId !== null
@@ -905,9 +1014,11 @@ export function SuggestionsPage({
   }, [listShown]);
   const open = (id: string): void => {
     place.current = scroller(listRef.current)?.scrollTop ?? null;
+    setRefocus(null);
     setOpenId(id);
   };
   const back = (): void => {
+    setRefocus(null);
     setOpenId(null);
   };
   if (opened !== null) {
@@ -934,8 +1045,13 @@ export function SuggestionsPage({
         onClose={onClose}
         onChoose={onChoose}
         draft={drafts[opened.id] ?? ''}
-        onDraft={setDraft}
+        onDraft={onDraft}
+        refocus={refocus === opened.id}
+        onRefocused={() => {
+          setRefocus(null);
+        }}
         onReply={reply}
+        onInstruct={instruct}
         onOpenThing={onOpenThing}
         progress={feed.steps[opened.id]}
         stepsSupported={feed.supported}

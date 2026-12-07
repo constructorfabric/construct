@@ -6,6 +6,11 @@ import { createReadOrder } from './read-order';
 /** How often the app asks for the suggestions while the agent runs, so the count stays current. */
 const pollMs = 5000;
 
+/** What the agent answers to words of the person: a reply, or an instruction that ran. */
+type WordsResult =
+  | { readonly ok: true; readonly failed?: boolean }
+  | { readonly ok: false; readonly error: string };
+
 /**
  * Whether the agent can be asked: not known yet (the app has not heard from it, or could not tell),
  * yes, or no (it is stopped).
@@ -35,10 +40,21 @@ export interface Suggestions {
   readonly newCount: number;
   readonly dismiss: (id: string) => void;
   readonly close: (id: string) => void;
-  /** Answers true when the agent took the reply, so the caller can drop the text it kept. */
+  /** Answers true when the agent took the reply; its draft is dropped then. */
   readonly reply: (id: string, text: string) => Promise<boolean>;
+  /**
+   * Has the agent do what the person typed, for a suggestion with no option to run. Answers true
+   * when the run ended well; its draft is dropped then.
+   */
+  readonly instruct: (id: string, text: string) => Promise<boolean>;
   /** Runs an option of a suggestion (or keeps it in Memory); the agent answers when it is done. */
   readonly choose: (id: string, option: string) => void;
+  /**
+   * The words typed in the field of each card and not yet taken, kept here so they stay when the
+   * page is left and opened again. A card has one field at a time, so one text.
+   */
+  readonly drafts: Readonly<Record<string, string>>;
+  readonly setDraft: (id: string, text: string) => void;
 }
 
 export function useSuggestions(agent: AgentReach): Suggestions {
@@ -144,17 +160,19 @@ export function useSuggestions(agent: AgentReach): Suggestions {
     },
     [read],
   );
-  const reply = useCallback(
-    async (id: string, text: string): Promise<boolean> => {
+  /** Sends words to the agent for a suggestion, and shows it running until the run has ended. */
+  const send = useCallback(
+    async (id: string, ask: () => Promise<WordsResult>): Promise<WordsResult> => {
       setState((current) =>
         current.kind === 'ready'
           ? { ...current, settleFailed: null, replying: new Set(current.replying).add(id) }
           : current,
       );
       // The answer comes when the run has ended; the polling shows it running meanwhile.
-      const result = await window.constructAgent
-        .replyToSuggestion(id, text)
-        .catch(() => ({ ok: false as const, error: 'the app could not ask the agent' }));
+      const result = await ask().catch(() => ({
+        ok: false as const,
+        error: 'the app could not ask the agent',
+      }));
       setState((current) =>
         current.kind === 'ready'
           ? { ...current, settleFailed: result.ok ? null : { id, reason: result.error } }
@@ -170,9 +188,44 @@ export function useSuggestions(agent: AgentReach): Suggestions {
         replying.delete(id);
         return { ...current, replying };
       });
-      return result.ok;
+      return result;
     },
     [read],
+  );
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const setDraft = useCallback((id: string, text: string): void => {
+    setDrafts((current) => ({ ...current, [id]: text }));
+  }, []);
+  // The text stays until the agent has taken the words, and a run of them has ended well, so a
+  // refused or failed try can be sent again without retyping.
+  const keeping = useCallback(
+    async (id: string, taken: Promise<boolean>): Promise<boolean> => {
+      const done = await taken;
+      if (done) {
+        setDraft(id, '');
+      }
+      return done;
+    },
+    [setDraft],
+  );
+  const reply = useCallback(
+    (id: string, text: string): Promise<boolean> =>
+      keeping(
+        id,
+        send(id, () => window.constructAgent.replyToSuggestion(id, text)).then((r) => r.ok),
+      ),
+    [send, keeping],
+  );
+  const instruct = useCallback(
+    (id: string, text: string): Promise<boolean> =>
+      keeping(
+        id,
+        // A run that failed says so on the card; the words stay, so the next try needs no retyping.
+        send(id, () => window.constructAgent.instructSuggestion(id, text)).then(
+          (r) => r.ok && r.failed !== true,
+        ),
+      ),
+    [send, keeping],
   );
   const choosing = useRef(new Set<string>());
   const choose = useCallback(
@@ -219,5 +272,5 @@ export function useSuggestions(agent: AgentReach): Suggestions {
     [state],
   );
   const newCount = shown.kind === 'ready' ? countNew(shown.suggestions) : 0;
-  return { state: shown, newCount, dismiss, close, reply, choose };
+  return { state: shown, newCount, dismiss, close, reply, instruct, choose, drafts, setDraft };
 }

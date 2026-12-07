@@ -51,6 +51,7 @@ import {
   SUGGESTIONS_CLOSE_CHANNEL,
   SUGGESTIONS_CONTINUE_CHANNEL,
   SUGGESTIONS_DISMISS_CHANNEL,
+  SUGGESTIONS_INSTRUCT_CHANNEL,
   SUGGESTIONS_LIST_CHANNEL,
   SUGGESTIONS_PREVIEW_CHANNEL,
   SUGGESTIONS_PROGRESS_CHANNEL,
@@ -372,8 +373,13 @@ function startApp(): void {
     ipcMain.handle(SUGGESTIONS_CHOOSE_CHANNEL, (_event, id: unknown, option: unknown) =>
       suggestions.choose(id, option),
     );
-    ipcMain.handle(SUGGESTIONS_PREVIEW_CHANNEL, (_event, id: unknown, option: unknown) =>
-      suggestions.preview(id, option),
+    ipcMain.handle(SUGGESTIONS_INSTRUCT_CHANNEL, (_event, id: unknown, instruction: unknown) =>
+      suggestions.instruct(id, instruction),
+    );
+    ipcMain.handle(
+      SUGGESTIONS_PREVIEW_CHANNEL,
+      (_event, id: unknown, option: unknown, instruction: unknown) =>
+        suggestions.preview(id, option, instruction),
     );
     ipcMain.handle(SUGGESTIONS_REPLY_CHANNEL, (_event, id: unknown, reply: unknown) =>
       suggestions.reply(id, reply),

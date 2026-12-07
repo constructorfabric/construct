@@ -1837,18 +1837,24 @@
   padding: var(--space-3);
 }
 
-.suggestionReply {
+.suggestionWords {
   display: grid;
   gap: var(--space-3);
   justify-items: start;
   margin-top: var(--space-3);
 }
 
-.suggestionReply > :first-child {
+.suggestionWords > :first-child {
   width: 100%;
 }
 
-.suggestionReplyActions {
+.suggestionWords > .runPreview {
+  box-sizing: border-box;
+  margin: 0;
+  width: 100%;
+}
+
+.suggestionWordsActions {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
@@ -1863,7 +1869,7 @@
   margin-top: var(--space-3);
 }
 
-.suggestionReplyActions .continueClaude {
+.suggestionWordsActions .continueClaude {
   margin-top: 0;
 }
 

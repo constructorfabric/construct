@@ -39,11 +39,20 @@ printf 'suggestion-preview {"id":"<id>","option":"do_it"}\n' | nc -U "$sock"
 # what the buttons send: answers when the run has ended
 printf 'suggestion-run {"id":"<id>","option":"do_it"}\n' | nc -U "$sock"
 printf 'suggestion-reply {"id":"<id>","reply":"<your reply>"}\n' | nc -U "$sock"
+
+# a suggestion that has nothing to run (only `add_item` and `dismiss`): run what you type
+printf 'suggestion-run {"id":"<id>","option":"instruct","instruction":"<what to do>"}\n' | nc -U "$sock"
+printf 'suggestion-preview {"id":"<id>","option":"instruct","instruction":"<what you have typed so far>"}\n' | nc -U "$sock"
 ```
 
 `<id>` is the 16 characters in the `id` field of a suggestion. The `option` is one of `do_it`,
-`create_task`, `add_item`, `implement` and `dismiss`; a suggestion lists the ones it has in `choices`. When a
-run ends, its final message is in `run.message` of the answer.
+`create_task`, `add_item`, `implement` and `dismiss`; a suggestion lists the ones it has in `choices`. A sixth
+value, `instruct`, is in no `choices`: it is the option of what you type for a suggestion whose `choices`
+hold nothing to run, and it is the only one that takes an `instruction` (the other options take none, and
+`instruct` needs one). The instruction is up to 4000 characters, as is a reply. A link in it counts as a link
+of the request for the folder the run uses, so `suggestion-preview` with the words typed so far says
+where they would run. A suggestion that has an option to run does not take one, and one that has a finished
+run takes a reply instead. When a run ends, its final message is in `run.message` of the answer.
 
 The log is `~/Library/Logs/construct-agent.log`. A line `suggestions: 1 turns, 1 new, ...` says that a
 message was looked at and one new suggestion was made. The text of a window is never in the log.
