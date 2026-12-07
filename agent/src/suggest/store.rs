@@ -3,7 +3,8 @@
 //! A suggestion holds a quote of what the person's records said, so the file stays on this
 //! computer and `memory-erase` removes it (see the impl of [`OwnStore`] on [`Suggester`]).
 //! Dismissed and closed suggestions stay in the file, so the same request seen again does not
-//! come back.
+//! come back. A request the finder reads is kept [held](State::Held), in no list and no count,
+//! until the records that follow show the person has moved on; a restart keeps it as it was.
 
 use std::fs;
 use std::io;
@@ -38,6 +39,11 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
+    /// A request the finder read, kept back: it is in no list and no count. The records that
+    /// follow settle it: the person answers or does it (it is closed and never shown), or goes on
+    /// to other work (it is released, and is open from then on). There is no waiting time: with
+    /// nothing else read it stays held. A suggestion the person asked for themselves is never held.
+    Held,
     #[default]
     Open,
     /// The person said no. It does not come back.
@@ -332,6 +338,17 @@ impl Suggestions {
         open
     }
 
+    /// The requests held back, oldest first. They are in no list the person sees.
+    #[must_use]
+    pub fn held_ones(&self) -> Vec<Suggestion> {
+        lock(&self.inner)
+            .list
+            .iter()
+            .filter(|s| s.state == State::Held)
+            .cloned()
+            .collect()
+    }
+
     /// The suggestions the page lists, newest first: the open ones and the ones Construct did.
     #[must_use]
     pub fn listed(&self) -> Vec<Suggestion> {
@@ -351,8 +368,9 @@ impl Suggestions {
         lock(&self.inner).epoch
     }
 
-    /// Adds `suggestion` when none with its id is kept. `epoch` is what [`Self::epoch`] said when
-    /// the pass began.
+    /// Adds `suggestion` when none with its id is kept, in the state it has: the finder gives a
+    /// request [`State::Held`]; one the person asked for themselves is given [`State::Open`] and is
+    /// a suggestion at once. `epoch` is what [`Self::epoch`] said when the pass began.
     ///
     /// # Errors
     /// When the file cannot be written; nothing is then changed.
@@ -374,7 +392,7 @@ impl Suggestions {
         Ok(Put::Added)
     }
 
-    /// Notes that the open suggestion `id` was seen again in another place.
+    /// Notes that the open or held suggestion `id` was seen again in another place.
     ///
     /// # Errors
     /// When the file cannot be written.
@@ -385,7 +403,11 @@ impl Suggestions {
                 .also
                 .iter()
                 .any(|a| (&a.source, &a.session) == (&seen.source, &seen.session));
-            if s.state == State::Open && !here && !known && s.also.len() < MAX_ALSO {
+            if matches!(s.state, State::Open | State::Held)
+                && !here
+                && !known
+                && s.also.len() < MAX_ALSO
+            {
                 s.also.push(seen);
                 true
             } else {
@@ -395,15 +417,15 @@ impl Suggestions {
         .map(|_| ())
     }
 
-    /// Overwrites the open suggestion `id` in place with what a later record says it asks now:
-    /// its text, the line of what would be done, the quote and the record it came from. Its
+    /// Overwrites the open or held suggestion `id` in place with what a later record says it asks
+    /// now: its text, the line of what would be done, the quote and the record it came from. Its
     /// options, links and run stay. Returns whether anything changed.
     ///
     /// # Errors
     /// When the file cannot be written.
     pub fn rewrite(&self, epoch: u64, id: &str, with: Suggestion) -> io::Result<bool> {
         self.change(epoch, id, |s| {
-            if s.state != State::Open || s.run.is_some() {
+            if !matches!(s.state, State::Open | State::Held) || s.run.is_some() {
                 return false;
             }
             let same = s.what == with.what && s.line == with.line;
@@ -445,6 +467,37 @@ impl Suggestions {
             true
         })?;
         Ok(if changed { done } else { None })
+    }
+
+    /// Releases the held request `id`: it is open from then on, and in the lists. Returns whether
+    /// one was held.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn release(&self, epoch: u64, id: &str) -> io::Result<bool> {
+        self.change(epoch, id, |s| {
+            if s.state != State::Held {
+                return false;
+            }
+            s.state = State::Open;
+            true
+        })
+    }
+
+    /// Closes the held request `id` before it was ever shown: the person answered or did it, or it
+    /// is not relevant any more. It is in no list, and stays in the file so the same request does
+    /// not come back. Returns whether one was held.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn close_held(&self, epoch: u64, id: &str) -> io::Result<bool> {
+        self.change(epoch, id, |s| {
+            if s.state != State::Held {
+                return false;
+            }
+            s.state = State::Irrelevant;
+            true
+        })
     }
 
     /// Closes the open suggestion `id` as kept in the profile, with `links` (the things as the
@@ -575,13 +628,15 @@ impl Suggestions {
         .map(|_| ())
     }
 
-    /// Notes that the suggestion `id` is about `task`, when it has none yet: its options then
+    /// Notes that the open or held suggestion `id` is about `task`, when it has none yet: its options then
     /// offer Implement it and not Create a task. Returns whether it was changed.
     ///
     /// # Errors
     /// When the file cannot be written.
     pub fn set_task(&self, epoch: u64, id: &str, task: &Task) -> io::Result<bool> {
-        self.change(epoch, id, |s| s.state == State::Open && take_task(s, task))
+        self.change(epoch, id, |s| {
+            matches!(s.state, State::Open | State::Held) && take_task(s, task)
+        })
     }
 
     /// The id of the suggestion, in any state, that is about `task`: the same task is the same

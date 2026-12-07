@@ -117,6 +117,7 @@ impl Rig {
             tools: Vec::new(),
         });
         suggest.pass().await;
+        suggest_support::show_held(&suggest);
         let id = suggest.store().open_ones()[0].id.clone();
         Self {
             root,

@@ -240,6 +240,7 @@ impl Rig {
             tools: Vec::new(),
         });
         suggest.pass().await;
+        suggest_support::show_held(&suggest);
         Self {
             root,
             settings,
@@ -557,6 +558,7 @@ async fn the_name_the_profile_gives_the_person_is_told_to_the_answerer_and_is_th
             tools: Vec::new(),
         });
         suggest.pass().await;
+        suggest_support::show_held(&suggest);
         assert_eq!(suggest.store().open_ones().len(), kept);
         let seen = finder.seen.lock().unwrap().clone();
         assert!(seen.contains("- name: kate"), "{seen}");

@@ -13,3 +13,12 @@ pub const NAME: &str = "Yehor Komarov";
 pub fn name_the_person(suggest: &Suggester) {
     suggest.set_user(vec![NAME.to_owned()]);
 }
+
+/// Shows every request the finder holds, as the records of a person who went on to other work
+/// would: these tests are about what a suggestion does once it is shown.
+pub fn show_held(suggest: &Suggester) {
+    let store = suggest.store();
+    for held in store.held_ones() {
+        assert!(store.release(store.epoch(), &held.id).unwrap());
+    }
+}

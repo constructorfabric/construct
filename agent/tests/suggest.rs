@@ -25,7 +25,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 mod suggest_support;
-use suggest_support::{NAME, name_the_person};
+use suggest_support::{NAME, name_the_person, show_held};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -34,6 +34,8 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct Fake {
     says: Mutex<Vec<Answer>>,
     asked: Mutex<Vec<String>>,
+    /// The instructions of each call, in order.
+    systems: Mutex<Vec<String>>,
     /// Run when a call comes in, before it answers.
     during: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
@@ -57,7 +59,8 @@ impl Fake {
 
 #[async_trait]
 impl Ask for Fake {
-    async fn ask(&self, _system: &str, user: &str) -> Answer {
+    async fn ask(&self, system: &str, user: &str) -> Answer {
+        self.systems.lock().unwrap().push(system.to_owned());
         self.asked.lock().unwrap().push(user.to_owned());
         if let Some(run) = self.during.lock().unwrap().as_ref() {
             run();
@@ -201,9 +204,15 @@ async fn a_request_of_a_colleague_gives_one_suggestion_with_its_options() {
         Outcome {
             asked: 1,
             added: 1,
+            held: 1,
             ..Outcome::default()
         }
     );
+    // A request is held when it is read: it is in no list.
+    assert!(rig.suggest.store().open_ones().is_empty());
+    assert!(rig.suggest.store().listed().is_empty());
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+    show_held(&rig.suggest);
     let list = rig.suggest.store().open_ones();
     assert_eq!(list.len(), 1);
     let s = &list[0];
@@ -235,7 +244,7 @@ async fn a_quote_that_is_not_in_the_record_is_replaced_by_the_start_of_the_recor
     rig.suggest.offer(&turn("claude-code", "s1", 5, ASK));
     rig.fake.says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "words the model made up")] }));
     rig.suggest.pass().await;
-    assert_eq!(rig.suggest.store().open_ones()[0].quote, ASK);
+    assert_eq!(rig.suggest.store().held_ones()[0].quote, ASK);
 }
 
 #[tokio::test]
@@ -377,6 +386,7 @@ async fn a_dismissed_suggestion_does_not_come_back() {
         &json!({ "suggestions": [request(0, "Anna", "Send the Q3 numbers by Friday", "Q3")] }),
     );
     rig.suggest.pass().await;
+    show_held(&rig.suggest);
     let id = rig.suggest.store().all()[0].id.clone();
     let line = rig.suggest.settle_line(&id, State::Dismissed);
     assert!(line.contains("\"dismissed\""), "{line}");
@@ -523,6 +533,9 @@ async fn the_commands_list_the_open_suggestions() {
         .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
     rig.suggest.pass().await;
     let listed: Value = serde_json::from_str(&rig.suggest.list_line()).unwrap();
+    assert!(listed["suggestions"].as_array().unwrap().is_empty());
+    show_held(&rig.suggest);
+    let listed: Value = serde_json::from_str(&rig.suggest.list_line()).unwrap();
     assert_eq!(listed["suggestions"].as_array().unwrap().len(), 1);
     let id = listed["suggestions"][0]["id"].as_str().unwrap().to_owned();
     let closed: Value = serde_json::from_str(&rig.suggest.settle_line(&id, State::Closed)).unwrap();
@@ -629,7 +642,8 @@ async fn a_verdict_needs_a_known_open_suggestion_a_known_verdict_and_a_later_rec
         { "id": idea_id, "by": 9 },
     ] }));
     assert_eq!(rig.suggest.pass().await.closed, 0);
-    assert_eq!(states(&rig), [State::Open, State::Open, State::Dismissed]);
+    // The request is held: a verdict judges it as it judges an open one.
+    assert_eq!(states(&rig), [State::Open, State::Held, State::Dismissed]);
 
     // A later record closes an idea.
     rig.suggest.offer(&turn(
@@ -721,7 +735,8 @@ async fn a_changed_request_overwrites_the_suggestion_and_is_not_a_second_one() {
     let now = &all[1];
     assert_eq!(now.id, request_id);
     assert_eq!(now.what, "Send the Q3 numbers by Monday");
-    assert_eq!(now.state, State::Open);
+    // Still held: a record that changes the request does not show it.
+    assert_eq!(now.state, State::Held);
     assert_eq!(now.choices, first.choices);
 
     // A repeat that does not say it changed leaves the text as it is.
@@ -791,6 +806,14 @@ async fn settling_what_is_not_open_is_an_error_and_counts_nothing() {
         .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
     rig.suggest.pass().await;
     let id = rig.suggest.store().all()[0].id.clone();
+    // A held request is not shown, so the person cannot settle it.
+    assert!(
+        rig.suggest
+            .settle_line(&id, State::Dismissed)
+            .contains("no open suggestion")
+    );
+    assert_eq!(rig.suggest.store().all()[0].state, State::Held);
+    show_held(&rig.suggest);
     assert!(
         rig.suggest
             .settle_line(&id, State::Dismissed)
@@ -840,9 +863,9 @@ async fn a_suggestion_that_cannot_be_written_is_counted_as_not_kept() {
 }
 
 #[tokio::test]
-async fn the_answerer_is_shown_every_open_suggestion_and_the_newest_settled_ones() {
+async fn the_answerer_is_shown_every_held_suggestion_and_the_newest_settled_ones() {
     let rig = Rig::new();
-    // 70 open requests, one pass each would be slow: one answer gives ten at most, so go in steps.
+    // 70 held requests, one pass each would be slow: one answer gives ten at most, so go in steps.
     for round in 0..7 {
         rig.suggest.offer(&turn("claude-code", "s1", 8, ASK));
         let items: Vec<Value> = (0..10)
@@ -851,7 +874,7 @@ async fn the_answerer_is_shown_every_open_suggestion_and_the_newest_settled_ones
         rig.fake.says(&json!({ "suggestions": items }));
         rig.suggest.pass().await;
     }
-    assert_eq!(rig.suggest.store().open_ones().len(), 70);
+    assert_eq!(rig.suggest.store().held_ones().len(), 70);
     let oldest = rig.suggest.store().all()[0].id.clone();
     rig.suggest.offer(&turn("claude-code", "s1", 1, "One more"));
     rig.suggest.pass().await;
@@ -876,6 +899,10 @@ async fn all_gives_the_open_ones_newest_first_and_hides_the_dismissed_and_the_ir
         request(0, "Anna", "Third ask", "Q3"),
     ] }));
     rig.suggest.pass().await;
+    // A held request is in no list.
+    let all: Value = serde_json::from_str(&rig.suggest.all_line()).unwrap();
+    assert!(all["suggestions"].as_array().unwrap().is_empty());
+    show_held(&rig.suggest);
     let found: Vec<String> = rig
         .suggest
         .store()
@@ -960,6 +987,7 @@ fn the_commands_are_served_over_the_socket() {
     rig.fake
         .says(&json!({ "suggestions": [request(0, "Anna", "Send the numbers", "Q3")] }));
     rt.block_on(rig.suggest.pass());
+    show_held(&rig.suggest);
     let path = rig.root.join("run").join("agent.sock");
     let server = Server::bind(&path)
         .unwrap()
@@ -1022,6 +1050,16 @@ async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
         ),
         (json!(1), json!(1), json!(0))
     );
+    // A request is held back: one held, none shown, none released.
+    assert_eq!(
+        (
+            last["held"].clone(),
+            last["released"].clone(),
+            last["held_now"].clone(),
+            status()["held_now"].clone()
+        ),
+        (json!(1), json!(0), json!(1), json!(1))
+    );
 
     // The same one again: a known one.
     rig.suggest.offer(&turn("claude-code", "s1", 7, &ask));
@@ -1065,6 +1103,7 @@ async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
     assert_eq!(
         shown["totals"],
         json!({ "passes": 5, "asked": 4, "new": 1, "known": 1, "closed": 0,
+                "held": 1, "released": 0, "closed_held": 0,
                 "unreadable": 1, "missing": 1, "dropped": 0 })
     );
     let text = shown.to_string();
@@ -1100,6 +1139,9 @@ fn the_status_of_the_agent_carries_the_suggestions_part() {
     )
     .unwrap();
     assert_eq!(status["suggestions"]["last"]["new"], 1);
+    // The status says how many are held, as numbers.
+    assert_eq!(status["suggestions"]["last"]["held"], 1);
+    assert_eq!(status["suggestions"]["held_now"], 1);
     assert_eq!(status["suggestions"]["totals"]["passes"], 1);
 }
 
@@ -1154,7 +1196,7 @@ async fn a_window_text_reaches_the_answerer_whole_and_gives_a_suggestion_with_it
     assert!(records.contains(
         "window text, Google Chrome, \"ATL-7 Q3 numbers\" <https://tracker.example/issue/ATL-7>:"
     ));
-    let s = &rig.suggest.store().open_ones()[0];
+    let s = &rig.suggest.store().held_ones()[0];
     assert_eq!((s.kind, s.from.as_str()), (Kind::Request, "Anna Petrova"));
     assert_eq!(s.source, SCREEN_TEXT);
     assert_eq!(
@@ -1229,7 +1271,7 @@ async fn the_records_of_one_pass_go_in_as_many_calls_as_their_size_needs_and_eac
     let outcome = rig.suggest.pass().await;
     assert_eq!((outcome.asked, outcome.added), (5, 1));
     assert_eq!(rig.fake.calls(), 3);
-    assert_eq!(rig.suggest.store().open_ones()[0].session, "s3");
+    assert_eq!(rig.suggest.store().held_ones()[0].session, "s3");
     // Nothing is left for the next pass.
     assert_eq!(rig.suggest.pass().await, Outcome::default());
 }
@@ -1275,7 +1317,9 @@ async fn the_same_request_read_in_two_windows_is_one_suggestion_seen_in_both() {
     rig.fake.says(&json!({ "suggestions": [item] }));
     let second = rig.suggest.pass().await;
     assert_eq!((second.added, second.known), (0, 1));
-    let list = rig.suggest.store().open_ones();
+    // Seen in both places and still held: it is the same request, and the person still has it.
+    assert!(rig.suggest.store().open_ones().is_empty());
+    let list = rig.suggest.store().held_ones();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].also.len(), 1);
     assert!(list[0].also[0].session.starts_with("Slack"));
@@ -1309,7 +1353,7 @@ async fn a_text_kept_by_the_store_reaches_the_suggester_and_a_blank_one_does_not
         .says(&json!({ "suggestions": [request(0, "Anna", "Send the Q3 numbers", "Q3 numbers")] }));
     let outcome = rig.suggest.pass().await;
     assert_eq!((outcome.asked, outcome.added), (1, 1));
-    assert_eq!(rig.suggest.store().open_ones()[0].source, SCREEN_TEXT);
+    assert_eq!(rig.suggest.store().held_ones()[0].source, SCREEN_TEXT);
 }
 
 /// A turn said `hours` before the person's now, which is 23:00 of 6 December.
@@ -1344,7 +1388,7 @@ async fn a_message_dated_before_today_gives_none_and_one_of_today_or_with_no_dat
         rig.fake.says(&json!({ "suggestions": [item] }));
         assert_eq!(rig.suggest.pass().await.added, 1);
     }
-    assert_eq!(rig.suggest.store().open_ones().len(), 2);
+    assert_eq!(rig.suggest.store().held_ones().len(), 2);
 }
 
 #[tokio::test]
@@ -1390,6 +1434,7 @@ async fn a_suggestion_open_since_yesterday_stays_open_after_a_pass_with_nothing_
     rig.fake
         .says(&json!({ "suggestions": [request(0, "Anna", "Send the Q3 numbers", "Q3")] }));
     rig.suggest.pass().await;
+    show_held(&rig.suggest);
     // Move it to yesterday in the file, then a pass of an unrelated record.
     let path = rig.file();
     let text = std::fs::read_to_string(&path).unwrap();
@@ -1460,7 +1505,7 @@ async fn a_request_to_the_person_by_name_gives_one_that_says_who_asks() {
     item["to"] = json!("Yehor");
     rig.fake.says(&json!({ "suggestions": [item] }));
     assert_eq!(rig.suggest.pass().await.added, 1);
-    let list = rig.suggest.store().open_ones();
+    let list = rig.suggest.store().held_ones();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].from, "Anna");
     assert_eq!(
@@ -1520,4 +1565,455 @@ async fn what_is_dropped_does_not_count_against_the_most_an_answer_may_add() {
     items.push(request(0, "Anna", "Send the Q3 numbers", "Q3"));
     rig.fake.says(&json!({ "suggestions": items }));
     assert_eq!(rig.suggest.pass().await.added, 1);
+}
+
+// What is held, and what the next records do to it.
+
+/// A request read from a window of `place` (an application and a title), `minutes_ago`, found by
+/// the finder and so held. Returns its id.
+async fn hold_from_window(rig: &Rig, application: &str, title: &str, minutes_ago: i64) -> String {
+    rig.windows_on();
+    rig.suggest
+        .offer_window(&window(application, title, minutes_ago, ASK));
+    rig.fake.says(&json!({ "suggestions": [request(
+        0, "Anna", "Send the Q3 numbers by Friday", "send me the Q3 numbers"
+    )] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.held, outcome.released), (1, 1, 0));
+    let held = rig.suggest.store().held_ones();
+    assert_eq!(held.len(), 1);
+    held[0].id.clone()
+}
+
+#[tokio::test]
+async fn a_request_that_is_found_is_held_in_no_list_and_a_restart_keeps_it_held() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    assert!(rig.suggest.store().open_ones().is_empty());
+    assert!(rig.suggest.store().listed().is_empty());
+    for line in [rig.suggest.list_line(), rig.suggest.all_line()] {
+        let listed: Value = serde_json::from_str(&line).unwrap();
+        assert!(
+            listed["suggestions"].as_array().unwrap().is_empty(),
+            "{line}"
+        );
+    }
+    // The page cannot act on what it does not show.
+    assert!(
+        rig.suggest
+            .settle_line(&id, State::Dismissed)
+            .contains("error")
+    );
+    assert!(rig.suggest.add_item(&id).is_err());
+    assert_eq!(rig.suggest.status()["held_now"], 1);
+    // A restart neither releases nor loses it; and a pass with nothing read changes nothing.
+    let again = rig.reopened();
+    assert_eq!(again.store().held_ones().len(), 1);
+    assert!(again.store().open_ones().is_empty());
+    assert_eq!(again.pass().await, Outcome::default());
+    assert_eq!(again.store().held_ones()[0].id, id);
+    assert_eq!(again.status()["held_now"], 1);
+}
+
+#[tokio::test]
+async fn a_held_request_stays_held_while_nothing_else_is_read_however_long_it_is() {
+    let rig = Rig::new();
+    hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    // The same window read again, and again: he still looks at it. No waiting time releases it.
+    for minutes_ago in [4, 3, 2] {
+        rig.suggest
+            .offer_window(&window("Zulip", "Presentation", minutes_ago, ASK));
+        rig.fake.says(&json!({}));
+        let outcome = rig.suggest.pass().await;
+        assert_eq!((outcome.released, outcome.closed), (0, 0));
+    }
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+    assert!(rig.suggest.store().open_ones().is_empty());
+    // A pass long after, by the clock, with nothing read, does not release it either.
+    let later = Rig::suggester(&rig.root, &rig.settings, &rig.fake);
+    later.set_clock(Arc::new(|| {
+        chrono::DateTime::parse_from_rfc3339("2026-12-06T23:59:00+02:00").unwrap()
+    }));
+    assert_eq!(later.pass().await, Outcome::default());
+    assert_eq!(later.store().held_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn a_record_of_another_place_about_other_work_releases_the_request_at_once() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    let held = rig.suggest.store().held_ones()[0].clone();
+    // The terminal is worked in.
+    rig.suggest.offer_window(&window(
+        "Terminal",
+        "claude — api",
+        1,
+        "Claude Code: refactoring the parser",
+    ));
+    rig.fake
+        .says(&json!({ "done": [{ "id": id, "by": 0, "verdict": "moved_on" }] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.released, outcome.closed, outcome.held), (1, 0, 0));
+    assert!(rig.suggest.store().held_ones().is_empty());
+    // It is shown now, with where it was seen and the words of the request.
+    let open = rig.suggest.store().open_ones();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].id, id);
+    assert_eq!(open[0].source, SCREEN_TEXT);
+    assert_eq!(open[0].session, held.session);
+    assert!(open[0].session.starts_with("Zulip"));
+    assert_eq!(open[0].quote, "send me the Q3 numbers");
+    assert_eq!(open[0].choices, held.choices);
+    let status = rig.suggest.status();
+    assert_eq!(status["last"]["released"], 1);
+    assert_eq!(status["last"]["held_now"], 0);
+    assert_eq!(status["totals"]["held"], 1);
+    assert_eq!(status["totals"]["released"], 1);
+    // It is open on the disk too.
+    assert_eq!(rig.reopened().store().open_ones().len(), 1);
+    // A released request is judged as an open one: a later answer closes it.
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 0, "I sent Anna the Q3 numbers"));
+    rig.fake
+        .says(&json!({ "done": [{ "id": id, "by": 0, "verdict": "done" }] }));
+    assert_eq!(rig.suggest.pass().await.closed, 1);
+    assert!(rig.suggest.store().open_ones().is_empty());
+}
+
+#[tokio::test]
+async fn a_record_of_the_same_place_or_an_earlier_one_or_a_different_word_releases_nothing() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    let moved = |by: usize| json!({ "done": [{ "id": id, "by": by, "verdict": "moved_on" }] });
+
+    // The window it was seen in, read again later: the same place.
+    rig.suggest
+        .offer_window(&window("Zulip", "Presentation", 2, "Another message there"));
+    rig.fake.says(&moved(0));
+    assert_eq!(rig.suggest.pass().await.released, 0);
+
+    // Another place, but read before the request: the time of the record is its own, so what was
+    // queued late (a computer that slept) does not release it.
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 30, "Refactor the parser"));
+    rig.fake.says(&moved(0));
+    assert_eq!(rig.suggest.pass().await.released, 0);
+
+    // A record that is not in the batch, an unknown id and another word.
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 1, "Refactor the parser"));
+    rig.fake.says(&json!({ "done": [
+        { "id": id, "by": 9, "verdict": "moved_on" },
+        { "id": "no-such-id", "by": 0, "verdict": "moved_on" },
+        { "id": id, "by": 0, "verdict": "later" },
+    ] }));
+    assert_eq!(rig.suggest.pass().await.released, 0);
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+    assert!(rig.suggest.store().open_ones().is_empty());
+
+    // A place the request was seen in too (the same request, read in another window) is not
+    // "another place" either.
+    rig.suggest.offer_window(&window("Slack", "Anna", 3, ASK));
+    let mut again = request(0, "Anna", "Send the Q3 numbers by Friday", "Q3 numbers");
+    again["same_as"] = json!(id);
+    rig.fake.says(&json!({ "suggestions": [again] }));
+    assert_eq!(rig.suggest.pass().await.known, 1);
+    rig.suggest
+        .offer_window(&window("Slack", "Anna", 0, "More of that chat"));
+    rig.fake.says(&moved(0));
+    assert_eq!(rig.suggest.pass().await.released, 0);
+
+    // The verdict is for a held request: an open one is left as it is.
+    let release = rig.suggest.store();
+    assert!(release.release(release.epoch(), &id).unwrap());
+    rig.suggest
+        .offer(&turn("claude-code", "s6", 0, "Refactor the parser more"));
+    rig.fake.says(&moved(0));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.released, outcome.closed), (0, 0));
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_in_the_same_chat_closes_the_held_request_and_it_is_never_shown() {
+    let rig = Rig::new();
+    // Claude puts a question to the person in the terminal; it is read from the window.
+    rig.windows_on();
+    rig.suggest.offer_window(&window(
+        "Terminal",
+        "claude — api",
+        2,
+        "Claude Code: which database do you want, Postgres or SQLite?",
+    ));
+    let mut ask = request(
+        0,
+        "Claude",
+        "Choose the database",
+        "which database do you want",
+    );
+    ask["to"] = json!(NAME);
+    rig.fake.says(&json!({ "suggestions": [ask] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.held, outcome.released), (1, 0));
+    let id = rig.suggest.store().held_ones()[0].id.clone();
+    // The answer comes in the same chat, in seconds.
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 1, "Postgres, please"));
+    rig.fake
+        .says(&json!({ "done": [{ "id": id, "by": 0, "verdict": "done" }] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(
+        (outcome.closed, outcome.closed_held, outcome.released),
+        (1, 1, 0)
+    );
+    assert!(rig.suggest.store().held_ones().is_empty());
+    assert!(rig.suggest.store().open_ones().is_empty());
+    assert!(rig.suggest.store().listed().is_empty());
+    assert_eq!(rig.suggest.store().all()[0].state, State::Irrelevant);
+    // Never shown, and it does not come back when the same question is read again.
+    rig.suggest.offer_window(&window(
+        "Terminal",
+        "claude — api",
+        0,
+        "Claude Code: which database do you want, Postgres or SQLite?",
+    ));
+    let mut again = request(
+        0,
+        "Claude",
+        "Choose the database",
+        "which database do you want",
+    );
+    again["to"] = json!(NAME);
+    rig.fake.says(&json!({ "suggestions": [again] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.known), (0, 1));
+    assert!(rig.suggest.store().open_ones().is_empty());
+    let status = rig.suggest.status();
+    assert_eq!(status["totals"]["held"], 1);
+    assert_eq!(status["totals"]["closed_held"], 1);
+    assert_eq!(status["held_now"], 0);
+}
+
+#[tokio::test]
+async fn a_question_and_its_answer_in_one_call_give_no_suggestion_at_all() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.suggest.offer_window(&window(
+        "Terminal",
+        "claude — api",
+        2,
+        "Claude Code: which database do you want, Postgres or SQLite?",
+    ));
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 1, "Postgres, please"));
+    let mut ask = request(
+        0,
+        "Claude",
+        "Choose the database",
+        "which database do you want",
+    );
+    ask["to"] = json!(NAME);
+    ask["done_by"] = json!(1);
+    // Marked as moved on too: answering wins.
+    ask["moved_on_by"] = json!(1);
+    rig.fake.says(&json!({ "suggestions": [ask] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.held, outcome.released), (0, 0, 0));
+    assert!(rig.suggest.store().all().is_empty());
+}
+
+#[tokio::test]
+async fn a_request_found_with_a_later_record_of_another_place_in_the_same_call_is_shown_at_once() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.suggest
+        .offer_window(&window("Zulip", "Presentation", 3, ASK));
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 1, "Refactor the parser"));
+    let mut item = request(
+        0,
+        "Anna",
+        "Send the Q3 numbers by Friday",
+        "send me the Q3 numbers",
+    );
+    item["moved_on_by"] = json!(1);
+    rig.fake.says(&json!({ "suggestions": [item.clone()] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.held, outcome.released), (1, 1, 1));
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+    assert!(rig.suggest.store().held_ones().is_empty());
+
+    // A record that is not later, or is of the same place, holds it.
+    let other = Rig::new();
+    other.windows_on();
+    other
+        .suggest
+        .offer_window(&window("Zulip", "Presentation", 3, ASK));
+    other
+        .suggest
+        .offer_window(&window("Zulip", "Presentation", 5, "Earlier"));
+    other.suggest.offer_window(&window(
+        "Zulip",
+        "Presentation",
+        1,
+        "Later, the same window",
+    ));
+    let mut item = request(
+        0,
+        "Anna",
+        "Send the Q3 numbers by Friday",
+        "send me the Q3 numbers",
+    );
+    item["moved_on_by"] = json!(1);
+    other.fake.says(&json!({ "suggestions": [item.clone()] }));
+    assert_eq!(other.suggest.pass().await.released, 0);
+    assert_eq!(other.suggest.store().held_ones().len(), 1);
+    item["same_as"] = json!(other.suggest.store().held_ones()[0].id);
+    item["moved_on_by"] = json!(2);
+    other
+        .suggest
+        .offer_window(&window("Zulip", "Presentation", 0, ASK));
+    other.fake.says(&json!({ "suggestions": [item] }));
+    assert_eq!(other.suggest.pass().await.released, 0);
+    assert_eq!(other.suggest.store().open_ones().len(), 0);
+}
+
+#[tokio::test]
+async fn with_no_answerer_the_held_stay_held_and_the_records_wait() {
+    let rig = Rig::new();
+    let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 1, "Refactor the parser"));
+    rig.fake.says_answer(Answer::Unavailable);
+    let outcome = rig.suggest.pass().await;
+    assert!(outcome.unavailable);
+    assert_eq!((outcome.released, outcome.closed), (0, 0));
+    assert!(rig.suggest.store().open_ones().is_empty());
+    assert_eq!(rig.suggest.store().held_ones().len(), 1);
+    assert_eq!(rig.suggest.status()["last"]["held_now"], 1);
+    // An answer that cannot be read is no verdict either.
+    rig.fake.says_answer(Answer::Text("Sorry.".into()));
+    let outcome = rig.suggest.pass().await;
+    assert!(outcome.unreadable);
+    assert!(rig.suggest.store().open_ones().is_empty());
+    // The record waited: the next answer judges it, and the request is shown then.
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 0, "Refactor the parser more"));
+    rig.fake
+        .says(&json!({ "done": [{ "id": id, "by": 0, "verdict": "moved_on" }] }));
+    assert_eq!(rig.suggest.pass().await.released, 1);
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+}
+
+#[tokio::test]
+async fn the_answerer_is_told_of_the_held_requests_and_where_each_was_seen() {
+    let rig = Rig::new();
+    hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 1, "Refactor the parser"));
+    rig.suggest.pass().await;
+    let asked = rig.fake.asked.lock().unwrap().last().cloned().unwrap();
+    let known = asked
+        .split_once("Known suggestions:\n")
+        .unwrap()
+        .1
+        .split_once("\nRecords:")
+        .unwrap()
+        .0;
+    assert!(known.contains("request, held"), "{known}");
+    assert!(
+        known.contains("[seen in window Zulip, \"Presentation\""),
+        "{known}"
+    );
+    let system = rig.fake.systems.lock().unwrap().last().cloned().unwrap();
+    assert!(system.contains("moved_on"), "{system}");
+    assert!(system.contains("moved_on_by"), "{system}");
+    assert!(system.contains("never the menus"), "{system}");
+}
+
+#[tokio::test]
+async fn an_idea_and_a_suggestion_the_person_asked_for_are_open_at_once() {
+    let rig = Rig::new();
+    rig.suggest.offer(&turn(
+        "claude-code",
+        "s1",
+        30,
+        "Let's do the invoice export tomorrow",
+    ));
+    rig.fake
+        .says(&json!({ "suggestions": [idea(0, "Do the invoice export", &json!({}))] }));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.added, outcome.held), (1, 0));
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+
+    // A suggestion the person asked for themselves is put open: it is not the finder's.
+    let mut asked = rig.suggest.store().open_ones()[0].clone();
+    asked.id = "asked".into();
+    asked.kind = Kind::Request;
+    asked.what = "Let's go with the recommendation".into();
+    let store = rig.suggest.store();
+    assert_eq!(
+        store.put(store.epoch(), asked).unwrap(),
+        construct_agent::suggest::store::Put::Added
+    );
+    assert_eq!(store.open_ones().len(), 2);
+    assert!(store.held_ones().is_empty());
+}
+
+#[tokio::test]
+async fn the_quote_is_the_words_of_the_request_and_never_the_menus_of_the_page() {
+    let rig = Rig::new();
+    rig.windows_on();
+    let page = format!(
+        "Sidebar Hide sidebar Back Forward Mode\n{}Anna: can you send me\nthe Q3 numbers by Friday?\n",
+        "Menu Boards Reports\n".repeat(20)
+    );
+    rig.suggest
+        .offer_window(&window("Google Chrome", "ATL-7", 3, &page));
+    // The answerer joined the two lines of the message with a space and changed the case.
+    let item = request(
+        0,
+        "Anna",
+        "Send the Q3 numbers by Friday",
+        "Can you send me the Q3 numbers by Friday?",
+    );
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    rig.suggest.pass().await;
+    let held = rig.suggest.store().held_ones();
+    assert_eq!(held[0].quote, "Can you send me the Q3 numbers by Friday?");
+
+    // A quote that is not in the page at all: the request in one sentence, not the page start.
+    rig.suggest
+        .offer_window(&window("Google Chrome", "ATL-8", 2, &page));
+    let item = request(0, "Boris", "Review the Q3 deck", "words the model made up");
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    rig.suggest.pass().await;
+    let quote = &rig.suggest.store().held_ones()[1].quote;
+    assert_eq!(quote, "Review the Q3 deck");
+    assert!(!quote.contains("Sidebar"));
+}
+
+#[tokio::test]
+async fn nothing_of_a_record_goes_to_the_status_when_requests_are_held_and_released() {
+    let rig = Rig::new();
+    let secret = "zebra-quartz-7731";
+    rig.windows_on();
+    rig.suggest.offer_window(&window(
+        "Zulip",
+        "Presentation",
+        3,
+        &format!("Anna: please send the numbers, {secret}"),
+    ));
+    let mut item = request(0, "Anna", "Send the numbers", "please send the numbers");
+    item["moved_on_by"] = json!(1);
+    rig.suggest
+        .offer(&turn("claude-code", "s5", 1, "Refactor the parser"));
+    rig.fake.says(&json!({ "suggestions": [item] }));
+    rig.suggest.pass().await;
+    let text = rig.suggest.status().to_string();
+    assert!(!text.contains(secret) && !text.contains("numbers") && !text.contains("Anna"));
+    assert!(
+        !text.contains("Zulip") && !text.contains("parser"),
+        "{text}"
+    );
 }

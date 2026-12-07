@@ -62,6 +62,16 @@ computer's user. A request starts a card only when it asks you: by your name, wi
 message to you, or as a task assigned to you. "We need to do X" and a request to someone else start
 none, and the card says who asks you to do what. An idea starts a card only when it is your own.
 
+A request is held at the moment it is read: no card shows it, and the **Suggestions** page and its count
+do not count it. What you do next decides. If the next records show you answering or doing it (a reply in
+the same chat, a session or a window about it), it is closed and never shown. If they show you on other
+work (another window, application or session), the card appears at once, and says where it was seen. With
+nothing else read it stays held: there is no waiting time, and a restart of the agent keeps it held. The
+times below were taken before this, when a card was listed as soon as the message was read. In the
+`status` of the agent, `suggestions.held_now` is how many are held, and each pass says how many it held
+(`held`), showed (`released`) and closed before they were shown (`closed_held`). A suggestion you asked
+for yourself, and an idea, is a card at once.
+
 | Way in                                                   | Message shown or sent                       | Suggestion listed | Message to suggestion |
 | -------------------------------------------------------- | ------------------------------------------- | ----------------- | --------------------- |
 | Short request in a window (TextEdit)                     | window in front 09:34:56 UTC, read 09:35:06 | 09:35:31          | 35 s                  |
