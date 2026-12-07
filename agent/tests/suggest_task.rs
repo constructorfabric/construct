@@ -487,6 +487,18 @@ async fn the_answerer_is_told_of_the_task_of_a_known_suggestion() {
     let calls = spy.0.lock().unwrap().clone();
     assert!(calls[0].contains("\"task\""), "{}", calls[0]);
     assert!(calls[0].contains("\"facts\""), "{}", calls[0]);
+    // The options say what happens: Do it ends in a pull request for code, Create a task makes
+    // the ticket and does the work in the same run.
+    assert!(
+        calls[0].contains("work on code ends in a pull request"),
+        "{}",
+        calls[0]
+    );
+    assert!(
+        calls[0].contains("makes the ticket and then does the work of it in the same run"),
+        "{}",
+        calls[0]
+    );
     assert!(!calls[0].contains("[task PRJ-9"), "{}", calls[0]);
     assert!(
         calls[1].contains(&format!("[task PRJ-9 {PAGE}]")),
@@ -523,6 +535,24 @@ async fn create_a_task_records_the_task_and_implement_it_goes_on_in_the_same_fol
         "{}",
         rig.prompt(1)
     );
+    // That run makes the ticket and then does the work, which ends in a pull request; the line
+    // the answerer wrote for the option is not what it is told.
+    for part in [
+        "Create a task in the tracker and do its work",
+        "First make the ticket with the person's skill for it",
+        "in this same run, do the work of the task",
+        "no autopilot and no other person picks the task up after you",
+        "## Work in a git repository",
+        "make a new branch from its default branch in a separate git worktree",
+        "`Pull request: <link>`",
+    ] {
+        assert!(rig.prompt(1).contains(part), "{part}\n{}", rig.prompt(1));
+    }
+    assert!(
+        !rig.prompt(1).contains("Makes a task for it."),
+        "{}",
+        rig.prompt(1)
+    );
     // Create a task cannot run twice; Implement it can follow.
     assert!(
         rig.suggest
@@ -552,10 +582,15 @@ async fn create_a_task_records_the_task_and_implement_it_goes_on_in_the_same_fol
         "The request is the task PRJ-9, at https://tracker.example/issue/PRJ-9. Read it there",
         "which is background",
         "Anna asked: Fix the export",
+        // Implement it ends in a pull request as Do it does.
+        "## Work in a git repository",
+        "make a new branch from its default branch in a separate git worktree",
+        "`Pull request: <link>`",
     ] {
         assert!(prompt.contains(part), "{part}\n{prompt}");
     }
     assert!(!prompt.contains("What Construct would do"), "{prompt}");
+    assert!(!prompt.contains("First make the ticket"), "{prompt}");
     // The first run is kept as an earlier one; the last is the card's.
     let s = rig.only();
     assert_eq!(s.run.as_ref().unwrap().option, "implement");

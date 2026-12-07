@@ -859,7 +859,10 @@ pub fn with_task(choices: Vec<Choice>, task: &Task) -> Vec<Choice> {
             Choice {
                 id: IMPLEMENT.to_owned(),
                 label: "Implement it".to_owned(),
-                does: format!("Does the work of the task {}.", task.id),
+                does: format!(
+                    "Does the work of the task {}, and for code opens a pull request.",
+                    task.id
+                ),
             },
         );
     }

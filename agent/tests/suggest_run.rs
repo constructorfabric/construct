@@ -309,6 +309,11 @@ async fn the_prompt_holds_the_instruction_the_quote_the_linked_things_and_the_pa
         "Opens a pull request with a short description.",
         "end with a short final report",
         "Anna asked",
+        // Work in a repository ends in a pull request, on a branch of a worktree of its own.
+        "## Work in a git repository",
+        "make a new branch from its default branch in a separate git worktree",
+        "never push to the default branch",
+        "`Pull request: <link>`",
     ] {
         assert!(
             prompt.contains(part) || prompt.to_lowercase().contains(part),
