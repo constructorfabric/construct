@@ -93,6 +93,12 @@ impl Search {
 /// Find `claude`: the directories of the `PATH` first, then the usual install places.
 #[must_use]
 pub fn find(search: &Search) -> Option<Found> {
+    find_program(search, "claude")
+}
+
+/// Find the program `name`, as [`find`] finds `claude`.
+#[must_use]
+pub fn find_program(search: &Search, name: &str) -> Option<Found> {
     let on_path = search
         .path
         .as_deref()
@@ -103,7 +109,7 @@ pub fn find(search: &Search) -> Option<Found> {
         .map(|d| ("PATH", d));
     on_path
         .chain(places(search.home.as_deref(), search.system))
-        .map(|(place, dir)| (place, dir.join("claude")))
+        .map(|(place, dir)| (place, dir.join(name)))
         .find(|(_, candidate)| is_program(candidate))
         .map(|(place, path)| Found { path, place })
 }

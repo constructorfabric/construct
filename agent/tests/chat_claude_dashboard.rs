@@ -232,7 +232,8 @@ fn the_chat_on_claude_code_looks_at_the_time_tracker_as_the_chat_on_the_model_ap
 }
 
 #[test]
-fn the_turn_has_that_one_server_and_its_tool_and_is_otherwise_as_confined_as_before() {
+fn the_turn_has_that_server_and_its_tool_next_to_the_persons_own_and_is_otherwise_as_confined_as_before()
+ {
     let rig = Rig::new(&echo(&[success()]));
     rig.send(MESSAGE);
     let args = rig.args();
@@ -240,24 +241,22 @@ fn the_turn_has_that_one_server_and_its_tool_and_is_otherwise_as_confined_as_bef
     let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
     assert_eq!(
         after(&args, "--allowedTools"),
-        format!("Read({scope}),Edit({scope}),Write({scope}),mcp__construct__render_dashboard")
+        format!(
+            "Read({scope}),Edit({scope}),Write({scope}),mcp__construct__render_dashboard,\
+             WebSearch,WebFetch,mcp__claude-in-chrome"
+        )
     );
     // Only these built-in tools exist: not the ones a newer `claude` adds, and no lookup of tools.
-    assert_eq!(after(&args, "--tools"), "Read,Edit,Write,Glob,Grep");
+    assert_eq!(
+        after(&args, "--tools"),
+        "Read,Edit,Write,Glob,Grep,WebSearch,WebFetch"
+    );
     let denied = after(&args, "--disallowedTools");
-    for tool in [
-        "Bash",
-        "BashOutput",
-        "WebFetch",
-        "WebSearch",
-        "Task",
-        "Agent",
-        "Skill",
-    ] {
+    for tool in ["Bash", "BashOutput", "Task", "Agent", "Skill"] {
         assert!(denied.split(',').any(|d| d == tool), "{tool} in {denied}");
     }
-    // The only servers are those of the one config, and its one server is this program.
-    assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+    // The app's server is one server among the person's own, which are not shut out.
+    assert!(!args.iter().any(|a| a == "--strict-mcp-config"));
     assert_eq!(args.iter().filter(|a| *a == "--mcp-config").count(), 1);
     let config: Value = serde_json::from_str(after(&args, "--mcp-config")).unwrap();
     let servers = config["mcpServers"].as_object().unwrap();
@@ -265,7 +264,7 @@ fn the_turn_has_that_one_server_and_its_tool_and_is_otherwise_as_confined_as_bef
     assert_eq!(servers["construct"]["command"], AGENT);
     assert_eq!(servers["construct"]["args"], json!(["mcp", "--chat"]));
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
-    assert_eq!(after(&args, "--setting-sources"), "");
+    assert_eq!(after(&args, "--setting-sources"), "user");
     // The system prompt is not passed (Claude Code records it on a conversation's first request
     // and reuses it on every resume): the message of the turn carries the note that tells where
     // the numbers of the person's time come from.

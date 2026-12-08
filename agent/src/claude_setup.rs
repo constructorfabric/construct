@@ -31,6 +31,9 @@ const SETUP_RULES: Rules = Rules {
     // The app checks its files after each turn: it has no tool of the app's server.
     app_tools: &[],
     prompt: "",
+    also_allowed: &[],
+    keeps_the_persons_setup: false,
+    browser: false,
 };
 
 /// How many times what the check finds is told to the session.
@@ -96,6 +99,7 @@ impl ClaudeSetup {
                 resume,
                 id: &id,
                 content,
+                browser: None,
                 cancel,
             };
             let mut written = Vec::new();
