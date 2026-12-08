@@ -28,12 +28,12 @@ internal object MemorySample {
             things.flatMap { sample ->
                 val stored = now - sample.age
                 listOfNotNull(sample.fact(stored), sample.lastWorked?.let { sample.step(it, stored - 1.minutes) })
-            }
+            } + MemorySamplePages.facts(now)
         val links =
             things.flatMap { sample ->
                 sample.people.map { MemoryLink(it, "works_on", sample.id, JsonObject(emptyMap())) }
-            }
-        return MemoryFacts(facts, VERSION, links)
+            } + MemorySamplePages.links
+        return MemoryFacts(facts, VERSION, links, MemorySamplePages.learned)
     }
 
     private class Sample(
@@ -111,7 +111,12 @@ internal object MemorySample {
                 "Active",
                 2.hours,
                 "Added Fabric Pass sign-in to Glasshouse",
-                listOf("Your role" to "Product owner", "Stage" to "UI prototype, user testing next"),
+                listOf(
+                    "Summary" to
+                        "First-run chat that connects tools and builds the user’s plan, tracker and projects.",
+                    "Your role" to "Product owner",
+                    "Stage" to "UI prototype, user testing next",
+                ),
                 listOf("c-priya", "c-daniel", "c-tom", "c-maria"),
             ),
             project(
@@ -120,7 +125,11 @@ internal object MemorySample {
                 "Paused",
                 1.days,
                 "Invited the second beta group",
-                listOf("Your role" to "Product manager", "Stage" to "Private beta"),
+                listOf(
+                    "Summary" to "VS Code on a virtual machine, opened from the browser with Fabric Pass sign-in.",
+                    "Your role" to "Product manager",
+                    "Stage" to "Private beta",
+                ),
                 listOf("c-daniel", "c-tom"),
             ),
             project(
@@ -129,7 +138,11 @@ internal object MemorySample {
                 "Abandoned",
                 3.hours,
                 "Built the tools list with icons",
-                listOf("Your role" to "Owner", "Stage" to "Prototype"),
+                listOf(
+                    "Summary" to "One page that shows what every connected tool reads and what it can do.",
+                    "Your role" to "Owner",
+                    "Stage" to "Prototype",
+                ),
                 listOf("c-priya"),
             ),
             project(
@@ -147,14 +160,28 @@ internal object MemorySample {
                 "Paused",
                 8.days,
                 "Listed the three candidate themes",
-                listOf("Your role" to "Author", "Management review" to "29 Dec"),
+                listOf(
+                    "Summary" to
+                        "Quarterly roadmap for Construct Browser. Three candidate themes: onboarding, " +
+                        "Glasshouse public beta and mobile scenarios.",
+                    "Your role" to "Author",
+                    "Management review" to "29 Dec",
+                ),
             ),
-            project("p-mobile", "Mobile scenarios", "Abandoned", 14.days, "Ran the third mobile interview"),
+            project(
+                "p-mobile",
+                "Mobile scenarios",
+                "Abandoned",
+                14.days,
+                "Ran the third mobile interview",
+                listOf("Summary" to "Which parts of Construct people need on the phone."),
+            ),
             "product".thing(
                 "pr-browser",
                 "Construct Browser",
                 "In development",
                 3.hours,
+                "Summary" to "Desktop browser with a personal agent that learns from your work tools.",
                 "Your role" to "Product manager",
                 "Version" to "1.0.0",
             ),
@@ -187,6 +214,7 @@ internal object MemorySample {
                 "Sprint planning",
                 "Weekly",
                 1.days,
+                "Summary" to "Weekly planning with the browser team.",
                 "When" to "Mondays, 10:00",
                 "With" to "Maria, Daniel, Priya, Tom",
             ),
@@ -206,13 +234,21 @@ internal object MemorySample {
                 "When" to "Thursdays, 15:00",
                 "With" to "Priya, Maria",
             ),
-            "activity".thing("a-roadmap", "Roadmap reviews", "Quarterly", 9.days, "Next" to "Q1 roadmap"),
+            "activity".thing(
+                "a-roadmap",
+                "Roadmap reviews",
+                "Quarterly",
+                9.days,
+                "Summary" to "Presenting the roadmap to management.",
+                "Next" to "Q1 roadmap",
+            ),
             "activity".thing("a-one-on-ones", "1:1s", "Every 2 weeks", 6.days, "With" to "Maria, Priya, Daniel, Omar"),
             "team".thing(
                 "t-browser",
                 "Browser team",
                 "6 people",
                 2.days,
+                "Summary" to "Builds Construct Browser.",
                 "Lead" to "Maria Lopez",
                 "Members" to "Daniel, Priya, Tom, Lena, you",
             ),
@@ -224,6 +260,9 @@ internal object MemorySample {
                 "Recallio",
                 "Direct",
                 2.days,
+                "Summary" to
+                    "Mentioned in interviews as “creepy but useful”. Customers worry about recording everything; " +
+                    "this is why Construct shows permissions per tool.",
                 "Price" to "\$20 a month",
                 "Mentioned by" to "4 interviewees",
             ),
@@ -240,8 +279,12 @@ internal object MemorySample {
                 "Maria Lopez",
                 "Engineering lead",
                 3.hours,
+                "Summary" to
+                    "Maria leads the browser team. You agree scope and priorities with her every Monday. " +
+                    "She prefers short written proposals before meetings.",
                 "Team" to "Browser team",
                 "Now working on" to "Sprint scope for the beta",
+                "Usual channel" to "Zulip",
             ),
             "person".thing(
                 "c-daniel",

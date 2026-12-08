@@ -125,6 +125,33 @@ final class DesignShotsTests: XCTestCase {
             search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: query.count))
             search.typeText("\n")
         }
+        for (query, kind) in [("Q1 roadmap", "project"), ("Maria Lopez", "person"), ("Recallio", "company")] {
+            thingTour(theme, query: query, kind: kind)
+        }
+    }
+
+    /// The page of a project, a person and a company: its top, then one shot after each of four swipes up, which is
+    /// as far down as the longest page goes. The Back button returns to the list.
+    private func thingTour(_ theme: String, query: String, kind: String) {
+        let search = app.textFields["memory-search"]
+        search.tap()
+        search.typeText(query)
+        search.typeText("\n")
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", query)).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), query)
+        card.tap()
+        let page = app.descendants(matching: .any)["thing-page"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        shot(theme, "4-thing-\(kind)-0")
+        for step in 1...4 {
+            app.swipeUp()
+            shot(theme, "4-thing-\(kind)-\(step)")
+        }
+        app.buttons["thing-back"].tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: query.count))
+        search.typeText("\n")
     }
 
     /// The Tracker tab on a day and on a week, its tickets and its Plan.

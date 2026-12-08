@@ -23,7 +23,7 @@ internal fun personOf(person: MemoryFact): MemoryPerson {
 }
 
 /** The first letters of the first two words of [name]. */
-internal fun initials(name: String): String =
+fun initials(name: String): String =
     name
         .split(" ")
         .filter { it.isNotEmpty() }
@@ -31,4 +31,4 @@ internal fun initials(name: String): String =
         .joinToString("") { it.first().uppercase() }
 
 /** A number that depends on [name] alone, for the colour of its mark: the sum of its UTF-16 code units. */
-internal fun shadeOf(name: String): Int = name.sumOf { it.code }
+fun shadeOf(name: String): Int = name.sumOf { it.code }

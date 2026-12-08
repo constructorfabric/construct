@@ -11,16 +11,20 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
 import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.database.SyncRecord
@@ -55,7 +59,15 @@ class MemoryPageTest {
             ConstructTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val state by holder.state.collectAsState()
-                    MemoryScreen(state, holder::refresh, holder::chooseSpace, holder::chooseKind, holder::search)
+                    MemoryScreen(
+                        state,
+                        holder::refresh,
+                        holder::chooseSpace,
+                        holder::chooseKind,
+                        holder::search,
+                        onOpen = holder::openThing,
+                        onBack = holder::back,
+                    )
                 }
             }
         }
@@ -132,7 +144,33 @@ class MemoryPageTest {
         shot("memory-nothing")
     }
 
+    /**
+     * A project, a person and a company open their pages from the list. A page is shot at its top and after each of
+     * four swipes up, and Back returns to the list with its search.
+     */
+    @Test
+    fun aThingOpensItsPageAndBackReturnsToTheList() {
+        show()
+        waitForText("Projects · 6")
+        for ((query, kind) in listOf("Q1 roadmap" to "project", "Maria Lopez" to "person", "Recallio" to "company")) {
+            compose.onNode(hasSetTextAction()).performTextReplacement(query)
+            // The search box holds the query too: the card is the node with that text that is not the box.
+            val card = hasText(query) and hasClickAction() and !hasSetTextAction()
+            compose.waitUntil(WAIT_MS) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodes(card).onFirst().performClick()
+            waitForText("Summary")
+            shot("thing-$kind-0")
+            repeat(SWIPES) { step ->
+                compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
+                shot("thing-$kind-${step + 1}")
+            }
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
     private companion object {
+        const val SWIPES = 4
         const val WAIT_MS = 10_000L
         const val CAPTURE_TRIES = 5
         const val CAPTURE_PAUSE_MS = 1_000L
