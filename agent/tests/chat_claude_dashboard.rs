@@ -107,7 +107,7 @@ impl Rig {
         let socket = runtime_dir.join("construct/agent.sock");
         let server = Server::bind(&socket)
             .unwrap()
-            .with_render(Arc::clone(&tool));
+            .with_chat_tools(vec![Arc::clone(&tool)]);
         thread::spawn(move || server.serve());
 
         let harness = ClaudeChat::new(settings.clone(), folder.clone())
@@ -243,7 +243,9 @@ fn the_turn_has_that_server_and_its_tool_next_to_the_persons_own_and_is_otherwis
         after(&args, "--allowedTools"),
         format!(
             "Read({scope}),Edit({scope}),Write({scope}),mcp__construct__render_dashboard,\
-             WebSearch,WebFetch,mcp__claude-in-chrome"
+             mcp__construct__ax_apps,mcp__construct__ax_read,mcp__construct__ax_press,\
+             mcp__construct__ax_type,mcp__construct__ax_scroll,WebSearch,WebFetch,\
+             mcp__claude-in-chrome"
         )
     );
     // Only these built-in tools exist: not the ones a newer `claude` adds, and no lookup of tools.
@@ -421,10 +423,16 @@ fn the_reason_of_the_tool_reaches_the_model_and_the_server_serves_no_other_tool(
     assert_eq!(answer["result"]["isError"], true);
     let reason = rig.tool.run(r#"{"period":"this_week"}"#).unwrap_err();
     assert_eq!(text_of(&answer), reason);
-    // The memory is the person's own Claude Code's, never this chat's; nothing else is served.
-    for name in ["search_memory", "read_memory_entry", "Bash", "forget"] {
+    // The memory is the person's own Claude Code's, never this chat's.
+    for name in ["search_memory", "read_memory_entry"] {
         let answer = server.call(2, name, &json!({ "query": "x", "id": "x" }));
         assert_eq!(answer["error"]["code"], -32602, "{name}");
+    }
+    // A tool the agent does not list is its own refusal, with a plain reason.
+    for name in ["Bash", "forget"] {
+        let answer = server.call(2, name, &json!({}));
+        assert_eq!(answer["result"]["isError"], true, "{name}");
+        assert_eq!(text_of(&answer), "there is no such tool", "{name}");
     }
     let listed = server.ask(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }));
     let names: Vec<_> = listed["result"]["tools"]
@@ -440,10 +448,13 @@ fn the_reason_of_the_tool_reaches_the_model_and_the_server_serves_no_other_tool(
 fn the_socket_command_answers_the_tools_text_or_its_reason_and_the_tool_is_never_open_without_it() {
     let rig = Rig::new(&echo(&[success()]));
     let socket = rig.base.join("run/construct/agent.sock");
-    let reply = connect(&socket, &format!("dashboard-render {THIS_WEEK}"));
+    let call = |arguments: &str| {
+        format!(r#"chat-tool-call {{"name":"render_dashboard","arguments":{arguments}}}"#)
+    };
+    let reply = connect(&socket, &call(THIS_WEEK));
     assert_eq!(reply.len(), 1);
     assert_eq!(reply[0]["text"], rig.tool.run(THIS_WEEK).unwrap().as_str());
-    let reply = connect(&socket, r#"dashboard-render {"group_by":"project"}"#);
+    let reply = connect(&socket, &call(r#"{"group_by":"project"}"#));
     assert_eq!(
         reply[0]["error"],
         rig.tool
@@ -451,12 +462,35 @@ fn the_socket_command_answers_the_tools_text_or_its_reason_and_the_tool_is_never
             .unwrap_err()
             .as_str()
     );
-    // An agent with no dashboard has no such command to run.
+    // The list is the tool's own text, as the model API is given it.
+    let reply = connect(&socket, "chat-tools");
+    let listed = reply[0]["tools"].as_array().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["name"], "render_dashboard");
+    assert_eq!(listed[0]["description"], rig.tool.description());
+    assert_eq!(
+        listed[0]["inputSchema"],
+        serde_json::from_str::<Value>(rig.tool.schema()).unwrap()
+    );
+    // A tool the agent does not have, and a call that names none, are refused with a plain reason.
+    let reply = connect(
+        &socket,
+        r#"chat-tool-call {"name":"forget","arguments":{}}"#,
+    );
+    assert_eq!(reply[0]["error"], "there is no such tool");
+    let reply = connect(&socket, "chat-tool-call {}");
+    assert_eq!(
+        reply[0]["error"],
+        "the call needs a tool name and its arguments"
+    );
+    // An agent with no tool to run has none to list or call.
     let bare = rig.base.join("bare/construct/agent.sock");
     let server = Server::bind(&bare).unwrap();
     thread::spawn(move || server.serve());
-    let reply = connect(&bare, &format!("dashboard-render {THIS_WEEK}"));
-    assert_eq!(reply[0]["error"], "the dashboard is not available");
+    let reply = connect(&bare, "chat-tools");
+    assert_eq!(reply[0]["tools"], json!([]));
+    let reply = connect(&bare, &call(THIS_WEEK));
+    assert_eq!(reply[0]["error"], "there is no such tool");
 }
 
 #[test]

@@ -40,10 +40,13 @@
 //! `{"ok": true, "sessions": <how many>}` (see `activity::forgotten`).
 //! `dashboard-numbers <JSON object>` answers the numbers of a widget, or of a period, for the days
 //! the request lists (see `dashboard_numbers`); the answer is longer than a status.
-//! `dashboard-render [JSON object]` runs the chat's `render_dashboard` tool with the arguments the
-//! chat gives it (a period with a grouping, or none) and answers `{"text": ...}`, the tool's text,
-//! or an error that is the tool's own reason; it is how the chat on Claude Code has the tool (see
-//! `mcp`).
+//! `chat-tools` answers `{"tools": [{"name", "description", "inputSchema"}, ...]}`: the tools of the
+//! chat that this agent runs (the Time tracker's `render_dashboard`, the tools for the other apps
+//! open on a Mac), as the chat on the model API has them. `chat-tool-call <JSON object>`
+//! (`{"name": <tool>, "arguments": <object>}`) runs one of them and answers `{"text": ...}`, the
+//! tool's text, or an error that is the tool's own reason. It is how the chat on Claude Code has
+//! the tools (see `mcp`): a tool added to the agent's list is in both chats, and the server and
+//! this protocol do not change.
 //! `dashboard-sessions <JSON object>`, `dashboard-summary <JSON object>` and `dashboard-state` answer
 //! the sessions behind a group, the summary of a day and how far the data is (see
 //! `dashboard_details`).
@@ -265,7 +268,7 @@ mod unix {
         activity: Option<Feed>,
         dashboard: Option<Dashboard>,
         numbers: Option<Numbers>,
-        render: Option<Arc<dyn ChatTool>>,
+        chat_tools: Arc<[Arc<dyn ChatTool>]>,
         details: Option<Details>,
         setup: Option<SetupJob>,
         screen: Option<Screen>,
@@ -314,7 +317,7 @@ mod unix {
                 activity: None,
                 dashboard: None,
                 numbers: None,
-                render: None,
+                chat_tools: Arc::from([]),
                 details: None,
                 setup: None,
                 screen: None,
@@ -421,11 +424,12 @@ mod unix {
             self
         }
 
-        /// Serve `dashboard-render` by running `tool`, the chat's `render_dashboard`. Without it
-        /// the command answers an error.
+        /// Serve `chat-tools` and `chat-tool-call` with `tools`: the tools the chat has that are
+        /// run by this agent, which the chat on Claude Code has through the app's MCP server (see
+        /// `mcp`). Without any, `chat-tools` lists none and `chat-tool-call` answers an error.
         #[must_use]
-        pub fn with_render(mut self, tool: Arc<dyn ChatTool>) -> Self {
-            self.render = Some(tool);
+        pub fn with_chat_tools(mut self, tools: Vec<Arc<dyn ChatTool>>) -> Self {
+            self.chat_tools = tools.into();
             self
         }
 
@@ -527,7 +531,7 @@ mod unix {
                         let activity = self.activity.clone();
                         let dashboard = self.dashboard.clone();
                         let numbers = self.numbers.clone();
-                        let render = self.render.clone();
+                        let chat_tools = Arc::clone(&self.chat_tools);
                         let details = self.details.clone();
                         let setup = self.setup.clone();
                         let screen = self.screen.clone();
@@ -552,7 +556,7 @@ mod unix {
                                 activity: activity.as_ref(),
                                 dashboard: dashboard.as_ref(),
                                 numbers: numbers.as_ref(),
-                                render: render.as_deref(),
+                                chat_tools: &chat_tools,
                                 details: details.as_ref(),
                                 setup: setup.as_ref(),
                                 screen: screen.as_ref(),
@@ -688,7 +692,7 @@ mod unix {
         activity: Option<&'a Feed>,
         dashboard: Option<&'a Dashboard>,
         numbers: Option<&'a Numbers>,
-        render: Option<&'a dyn ChatTool>,
+        chat_tools: &'a [Arc<dyn ChatTool>],
         details: Option<&'a Details>,
         setup: Option<&'a SetupJob>,
         screen: Option<&'a Screen>,
@@ -702,10 +706,43 @@ mod unix {
         recommender: Option<&'a Recommender>,
     }
 
-    /// The answer to `dashboard-render`: the text the chat's tool gives for `arguments`, cut as the
+    /// The answer to `chat-tools`: each tool by its name, its description and its argument schema
+    /// as the chat gives them to a model. A tool whose schema is not JSON is left out.
+    fn chat_tools_reply(tools: &[Arc<dyn ChatTool>]) -> String {
+        let listed: Vec<serde_json::Value> = tools
+            .iter()
+            .filter_map(|tool| {
+                let schema: serde_json::Value = serde_json::from_str(tool.schema()).ok()?;
+                Some(serde_json::json!({
+                    "name": tool.name(),
+                    "description": tool.description(),
+                    "inputSchema": schema,
+                }))
+            })
+            .collect();
+        serde_json::json!({ "tools": listed }).to_string()
+    }
+
+    /// The answer to `chat-tool-call`: the text the chat's tool gives for the arguments, cut as the
     /// chat cuts a result, or the tool's own reason, which is a fixed text and never the arguments.
-    fn render_reply(tool: &dyn ChatTool, arguments: &str) -> String {
-        match tool.run(arguments) {
+    fn chat_tool_reply(tools: &[Arc<dyn ChatTool>], request: &str) -> String {
+        #[derive(serde::Deserialize)]
+        struct Call {
+            name: String,
+            #[serde(default)]
+            arguments: serde_json::Value,
+        }
+        let Ok(call) = serde_json::from_str::<Call>(request) else {
+            return error_response("the call needs a tool name and its arguments");
+        };
+        let Some(tool) = tools.iter().find(|tool| tool.name() == call.name) else {
+            return error_response("there is no such tool");
+        };
+        let arguments = match call.arguments {
+            serde_json::Value::Null => "{}".to_owned(),
+            other => other.to_string(),
+        };
+        match tool.run(&arguments) {
             Ok(text) => serde_json::json!({ "text": limited(text) }).to_string(),
             Err(reason) => error_response(&reason),
         }
@@ -833,10 +870,8 @@ mod unix {
                 || error_response("the dashboard numbers are not available"),
                 |numbers| numbers.answer(argument),
             ),
-            ("dashboard-render", _) => shared.render.map_or_else(
-                || error_response("the dashboard is not available"),
-                |tool| render_reply(tool, argument),
-            ),
+            ("chat-tools", _) => chat_tools_reply(shared.chat_tools),
+            ("chat-tool-call", _) => chat_tool_reply(shared.chat_tools, argument),
             ("dashboard-sessions", _) => shared.details.map_or_else(
                 || error_response("the dashboard details are not available"),
                 |details| details.sessions(argument),

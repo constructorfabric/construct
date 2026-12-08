@@ -112,8 +112,10 @@ pub(crate) struct Rules {
 }
 
 /// The chat's rules: it finds, reads and writes the files of the workspace folder, never touches
-/// its own settings folder there, and looks at the Time tracker through the app's server. It has
-/// no tool to search for tools: the app's tool is there from the start.
+/// its own settings folder there, and looks at the Time tracker and the other apps of the computer
+/// through the app's server. It has no tool to search for tools: the app's tools are there from the
+/// start. The tools for the other apps are named here although the server lists them only where the
+/// system has a reader for them (a Mac, with the Accessibility grant to use them).
 pub(crate) const CHAT_RULES: Rules = Rules {
     // The web tools are Claude Code's own, kept for the chat.
     tools: &[
@@ -127,7 +129,14 @@ pub(crate) const CHAT_RULES: Rules = Rules {
     ],
     allowed: &["Read", "Edit", "Write"],
     denied: &[(".claude", &["Read", "Edit", "Write"])],
-    app_tools: &[crate::mcp::RENDER],
+    app_tools: &[
+        crate::mcp::RENDER,
+        crate::ax_tools::APPS,
+        crate::ax_tools::READ,
+        crate::ax_tools::PRESS,
+        crate::ax_tools::TYPE,
+        crate::ax_tools::SCROLL,
+    ],
     prompt: CHAT_PROMPT,
     // The Chrome integration of Claude Code, which drives the person's own Chrome when they ask.
     also_allowed: &["WebSearch", "WebFetch", CLAUDE_IN_CHROME],
@@ -1157,7 +1166,9 @@ mod tests {
         assert_eq!(
             value("--allowedTools"),
             "Read(//w/space/**),Edit(//w/space/**),Write(//w/space/**),\
-             mcp__construct__render_dashboard,WebSearch,WebFetch,mcp__claude-in-chrome,mcp__construct_browser"
+             mcp__construct__render_dashboard,mcp__construct__ax_apps,mcp__construct__ax_read,\
+             mcp__construct__ax_press,mcp__construct__ax_type,mcp__construct__ax_scroll,\
+             WebSearch,WebFetch,mcp__claude-in-chrome,mcp__construct_browser"
         );
         assert_eq!(
             value("--tools"),
