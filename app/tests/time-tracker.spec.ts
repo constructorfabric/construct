@@ -1512,6 +1512,80 @@ test('My tracker says so when no work recurs often enough to recommend a change'
   });
 });
 
+/** Pages the person has made of the Time tracker's two widgets: more widgets, taken off, moved. */
+const customisedLayouts: readonly {
+  readonly name: string;
+  readonly widgets: readonly StandInWidget[];
+  /** The widgets from the top of the page to its end; those of one list stand side by side. */
+  readonly order: readonly (readonly string[])[];
+}[] = [
+  {
+    name: 'a time per day under the tasks',
+    widgets: [
+      widget('time-spent', 'time_spent', [0, 0, 12, 6], { group_by: 'activity' }),
+      widget('tasks', 'task_list', [0, 6, 12, 11]),
+      widget('per-day', 'bars_per_day', [0, 17, 12, 5]),
+    ],
+    order: [['time-spent'], ['recommendations'], ['tasks'], ['per-day']],
+  },
+  {
+    name: 'widgets added above the time spent',
+    widgets: [
+      widget('by-activity', 'table', [0, 0, 6, 5], { group_by: 'activity' }),
+      widget('per-day', 'bars_per_day', [6, 0, 6, 5]),
+      widget('time-spent', 'time_spent', [0, 5, 12, 6], { group_by: 'project' }),
+      widget('tasks', 'task_list', [0, 11, 12, 11]),
+      widget('end-of-day', 'day_summary', [0, 22, 12, 3]),
+    ],
+    order: [['by-activity', 'per-day'], ['time-spent'], ['recommendations'], ['tasks']],
+  },
+  {
+    name: 'the tasks taken off',
+    widgets: [
+      widget('time-spent', 'time_spent', [0, 0, 12, 6], { group_by: 'project' }),
+      widget('per-day', 'bars_per_day', [0, 6, 12, 5]),
+    ],
+    order: [['time-spent'], ['recommendations'], ['per-day']],
+  },
+];
+
+for (const layout of customisedLayouts) {
+  test(`My tracker shows the recommendations on a page of its own: ${layout.name}`, async ({
+    session,
+  }) => {
+    const agent = newAgent({
+      document: gridPlaces(layout.widgets),
+      recommendations: [recommendationCards],
+    });
+    await withAgent(session, agent, async (page, app) => {
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setSize(1400, 1000);
+      });
+      const card = page.locator('#recommendations');
+      await expect(card.getByRole('heading', { name: 'Insights & recommendations' })).toBeVisible();
+      await expect(card.locator('li')).toHaveCount(3);
+      // Every widget the person put on the page is still there, the card among them in its place.
+      const selector = (id: string): string =>
+        id === 'recommendations' ? '#recommendations' : `#widget-${id}`;
+      const tops: number[][] = [];
+      for (const ids of layout.order) {
+        const row: number[] = [];
+        for (const id of ids) {
+          await expect(page.locator(selector(id))).toBeVisible();
+          row.push((await page.locator(selector(id)).boundingBox())?.y ?? Number.NaN);
+        }
+        tops.push(row);
+      }
+      for (const [index, row] of tops.entries()) {
+        const next = tops[index + 1];
+        if (next !== undefined) {
+          expect(Math.max(...row)).toBeLessThan(Math.min(...next));
+        }
+      }
+    });
+  });
+}
+
 test('an agent that does not know recommendations leaves the card out and the tracker whole', async ({
   session,
 }) => {

@@ -35,7 +35,7 @@ import { missingGrants } from '../screen-grants';
 import { sourceWidgets, sourcesUsed, gridWidgets } from './dashboard-source';
 import { useDashboard } from './useDashboard';
 import { TrackerToolbar } from './TrackerToolbar';
-import { hasTracker, isTrackerWidget } from './time-tracker';
+import { hasTracker, isTrackerWidget, splitAtRecommendations } from './time-tracker';
 import type { TrackerView } from './time-tracker';
 import type { DashboardState, WidgetNumbers } from './useDashboard';
 
@@ -178,7 +178,13 @@ function Widgets({
   const arrangeable = useArrangeable();
   // The same list for the same document: the grid starts again from the document's places
   // when the list changes, and so must not get a new one at every render.
-  const widgets = useMemo(() => gridWidgets(document, source), [document, source]);
+  const placed = useMemo(() => {
+    const own = gridWidgets(document, source);
+    // The recommendations belong to the Time tracker, whatever else the person has put on the
+    // page, and the agent counts them from the AI sessions, not from the time on screen.
+    const recommended = source === 'ai_sessions' && hasTracker(document);
+    return { own, split: recommended ? splitAtRecommendations(own) : null };
+  }, [document, source]);
   const render = (widget: Widget): ReactNode => (
     <DashboardWidget
       document={document}
@@ -190,21 +196,23 @@ function Widgets({
       onOpenLink={onOpenLink}
     />
   );
-  // The blocks of the Time tracker are as tall as their lists; the other widgets keep the grid.
-  if (widgets.length === 0 || !widgets.every(isTrackerWidget)) {
-    return <DashboardGrid widgets={widgets} arrangeable={arrangeable} render={render} />;
+  if (placed.split === null) {
+    return <DashboardGrid widgets={placed.own} arrangeable={arrangeable} render={render} />;
   }
-  // The recommendations stand between the time spent and the tasks, as the design has them.
-  const tasksRow = widgets.find((widget) => widget.kind === 'task_list')?.position.row;
-  const above =
-    tasksRow === undefined ? widgets : widgets.filter(({ position }) => position.row < tasksRow);
-  const below = widgets.filter((widget) => !above.includes(widget));
+  // The blocks of the Time tracker are as tall as their lists; the other widgets keep the grid.
+  const draw = (list: Widget[]): ReactNode =>
+    list.length === 0 ? null : list.every(isTrackerWidget) ? (
+      <DashboardFlow widgets={list} render={render} />
+    ) : (
+      <DashboardGrid widgets={list} arrangeable={arrangeable} render={render} />
+    );
+  // The recommendations stand between the time spent and the tasks, as the design has them, on
+  // every layout: a page with more widgets than the Time tracker's two has them too.
   return (
     <div className={styles.trackerStack}>
-      {above.length > 0 && <DashboardFlow widgets={above} render={render} />}
-      {/* The agent counts the recommendations from the sessions, not from the time on screen. */}
-      {source === 'ai_sessions' && <RecommendationsCard />}
-      {below.length > 0 && <DashboardFlow widgets={below} render={render} />}
+      {draw(placed.split.above)}
+      <RecommendationsCard />
+      {draw(placed.split.below)}
     </div>
   );
 }
