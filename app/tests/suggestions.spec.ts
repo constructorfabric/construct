@@ -2332,6 +2332,76 @@ test('the bar at 1280, 760 and 720 wide, with long titles, in both themes', asyn
   );
 });
 
+/** The room between the row of tabs and what stands next to it: the nearest element under it and over it. */
+const roomAroundTabs = (page: Page) =>
+  page.evaluate(() => {
+    const row = document.querySelector('[role="tablist"]');
+    if (row === null) {
+      return null;
+    }
+    const box = row.getBoundingClientRect();
+    let below = Number.POSITIVE_INFINITY;
+    let above = Number.POSITIVE_INFINITY;
+    for (const node of document.body.querySelectorAll('*')) {
+      if (node.contains(row) || row.contains(node)) {
+        continue;
+      }
+      const rect = node.getBoundingClientRect();
+      // Only what stands in the column of the tabs: the sidebar and the composer are not near them.
+      if (rect.width === 0 || rect.height === 0 || rect.left > box.right || rect.right < box.left) {
+        continue;
+      }
+      if (rect.top >= box.bottom - 0.5) {
+        below = Math.min(below, rect.top - box.bottom);
+      }
+      if (rect.bottom <= box.top + 0.5) {
+        above = Math.min(above, box.top - rect.bottom);
+      }
+    }
+    const summary = document.querySelector('[data-progress-summary]')?.getBoundingClientRect();
+    return { below, above, summary: summary === undefined ? null : summary.top - box.bottom };
+  });
+
+test('the row of tabs keeps room from the title, the bar and the lines under it, on every tab and width', async ({
+  session,
+}) => {
+  const states: Record<string, Fields[]> = {
+    runs: [suggestion(1, {}), suggestion(4, { run: going }), finished(5, 'The script is ready.')],
+    quiet: [suggestion(1, {}), finished(5, 'The script is ready.')],
+    nothing: [],
+  };
+  for (const [state, all] of Object.entries(states)) {
+    await withStandIn(
+      session,
+      withProgress(
+        agentAnswer(() => structuredClone(all)),
+        { [id(4)]: sixSteps(true) },
+      ),
+      async (page, app) => {
+        await showSuggestions(page);
+        for (const width of [1280, 760, 720]) {
+          await resize(app, page, width, 900);
+          for (const tab of ['new', 'running', 'done'] as const) {
+            await showTab(page, tab);
+            if (state === 'runs') {
+              await expect(row(page, 4).or(runningBar(page)).first()).toBeVisible();
+              await screenshotBothThemes(page, `tabs-room-${tab}-${String(width)}`);
+            }
+            const room = await roomAroundTabs(page);
+            const where = `${state}, ${tab}, ${String(width)} wide`;
+            expect(room?.below, `under the tabs: ${where}`).toBeGreaterThanOrEqual(12);
+            expect(room?.above, `over the tabs: ${where}`).toBeGreaterThanOrEqual(12);
+            // The line of counts is its own line, a step further from the tabs than the lists.
+            if (tab === 'running' && state !== 'nothing') {
+              expect(room?.summary, `the line of counts: ${where}`).toBeGreaterThanOrEqual(24);
+            }
+          }
+        }
+      },
+    );
+  }
+});
+
 test('the steps of a running suggestion at 1280 and 760 wide, in both themes', async ({
   session,
 }) => {

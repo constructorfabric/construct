@@ -1657,7 +1657,8 @@
 
 /*
  * The line at the top of In progress: what goes on now, and how many are finished. Only a count
- * above nought is drawn in the colour of work.
+ * above nought is drawn in the colour of work. It stands a step further from the row of tabs than
+ * the lists do, as a line of its own and not a part of the list.
  */
 .suggestionSummary {
   align-items: center;
@@ -1667,7 +1668,7 @@
   font-size: var(--text-body-size);
   gap: var(--space-1);
   line-height: var(--text-body-line-height);
-  margin: var(--space-4) 0 0;
+  margin: var(--space-6) 0 0;
 }
 
 .summaryWorking {
