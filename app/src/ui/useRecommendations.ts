@@ -41,6 +41,11 @@ export function afterLook(reply: RecommendationsResult | null): {
   if (reply.ok && reply.state === 'done') {
     return { next: { kind: 'ready', recommendations: reply.recommendations }, wait: refreshMs };
   }
+  // While the model words the cards the agent gives its own at once: they show, and the page asks
+  // again soon for the model's words.
+  if (reply.ok && reply.recommendations.length > 0) {
+    return { next: { kind: 'ready', recommendations: reply.recommendations }, wait: retryMs };
+  }
   if (reply.ok || reply.reading === true) {
     return { next: { kind: 'working' }, wait: retryMs };
   }
@@ -48,8 +53,9 @@ export function afterLook(reply: RecommendationsResult | null): {
 }
 
 /**
- * The recommendations of the last 30 days. The agent answers at once, with `working` while the
- * model is asked, so the page asks again every few seconds until it has the cards. Recommendations
+ * The recommendations of the last 30 days. The agent answers at once, with `working` and its own
+ * cards while the model is asked, so the page shows them and asks again every few seconds until it
+ * has the model's words. Recommendations
  * the page already shows stay on show while it asks again or the agent does not answer.
  */
 export function useRecommendations(): RecommendationsState {

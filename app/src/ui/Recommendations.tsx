@@ -98,7 +98,11 @@ export function RecommendationsView({
         icon={<Sparkles />}
       >
         {state.kind === 'working' ? (
-          <Spinner id="recommendations-working" label={t('TimeTracker.Recommendations.Working')} />
+          <Spinner
+            id="recommendations-working"
+            aria-live="polite"
+            label={t('TimeTracker.Recommendations.Working')}
+          />
         ) : cards.length === 0 ? (
           <NothingYet />
         ) : (

@@ -46,12 +46,20 @@ describe('the reply to recommendations', () => {
           category: 'Automate',
           activity: 'Status reporting',
           title: 'Build a skill for status reports',
-          caption: 'Status reports come back every week',
           low: 30,
           high: 45,
           why: 'The reports repeat. Tracked: Status reporting on 12 of the last 30 days.',
         },
       ],
+    });
+  });
+
+  it('reads a card with no caption, which the agent no longer sends', () => {
+    const { caption, ...bare } = card;
+    expect(caption).toBeTypeOf('string');
+    expect(parseRecommendationsReply(done([bare]))).toMatchObject({
+      ok: true,
+      recommendations: [{ activity: 'Status reporting', low: 30, high: 45 }],
     });
   });
 

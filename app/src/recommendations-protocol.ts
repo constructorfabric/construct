@@ -20,7 +20,6 @@ export interface Recommendation {
   /** The activity of the common list the recommendation is for. */
   readonly activity: string;
   readonly title: string;
-  readonly caption: string;
   /** The saving in whole minutes a week, from the low end to the high one. */
   readonly low: number;
   readonly high: number;
@@ -77,13 +76,12 @@ function parseRecommendation(value: unknown): Recommendation {
   if (!isRecord(value)) {
     throw new Error('the agent reply has a recommendation that is not an object');
   }
-  const { category, activity, title, caption, why } = value;
+  const { category, activity, title, why } = value;
   const saving = value.minutes_per_week;
   if (
     !isCategory(category) ||
     !isText(activity) ||
     !isText(title) ||
-    !isText(caption) ||
     !isText(why) ||
     !isRecord(saving) ||
     !isCount(saving.low) ||
@@ -92,7 +90,8 @@ function parseRecommendation(value: unknown): Recommendation {
   ) {
     throw new Error('the agent reply has a recommendation that is not in the form agreed');
   }
-  return { category, activity, title, caption, low: saving.low, high: saving.high, why };
+  // An agent that still sends a caption is read as before: the page does not draw it.
+  return { category, activity, title, low: saving.low, high: saving.high, why };
 }
 
 /** Turns a `recommendations` reply into a result. */

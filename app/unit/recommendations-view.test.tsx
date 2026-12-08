@@ -7,7 +7,6 @@ const card = (overrides: Partial<Recommendation> = {}): Recommendation => ({
   category: 'Automate',
   activity: 'Status reporting',
   title: 'Build a skill for status reports',
-  caption: 'Status reports come back every week',
   low: 30,
   high: 45,
   why: 'The reports repeat. Tracked: Status reporting on 12 of the last 30 days.',
@@ -22,6 +21,14 @@ describe('the saving of a card', () => {
 });
 
 describe('the Recommendations card', () => {
+  it('announces the wait to a screen reader', () => {
+    const out = renderToStaticMarkup(<RecommendationsView state={{ kind: 'working' }} />);
+    expect(out).toMatch(/<div[^>]*role="status"[^>]*>/);
+    expect(out).toContain('aria-live="polite"');
+    expect(out).toContain('id="recommendations-working"');
+    expect(out).toContain('Looking for work to save time on…');
+  });
+
   it('shows each recommendation with its category, saving and a Why? with the reason', () => {
     const out = renderToStaticMarkup(
       <RecommendationsView
@@ -33,7 +40,6 @@ describe('the Recommendations card', () => {
               category: 'Consolidate',
               activity: 'Meetings',
               title: 'Fewer, longer meeting slots',
-              caption: 'Meetings are spread over many short occurrences',
               low: 15,
               high: 30,
               why: 'Fewer, longer occurrences cut the time to pick the work up again.',
@@ -51,8 +57,6 @@ describe('the Recommendations card', () => {
     expect(out).toContain('Estimated time saved');
     expect(out).toContain('<strong>30–45</strong><span>min / week</span>');
     expect(out).toContain('<strong>15–30</strong><span>min / week</span>');
-    // The design shows the title and the saving; the caption is not drawn.
-    expect(out).not.toContain('Status reports come back every week');
     // The three cards take the design's colours in turn.
     expect(out).toContain('data-tone="blue"');
     expect(out).toContain('data-tone="teal"');

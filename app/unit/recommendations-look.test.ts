@@ -7,7 +7,6 @@ const card: Recommendation = {
   category: 'Focus',
   activity: 'PM review',
   title: 'A fixed slot for PM review',
-  caption: 'PM review takes uninterrupted time',
   low: 12,
   high: 24,
   why: 'Tracked: PM review on 8 of the last 30 days.',
@@ -18,6 +17,13 @@ describe('what the page does after a look at the recommendations', () => {
     expect(afterLook({ ok: true, state: 'done', recommendations: [card] })).toEqual({
       next: { kind: 'ready', recommendations: [card] },
       wait: 5 * 60_000,
+    });
+  });
+
+  it("shows the agent's own cards at once and asks again soon for the model's words", () => {
+    expect(afterLook({ ok: true, state: 'working', recommendations: [card] })).toEqual({
+      next: { kind: 'ready', recommendations: [card] },
+      wait: 2000,
     });
   });
 
