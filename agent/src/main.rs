@@ -270,6 +270,7 @@ fn run() -> std::io::Result<()> {
             link: link.clone(),
             dashboard: sync_dashboard,
             numbers: sync_numbers,
+            suggest: suggest.clone(),
         };
         let mut engine = construct_agent::phone::sync::Engine::new(
             std::sync::Arc::new(live),

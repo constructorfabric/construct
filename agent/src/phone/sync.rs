@@ -17,8 +17,8 @@
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
-//! * `sync-check` answers `{"ok": true, "format": 3, "tokens": {"facts", "chats", "dashboard"},
-//!   "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the same text until
+//! * `sync-check` answers `{"ok": true, "format": 3, "tokens": {"facts", "chats", "dashboard",
+//!   "suggestions"}, "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the same text until
 //!   everything about the person is erased on the computer, and then it is another. A phone that
 //!   sees a `reset` other than the one it saw last empties itself and keeps the new one; a phone
 //!   that has none yet keeps this one and empties nothing.
@@ -53,6 +53,11 @@
 //!   A chat that was deleted (see [`chat_core::handoff::DELETED`]) stays in the list with
 //!   `"deleted": true` and `"deleted_at"` (the time of the delete), an empty `title` and a `count`
 //!   of 0, and has no items: the phone drops it.
+//! * `sync-suggestions`: one `suggestion` item per suggestion the computer's Suggestions page
+//!   lists, newest first (see [`super::suggestions`] for the fields). It is read only: what a phone
+//!   does with a suggestion is not in this format yet. A computer that has no suggestions to give
+//!   (the suggester is off) has `null` for the `suggestions` token and fails the command, so a
+//!   phone shows no list; a phone that does not know the command or the token ignores them.
 //! * `sync-push-chat`, one of the two commands that write: the phone sends the turns it wrote in a
 //!   chat (see [`push`], and [`crate::chat::from_phone`] for what the agent stores). It does not
 //!   answer a page.
@@ -224,6 +229,15 @@ pub trait Data: Send + Sync {
         Err("chats unavailable")
     }
 
+    /// The suggestions the computer lists, newest first, each as its `suggestion` item (see
+    /// [`super::suggestions::item`]).
+    ///
+    /// # Errors
+    /// With a fixed reason when there are none to give now: the suggester is off.
+    fn suggestions(&self) -> Result<Vec<Value>, Reason> {
+        Err("suggestions unavailable")
+    }
+
     /// The dashboard document; `None` when there is none.
     ///
     /// # Errors
@@ -312,6 +326,7 @@ pub fn handles(command: &str) -> bool {
             | "sync-facts"
             | "sync-chats"
             | "sync-chat"
+            | "sync-suggestions"
             | "sync-push-chat"
             | "sync-delete-chat"
             | "sync-document"
@@ -1052,6 +1067,7 @@ impl Engine {
             "sync-facts" if ask.id.is_none() => self.facts(&ask),
             "sync-chats" if ask.id.is_none() => self.chats(&ask),
             "sync-chat" if ask.id.is_some() => self.chat(&ask),
+            "sync-suggestions" if ask.id.is_none() => self.suggestions(&ask),
             "sync-document" if ask.id.is_none() && ask.after == 0 => self.document(),
             "sync-dashboard" if ask.id.is_none() => self.dashboard(&ask),
             _ => failure("invalid sync request"),
@@ -1079,10 +1095,19 @@ impl Engine {
             .chats()
             .map_or(Value::Null, |c| Value::String(Self::chats_token(&c)));
         let dashboard = self.plan().map_or(Value::Null, |d| Value::String(d.token));
+        let suggestions = self
+            .data
+            .suggestions()
+            .map_or(Value::Null, |s| Value::String(Self::suggestions_token(&s)));
         json!({
             "ok": true,
             "format": FORMAT,
-            "tokens": { "facts": facts, "chats": chats, "dashboard": dashboard },
+            "tokens": {
+                "facts": facts,
+                "chats": chats,
+                "dashboard": dashboard,
+                "suggestions": suggestions,
+            },
         })
     }
 
@@ -1190,6 +1215,21 @@ impl Engine {
             })
             .collect();
         page(&Self::chats_token(&chats), &items, ask.after)
+    }
+
+    fn suggestions_token(items: &[Value]) -> String {
+        let all: Vec<String> = items.iter().map(Value::to_string).collect();
+        token(
+            "suggestions",
+            &digest(&all.iter().map(String::as_bytes).collect::<Vec<_>>()),
+        )
+    }
+
+    fn suggestions(&self, ask: &Ask) -> Value {
+        let Ok(items) = self.data.suggestions() else {
+            return failure("suggestions unavailable");
+        };
+        page(&Self::suggestions_token(&items), &items, ask.after)
     }
 
     fn chat(&self, ask: &Ask) -> Value {
