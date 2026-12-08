@@ -5,6 +5,7 @@ vi.mock('electron', async () => (await import('./electron-stand-in')).electron);
 
 const { LinkPanel } = await import('../src/link-panel-view');
 const { LINK_PANEL_STATE_CHANNEL } = await import('../src/link-panel');
+const { PASSKEY_ASKED, PASSKEY_BINDING, PASSKEY_SETTLED } = await import('../src/passkey');
 
 const bounds = { x: 10, y: 20, width: 100, height: 50 };
 
@@ -240,6 +241,104 @@ describe('the link panel', () => {
     expect(event).toMatchObject({ defaultPrevented: true });
     expect(linkPanel.state().downloadRefused).toBe(true);
     expect(sent.at(-1)).toMatchObject({ downloadRefused: true });
+  });
+
+  describe('a passkey or a security key', () => {
+    const accounts = [
+      { credentialId: 'first', name: 'alice@example.com', displayName: 'Alice' },
+      { credentialId: 'second', name: 'bob@example.com' },
+    ];
+    const asking = (callback: (credentialId?: string) => void) =>
+      session().fire(
+        'select-webauthn-account',
+        standInEvent(),
+        { relyingPartyId: 'example.com', accounts, frame: null },
+        callback,
+      );
+
+    it('lets the person choose the account of a passkey held on a security key', async () => {
+      opened();
+      made.button = 1;
+      const chosen = vi.fn();
+      asking(chosen);
+      await vi.waitFor(() => {
+        expect(chosen).toHaveBeenCalledWith('second');
+      });
+      expect(made.asked).toHaveLength(1);
+      expect(made.asked[0]?.options).toMatchObject({
+        message: 'Sign in to example.com as',
+        buttons: ['Alice (alice@example.com)', 'bob@example.com', 'Cancel'],
+      });
+    });
+
+    it('cancels the request when the person cancels, or the window is gone', async () => {
+      const { close } = opened();
+      made.button = accounts.length;
+      const cancelled = vi.fn();
+      asking(cancelled);
+      await vi.waitFor(() => {
+        expect(cancelled).toHaveBeenCalledOnce();
+      });
+      expect(cancelled).toHaveBeenCalledWith(undefined);
+
+      close();
+      made.asked.length = 0;
+      const gone = vi.fn();
+      asking(gone);
+      await vi.waitFor(() => {
+        expect(gone).toHaveBeenCalledOnce();
+      });
+      expect(gone).toHaveBeenCalledWith(undefined);
+      expect(made.asked).toEqual([]);
+    });
+
+    it('watches the page through the DevTools protocol, with no preload', () => {
+      const { contents } = opened();
+      expect(contents.debugger.attached).toBe(true);
+      expect(contents.debugger.commands.map(({ method }) => method)).toEqual([
+        'Page.enable',
+        'Runtime.enable',
+        'Runtime.addBinding',
+        'Page.addScriptToEvaluateOnNewDocument',
+      ]);
+    });
+
+    it('says, while the page waits for one, and stops when the request ends', () => {
+      const { linkPanel, sent, contents } = opened();
+      expect(linkPanel.state().passkeyWaiting).toBe(false);
+      contents.debugger.callBinding(PASSKEY_BINDING, PASSKEY_ASKED);
+      expect(linkPanel.state().passkeyWaiting).toBe(true);
+      expect(sent.at(-1)).toMatchObject({ passkeyWaiting: true });
+      contents.debugger.callBinding(PASSKEY_BINDING, PASSKEY_SETTLED);
+      expect(linkPanel.state().passkeyWaiting).toBe(false);
+      expect(sent.at(-1)).toMatchObject({ passkeyWaiting: false });
+    });
+
+    it('stops saying it when the page goes to another document, not within the same one', () => {
+      const { linkPanel, contents } = opened();
+      contents.debugger.callBinding(PASSKEY_BINDING, PASSKEY_ASKED);
+      contents.fire('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+      contents.fire('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+      expect(linkPanel.state().passkeyWaiting).toBe(true);
+      contents.fire('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+      expect(linkPanel.state().passkeyWaiting).toBe(false);
+    });
+
+    it('does not keep it for the next page of the panel, nor when the page closes itself', () => {
+      const { linkPanel, contents } = opened();
+      contents.debugger.callBinding(PASSKEY_BINDING, PASSKEY_ASKED);
+      linkPanel.close();
+      linkPanel.open('https://example.com/other');
+      expect(linkPanel.state().passkeyWaiting).toBe(false);
+
+      const view = made.views.at(-1);
+      view?.webContents.debugger.callBinding(PASSKEY_BINDING, PASSKEY_ASKED);
+      expect(linkPanel.state().passkeyWaiting).toBe(true);
+      view?.webContents.fire('destroyed');
+      expect(linkPanel.state().open).toBe(false);
+      linkPanel.open('https://example.com/third');
+      expect(linkPanel.state().passkeyWaiting).toBe(false);
+    });
   });
 
   it('runs its page with no preload, no Node, a sandbox, no developer tools and safe dialogs', () => {

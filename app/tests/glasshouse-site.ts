@@ -53,6 +53,12 @@ const counter = page(
    <script>window.count = 0;</script>`,
 );
 
+// A sign-in page: the button asks for a passkey, and the page says how the request ended.
+const passkey = page(
+  `<h1>Sign in</h1>
+   <button id="sign-in" onclick="window.outcome = 'waiting'; navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } }).then(() => { window.outcome = 'signed in'; }, (error) => { window.outcome = error.name; });">Use a passkey</button>`,
+);
+
 const pages: Record<string, string> = {
   '/': home,
   '/second': page('<h1>Second</h1>'),
@@ -70,6 +76,7 @@ const pages: Record<string, string> = {
      <script>addEventListener('beforeunload', (event) => { event.preventDefault(); event.returnValue = 'unsaved'; });</script>`,
   ),
   '/other': page('<h1>Other</h1>'),
+  '/passkey': passkey,
 };
 
 const worker = `fetch('/from-worker').then(() => postMessage(navigator.userAgent));`;

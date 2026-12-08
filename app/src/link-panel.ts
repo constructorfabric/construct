@@ -20,6 +20,11 @@ export interface LinkPanelState {
   readonly problem: LinkPanelProblem | null;
   /** `true` for a moment after the page asked to download a file, which the panel does not save. */
   readonly downloadRefused: boolean;
+  /**
+   * `true` while the page waits for a passkey or a security key: the window can use only a USB key
+   * that asks for no PIN, so the panel says what else it cannot do and offers the system browser.
+   */
+  readonly passkeyWaiting: boolean;
 }
 
 export const closedLinkPanel: LinkPanelState = {
@@ -30,6 +35,7 @@ export const closedLinkPanel: LinkPanelState = {
   canGoForward: false,
   problem: null,
   downloadRefused: false,
+  passkeyWaiting: false,
 };
 
 export interface LinkPanelApi {
