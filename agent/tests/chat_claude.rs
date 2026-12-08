@@ -300,9 +300,18 @@ fn the_tools_are_confined_by_rules() {
     let root = fs::canonicalize(rig.base.join("data/workspace")).unwrap();
     let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
     let allowed = after(&args, "--allowedTools");
+    // `Read`'s rule is the one for `Glob` and `Grep` too, so they have none of their own. The
+    // chat has no tool of the app's server where it has no dashboard: the rig has none.
     assert_eq!(
         allowed,
         format!("Read({scope}),Edit({scope}),Write({scope})")
+    );
+    // The built-in tools it has, and no others.
+    assert_eq!(after(&args, "--tools"), "Read,Edit,Write,Glob,Grep");
+    assert!(
+        !args
+            .iter()
+            .any(|a| a == "--mcp-config" || a.contains("system-prompt"))
     );
     let denied = after(&args, "--disallowedTools");
     for tool in ["Bash", "WebFetch", "WebSearch", "Task"] {
@@ -313,7 +322,9 @@ fn the_tools_are_confined_by_rules() {
         "//{}/.claude/**",
         root.to_string_lossy().trim_start_matches('/')
     );
-    assert!(denied.contains(&format!("Edit({own})")), "{denied}");
+    for kind in ["Read", "Edit", "Write"] {
+        assert!(denied.contains(&format!("{kind}({own})")), "{denied}");
+    }
 }
 
 #[test]

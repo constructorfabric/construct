@@ -7,7 +7,7 @@ say so in plain words. Do not show JSON, file names, widget fields or ids unless
 them; if they do ask, show them. When `render_dashboard` lists errors, fix them yourself; if you
 have to tell the person, say in plain words what could not be done, without file or field names.
 
-The dashboard page is drawn from one JSON file, `dashboards/activity.json`, in the workspace;
+The dashboard page, the person's Time tracker, is drawn from one JSON file, `dashboards/activity.json`, in the workspace;
 `dashboard.schema.json` next to this guide is its schema. Edit the file with `Read` and `Edit`,
 then call `render_dashboard`. The page changes when the file is valid; when it is not, the page
 keeps the last good version and `render_dashboard` lists the errors with their places.
@@ -17,7 +17,7 @@ keeps the last good version and `render_dashboard` lists the errors with their p
 ```json
 {
   "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v5~",
-  "title": "Activity",
+  "title": "Time tracker",
   "payload": {
     "period": "this_week",
     "sessions": "own",
@@ -68,7 +68,7 @@ remove one, delete its object. For example, this puts a wider `by-tool` above a 
 ```json
 {
   "type": "gts.cf.construct.core.dashboard.v1~cf.construct.dashboard.activity.v5~",
-  "title": "Activity",
+  "title": "Time tracker",
   "payload": {
     "period": "this_week",
     "sessions": "own",

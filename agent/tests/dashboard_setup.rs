@@ -358,6 +358,8 @@ fn run_on_claude_code(model_kept: bool) {
     ] {
         assert!(denied.contains(&rule.as_str()), "{rule} in {denied:?}");
     }
+    // The built-in tools it has, and no others.
+    assert_eq!(after(&args, "--tools"), "Read,Glob,Grep,Edit,Write");
     assert_eq!(after(&args, "--setting-sources"), "");
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
     assert!(args.iter().any(|a| a == "--session-id"), "{args:?}");

@@ -13,7 +13,9 @@ commands:
                      backfill [--days N] [--limit N] [--dry-run]
   run                run the agent in the foreground (the service runs this)
   mcp                serve the person's memory to a tool such as Claude Code, as an MCP server
-                     on stdin and stdout; the agent must be running";
+                     on stdin and stdout; the agent must be running
+  mcp --chat         serve the Time tracker's tool to the app's own chat on Claude Code, the same
+                     way; the app starts it, and a person has no use for it";
 
 fn main() -> ExitCode {
     let cmd = std::env::args().nth(1);
@@ -24,7 +26,7 @@ fn main() -> ExitCode {
         Some("status") => return status(),
         Some("backfill") => return backfill(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("run") => run_in_foreground(),
-        Some("mcp") => return mcp(),
+        Some("mcp") => return mcp(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -198,6 +200,7 @@ fn run() -> std::io::Result<()> {
                 construct_agent::chat::dashboard_view::Calendar::default(),
             );
             let server = server
+                .with_render(tool.clone())
                 .with_numbers(numbers)
                 .with_details(construct_agent::dashboard_details::Details::new(
                     activity.clone(),
@@ -640,6 +643,12 @@ fn with_chat(
     let Some(settings) = settings else {
         return (server, None, None);
     };
+    // The chat on Claude Code looks at the Time tracker through this binary as an MCP server, which
+    // asks the agent: it has the tool where there is a dashboard to look at.
+    let claude_app = render_tool
+        .as_ref()
+        .and_then(|_| agent_exe().ok())
+        .map(construct_agent::claude_chat::AppServer::of_this_agent);
     let chat = construct_agent::records::data_dir()
         .map_err(|e| e.to_string())
         .and_then(|dir| {
@@ -657,7 +666,7 @@ fn with_chat(
                     chat.with_claude_setup(construct_agent::claude_setup::ClaudeSetup::new(
                         workspace.clone(),
                     ))
-                    .with_claude_code(workspace)
+                    .with_claude_code(workspace, claude_app)
                 })
                 .map(|chat| {
                     let pm = activity.urgent().map_or_else(Vec::new, |urgent| {
@@ -1243,9 +1252,18 @@ fn backfill(args: &[String]) -> ExitCode {
 }
 
 /// `mcp`: the MCP server of the person's memory on stdin and stdout, each tool call one command
-/// of the running agent.
+/// of the running agent. `mcp --chat` is the server of the app's own chat on Claude Code.
 #[cfg(unix)]
-fn mcp() -> ExitCode {
+fn mcp(args: &[String]) -> ExitCode {
+    use construct_agent::mcp::Set;
+    let set = match args {
+        [] => Set::Memory,
+        [flag] if flag == "--chat" => Set::Chat,
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
     let ask = |line: &str| {
         construct_agent::ipc::socket_path()
             .and_then(|path| {
@@ -1258,7 +1276,8 @@ fn mcp() -> ExitCode {
                 _ => format!("Construct did not answer: {e}"),
             })
     };
-    match construct_agent::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &ask) {
+    match construct_agent::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), set, &ask)
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -1268,7 +1287,7 @@ fn mcp() -> ExitCode {
 }
 
 #[cfg(not(unix))]
-fn mcp() -> ExitCode {
+fn mcp(_: &[String]) -> ExitCode {
     eprintln!("error: unsupported platform");
     ExitCode::FAILURE
 }

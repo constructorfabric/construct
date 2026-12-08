@@ -6,6 +6,16 @@
 //! `dontAsk`, reads and writes scoped to the folder, a deny list, no settings file. Its
 //! sign-in is its own: no key or inherited Claude Code variable is passed, never `--bare`, no
 //! credential file is opened. stderr is kept in memory to tell a failure and never logged.
+//!
+//! The chat has the tool of the Time tracker, `render_dashboard`, as the chat on the model API has:
+//! the turn is given one MCP server, `construct-agent mcp --chat` of this binary (see `mcp`), with
+//! `--strict-mcp-config` so that it is the only one, and that one tool is allowed by name. The
+//! built-in tools of `claude` are the few the chat needs (`--tools`), so the others of a newer
+//! Claude Code, which `dontAsk` does not stop, are not there to call. The system instruction of
+//! the chat on the model API is not passed to Claude Code: every message of a turn carries a note
+//! of the app that tells what the chat is and where the numbers of the person's time come from.
+//! It is not in the system prompt, which Claude Code records on the first request of a
+//! conversation and reuses on every resume, so a conversation made before it would never get it.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -44,22 +54,101 @@ const STDOUT_LIMIT: u64 = 256 * 1024 * 1024;
 const WALK_LIMIT: usize = 20_000;
 /// What `claude` may not use, whatever else allows it.
 const DENIED_TOOLS: &str = "Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,Agent,NotebookEdit,SlashCommand,Skill,TodoWrite";
+/// What the chat on Claude Code is told in every message, in a note of the app: what it is, what
+/// it works with, and where the numbers of the person's time come from. The chat on the model API is
+/// given one instruction (`INSTRUCTION` of `chat-core`) that says the same: the sentences below
+/// that are `chat_core::instruction_*` are the very ones it is put together from, so they cannot
+/// differ. What differs is the tool, named as Claude Code names it, and what is of the tools of
+/// each: the memory of the model API chat, and here the file of the page.
+const CHAT_PROMPT: &str = concat!(
+    chat_core::instruction_lead_in!(),
+    "Your working folder is the person's workspace folder, and the files in it are text: you work in it with `Glob`, `Read`, \
+`Write` and `Edit`. ",
+    chat_core::instruction_errors!(),
+    chat_core::instruction_know_about!(),
+    chat_core::instruction_time!("mcp__construct__render_dashboard"),
+    "The Time tracker page is drawn from the file `dashboards/activity.json` of the workspace folder. When you change that file, \
+call `mcp__construct__render_dashboard` with no arguments after the change, and fix what it reports before you say \
+that the change is made. ",
+    chat_core::instruction_language!(),
+);
 
-/// What `claude` may do in the folder of a session: the tools it may use there, and the tools it
-/// may not use in some of its subfolders. [`DENIED_TOOLS`] stay denied whatever these allow.
+/// What `claude` may do in the folder of a session: the tools it has, the ones of them it may use
+/// there, and the tools it may not use in some of its subfolders. [`DENIED_TOOLS`] stay denied
+/// whatever these allow.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Rules {
+    /// The built-in tools of `claude` the session has (`--tools`), and no other: a Claude Code
+    /// adds tools that `dontAsk` does not stop (it schedules jobs, messages agents, runs
+    /// workflows), and the deny list cannot name what a later one adds.
+    pub(crate) tools: &'static [&'static str],
+    /// The tools that are allowed in the folder (`--allowedTools`). A rule of `Read` is one for
+    /// `Glob` and `Grep` too, in what they allow and in what they deny.
     pub(crate) allowed: &'static [&'static str],
     /// A subfolder, by its path in the folder, and the tools denied in it.
     pub(crate) denied: &'static [(&'static str, &'static [&'static str])],
+    /// The tools of the app's own MCP server (`construct-agent mcp --chat`) the session may call,
+    /// by their names in it. A session with none is given no server, whatever it is lent.
+    pub(crate) app_tools: &'static [&'static str],
+    /// What every message of the session carries in a note of the app (see [`content`]). It names
+    /// the tools above, so it is given only with the server.
+    pub(crate) prompt: &'static str,
 }
 
-/// The chat's rules: it reads and writes the files of the workspace folder, and never touches its
-/// own settings folder there.
+/// The chat's rules: it finds, reads and writes the files of the workspace folder, never touches
+/// its own settings folder there, and looks at the Time tracker through the app's server. It has
+/// no tool to search for tools: the app's tool is there from the start.
 pub(crate) const CHAT_RULES: Rules = Rules {
+    tools: &["Read", "Edit", "Write", "Glob", "Grep"],
     allowed: &["Read", "Edit", "Write"],
     denied: &[(".claude", &["Read", "Edit", "Write"])],
+    app_tools: &[crate::mcp::RENDER],
+    prompt: CHAT_PROMPT,
 };
+
+/// The app's own MCP server of a session: this program, started by `claude` as `mcp --chat`.
+#[derive(Clone, Debug)]
+pub struct AppServer {
+    exe: PathBuf,
+    /// Where the runtime directory of the agent's socket is, which the server needs to find the
+    /// agent: `claude` may start it with none of this process's environment.
+    runtime_dir: Option<PathBuf>,
+}
+
+impl AppServer {
+    /// The server of the agent whose binary is `exe`, which finds the agent where this process
+    /// has its socket.
+    #[must_use]
+    pub fn of_this_agent(exe: PathBuf) -> Self {
+        Self {
+            exe,
+            runtime_dir: crate::ipc::absolute_env_path(crate::ipc::RUNTIME_VAR),
+        }
+    }
+
+    /// The server of the binary `exe` that finds the agent under `runtime_dir`, as the
+    /// environment variable of the system names the runtime directory.
+    #[must_use]
+    pub fn with_runtime_dir(exe: PathBuf, runtime_dir: PathBuf) -> Self {
+        Self {
+            exe,
+            runtime_dir: Some(runtime_dir),
+        }
+    }
+
+    /// The value of `--mcp-config`: the one server the turn has.
+    fn config(&self) -> String {
+        let mut server = json!({
+            "type": "stdio",
+            "command": self.exe.to_string_lossy(),
+            "args": ["mcp", "--chat"],
+        });
+        if let Some(dir) = &self.runtime_dir {
+            server["env"] = json!({ crate::ipc::RUNTIME_VAR: dir.to_string_lossy() });
+        }
+        json!({ "mcpServers": { crate::mcp::SERVER_NAME: server } }).to_string()
+    }
+}
 
 /// Claude Code sessions in one folder under fixed [`Rules`]: it finds `claude`, checks the folder,
 /// and runs one turn of a session with the message its caller wrote.
@@ -72,6 +161,8 @@ pub(crate) struct ClaudeSession {
     /// Where to search, in place of this process's own (tests).
     search: Option<Search>,
     idle: Duration,
+    /// The app's MCP server, which a session whose rules name tools of it is given.
+    app: Option<AppServer>,
 }
 
 /// What a turn needs once `claude` is found and the folder is checked.
@@ -116,6 +207,22 @@ impl ClaudeSession {
             program: None,
             search: None,
             idle: IDLE_LIMIT,
+            app: None,
+        }
+    }
+
+    pub(crate) fn with_app_server(mut self, app: AppServer) -> Self {
+        self.app = Some(app);
+        self
+    }
+
+    /// The note every message of a turn carries: the rules' prompt, when the session has the
+    /// server whose tools it names, and none otherwise.
+    fn standing(&self) -> &'static str {
+        if self.app.is_some() && !self.rules.app_tools.is_empty() {
+            self.rules.prompt
+        } else {
+            ""
         }
     }
 
@@ -186,7 +293,7 @@ impl ClaudeSession {
             program,
             search,
             root,
-            arguments(root, &self.rules, resume, session),
+            arguments(root, &self.rules, self.app.as_ref(), resume, session),
         );
         let Ok(mut child) = command.spawn() else {
             return Attempt::Ended(Outcome::Failed("Claude Code does not start".into()));
@@ -365,6 +472,14 @@ impl ClaudeChat {
         self
     }
 
+    /// Give every turn the tool of the Time tracker, from `app`, the server of an agent that has
+    /// a dashboard. Without it the turns have no MCP server and no tool of the app.
+    #[must_use]
+    pub fn with_app_server(mut self, app: AppServer) -> Self {
+        self.session = self.session.with_app_server(app);
+        self
+    }
+
     async fn turn(&self, turn: ExternalTurn<'_>, step: StepFn<'_>) -> Outcome {
         let ready = match self.session.ready() {
             Ok(ready) => ready,
@@ -383,7 +498,7 @@ impl ClaudeChat {
             let attempt = SessionTurn {
                 resume,
                 id,
-                content: content(&turn, resume),
+                content: content(&turn, resume, self.session.standing()),
                 cancel: turn.cancel,
             };
             match self.session.attempt(&ready, &attempt, &mut *step).await {
@@ -460,9 +575,14 @@ const HARNESS_CLOSE: &str = "</system-reminder>";
 /// turn to turn, so the prompt cache holds. A session that has not seen the conversation (a new
 /// one, or one the chat did not expect to use) first gets it, as it is in the records, and the
 /// facts. The facts come after the person's text, as a second block of the same message, and for a
-/// session that has seen the conversation only when they changed. They are never in the system
-/// prompt and never in the stored turn, which the phone copy and the learning of facts read.
-fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
+/// session that has seen the conversation only when they changed. The `standing` note of the app
+/// (what the chat is and where the numbers of the time come from; none when empty) comes last, in
+/// every message: Claude Code records its system prompt on the first request of a conversation and
+/// sends that record on every resume, so what is put there never reaches a conversation that
+/// was made before it, and a later change of it never reaches one that was. None of these blocks
+/// is in the system prompt or in the stored turn, which the phone copy and the learning of facts
+/// read.
+fn content(turn: &ExternalTurn<'_>, resume: bool, standing: &str) -> Vec<serde_json::Value> {
     // The session the chat knew had seen everything, and it is the one that runs.
     let seen = resume && turn.resume.is_some();
     let mut blocks = Vec::new();
@@ -487,11 +607,24 @@ fn content(turn: &ExternalTurn<'_>, resume: bool) -> Vec<serde_json::Value> {
             chat_core::handoff::quote(turn.facts)
         )}));
     }
+    if !standing.is_empty() {
+        blocks.push(json!({ "type": "text", "text": format!(
+            "{HARNESS_OPEN}\nA note from the app, not from the user, that comes with every message: \
+             how you work in this chat.\n{standing}\n{HARNESS_CLOSE}"
+        )}));
+    }
     blocks
 }
 
-/// The arguments of `claude` for a turn in the folder `root` under `rules`.
-fn arguments(root: &Path, rules: &Rules, resume: bool, session: &str) -> Vec<String> {
+/// The arguments of `claude` for a turn in the folder `root` under `rules`, with the app's server
+/// `app` when the rules name tools of it.
+fn arguments(
+    root: &Path,
+    rules: &Rules,
+    app: Option<&AppServer>,
+    resume: bool,
+    session: &str,
+) -> Vec<String> {
     // Rules name an absolute path as `//` and the path without its first slash.
     let base = root.to_string_lossy();
     let base = base.trim_start_matches('/');
@@ -507,7 +640,17 @@ fn arguments(root: &Path, rules: &Rules, resume: bool, session: &str) -> Vec<Str
         denied.push(',');
         denied.push_str(&list(kinds, &format!("//{base}/{folder}/**")));
     }
-    [
+    // The tools of the app's server are allowed by name, and only with the server.
+    let app = app.filter(|_| !rules.app_tools.is_empty());
+    let mut allowed = list(rules.allowed, &format!("//{base}/**"));
+    if app.is_some() {
+        for tool in rules.app_tools {
+            allowed.push(',');
+            allowed.push_str(&crate::mcp::claude_name(tool));
+        }
+    }
+    let tools = rules.tools.join(",");
+    let mut arguments: Vec<String> = [
         "-p",
         "--input-format",
         "stream-json",
@@ -518,20 +661,35 @@ fn arguments(root: &Path, rules: &Rules, resume: bool, session: &str) -> Vec<Str
         "--permission-mode",
         "dontAsk",
         "--allowedTools",
-        &list(rules.allowed, &format!("//{base}/**")),
+        &allowed,
         "--disallowedTools",
         &denied,
+        // Only these built-in tools exist for the session, whatever a newer `claude` adds. With
+        // no `ToolSearch` among them, the tool of the app's server is there from the first request
+        // and is not looked up first.
+        "--tools",
+        &tools,
+        // Only the servers of `--mcp-config`: none of the person's own, from any scope.
         "--strict-mcp-config",
-        // No settings file at all: the allow rules of the person's own settings would add to
-        // these and open folders outside the workspace, and the workspace's `.claude` may be
-        // written by a turn on My model. The sign-in does not come from the settings.
-        "--setting-sources",
-        "",
-        if resume { "--resume" } else { "--session-id" },
-        session,
     ]
     .map(str::to_owned)
-    .to_vec()
+    .to_vec();
+    if let Some(app) = app {
+        arguments.extend(["--mcp-config", &app.config()].map(str::to_owned));
+    }
+    arguments.extend(
+        [
+            // No settings file at all: the allow rules of the person's own settings would add to
+            // these and open folders outside the workspace, and the workspace's `.claude` may be
+            // written by a turn on My model. The sign-in does not come from the settings.
+            "--setting-sources",
+            "",
+            if resume { "--resume" } else { "--session-id" },
+            session,
+        ]
+        .map(str::to_owned),
+    );
+    arguments
 }
 
 /// Whether no link in `root` leads out of it: Claude Code follows links its allow rules do not
@@ -712,7 +870,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     /// The message of a first turn with an earlier conversation and facts that try to close the
-    /// blocks they are put in.
+    /// blocks they are put in, and the standing note of the chat.
     fn blocks_of_a_new_session() -> Vec<serde_json::Value> {
         let cancel = CancellationToken::new();
         let turn = ExternalTurn {
@@ -725,7 +883,24 @@ mod tests {
             facts_changed: true,
             cancel: &cancel,
         };
-        content(&turn, false)
+        content(&turn, false, CHAT_PROMPT)
+    }
+
+    /// The message of a turn of a session that has seen the conversation, with the facts as they
+    /// were or changed.
+    fn blocks_of_a_resumed_session(facts_changed: bool, standing: &str) -> Vec<serde_json::Value> {
+        let cancel = CancellationToken::new();
+        let turn = ExternalTurn {
+            conversation: "c",
+            message: "and last week?",
+            resume: Some("s-1"),
+            fresh: "f",
+            earlier: "User: hi\nAssistant: hello",
+            facts: "person.name: Ann",
+            facts_changed,
+            cancel: &cancel,
+        };
+        content(&turn, true, standing)
     }
 
     #[test]
@@ -754,7 +929,8 @@ mod tests {
         }
     }
 
-    /// Every argument of a chat turn, in order: the rules are the chat's security boundary.
+    /// Every argument of a chat turn, in order: the rules are the chat's security boundary. `Glob`
+    /// and `Grep` are tools of the session and are confined by the rules of `Read`.
     #[test]
     fn a_chat_turn_starts_claude_with_these_arguments() {
         let root = Path::new("/w/space");
@@ -764,7 +940,7 @@ mod tests {
                       Edit(//w/space/.claude/**),Write(//w/space/.claude/**)";
         for (resume, flag) in [(false, "--session-id"), (true, "--resume")] {
             assert_eq!(
-                arguments(root, &CHAT_RULES, resume, "s-1"),
+                arguments(root, &CHAT_RULES, None, resume, "s-1"),
                 [
                     "-p",
                     "--input-format",
@@ -779,6 +955,8 @@ mod tests {
                     rules,
                     "--disallowedTools",
                     denied,
+                    "--tools",
+                    "Read,Edit,Write,Glob,Grep",
                     "--strict-mcp-config",
                     "--setting-sources",
                     "",
@@ -787,6 +965,155 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// With the app's server the turn has that one server and its one tool, and nothing else of
+    /// what it may do changes: Bash and the web stay denied, and the built-in tools are the same.
+    #[test]
+    fn a_chat_turn_with_the_app_server_has_that_server_and_its_tool_only() {
+        let root = Path::new("/w/space");
+        let app = AppServer::with_runtime_dir(
+            PathBuf::from("/Apps/Construct Browser.app/agent"),
+            PathBuf::from("/run/u"),
+        );
+        let args = arguments(root, &CHAT_RULES, Some(&app), false, "s-1");
+        let value = |flag: &str| {
+            let at = args.iter().position(|a| a == flag).unwrap();
+            args[at + 1].clone()
+        };
+        assert_eq!(
+            value("--allowedTools"),
+            "Read(//w/space/**),Edit(//w/space/**),Write(//w/space/**),\
+             mcp__construct__render_dashboard"
+        );
+        assert_eq!(value("--tools"), "Read,Edit,Write,Glob,Grep");
+        let denied = value("--disallowedTools");
+        for tool in ["Bash", "WebFetch", "WebSearch", "Task", "Agent", "Skill"] {
+            assert!(denied.split(',').any(|d| d == tool), "{tool} in {denied}");
+        }
+        // The servers of every other scope are ignored, and the one config is the whole of them.
+        assert_eq!(
+            args.iter().filter(|a| *a == "--strict-mcp-config").count(),
+            1
+        );
+        assert_eq!(args.iter().filter(|a| *a == "--mcp-config").count(), 1);
+        let config: serde_json::Value = serde_json::from_str(&value("--mcp-config")).unwrap();
+        assert_eq!(
+            config,
+            json!({ "mcpServers": { "construct": {
+                "type": "stdio",
+                "command": "/Apps/Construct Browser.app/agent",
+                "args": ["mcp", "--chat"],
+                "env": { crate::ipc::RUNTIME_VAR: "/run/u" },
+            } } })
+        );
+        // No system prompt is passed: Claude Code would record it on the first request of a
+        // conversation and never send a later one. The note of the app carries it (`content`).
+        assert!(!args.iter().any(|a| a.starts_with("--append-system-prompt")));
+        assert!(!args.iter().any(|a| a.starts_with("--system-prompt")));
+        // The turn without the server, with `--mcp-config` after `--strict-mcp-config` and the
+        // tool of the server allowed.
+        let mut plain = arguments(root, &CHAT_RULES, None, false, "s-1");
+        let strict = plain
+            .iter()
+            .position(|a| a == "--strict-mcp-config")
+            .unwrap();
+        let allowed = plain.iter().position(|a| a == "--allowedTools").unwrap() + 1;
+        plain[allowed] = value("--allowedTools");
+        plain.insert(strict + 1, value("--mcp-config"));
+        plain.insert(strict + 1, "--mcp-config".to_owned());
+        assert_eq!(args, plain);
+    }
+
+    /// The tools the chat has are the few it needs: not a tool of a Claude Code that is newer
+    /// than this code (`CronCreate`, `SendMessage`, `Workflow`, ...), which `dontAsk` does not
+    /// stop and the deny list does not name, and no `ToolSearch`, which would put the tool of the
+    /// app behind a lookup. Every tool the rules allow, and every tool the prompt says it works
+    /// with, is one of them, and none is one the deny list denies.
+    #[test]
+    fn the_chat_has_the_built_in_tools_it_needs_and_no_others() {
+        assert_eq!(CHAT_RULES.tools, ["Read", "Edit", "Write", "Glob", "Grep"]);
+        for tool in CHAT_RULES.allowed {
+            assert!(CHAT_RULES.tools.contains(tool), "{tool}");
+        }
+        for tool in ["Glob", "Read", "Write", "Edit"] {
+            assert!(CHAT_PROMPT.contains(&format!("`{tool}`")), "{tool}");
+            assert!(CHAT_RULES.tools.contains(&tool), "{tool}");
+        }
+        for tool in CHAT_RULES.tools {
+            assert!(!DENIED_TOOLS.split(',').any(|d| d == *tool), "{tool}");
+        }
+        for tool in [
+            "Bash",
+            "ToolSearch",
+            "CronCreate",
+            "ScheduleWakeup",
+            "SendMessage",
+            "ReportFindings",
+            "ListAgents",
+            "Workflow",
+        ] {
+            assert!(!CHAT_RULES.tools.contains(&tool), "{tool}");
+        }
+    }
+
+    /// A session whose rules name no tool of the server, as the setup's, is given none even when
+    /// the session is lent one.
+    #[test]
+    fn a_session_whose_rules_name_no_tool_of_the_app_is_given_no_server() {
+        let rules = Rules {
+            app_tools: &[],
+            prompt: "",
+            ..CHAT_RULES
+        };
+        let app = AppServer::with_runtime_dir(PathBuf::from("/a"), PathBuf::from("/r"));
+        assert_eq!(
+            arguments(Path::new("/w"), &rules, Some(&app), false, "s"),
+            arguments(Path::new("/w"), &rules, None, false, "s")
+        );
+    }
+
+    /// What the chat on Claude Code is told is put together from the sentences the instruction of
+    /// the chat on the model API is put together from, in the same order: the lead-in, how an
+    /// error is told, what is known about the person, where the time comes from (one sentence for
+    /// the four calls and one for the time that is not known) and the language. What differs is
+    /// the name of the tool, which Claude Code gives the app's server, and what is of the tools
+    /// of each.
+    #[test]
+    fn the_chat_prompt_is_made_of_the_sentences_of_the_instruction_of_the_model_api() {
+        let claude_tool = crate::mcp::claude_name(crate::mcp::RENDER);
+        let pieces = |tool: &str| {
+            let time = chat_core::instruction_time!("TOOL").replace("TOOL", tool);
+            [
+                chat_core::instruction_lead_in!().to_owned(),
+                chat_core::instruction_errors!().to_owned(),
+                chat_core::instruction_know_about!().to_owned(),
+                time,
+                chat_core::instruction_language!().to_owned(),
+            ]
+        };
+        for (text, tool) in [
+            (chat_core::chat::INSTRUCTION, crate::mcp::RENDER),
+            (CHAT_PROMPT, claude_tool.as_str()),
+        ] {
+            let mut from = 0;
+            for piece in pieces(tool) {
+                let at = text[from..]
+                    .find(&piece)
+                    .unwrap_or_else(|| panic!("`{piece}` after {from} in `{text}`"));
+                from += at + piece.len();
+            }
+            // The language is the last sentence of both.
+            assert!(text[from..].is_empty(), "{}", &text[from..]);
+        }
+        // The time sentences name the tool as the chat has it, and no other way.
+        assert!(CHAT_PROMPT.contains(&format!("through the `{claude_tool}` tool")));
+        assert!(!CHAT_PROMPT.contains("`render_dashboard`"));
+        assert!(!chat_core::chat::INSTRUCTION.contains(&claude_tool));
+        // The sentence about what is known of the person is also in the note of the facts.
+        let blocks = blocks_of_a_new_session();
+        let facts = blocks[2]["text"].as_str().unwrap();
+        assert!(facts.contains(chat_core::instruction_know_about!().trim_end()));
     }
 
     #[test]
@@ -801,13 +1128,64 @@ mod tests {
         assert!(!body.contains("</"), "{facts}");
     }
 
+    /// Every message of the chat carries the note, whether the session is new, has seen the
+    /// conversation, or has the facts changed, and always as the last block: a conversation made
+    /// before the note, or with another text of it, is told what the app says now.
+    #[test]
+    fn every_message_carries_the_standing_note_of_the_app_last() {
+        for blocks in [
+            blocks_of_a_new_session(),
+            blocks_of_a_resumed_session(false, CHAT_PROMPT),
+            blocks_of_a_resumed_session(true, CHAT_PROMPT),
+        ] {
+            let last = blocks.last().unwrap()["text"].as_str().unwrap();
+            assert!(last.starts_with(HARNESS_OPEN), "{last}");
+            assert!(last.ends_with(HARNESS_CLOSE), "{last}");
+            assert!(last.contains(CHAT_PROMPT), "{last}");
+            // Once: the facts note does not repeat it.
+            let all = serde_json::to_string(&blocks).unwrap();
+            assert_eq!(
+                all.matches("the `mcp__construct__render_dashboard` tool")
+                    .count(),
+                1
+            );
+        }
+        // The person's words are the first block of a resumed turn, and the facts come only when
+        // they changed.
+        let blocks = blocks_of_a_resumed_session(false, CHAT_PROMPT);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["text"], "and last week?");
+        assert_eq!(blocks_of_a_resumed_session(true, CHAT_PROMPT).len(), 3);
+    }
+
+    /// With no standing note, as for a session without the server, the message is what it was.
+    #[test]
+    fn a_session_with_no_standing_note_adds_no_block() {
+        let blocks = blocks_of_a_resumed_session(false, "");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["text"], "and last week?");
+        assert_eq!(blocks_of_a_resumed_session(true, "").len(), 2);
+        // The chat has the note only with the server whose tool it names.
+        let app = AppServer::with_runtime_dir(PathBuf::from("/a"), PathBuf::from("/r"));
+        let chat = ClaudeSession::new(PathBuf::from("/w"), CHAT_RULES);
+        assert_eq!(chat.standing(), "");
+        assert_eq!(chat.with_app_server(app.clone()).standing(), CHAT_PROMPT);
+        let none = Rules {
+            app_tools: &[],
+            prompt: "",
+            ..CHAT_RULES
+        };
+        let setup = ClaudeSession::new(PathBuf::from("/w"), none).with_app_server(app);
+        assert_eq!(setup.standing(), "");
+    }
+
     /// Claude Code writes the message to its own session file as the blocks it was given, which the
     /// `claude` connector reads: only what the person said may come out as theirs, or the facts
     /// would loop back into fact learning and the earlier conversation would show as a user turn.
     #[test]
     fn the_blocks_of_the_app_are_not_read_back_as_the_persons_words() {
         let blocks = blocks_of_a_new_session();
-        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks.len(), 4);
         let line = json!({
             "type": "user", "timestamp": "2026-11-11T10:15:30.123Z", "cwd": "/w",
             "sessionId": "s-1", "message": { "role": "user", "content": blocks },
