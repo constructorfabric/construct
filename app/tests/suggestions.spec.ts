@@ -2082,6 +2082,256 @@ test('a run with no step yet says it is starting', async ({ session }) => {
   );
 });
 
+/** The bar over the tabs: the whole bar, and what it says. */
+const runningBar = (page: Page) => page.locator('[data-running-bar]');
+const barHead = (page: Page) => page.locator('[data-bar-head]');
+const barLatest = (page: Page) => page.locator('[data-bar-latest]');
+
+const going = { option: 'do_it', status: 'running', message: '' };
+
+test('a bar over every tab tells that a run goes on and what it does, and a click opens In progress', async ({
+  session,
+}) => {
+  const transcript = sixSteps(true);
+  const all = [
+    suggestion(1, {}),
+    suggestion(4, { what: 'Send Tom the Q3 numbers', run: going }),
+    finished(5, 'The script is ready.'),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(4)]: transcript },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      for (const tab of ['new', 'done'] as const) {
+        await showTab(page, tab);
+        await expect(runningBar(page)).toHaveAttribute('data-running-bar', 'one');
+        await expect(barHead(page)).toHaveText('Working on: Send Tom the Q3 numbers');
+        await expect(barLatest(page)).toHaveText('Running git status --short', waited);
+        await expect(page.locator('[data-bar-loader]')).toBeVisible();
+        await screenshotBothThemes(page, `running-bar-${tab}`);
+      }
+      // The steps go on: the bar follows them on a tab that has no row of the run.
+      step(transcript, 'tool', 'Using skill create-ticket');
+      await expect(barLatest(page)).toHaveText('Using skill create-ticket', waited);
+
+      // The bar opens In progress, where it stays as a status with nothing left to open.
+      await showTab(page, 'new');
+      await expect(page.locator('#suggestions-list li[data-suggestion]')).toHaveCount(1);
+      await page.locator('button[data-running-bar]').click();
+      await expect(page.locator('[data-tab="running"]')).toHaveAttribute('aria-selected', 'true');
+      await expect(row(page, 4)).toBeVisible();
+      await expect(row(page, 1)).toHaveCount(0);
+      await expect(page.locator('button[data-running-bar]')).toHaveCount(0);
+      await expect(runningBar(page)).toHaveCount(1);
+      await expect(barLatest(page)).toHaveText('Using skill create-ticket');
+      await expect(row(page, 4).locator('[data-row-latest]')).toHaveText(
+        'Using skill create-ticket',
+      );
+      await screenshotBothThemes(page, 'running-bar-running');
+
+      // A suggestion's own page has its own panel, and no bar over it.
+      await openCard(page, 4, 'running');
+      await expect(runningBar(page)).toHaveCount(0);
+      await back(page).click();
+      await expect(runningBar(page)).toHaveCount(1);
+    },
+  );
+});
+
+test('with several runs the bar says how many and shows the latest step of the first that has one', async ({
+  session,
+}) => {
+  const first: Transcript = { running: true, session: 'session-3', entries: [] };
+  const second = sixSteps(true);
+  const all = [
+    suggestion(3, { what: 'Send Tom the Q3 numbers', run: going }),
+    suggestion(4, { what: 'Prepare the interview script for the onboarding study', run: going }),
+    suggestion(6, { run: going, what: 'Book the room for the usability test' }),
+    finished(5, 'The script is ready.'),
+  ];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      {
+        [id(3)]: first,
+        [id(4)]: second,
+        [id(6)]: { running: true, session: 'session-6', entries: [] },
+      },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      await expect(runningBar(page)).toHaveAttribute('data-running-bar', 'many');
+      await expect(barHead(page)).toHaveText('Working on 3 suggestions');
+      await expect(barLatest(page)).toHaveText(
+        'Prepare the interview script for the onboarding study: Running git status --short',
+        waited,
+      );
+      await screenshotBothThemes(page, 'running-bar-several');
+      // The first of the list speaks as soon as it has a step.
+      step(first, 'text', 'Collecting the numbers.');
+      await expect(barLatest(page)).toHaveText(
+        'Send Tom the Q3 numbers: Collecting the numbers.',
+        waited,
+      );
+    },
+  );
+
+  // No run has a step yet.
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      {
+        [id(3)]: { running: true, session: 'session-3', entries: [] },
+        [id(4)]: { running: true, session: 'session-4', entries: [] },
+        [id(6)]: { running: true, session: 'session-6', entries: [] },
+      },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      await expect(barLatest(page)).toHaveText('Starting up…', waited);
+    },
+  );
+});
+
+test('the bar is there only while a run goes on, and an agent without the steps leaves its title alone', async ({
+  session,
+}) => {
+  const all: Fields[] = [suggestion(1, {}), finished(5, 'The script is ready.')];
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(4)]: sixSteps(true) },
+    ),
+    async (page) => {
+      await showSuggestions(page);
+      for (const tab of ['new', 'running', 'done'] as const) {
+        await showTab(page, tab);
+        await expect(runningBar(page)).toHaveCount(0);
+      }
+      // A run starts: the next read of the list brings the bar, over the tab the person is on.
+      await showTab(page, 'new');
+      all.push(suggestion(4, { what: 'Send Tom the Q3 numbers', run: going }));
+      await expect(runningBar(page)).toHaveCount(1, waited);
+      await expect(barLatest(page)).toHaveText('Running git status --short', waited);
+      // It ends: the bar goes, and the person stays on the tab.
+      all[2] = finished(4, 'Sent.', { what: 'Send Tom the Q3 numbers' });
+      await expect(runningBar(page)).toHaveCount(0, waited);
+      await expect(page.locator('[data-tab="new"]')).toHaveAttribute('aria-selected', 'true');
+    },
+  );
+
+  // An agent that cannot tell the steps: the bar has the title and no line of steps.
+  const asked: string[] = [];
+  const old = [suggestion(4, { what: 'Send Tom the Q3 numbers', run: going })];
+  await withStandIn(
+    session,
+    (line) => {
+      if (line.startsWith('suggestion-progress ')) {
+        asked.push(line);
+        return JSON.stringify({ error: 'unknown command', command: 'suggestion-progress' });
+      }
+      return agentAnswer(() => structuredClone(old))(line);
+    },
+    async (page) => {
+      await showSuggestions(page);
+      await showTab(page, 'done');
+      await expect(barHead(page)).toHaveText('Working on: Send Tom the Q3 numbers');
+      await expect.poll(() => asked.length, waited).toBeGreaterThan(0);
+      await expect(barLatest(page)).toHaveCount(0);
+    },
+  );
+});
+
+test('the bar at 1280, 760 and 720 wide, with long titles, in both themes', async ({ session }) => {
+  const long =
+    'Prepare the long interview script for the onboarding study and send it to every person who took part in the first round of the usability tests';
+  const all = [
+    suggestion(1, {}),
+    suggestion(4, { what: long, run: going }),
+    finished(5, 'The script is ready.'),
+  ];
+  const transcript = sixSteps(true);
+  step(
+    transcript,
+    'text',
+    'Checking every address of the first round of the usability tests against the list of the people who took part in the study and in the interviews that came after it.',
+  );
+  await withStandIn(
+    session,
+    withProgress(
+      agentAnswer(() => structuredClone(all)),
+      { [id(4)]: transcript },
+    ),
+    async (page, app) => {
+      await showSuggestions(page);
+      await expect(barLatest(page)).toContainText('Checking every address', waited);
+      for (const width of [1280, 760, 720]) {
+        await resize(app, page, width, 900);
+        for (const tab of ['new', 'running', 'done'] as const) {
+          await showTab(page, tab);
+          await expect(runningBar(page)).toHaveCount(1);
+          await screenshotBothThemes(page, `running-bar-${tab}-${String(width)}`);
+          const fit = await page.evaluate(() => {
+            const bar = document.querySelector('[data-running-bar]')?.getBoundingClientRect();
+            const tabs = document.querySelector('[role="tablist"]')?.getBoundingClientRect();
+            const head = document.querySelector('[data-bar-head]');
+            const latest = document.querySelector('[data-bar-latest]');
+            return {
+              scroll: document.documentElement.scrollWidth,
+              inner: window.innerWidth,
+              right: bar?.right ?? Number.POSITIVE_INFINITY,
+              height: bar?.height ?? Number.POSITIVE_INFINITY,
+              // The room between the bar and the tabs under it.
+              gap: tabs !== undefined && bar !== undefined ? tabs.top - bar.bottom : -1,
+              // A title or a step that is too long is cut, not left to run over the bar.
+              cut: [head, latest].map(
+                (node) => (node?.scrollWidth ?? 0) > (node?.clientWidth ?? 0),
+              ),
+            };
+          });
+          expect(fit.scroll).toBeLessThanOrEqual(fit.inner);
+          expect(fit.right).toBeLessThanOrEqual(fit.inner);
+          expect(
+            fit.gap,
+            `the gap between the bar and the tabs on ${tab} at ${String(width)}`,
+          ).toBeGreaterThanOrEqual(12);
+          if (width > 720) {
+            // One line each, cut at the end: the title always, the step where it does not fit.
+            expect(fit.height).toBeLessThan(100);
+            expect(fit.cut[0]).toBe(true);
+            if (width === 760) {
+              expect(fit.cut[1]).toBe(true);
+            }
+          }
+        }
+      }
+      // The narrowest window the app allows: the words of the button give way to its arrow, and
+      // the title and the step may take a second line.
+      await showTab(page, 'new');
+      await expect(page.locator('[data-bar-show] span')).toBeHidden();
+      await expect(page.locator('[data-bar-show]')).toBeVisible();
+      const narrow = await page.evaluate(() => ({
+        // The title keeps room to be read, over two lines at most.
+        head: document.querySelector('[data-bar-head]')?.getBoundingClientRect().width ?? 0,
+        lines: [...document.querySelectorAll('[data-bar-head], [data-bar-latest]')].map((node) =>
+          Math.round(
+            node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight),
+          ),
+        ),
+      }));
+      expect(narrow.head).toBeGreaterThan(100);
+      expect(Math.max(...narrow.lines)).toBeLessThanOrEqual(2);
+    },
+  );
+});
+
 test('the steps of a running suggestion at 1280 and 760 wide, in both themes', async ({
   session,
 }) => {

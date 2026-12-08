@@ -1688,6 +1688,114 @@
 }
 
 /*
+ * The bar over every tab while a run goes on: the colour of work, an edge of it, the spinner in a
+ * disc, and the title and the latest step of the run, a line each. It is a button that opens In
+ * progress, and only a status on that tab. Its host is a container of its own, so the words of the
+ * button give way to the arrow, and the lines to a second row, where the room is short: with the
+ * chat beside the page as well as in a narrow window.
+ */
+.runningBarHost {
+  container-type: inline-size;
+  margin-bottom: var(--space-4);
+  min-width: 0;
+}
+
+.runningBar {
+  align-items: center;
+  background: color-mix(in srgb, var(--info) 9%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--info) 35%, var(--border));
+  border-inline-start: 4px solid var(--info);
+  border-radius: var(--radius-lg);
+  box-sizing: border-box;
+  color: inherit;
+  display: grid;
+  font: inherit;
+  gap: var(--space-3);
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  width: 100%;
+}
+
+.runningBarButton {
+  cursor: pointer;
+  grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+}
+
+.runningBarButton:hover {
+  background: color-mix(in srgb, var(--info) 14%, var(--card));
+}
+
+.runningBarButton:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.runningBarText {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.runningBarHead,
+.runningBarLatest {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runningBarHead {
+  font-size: var(--text-body-size);
+  font-weight: 600;
+  line-height: var(--text-body-line-height);
+}
+
+.runningBarLatest {
+  color: var(--info);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line-height);
+}
+
+.runningBarShow {
+  align-items: center;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  font-size: var(--text-meta-size);
+  gap: var(--space-1);
+  line-height: var(--text-meta-line-height);
+  white-space: nowrap;
+}
+
+.runningBarShow svg {
+  height: var(--icon-size-sm);
+  width: var(--icon-size-sm);
+}
+
+@container (max-width: 28rem) {
+  .runningBarShow span {
+    display: none;
+  }
+
+  /* Two lines each, so a narrow bar still says which suggestion and what it does. */
+  .runningBarHead,
+  .runningBarLatest {
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .runningBar {
+    gap: var(--space-2);
+    padding-inline: var(--space-3);
+  }
+}
+
+/*
  * A run that goes on: the row is taller and tinted in the colour of work, it has an edge of that
  * colour, the title is heavier, and in place of the arrow the kit's spinner turns in a disc. The
  * rows of every other group keep the plain look.
@@ -1718,7 +1826,8 @@
 }
 
 .suggestionRowLoader,
-.suggestionWorkingLoader {
+.suggestionWorkingLoader,
+.runningBarLoader {
   align-items: center;
   background: color-mix(in srgb, var(--info) 16%, var(--card));
   border-radius: 50%;
@@ -1732,7 +1841,8 @@
 
 /* The spinner keeps the kit's own turning, which slows when the person asks for less motion. */
 .suggestionRowLoader svg,
-.suggestionWorkingLoader svg {
+.suggestionWorkingLoader svg,
+.runningBarLoader svg {
   color: var(--info);
   height: 1.25rem;
   margin: 0;

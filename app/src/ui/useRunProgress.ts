@@ -18,8 +18,9 @@ export interface RunProgressFeed {
 
 /**
  * Keeps the steps of runs. `going` are the suggestions whose run is going and is on the page (the
- * rows of In progress, or the opened one): each is asked about at once and then about every two
- * seconds, only the entries after the last it has, until it leaves the list or the page closes.
+ * runs of the bar over the list, or the opened one): each is asked about at once and then about
+ * every two seconds, only the entries after the last it has, until it leaves the list or the page
+ * closes.
  * `opened` is the suggestion whose page is open: it is asked about once when its run is not going
  * (a finished run's steps, and what a run did between the last ask and its end).
  */
