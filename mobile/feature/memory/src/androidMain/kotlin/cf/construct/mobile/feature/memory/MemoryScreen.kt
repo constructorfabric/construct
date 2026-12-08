@@ -25,11 +25,10 @@ import cf.construct.mobile.core.designsystem.DesignSearch
 import cf.construct.mobile.core.designsystem.EmptyState
 import cf.construct.mobile.core.designsystem.SectionLabel
 import cf.construct.mobile.core.designsystem.SectionNote
-import cf.construct.mobile.core.designsystem.Segmented
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
- * Shows [state] and loads nothing: Work and Personal, a search, the chips of the kinds with their counts and the
+ * Shows [state] and loads nothing: a search, the chips of the kinds with their counts and the
  * things as cards, a section for each kind. A failed read shows its reason above what is already on screen, with a
  * button that calls [onRefresh]. The time of the last sync and the computer being off are told by the frame of the
  * page.
@@ -38,7 +37,6 @@ import cf.construct.mobile.core.designsystem.Spacing
 fun MemoryScreen(
     state: MemoryState,
     onRefresh: () -> Unit,
-    onSpace: (MemorySpace) -> Unit,
     onKind: (String?) -> Unit,
     onSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -78,7 +76,7 @@ fun MemoryScreen(
             }
 
             else -> {
-                Content(state, onSpace, onKind, onSearch, onOpen)
+                Content(state, onKind, onSearch, onOpen)
             }
         }
     }
@@ -87,7 +85,6 @@ fun MemoryScreen(
 @Composable
 private fun Content(
     state: MemoryState,
-    onSpace: (MemorySpace) -> Unit,
     onKind: (String?) -> Unit,
     onSearch: (String) -> Unit,
     onOpen: (String) -> Unit,
@@ -96,18 +93,7 @@ private fun Content(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(Spacing.L.dp),
     ) {
-        item {
-            Segmented(
-                MemorySpace.entries.map { it to spaceLabel(it) },
-                state.space,
-                onSpace,
-            )
-        }
-        if (state.tabs.isEmpty()) {
-            item { EmptyState("Nothing in ${spaceLabel(state.space)} yet", null) }
-            return@LazyColumn
-        }
-        item { DesignSearch(state.search, onSearch, searchHint(state.total), Modifier.padding(top = Spacing.M.dp)) }
+        item { DesignSearch(state.search, onSearch, searchHint(state.total)) }
         item { Kinds(state, onKind, Modifier.padding(top = Spacing.L.dp)) }
         if (state.sections.isEmpty()) {
             item {
@@ -122,7 +108,7 @@ private fun Content(
         state.sections.forEach { section ->
             item(key = "section-${section.kind}") {
                 SectionLabel(
-                    sectionLabel(section.kind, state.space, section.rows.size),
+                    sectionLabel(section.kind, section.rows.size),
                     Modifier.padding(top = Spacing.L.dp),
                 )
             }
@@ -148,7 +134,7 @@ private fun Kinds(
         DesignChip(label = "All", selected = state.kind == null, onClick = { onKind(null) })
         state.tabs.forEach { tab ->
             DesignChip(
-                label = tabLabel(tab.kind, state.space),
+                label = tabLabel(tab.kind),
                 selected = tab.kind == state.kind,
                 onClick = { onKind(if (tab.kind == state.kind) null else tab.kind) },
                 count = tab.count,

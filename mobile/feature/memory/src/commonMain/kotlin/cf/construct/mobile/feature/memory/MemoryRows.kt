@@ -14,16 +14,21 @@ import kotlin.time.Instant
  */
 internal val LEGACY_KINDS: List<String> = listOf("identity", "role", "skill", "preference")
 
-/** The tabs of each space, in the order of the computer's Memory page, by the kind each one lists. */
-internal val tabKinds: Map<MemorySpace, List<String>> =
-    mapOf(
-        MemorySpace.WORK to
-            listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner") +
-            LEGACY_KINDS,
-        MemorySpace.PERSONAL to listOf("person", "project", "activity"),
-    )
+/**
+ * The tab of the persons of Personal ("People"). A person of Work, or of no space, is in the `person` tab
+ * ("Colleagues"). The colon keeps it apart from any kind the computer registers.
+ */
+const val PERSONAL_PEOPLE = "person:personal"
 
-private val thingKinds: Set<String> = tabKinds.getValue(MemorySpace.WORK).toSet()
+/**
+ * The tabs of the page, in the order of the design: the kinds of the computer's Work page, then the persons of
+ * Personal, then the old four-category facts. The things of one kind are in one tab whatever their space, but persons.
+ */
+internal val tabKinds: List<String> =
+    listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner", PERSONAL_PEOPLE) +
+        LEGACY_KINDS
+
+private val thingKinds: Set<String> = tabKinds.toSet() - PERSONAL_PEOPLE
 
 /** The kinds of the entries a thing owns, and of the sources: they show on a thing's page, not as things. */
 private val ENTRY_KINDS: Set<String> = setOf("commitment", "decision", "question", "metric", "source")
@@ -57,6 +62,10 @@ internal fun MemoryFact.spaceOfThing(): MemorySpace =
         MemorySpace.WORK
     }
 
+/** The tab that lists the thing: its kind, but [PERSONAL_PEOPLE] for a person of Personal. */
+internal fun MemoryFact.tabKind(): String =
+    if (entityKind == "person" && spaceOfThing() == MemorySpace.PERSONAL) PERSONAL_PEOPLE else entityKind
+
 private fun MemoryFact.text(key: String): String = fields().text(key)
 
 private fun MemoryFact.status(): String = text("status").ifEmpty { text("profession") }
@@ -79,22 +88,20 @@ internal class Book(
             .entries
             .associate { it.value to it.key }
 
-    /** The kinds the space has things of, with counts: the kinds the page names first, then the others by name. */
-    fun tabs(space: MemorySpace): List<MemoryTab> {
-        val counts = things.filter { it.spaceOfThing() == space }.groupingBy { it.entityKind }.eachCount()
-        val named = tabKinds.getValue(space)
+    /** The tabs that have things, with counts: the ones the page names first, then the other kinds by name. */
+    fun tabs(): List<MemoryTab> {
+        val counts = things.groupingBy { it.tabKind() }.eachCount()
         val kinds =
-            named.filter { it in counts } +
-                counts.keys.filter { it !in named }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+            tabKinds.filter { it in counts } +
+                counts.keys.filter { it !in tabKinds }.sortedWith(String.CASE_INSENSITIVE_ORDER)
         return kinds.map { MemoryTab(it, counts.getValue(it)) }
     }
 
     /**
-     * The cards of the space, one section for each kind in the order of its tabs: those of the kind [kind], or of
-     * every kind when it is null, whose name, summary or status holds [search] (any case), by name.
+     * The cards, one section for each tab in order: those of the tab [kind], or of every tab when it is null, whose
+     * name, summary or status holds [search] (any case), by name.
      */
     fun sections(
-        space: MemorySpace,
         kind: String?,
         search: String,
         now: Instant,
@@ -103,10 +110,10 @@ internal class Book(
         val wanted = search.trim().lowercase()
         val matching =
             things
-                .filter { (kind == null || it.entityKind == kind) && it.spaceOfThing() == space }
+                .filter { kind == null || it.tabKind() == kind }
                 .filter { wanted.isEmpty() || it.searchText().contains(wanted) }
-                .groupBy { it.entityKind }
-        return tabs(space).mapNotNull { tab ->
+                .groupBy { it.tabKind() }
+        return tabs().mapNotNull { tab ->
             matching[tab.kind]?.sortedBy { it.displayText().lowercase() }?.let { found ->
                 MemorySection(tab.kind, found.map { row(it, now, zone) })
             }

@@ -286,12 +286,13 @@ class MemoryTrackerTest : MemoryTestBase() {
 
             withLastWeek.chooseKind("project")
             none.chooseKind("project")
+            // The personal project stays beside the one the Time tracker counted.
             val row =
                 withLastWeek.state.value.rows
-                    .single()
+                    .single { it.name == "Atlas" }
             assertEquals(TrackedWeeks(thisWeek = 0, lastWeek = 30), row.weeks)
             assertEquals(
-                profile.filter { it.entityKind == "project" && it.space == "work" }.size,
+                profile.filter { it.entityKind == "project" }.size,
                 none.state.value.rows.size,
             )
             assertNull(

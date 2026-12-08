@@ -179,7 +179,6 @@ class MainActivity : ComponentActivity() {
                                     onOpen = memory.holder::openThing,
                                     onBack = { memory.holder.back() },
                                     onRefresh = memory.holder::refresh,
-                                    onSpace = memory.holder::chooseSpace,
                                     onKind = memory.holder::chooseKind,
                                     onSearch = memory.holder::search,
                                 )

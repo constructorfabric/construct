@@ -61,10 +61,11 @@ class MemoryTabsTest : MemoryTestBase() {
             runCurrent()
 
             val state = holder.state.value
-            assertEquals(listOf(MemoryTab("project", 2), MemoryTab("activity", 2)), state.tabs)
+            // The personal "Garden" is listed with the work projects; the Time tracker only changes the work ones.
+            assertEquals(listOf(MemoryTab("project", 3), MemoryTab("activity", 2)), state.tabs)
             // The profile's "atlas" takes the tracker's name and status; "Old idea" was not worked on.
             assertEquals(
-                listOf("Atlas" to "Active", "Bravo" to ""),
+                listOf("Atlas" to "Active", "Bravo" to "", "Garden" to ""),
                 state.sections
                     .first()
                     .rows
@@ -83,72 +84,62 @@ class MemoryTabsTest : MemoryTestBase() {
                 holder.state.value.page
                     ?.name,
             )
-            holder.back()
-            holder.chooseSpace(MemorySpace.PERSONAL)
-            assertEquals(
-                listOf("Garden"),
-                holder.state.value.rows
-                    .map { it.name },
-            )
         }
 
     @Test
-    fun workOpensOnEveryKindInOneListWithTheCountsOfEachTab() =
+    fun everyKindOfWorkAndPersonalIsInOneListWithTheCountsOfEachTab() =
         runTest {
             val (holder, _) = holder()
 
             val state = holder.state.value
             assertFalse(state.loading)
-            assertEquals(MemorySpace.WORK, state.space)
-            assertEquals(listOf(MemoryTab("project", 3), MemoryTab("person", 1)), state.tabs)
+            assertEquals(
+                listOf(MemoryTab("project", 4), MemoryTab("person", 1), MemoryTab(PERSONAL_PEOPLE, 2)),
+                state.tabs,
+            )
             assertNull(state.kind)
-            assertEquals(4, state.total)
-            // One section for each kind in the order of the tabs, each by name.
+            assertEquals(7, state.total)
+            // One section for each kind in the order of the tabs, each by name, the things of both spaces together.
             assertEquals(
                 listOf(
-                    "project" to listOf("Construct Browser onboarding", "Glasshouse beta", "Q1 roadmap"),
+                    "project" to listOf("Construct Browser onboarding", "Glasshouse beta", "Marathon", "Q1 roadmap"),
                     "person" to listOf("Priya Shah"),
+                    PERSONAL_PEOPLE to listOf("Mia", "Sam"),
                 ),
                 state.sections.map { section -> section.kind to section.rows.map { it.name } },
             )
+        }
+
+    @Test
+    fun aPersonOfPersonalIsInPeopleAndOneOfWorkOrNoSpaceInColleagues() =
+        runTest {
+            val facts =
+                listOf(
+                    thing("s", "person", "Sam", space = "personal"),
+                    thing("l", "person", "Lee", space = null),
+                    thing("m", "person", "Maria"),
+                )
+            val (holder, _) = holder(facts)
+
             assertEquals(
-                listOf("Construct Browser onboarding", "Glasshouse beta", "Q1 roadmap", "Priya Shah"),
-                state.rows.map { it.name },
+                listOf("person" to listOf("Lee", "Maria"), PERSONAL_PEOPLE to listOf("Sam")),
+                holder.state.value.sections
+                    .map { section -> section.kind to section.rows.map { it.name } },
             )
         }
 
     @Test
-    fun personalHasItsOwnTabsInTheOrderOfTheComputersPage() =
+    fun choosingPeopleListsOnlyThePersonsOfPersonal() =
         runTest {
             val (holder, _) = holder()
 
-            holder.chooseSpace(MemorySpace.PERSONAL)
+            holder.chooseKind(PERSONAL_PEOPLE)
 
-            val state = holder.state.value
-            assertEquals(listOf(MemoryTab("person", 2), MemoryTab("project", 1)), state.tabs)
-            assertNull(state.kind)
-            assertEquals(3, state.total)
+            assertEquals(PERSONAL_PEOPLE, holder.state.value.kind)
             assertEquals(
-                listOf("person" to listOf("Mia", "Sam"), "project" to listOf("Marathon")),
-                state.sections.map { section -> section.kind to section.rows.map { it.name } },
-            )
-        }
-
-    @Test
-    fun aThingWithNoSpaceCountsAsWork() =
-        runTest {
-            val (holder, _) = holder(listOf(thing("x", "product", "Browser", space = null)))
-
-            assertEquals(listOf(MemoryTab("product", 1)), holder.state.value.tabs)
-            holder.chooseSpace(MemorySpace.PERSONAL)
-            assertTrue(
-                holder.state.value.tabs
-                    .isEmpty(),
-            )
-            assertNull(holder.state.value.kind)
-            assertTrue(
-                holder.state.value.rows
-                    .isEmpty(),
+                listOf(PERSONAL_PEOPLE to listOf("Mia", "Sam")),
+                holder.state.value.sections
+                    .map { section -> section.kind to section.rows.map { it.name } },
             )
         }
 
@@ -157,7 +148,10 @@ class MemoryTabsTest : MemoryTestBase() {
         runTest {
             val (holder, _) = holder(profile + commitment("k1", "p1", "Send it") + thing("m", "me", "Me"))
 
-            assertEquals(listOf(MemoryTab("project", 3), MemoryTab("person", 1)), holder.state.value.tabs)
+            assertEquals(
+                listOf(MemoryTab("project", 4), MemoryTab("person", 1), MemoryTab(PERSONAL_PEOPLE, 2)),
+                holder.state.value.tabs,
+            )
         }
 
     @Test
@@ -203,29 +197,25 @@ class MemoryTabsTest : MemoryTestBase() {
                 holder.state.value.rows
                     .map { it.name },
             )
-            holder.chooseSpace(MemorySpace.PERSONAL)
-            assertTrue(
-                holder.state.value.tabs
-                    .isEmpty(),
-            )
         }
 
     @Test
-    fun theOtherKindsOfAPersonalSpaceFollowTheNamedOnesByName() =
+    fun theOtherKindsOfBothSpacesFollowTheNamedOnesByName() =
         runTest {
             val facts =
                 listOf(
                     thing("a", "workflow", "Morning run", space = "personal"),
-                    thing("b", "hobby", "Chess", space = "personal"),
+                    thing("b", "hobby", "Chess"),
                     thing("c", "person", "Sam", space = "personal"),
                     thing("d", "Garden", "Roses", space = "personal"),
+                    thing("e", "project", "Atlas"),
                 )
             val (holder, _) = holder(facts)
-            holder.chooseSpace(MemorySpace.PERSONAL)
 
             assertEquals(
                 listOf(
-                    MemoryTab("person", 1),
+                    MemoryTab("project", 1),
+                    MemoryTab(PERSONAL_PEOPLE, 1),
                     MemoryTab("Garden", 1),
                     MemoryTab("hobby", 1),
                     MemoryTab("workflow", 1),
@@ -267,7 +257,7 @@ class MemoryTabsTest : MemoryTestBase() {
             // Null is every kind again.
             holder.chooseKind(null)
             assertNull(holder.state.value.kind)
-            assertEquals(4, holder.state.value.rows.size)
+            assertEquals(7, holder.state.value.rows.size)
         }
 
     @Test
@@ -285,7 +275,7 @@ class MemoryTabsTest : MemoryTestBase() {
             assertEquals("  ONBOARD ", holder.state.value.search)
             // The counts of the tabs do not follow the search.
             assertEquals(
-                3,
+                4,
                 holder.state.value.tabs
                     .first()
                     .count,
@@ -298,7 +288,7 @@ class MemoryTabsTest : MemoryTestBase() {
             )
 
             holder.search("")
-            assertEquals(4, holder.state.value.rows.size)
+            assertEquals(7, holder.state.value.rows.size)
         }
 
     @Test
@@ -327,7 +317,7 @@ class MemoryTabsTest : MemoryTestBase() {
         }
 
     @Test
-    fun searchStaysWhenAnotherKindIsChosenAndIsClearedByAnotherSpace() =
+    fun searchStaysWhenAnotherKindIsChosen() =
         runTest {
             val (holder, _) = holder()
             holder.search("priya")
@@ -353,10 +343,6 @@ class MemoryTabsTest : MemoryTestBase() {
             assertEquals(1, holder.state.value.rows.size)
             holder.chooseKind(null)
             assertEquals("priya", holder.state.value.search)
-
-            holder.chooseSpace(MemorySpace.PERSONAL)
-            assertEquals("", holder.state.value.search)
-            assertNull(holder.state.value.kind)
         }
 
     @Test
@@ -383,9 +369,9 @@ class MemoryTabsTest : MemoryTestBase() {
             runCurrent()
 
             val state = holder.state.value
-            assertEquals(listOf(MemoryTab("project", 3)), state.tabs)
+            assertEquals(listOf(MemoryTab("project", 4), MemoryTab(PERSONAL_PEOPLE, 2)), state.tabs)
             assertNull(state.kind)
-            assertEquals(3, state.rows.size)
+            assertEquals(6, state.rows.size)
         }
 
     @Test
@@ -420,50 +406,27 @@ class MemoryTabsTest : MemoryTestBase() {
         }
 
     @Test
-    fun theWorkTabsFollowTheOrderOfTheComputersPage() =
+    fun theTabsFollowTheOrderOfTheComputersPageWithPeopleAfterThePartners() =
         runTest {
             val kinds = listOf("partner", "customer", "person", "competitor", "team", "activity", "product", "project")
-            val (holder, _) = holder(kinds.mapIndexed { i, kind -> thing("k$i", kind, "Name $i") })
+            val things = kinds.mapIndexed { i, kind -> thing("k$i", kind, "Name $i") }
+            val (holder, _) = holder(listOf(thing("s", "person", "Sam", space = "personal")) + things)
 
             assertEquals(
-                listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner"),
+                listOf(
+                    "project",
+                    "product",
+                    "activity",
+                    "team",
+                    "competitor",
+                    "person",
+                    "customer",
+                    "partner",
+                    PERSONAL_PEOPLE,
+                ),
                 holder.state.value.tabs
                     .map { it.kind },
             )
-        }
-
-    @Test
-    fun theFirstGoodReadOpensPersonalWhenWorkHasNothing() =
-        runTest {
-            val (holder, pushed) = holder(profile.filter { it.space == "personal" })
-
-            assertEquals(MemorySpace.PERSONAL, holder.state.value.space)
-            assertNull(holder.state.value.kind)
-            assertEquals(
-                listOf("person", "project"),
-                holder.state.value.sections
-                    .map { it.kind },
-            )
-
-            // Only the first read chooses: a later change that brings work things stays on Personal.
-            pushed.put(profile)
-            runCurrent()
-            assertEquals(MemorySpace.PERSONAL, holder.state.value.space)
-        }
-
-    @Test
-    fun aSpaceTheyChoseIsNotReplacedByTheFirstRead() =
-        runTest {
-            val pushed = PushedMemory(this, emptyList())
-            pushed.facts.value = Outcome.Failed("offline")
-            val holder = holderOf(pushed)
-            runCurrent()
-            holder.chooseSpace(MemorySpace.WORK)
-
-            pushed.put(profile.filter { it.space == "personal" })
-            runCurrent()
-
-            assertEquals(MemorySpace.WORK, holder.state.value.space)
         }
 
     @Test

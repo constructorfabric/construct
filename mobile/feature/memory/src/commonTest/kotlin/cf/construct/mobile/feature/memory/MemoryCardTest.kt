@@ -166,7 +166,6 @@ class MemoryCardTest : MemoryTestBase() {
                     space = "personal",
                 )
             val (holder, _) = holder(listOf(person))
-            holder.chooseSpace(MemorySpace.PERSONAL)
 
             assertEquals(
                 "Running coach",

@@ -28,20 +28,19 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
- * Watches the things of [construct] and turns what it gets, with the person's choice of space, tab and
- * search, into one [MemoryState]. It is plain common Kotlin with no Android type, so the Android screen and
+ * Watches the things of [construct] and turns what it gets, with the person's choice of tab and search, into
+ * one [MemoryState]. It is plain common Kotlin with no Android type, so the Android screen and
  * the iPhone screen watch the same class.
  *
  * The things are a stream, so a change in the copy shows by itself. A [Construct] reports a failed read
  * as [Outcome.Failed] and goes on, so the holder does not catch: the failure shows beside the things
- * already on screen, and the next good read clears it. Call [refresh], [chooseSpace], [chooseKind] and
- * [search] and run [scope] on one thread, the main one: the newest watch wins because a refresh cancels the
+ * already on screen, and the next good read clears it. Call [refresh], [chooseKind] and [search] and run
+ * [scope] on one thread, the main one: the newest watch wins because a refresh cancels the
  * watch before it, and that holds only without a second thread in between.
  *
  * @param scope where the watch runs; the screen's owner cancels it.
  * Days are cut as the computer cuts them: in the time zone it sent with the copy ([record]), or the phone's own
- * when the copy has none or one the phone does not know. The first good read opens Personal when Work has no tab
- * and Personal has one, as the computer's page does, unless the person chose a space before.
+ * when the copy has none or one the phone does not know. The things of Work and Personal are in one list.
  *
  * @param record what the copy remembers: the computer's time zone.
  * @param now the time, for "overdue" and "2 h ago".
@@ -75,11 +74,8 @@ class MemoryHolder(
 
     /** The ids of the open pages, the newest last. */
     private var pages: List<String> = emptyList()
-    private var space = MemorySpace.WORK
     private var chosenKind: String? = null
     private var searchText = ""
-    private var spaceChosen = false
-    private var opened = false
     private var zone: TimeZone = TimeZone.currentSystemDefault()
     private val mutableState = MutableStateFlow(MemoryState())
     val state: StateFlow<MemoryState> = mutableState.asStateFlow()
@@ -110,7 +106,6 @@ class MemoryHolder(
                             book = Book(facts, links, tracked)
                             learned = read.value.learned
                             failure = null
-                            openOnTheSpaceWithThings()
                         }
 
                         is Outcome.Failed -> {
@@ -141,21 +136,12 @@ class MemoryHolder(
         }
     }
 
-    /** Shows Work or Personal, with every kind of it; the search is cleared. */
-    fun chooseSpace(space: MemorySpace) {
-        spaceChosen = true
-        this.space = space
-        chosenKind = null
-        searchText = ""
-        publish()
-    }
-
     /**
-     * Shows the things of [kind] alone, or those of every kind of the space when it is null; the search stays. A kind
-     * the space has no tab for is ignored.
+     * Shows the things of the tab [kind] alone, or those of every tab when it is null; the search stays. A kind with
+     * no tab is ignored.
      */
     fun chooseKind(kind: String?) {
-        if (kind != null && book.tabs(space).none { it.kind == kind }) return
+        if (kind != null && book.tabs().none { it.kind == kind }) return
         chosenKind = kind
         publish()
     }
@@ -164,15 +150,6 @@ class MemoryHolder(
     fun search(text: String) {
         searchText = text
         publish()
-    }
-
-    /** Once, on the first good read: Personal when Work has no tab and Personal has one. */
-    private fun openOnTheSpaceWithThings() {
-        if (opened) return
-        opened = true
-        if (!spaceChosen && book.tabs(MemorySpace.WORK).isEmpty() && book.tabs(MemorySpace.PERSONAL).isNotEmpty()) {
-            space = MemorySpace.PERSONAL
-        }
     }
 
     /** What the copy remembers, or null when it cannot be read (a damaged file, a full disk). */
@@ -209,7 +186,7 @@ class MemoryHolder(
                 val part = book.part(thing)?.page(thing.entityKind, trackerOnly = id.startsWith(TRACKED_ONLY))
                 thingPage(thing, MemoryFacts(facts, null, links, learned), now(), zone, part)
             }
-        val tabs = book.tabs(space)
+        val tabs = book.tabs()
         // A chosen kind that is gone (its last thing was forgotten) gives way to every kind.
         val kind = tabs.firstOrNull { it.kind == chosenKind }?.kind
         mutableState.value =
@@ -217,11 +194,10 @@ class MemoryHolder(
                 loading = loading,
                 facts = facts,
                 failure = failure,
-                space = space,
                 tabs = tabs,
                 kind = kind,
                 search = searchText,
-                sections = book.sections(space, kind, searchText, now(), zone),
+                sections = book.sections(kind, searchText, now(), zone),
                 nothingLearned = !loading && failure == null && book.things.isEmpty(),
                 page = page,
             )

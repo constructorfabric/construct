@@ -62,7 +62,6 @@ class MemoryPageTest {
                     MemoryScreen(
                         state,
                         holder::refresh,
-                        holder::chooseSpace,
                         holder::chooseKind,
                         holder::search,
                         onOpen = holder::openThing,
