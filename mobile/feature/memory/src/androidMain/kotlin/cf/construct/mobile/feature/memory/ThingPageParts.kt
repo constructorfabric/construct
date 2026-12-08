@@ -32,16 +32,8 @@ import cf.construct.mobile.core.designsystem.Tone
 @Composable
 internal fun leadColor(name: String): Color {
     val chart = LocalDesignColors.current.chart
-    return chart[(name.sumOf { it.code } % chart.size)]
+    return chart[shadeOf(name) % chart.size]
 }
-
-/** The initials of a name: its first two words' first letters. */
-internal fun initials(name: String): String =
-    name
-        .split(" ")
-        .filter { it.isNotEmpty() }
-        .take(2)
-        .joinToString("") { it.first().uppercase() }
 
 /** The round avatar of a person, or the tile of another kind of thing. */
 @Composable

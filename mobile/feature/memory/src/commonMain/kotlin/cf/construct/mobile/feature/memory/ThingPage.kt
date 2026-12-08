@@ -100,7 +100,7 @@ data class ThingPage(
     val tracked: PageTracked? = null,
 )
 
-private const val WORKS_ON = "works_on"
+internal const val WORKS_ON = "works_on"
 private const val MEMBER_OF = "member_of"
 
 // `profession` is shown as the status line of a person, so it is no row.
@@ -145,18 +145,22 @@ private fun named(
         .filter { it.isNotEmpty() }
         .joinToString(", ")
 
+/** The lines of a thing's own profile: each field that has a text, but the ones the page shows in another place. */
+internal fun fieldRows(thing: MemoryFact): List<PageRow> {
+    // The field that names the thing shows as its name, not again as a row.
+    val shown = shownFields + listOfNotNull(thing.nameKey())
+    return thing.fields()?.entries.orEmpty().filter { it.key !in shown }.mapNotNull { (key, value) ->
+        val text = value.scalar()
+        if (text.isEmpty()) null else PageRow(fieldName(key), text)
+    }
+}
+
 private fun rowsOf(
     thing: MemoryFact,
     links: List<MemoryLink>,
     byId: Map<String, MemoryFact>,
 ): List<PageRow> {
-    // The field that names the thing shows as its name, not again as a row.
-    val shown = shownFields + listOfNotNull(thing.nameKey())
-    val fields =
-        thing.fields()?.entries.orEmpty().filter { it.key !in shown }.mapNotNull { (key, value) ->
-            val text = value.scalar()
-            if (text.isEmpty()) null else PageRow(fieldName(key), text)
-        }
+    val fields = fieldRows(thing)
     if (thing.entityKind != "person") return fields
     val team = named(thing, MEMBER_OF, links, byId)
     val works = named(thing, WORKS_ON, links, byId)

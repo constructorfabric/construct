@@ -1,8 +1,8 @@
 import ConstructShared
 import SwiftUI
 
-/// The Memory screen: Work and Personal, the tabs of the kinds with their counts, a search by name and the things as
-/// rows. It shows the state it is given and loads nothing itself.
+/// The Memory screen: Work and Personal, a search, the chips of the kinds with their counts and the things as cards, a
+/// section for each kind. It shows the state it is given and loads nothing itself.
 struct MemoryScreen: View {
     @ObservedObject var state: FlowState<MemoryState>
     let actions: MemoryActions
@@ -60,17 +60,24 @@ struct MemoryContent: View {
             if state.failure != nil {
                 failure
             }
-            spaces
-            if let kind = state.kind {
-                tabs(kind)
-                MemorySearchField(
-                    placeholder: MemoryText.searchHint(kind, space: state.space),
-                    heldText: state.search,
-                    search: actions.search
-                )
-                rows
-            } else {
-                message(MemoryText.emptySpace(state.space))
+            ScrollView {
+                VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
+                    spaces
+                    if state.tabs.isEmpty {
+                        empty(title: nil, text: MemoryText.emptySpace(state.space))
+                    } else {
+                        MemorySearchField(
+                            placeholder: MemoryText.searchHint(total: Int(state.total)),
+                            heldText: state.search,
+                            search: actions.search
+                        )
+                        kinds
+                        results
+                        SectionNote(MemoryText.learnsFrom)
+                            .padding(.horizontal, ConstructTheme.Space.large)
+                    }
+                }
+                .padding(.vertical, ConstructTheme.Space.small)
             }
         }
     }
@@ -97,41 +104,78 @@ struct MemoryContent: View {
             selection: Binding(get: { state.space }, set: actions.chooseSpace)
         )
         .padding(.horizontal, ConstructTheme.Space.large)
-        .padding(.vertical, ConstructTheme.Space.small)
         .accessibilityIdentifier("memory-space")
     }
 
-    private func tabs(_ kind: String) -> some View {
+    /// The chips: All, then one for each kind with how many things it has. The chip of the kind shown alone gives All.
+    private var kinds: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: ConstructTheme.Space.small) {
+                    DesignChip(title: MemoryText.all, selected: state.kind == nil) { actions.chooseKind(nil) }
+                        .id(Self.allChip)
                     ForEach(state.tabs, id: \.kind) { tab in
                         DesignChip(
-                            title: "\(MemoryText.tab(tab.kind, space: state.space)) \(tab.count)",
-                            selected: tab.kind == kind
-                        ) { actions.chooseKind(tab.kind) }
+                            title: MemoryText.tab(tab.kind, space: state.space),
+                            count: Int(tab.count),
+                            selected: tab.kind == state.kind
+                        ) { actions.chooseKind(tab.kind == state.kind ? nil : tab.kind) }
                         .id(tab.kind)
                     }
                 }
                 .padding(.horizontal, ConstructTheme.Space.large)
             }
-            .onChange(of: kind) { proxy.scrollTo($0, anchor: .center) }
+            .onChange(of: state.kind) { proxy.scrollTo($0 ?? Self.allChip, anchor: .center) }
         }
         .accessibilityIdentifier("memory-tabs")
     }
 
-    @ViewBuilder private var rows: some View {
-        if state.rows.isEmpty {
-            message(MemoryText.noMatch(state.search))
+    private static let allChip = "memory-all-kinds"
+
+    @ViewBuilder private var results: some View {
+        if state.sections.isEmpty {
+            empty(title: MemoryText.nothingFound, text: MemoryText.nothingFoundText(state.search))
         } else {
-            List(state.rows, id: \.id) { row in
-                Button { actions.open(row.id) } label: { MemoryRowView(row: row).contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .listRowBackground(ConstructTheme.color(.surface))
+            LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
+                ForEach(state.sections, id: \.kind) { section in
+                    VStack(alignment: .leading, spacing: ConstructTheme.Space.small) {
+                        SectionLabel(label(of: section))
+                        VStack(spacing: ConstructTheme.Card.stack) {
+                            ForEach(section.rows, id: \.id) { MemoryCard(row: $0, open: actions.open) }
+                        }
+                    }
+                }
             }
-            .listStyle(.plain)
+            .padding(.horizontal, ConstructTheme.Space.large)
             .accessibilityIdentifier("memory-rows")
         }
+    }
+
+    private func label(of section: MemorySection) -> String {
+        MemoryText.sectionLabel(section.kind, space: state.space, count: section.rows.count)
+    }
+
+    private func empty(title: String?, text: String) -> some View {
+        VStack(spacing: ConstructTheme.Space.small) {
+            if let title {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: ConstructTheme.ControlSize.iconLarge - ConstructTheme.Space.small))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: ConstructTheme.TextSize.lead, weight: .semibold))
+                    .foregroundColor(ConstructTheme.color(.foreground))
+            }
+            Text(text)
+                .font(.system(size: ConstructTheme.TextSize.body))
+                .foregroundColor(ConstructTheme.color(.mutedForeground))
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, ConstructTheme.Space.extraLarge)
+        .padding(.vertical, ConstructTheme.Space.extraExtraLarge)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("memory-message")
     }
 
     private func message(_ text: String) -> some View {
@@ -145,92 +189,9 @@ struct MemoryContent: View {
     }
 }
 
-/// A thing: its name and when it last changed, its summary, the time the Time tracker counted for it, its status, and
-/// the next open item with its due mark.
-private struct MemoryRowView: View {
-    let row: MemoryRow
-
-    /// The time of each week and, for a thing only the Time tracker knows, its tasks and links.
-    @ViewBuilder private var trackedLines: some View {
-        if let weeks = row.weeks { MemoryLine(label: "Time", value: TrackedText.weeks(weeks)) }
-        if let peek = row.peek {
-            if !peek.tasks.isEmpty {
-                MemoryLine(label: "Tasks", value: TrackedText.peek(peek.tasks, more: peek.moreTasks))
-            }
-            ForEach(peek.linked, id: \.kind) { group in
-                MemoryLine(
-                    label: TrackedText.linkedTitle(group.kind),
-                    value: TrackedText.peek(group.links.map(TrackedText.link), more: group.more)
-                )
-            }
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.extraSmall) {
-            HStack(alignment: .firstTextBaseline, spacing: ConstructTheme.Space.small) {
-                Text(row.name)
-                    .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let changed = row.changed {
-                    Text(MemoryText.ago(changed))
-                        .font(.system(size: ConstructTheme.TextSize.caption))
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
-                }
-                if row.trackerOnly {
-                    Text(TrackedText.badge)
-                        .font(.system(size: ConstructTheme.TextSize.caption))
-                        .foregroundColor(ConstructTheme.color(.mutedForeground))
-                }
-            }
-            if !row.summary.isEmpty {
-                Text(row.summary)
-                    .font(.system(size: ConstructTheme.TextSize.secondary))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                    .lineLimit(3)
-            }
-            trackedLines
-            if !row.status.isEmpty {
-                Text(row.status)
-                    .font(.system(size: ConstructTheme.TextSize.secondary))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-            }
-            if let next = row.next {
-                Text("Next: \(MemoryText.next(next))")
-                    .font(.system(size: ConstructTheme.TextSize.secondary))
-                    .foregroundColor(ConstructTheme.color(next.tone == .overdue ? .destructive : .foreground))
-                    .lineLimit(3)
-            }
-        }
-        .padding(.vertical, ConstructTheme.Space.small)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A quiet label with its value under it, kept to the width of the row.
-private struct MemoryLine: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: ConstructTheme.Space.none) {
-            Text(label)
-                .font(.system(size: ConstructTheme.TextSize.caption))
-                .foregroundColor(ConstructTheme.color(.mutedForeground))
-            Text(value)
-                .font(.system(size: ConstructTheme.TextSize.secondary))
-                .foregroundColor(ConstructTheme.color(.foreground))
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
 /// The search box. It keeps the text it shows in its own state and passes each change to the holder, so a fast typist
 /// or an input method never sees the text rewritten by the holder's state a tick later. The holder clears the search
-/// when the space or the tab changes, and the box follows that.
+/// when the space changes, and the box follows that.
 private struct MemorySearchField: View {
     let placeholder: String
     let heldText: String
@@ -250,17 +211,12 @@ private struct MemorySearchField: View {
                 .accessibilityIdentifier("memory-search")
         }
         .padding(.horizontal, ConstructTheme.Space.medium)
-        .frame(minHeight: ConstructTheme.ControlSize.touch)
+        .frame(height: ConstructTheme.ControlSize.search)
         .background(
-            RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
-                .fill(ConstructTheme.color(.surface))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
-                .stroke(ConstructTheme.color(.border), lineWidth: ConstructTheme.ControlSize.stroke)
+            ConstructTheme.color(.secondary),
+            in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
         )
         .padding(.horizontal, ConstructTheme.Space.large)
-        .padding(.vertical, ConstructTheme.Space.small)
         .onAppear { text = heldText }
         .onChange(of: text) { if $0 != heldText { search($0) } }
         .onChange(of: heldText) { if $0 != text && $0.isEmpty { text = "" } }

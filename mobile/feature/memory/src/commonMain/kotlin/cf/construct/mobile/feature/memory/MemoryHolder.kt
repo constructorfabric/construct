@@ -106,8 +106,8 @@ class MemoryHolder(
                         is Outcome.Ok -> {
                             zone = zoneOf(remembered()?.zone)
                             facts = read.value.facts
-                            book = Book(facts, tracked)
                             links = read.value.links
+                            book = Book(facts, links, tracked)
                             learned = read.value.learned
                             failure = null
                             openOnTheSpaceWithThings()
@@ -135,13 +135,13 @@ class MemoryHolder(
             val current = construct.getTimeTracker(TrackerSpan.WEEK, monday.toString())
             if (last is Outcome.Ok || current is Outcome.Ok) {
                 tracked = trackedOf(last.valueOrNull(), current.valueOrNull())
-                book = Book(facts, tracked)
+                book = Book(facts, links, tracked)
                 publish()
             }
         }
     }
 
-    /** Shows Work or Personal, on the first tab it has; the search is cleared. */
+    /** Shows Work or Personal, with every kind of it; the search is cleared. */
     fun chooseSpace(space: MemorySpace) {
         spaceChosen = true
         this.space = space
@@ -150,15 +150,17 @@ class MemoryHolder(
         publish()
     }
 
-    /** Opens the tab of [kind] of the space, and clears the search. A kind the space has no tab for is ignored. */
-    fun chooseKind(kind: String) {
-        if (book.tabs(space).none { it.kind == kind }) return
+    /**
+     * Shows the things of [kind] alone, or those of every kind of the space when it is null; the search stays. A kind
+     * the space has no tab for is ignored.
+     */
+    fun chooseKind(kind: String?) {
+        if (kind != null && book.tabs(space).none { it.kind == kind }) return
         chosenKind = kind
-        searchText = ""
         publish()
     }
 
-    /** Lists the things of the open tab whose name holds [text], in any case. */
+    /** Lists the things of the chosen kind, or of every kind, whose name, summary or status holds [text] (any case). */
     fun search(text: String) {
         searchText = text
         publish()
@@ -208,15 +210,8 @@ class MemoryHolder(
                 thingPage(thing, MemoryFacts(facts, null, links, learned), now(), zone, part)
             }
         val tabs = book.tabs(space)
-        // A chosen tab that is gone (its last thing was forgotten) gives way to the first one.
-        val kind = tabs.firstOrNull { it.kind == chosenKind }?.kind ?: tabs.firstOrNull()?.kind
-        val time = now()
-        val rows =
-            if (kind == null) {
-                emptyList()
-            } else {
-                book.things(space, kind, searchText).map { book.row(it, time, zone) }
-            }
+        // A chosen kind that is gone (its last thing was forgotten) gives way to every kind.
+        val kind = tabs.firstOrNull { it.kind == chosenKind }?.kind
         mutableState.value =
             MemoryState(
                 loading = loading,
@@ -226,7 +221,7 @@ class MemoryHolder(
                 tabs = tabs,
                 kind = kind,
                 search = searchText,
-                rows = rows,
+                sections = book.sections(space, kind, searchText, now(), zone),
                 nothingLearned = !loading && failure == null && book.things.isEmpty(),
                 page = page,
             )

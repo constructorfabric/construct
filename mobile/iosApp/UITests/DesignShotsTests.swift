@@ -42,6 +42,23 @@ final class DesignShotsTests: XCTestCase {
         }
     }
 
+    /// The Memory tab over a full example profile, in both themes.
+    func testMemoryForTheScreenshots() throws {
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
+        app.launchArguments = ["--design-shots", "--design-shots-memory"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        open("open-appearance")
+        for theme in ["light", "dark"] {
+            open("appearance-\(theme)")
+            memoryTour(theme)
+            app.tabBars.buttons["Settings"].tap()
+        }
+    }
+
     private func shot(_ theme: String, _ name: String) {
         Thread.sleep(forTimeInterval: 1.5)
         let data = XCUIScreen.main.screenshot().pngRepresentation
@@ -69,10 +86,6 @@ final class DesignShotsTests: XCTestCase {
 
         trackerTour(theme)
 
-        app.tabBars.buttons["Memory"].tap()
-        XCTAssertTrue(app.textFields["memory-search"].waitForExistence(timeout: 20))
-        shot(theme, "4-memory")
-
         app.tabBars.buttons["Settings"].tap()
         // A second tap on the open tab goes back to the root of its page, where the tour left a pushed one.
         app.tabBars.buttons["Settings"].tap()
@@ -89,6 +102,29 @@ final class DesignShotsTests: XCTestCase {
         back()
         open("open-appearance")
         shot(theme, "5-settings-appearance")
+    }
+
+    /// The Memory tab as the design shows it: every thing, one kind alone, a search that finds two things and one that
+    /// finds none.
+    private func memoryTour(_ theme: String) {
+        app.tabBars.buttons["Memory"].tap()
+        let search = app.textFields["memory-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        shot(theme, "4-memory")
+        let projects = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Projects'")).firstMatch
+        XCTAssertTrue(projects.waitForExistence(timeout: 10))
+        projects.tap()
+        shot(theme, "4-memory-kind")
+        projects.tap()
+        for (query, name) in [("roadmap", "4-memory-search"), ("zzzz", "4-memory-nothing")] {
+            search.tap()
+            search.typeText(query)
+            search.typeText("\n")
+            shot(theme, name)
+            search.tap()
+            search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: query.count))
+            search.typeText("\n")
+        }
     }
 
     /// The Tracker tab on a day and on a week, its tickets and its Plan.

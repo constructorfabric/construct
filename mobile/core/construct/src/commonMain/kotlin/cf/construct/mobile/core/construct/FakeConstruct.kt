@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
 
 /**
  * A [Construct] with seeded data and a canned streamed answer, for tests and previews. It keeps
@@ -65,6 +66,7 @@ class FakeConstruct(
     private val events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = EVENT_BUFFER)
     private var answer: Job? = null
     private var erased = false
+    private var trackerSent = true
     private var created = 0
 
     override val chatEvents: Flow<ChatEvent> = events.asSharedFlow()
@@ -167,6 +169,16 @@ class FakeConstruct(
         threads[summary] = earlier + ChatMessage(ChatRole.USER, input.message) + reply
     }
 
+    /**
+     * Replaces the profile with a large example one, as full as the design's: for the screenshot tours of the debug
+     * builds. The things were learned the hours and days before this call. It stands for a computer that has sent its
+     * profile and no Time tracker yet, so the Memory page lists every work thing and marks none of them.
+     */
+    fun useExampleProfile() {
+        stored.value = MemorySample.profile(Clock.System.now())
+        trackerSent = false
+    }
+
     override suspend fun getMemoryVersion(): Outcome<Long?> = Outcome.Ok(stored.value.version)
 
     override suspend fun deleteMemoryFact(factId: String): Outcome<Unit> {
@@ -208,12 +220,15 @@ class FakeConstruct(
         return Outcome.Ok(DashboardNumbers(total, sessionCount = days.size * 2, days = days, groups = groups))
     }
 
-    /** Two tasks for any day or week, until everything is erased; then nothing was sent. */
+    /**
+     * Two tasks for any day or week, until everything is erased or the example profile is used; then nothing was
+     * sent.
+     */
     override suspend fun getTimeTracker(
         span: TrackerSpan,
         start: String,
     ): Outcome<TimeTrackerPeriod> {
-        if (erased) return Outcome.Failed("the computer has not sent this period")
+        if (erased || !trackerSent) return Outcome.Failed("the computer has not sent this period")
         val tasks =
             listOf(
                 TrackerTask("Plan the release", "Atlas", "Planning", "ATL-1", "atlas", MINUTES_PER_DAY, 1),

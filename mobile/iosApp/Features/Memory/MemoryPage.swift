@@ -19,7 +19,8 @@ struct MemoryPage: View {
 struct MemoryActions {
     let refresh: () -> Void
     let chooseSpace: (MemorySpace) -> Void
-    let chooseKind: (String) -> Void
+    /// A kind to list alone, or nil for every kind.
+    let chooseKind: (String?) -> Void
     let search: (String) -> Void
     let open: (String) -> Void
     let back: () -> Void

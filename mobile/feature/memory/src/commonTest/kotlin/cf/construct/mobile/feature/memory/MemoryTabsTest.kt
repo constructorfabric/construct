@@ -38,7 +38,7 @@ class MemoryTabsTest : MemoryTestBase() {
                 PushedMemory(
                     this,
                     listOf(
-                        thing("p1", "project", "atlas", status = "Active", summary = "The release planner."),
+                        thing("p1", "project", "atlas", status = "Active"),
                         thing("p2", "project", "Old idea"),
                         thing("a1", "activity", "Planning"),
                         thing("h1", "project", "Garden", space = "personal"),
@@ -62,9 +62,14 @@ class MemoryTabsTest : MemoryTestBase() {
 
             val state = holder.state.value
             assertEquals(listOf(MemoryTab("project", 2), MemoryTab("activity", 2)), state.tabs)
-            // The profile's "atlas" takes the tracker's name, status and summary; "Old idea" was not worked on.
-            assertEquals(listOf("Atlas" to "Active", "Bravo" to ""), state.rows.map { it.name to it.status })
-            assertEquals(listOf("The release planner.", ""), state.rows.map { it.summary })
+            // The profile's "atlas" takes the tracker's name and status; "Old idea" was not worked on.
+            assertEquals(
+                listOf("Atlas" to "Active", "Bravo" to ""),
+                state.sections
+                    .first()
+                    .rows
+                    .map { it.name to it.status },
+            )
             holder.chooseKind("activity")
             assertEquals(
                 listOf("Market analysis", "Planning"),
@@ -88,7 +93,7 @@ class MemoryTabsTest : MemoryTestBase() {
         }
 
     @Test
-    fun workOpensOnItsFirstTabWithTheCountsOfEachKind() =
+    fun workOpensOnEveryKindInOneListWithTheCountsOfEachTab() =
         runTest {
             val (holder, _) = holder()
 
@@ -96,9 +101,18 @@ class MemoryTabsTest : MemoryTestBase() {
             assertFalse(state.loading)
             assertEquals(MemorySpace.WORK, state.space)
             assertEquals(listOf(MemoryTab("project", 3), MemoryTab("person", 1)), state.tabs)
-            assertEquals("project", state.kind)
+            assertNull(state.kind)
+            assertEquals(4, state.total)
+            // One section for each kind in the order of the tabs, each by name.
             assertEquals(
-                listOf("Construct Browser onboarding", "Glasshouse beta", "Q1 roadmap"),
+                listOf(
+                    "project" to listOf("Construct Browser onboarding", "Glasshouse beta", "Q1 roadmap"),
+                    "person" to listOf("Priya Shah"),
+                ),
+                state.sections.map { section -> section.kind to section.rows.map { it.name } },
+            )
+            assertEquals(
+                listOf("Construct Browser onboarding", "Glasshouse beta", "Q1 roadmap", "Priya Shah"),
                 state.rows.map { it.name },
             )
         }
@@ -112,8 +126,12 @@ class MemoryTabsTest : MemoryTestBase() {
 
             val state = holder.state.value
             assertEquals(listOf(MemoryTab("person", 2), MemoryTab("project", 1)), state.tabs)
-            assertEquals("person", state.kind)
-            assertEquals(listOf("Mia", "Sam"), state.rows.map { it.name })
+            assertNull(state.kind)
+            assertEquals(3, state.total)
+            assertEquals(
+                listOf("person" to listOf("Mia", "Sam"), "project" to listOf("Marathon")),
+                state.sections.map { section -> section.kind to section.rows.map { it.name } },
+            )
         }
 
     @Test
@@ -245,6 +263,11 @@ class MemoryTabsTest : MemoryTestBase() {
 
             holder.chooseKind("team")
             assertEquals("person", holder.state.value.kind)
+
+            // Null is every kind again.
+            holder.chooseKind(null)
+            assertNull(holder.state.value.kind)
+            assertEquals(4, holder.state.value.rows.size)
         }
 
     @Test
@@ -275,125 +298,65 @@ class MemoryTabsTest : MemoryTestBase() {
             )
 
             holder.search("")
-            assertEquals(3, holder.state.value.rows.size)
+            assertEquals(4, holder.state.value.rows.size)
         }
 
     @Test
-    fun searchSearchesOnlyTheOpenKindAndIsClearedByAnotherTabOrSpace() =
+    fun searchAlsoMatchesTheSummaryAndTheStatus() =
+        runTest {
+            val facts =
+                listOf(
+                    thing("p1", "project", "Atlas", summary = "The release planner."),
+                    thing("p2", "project", "Bravo", status = "Paused"),
+                    thing("p3", "project", "Delta"),
+                )
+            val (holder, _) = holder(facts)
+
+            holder.search("PLANNER")
+            assertEquals(
+                listOf("Atlas"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+            holder.search("paused")
+            assertEquals(
+                listOf("Bravo"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun searchStaysWhenAnotherKindIsChosenAndIsClearedByAnotherSpace() =
         runTest {
             val (holder, _) = holder()
             holder.search("priya")
+            // Every kind is searched, and a section with no match is left out.
+            assertEquals(
+                listOf("Priya Shah"),
+                holder.state.value.rows
+                    .map { it.name },
+            )
+            assertEquals(
+                listOf("person"),
+                holder.state.value.sections
+                    .map { it.kind },
+            )
+
+            holder.chooseKind("project")
+            assertEquals("priya", holder.state.value.search)
             assertTrue(
                 holder.state.value.rows
                     .isEmpty(),
             )
-
             holder.chooseKind("person")
-            assertEquals("", holder.state.value.search)
             assertEquals(1, holder.state.value.rows.size)
+            holder.chooseKind(null)
+            assertEquals("priya", holder.state.value.search)
 
-            holder.search("x")
             holder.chooseSpace(MemorySpace.PERSONAL)
             assertEquals("", holder.state.value.search)
-        }
-
-    @Test
-    fun aRowShowsStatusTheEarliestOpenItemAndTheLastChange() =
-        runTest {
-            val facts =
-                listOf(
-                    thing("p1", "project", "Onboarding", status = "Active", storedAt = "2026-01-10T06:00:00Z"),
-                    commitment("a", "p1", "Later one", due = "2026-02-01"),
-                    commitment("b", "p1", "Send the script", due = "2026-01-08", storedAt = "2026-01-09T08:00:00Z"),
-                    commitment(
-                        "c",
-                        "p1",
-                        "Done one",
-                        due = "2026-01-01",
-                        done = true,
-                        storedAt = "2026-01-10T07:30:00Z",
-                    ),
-                    commitment("d", "p1", "No day"),
-                )
-            val (holder, _) = holder(facts)
-
-            val row =
-                holder.state.value.rows
-                    .single()
-            assertEquals("Active", row.status)
-            assertEquals(MemoryNext("Send the script", "2026-01-08", DueTone.OVERDUE, -2), row.next)
-            assertEquals("2026-01-10T07:30:00Z", row.changedAt)
-            assertEquals(Ago(AgoUnit.MINUTES, 30), row.changed)
-        }
-
-    @Test
-    fun anItemWithNoDayComesAfterOnesWithADayAndAThingWithNoOpenItemHasNone() =
-        runTest {
-            val facts =
-                listOf(
-                    thing("p1", "project", "A"),
-                    commitment("x", "p1", "No day"),
-                    commitment("y", "p1", "Today", due = "2026-01-10"),
-                    thing("p2", "project", "B"),
-                    commitment("z", "p2", "Done", done = true),
-                )
-            val (holder, _) = holder(facts)
-
-            val rows = holder.state.value.rows
-            assertEquals(MemoryNext("Today", "2026-01-10", DueTone.SOON, 0), rows[0].next)
-            assertNull(rows[1].next)
-        }
-
-    @Test
-    fun theDueToneIsSoonUpToTwoDaysAndLaterAfter() =
-        runTest {
-            val facts =
-                listOf(
-                    thing("p1", "project", "A"),
-                    commitment("x", "p1", "In two", due = "2026-01-12"),
-                    thing("p2", "project", "B"),
-                    commitment("y", "p2", "In three", due = "2026-01-13"),
-                )
-            val (holder, _) = holder(facts)
-
-            assertEquals(
-                DueTone.SOON,
-                holder.state.value.rows[0]
-                    .next
-                    ?.tone,
-            )
-            assertEquals(
-                DueTone.LATER,
-                holder.state.value.rows[1]
-                    .next
-                    ?.tone,
-            )
-        }
-
-    @Test
-    fun aPersonShowsWhatTheyDoInPlaceOfAStatus() =
-        runTest {
-            val person =
-                MemoryFact(
-                    "c1",
-                    "person",
-                    "person",
-                    buildJsonObject {
-                        put("name", "Ivan")
-                        put("profession", "Running coach")
-                    },
-                    "2026-01-10T07:00:00Z",
-                    space = "personal",
-                )
-            val (holder, _) = holder(listOf(person))
-            holder.chooseSpace(MemorySpace.PERSONAL)
-
-            assertEquals(
-                "Running coach",
-                holder.state.value.rows
-                    .single()
-                    .status,
-            )
+            assertNull(holder.state.value.kind)
         }
 
     @Test
@@ -411,7 +374,7 @@ class MemoryTabsTest : MemoryTestBase() {
         }
 
     @Test
-    fun aChangeInTheCopyShowsAndATabWhoseLastThingWentGivesWayToTheFirst() =
+    fun aChangeInTheCopyShowsAndATabWhoseLastThingWentGivesWayToEveryKind() =
         runTest {
             val (holder, pushed) = holder()
             holder.chooseKind("person")
@@ -421,7 +384,8 @@ class MemoryTabsTest : MemoryTestBase() {
 
             val state = holder.state.value
             assertEquals(listOf(MemoryTab("project", 3)), state.tabs)
-            assertEquals("project", state.kind)
+            assertNull(state.kind)
+            assertEquals(3, state.rows.size)
         }
 
     @Test
@@ -469,70 +433,17 @@ class MemoryTabsTest : MemoryTestBase() {
         }
 
     @Test
-    fun theDueDayFollowsTheTimeZoneOfTheComputer() =
-        runTest {
-            // 23:30 UTC on 10 Jan is 11 Jan in the computer's Tokyo: a task due on 11 Jan is due today there.
-            val late = Instant.parse("2026-01-10T23:30:00Z")
-            val facts =
-                listOf(
-                    thing("p1", "project", "A", storedAt = "2026-01-10T23:00:00Z"),
-                    commitment("x", "p1", "Send", due = "2026-01-11"),
-                )
-            val pushed = PushedMemory(this, facts)
-            val tokyo = holderOf(pushed, zone = "Asia/Tokyo", at = late)
-            val utc = holderOf(pushed, zone = "UTC", at = late)
-            runCurrent()
-
-            assertEquals(
-                0,
-                tokyo.state.value.rows
-                    .single()
-                    .next
-                    ?.dueInDays,
-            )
-            assertEquals(
-                1,
-                utc.state.value.rows
-                    .single()
-                    .next
-                    ?.dueInDays,
-            )
-        }
-
-    @Test
-    fun aCopyWithNoZoneOrAnUnknownOneUsesTheDaysOfThePhone() =
-        runTest {
-            val facts = listOf(thing("p1", "project", "A"), commitment("x", "p1", "Send", due = "2026-01-10"))
-            val unknown = holderOf(PushedMemory(this, facts), zone = "Not/AZone")
-            val none = holderOf(PushedMemory(this, facts), zone = null)
-            runCurrent()
-
-            // Both fall back to the phone's zone, so they cut the day the same way.
-            assertEquals(
-                none.state.value.rows
-                    .single()
-                    .next,
-                unknown.state.value.rows
-                    .single()
-                    .next,
-            )
-            assertEquals(
-                none.state.value.rows
-                    .single()
-                    .changed,
-                unknown.state.value.rows
-                    .single()
-                    .changed,
-            )
-        }
-
-    @Test
     fun theFirstGoodReadOpensPersonalWhenWorkHasNothing() =
         runTest {
             val (holder, pushed) = holder(profile.filter { it.space == "personal" })
 
             assertEquals(MemorySpace.PERSONAL, holder.state.value.space)
-            assertEquals("person", holder.state.value.kind)
+            assertNull(holder.state.value.kind)
+            assertEquals(
+                listOf("person", "project"),
+                holder.state.value.sections
+                    .map { it.kind },
+            )
 
             // Only the first read chooses: a later change that brings work things stays on Personal.
             pushed.put(profile)
@@ -582,17 +493,4 @@ class MemoryTabsTest : MemoryTestBase() {
         kind: String,
         text: String,
     ) = MemoryFact(id, kind, kind, kotlinx.serialization.json.JsonPrimitive(text), "2026-01-10T07:00:00Z")
-
-    @Test
-    fun agoFollowsTheSteps() {
-        fun at(time: String) = ago(Instant.parse(time), now, TimeZone.UTC)
-        assertEquals(Ago(AgoUnit.NOW), at("2026-01-10T07:59:40Z"))
-        assertEquals(Ago(AgoUnit.MINUTES, 5), at("2026-01-10T07:55:00Z"))
-        assertEquals(Ago(AgoUnit.HOURS, 2), at("2026-01-10T05:30:00Z"))
-        assertEquals(Ago(AgoUnit.YESTERDAY), at("2026-01-09T05:00:00Z"))
-        assertEquals(Ago(AgoUnit.DAYS, 3), at("2026-01-07T09:00:00Z"))
-        assertEquals(Ago(AgoUnit.LAST_WEEK), at("2026-01-01T09:00:00Z"))
-        assertEquals(Ago(AgoUnit.WEEKS, 3), at("2025-12-19T09:00:00Z"))
-        assertEquals(Ago(AgoUnit.DATE, date = "2025-09-01"), at("2025-09-01T09:00:00Z"))
-    }
 }
