@@ -1012,6 +1012,39 @@ impl Suggestions {
         })
     }
 
+    /// Puts the `new` words in place of the `old` ones (each pair is `(old, new)`) in the open Log
+    /// my time suggestion `id`: in its name, its line, and the labels and words of its options. A
+    /// suggestion that is done or dismissed keeps the words it was kept with, and so does every
+    /// other field of an open one: its date, its plan and the data of its runs. Returns whether
+    /// anything changed, so that a second call with the same pairs changes nothing.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn time_reworded(&self, id: &str, words: &[(&str, &str)]) -> io::Result<bool> {
+        let epoch = self.epoch();
+        self.change_with(epoch, id, true, |s| {
+            if s.state != State::Open || s.time_log.is_none() {
+                return false;
+            }
+            let mut changed = false;
+            let mut reword = |text: &mut String| {
+                for &(old, new) in words {
+                    if text.contains(old) {
+                        *text = text.replace(old, new);
+                        changed = true;
+                    }
+                }
+            };
+            reword(&mut s.what);
+            reword(&mut s.line);
+            for choice in &mut s.choices {
+                reword(&mut choice.label);
+                reword(&mut choice.does);
+            }
+            changed
+        })
+    }
+
     /// Notes that the next Log my time suggestion starts at `at` (RFC 3339), because the person
     /// dismissed this one. A suggestion that says where the next starts already (its run put
     /// everything in the tracker) keeps that: the time after it is not skipped. Returns whether
@@ -2020,5 +2053,57 @@ mod tests {
             .map(|c| c.id)
             .collect();
         assert_eq!(ids, [LOG_TIME, LOG_CHECKED, DISMISS]);
+    }
+
+    #[test]
+    fn an_open_time_card_gets_the_new_words_and_nothing_else_changes() {
+        let words = [("Log it", "Submit it"), ("unlogged", "unsubmitted")];
+        let old = |id: &str, state: State| {
+            let mut card = time_card(id, SINCE, &[("PRJ-1", DAY, 40)]);
+            card.state = state;
+            card.what = "Log it since 8 Dec".into();
+            card.line = "Log it adds the line. The rest stays unlogged.".into();
+            card.choices = vec![Choice {
+                id: LOG_TIME.into(),
+                label: "Log it".into(),
+                does: "Skips it: unlogged.".into(),
+            }];
+            card
+        };
+        let mut plain = suggestion("plain", State::Open, None);
+        "Log it adds the line.".clone_into(&mut plain.line);
+        let store = kept(vec![
+            old("open", State::Open),
+            old("closed", State::Closed),
+            old("dismissed", State::Dismissed),
+            plain.clone(),
+        ]);
+        let before = store.get("open").unwrap();
+        assert!(store.time_reworded("open", &words).unwrap());
+        let after = store.get("open").unwrap();
+        assert_eq!(after.what, "Submit it since 8 Dec");
+        assert_eq!(
+            after.line,
+            "Submit it adds the line. The rest stays unsubmitted."
+        );
+        assert_eq!(after.choices[0].label, "Submit it");
+        assert_eq!(after.choices[0].does, "Skips it: unsubmitted.");
+        // Only words change: the id of the option, the date, the plan and the run are as they were.
+        let words_back = Suggestion {
+            what: before.what.clone(),
+            line: before.line.clone(),
+            choices: before.choices.clone(),
+            ..after.clone()
+        };
+        assert_eq!(words_back, before);
+        // A second pass finds nothing to change.
+        assert!(!store.time_reworded("open", &words).unwrap());
+        assert_eq!(store.get("open").unwrap(), after);
+        // A card that is done or dismissed, and one that is no time card, keep their words.
+        for id in ["closed", "dismissed", "plain"] {
+            let was = store.get(id).unwrap();
+            assert!(!store.time_reworded(id, &words).unwrap());
+            assert_eq!(store.get(id).unwrap(), was);
+        }
     }
 }

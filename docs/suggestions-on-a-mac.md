@@ -308,7 +308,9 @@ nothing of the time (no tickets, no minutes), so it cannot be out of date. Under
 what a press would add, one line per ticket and day, with the minutes, as the agent saw the Time tracker at
 its last look (it looks again each time it checks, and the run counts again when it starts); after a run that
 did not submit it all, the list is what no report says is in the tracker. The date is frozen when the card is
-made, with the year when it is not this year, and never later than now.
+made, with the year when it is not this year, and never later than now. A card that was kept before
+the action was called Submit spent time and is still open gets the new words when the agent starts
+(its name, its line and its options); one that is done or dismissed keeps the words it has.
 
 **The slice, never the day.** The run submits only the time tracked since the date of the card, for each ticket
 and day (a day is a day in your zone, and the first day starts at the date, not at midnight). It is never
