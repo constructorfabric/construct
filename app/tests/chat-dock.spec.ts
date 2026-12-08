@@ -161,8 +161,17 @@ test('a thread scrolled up stays where it was while the chat is closed', async (
   await expect.poll(() => thread.evaluate((element) => element.scrollTop)).toBe(200);
 });
 
-test('Glasshouse closes the chat', async ({ page }) => {
+test('Glasshouse has the chat on its right like every page, and a strip to open it when it is closed', async ({
+  page,
+}) => {
   await sidebar(page).getByRole('button', { name: 'Glasshouse', exact: true }).click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await page.locator('#chat-close').click();
   await expect(dock(page)).toHaveAttribute('data-mode', 'closed');
+  // A web page is drawn over the window, so the bar is not shown: the strip beside the page is.
   await expect(page.locator('#ask-bar')).toHaveCount(0);
+  await expect(page.locator('#chat-tab')).toBeVisible();
+  await page.locator('#chat-open').click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect(page.locator('#chat-tab')).toHaveCount(0);
 });

@@ -25,9 +25,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { t } from '../translation';
 import { constructPage } from '../construct-pages';
-import { AskBar, ChatDock, onMac } from './ChatDock';
+import { AskBar, ChatDock, ChatTab, onMac } from './ChatDock';
 import type { ChatMode } from './ChatDock';
 import { ChatPage } from './ChatPage';
+import { isNarrow, readDockPrefs, writeDockPrefs } from './chat-dock-prefs';
+import type { DockPrefs } from './chat-dock-prefs';
 import type { ThreadPositions } from './ChatPage';
 import styles from './app.module.css';
 import { AgentStatusLine } from './components/AgentStatusLine';
@@ -51,6 +53,7 @@ import { useChat } from './useChat';
 import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
+import { useNarrow } from './useNarrow';
 import { useSuggestions } from './useSuggestions';
 import { WebBrowserPage } from './WebBrowserPage';
 import { useOnboarding } from './useOnboarding';
@@ -79,10 +82,38 @@ const pages = [
 
 export function App(): ReactNode {
   // A page is a piece of state: the app has no addresses to navigate to. The app starts on the
-  // Browser page, with the chat in a column on its right; the chat becomes the page itself when
-  // New chat or a chat of Recents is chosen, and goes back to a column when another page is chosen.
+  // Browser page, with the chat in a column on its right, as it is on every page; the chat becomes
+  // the page itself when New chat or a chat of Recents is chosen, and goes back to a column when
+  // another page is chosen. Whether the column is open, and how wide, is the person's: it is kept
+  // between runs. A narrow window has no room for a column beside a page, so there the open chat is
+  // the page, and a page that is chosen closes it.
   const [page, setPage] = useState<Page>('browser');
-  const [chatMode, setChatMode] = useState<ChatMode>('side');
+  const narrow = useNarrow();
+  const [dockPrefs, setDockPrefs] = useState<DockPrefs>(readDockPrefs);
+  const [chatMode, setChatMode] = useState<ChatMode>(() =>
+    isNarrow() || !readDockPrefs().open ? 'closed' : 'side',
+  );
+  const rememberDock = (change: Partial<DockPrefs>): void => {
+    const next = { ...dockPrefs, ...change };
+    setDockPrefs(next);
+    // A window too narrow for a column opens and closes the chat for that moment only.
+    if (!narrow || change.width !== undefined) {
+      writeDockPrefs(next);
+    }
+  };
+  // How the chat is shown: an open column is the whole page where the window is too narrow.
+  const shownMode: ChatMode = narrow && chatMode === 'side' ? 'page' : chatMode;
+  // The chat was closed for want of room (at the start, or by a page chosen, in a narrow window):
+  // it comes back as a column when there is room again, if the person had it open.
+  const closedForRoom = useRef(isNarrow());
+  useEffect(() => {
+    if (!narrow && closedForRoom.current) {
+      closedForRoom.current = false;
+      if (dockPrefs.open) {
+        setChatMode((mode) => (mode === 'closed' ? 'side' : mode));
+      }
+    }
+  }, [narrow, dockPrefs.open]);
   // Counts the times the chat was asked to take the cursor.
   const [focusToken, setFocusToken] = useState(0);
   const [userName, setUserName] = useState('');
@@ -90,7 +121,7 @@ export function App(): ReactNode {
   // the room; the other pages keep the person's choice.
   const [collapsed, setCollapsed] = useState(false);
   const [browserCollapsed, setBrowserCollapsed] = useState(true);
-  const chatIsPage = chatMode === 'page';
+  const chatIsPage = shownMode === 'page';
   const ofWeb = (page === 'glasshouse' || page === 'browser') && !chatIsPage;
   const compact = ofWeb ? browserCollapsed : collapsed;
   // The thing of Memory a suggestion's link opened; the sidebar's own Memory item opens the list.
@@ -105,8 +136,14 @@ export function App(): ReactNode {
       setBrowserCollapsed(true);
     }
     setPage(target);
-    // Glasshouse has the agent's chat of its own, so the app's chat steps out of its way.
-    setChatMode((mode) => (target === 'glasshouse' ? 'closed' : mode === 'page' ? 'side' : mode));
+    // The chat becomes a column beside the page, and stays open for the next run; where there is
+    // no room for one, it steps aside.
+    if (narrow && chatMode !== 'closed') {
+      closedForRoom.current = true;
+    } else if (!narrow && chatMode === 'page') {
+      rememberDock({ open: true });
+    }
+    setChatMode((mode) => (narrow ? 'closed' : mode === 'page' ? 'side' : mode));
   };
   // A web address that the system handed to the app opened in the Browser page: show it.
   const showOpenedAddress = useRef<() => void>(() => undefined);
@@ -126,7 +163,16 @@ export function App(): ReactNode {
       setTicketOnPage(false);
     }
     setChatMode(mode);
+    if (mode === 'side') {
+      closedForRoom.current = false;
+      rememberDock({ open: true });
+    }
     setFocusToken((token) => token + 1);
+  };
+  const closeChat = (): void => {
+    setChatMode('closed');
+    closedForRoom.current = false;
+    rememberDock({ open: false });
   };
   // A chat that is shown stays as it is; one that was closed comes back as a column.
   const openChat = (): void => {
@@ -247,7 +293,7 @@ export function App(): ReactNode {
     } else if (chatMode === 'closed') {
       openChat();
     } else {
-      setChatMode('closed');
+      closeChat();
     }
   };
   useEffect(() => {
@@ -375,9 +421,8 @@ export function App(): ReactNode {
       <SidebarInset render={<main className={styles.workspace} />}>
         {/* While a ticket is open beside the tracker the chat column gives its room to the window; it is only hidden. */}
         <ChatDock
-          mode={ticketOpen ? 'closed' : chatMode}
-          // A web page of the Browser page has the chat on its right; the other pages have it on their left.
-          edge={page === 'browser' ? 'end' : 'start'}
+          mode={ticketOpen ? 'closed' : shownMode}
+          width={dockPrefs.width}
           banner={banner}
           title={
             chat.state.conversations.find(
@@ -387,8 +432,9 @@ export function App(): ReactNode {
           onExpand={() => {
             showChat('page');
           }}
-          onClose={() => {
-            setChatMode('closed');
+          onClose={closeChat}
+          onResize={(width) => {
+            rememberDock({ width });
           }}
         >
           {/* The chat stays in the same place of the tree, so a page or a link never remounts it. */}
@@ -497,9 +543,13 @@ export function App(): ReactNode {
             ) : null}
           </div>
         )}
-        {/* A web page is drawn over the window, so the bar would be under it: the shortcut opens the chat there. */}
-        {chatMode === 'closed' && page !== 'glasshouse' && page !== 'browser' && !ticketOpen ? (
-          <AskBar onOpen={() => showChat('side')} />
+        {/* A web page is drawn over the window, so the bar would be under it: a strip beside the page opens the chat there. */}
+        {chatMode === 'closed' && !ticketOpen ? (
+          page === 'glasshouse' || page === 'browser' ? (
+            <ChatTab onOpen={() => showChat('side')} />
+          ) : (
+            <AskBar onOpen={() => showChat('side')} />
+          )
         ) : null}
       </SidebarInset>
     </SidebarProvider>

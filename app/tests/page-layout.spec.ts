@@ -56,10 +56,10 @@ test('every page keeps its content the same distance from the edge of the window
   await resize(app, page, 720, 480);
 
   const starts: Record<string, { left: number; top?: number }> = {};
-  // The chat stands beside a page as a column; the pages are measured without it, and once it is
-  // closed it stays closed as the pages change.
+  // The chat stands beside a page as a column, but a window this narrow has no room for one: the
+  // page that is chosen has the room, and the chat is closed as the pages change.
   await openPage(page, 'My tracker');
-  await closeChat(page);
+  await expect(page.locator('#chat-dock')).toHaveAttribute('data-mode', 'closed');
   for (const name of ['My tracker', 'Memory', 'Suggestions', 'Status', 'Settings']) {
     await openPage(page, name);
     const heading = page.locator('main h1');

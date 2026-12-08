@@ -533,8 +533,14 @@ export function secondsAgo(seconds: number): string {
 
 /** Closes the chat column, for a test that looks at the room a page has. */
 export async function closeChat(page: Page): Promise<void> {
-  await page.locator('#chat-close').click();
-  await expect(page.locator('#chat-dock')).toHaveAttribute('data-mode', 'closed');
+  const dock = page.locator('#chat-dock');
+  // A chat that was closed stays closed in the next window of the same profile, so a test that
+  // opens the app again in its session finds it closed already.
+  await expect(dock).toHaveAttribute('data-mode', /^(side|closed)$/);
+  if ((await dock.getAttribute('data-mode')) === 'side') {
+    await page.locator('#chat-close').click();
+  }
+  await expect(dock).toHaveAttribute('data-mode', 'closed');
   // The page takes the room back and its grid follows; measuring in the middle of that is noise.
   await page.waitForTimeout(500);
 }

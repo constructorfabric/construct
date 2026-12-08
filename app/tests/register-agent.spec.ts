@@ -162,6 +162,11 @@ test('the app registers the agent, shows it, and leaves it running when it quits
     }).toPass({ timeout: 10_000 });
 
     const page = await app.firstWindow();
+    // The first-start question gives the whole page to the chat once it is asked; a page opened
+    // before that is hidden by it, so the page is opened after the app has settled.
+    await expect(page.locator('html')).not.toHaveAttribute('data-consent-question', 'pending', {
+      timeout: 20_000,
+    });
     await page.getByRole('button', { name: 'Status', exact: true }).click();
     const block = page.locator('#start-at-login');
     await expect(block).toHaveText('On', { timeout: 20_000 });
