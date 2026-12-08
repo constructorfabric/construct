@@ -71,6 +71,17 @@ class SyncSuggestionsTest {
         if (run != null) put("run", run)
     }
 
+    /** What the computer sends for a card too big for one line: only the id and the state, and `cut`. */
+    private fun cutItem(
+        id: String,
+        state: String,
+    ) = buildJsonObject {
+        put("kind", "suggestion")
+        put("id", id)
+        put("state", state)
+        put("cut", true)
+    }
+
     private fun runItem(status: String) =
         buildJsonObject {
             put("status", status)
@@ -171,12 +182,17 @@ class SyncSuggestionsTest {
         }
 
     @Test
-    fun anItemOfAKindOrAStateThePhoneDoesNotKnowIsLeftOutAndTheRestStays() =
+    fun anItemThatIsNotASuggestionIsLeftOutAndTheRestStays() =
         runTest {
             computer.suggestions =
                 listOf(
                     suggestionItem("a"),
-                    buildJsonObject { put("kind", "hologram") },
+                    // It has an id and a state, but it is not a suggestion: a newer kind of item.
+                    buildJsonObject {
+                        put("kind", "hologram")
+                        put("id", "h")
+                        put("state", "open")
+                    },
                     buildJsonObject { put("kind", "suggestion") },
                     suggestionItem("b", run = buildJsonObject { put("status", "levitating") }),
                 )
@@ -189,24 +205,44 @@ class SyncSuggestionsTest {
         }
 
     @Test
-    fun aSuggestionThatWasCutDownToItsIdAndStateStillShows() =
+    fun anItemInAStateThePhoneHasNoWordForIsLeftOutAndTheRestStays() =
         runTest {
             computer.suggestions =
                 listOf(
-                    buildJsonObject {
-                        put("kind", "suggestion")
-                        put("id", "big")
-                        put("state", "open")
-                        put("cut", true)
-                    },
+                    suggestionItem("a"),
+                    suggestionItem("snoozed-one", state = "snoozed"),
+                    suggestionItem("b", state = "closed"),
                 )
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            // The computer sends open and closed. A third word is not guessed into one of the three lists.
+            assertEquals(listOf("a", "b"), copy.suggestions().map { it.id })
+        }
+
+    @Test
+    fun aSuggestionThatWasCutDownToItsIdAndStateStillShows() =
+        runTest {
+            computer.suggestions = listOf(cutItem("big", "open"))
 
             assertEquals(SyncResult.Done, engine.sync())
 
             val card = copy.suggestions().single()
             assertEquals("big", card.id)
             assertTrue(card.cut)
+            assertNull(card.run)
             assertEquals(SuggestionGroup.NEW, card.group)
+        }
+
+    @Test
+    fun aClosedSuggestionThatWasCutDownShowsAsDone() =
+        runTest {
+            computer.suggestions = listOf(cutItem("big", "closed"))
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            // A cut card has no run, so the phone cannot know it is in progress: closed means Done.
+            assertEquals(SuggestionGroup.DONE, copy.suggestions().single().group)
         }
 
     @Test

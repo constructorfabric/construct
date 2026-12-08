@@ -9,7 +9,10 @@ import cf.construct.mobile.core.model.SuggestionFact
 import cf.construct.mobile.core.model.SuggestionRun
 import cf.construct.mobile.core.model.SuggestionTask
 
-/** Suggestions for previews, tests and a build that has no computer: one of each of the three lists. */
+/**
+ * Suggestions for previews, tests and a build that has no computer: one of each of the three lists. The times are fixed
+ * on purpose: a test or a preview that shows "how long ago" pins its own clock, so the samples never age.
+ */
 object SuggestionSample {
     private val doIt =
         SuggestionChoice("do_it", "Do it", "Construct writes the answer and sends nothing until you say so.")

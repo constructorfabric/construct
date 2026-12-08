@@ -3,6 +3,8 @@ package cf.construct.mobile.core.sync
 import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.database.SuggestionsUpdate
 import cf.construct.mobile.core.model.RunStatus
+import cf.construct.mobile.core.model.STATE_CLOSED
+import cf.construct.mobile.core.model.STATE_OPEN
 import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.SuggestionAsk
 import cf.construct.mobile.core.model.SuggestionChoice
@@ -12,6 +14,7 @@ import cf.construct.mobile.core.model.SuggestionPending
 import cf.construct.mobile.core.model.SuggestionRun
 import cf.construct.mobile.core.model.SuggestionTask
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -26,14 +29,20 @@ internal fun ComputerChannel.suggestions(): SuggestionsUpdate {
 }
 
 /**
- * A suggestion of the computer in the types of the phone, or null for an item that has no id or a state the phone has
- * no word for. A choice, a link or a fact in a shape the phone does not know is left out and the rest of the
- * suggestion stays: the computer may add words, and an older phone shows what it can read.
+ * A suggestion of the computer in the types of the phone, or null for an item that is not a suggestion, has no id, or
+ * has a state the phone has no word for. The computer sends two states, open and closed; a third one is a newer word
+ * and the item is left out, not shown in a list it may not belong to. A choice, a link or a fact in a shape the phone
+ * does not know is left out and the rest of the suggestion stays: the computer may add words, and an older phone shows
+ * what it can read.
+ *
+ * A card that was cut down to its id and state (the computer's last way to fit a big one in a line) has no run, so
+ * the phone cannot tell that it is in progress: an open one shows in New and a closed one in Done.
  */
 internal fun suggestion(item: JsonObject): Suggestion? =
     readOrNull {
+        item.text("kind").takeIf { it == "suggestion" }.required()
         val id = item.text("id").required()
-        val state = item.text("state").required()
+        val state = item.text("state").takeIf { it == STATE_OPEN || it == STATE_CLOSED }.required()
         // A card that was cut down to its id and state has nothing more to show, but it is still a card.
         Suggestion(
             id = id,
@@ -96,13 +105,10 @@ private fun suggestionRun(item: JsonObject): SuggestionRun? =
             status = enumOf<RunStatus>(item.text("status")).required(),
             option = item.text("option").orEmpty(),
             message = item.text("message").orEmpty(),
-            skills =
-                ((item["skills"] as? JsonArray).orEmpty()).mapNotNull {
-                    (it as? JsonPrimitive)
-                        ?.takeIf { p ->
-                            p.isString
-                        }?.content
-                },
+            skills = (item["skills"] as? JsonArray).orEmpty().mapNotNull { skill -> skill.skillName() },
             began = item.text("began").orEmpty(),
         )
     }
+
+/** The name of a skill: the computer sends the names as strings, and anything else in the list is not a name. */
+private fun JsonElement.skillName(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content

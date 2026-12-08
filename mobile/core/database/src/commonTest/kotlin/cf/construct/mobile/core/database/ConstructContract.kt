@@ -3,6 +3,7 @@ package cf.construct.mobile.core.database
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.construct.NO_SUCH_CONVERSATION
+import cf.construct.mobile.core.construct.SuggestionSample
 import cf.construct.mobile.core.model.DELETE_ALL_CONVERSATIONS
 import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
@@ -147,6 +148,12 @@ abstract class ConstructContract {
     fun givesTheDashboardNumbersForTheDaysAsked() =
         runTest {
             assertEquals(Outcome.Ok(contractNumbers), construct().getDashboardNumbers(contractInput))
+        }
+
+    @Test
+    fun givesTheSuggestionsOnTheFirstReadWithoutAProblem() =
+        runTest {
+            assertEquals(Outcome.Ok(SuggestionSample.all), construct().suggestions.first())
         }
 
     @Test
