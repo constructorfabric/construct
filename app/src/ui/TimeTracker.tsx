@@ -193,6 +193,7 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                             <button
                               type="button"
                               className={linked ? styles.ticketLink : styles.rowName}
+                              title={shown}
                               aria-label={
                                 linked
                                   ? t('TimeTracker.Ticket.OpenInTracker', { name: shown })
@@ -258,9 +259,24 @@ export function TaskListCard(props: TrackerProps): ReactNode {
   const [activity, setActivity] = useState('');
   const [drill, setDrill] = useState<{ source: SessionsSource; label: string } | null>(null);
   const days = periodDays(trackerPeriod(widget, view), props.day);
+  const sessions = widget.sessions ?? props.document.sessions;
   const open = (task: Task): void => {
     // The key of a task is the agent's own; the title names the task.
     setDrill({ source: { days, group: task.key, widget: widget.id }, label: task.name });
+  };
+  // A ticket with no known address opens its sessions, as it does in the rows of Time spent.
+  const openTicket = (task: Task): void => {
+    const groupBy: GroupBy = 'ticket';
+    setDrill({
+      source: {
+        days,
+        group: task.ticket,
+        sessions,
+        groupBy,
+        ...(widget.filter === undefined ? {} : { filter: widget.filter }),
+      },
+      label: task.ticket,
+    });
   };
   return (
     <WidgetCard title={t('TimeTracker.Tasks')} icon={<ListChecks />}>
@@ -363,17 +379,25 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                             {task.project} · {task.activity} ·{' '}
                             {task.ticket === '' ? (
                               t('TimeTracker.NoTicket')
-                            ) : task.ticketUrl === '' ? (
-                              task.ticket
                             ) : (
+                              // The id is a control of its own, apart from the name of the task: it
+                              // opens the ticket's page beside the tracker, or, with no address, its sessions.
                               <button
                                 type="button"
-                                className={styles.ticketLink}
-                                aria-label={t('TimeTracker.Ticket.OpenInTracker', {
-                                  name: task.ticket,
-                                })}
+                                className={
+                                  task.ticketUrl === '' ? styles.ticketText : styles.ticketLink
+                                }
+                                aria-label={
+                                  task.ticketUrl === ''
+                                    ? t('TimeTracker.Ticket.Open', { name: task.ticket })
+                                    : t('TimeTracker.Ticket.OpenInTracker', { name: task.ticket })
+                                }
                                 onClick={() => {
-                                  props.onOpenLink(task.ticketUrl);
+                                  if (task.ticketUrl === '') {
+                                    openTicket(task);
+                                  } else {
+                                    props.onOpenLink(task.ticketUrl);
+                                  }
                                 }}
                               >
                                 {task.ticket}

@@ -4,7 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { agentSocketPath } from '../src/agent-socket';
-import type { Page } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 
@@ -364,13 +364,13 @@ export async function withHostAndAgent(
   session: Session,
   host: Host,
   answer: (line: string) => string | Promise<string>,
-  check: (page: Page) => Promise<void>,
+  check: (page: Page, app: ElectronApplication) => Promise<void>,
 ): Promise<void> {
   try {
-    await withStandIn(session, answer, async (page) => {
+    await withStandIn(session, answer, async (page, app) => {
       // The real agent is stopped by now and has taken its connection file with it.
       host.withdraw();
-      await check(page);
+      await check(page, app);
     });
   } finally {
     await host.stop();

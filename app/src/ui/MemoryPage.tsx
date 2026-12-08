@@ -212,7 +212,7 @@ function ThingCard({
         onOpen(thing.id);
       }}
     >
-      <div ref={ref}>
+      <div ref={ref} className={styles.cardInner}>
         <CardHeader>
           <CardTitle render={<h3 />} className={styles.cardTitle}>
             <span

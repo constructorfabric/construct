@@ -732,13 +732,21 @@
   display: grid;
   gap: var(--space-4);
   grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
-  /* A short card keeps its own height next to a taller one. */
-  align-items: start;
+  /* The cards of one row are as tall as the tallest of them: a short card does not end above its neighbour. */
+  align-items: stretch;
   margin-top: var(--space-4);
 }
 
 .thingCard {
   min-width: 0;
+}
+
+/* What the card holds fills it, so that the box at its foot stands at the same place in every card of a row. */
+.cardInner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .thingCardOpen {
@@ -817,7 +825,9 @@
 }
 
 .cardBody {
-  display: grid;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   gap: var(--space-3);
 }
 
@@ -849,7 +859,7 @@
   border-radius: var(--radius-md);
   display: grid;
   gap: var(--space-1);
-  margin: 0;
+  margin: auto 0 0;
   overflow-wrap: anywhere;
   padding: var(--space-2) var(--space-3);
 }
@@ -1078,7 +1088,20 @@
   color: var(--muted-foreground);
 }
 
-/* The Time tracker: time spent by project, activity or ticket, and the list of tasks. */
+/*
+ * The Time tracker: time spent by project, activity or ticket, and the list of tasks. The legend of
+ * the bar, the rows of tasks and the rows of activities keep one rhythm: a row has the same space
+ * above and below it, and the number of a row stands in a column of one width, flush to the right
+ * edge, so that the names of every row wrap at the same place whatever the number says.
+ */
+.spent,
+.taskList,
+.activities {
+  --tracker-row-space: var(--space-3);
+  --tracker-gap: var(--space-4);
+  --tracker-number: 7.5rem;
+}
+
 .spent {
   display: flex;
   flex-direction: column;
@@ -1119,11 +1142,11 @@
   min-width: 3px;
 }
 
-/* The legend of the bar: the rows in as many columns as fit. */
+/* The legend of the bar: the rows in as many columns as fit, each cell as wide as the others. */
 .spentRows {
   display: grid;
-  gap: var(--space-3) var(--space-6);
-  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: var(--tracker-row-space) var(--space-6);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1137,26 +1160,46 @@
   padding: 0;
 }
 
+/* The dot, the name over its note, the number: the dot and the number stand at the first line, and
+   a name that is long wraps inside its own column, so no part of the cell moves down. */
 .spentRow {
-  align-items: baseline;
+  align-items: start;
   display: grid;
   gap: var(--space-2);
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 10px minmax(0, 1fr) minmax(var(--tracker-number), max-content);
+  line-height: 1.4;
 }
 
 .spentSwatch {
-  align-self: center;
   border-radius: var(--radius-xs, 2px);
+  flex: none;
   height: 10px;
+  /* The middle of the first line of the name. */
+  margin-top: calc((1lh - 10px) / 2);
   width: 10px;
 }
 
 .spentName {
-  align-items: baseline;
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+}
+
+/* The name wraps at two lines and ends in an ellipsis after them. */
+.spentName > .rowName,
+.spentName > .ticketLink {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.spentName > .spentSub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .spentSub,
@@ -1203,6 +1246,29 @@
   text-decoration-thickness: 2px;
 }
 
+/* The id of a ticket that has no address reads as the text around it and opens its sessions. */
+.ticketText {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: start;
+}
+
+.ticketText:hover {
+  text-decoration: underline;
+}
+
+.rowName:focus-visible,
+.ticketLink:focus-visible,
+.ticketText:focus-visible {
+  border-radius: var(--radius-xs, 2px);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .taskList {
   display: flex;
   flex-direction: column;
@@ -1235,12 +1301,16 @@
 }
 
 .taskRow {
-  align-items: baseline;
+  align-items: start;
   border-top: 1px solid var(--border);
-  display: flex;
-  gap: var(--space-4);
-  justify-content: space-between;
-  padding-block: var(--space-3);
+  display: grid;
+  gap: var(--tracker-gap);
+  grid-template-columns: minmax(0, 1fr) minmax(5rem, max-content);
+  padding-block: var(--tracker-row-space);
+}
+
+.taskRow > :last-child {
+  text-align: end;
 }
 
 .taskHead {
@@ -1297,12 +1367,12 @@
 }
 
 .activityRow {
-  align-items: baseline;
+  align-items: start;
   border-top: 1px solid var(--border);
-  display: flex;
-  gap: var(--space-4);
-  justify-content: space-between;
-  padding-block: var(--space-2);
+  display: grid;
+  gap: var(--tracker-gap);
+  grid-template-columns: minmax(0, 1fr) minmax(5rem, max-content);
+  padding-block: var(--tracker-row-space);
 }
 
 .activityBody {

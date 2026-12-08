@@ -1,8 +1,9 @@
-import type { Locator, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { settingsReply } from './dashboard-shared';
 import { closeChat, expect, test, windowText } from './fixtures';
 import type { Session } from './fixtures';
 import {
+  ago,
   fillOnboarding,
   newHost,
   openMemory,
@@ -24,8 +25,11 @@ function agentAnswer(host: Host): (line: string) => string {
         : JSON.stringify({ status: 'running', version: '0.1.0', pid: 42 });
 }
 
-const inMemoryPage = (session: Session, host: Host, check: (page: Page) => Promise<void>) =>
-  withHostAndAgent(session, host, agentAnswer(host), check);
+const inMemoryPage = (
+  session: Session,
+  host: Host,
+  check: (page: Page, app: ElectronApplication) => Promise<void>,
+) => withHostAndAgent(session, host, agentAnswer(host), check);
 
 const card = (page: Page, name: string) =>
   page
@@ -84,6 +88,102 @@ test('the Memory page shows Work with the kinds it has as tabs with counts, and 
     await expect(card(page, 'Q1 roadmap')).toContainText('Planning');
     await expect(card(page, 'Q1 roadmap').getByText('Active', { exact: true })).toBeVisible();
     await screenshotBothThemes(page, 'memory-cards');
+  });
+});
+
+test('the cards of one row of Projects are as tall as the tallest, and what each ends with stands at its foot', async ({
+  session,
+}) => {
+  const host = newHost(session);
+  fillOnboarding(host);
+  // A project with a long description and a last step next to one with a short one, and a third
+  // that has no description at all.
+  host.nodes.push(
+    {
+      id: 'construct:t:project-atlas',
+      kind: 'project',
+      value: {
+        name: 'Atlas rollout',
+        status: 'Active',
+        summary:
+          'Moves every team of the company to the new planning tool in three waves, with a pilot group, training sessions and a weekly review of what the pilot found.',
+      },
+      storedAt: ago(3_600_000),
+    },
+    {
+      id: 'construct:t:c-atlas-done',
+      kind: 'commitment',
+      owner: 'construct:t:project-atlas',
+      value: { kind: 'action', text: 'Ship the pilot to the first team', done: true },
+    },
+  );
+  await inMemoryPage(session, host, async (page, app) => {
+    host.announce();
+    await openMemory(page).click();
+    await closeChat(page);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(1400, 900);
+    });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1400);
+    await tab(page, /^Projects/).click();
+    const names = ['Construct Browser onboarding', 'Atlas rollout', 'Q1 roadmap'];
+    for (const name of names) {
+      await expect(card(page, name)).toBeVisible();
+    }
+    await expect(card(page, 'Q1 roadmap')).not.toContainText('Last worked on');
+    const measure = async () =>
+      Promise.all(
+        names.map(async (name) => {
+          const box = await card(page, name).boundingBox();
+          const lastBox = card(page, name).getByText('Last worked on').locator('..');
+          const last = (await lastBox.count()) === 0 ? null : await lastBox.boundingBox();
+          return { name, box, last };
+        }),
+      );
+    const row = await measure();
+    // They stand in one row, the tall, the long and the one with no description alike.
+    const [first] = row;
+    expect(first?.box).not.toBeNull();
+    for (const one of row) {
+      expect(one.box?.y, one.name).toBeCloseTo(first?.box?.y ?? 0, 0);
+      expect(one.box?.height, one.name).toBeCloseTo(first?.box?.height ?? 0, 0);
+    }
+    // The card that has no avatars at its foot ends with its last step: the box stands on the
+    // padding of the card, and the room a taller neighbour gives is above it, not under it.
+    const atlas = row.find((one) => one.name === 'Atlas rollout');
+    const onboarding = row.find((one) => one.name === 'Construct Browser onboarding');
+    expect(atlas?.box?.height).toBeGreaterThan(0);
+    expect(onboarding?.last).not.toBeNull();
+    const padding = await card(page, 'Atlas rollout').evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).paddingBottom),
+    );
+    const under =
+      (atlas?.box?.y ?? 0) +
+      (atlas?.box?.height ?? 0) -
+      ((atlas?.last?.y ?? 0) + (atlas?.last?.height ?? 0));
+    expect(under, 'the room under the last step').toBeLessThanOrEqual(padding + 1);
+    await screenshotBothThemes(page, 'memory-projects-grid');
+
+    // The half of a screen, the narrowest the window goes: the cards make fewer columns, each row
+    // of them is as tall as its tallest, and nothing runs past the edge.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(720, 900);
+    });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(720);
+    const rows = new Map<number, number[]>();
+    for (const box of (await measure()).map((one) => one.box)) {
+      rows.set(Math.round(box?.y ?? 0), [
+        ...(rows.get(Math.round(box?.y ?? 0)) ?? []),
+        box?.height ?? 0,
+      ]);
+    }
+    for (const [, heights] of rows) {
+      expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+    await screenshotBothThemes(page, 'memory-projects-grid-narrow');
   });
 });
 
