@@ -3,6 +3,14 @@ import { app, dialog } from 'electron';
 import type { BrowserWindow, Session } from 'electron';
 import { isRecord } from './agent-json';
 import {
+  BrowserPasskeys,
+  loadPasskeysModule,
+  passkeysModulePath,
+  readStatus,
+} from './browser-passkeys';
+import type { PasskeyNative } from './browser-passkeys';
+import { useBrowserPasskeys } from './passkey-bridge';
+import {
   APPLICATION_IDENTIFIER_ENTITLEMENT,
   BROWSER_PASSKEY_ENTITLEMENT,
   KEYCHAIN_GROUPS_ENTITLEMENT,
@@ -23,7 +31,16 @@ import { t } from './translation';
  * The system's passkeys are switched on only when the signature carries the browser entitlement. Without it
  * the system serves only a site that the app's own associated domains name and that names the app back, and
  * the app names none: asking the system would only fail, so the person is not offered it.
- * docs/passkeys-on-macos.md says how the build gets the entitlements.
+ *
+ * With the entitlement the app serves them itself, by Apple's browser APIs through its own native module
+ * (browser-passkeys.ts, passkey-bridge.ts), and not through Electron's `platformPasskeys`: that one is built
+ * on the calls of Apple's API for an app's own sites. It asks for a challenge and no origin, so macOS puts
+ * `https://<relying party id>` into what the site's server verifies, instead of the page's own origin, and
+ * it refuses a request from a frame. The native module gives the real origin. Touch ID stays configured
+ * through Electron: the requests that the module hands back (a conditional one, a page that is not in front)
+ * and the passkeys that Touch ID made in this app are served as they were. Electron's `platformPasskeys` is
+ * left for a build whose module cannot be loaded, which is as it was before the module.
+ * docs/passkeys-on-macos.md says how the build gets the entitlements and who answers what.
  */
 
 /** The names of the authenticators in the event that asks to choose one. */
@@ -48,13 +65,26 @@ export type NativePasskeysOff =
   /** `app.configureWebAuthn` refused. */
   | 'configure-failed';
 
-export type NativePasskeys =
+/** What the signature and the system allow, before anything is started: a pure function of both (`planNativePasskeys`). */
+export type NativePasskeysPlan =
   | {
       readonly on: true;
       /** The keychain group the Touch ID passkeys are kept in: the one of the signature. */
       readonly keychainAccessGroup: string;
-      /** Whether the system's passkeys are served as well: the signature carries the browser entitlement. */
+      /** Whether the system's passkeys can be served as well: the signature carries the browser entitlement. */
       readonly platformPasskeys: boolean;
+    }
+  | { readonly on: false; readonly reason: NativePasskeysOff };
+
+/** What was started. */
+export type NativePasskeys =
+  | {
+      readonly on: true;
+      readonly keychainAccessGroup: string;
+      /** Whether Electron serves the system's passkeys (`app.configureWebAuthn`), as it did before the native module. */
+      readonly platformPasskeys: boolean;
+      /** Whether the app serves them itself, by Apple's browser APIs, with the page's real origin. */
+      readonly browserPasskeys: boolean;
     }
   | { readonly on: false; readonly reason: NativePasskeysOff };
 
@@ -72,7 +102,7 @@ function text(value: unknown): string {
 }
 
 /** What the app can do from where it runs and from its signature. A pure function of both. */
-export function planNativePasskeys(input: NativePasskeysInput): NativePasskeys {
+export function planNativePasskeys(input: NativePasskeysInput): NativePasskeysPlan {
   if (input.platform !== 'darwin') {
     return { on: false, reason: 'not-macos' };
   }
@@ -189,6 +219,75 @@ export interface NativePasskeysOptions {
   readonly executable?: string;
   readonly exec?: Run;
   readonly warn?: (message: string) => void;
+  /**
+   * The native module of the browser passkeys: the module itself, or the file to load it from. By default it is
+   * the file next to the app's resources (a packaged app) or in the build folder of the source.
+   */
+  readonly browserModule?: PasskeyNative | string;
+}
+
+/**
+ * The service for the system's passkeys with the page's real origin, when the build can run it: the module is
+ * there and loads, and the system says the process has the entitlement and the API. `null` with a line in the
+ * log otherwise, which leaves the app as it was.
+ */
+function startBrowserPasskeys(
+  options: NativePasskeysOptions,
+  warn: (message: string) => void,
+): BrowserPasskeys | null {
+  let native: PasskeyNative;
+  if (typeof options.browserModule === 'object') {
+    native = options.browserModule;
+  } else {
+    let file = options.browserModule;
+    try {
+      file ??= passkeysModulePath({
+        packaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+      });
+    } catch (error) {
+      warn(`Passkeys of the system are not served by the app: ${String(error)}.`);
+      return null;
+    }
+    const loaded = loadPasskeysModule(file);
+    if ('error' in loaded) {
+      warn(`Passkeys of the system are not served by the app: ${loaded.error}.`);
+      return null;
+    }
+    native = loaded.native;
+  }
+  const status = readStatus(native);
+  if (status === null || !status.platformApi || !status.entitled) {
+    warn(
+      `Passkeys of the system are not served by the app: ${
+        status === null
+          ? 'the module gave no status'
+          : status.platformApi
+            ? 'the process has no browser entitlement'
+            : 'this macOS is older than 13.5'
+      }.`,
+    );
+    return null;
+  }
+  const window = options.window;
+  return new BrowserPasskeys(native, {
+    // The sheet of the system comes over the window of the app, which holds every page of the browser.
+    windowHandle: () => {
+      const target = window();
+      return target === null || target.isDestroyed() || !target.isVisible() || target.isMinimized()
+        ? null
+        : target.getNativeWindowHandle();
+    },
+    // As Chromium has it for its own: a page in the background cannot bring up a sheet.
+    mayAsk: (owner) =>
+      typeof owner === 'object' &&
+      owner !== null &&
+      'isFocused' in owner &&
+      typeof owner.isFocused === 'function' &&
+      owner.isFocused() === true,
+    warn,
+  });
 }
 
 /**
@@ -204,6 +303,7 @@ export async function startNativePasskeys(options: NativePasskeysOptions): Promi
   const platform = options.platform ?? process.platform;
   const warn = options.warn ?? ((message: string) => console.warn(message));
   systemSheet = false;
+  useBrowserPasskeys(null);
   if (platform !== 'darwin') {
     return { on: false, reason: 'not-macos' };
   }
@@ -246,15 +346,37 @@ export async function startNativePasskeys(options: NativePasskeysOptions): Promi
   if (!plan.on) {
     return off(plan.reason, unreadable);
   }
+  // With the browser entitlement the app serves the system's passkeys itself, with the page's own origin.
+  // Electron's `platformPasskeys` then stays off: it would serve the same requests with an origin made of the
+  // relying party id, and from the pages that the module hands back it would take what Touch ID answers.
+  const browser = plan.platformPasskeys ? startBrowserPasskeys(options, warn) : null;
+  const electronSystem = plan.platformPasskeys && browser === null;
   try {
     app.configureWebAuthn({
       touchID: { keychainAccessGroup: plan.keychainAccessGroup },
-      platformPasskeys: plan.platformPasskeys,
+      platformPasskeys: electronSystem,
     });
   } catch (error) {
-    return off('configure-failed', messageOf(error));
+    if (browser === null) {
+      return off('configure-failed', messageOf(error));
+    }
+    // Touch ID is not there (a Mac without a Secure Enclave): the system's sheet does not need it.
+    warn(`Touch ID passkeys are off: ${messageOf(error)}.`);
+    useBrowserPasskeys(browser);
+    return {
+      on: true,
+      keychainAccessGroup: plan.keychainAccessGroup,
+      platformPasskeys: false,
+      browserPasskeys: true,
+    };
   }
-  systemFirst = plan.platformPasskeys;
-  systemSheet = plan.platformPasskeys;
-  return plan;
+  systemFirst = electronSystem;
+  systemSheet = electronSystem;
+  useBrowserPasskeys(browser);
+  return {
+    on: true,
+    keychainAccessGroup: plan.keychainAccessGroup,
+    platformPasskeys: electronSystem,
+    browserPasskeys: browser !== null,
+  };
 }
