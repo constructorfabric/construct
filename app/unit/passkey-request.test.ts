@@ -163,6 +163,7 @@ describe('a request to create a passkey', () => {
     ['a user id that is empty', { user: { id: '', name: 'a', displayName: 'A' } }],
     ['a user id of 65 bytes', { user: { id: b64(Buffer.alloc(65)), name: 'a', displayName: 'A' } }],
     ['a user name that is not text', { user: { id: b64('u'), name: 7, displayName: 'A' } }],
+    ['an empty user name', { user: { id: b64('u'), name: '', displayName: 'A' } }],
     ['no parameters', { pubKeyCredParams: undefined }],
     ['parameters that name no public key', { pubKeyCredParams: [{ type: 'secret', alg: -7 }] }],
     ['an empty challenge', { challenge: '' }],
@@ -601,7 +602,6 @@ describe('the answer of the native module', () => {
     }
     expect(refusal({ ok: false, reason: 'cancelled' })).toEqual(notAllowed);
     expect(refusal({ ok: false, reason: 'busy' })).toEqual(notAllowed);
-    expect(refusal({ ok: false, reason: 'platform-denied' })).toEqual(notAllowed);
     expect(refusal({ ok: false, reason: 'exception' })).toEqual(notAllowed);
   });
 
@@ -622,10 +622,14 @@ describe('the answer of the native module', () => {
     expect(refusal(matched, 'get')).toEqual(notAllowed);
   });
 
-  it('says "not supported" when no credential type of the request can be made', () => {
-    expect(refusal({ ok: false, reason: 'unsupported' }, 'create')).toMatchObject({
-      kind: 'error',
-      name: 'NotSupportedError',
+  it("hands the request back when no credential type of it can be made, or the person said no to the system's passkeys", () => {
+    expect(refusal({ ok: false, reason: 'unsupported' }, 'create')).toEqual({
+      kind: 'fallback',
+      reason: 'unsupported',
+    });
+    expect(refusal({ ok: false, reason: 'platform-denied' })).toEqual({
+      kind: 'fallback',
+      reason: 'platform-denied',
     });
   });
 
@@ -661,6 +665,20 @@ describe('the answer of the native module', () => {
     ).toEqual(notAllowed);
     expect(
       refusal({ ok: true, credential: { id: b64('a'), clientDataJSON: b64('{}') } }, 'create'),
+    ).toEqual(notAllowed);
+    // An attestation that cannot be read: no site could use the credential.
+    expect(
+      refusal(
+        {
+          ok: true,
+          credential: {
+            id: b64('a'),
+            clientDataJSON: b64('{}'),
+            attestationObject: b64('not cbor'),
+          },
+        },
+        'create',
+      ),
     ).toEqual(notAllowed);
   });
 });

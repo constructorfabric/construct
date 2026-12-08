@@ -235,6 +235,8 @@ export function planPasskeyRequest(
     if (
       !isRecord(raw) ||
       typeof raw.name !== 'string' ||
+      // The standard allows an empty name, which Apple's API does not take: Chromium's own WebAuthn serves it.
+      raw.name.length === 0 ||
       typeof raw.displayName !== 'string' ||
       base64urlBytes(raw.id) < 1 ||
       base64urlBytes(raw.id) > MAX_USER_ID_BYTES
@@ -358,15 +360,16 @@ export function answerFromNative(
   }
   if (parsed.ok !== true) {
     const reason = parsed.reason;
-    if (reason === 'unavailable' || reason === 'no-window') {
+    // What the system's sheet cannot serve, or the person does not want it to (the answer "no" to the question
+    // whether this app may use the passkeys of the system), is left to Chromium's own WebAuthn: security keys
+    // and Touch ID may still serve it, and if nothing does it says so in its own words.
+    if (
+      reason === 'unavailable' ||
+      reason === 'no-window' ||
+      reason === 'unsupported' ||
+      reason === 'platform-denied'
+    ) {
       return { kind: 'fallback', reason: String(reason) };
-    }
-    if (reason === 'unsupported') {
-      return {
-        kind: 'error',
-        name: 'NotSupportedError',
-        message: 'No credential type of this request is supported.',
-      };
     }
     if (
       parsed.domain === AUTHORIZATION_DOMAIN &&
@@ -410,6 +413,10 @@ function credentialFromNative(
       return null;
     }
     const parsed = parseAttestation(attestationObject as string);
+    // Without the authenticator data and the key no site can use the credential: it is not handed over made up.
+    if (parsed === null || parsed.publicKeyAlgorithm === null) {
+      return null;
+    }
     // Only what is known is told: a security key does not say whether it keeps the credential on itself, but
     // a passkey of the system always does, and so does any credential that the site asked to be discoverable.
     const credProps =
@@ -421,9 +428,9 @@ function credentialFromNative(
       operation: 'create',
       ...common,
       attestationObject: attestationObject as string,
-      authenticatorData: parsed?.authenticatorData ?? '',
-      publicKey: parsed?.publicKey ?? null,
-      publicKeyAlgorithm: parsed?.publicKeyAlgorithm ?? null,
+      authenticatorData: parsed.authenticatorData,
+      publicKey: parsed.publicKey,
+      publicKeyAlgorithm: parsed.publicKeyAlgorithm,
       // A passkey of the system is also reachable from the phone it was made on, which Apple does not
       // report; a security key's transports are what it says.
       transports: attachment === 'platform' ? ['hybrid', 'internal'] : transports,

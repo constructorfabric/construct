@@ -128,6 +128,10 @@ static void callJavaScript(napi_env env, napi_value callback, void *, void *data
   delete text;
 }
 
+/// Set when the Node environment goes away: from then on no thread-safe function is called, and no request
+/// is started, whatever the system still has queued or waiting for the person.
+static bool gTornDown = false;
+
 /// A callback of JavaScript that can be called once, from the main queue.
 @interface PasskeyReply : NSObject
 @property(nonatomic) napi_threadsafe_function function;
@@ -137,7 +141,7 @@ static void callJavaScript(napi_env env, napi_value callback, void *, void *data
 
 @implementation PasskeyReply
 - (void)send:(NSString *)text {
-  if (self.used || self.function == nullptr) return;
+  if (self.used || self.function == nullptr || gTornDown) return;
   self.used = YES;
   napi_threadsafe_function function = self.function;
   self.function = nullptr;
@@ -192,6 +196,9 @@ static PasskeyCeremony *activeCeremony = nil;
 @property(nonatomic, strong) ASAuthorizationController *controller;
 @property(nonatomic) BOOL settled;
 @property(nonatomic) BOOL cancelRequested;
+/// The manager that asks the person for the authorization: held until the ceremony is over, as the system's
+/// question can outlive the call that made it.
+@property(nonatomic, strong) id authorizationManager;
 - (void)finish:(NSDictionary *)answer;
 - (void)cancel;
 @end
@@ -212,6 +219,7 @@ static NSString *attachmentName(ASAuthorizationPublicKeyCredentialAttachment att
   self.controller.delegate = nil;
   self.controller.presentationContextProvider = nil;
   self.controller = nil;
+  self.authorizationManager = nil;
   if (activeCeremony == self) activeCeremony = nil;
   [self.reply send:jsonOf(answer)];
 }
@@ -419,19 +427,20 @@ static void present(PasskeyCeremony *ceremony, NSArray<ASAuthorizationRequest *>
   [ceremony.controller performRequests];
 }
 
-static void start(NSDictionary *input, NSWindow *window, PasskeyReply *reply) API_AVAILABLE(macos(13.5)) {
-  PasskeyCeremony *ceremony = [PasskeyCeremony new];
-  ceremony.identifier = stringOf(input[@"id"]) ?: @"";
-  ceremony.creating = [stringOf(input[@"operation"]) isEqualToString:@"create"];
-  ceremony.reply = reply;
-  ceremony.window = window;
-  activeCeremony = ceremony;
-
+/// Begins a ceremony that `perform` made and registered: it may have been cancelled meanwhile.
+static void start(NSDictionary *input, PasskeyCeremony *ceremony) API_AVAILABLE(macos(13.5)) {
+  if (gTornDown) return;
+  if (ceremony.settled || ceremony.cancelRequested) {
+    [ceremony finish:failure(@"cancelled")];
+    return;
+  }
   @try {
     // The person is asked once whether this app may use the passkeys of the system. Until it is answered,
     // and when the answer is no, only security keys can be reached.
     ASAuthorizationWebBrowserPublicKeyCredentialManager *manager = [[ASAuthorizationWebBrowserPublicKeyCredentialManager alloc] init];
+    ceremony.authorizationManager = manager;
     void (^perform)(BOOL) = ^(BOOL platform) {
+      if (gTornDown) return;
       if (ceremony.settled || ceremony.cancelRequested) {
         [ceremony finish:failure(@"cancelled")];
         return;
@@ -493,9 +502,15 @@ static napi_value requestAuthorization(napi_env env, napi_callback_info info) {
   } else if (@available(macOS 13.3, *)) {
     ASAuthorizationWebBrowserPublicKeyCredentialManager *manager = [[ASAuthorizationWebBrowserPublicKeyCredentialManager alloc] init];
     if (manager.authorizationStateForPlatformCredentials == ASAuthorizationWebBrowserPublicKeyCredentialManagerAuthorizationStateNotDetermined) {
+      // The system's question can outlive this call: the manager is kept until it has been answered.
+      static NSMutableSet *askers = [NSMutableSet new];
+      [askers addObject:manager];
       [manager requestAuthorizationForPublicKeyCredentials:^(ASAuthorizationWebBrowserPublicKeyCredentialManagerAuthorizationState state) {
         NSString *name = authorizationName(state);
-        dispatch_async(dispatch_get_main_queue(), ^{ [reply send:name]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [askers removeObject:manager];
+          [reply send:name];
+        });
       }];
     } else {
       sendLater(reply, authorizationName(manager.authorizationStateForPlatformCredentials));
@@ -513,7 +528,6 @@ static napi_value perform(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3];
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-  PasskeyReply *reply = argc == 3 ? replyFrom(env, argv[2], "passkeys-request") : nil;
   NSString *text = argc == 3 ? textArgument(env, argv[0]) : nil;
   NSDictionary *input = text != nil ? dictionaryOf([NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding]
                                                                                    options:0
@@ -524,7 +538,9 @@ static napi_value perform(napi_env env, napi_callback_info info) {
   bool isBuffer = false;
   if (argc == 3) napi_is_buffer(env, argv[1], &isBuffer);
   if (isBuffer) napi_get_buffer_info(env, argv[1], &handle, &handleSize);
-  if (reply == nil || input == nil || handle == nullptr || handleSize != sizeof(void *)) {
+  // The thread-safe function is made last, so that a call that is refused leaves none behind.
+  PasskeyReply *reply = (input != nil && handle != nullptr && handleSize == sizeof(void *)) ? replyFrom(env, argv[2], "passkeys-request") : nil;
+  if (reply == nil) {
     napi_throw_type_error(env, nullptr, "perform(requestJson, windowHandle, callback) needs a JSON text, a window handle and a function");
     return nullptr;
   }
@@ -546,8 +562,18 @@ static napi_value perform(napi_env env, napi_callback_info info) {
     return undefined;
   }
   if (@available(macOS 13.5, *)) {
-    // Started from the main queue too, so that every answer, and every refusal, comes after this call returned.
-    dispatch_async(dispatch_get_main_queue(), ^{ start(input, window, reply); });
+    // The ceremony is registered at once, so that a cancel that comes before it has started finds it, and a
+    // second request is refused as busy. It is started from the main queue, so that every answer, and every
+    // refusal, comes after this call returned.
+    PasskeyCeremony *ceremony = [PasskeyCeremony new];
+    ceremony.identifier = stringOf(input[@"id"]) ?: @"";
+    ceremony.creating = [stringOf(input[@"operation"]) isEqualToString:@"create"];
+    ceremony.reply = reply;
+    ceremony.window = window;
+    activeCeremony = ceremony;
+    dispatch_async(dispatch_get_main_queue(), ^{ start(input, ceremony); });
+  } else {
+    sendLater(reply, jsonOf(failure(@"unavailable")));
   }
   return undefined;
 }
@@ -568,6 +594,7 @@ static napi_value cancel(napi_env env, napi_callback_info info) {
 }
 
 static void cleanUp(void *) {
+  gTornDown = true;
   PasskeyCeremony *ceremony = activeCeremony;
   activeCeremony = nil;
   if (ceremony != nil) {

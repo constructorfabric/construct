@@ -363,7 +363,8 @@ describe('the passkeys of the system for a page', () => {
       const answer = service.serve(page, 'get', 'a1', getOptions(), origin);
       service.cancel(page, 'a1');
       expect(native.cancels).toEqual(['a1']);
-      await expect(answer).resolves.toMatchObject({ kind: 'error', name: 'AbortError' });
+      // The page's own abort signal rejects in the page; this reaches it only when the bridge stops or the document goes.
+      await expect(answer).resolves.toMatchObject({ kind: 'error', name: 'NotAllowedError' });
       native.performs[0]?.answer(JSON.stringify(assertion));
     });
 
@@ -375,7 +376,7 @@ describe('the passkeys of the system for a page', () => {
       expect(native.cancels).toEqual([]);
       service.cancelAll(page);
       expect(native.cancels).toEqual(['a1']);
-      await expect(answer).resolves.toMatchObject({ name: 'AbortError' });
+      await expect(answer).resolves.toMatchObject({ name: 'NotAllowedError' });
     });
 
     it('has nothing to close when nothing is asked', () => {

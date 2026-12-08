@@ -14,14 +14,19 @@ import type { PasskeyAnswer } from './passkey-request';
  * a site asks of `PublicKeyCredential` (whether a platform authenticator is there, what the client can do);
  * each of its calls is reported to the main process, which answers it. The page has no preload and no Node,
  * and the way back to the main process is the page's DevTools protocol, as the notice of passkey.ts does it:
- * the reporting function is taken off the page when the script has it, so the page cannot call it; and even a
- * page that did could only ask for what `navigator.credentials` lets it ask, since the origin of a request is the
- * one that the browser holds for the document, and the relying party is checked against it in the main
- * process (passkey-request.ts). The page cannot reach the native module, whatever it does.
+ * the reporting function is taken off the page when the script has it. The protocol installs the binding in
+ * every document of the page, though, and the script cannot run first in a document that the page makes
+ * itself (a frame of its own, `about:blank` or `srcdoc`), so a page may well find a way to call it. That gives
+ * it nothing beyond `navigator.credentials`: the origin of a request is the one that the browser holds for
+ * the document it comes from, which must be the origin of the page that the view shows, so a frame of
+ * another origin is never served; and the relying party and every other field are checked against it in the
+ * main process (passkey-request.ts). The page cannot reach the native module, whatever it does.
  *
  * Whatever the script or the main process does not serve, goes to the page's own WebAuthn, unchanged: a
  * request that is not plainly one for a public key, a conditional one (the system has no sheet for it on a
- * Mac), a request from a frame that is not the top one, and every answer `fallback`.
+ * Mac), a request from a frame that is not the top one, and every answer `fallback`. A request that the main
+ * process never answers (the session went away) ends in the script, not later than a margin after the time it
+ * asked for.
  */
 
 /** The name under which the page's script reports to the main process; the script takes it off the page. */
@@ -77,12 +82,53 @@ export function bridgeScript(receiver: string): string {
       }
     },
   });
-  const ask = (message) =>
+  // The page's own timers, as they were when the script ran: a page that replaces them cannot keep a request waiting.
+  const { setTimeout, clearTimeout } = globalThis;
+  const MAX_MESSAGE = 1000000;
+  const MARGIN_MS = 15000;
+  const STATUS_MS = 5000;
+  const limitOf = (timeout) =>
+    typeof timeout === 'number' && isFinite(timeout)
+      ? Math.min(${600_000}, Math.max(${10_000}, Math.round(timeout)))
+      : ${300_000};
+  const lost = (message) =>
+    message.op === 'status'
+      ? { id: message.id, available: false }
+      : { id: message.id, error: { name: 'NotAllowedError', message: 'The operation either timed out or was not allowed.' } };
+  // Asks the main process, and always settles: a message that is too big to send, one that cannot be sent, and
+  // one that is never answered (the time of the request and a margin have passed) all end here.
+  const ask = (message, limit) =>
     new Promise((resolve) => {
-      pending.set(message.id, resolve);
+      let text;
       try {
-        report(stringify(message));
+        text = stringify(message);
       } catch {
+        resolve({ id: message.id, fallback: true });
+        return;
+      }
+      if (text.length > MAX_MESSAGE) {
+        resolve({ id: message.id, fallback: true });
+        return;
+      }
+      const timer = setTimeout(() => {
+        pending.delete(message.id);
+        if (message.op !== 'status') {
+          try {
+            report(stringify({ op: 'cancel', id: message.id }));
+          } catch {
+            // Nobody is left to tell.
+          }
+        }
+        resolve(lost(message));
+      }, limit);
+      pending.set(message.id, (reply) => {
+        clearTimeout(timer);
+        resolve(reply);
+      });
+      try {
+        report(text);
+      } catch {
+        clearTimeout(timer);
         pending.delete(message.id);
         resolve({ id: message.id, fallback: true });
       }
@@ -181,13 +227,16 @@ export function bridgeScript(receiver: string): string {
       fixed(response, 'attestationObject', decode(data.attestationObject));
       fixed(response, 'getAuthenticatorData', () => decode(data.authenticatorData));
       fixed(response, 'getPublicKey', () => (data.publicKey === null ? null : decode(data.publicKey)));
-      // An attestation that could not be read is one that no site can use; ES256 is what the system makes.
-      fixed(response, 'getPublicKeyAlgorithm', () => (data.publicKeyAlgorithm === null ? -7 : data.publicKeyAlgorithm));
+      // An attestation that cannot be read does not get here (the main process answers "not allowed"); a key of
+      // a kind that is not known has an algorithm and no key.
+      fixed(response, 'getPublicKeyAlgorithm', () => data.publicKeyAlgorithm);
       fixed(response, 'getTransports', () => Array.from(data.transports));
       json.authenticatorData = data.authenticatorData;
       json.transports = Array.from(data.transports);
-      json.publicKey = data.publicKey;
-      json.publicKeyAlgorithm = data.publicKeyAlgorithm === null ? -7 : data.publicKeyAlgorithm;
+      if (data.publicKey !== null) {
+        json.publicKey = data.publicKey;
+      }
+      json.publicKeyAlgorithm = data.publicKeyAlgorithm;
       json.attestationObject = data.attestationObject;
     } else {
       fixed(response, 'authenticatorData', decode(data.authenticatorData));
@@ -260,7 +309,7 @@ export function bridgeScript(receiver: string): string {
       if (signal) {
         signal.addEventListener('abort', abort, { once: true });
       }
-      ask(message).then((reply) => {
+      ask(message, limitOf(message.options.timeout) + MARGIN_MS).then((reply) => {
         if (finished) {
           return;
         }
@@ -312,14 +361,14 @@ export function bridgeScript(receiver: string): string {
   // What a site asks to decide whether to offer a passkey at all.
   replace(Credential, 'isUserVerifyingPlatformAuthenticatorAvailable', (original) => ({
     isUserVerifyingPlatformAuthenticatorAvailable(...args) {
-      return ask({ op: 'status', id: nextId() }).then((reply) =>
+      return ask({ op: 'status', id: nextId() }, STATUS_MS).then((reply) =>
         reply.available === true ? true : apply(original, this, args),
       );
     },
   }).isUserVerifyingPlatformAuthenticatorAvailable);
   replace(Credential, 'getClientCapabilities', (original) => ({
     getClientCapabilities(...args) {
-      return Promise.all([ask({ op: 'status', id: nextId() }), apply(original, this, args)]).then(
+      return Promise.all([ask({ op: 'status', id: nextId() }, STATUS_MS), apply(original, this, args)]).then(
         ([reply, capabilities]) =>
           reply.available === true
             ? {
@@ -340,7 +389,13 @@ export interface BridgeSession {
   sendCommand(method: string, params?: object): Promise<unknown>;
 }
 
-type BridgeContents = Pick<WebContents, 'getURL'>;
+/**
+ * The page of a view. `mainFrame` is the frame object of Electron, whose `origin` is "null" for a document with
+ * an opaque origin (a sandboxed one, say): the bridge takes the page's origin only when it agrees with the address.
+ */
+type BridgeContents = Pick<WebContents, 'getURL'> & {
+  readonly mainFrame?: { readonly origin: string };
+};
 
 /** What a document's script world is, as the DevTools protocol reports it. */
 interface ScriptWorld {
@@ -446,7 +501,9 @@ export class PasskeyBridge {
         this.forget(id);
       }
     } else if (method === 'Runtime.bindingCalled' && params.name === BRIDGE_BINDING) {
-      void this.call(params);
+      void this.call(params).catch(() => {
+        // The view went away while the request was being read: there is nobody to answer.
+      });
       return true;
     }
     return false;
@@ -492,12 +549,24 @@ export class PasskeyBridge {
       return;
     }
     // Only the page that the view shows asks: a document of another origin in it (a frame) is not served.
+    const origin = this.pageOrigin();
     const answer: PasskeyAnswer =
-      world.origin === originOf(this.contents.getURL())
-        ? await this.serve(service, contextId, op, id, message.options, world.origin)
+      origin !== '' && world.origin === origin
+        ? await this.serve(service, contextId, op, id, message.options, origin)
         : { kind: 'fallback', reason: 'not the origin of the page' };
     if (this.worlds.has(contextId)) {
       this.reply(contextId, replyFor(id, answer));
+    }
+  }
+
+  /** The origin of the page that the view shows; empty when it has none that can be relied on, or the view is gone. */
+  private pageOrigin(): string {
+    try {
+      const shown = originOf(this.contents.getURL());
+      const held = this.contents.mainFrame?.origin;
+      return held !== undefined && held !== shown ? '' : shown;
+    } catch {
+      return '';
     }
   }
 

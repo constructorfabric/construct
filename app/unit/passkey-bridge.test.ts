@@ -32,6 +32,16 @@ function pageWorld(options: { top?: boolean; script?: boolean } = {}) {
     TextDecoder: globalThis.TextDecoder,
     TextEncoder: globalThis.TextEncoder,
   };
+  // The page's timers, kept instead of run: a test fires the one it means.
+  const timers = new Map<number, { run: () => void; ms: number }>();
+  let timerCounter = 0;
+  sandbox.setTimeout = (run: () => void, ms: number) => {
+    timers.set(++timerCounter, { run, ms });
+    return timerCounter;
+  };
+  sandbox.clearTimeout = (id: number) => {
+    timers.delete(id);
+  };
   vm.createContext(sandbox);
   const run = <T = unknown>(code: string): T => vm.runInContext(code, sandbox) as T;
   run(`
@@ -60,6 +70,16 @@ function pageWorld(options: { top?: boolean; script?: boolean } = {}) {
   const world = {
     sandbox,
     reports,
+    /** The timers that the script has set and nothing has cleared, by the time they wait. */
+    timers: () => [...timers.values()].map((timer) => timer.ms),
+    /** Lets the timer that waits the longest, which is the one of a request, go off. */
+    expire: () => {
+      const [id, timer] = [...timers].sort((a, b) => b[1].ms - a[1].ms)[0] ?? [];
+      if (id !== undefined && timer !== undefined) {
+        timers.delete(id);
+        timer.run();
+      }
+    },
     run,
     /** What the main process says back to the page. */
     answer: (message: Record<string, unknown>) => {
@@ -362,6 +382,65 @@ describe('the script in a page', () => {
     await expect(world.run(getCode)).resolves.toBe('original get');
   });
 
+  describe('a request that the main process never answers', () => {
+    it('is waited for as long as the request asked for, and a margin, and then it is "not allowed" and cancelled', async () => {
+      const world = pageWorld();
+      world.sandbox.promise = world.run(
+        `credentials.get({ publicKey: { challenge: new Uint8Array(1), timeout: 20000 } }).then(() => 'resolved', (e) => e.name)`,
+      );
+      expect(world.timers()).toEqual([35_000]);
+      world.expire();
+      await expect(world.run('promise')).resolves.toBe('NotAllowedError');
+      expect(world.reports[1]).toEqual({ op: 'cancel', id: world.reports[0]?.id });
+    });
+
+    it('waits five minutes and the margin for a request that gave no time, and ten and the margin at most', () => {
+      const world = pageWorld();
+      void world.run(`credentials.get({ publicKey: { challenge: new Uint8Array(1) } })`);
+      void world.run(
+        `credentials.get({ publicKey: { challenge: new Uint8Array(1), timeout: 3600000 } })`,
+      );
+      void world.run(
+        `credentials.get({ publicKey: { challenge: new Uint8Array(1), timeout: 5 } })`,
+      );
+      expect(world.timers().sort((a, b) => a - b)).toEqual([25_000, 315_000, 615_000]);
+    });
+
+    it('stops waiting for the answer to a question about the platform after five seconds, and goes on as if there was none', async () => {
+      const world = pageWorld();
+      world.sandbox.promise = world.run(
+        'PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()',
+      );
+      expect(world.timers()).toEqual([5_000]);
+      world.expire();
+      await expect(world.run('promise')).resolves.toBe('original availability');
+    });
+
+    it('clears its timer when the answer comes', async () => {
+      const world = pageWorld();
+      world.sandbox.promise = world.run(getCode);
+      expect(world.timers()).toHaveLength(1);
+      world.answer({ id: world.lastId(), credential: assertion });
+      await world.run('promise');
+      expect(world.timers()).toEqual([]);
+    });
+
+    it("hands a message that is too big to be sent to the page's own WebAuthn", async () => {
+      const world = pageWorld();
+      await expect(
+        world.run(
+          `credentials.create({ publicKey: {
+            challenge: new Uint8Array(1), rp: { name: 'x' },
+            user: { id: new Uint8Array([1]), name: 'a', displayName: 'x'.repeat(1100000) },
+            pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          } })`,
+        ),
+      ).resolves.toBe('original create');
+      expect(world.reports).toEqual([]);
+      expect(world.timers()).toEqual([]);
+    });
+  });
+
   describe('the questions of a site about passkeys', () => {
     it('says a platform authenticator is there when the main process says the system serves passkeys', async () => {
       const world = pageWorld();
@@ -613,6 +692,47 @@ describe('the bridge of a page', () => {
     expect(answers()).toEqual([
       expect.objectContaining({ contextId: 6, message: { id: 'r1', fallback: true } }),
     ]);
+  });
+
+  it('hands back a request from a document whose origin is opaque, whatever the address says', async () => {
+    const sandboxed = {
+      getURL: () => 'https://login.example.com/sign-in',
+      mainFrame: { origin: 'null' },
+    };
+    const own = new PasskeyBridge(sandboxed, session);
+    own.install(service as unknown as BrowserPasskeys);
+    own.handleMessage('Runtime.executionContextCreated', context(8, 'https://login.example.com'));
+    own.handleMessage('Runtime.bindingCalled', call(8, { op: 'get', id: 'r1', options: {} }));
+    await flush();
+    expect(service.served).toEqual([]);
+    expect(answers().at(-1)).toMatchObject({ contextId: 8, message: { id: 'r1', fallback: true } });
+  });
+
+  it('serves a request when the frame of the view agrees with the address', async () => {
+    const agreeing = {
+      getURL: () => 'https://login.example.com/sign-in',
+      mainFrame: { origin: 'https://login.example.com' },
+    };
+    const own = new PasskeyBridge(agreeing, session);
+    own.install(service as unknown as BrowserPasskeys);
+    own.handleMessage('Runtime.executionContextCreated', context(9, 'https://login.example.com'));
+    own.handleMessage('Runtime.bindingCalled', call(9, { op: 'get', id: 'r1', options: {} }));
+    await flush();
+    expect(service.served.map((each) => each.origin)).toEqual(['https://login.example.com']);
+  });
+
+  it('does not mind a view that is destroyed while its request is read', async () => {
+    const gone = {
+      getURL: () => {
+        throw new Error('Object has been destroyed');
+      },
+    };
+    const own = new PasskeyBridge(gone, session);
+    own.install(service as unknown as BrowserPasskeys);
+    own.handleMessage('Runtime.executionContextCreated', context(10, 'https://login.example.com'));
+    own.handleMessage('Runtime.bindingCalled', call(10, { op: 'get', id: 'r1', options: {} }));
+    await flush();
+    expect(service.served).toEqual([]);
   });
 
   it("ignores a call from a world that is not the page's, from an unknown one, and a message that is nothing", async () => {

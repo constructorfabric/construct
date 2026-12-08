@@ -131,10 +131,12 @@ const TIMED_OUT: PasskeyAnswer = {
   name: 'NotAllowedError',
   message: 'The operation either timed out or was not allowed.',
 };
-const ABORTED: PasskeyAnswer = {
+// What a page is told when its request is closed from outside: the page's own abort signal rejects with the
+// signal's reason in the page script, so this reaches a page only when the bridge stops or its document goes.
+const CLOSED: PasskeyAnswer = {
   kind: 'error',
-  name: 'AbortError',
-  message: 'The operation was aborted.',
+  name: 'NotAllowedError',
+  message: 'The operation either timed out or was not allowed.',
 };
 
 export class BrowserPasskeys {
@@ -195,7 +197,7 @@ export class BrowserPasskeys {
     const pending = this.current;
     if (pending !== null && pending.owner === owner && pending.id === id) {
       this.native.cancel(id);
-      pending.settle(ABORTED);
+      pending.settle(CLOSED);
     }
   }
 
