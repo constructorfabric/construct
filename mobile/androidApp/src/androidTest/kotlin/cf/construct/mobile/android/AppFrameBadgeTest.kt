@@ -27,11 +27,12 @@ class AppFrameBadgeTest {
             }
         }
 
+    /** TalkBack reads a description in place of the tab's text, so the description says the tab's name too. */
     @Test
-    fun theMemoryTabCountsWhatIsOverdue() {
+    fun theMemoryTabCountsWhatIsOverdueAndKeepsItsName() {
         show(mapOf(Page.Memory to 2))
 
-        compose.onNodeWithContentDescription("2 overdue").assertExists()
+        compose.onNodeWithContentDescription("Memory, 2 overdue").assertExists()
     }
 
     @Test

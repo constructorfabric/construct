@@ -156,14 +156,14 @@ private fun PageBar(
             for (page in Page.entries) {
                 val active = page == selected
                 val count = badges[page] ?: 0
+                val title = stringResource(page.title)
                 NavigationBarItem(
                     selected = active,
-                    // The item hides its icon from TalkBack, so the count is said on the item itself.
+                    // The item hides its icon from TalkBack, so the count is said on the item itself. TalkBack reads
+                    // a description in place of the tab's text, so the description names the tab too.
                     modifier =
-                        if (count >
-                            0
-                        ) {
-                            Modifier.semantics { contentDescription = "$count overdue" }
+                        if (count > 0) {
+                            Modifier.semantics { contentDescription = "$title, $count overdue" }
                         } else {
                             Modifier
                         },
