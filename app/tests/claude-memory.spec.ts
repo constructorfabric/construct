@@ -2,16 +2,48 @@ import { settingsReply } from './dashboard-shared';
 import { expect, openSettings, test, withStandIn } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
 
-/** A stand-in agent whose Claude Code has Construct or not, as the commands of the card leave it. */
-function claudeAgent(start: 'connected' | 'not_connected' | 'no_claude_code', asked: string[]) {
-  let state = start;
+type State = 'connected' | 'not_connected' | 'not_installed';
+
+const claudes = [
+  {
+    command: 'claude-memory',
+    card: 'Your memory in Claude Code',
+    connect: 'Connect to Claude Code',
+    connected: 'Connected. A new Claude Code session can read your memory.',
+    notInstalled: 'Claude Code is not installed on this computer.',
+    failed: 'Claude Code could not be changed: ',
+    refusal: 'Claude Code did not add Construct',
+  },
+  {
+    command: 'claude-app-memory',
+    card: 'Your memory in the Claude app',
+    connect: 'Connect to the Claude app',
+    connected: 'Connected. Once the Claude app is quit and opened again, its chats can read your memory.',
+    notInstalled: 'The Claude app is not installed on this computer.',
+    failed: 'The Claude app could not be changed: ',
+    refusal: "the Claude app's settings are not a JSON object",
+  },
+] as const;
+
+/**
+ * A stand-in agent whose Claude Code and Claude app each have Construct or not, as the commands of
+ * their cards leave them; `start` is the state of the one under test, the other is not connected.
+ */
+function claudeAgent(command: string, start: State, asked: string[]) {
+  const states = new Map<string, State>([
+    ['claude-memory', 'not_connected'],
+    ['claude-app-memory', 'not_connected'],
+    [command, start],
+  ]);
   return (line: string): string => {
-    if (line.startsWith('claude-memory-')) {
-      asked.push(line);
+    const [, of, action] = /^(claude-(?:app-)?memory)-(get|connect|disconnect)$/.exec(line) ?? [];
+    if (of !== undefined && action !== undefined) {
+      if (of === command) asked.push(line);
+      const state = states.get(of);
+      if (action === 'connect' && state !== 'not_installed') states.set(of, 'connected');
+      if (action === 'disconnect' && state !== 'not_installed') states.set(of, 'not_connected');
+      return JSON.stringify({ state: states.get(of) });
     }
-    if (line === 'claude-memory-connect' && state !== 'no_claude_code') state = 'connected';
-    if (line === 'claude-memory-disconnect' && state !== 'no_claude_code') state = 'not_connected';
-    if (line.startsWith('claude-memory-')) return JSON.stringify({ state });
     if (line === 'settings-get') return settingsReply(true);
     if (line === 'dashboard-setup-status') {
       return JSON.stringify({ state: 'idle', sessions: 0, text_bytes: 0, sent: 0, received: 0 });
@@ -20,63 +52,62 @@ function claudeAgent(start: 'connected' | 'not_connected' | 'no_claude_code', as
   };
 }
 
-test('one button connects Construct to Claude Code and the same card disconnects it', async ({
-  session,
-}) => {
-  const asked: string[] = [];
-  await withStandIn(session, claudeAgent('not_connected', asked), async (page) => {
-    await openSettings(page, 'Your data');
-    const card = page.getByRole('region', { name: 'Your memory in Claude Code' });
-    await expect(card.locator('#claude-memory-state')).toHaveCount(0);
-    await card.getByRole('button', { name: 'Connect to Claude Code' }).click();
-    await expect(card.locator('#claude-memory-state')).toHaveText(
-      'Connected. A new Claude Code session can read your memory.',
-    );
-    await screenshotBothThemes(page, 'claude-memory-connected');
-
-    await card.getByRole('button', { name: 'Disconnect' }).click();
-    await expect(card.getByRole('button', { name: 'Connect to Claude Code' })).toBeEnabled();
-    await expect(card.locator('#claude-memory-state')).toHaveCount(0);
-    expect(asked).toEqual([
-      'claude-memory-get',
-      'claude-memory-connect',
-      'claude-memory-disconnect',
-    ]);
-  });
-});
-
-test('without Claude Code the card says so and nothing can be connected', async ({ session }) => {
-  const asked: string[] = [];
-  await withStandIn(session, claudeAgent('no_claude_code', asked), async (page) => {
-    await openSettings(page, 'Your data');
-    const card = page.getByRole('region', { name: 'Your memory in Claude Code' });
-    await expect(card.locator('#claude-memory-state')).toHaveText(
-      'Claude Code is not installed on this computer.',
-    );
-    await expect(card.getByRole('button', { name: 'Connect to Claude Code' })).toBeDisabled();
-    await screenshotBothThemes(page, 'claude-memory-no-claude-code');
-  });
-});
-
-test('a connect that Claude Code refuses shows the reason and can be tried again', async ({
-  session,
-}) => {
-  const agent = claudeAgent('not_connected', []);
-  await withStandIn(
+for (const claude of claudes) {
+  test(`one button connects Construct (${claude.card}) and the same card disconnects it`, async ({
     session,
-    (line) =>
-      line === 'claude-memory-connect'
-        ? JSON.stringify({ error: 'Claude Code did not add Construct' })
-        : agent(line),
-    async (page) => {
+  }) => {
+    const asked: string[] = [];
+    await withStandIn(session, claudeAgent(claude.command, 'not_connected', asked), async (page) => {
       await openSettings(page, 'Your data');
-      const card = page.getByRole('region', { name: 'Your memory in Claude Code' });
-      await card.getByRole('button', { name: 'Connect to Claude Code' }).click();
-      await expect(card.locator('#claude-memory-error')).toHaveText(
-        'Claude Code could not be changed: Claude Code did not add Construct',
-      );
-      await expect(card.getByRole('button', { name: 'Connect to Claude Code' })).toBeEnabled();
-      await screenshotBothThemes(page, 'claude-memory-refused');
-    },
-  );
-});
+      const card = page.getByRole('region', { name: claude.card });
+      await expect(card.locator(`#${claude.command}-state`)).toHaveCount(0);
+      await card.getByRole('button', { name: claude.connect }).click();
+      await expect(card.locator(`#${claude.command}-state`)).toHaveText(claude.connected);
+      await screenshotBothThemes(page, `${claude.command}-connected`);
+
+      await card.getByRole('button', { name: 'Disconnect' }).click();
+      await expect(card.getByRole('button', { name: claude.connect })).toBeEnabled();
+      await expect(card.locator(`#${claude.command}-state`)).toHaveCount(0);
+      expect(asked).toEqual([
+        `${claude.command}-get`,
+        `${claude.command}-connect`,
+        `${claude.command}-disconnect`,
+      ]);
+    });
+  });
+
+  test(`without it the card says so and nothing can be connected (${claude.card})`, async ({
+    session,
+  }) => {
+    await withStandIn(session, claudeAgent(claude.command, 'not_installed', []), async (page) => {
+      await openSettings(page, 'Your data');
+      const card = page.getByRole('region', { name: claude.card });
+      await expect(card.locator(`#${claude.command}-state`)).toHaveText(claude.notInstalled);
+      await expect(card.getByRole('button', { name: claude.connect })).toBeDisabled();
+      await screenshotBothThemes(page, `${claude.command}-not-installed`);
+    });
+  });
+
+  test(`a refused connect shows the reason and can be tried again (${claude.card})`, async ({
+    session,
+  }) => {
+    const agent = claudeAgent(claude.command, 'not_connected', []);
+    await withStandIn(
+      session,
+      (line) =>
+        line === `${claude.command}-connect`
+          ? JSON.stringify({ error: claude.refusal })
+          : agent(line),
+      async (page) => {
+        await openSettings(page, 'Your data');
+        const card = page.getByRole('region', { name: claude.card });
+        await card.getByRole('button', { name: claude.connect }).click();
+        await expect(card.locator(`#${claude.command}-error`)).toHaveText(
+          `${claude.failed}${claude.refusal}`,
+        );
+        await expect(card.getByRole('button', { name: claude.connect })).toBeEnabled();
+        await screenshotBothThemes(page, `${claude.command}-refused`);
+      },
+    );
+  });
+}

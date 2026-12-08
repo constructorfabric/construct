@@ -20,7 +20,7 @@ use crate::claude_code::has_harness_tag;
 use crate::text::{add_tool_name, join_texts};
 use crate::{
     Author, Conversation, Identified, Mark, Record, Role, Snapshot, StoredValue, Turn,
-    claude_app_cache, copy_claude_app_cache, read_claude_app_cache,
+    claude_app_cache, claude_app_dir, copy_claude_app_cache, read_claude_app_cache,
 };
 
 /// The name of the source the Claude app's records are stored under.
@@ -66,7 +66,7 @@ impl Snapshot for ClaudeApp {
     }
 
     fn installed(&self, home: &Path) -> bool {
-        app_dir(home).is_dir()
+        claude_app_dir(home).is_dir()
     }
 
     fn read(&mut self, home: &Path) -> Result<Option<Vec<Conversation>>, String> {
@@ -172,16 +172,9 @@ fn spaces_files(home: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The folder the app keeps its data in, on macOS.
-fn app_dir(home: &Path) -> PathBuf {
-    home.join("Library")
-        .join("Application Support")
-        .join("Claude")
-}
-
 /// Where the app keeps what it knows of its Cowork sessions, the folders among it.
 fn sessions_dir(home: &Path) -> PathBuf {
-    app_dir(home).join("local-agent-mode-sessions")
+    claude_app_dir(home).join("local-agent-mode-sessions")
 }
 
 /// The folder each Cowork session works in, by the id the cache gives the session without its

@@ -1,5 +1,6 @@
 //! The memory reads for the tools outside the app, through the agent's socket: a server with the
-//! memory of a fake host, and Claude Code commands with no Claude Code on the computer.
+//! memory of a fake host, Claude Code commands with no Claude Code on the computer, and the Claude
+//! app commands on a home of its own.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
@@ -8,6 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
 use construct_agent::chat::Link;
+use construct_agent::claude_app_mcp::ClaudeAppMemory;
 use construct_agent::claude_code::Search;
 use construct_agent::claude_mcp::ClaudeMemory;
 use construct_agent::ipc::Server;
@@ -59,10 +61,18 @@ impl Stand {
             system: false,
             env: Vec::new(),
         };
+        // A home where the Claude app has run, with no settings file of its own yet.
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join("Library/Application Support/Claude")).unwrap();
         let server = Server::bind(&socket)
             .unwrap()
             .with_memory(Memory::new(link, settings.clone()))
-            .with_claude_memory(ClaudeMemory::new(search, "/Apps/C/agent".into()));
+            .with_claude_memory(ClaudeMemory::new(search, "/Apps/C/agent".into()))
+            .with_claude_app_memory(ClaudeAppMemory::new(
+                connectors::claude_app_dir(&home),
+                "/Apps/C/agent".into(),
+                None,
+            ));
         thread::spawn(move || server.serve());
         Self {
             base,
@@ -165,7 +175,7 @@ fn the_claude_code_commands_answer_their_state_and_take_no_argument() {
     ] {
         assert_eq!(
             stand.ask(command),
-            json!({ "state": "no_claude_code" }),
+            json!({ "state": "not_installed" }),
             "{command}"
         );
         assert!(
@@ -173,4 +183,26 @@ fn the_claude_code_commands_answer_their_state_and_take_no_argument() {
             "{command}"
         );
     }
+}
+
+#[test]
+fn the_claude_app_commands_change_its_settings_file_in_the_home_and_take_no_argument() {
+    let stand = Stand::new();
+    for (command, state) in [
+        ("claude-app-memory-get", "not_connected"),
+        ("claude-app-memory-connect", "connected"),
+        ("claude-app-memory-get", "connected"),
+        ("claude-app-memory-disconnect", "not_connected"),
+    ] {
+        assert_eq!(stand.ask(command), json!({ "state": state }), "{command}");
+        assert!(
+            stand.ask(&format!("{command} x"))["error"].is_string(),
+            "{command}"
+        );
+    }
+    let file = stand
+        .base
+        .join("home/Library/Application Support/Claude/claude_desktop_config.json");
+    let written: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(written, json!({ "mcpServers": {} }));
 }

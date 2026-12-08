@@ -18,13 +18,19 @@ const STORE: &str = "trees";
 /// How many times a copy is tried when the database moves on while it is copied.
 const COPY_ATTEMPTS: usize = 3;
 
-/// The cache of the Claude app for `home`: the `IndexedDB` directory of its web view, on macOS.
+/// The folder the Claude app keeps its data and settings in for `home`, on macOS. It is there
+/// once the app has run.
 #[must_use]
-pub fn claude_app_cache(home: &Path) -> PathBuf {
+pub fn claude_app_dir(home: &Path) -> PathBuf {
     home.join("Library")
         .join("Application Support")
         .join("Claude")
-        .join("IndexedDB")
+}
+
+/// The cache of the Claude app for `home`: the `IndexedDB` directory of its web view, on macOS.
+#[must_use]
+pub fn claude_app_cache(home: &Path) -> PathBuf {
+    claude_app_dir(home).join("IndexedDB")
 }
 
 pub(crate) fn leveldb_dir(cache: &Path) -> PathBuf {

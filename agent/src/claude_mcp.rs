@@ -1,7 +1,7 @@
 //! Construct's memory in the person's own Claude Code: `claude-memory-get` says whether this agent
 //! is one of Claude Code's MCP servers, `claude-memory-connect` makes it one for every folder (the
 //! user scope) and `claude-memory-disconnect` takes it out. Each answers
-//! `{"state": "connected" | "not_connected" | "no_claude_code"}`, or `{"error": ...}`.
+//! `{"state": "connected" | "not_connected" | "not_installed"}`, or `{"error": ...}`.
 //!
 //! The changes are made by Claude Code's own commands (`claude mcp add`, `remove`, `get`), so
 //! Claude Code's files are never written here. The server is `construct-agent mcp` of this binary
@@ -19,12 +19,12 @@ use crate::mcp::SERVER_NAME;
 /// The limit for one call of `claude mcp`: `get` starts the server to see that it answers.
 const CALL_LIMIT: Duration = Duration::from_secs(15);
 
-/// Where the agent is in the person's Claude Code.
+/// Where the agent is in the person's Claude Code or Claude app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Connected,
     NotConnected,
-    NoClaudeCode,
+    NotInstalled,
 }
 
 impl State {
@@ -32,8 +32,26 @@ impl State {
         match self {
             Self::Connected => "connected",
             Self::NotConnected => "not_connected",
-            Self::NoClaudeCode => "no_claude_code",
+            Self::NotInstalled => "not_installed",
         }
+    }
+}
+
+/// The answer line of a command: the state, or the reason it could not be had.
+#[must_use]
+pub fn reply(state: Result<State, &str>) -> String {
+    match state {
+        Ok(state) => json!({ "state": state.name() }).to_string(),
+        Err(reason) => json!({ "error": reason }).to_string(),
+    }
+}
+
+/// What a log line says of an outcome: the state or the reason, nothing of the person.
+#[must_use]
+pub fn outcome_name(outcome: Result<State, &str>) -> &str {
+    match outcome {
+        Ok(state) => state.name(),
+        Err(reason) => reason,
     }
 }
 
@@ -102,18 +120,11 @@ impl ClaudeMemory {
         })
     }
 
-    fn reply(state: Result<State, &str>) -> String {
-        match state {
-            Ok(state) => json!({ "state": state.name() }).to_string(),
-            Err(reason) => json!({ "error": reason }).to_string(),
-        }
-    }
-
     /// The answer to `claude-memory-get`.
     #[must_use]
     pub fn get(&self) -> String {
-        Self::reply(match self.claude() {
-            None => Ok(State::NoClaudeCode),
+        reply(match self.claude() {
+            None => Ok(State::NotInstalled),
             Some(claude) => self.state_with(&claude),
         })
     }
@@ -123,16 +134,13 @@ impl ClaudeMemory {
     #[must_use]
     pub fn connect(&self) -> String {
         let outcome = self.connected();
-        eprintln!(
-            "claude code memory: connect: {}",
-            Self::outcome_name(outcome)
-        );
-        Self::reply(outcome)
+        eprintln!("claude code memory: connect: {}", outcome_name(outcome));
+        reply(outcome)
     }
 
     fn connected(&self) -> Result<State, &'static str> {
         let Some(claude) = self.claude() else {
-            return Ok(State::NoClaudeCode);
+            return Ok(State::NotInstalled);
         };
         if self.state_with(&claude)? == State::Connected {
             return Ok(State::Connected);
@@ -150,16 +158,13 @@ impl ClaudeMemory {
     #[must_use]
     pub fn disconnect(&self) -> String {
         let outcome = self.disconnected();
-        eprintln!(
-            "claude code memory: disconnect: {}",
-            Self::outcome_name(outcome)
-        );
-        Self::reply(outcome)
+        eprintln!("claude code memory: disconnect: {}", outcome_name(outcome));
+        reply(outcome)
     }
 
     fn disconnected(&self) -> Result<State, &'static str> {
         let Some(claude) = self.claude() else {
-            return Ok(State::NoClaudeCode);
+            return Ok(State::NotInstalled);
         };
         let _ = claude_code::run(&self.search, &claude, &remove_args(), CALL_LIMIT);
         match self.state_with(&claude)? {
@@ -167,19 +172,11 @@ impl ClaudeMemory {
             state => Ok(state),
         }
     }
-
-    /// What a log line says of an outcome: the state or the reason, nothing of the person.
-    fn outcome_name(outcome: Result<State, &str>) -> &str {
-        match outcome {
-            Ok(state) => state.name(),
-            Err(reason) => reason,
-        }
-    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::claude_code::tests::{fake, on_path, scratch};
     use std::fs;
@@ -226,8 +223,17 @@ To remove this server, run: claude mcp remove construct -s user\n";
         assert!(!starts("No MCP server named \"construct\".", AGENT));
     }
 
-    fn state(reply: &str) -> String {
+    /// The state a command answered.
+    pub(crate) fn state(reply: &str) -> String {
         serde_json::from_str::<serde_json::Value>(reply).unwrap()["state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The reason a command answered instead of a state.
+    pub(crate) fn error(reply: &str) -> String {
+        serde_json::from_str::<serde_json::Value>(reply).unwrap()["error"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -274,8 +280,10 @@ To remove this server, run: claude mcp remove construct -s user\n";
         let dir = scratch("mcp-refused");
         fake(&dir, "exit 1");
         let memory = ClaudeMemory::new(on_path(&dir), AGENT.into());
-        let reply: serde_json::Value = serde_json::from_str(&memory.connect()).unwrap();
-        assert_eq!(reply["error"], "Claude Code did not add Construct");
+        assert_eq!(
+            error(&memory.connect()),
+            "Claude Code did not add Construct"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -285,8 +293,10 @@ To remove this server, run: claude mcp remove construct -s user\n";
         let memory = ClaudeMemory::new(fake_claude(&dir), AGENT.into());
         assert_eq!(state(&memory.connect()), "connected");
         fs::write(dir.join("stuck"), "").unwrap();
-        let reply: serde_json::Value = serde_json::from_str(&memory.disconnect()).unwrap();
-        assert_eq!(reply["error"], "Claude Code did not take Construct out");
+        assert_eq!(
+            error(&memory.disconnect()),
+            "Claude Code did not take Construct out"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -294,8 +304,8 @@ To remove this server, run: claude mcp remove construct -s user\n";
     fn without_claude_code_there_is_nothing_to_connect() {
         let dir = scratch("mcp-none");
         let memory = ClaudeMemory::new(on_path(&dir), AGENT.into());
-        assert_eq!(state(&memory.get()), "no_claude_code");
-        assert_eq!(state(&memory.connect()), "no_claude_code");
+        assert_eq!(state(&memory.get()), "not_installed");
+        assert_eq!(state(&memory.connect()), "not_installed");
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -153,15 +153,27 @@ fn run() -> std::io::Result<()> {
         )),
         None => server,
     };
-    // Claude Code starts this binary as the server of the person's memory.
+    // Claude Code and the Claude app start this binary as the server of the person's memory.
     let server = match agent_exe() {
-        // `agent_exe` answers only a path that is valid UTF-8.
-        Ok(exe) => server.with_claude_memory(construct_agent::claude_mcp::ClaudeMemory::new(
-            construct_agent::claude_code::Search::from_env(),
-            exe.to_string_lossy().into_owned(),
-        )),
+        Ok(exe) => {
+            // `agent_exe` answers only a path that is valid UTF-8.
+            let exe = exe.to_string_lossy().into_owned();
+            let server = match std::env::home_dir() {
+                Some(home) => server.with_claude_app_memory(
+                    construct_agent::claude_app_mcp::ClaudeAppMemory::of_this_agent(
+                        &home,
+                        exe.clone(),
+                    ),
+                ),
+                None => server,
+            };
+            server.with_claude_memory(construct_agent::claude_mcp::ClaudeMemory::new(
+                construct_agent::claude_code::Search::from_env(),
+                exe,
+            ))
+        }
         Err(e) => {
-            eprintln!("claude code memory unavailable: {e}");
+            eprintln!("claude memory unavailable: {e}");
             server
         }
     };

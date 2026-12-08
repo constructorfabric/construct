@@ -36,7 +36,8 @@ export const dashboardLimits: CallLimits = { deadlineMs: 10_000, maxReplyChars: 
 export const setupLimits: CallLimits = { deadlineMs: 5000, maxReplyChars: 256 * 1024 };
 /**
  * `claude-memory-*`: the agent runs Claude Code's own commands, at most four of 15 s each for a
- * connect; the app waits a little longer, so the agent's own reason wins.
+ * connect; the app waits a little longer, so the agent's own reason wins. `claude-app-memory-*`
+ * only changes one file, well within it.
  */
 export const claudeMemoryLimits: CallLimits = { deadlineMs: 65_000, maxReplyChars: 4096 };
 

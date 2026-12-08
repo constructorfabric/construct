@@ -11,6 +11,8 @@ pub mod chat;
 #[cfg(unix)]
 pub mod chat_match;
 #[cfg(unix)]
+pub mod claude_app_mcp;
+#[cfg(unix)]
 pub mod claude_chat;
 #[cfg(unix)]
 pub mod claude_code;

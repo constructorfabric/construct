@@ -125,7 +125,8 @@ export function SettingsPage({
                   </Button>
                 }
               />
-              <ClaudeMemorySection />
+              <ClaudeMemorySection target="code" />
+              <ClaudeMemorySection target="app" />
               <YourDataSection chat={chat} erasure={erasing} />
             </>
           ),
