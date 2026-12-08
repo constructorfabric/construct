@@ -531,7 +531,7 @@ describe('copying the sign-in of Chrome', () => {
     // A step that a posted form made, which no other browser can open: the opened address starts it again.
     session().request('POST', 'mainFrame', `${idp}/step`);
     contents.navigate(`${idp}/step`);
-    await linkPanel.signInWithChrome();
+    await linkPanel.signInWithChrome(linkPanel.state().signInSites);
 
     expect(read).toHaveBeenCalledTimes(1);
     expect(read.mock.calls[0]?.[0]).toEqual(['app.example.com', 'login.idp.example']);
@@ -556,7 +556,7 @@ describe('copying the sign-in of Chrome', () => {
 
   it('reloads the page itself when it is an ordinary one', async () => {
     const { linkPanel, contents } = withChrome(ok);
-    await linkPanel.signInWithChrome();
+    await linkPanel.signInWithChrome(linkPanel.state().signInSites);
     expect(contents.loaded.at(-1)).toBe(linkPanel.state().outsideAddress);
   });
 
@@ -564,7 +564,7 @@ describe('copying the sign-in of Chrome', () => {
     const { linkPanel } = withChrome(() =>
       Promise.resolve(done({ found: ['app.example.com'], missing: ['login.idp.example'] })),
     );
-    await linkPanel.signInWithChrome();
+    await linkPanel.signInWithChrome(linkPanel.state().signInSites);
     expect(linkPanel.state().chromeSignIn).toMatchObject({
       status: 'done',
       sites: ['app.example.com'],
@@ -577,7 +577,7 @@ describe('copying the sign-in of Chrome', () => {
     async (problem) => {
       const { linkPanel, contents } = withChrome(() => Promise.resolve({ ok: false, problem }));
       const before = contents.loaded.length;
-      await linkPanel.signInWithChrome();
+      await linkPanel.signInWithChrome(linkPanel.state().signInSites);
       expect(linkPanel.state().chromeSignIn).toEqual({
         status: 'failed',
         sites: ['app.example.com', 'login.idp.example'],
@@ -590,7 +590,7 @@ describe('copying the sign-in of Chrome', () => {
 
   it('says it failed when the reading throws, and when the session takes none of the cookies', async () => {
     const throwing = withChrome(() => Promise.reject(new Error(SECRET)));
-    await throwing.linkPanel.signInWithChrome();
+    await throwing.linkPanel.signInWithChrome(throwing.linkPanel.state().signInSites);
     expect(throwing.linkPanel.state().chromeSignIn).toMatchObject({
       status: 'failed',
       problem: 'failed',
@@ -600,7 +600,7 @@ describe('copying the sign-in of Chrome', () => {
     made.reset();
     const refusing = withChrome(ok);
     session().refusedCookies.add('sso').add('app');
-    await refusing.linkPanel.signInWithChrome();
+    await refusing.linkPanel.signInWithChrome(refusing.linkPanel.state().signInSites);
     expect(refusing.linkPanel.state().chromeSignIn).toMatchObject({
       status: 'failed',
       problem: 'failed',
@@ -610,7 +610,7 @@ describe('copying the sign-in of Chrome', () => {
   it('goes on with the cookies the session takes when it refuses one', async () => {
     const { linkPanel } = withChrome(ok);
     session().refusedCookies.add('sso');
-    await linkPanel.signInWithChrome();
+    await linkPanel.signInWithChrome(linkPanel.state().signInSites);
     expect(session().cookieSets.map((c) => c.name)).toEqual(['app']);
     expect(linkPanel.state().chromeSignIn.status).toBe('done');
   });
@@ -623,8 +623,8 @@ describe('copying the sign-in of Chrome', () => {
           answer = resolve;
         }),
     );
-    const first = linkPanel.signInWithChrome();
-    await linkPanel.signInWithChrome();
+    const first = linkPanel.signInWithChrome(linkPanel.state().signInSites);
+    await linkPanel.signInWithChrome(linkPanel.state().signInSites);
     expect(read).toHaveBeenCalledTimes(1);
     expect(linkPanel.state().chromeSignIn.status).toBe('working');
     // It cannot be dismissed while macOS is asking.
@@ -644,7 +644,7 @@ describe('copying the sign-in of Chrome', () => {
         answer = resolve;
       });
     const { linkPanel, contents } = withChrome(pending);
-    const copy = linkPanel.signInWithChrome();
+    const copy = linkPanel.signInWithChrome(linkPanel.state().signInSites);
     linkPanel.open('https://elsewhere.example/');
     answer(done());
     await copy;
@@ -652,39 +652,71 @@ describe('copying the sign-in of Chrome', () => {
     expect(linkPanel.state().chromeSignIn).toEqual({ status: 'idle' });
     expect(contents.loaded.at(-1)).toBe('https://elsewhere.example/');
 
-    const second = linkPanel.signInWithChrome();
+    const second = linkPanel.signInWithChrome(linkPanel.state().signInSites);
     linkPanel.close();
     answer(done());
     await second;
     expect(session().cookieSets).toEqual([]);
   });
 
-  it('asks macOS one question at a time, even after the person opened another link', async () => {
-    let answer: (result: ChromeCookiesResult) => void = () => undefined;
+  it('tells the reader whether its page is still wanted, so a read that waits its turn can be dropped', async () => {
+    const answers: ((result: ChromeCookiesResult) => void)[] = [];
     const { linkPanel, read, contents } = withChrome(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    const first = linkPanel.signInWithChrome(linkPanel.state().signInSites);
+    const wanted = read.mock.calls[0]?.[1];
+    expect(wanted?.()).toBe(true);
+    linkPanel.open('https://elsewhere.example/');
+    contents.navigate('https://elsewhere.example/');
+    expect(wanted?.()).toBe(false);
+    void linkPanel.signInWithChrome(linkPanel.state().signInSites);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1]?.[0]).toEqual(['elsewhere.example']);
+    expect(read.mock.calls[1]?.[1]?.()).toBe(true);
+    for (const answer of answers) {
+      answer({ ok: false, problem: 'keychain' });
+    }
+    await first;
+  });
+
+  it('reads only the sites the person was shown', async () => {
+    const { linkPanel, read } = withChrome(ok);
+    // A host came into the chain between the page showing the sites and the click.
+    await linkPanel.signInWithChrome(['app.example.com']);
+    await linkPanel.signInWithChrome(['login.idp.example', 'app.example.com']);
+    await linkPanel.signInWithChrome(undefined);
+    await linkPanel.signInWithChrome('app.example.com');
+    expect(read).not.toHaveBeenCalled();
+    expect(linkPanel.state().chromeSignIn).toEqual({ status: 'idle' });
+  });
+
+  it('drops an answer that comes after the page moved on inside the panel', async () => {
+    let answer: (result: ChromeCookiesResult) => void = () => undefined;
+    const { linkPanel, contents } = withChrome(
       () =>
         new Promise((resolve) => {
           answer = resolve;
         }),
     );
-    const first = linkPanel.signInWithChrome();
-    linkPanel.open('https://elsewhere.example/');
-    contents.navigate('https://elsewhere.example/');
-    await linkPanel.signInWithChrome();
-    expect(read).toHaveBeenCalledTimes(1);
-    answer({ ok: false, problem: 'keychain' });
-    await first;
-    // The first question is over, so the new page may ask.
-    void linkPanel.signInWithChrome();
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(read.mock.calls[1]?.[0]).toEqual(['elsewhere.example']);
-    answer({ ok: false, problem: 'keychain' });
+    const copy = linkPanel.signInWithChrome(linkPanel.state().signInSites);
+    const before = contents.loaded.length;
+    contents.navigate('https://login.idp.example/other-step');
+    answer(done());
+    await copy;
+    expect(session().cookieSets).toEqual([]);
+    expect(contents.loaded).toHaveLength(before);
+    // Not left "working": the person may ask again from where the page is now.
+    expect(linkPanel.state().chromeSignIn).toEqual({ status: 'idle' });
   });
 
   it('does nothing without a page, and nothing for a panel that has no site yet', async () => {
     const { linkPanel, read } = withChrome(ok);
     linkPanel.close();
-    await linkPanel.signInWithChrome();
+    await linkPanel.signInWithChrome(linkPanel.state().signInSites);
     expect(read).not.toHaveBeenCalled();
   });
 });

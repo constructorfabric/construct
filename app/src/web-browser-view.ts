@@ -1,9 +1,22 @@
 import { app } from 'electron';
 import type { BrowserWindow, Session, WebContents } from 'electron';
 import { BrowserPage, isBounds } from './browser-view';
+import { copyChromeSignIn } from './chrome-copy';
+import type { ChromeReader } from './chrome-session';
 import { webAddress } from './external';
 import type { GoResult } from './glasshouse';
-import { DOWNLOAD_NOTICE_MS, outsideAddress, panelUserAgent, sameOrigin } from './link-panel';
+import {
+  DOWNLOAD_NOTICE_MS,
+  hostOf,
+  idleChromeSignIn,
+  outsideAddress,
+  panelUserAgent,
+  sameOrigin,
+  sameSites,
+  signInSites,
+  sitesOfSignIn,
+} from './link-panel';
+import type { ChromeSignInState } from './link-panel';
 import { chooseAccount, watchPasskeyRequests } from './passkey';
 import {
   WEB_BROWSER_PARTITION,
@@ -31,6 +44,11 @@ interface Tab {
   requestMethod: string;
   byGet: boolean;
   left: boolean;
+  // The hosts the page went through since the address opened it, for the copy of Chrome's sign-in.
+  visited: string[];
+  chromeSignIn: ChromeSignInState;
+  // Counts the addresses opened and the closings of the tab, so that a copy that outlives its page is dropped.
+  generation: number;
 }
 
 /**
@@ -53,10 +71,17 @@ export class WebBrowser {
   private downloadRefused = false;
   private downloadTimer: NodeJS.Timeout | null = null;
   private readonly watched = new WeakSet<BrowserWindow>();
+  // The session that every page shares.
+  private session: Session | null = null;
 
+  /**
+   * `chrome` reads the person's Chrome cookies for some hosts; without it (anywhere but macOS) the
+   * browser offers no copy of Chrome's sign-in.
+   */
   constructor(
     private readonly window: () => BrowserWindow | null,
     private readonly bookmarks: Bookmarks,
+    private readonly chrome: ChromeReader | null = null,
   ) {
     this.active = this.addTab();
     // Without this, Electron hands the site the first identity of the system's store, unasked.
@@ -84,14 +109,21 @@ export class WebBrowser {
       problem: navigation.problem,
       downloadRefused: this.downloadRefused,
       passkeyWaiting: tab.passkeyWaiting,
-      outsideAddress: outsideAddress({
-        opened: tab.opened,
-        current: navigation.address,
-        byGet: tab.byGet,
-        left: tab.left,
-      }),
+      outsideAddress: this.outside(tab),
+      signInSites: this.chrome === null ? [] : sitesOfSignIn(tab.visited, navigation.address),
+      chromeSignIn: tab.chromeSignIn,
       bookmarks: this.bookmarks.list(),
     };
+  }
+
+  /** The address that "Open in system browser" gives for this tab's page. */
+  private outside(tab: Tab): string {
+    return outsideAddress({
+      opened: tab.opened,
+      current: tab.page.navigation().address,
+      byGet: tab.byGet,
+      left: tab.left,
+    });
   }
 
   show(rawBounds: unknown): WebBrowserState {
@@ -135,6 +167,58 @@ export class WebBrowser {
 
   step(raw: unknown): void {
     this.active.page.step(raw);
+  }
+
+  /**
+   * Copies the person's Chrome cookies for the sites the active tab names into the browser's
+   * session, and loads the tab again. Called by the person's click; reads nothing before it and for
+   * no other site. The session is the browser's own (`persist:browser`), where the cookies stay.
+   */
+  async signInWithChrome(shown: unknown): Promise<void> {
+    const { chrome, session } = this;
+    const tab = this.active;
+    if (chrome === null || session === null || !tab.page.isOpen()) {
+      return;
+    }
+    if (tab.chromeSignIn.status === 'working') {
+      return;
+    }
+    const address = tab.page.navigation().address;
+    const sites = sitesOfSignIn(tab.visited, address);
+    // Only the sites that the person was shown: a host that came into the chain since is not read.
+    if (sites.length === 0 || !sameSites(shown, sites)) {
+      return;
+    }
+    const generation = tab.generation;
+    this.setChromeSignIn(tab, { status: 'working', sites });
+    const outcome = await copyChromeSignIn(
+      chrome,
+      session,
+      sites,
+      // The person opened another address in the tab, went on in it, or closed it, while macOS asked.
+      () =>
+        generation === tab.generation &&
+        tab.page.isOpen() &&
+        tab.page.navigation().address === address,
+    );
+    if (outcome === null) {
+      // The tab was left by a step inside it; an address, a closing or a new tab has reset it already.
+      if (generation === tab.generation) {
+        this.setChromeSignIn(tab, idleChromeSignIn);
+      }
+      return;
+    }
+    this.setChromeSignIn(tab, outcome);
+    if (outcome.status === 'done') {
+      // The address that starts the sign-in again, with the cookies now there.
+      tab.page.load(this.outside(tab));
+    }
+  }
+
+  dismissChromeSignIn(): void {
+    if (this.active.chromeSignIn.status !== 'working') {
+      this.setChromeSignIn(this.active, idleChromeSignIn);
+    }
   }
 
   /**
@@ -197,6 +281,9 @@ export class WebBrowser {
       requestMethod: 'GET',
       byGet: true,
       left: false,
+      visited: [],
+      chromeSignIn: idleChromeSignIn,
+      generation: 0,
       page: new BrowserPage(this.window, {
         partition: WEB_BROWSER_PARTITION,
         // A site must see an ordinary browser: the User-Agent never names Construct.
@@ -264,6 +351,7 @@ export class WebBrowser {
     }
     this.forget(tab);
     tab.opened = address;
+    this.visit(tab, address);
     tab.page.ensure();
     tab.page.load(address);
     if (tab === this.active && this.bounds !== null) {
@@ -310,9 +398,23 @@ export class WebBrowser {
     tab.requestMethod = 'GET';
     tab.byGet = true;
     tab.left = false;
+    tab.visited = [];
+    tab.chromeSignIn = idleChromeSignIn;
+    tab.generation += 1;
+  }
+
+  /** Notes the host of an address the tab's page was at or went through. */
+  private visit(tab: Tab, address: string): void {
+    tab.visited = signInSites([...tab.visited, hostOf(address)]);
+  }
+
+  private setChromeSignIn(tab: Tab, state: ChromeSignInState): void {
+    tab.chromeSignIn = state;
+    this.publish();
   }
 
   private configureSession(ses: Session): void {
+    this.session = ses;
     // A passkey on a security key signs in only with an account the person chose; Electron
     // cancels the request when nothing answers it.
     ses.on('select-webauthn-account', (_event, details, callback) => {
@@ -330,6 +432,7 @@ export class WebBrowser {
       if (tab !== undefined) {
         tab.requestMethod = details.method;
         tab.left ||= details.method !== 'GET';
+        this.visit(tab, details.url);
       }
     });
   }
@@ -345,6 +448,7 @@ export class WebBrowser {
     contents.on('did-navigate', () => {
       this.setPasskeyWaiting(tab, false);
       tab.byGet = tab.requestMethod === 'GET';
+      this.visit(tab, contents.getURL());
     });
     // A redirect to another site than the one the person opened is a sign-in, as a rule.
     contents.on('will-redirect', (details) => {

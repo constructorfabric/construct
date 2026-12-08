@@ -20,6 +20,7 @@ import {
   cookieHostKeys,
   keychainPassword,
   readChromeCookies,
+  serialReader,
 } from '../src/chrome-session';
 import type { ChromeCookiesResult } from '../src/chrome-session';
 import { SYNTHETIC_PASSWORD, writeChromeProfiles } from './synthetic-chrome';
@@ -435,5 +436,67 @@ describe('the reader of this machine’s Chrome', () => {
     expect(chromeReader({ platform: 'linux', packaged: false, env })).toBeNull();
     expect(chromeReader({ platform: 'win32', packaged: true, env })).toBeNull();
     expect(chromeReader({ platform: 'darwin', packaged: true, env })).toBeTypeOf('function');
+  });
+});
+
+describe('one question at a time', () => {
+  const found = (host: string): ChromeCookiesResult => ({
+    ok: true,
+    profile: 'Work',
+    cookies: [],
+    found: [host],
+    missing: [],
+  });
+
+  /** A reader whose answers are given by hand, in the order it was asked. */
+  function manual() {
+    const asked: { hosts: readonly string[]; answer: (r: ChromeCookiesResult) => void }[] = [];
+    const reader = serialReader(
+      (hosts) =>
+        new Promise<ChromeCookiesResult>((resolve) => {
+          asked.push({ hosts, answer: resolve });
+        }),
+    );
+    return { asked, reader };
+  }
+
+  it('starts a read when the one before it is over, whoever asked', async () => {
+    const { asked, reader } = manual();
+    const first = reader(['a.example']);
+    const second = reader(['b.example']);
+    await Promise.resolve();
+    expect(asked.map((each) => each.hosts)).toEqual([['a.example']]);
+    asked[0]?.answer(found('a.example'));
+    expect(await first).toMatchObject({ found: ['a.example'] });
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]?.hosts).toEqual(['b.example']);
+    asked[1]?.answer(found('b.example'));
+    expect(await second).toMatchObject({ found: ['b.example'] });
+  });
+
+  it('does not make a read that is no longer wanted when its turn comes', async () => {
+    const { asked, reader } = manual();
+    let wanted = true;
+    const first = reader(['a.example']);
+    const second = reader(['b.example'], () => wanted);
+    wanted = false;
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    asked[0]?.answer(found('a.example'));
+    await first;
+    expect(await second).toEqual({ ok: false, problem: 'failed' });
+    expect(asked).toHaveLength(1);
+  });
+
+  it('goes on after a read that failed', async () => {
+    const asked: string[] = [];
+    const reader = serialReader((hosts) => {
+      asked.push(hosts[0] ?? '');
+      return asked.length === 1
+        ? Promise.reject(new Error('no'))
+        : Promise.resolve(found(hosts[0] ?? ''));
+    });
+    await expect(reader(['a.example'])).rejects.toThrow('no');
+    expect(await reader(['b.example'])).toMatchObject({ found: ['b.example'] });
+    expect(asked).toEqual(['a.example', 'b.example']);
   });
 });

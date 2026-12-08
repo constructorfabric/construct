@@ -1,16 +1,20 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { _electron as electron } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
-import { chromeDataDir } from '../src/chrome-session';
 import { SYNTHETIC_PASSWORD, writeChromeProfiles } from '../unit/synthetic-chrome';
-import type { SyntheticCookie } from '../unit/synthetic-chrome';
+import {
+  SESSION_VALUE,
+  SSO_VALUE,
+  focusPage,
+  hosts,
+  keychainFixture,
+  launchWithKeychain,
+  signedInChrome,
+} from './chrome-helpers';
+import type { Keychain } from './chrome-helpers';
 import { expect, test as base, windowText } from './fixtures';
-import type { Session } from './fixtures';
 import { cookieNames, inPage, paths, siteFixture } from './glasshouse-site';
 import type { Site } from './glasshouse-site';
 import { screenshotBothThemes } from './screenshots';
+import { chromeDataDir } from '../src/chrome-session';
 
 /**
  * Copying the person's Chrome sign-in into the panel. Chrome here is a made-up profile in the test's
@@ -20,49 +24,11 @@ import { screenshotBothThemes } from './screenshots';
  * host, as a single sign-on's is.
  */
 
-interface Keychain {
-  readonly tool: string;
-  /** Replaces what the tool does when it is asked, for a test that makes the person say no. */
-  readonly answer: (script: string) => void;
-  /** How many times the app asked the Keychain. */
-  readonly asked: () => number;
-}
-
-const SESSION_VALUE = 'synthetic-app-session-value';
-const SSO_VALUE = 'synthetic-sso-value';
-
 const test = base.extend<{ site: Site; keychain: Keychain }>({
   site: siteFixture,
-  // Playwright wants an object pattern here, even when the fixture needs nothing.
-  // eslint-disable-next-line no-empty-pattern
-  keychain: async ({}, use) => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'cb-keychain-'));
-    const tool = path.join(dir, 'security');
-    const log = path.join(dir, 'asked.log');
-    const answer = (script: string): void => {
-      writeFileSync(tool, `#!/bin/sh\necho asked >> '${log}'\n${script}\n`);
-      chmodSync(tool, 0o755);
-    };
-    answer(`printf '%s\\n' '${SYNTHETIC_PASSWORD}'`);
-    try {
-      await use({
-        tool,
-        answer,
-        asked: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').length - 1 : 0),
-      });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
+  keychain: keychainFixture,
   app: async ({ session, site, keychain }, use) => {
-    const app = await electron.launch({
-      args: [...session.appArgs, site.trustFlag],
-      env: {
-        ...session.env,
-        CONSTRUCT_GLASSHOUSE_URL: '',
-        CONSTRUCT_CHROME_KEYCHAIN_TOOL: keychain.tool,
-      },
-    });
+    const app = await launchWithKeychain(session, site, keychain);
     try {
       await use(app);
     } finally {
@@ -76,41 +42,16 @@ const outcome = (page: Page) => page.locator('#link-panel-chrome');
 const address = (page: Page) => page.locator('#link-panel-address');
 const useChrome = (page: Page) => page.getByRole('button', { name: 'Use my Chrome sign-in' });
 
-/** The site and its identity provider: two names under `localhost`, which the test certificate fits. */
-const hosts = (site: Site) => ({
-  app: site.url.replace('127.0.0.1', 'localhost'),
-  idp: site.url.replace('127.0.0.1', 'idp.localhost'),
-});
-
-/** A Chrome whose profile holds the person's sign-in for the site and its identity provider. */
-function signedInChrome(session: Session, extra: readonly SyntheticCookie[] = []): void {
-  const expires = Math.floor(Date.now() / 1000) + 86_400;
-  writeChromeProfiles(chromeDataDir(session.homeDir), [
-    {
-      folder: 'Default',
-      name: 'Work',
-      cookies: [
-        { host: 'localhost', name: 'app-session', value: SESSION_VALUE, expires, sameSite: 1 },
-        { host: 'idp.localhost', name: 'idp-sso', value: SSO_VALUE, expires, sameSite: 1 },
-        // A site that is not named: its cookie must stay in Chrome.
-        { host: 'news.test', name: 'unrelated', value: 'not-for-the-panel', expires },
-        ...extra,
-      ],
-    },
-  ]);
-}
-
 /** Opens the site's page in the panel; its sign-in is a page of the identity provider that asks for a passkey. */
 async function toPasskeyPage(page: Page, app: ElectronApplication, site: Site): Promise<void> {
   const { app: base, idp } = hosts(site);
+  // The app starts on the Browser page; the link panel stands beside the chat.
+  await page.locator('#chat-new').click();
   await page.evaluate((url) => window.constructAgent.openInPanel(url), `${base}/account`);
   await expect(address(page)).toHaveText(`${idp}/idp-sign-in`);
   // The panel's page is not the window that has the focus, which WebAuthn wants.
   await inPage(app, idp, '1');
-  await app.evaluate(async ({ webContents }, idp) => {
-    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith(idp));
-    await contents?.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
-  }, idp);
+  await focusPage(app, idp);
   await inPage(app, idp, "document.getElementById('sign-in').click()");
   await expect(notice(page)).toBeVisible();
 }
