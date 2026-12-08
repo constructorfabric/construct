@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { browserTarget } from '../src/web-browser';
+import {
+  BROWSER_START_VARIABLE,
+  DEFAULT_BROWSER_START_ADDRESS,
+  browserStartAddress,
+  browserTarget,
+} from '../src/web-browser';
 
 describe('browserTarget', () => {
   it('opens an address, with https when it has no scheme', () => {
@@ -38,5 +43,41 @@ describe('browserTarget', () => {
     for (const raw of ['', '   ', 42, null, undefined, {}]) {
       expect(browserTarget(raw)).toBeNull();
     }
+  });
+});
+
+describe('browserStartAddress', () => {
+  const builtIn = 'https://built-in.example/';
+
+  it('is the address of the environment when it is a web address, with https when it has no scheme', () => {
+    expect(
+      browserStartAddress({ [BROWSER_START_VARIABLE]: 'http://localhost:3000/a' }, builtIn),
+    ).toBe('http://localhost:3000/a');
+    expect(browserStartAddress({ [BROWSER_START_VARIABLE]: 'example.com' }, builtIn)).toBe(
+      'https://example.com/',
+    );
+  });
+
+  it('is none when the variable is set to an empty text, so the first tab is blank', () => {
+    expect(browserStartAddress({ [BROWSER_START_VARIABLE]: '' }, builtIn)).toBeNull();
+    expect(browserStartAddress({ [BROWSER_START_VARIABLE]: '  ' }, builtIn)).toBeNull();
+  });
+
+  it('is the Fabric Pass site when the environment says nothing useful', () => {
+    expect(browserStartAddress({}, builtIn)).toBe(builtIn);
+    for (const value of ['file:///etc/hosts', 'javascript:alert(1)', 'mailto:a@example.com']) {
+      expect(browserStartAddress({ [BROWSER_START_VARIABLE]: value }, builtIn), value).toBe(
+        builtIn,
+      );
+    }
+    // With no address given, the default one.
+    expect(browserStartAddress({})).toBe(DEFAULT_BROWSER_START_ADDRESS);
+    expect(DEFAULT_BROWSER_START_ADDRESS).toBe('https://pass.cfabric.org/');
+  });
+
+  it('does not take the address of Glasshouse from its variable', () => {
+    expect(
+      browserStartAddress({ CONSTRUCT_GLASSHOUSE_URL: 'https://glass.example/' }, builtIn),
+    ).toBe(builtIn);
   });
 });

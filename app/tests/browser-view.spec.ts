@@ -9,8 +9,9 @@ import { cookieNames, inPage, paths, siteFixture } from './glasshouse-site';
 import type { Site } from './glasshouse-site';
 import { screenshotBothThemes, screenshotWindowBothThemes } from './screenshots';
 
-// The chat's tests, with a local site whose certificate the app accepts. The Browser page has no
-// start address, so no test reaches the internet.
+// The chat's tests, with a local site whose certificate the app accepts. The app starts with no
+// start address for the Browser page (`CONSTRUCT_BROWSER_URL` is empty in the fixtures), so no test
+// reaches the internet unless it gives one of its own.
 const test = chatTest.extend<{ site: Site }>({
   site: siteFixture,
   app: async ({ session, site }, use) => {
@@ -51,7 +52,7 @@ async function left(locator: Locator): Promise<number> {
   return box.x;
 }
 
-test('opens by itself when the app starts, blank, with the chat on its right', async ({
+test('opens by itself when the app starts, with no address to open, and the chat on its right', async ({
   app,
   page,
 }) => {
@@ -92,6 +93,45 @@ test('the chat is on the left of every other page, and on the right of the brows
   await sidebar(page).getByRole('button', { name: 'Browser', exact: true }).click();
   await expect(dock(page)).toHaveAttribute('data-edge', 'end');
   await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+});
+
+test('opens its start address in the first tab at start, and a tab added after it is blank', async ({
+  session,
+  site,
+}) => {
+  const start = `${site.url}/second`;
+  const opened = await openApp({
+    ...session,
+    appArgs: [...session.appArgs, site.trustFlag],
+    env: { ...session.env, CONSTRUCT_BROWSER_URL: start },
+  });
+  try {
+    const { app, page } = opened;
+    await expect(browser(page)).toBeVisible();
+    await expect(addressBar(page)).toHaveValue(start);
+    await expect.poll(() => paths(site)).toContain('/second');
+    await expect(tabButtons(page)).toHaveText(['Test site']);
+    await expect(page.locator('#browser-empty')).toBeHidden();
+    await screenshotWindowBothThemes(app, page, 'browser-start-address');
+
+    // A tab that is added after it is blank, with the hint, and the first stays as it was.
+    await page.locator('#browser-new-tab').click();
+    await expect(tabButtons(page)).toHaveText(['Test site', 'New tab']);
+    await expect(page.locator('#browser-empty')).toBeVisible();
+    await expect(addressBar(page)).toHaveValue('');
+    expect(site.hits.filter((hit) => hit.path === '/second')).toHaveLength(1);
+
+    // Closing the first tab does not open the address again: the last tab stays blank.
+    await page.getByRole('button', { name: 'Close Test site' }).click();
+    await expect(tabButtons(page)).toHaveText(['New tab']);
+    await expect(page.locator('#browser-empty')).toBeVisible();
+    await sidebar(page).getByRole('button', { name: 'Memory', exact: true }).click();
+    await sidebar(page).getByRole('button', { name: 'Browser', exact: true }).click();
+    await expect(page.locator('#browser-empty')).toBeVisible();
+    expect(site.hits.filter((hit) => hit.path === '/second')).toHaveLength(1);
+  } finally {
+    await opened.app.close();
+  }
 });
 
 test('opens any site by its address, with Back, Forward and Reload, and names neither Electron nor Construct', async ({

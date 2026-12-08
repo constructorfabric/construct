@@ -73,16 +73,22 @@ export class WebBrowser {
   private readonly watched = new WeakSet<BrowserWindow>();
   // The session that every page shares.
   private session: Session | null = null;
+  // What the first tab opens when the page is first shown; `null` once it has, or when there is none.
+  private start: string | null;
 
   /**
    * `chrome` reads the person's Chrome cookies for some hosts; without it (anywhere but macOS) the
-   * browser offers no copy of Chrome's sign-in.
+   * browser offers no copy of Chrome's sign-in. `start` is the address the first tab opens the
+   * first time the page is shown, so it is not loaded before the person sees the page; a tab that
+   * is added later has no page, and neither has the tab of a person who closed the first.
    */
   constructor(
     private readonly window: () => BrowserWindow | null,
     private readonly bookmarks: Bookmarks,
     private readonly chrome: ChromeReader | null = null,
+    start: string | null = null,
   ) {
+    this.start = start;
     this.active = this.addTab();
     // Without this, Electron hands the site the first identity of the system's store, unasked.
     app.on('select-client-certificate', (event, contents, _url, _list, callback) => {
@@ -133,8 +139,18 @@ export class WebBrowser {
     }
     this.bounds = rawBounds;
     this.watch(window);
+    this.openStart();
     this.active.page.show(rawBounds);
     return this.state();
+  }
+
+  /** Opens the start address in the tab shown, once, unless an address that something else asked for has opened there first. */
+  private openStart(): void {
+    const address = this.start;
+    this.start = null;
+    if (address !== null && !this.active.page.isOpen()) {
+      this.navigate(this.active, address);
+    }
   }
 
   hide(): void {
