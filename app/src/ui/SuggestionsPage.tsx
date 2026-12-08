@@ -674,6 +674,90 @@ function ProgressSummary({
   );
 }
 
+/**
+ * The bar over the list, on every tab, while a run goes on: whoever opens the section sees that
+ * something runs and what it does, without going to In progress. One run shows its title and its
+ * latest step, the line its row shows; several show how many, and the latest step of the first
+ * that has one. A click opens In progress. On that tab the bar only tells, as there is nowhere
+ * else to go.
+ */
+function RunningBar({
+  running,
+  steps,
+  supported,
+  onShow,
+}: {
+  readonly running: readonly Suggestion[];
+  readonly steps: Readonly<Record<string, RunProgress>>;
+  /** False when the agent cannot tell the steps (an older one): the bar shows no step. */
+  readonly supported: boolean;
+  /** `null` on In progress itself. */
+  readonly onShow: (() => void) | null;
+}): ReactNode {
+  const [lead] = running;
+  if (lead === undefined) {
+    return null;
+  }
+  const many = running.length > 1;
+  const head = many
+    ? t('SuggestionsPage.Bar.Many', { count: running.length })
+    : t('SuggestionsPage.Bar.One', { what: lead.what });
+  // The runs that have a step, in the order of the list: the first one speaks for the others.
+  const [ahead] = running.flatMap((s) => {
+    const step = latestStep(steps[s.id]);
+    return step === null ? [] : [{ what: s.what, step }];
+  });
+  let latest: string | null = null;
+  if (supported) {
+    if (ahead === undefined) {
+      latest = t('SuggestionsPage.Steps.Starting');
+    } else {
+      latest = many ? t('SuggestionsPage.Bar.Latest', ahead) : ahead.step;
+    }
+  }
+  const content = (
+    <>
+      <span className={styles.runningBarLoader}>
+        <Spinner aria-hidden="true" role="presentation" data-bar-loader />
+      </span>
+      <span className={styles.runningBarText}>
+        <span className={styles.runningBarHead} data-bar-head title={head}>
+          {head}
+        </span>
+        {latest !== null && (
+          <span className={styles.runningBarLatest} data-bar-latest title={latest}>
+            {latest}
+          </span>
+        )}
+      </span>
+      {onShow !== null && (
+        <span className={styles.runningBarShow} data-bar-show>
+          <span>{t('SuggestionsPage.Bar.Show')}</span>
+          <ChevronRight aria-hidden />
+        </span>
+      )}
+    </>
+  );
+  return (
+    <div className={styles.runningBarHost}>
+      {onShow === null ? (
+        <div className={styles.runningBar} data-running-bar={many ? 'many' : 'one'}>
+          {content}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={`${styles.runningBar} ${styles.runningBarButton}`}
+          data-running-bar={many ? 'many' : 'one'}
+          onClick={onShow}
+        >
+          {content}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Everything a suggestion holds, on a page of its own with a way back to the list. */
 function SuggestionDetail({
   suggestion,
@@ -1082,18 +1166,20 @@ export function SuggestionsPage({
       : null;
   const shown = groups.find((g) => g.group === tab)?.items ?? [];
   const total = groups.reduce((sum, g) => sum + g.items.length, 0);
-  const working = groups.find((g) => g.group === 'running')?.items.length ?? 0;
+  const runningNow = groups.find((g) => g.group === 'running')?.items ?? [];
+  const working = runningNow.length;
   const finished = groups.find((g) => g.group === 'done')?.items.length ?? 0;
   const listShown = state.kind === 'ready' && opened === null;
-  // What the runs on the page have done, asked about while the page is open and they go on.
+  // What the runs on the page have done, asked about while the page is open and they go on: the
+  // bar over the list shows it on every tab, not only the rows of In progress.
   const openedRunning = opened !== null && groupOf(opened) === 'running';
   const goingIds =
     opened !== null
       ? openedRunning
         ? [opened.id]
         : []
-      : listShown && tab === 'running'
-        ? (groups.find((g) => g.group === 'running')?.items.map((s) => s.id) ?? [])
+      : listShown
+        ? runningNow.map((s) => s.id)
         : [];
   const feed = useRunProgress(
     goingIds,
@@ -1177,6 +1263,18 @@ export function SuggestionsPage({
       >
         {state.kind === 'ready' && (
           <div ref={listRef}>
+            <RunningBar
+              running={runningNow}
+              steps={feed.steps}
+              supported={feed.supported}
+              onShow={
+                tab === 'running'
+                  ? null
+                  : () => {
+                      setTab('running');
+                    }
+              }
+            />
             <Tabs
               value={tab}
               onValueChange={(value) => {
