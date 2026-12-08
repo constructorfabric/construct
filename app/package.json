@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "lint:ts": "tsc --noEmit",
+    "build:passkeys": "node native/build-passkeys.mts",
     "make": "electron-forge make",
     "package": "electron-forge package",
     "pretest": "cargo build --release --manifest-path ../Cargo.toml && electron-forge package",
@@ -30,7 +31,8 @@
     "react-grid-layout": "1.5.4",
     "react-markdown": "10.1.0",
     "recharts": "3.10.1",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "tldts": "7.6.6"
   },
   "devDependencies": {
     "@electron-forge/cli": "8.0.1",
@@ -52,6 +54,7 @@
     "electron": "45.2.3",
     "eslint": "9.39.4",
     "jsqr": "1.4.0",
+    "node-api-headers": "1.9.0",
     "plist": "3.1.1",
     "prettier": "3.8.1",
     "typescript": "6.0.3",
