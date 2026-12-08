@@ -58,6 +58,19 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertFalse(projectRow.exists, "Tracker shows the list of Memory")
     }
 
+    /// The sample copy has one open action past its day, so the Memory tab counts one from the start, before Memory is
+    /// opened, and no other tab counts anything.
+    func testTheMemoryTabCountsWhatIsOverdue() {
+        let memory = app.tabBars.buttons["Memory"]
+        XCTAssertTrue(memory.waitForExistence(timeout: 5))
+        let counted = NSPredicate(format: "value CONTAINS %@", "1")
+        expectation(for: counted, evaluatedWith: memory)
+        waitForExpectations(timeout: 5)
+        for title in titles where title != "Memory" {
+            XCTAssertEqual(app.tabBars.buttons[title].value as? String ?? "", "", "\(title) counts something")
+        }
+    }
+
     /// Ask Construct on a thing's page opens Chat with a new chat about the thing in the composer, even when Chat was
     /// never opened before.
     func testAskConstructOpensAChatAboutTheThing() {

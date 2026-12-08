@@ -1,23 +1,13 @@
+import Combine
 import ConstructShared
 import SwiftUI
 
-/// Builds the holder of the Memory page and shows `MemoryScreen` with its state.
+/// Shows `MemoryScreen` with the state of the shell's `MemoryModel`: the shell keeps the model, so the Memory tab can
+/// count what is overdue while another page is shown.
 struct MemoryPage: View {
-    @StateObject private var model: MemoryModel
-
-    private let openSettings: () -> Void
-    private let ask: (String) -> Void
-
-    init(
-        construct: Construct,
-        copy: CopyStore,
-        openSettings: @escaping () -> Void,
-        ask: @escaping (String) -> Void
-    ) {
-        _model = StateObject(wrappedValue: MemoryModel(construct: construct, copy: copy))
-        self.openSettings = openSettings
-        self.ask = ask
-    }
+    @ObservedObject var model: MemoryModel
+    let openSettings: () -> Void
+    let ask: (String) -> Void
 
     var body: some View {
         MemoryScreen(state: model.state, actions: model.actions(openSettings: openSettings, ask: ask))
@@ -39,16 +29,23 @@ struct MemoryActions {
     let ask: (String) -> Void
 }
 
-/// Owns the holder and the scope its reads run in, and closes the scope with the page.
+/// Owns the holder and the scope its reads run in, and closes the scope with the shell. It publishes the count of
+/// what is overdue on its own, so the shell redraws for that count and not for every change of the page.
 @MainActor
 final class MemoryModel: ObservableObject {
     let state: FlowState<MemoryState>
+    @Published private(set) var overdue = 0
     private let holder: MemoryHolder
     private let scope = UiScope()
+    private var counting: AnyCancellable?
 
     init(construct: Construct, copy: CopyStore) {
         holder = MemoryHolder(construct: construct, scope: scope, record: { copy.syncRecord() })
         state = FlowState(holder.state)
+        counting = state.$value
+            .map { Int($0.overdue) }
+            .removeDuplicates()
+            .sink { [weak self] in self?.overdue = $0 }
     }
 
     func actions(openSettings: @escaping () -> Void, ask: @escaping (String) -> Void) -> MemoryActions {

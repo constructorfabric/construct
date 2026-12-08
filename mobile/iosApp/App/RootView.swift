@@ -15,6 +15,8 @@ struct RootView: View {
     @StateObject private var glasshouse: GlasshouseModel
     @StateObject private var suggestions: SuggestionsModel
     @State private var suggestionsOpen = false
+    /// The shell keeps the Memory page's model, so its tab counts what is overdue while another page is shown.
+    @StateObject private var memory: MemoryModel
 
     init(composition: Composition) {
         self.composition = composition
@@ -27,6 +29,7 @@ struct RootView: View {
         ))
         // The shell keeps the Suggestions page, so the count on the lightbulb is there before the page is opened.
         _suggestions = StateObject(wrappedValue: SuggestionsModel(construct: composition.construct))
+        _memory = StateObject(wrappedValue: MemoryModel(construct: composition.construct, copy: composition.copy))
         ConstructTheme.styleNavigationBar()
     }
 
@@ -76,7 +79,8 @@ struct RootView: View {
                 lastSynced: SyncText.date(sync.state.value.lastSyncedAt),
                 tryAgain: tryAgain
             ),
-            selected: $selected
+            selected: $selected,
+            badges: [.memory: memory.overdue]
         ) { page in
             switch page {
             case .chat:
@@ -101,8 +105,7 @@ struct RootView: View {
                 )
             case .memory:
                 MemoryPage(
-                    construct: composition.construct,
-                    copy: composition.copy,
+                    model: memory,
                     openSettings: { selected = .settings },
                     ask: { name in
                         ask = ChatAsk(about: name)

@@ -4,10 +4,12 @@ import SwiftUI
 /// bar says where the person is. A screen has a bar only when it has a way back or actions, so the first screen of a
 /// page has none unless the page has actions. The title is still there for VoiceOver, as a heading. `content` draws
 /// one page. A page that has something to sync gets the sync's notice in its environment, and
-/// shows it as the first thing of its content; nothing shows while all is fine.
+/// shows it as the first thing of its content; nothing shows while all is fine. A tab with a count in `badges` shows
+/// it, as the Memory tab counts what is overdue; a count of 0 shows nothing.
 struct AppFrame<Content: View>: View {
     let syncNotice: SyncNoticeContent
     @Binding var selected: Page
+    var badges: [Page: Int] = [:]
     @ViewBuilder let content: (Page) -> Content
 
     var body: some View {
@@ -22,6 +24,7 @@ struct AppFrame<Content: View>: View {
                         .modifier(PageHeading(title: page.title, shown: !page.hasActions))
                 }
                 .tabItem { Label(page.title, image: page.icon) }
+                .badge(badges[page] ?? 0)
                 .tag(page)
             }
         }
