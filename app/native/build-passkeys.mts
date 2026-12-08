@@ -86,6 +86,39 @@ export function buildPasskeys(options: BuildOptions = {}): string {
   return output;
 }
 
+/**
+ * The resources of the package with the module added, built now. Only a Mac builds it, and only a macOS package has
+ * it. A Mac without a compiler gives the package without the module and says so, since the app then goes on with
+ * what it had; a build that is to carry Apple's browser entitlement (`required`) fails instead, because it would
+ * ship without the one thing the entitlement is for.
+ */
+export function withPasskeysModule(
+  resources: string | readonly string[] | undefined,
+  options: {
+    readonly platform: string;
+    readonly required: boolean;
+    readonly build?: () => string;
+    readonly warn?: (message: string) => void;
+  },
+): string[] {
+  const list = typeof resources === 'string' ? [resources] : [...(resources ?? [])];
+  if (options.platform !== 'darwin') {
+    return list;
+  }
+  try {
+    const built = (options.build ?? buildPasskeys)();
+    return list.includes(built) ? list : [...list, built];
+  } catch (error) {
+    if (options.required) {
+      throw error;
+    }
+    (options.warn ?? console.warn)(
+      `The package goes without the native passkeys: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return list;
+  }
+}
+
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     console.log(buildPasskeys({ hostOnly: process.argv.includes('--host-only') }));

@@ -22,9 +22,13 @@ import {
   passkeySigningFromEnv,
   PROFILE_VARIABLE,
 } from './mac-passkeys.mjs';
+import { withPasskeysModule } from './native/build-passkeys.mjs';
 import { agentName } from './src/agent-service';
 
-type OsxSignOptions = Exclude<NonNullable<NonNullable<ForgeConfig['packagerConfig']>['osxSign']>, boolean>;
+type OsxSignOptions = Exclude<
+  NonNullable<NonNullable<ForgeConfig['packagerConfig']>['osxSign']>,
+  boolean
+>;
 
 // The signed release job (.github/workflows/release.yml) imports the Developer ID certificate into a keychain
 // of its own with scripts/macos-import-certificate.sh and sets these. Without them (a pull request, a
@@ -100,7 +104,9 @@ const appleId = process.env.APPLE_ID;
 const appleIdPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD;
 const teamId = process.env.APPLE_TEAM_ID;
 const osxNotarize =
-  identity && appleId && appleIdPassword && teamId ? { appleId, appleIdPassword, teamId } : undefined;
+  identity && appleId && appleIdPassword && teamId
+    ? { appleId, appleIdPassword, teamId }
+    : undefined;
 
 const config: ForgeConfig = {
   packagerConfig: {
@@ -108,7 +114,9 @@ const config: ForgeConfig = {
     appBundleId: appIdentifier,
     // The packager adds the extension the system wants: .icns on macOS, .ico on Windows.
     icon: 'assets/icon',
-    ...(process.platform === 'darwin' ? { osxSign: identity ? developerIdSign : adHocSign, osxNotarize } : {}),
+    ...(process.platform === 'darwin'
+      ? { osxSign: identity ? developerIdSign : adHocSign, osxNotarize }
+      : {}),
     // The name of the program in the package: /usr/bin/construct-browser, not the product name with a space.
     executableName: appExecutableName,
     // Only macOS reads these keys; the other systems ignore them.
@@ -118,6 +126,23 @@ const config: ForgeConfig = {
     extraResource: [`../target/release/${agentName}`],
   },
   rebuildConfig: {},
+  hooks: {
+    // The native module of the system's passkeys (native/passkeys/passkeys.mm) is built on a Mac, with the compiler
+    // of Xcode, and goes into the app next to the agent, outside the archive: the app loads it from
+    // `process.resourcesPath` once its signature has Apple's browser entitlement. A build that is to carry
+    // the entitlement fails without it; any other Mac without a compiler packages the app without the module.
+    generateAssets: (forgeConfig, platform) => {
+      if (forgeConfig.packagerConfig === undefined) return Promise.resolve();
+      forgeConfig.packagerConfig.extraResource = withPasskeysModule(
+        forgeConfig.packagerConfig.extraResource,
+        {
+          platform,
+          required: passkeys?.browserEntitlement === true,
+        },
+      );
+      return Promise.resolve();
+    },
+  },
   makers: [
     new MakerSquirrel({
       authors: 'Constructor Fabric Foundation',

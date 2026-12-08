@@ -42,11 +42,19 @@ signer_data() { printf '<data>%s</data>' "$(base64 <"$1" | tr -d '\n')"; }
 mkdir "$base/bin"
 cat >"$base/bin/codesign" <<'SHIM'
 #!/bin/bash
-# The real codesign, except that the certificate of the signature is the file FAKE_SIGNER_DER names, if any.
+# The real codesign, except that the certificate of the signature is the file FAKE_SIGNER_DER names, if any, and
+# the team that it reports is FAKE_TEAM_ID.
 for argument in "$@"; do
   case "$argument" in
     --extract-certificates*)
       if [ -n "${FAKE_SIGNER_DER:-}" ]; then cp "$FAKE_SIGNER_DER" signer0; exit 0; fi
+      ;;
+    --verbose*)
+      # An ad hoc signature has no team: the one that FAKE_TEAM_ID names is the team of the signature.
+      if [ -n "${FAKE_TEAM_ID:-}" ]; then
+        /usr/bin/codesign "$@" 2>&1 | sed "s/^TeamIdentifier=.*/TeamIdentifier=$FAKE_TEAM_ID/" >&2
+        exit 0
+      fi
       ;;
   esac
 done
@@ -81,6 +89,11 @@ entitlements_xml() { # <application identifier> <team> <group> [<extra lines>]
 <key>keychain-access-groups</key><array><string>$3</string></array>${4:-}"
 }
 
+# A program that is built for both architectures, as the native module is.
+printf 'int main(void) { return 0; }\n' >"$base/stub.c"
+cc -x c "$base/stub.c" -arch arm64 -arch x86_64 -o "$base/universal-stub" 2>/dev/null || fail 'cc cannot build the stand-in for the native module'
+cc -x c "$base/stub.c" -arch arm64 -o "$base/arm64-stub" 2>/dev/null || fail 'cc cannot build the stand-in for the native module'
+
 sign() { # sign <path> <entitlements lines or empty>
   if [ -n "$2" ]; then
     printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>%s</dict></plist>\n' "$2" >"$base/e.plist"
@@ -104,6 +117,12 @@ app() {
   mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Frameworks/Helper.app/Contents/MacOS" "$dir/Contents/Resources"
   cp /bin/echo "$dir/Contents/MacOS/construct-browser"
   cp /bin/echo "$dir/Contents/Resources/construct-agent"
+  # The native module of the system's passkeys: $MODULE is the program to use as it, or `none`.
+  case "${MODULE:-universal}" in
+    none) ;;
+    plain) printf 'not a program' >"$dir/Contents/Resources/passkeys.node" ;;
+    *) cp "$base/${MODULE:-universal}-stub" "$dir/Contents/Resources/passkeys.node"; sign "$dir/Contents/Resources/passkeys.node" "${MODULE_ENTITLEMENTS:-}" ;;
+  esac
   cp /bin/echo "$dir/Contents/Frameworks/Helper.app/Contents/MacOS/Helper"
   for name in Contents/Info.plist Contents/Frameworks/Helper.app/Contents/Info.plist; do
     local exe=construct-browser id=$bundle_id
@@ -122,7 +141,7 @@ app() {
 check() {
   local what=$1 wanted=$2 dir=$3 message=$4 output status=0
   shift 4
-  output=$(env PATH="$base/bin:$PATH" FAKE_SIGNER_DER="$base/signer.der" APPLE_TEAM_ID=$team \
+  output=$(env PATH="$base/bin:$PATH" FAKE_SIGNER_DER="$base/signer.der" FAKE_TEAM_ID=$team APPLE_TEAM_ID=$team \
     MAC_BROWSER_PASSKEY_ENTITLEMENT= MAC_KEYCHAIN_ACCESS_GROUP= "$@" "$script" "$dir" 2>&1) || status=$?
   if [ "$wanted" = passes ]; then
     [ "$status" -eq 0 ] || fail "$what: wanted it to pass, got $status: $output"
@@ -203,6 +222,26 @@ check 'the switch is off and the signature has the entitlement' fails \
 # --- the other programs of the app
 check 'a helper that carries the keychain group' fails \
   "$(app "$base/good.provisionprofile" "$good_entitlements" "$good_entitlements")" 'only the main program does'
+
+# --- the native module of the system's passkeys, which the browser entitlement is for
+check 'the module is in the app, universal and signed by the team' passes \
+  "$(app "$base/browser.provisionprofile" "$good_entitlements<key>$browser_key</key><true/>")" '' \
+  MAC_BROWSER_PASSKEY_ENTITLEMENT=1
+check 'the switch is on and the app has no module' fails \
+  "$(MODULE=none app "$base/browser.provisionprofile" "$good_entitlements<key>$browser_key</key><true/>")" \
+  'has no Contents/Resources/passkeys.node' MAC_BROWSER_PASSKEY_ENTITLEMENT=1
+check 'the switch is on and the module is not a program' fails \
+  "$(MODULE=plain app "$base/browser.provisionprofile" "$good_entitlements<key>$browser_key</key><true/>")" \
+  'not a program that macOS can load' MAC_BROWSER_PASSKEY_ENTITLEMENT=1
+check 'the switch is on and the module is for one architecture only' fails \
+  "$(MODULE=arm64 app "$base/browser.provisionprofile" "$good_entitlements<key>$browser_key</key><true/>")" \
+  'has to be for arm64 and x86_64' MAC_BROWSER_PASSKEY_ENTITLEMENT=1
+check 'the switch is on and another team signed the module' fails \
+  "$(app "$base/browser.provisionprofile" "$good_entitlements<key>$browser_key</key><true/>")" \
+  'loads only one signed by' MAC_BROWSER_PASSKEY_ENTITLEMENT=1 FAKE_TEAM_ID=$other_team
+check 'the switch is off and the app has no module' passes "$(MODULE=none app "$base/good.provisionprofile" "$good_entitlements")" ''
+check 'the module carries the entitlements of the team' fails \
+  "$(MODULE_ENTITLEMENTS="$good_entitlements" app "$base/good.provisionprofile" "$good_entitlements")" 'only the main program does'
 
 # --- what the check is given
 check 'a team that is not a team identifier' fails "$(app "$base/good.provisionprofile" "$good_entitlements")" \
