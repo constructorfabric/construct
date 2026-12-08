@@ -11,7 +11,7 @@
 //! * A session belongs to the first grouping that lists its project (by the key, the label or
 //!   the folder name).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -36,6 +36,87 @@ pub struct Tracker {
     pub kind: String,
     /// The address of the tracker, empty when the files did not show one.
     pub url: String,
+}
+
+/// The trackers whose tickets can be opened by an address: the product decides the form of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Product {
+    YouTrack,
+    Jira,
+    Linear,
+    GitHub,
+    GitLab,
+}
+
+impl Product {
+    /// The product a text (the kind of a tracker, or its name) names, if it names one.
+    fn named_in(text: &str) -> Option<Self> {
+        let text = text.to_ascii_lowercase();
+        [
+            ("youtrack", Self::YouTrack),
+            ("jira", Self::Jira),
+            ("linear", Self::Linear),
+            ("github", Self::GitHub),
+            ("gitlab", Self::GitLab),
+        ]
+        .into_iter()
+        .find(|(word, _)| text.contains(word))
+        .map(|(_, product)| product)
+    }
+
+    /// Whether its tickets are ids of a project of its own (`KEY-12`), where the issues of a GitHub
+    /// or GitLab repository are plain numbers that a key only names by the person's own habit.
+    fn keyed(self) -> bool {
+        matches!(self, Self::YouTrack | Self::Jira | Self::Linear)
+    }
+
+    /// The address of the ticket `id` in the tracker at `base`; `None` for a product whose
+    /// address needs the number of the ticket and an id that has none.
+    fn address(self, base: &str, id: &str) -> Option<String> {
+        let number = id
+            .rsplit('-')
+            .next()
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        match self {
+            Self::YouTrack | Self::Linear => Some(format!("{base}/issue/{id}")),
+            Self::Jira => Some(format!("{base}/browse/{id}")),
+            Self::GitHub => Some(format!("{base}/issues/{}", number?)),
+            Self::GitLab => Some(format!("{base}/-/issues/{}", number?)),
+        }
+    }
+}
+
+impl Tracker {
+    /// The product of the tracker: its kind names it, and when the kind names none (`issue
+    /// tracker`) its name does.
+    fn product(&self) -> Option<Product> {
+        [&self.kind, &self.name]
+            .into_iter()
+            .find_map(|text| Product::named_in(text))
+    }
+
+    /// Where its tickets are opened: the address the setup found, or else the address the name of
+    /// the tracker carries (`Linear (linear.app/team)`).
+    fn base(&self) -> Option<String> {
+        if !self.url.is_empty() {
+            return Some(self.url.clone());
+        }
+        self.name
+            .split(|c: char| c.is_whitespace() || "(),;".contains(c))
+            .filter(|word| word.contains('.'))
+            .map(|word| web_address(&format!("https://{word}")))
+            .find(|address| {
+                // A host with a dot and a top-level domain of letters: not `2024.1` or `e.g.`.
+                url::Url::parse(address).is_ok_and(|url| {
+                    url.host_str().is_some_and(|host| {
+                        host.contains('.')
+                            && host.rsplit('.').next().is_some_and(|tld| {
+                                tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic())
+                            })
+                    })
+                })
+            })
+    }
 }
 
 /// A named set of projects that belong together: the work of one client, one course, one topic.
@@ -115,6 +196,15 @@ fn web_address(address: &str) -> String {
 /// A path with `\` read as `/`, without a trailing separator.
 fn normalized(path: &str) -> String {
     path.replace('\\', "/").trim_end_matches('/').to_owned()
+}
+
+/// The key of a ticket id, in capitals: `PLAT` for `PLAT-12` and for `PLAT-12 (alpha)`.
+fn key_of(ticket: &str) -> String {
+    ticket
+        .split(|c: char| c == '-' || c.is_whitespace())
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase()
 }
 
 /// Whether `name` is the end of `path`, whole parts only: `shop` and `team/shop` end
@@ -286,59 +376,100 @@ impl Findings {
             .find(|m| m.folders.is_empty() && repository_name(&m.repository) == name)
     }
 
-    /// The address that opens a ticket in its tracker, for the ticket of a session of `project`
-    /// (as the store keeps it): the tracker of the project's folder, when that tracker has a
-    /// project with the key of the ticket, the setup found the tracker's address and its `kind` is
-    /// one whose addresses are known (`YouTrack`, Jira, GitHub, GitLab). The name of the tracker
-    /// decides when its kind names none of them. `None` when any of that is missing: a link is never
-    /// guessed.
-    #[must_use]
-    pub fn ticket_link(&self, project: &str, ticket: &str) -> Option<String> {
+    /// The tracker a ticket of a session of `project` (as the store keeps it) is a ticket of, as the
+    /// folder of the project says: the tracker of the folder, when it has a project with the key of
+    /// the ticket, the setup found the address of the tracker and it is a product whose addresses are
+    /// known (`YouTrack`, Jira, Linear, GitHub, GitLab). The name of the tracker decides when its kind
+    /// names none of them. `None` when any of that is missing.
+    ///
+    /// The setup writes the project of a mapping as the key (`PLAT`) or as a name that starts with
+    /// it (`PLAT Platform`): both have the key. A name only counts for a product whose tickets are
+    /// ids of their own (`KEY-12`), for the issues of a repository are numbers and a name that
+    /// starts like a key says nothing of them.
+    fn tracker_of(&self, project: &str, ticket: &str) -> Option<usize> {
         // A ticket two trackers share a key for is shown as `WEB-4 (alpha)`: the id is the first word.
         let id = ticket.split_whitespace().next()?;
         let name = &self.mapping_of(project)?.tracker;
-        if !self.accepts(Some(name), id) {
-            return None;
-        }
-        let tracker = self
+        let (index, tracker) = self
             .trackers
             .iter()
-            .find(|t| t.name == *name && !t.url.is_empty())?;
-        let url = &tracker.url;
-        // The kind names the product; a kind that names none ("issue tracker") leaves it to the name.
-        let known = ["youtrack", "jira", "github", "gitlab"];
-        let kind = [&tracker.kind, &tracker.name]
-            .into_iter()
-            .map(|text| text.to_ascii_lowercase())
-            .find(|text| known.iter().any(|k| text.contains(k)))
-            .unwrap_or_default();
-        let number = id
-            .rsplit('-')
-            .next()
-            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        if kind.contains("youtrack") {
-            Some(format!("{url}/issue/{id}"))
-        } else if kind.contains("jira") {
-            Some(format!("{url}/browse/{id}"))
-        } else if kind.contains("github") {
-            Some(format!("{url}/issues/{}", number?))
-        } else if kind.contains("gitlab") {
-            Some(format!("{url}/-/issues/{}", number?))
-        } else {
-            None
-        }
+            .enumerate()
+            .find(|(_, t)| t.name == *name && t.base().is_some() && t.product().is_some())?;
+        let named = tracker.product().is_some_and(Product::keyed) && self.names_key(name, id);
+        (self.accepts(Some(name), id) || named).then_some(index)
+    }
+
+    /// Whether a project of the tracker `tracker` is named by the key of `id`: its name starts with it.
+    fn names_key(&self, tracker: &str, id: &str) -> bool {
+        let key = id.split('-').next().unwrap_or_default();
+        !key.is_empty()
+            && self
+                .mappings
+                .iter()
+                .filter(|m| m.tracker == tracker)
+                .any(|m| {
+                    m.project
+                        .split(|c: char| !c.is_alphanumeric())
+                        .find(|word| !word.is_empty())
+                        .is_some_and(|word| word.eq_ignore_ascii_case(key))
+                })
+    }
+
+    /// The address of the ticket `id` in the tracker at `index`.
+    fn address_in(&self, index: usize, id: &str) -> Option<String> {
+        let tracker = self.trackers.get(index)?;
+        tracker.product()?.address(&tracker.base()?, id)
+    }
+
+    /// The address that opens a ticket in its tracker, for the ticket of a session of `project`
+    /// (as the store keeps it); see [`Findings::tracker_of`]. `None` when the tracker of the folder
+    /// is not known, or has no address: a link is never guessed from a ticket alone. (A ticket whose
+    /// key other tickets show the tracker of is linked by [`Findings::link_tickets`].)
+    #[must_use]
+    pub fn ticket_link(&self, project: &str, ticket: &str) -> Option<String> {
+        let id = ticket.split_whitespace().next()?;
+        self.address_in(self.tracker_of(project, ticket)?, id)
     }
 
     /// `sessions` with the link of each ticket set (see [`Findings::ticket_link`]).
+    ///
+    /// A ticket whose folder says no tracker of it (the folder is tied to none, or to a tracker of
+    /// another product, as the work of an assistant in a repository is) takes the address from the
+    /// other tickets of its key: when the tickets of that key that the folders tie to a tracker all
+    /// belong to one tracker, the same key is a project of it, and the ticket opens at the same base
+    /// address in the same form. Two trackers that both show the key leave it to the folder.
     pub fn link_tickets(&self, sessions: &mut [super::rules::SessionMinutes]) {
+        // The tickets of a session: its own and those of its tasks, each with the folder.
+        let tickets = |session: &super::rules::SessionMinutes| -> Vec<String> {
+            std::iter::once(session.ticket.clone())
+                .chain(session.tasks.iter().map(|t| t.ticket.clone()))
+                .filter(|ticket| !ticket.is_empty())
+                .collect()
+        };
+        let mut seen: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        for session in sessions.iter() {
+            for ticket in tickets(session) {
+                if let Some(index) = self.tracker_of(&session.project, &ticket) {
+                    seen.entry(key_of(&ticket)).or_default().insert(index);
+                }
+            }
+        }
+        let link = |project: &str, ticket: &str| -> String {
+            let id = ticket.split_whitespace().next().unwrap_or_default();
+            let direct = self.tracker_of(project, ticket);
+            let derived = || match seen.get(&key_of(ticket)) {
+                Some(trackers) if trackers.len() == 1 => trackers.first().copied(),
+                _ => None,
+            };
+            direct
+                .or_else(derived)
+                .and_then(|index| self.address_in(index, id))
+                .unwrap_or_default()
+        };
         for session in sessions {
-            session.ticket_url = self
-                .ticket_link(&session.project, &session.ticket)
-                .unwrap_or_default();
+            session.ticket_url = link(&session.project, &session.ticket);
             for task in session.tasks.iter_mut().filter(|t| !t.ticket.is_empty()) {
-                task.ticket_url = self
-                    .ticket_link(&session.project, &task.ticket)
-                    .unwrap_or_default();
+                task.ticket_url = link(&session.project, &task.ticket);
             }
         }
     }
@@ -803,6 +934,198 @@ mod tests {
         found.link_tickets(&mut sessions);
         let urls: Vec<&str> = sessions.iter().map(|s| s.ticket_url.as_str()).collect();
         assert_eq!(urls, ["https://track.example/issue/PLAT-12", "", ""]);
+    }
+
+    /// A session of `project` with the ticket and the tickets of its tasks, and no address yet.
+    fn linked_session(
+        project: &str,
+        ticket: &str,
+        task_tickets: &[&str],
+    ) -> super::super::rules::SessionMinutes {
+        super::super::rules::SessionMinutes {
+            tool: "claude".to_owned(),
+            session: format!("{project}{ticket}"),
+            project: project.to_owned(),
+            ticket: ticket.to_owned(),
+            ticket_url: String::new(),
+            area: String::new(),
+            collection: String::new(),
+            tasks: task_tickets
+                .iter()
+                .map(|ticket| super::super::tasks::Task {
+                    ticket: (*ticket).to_owned(),
+                    ..super::super::tasks::Task::default()
+                })
+                .collect(),
+            unattended: false,
+            minutes: Vec::new(),
+        }
+    }
+
+    /// The setup names the project of a tracker as the work is called, not as its key: `PLAT
+    /// Platform` is the project `PLAT`.
+    const NAMED_PROJECTS: &str = r#"{"trackers": [
+            {"name": "YouTrack (track.example)", "kind": "YouTrack", "url": "https://track.example"},
+            {"name": "GitLab (git.example)", "kind": "GitLab", "url": "https://git.example"},
+            {"name": "Jira (jira.example)", "kind": "Jira", "url": "https://jira.example/"},
+            {"name": "Linear (linear.example/acme)", "kind": "issue tracker"},
+            {"name": "GitHub", "kind": "GitHub", "url": "https://github.com/o/assistant"}
+        ],
+        "mappings": [
+            {"tracker": "YouTrack (track.example)", "project": "PLAT Platform", "folders": ["platform"]},
+            {"tracker": "YouTrack (track.example)", "project": "PLAT docs / wiki", "folders": ["wiki"]},
+            {"tracker": "GitLab (git.example)", "project": "PLAT mirror", "folders": ["mirror"]},
+            {"tracker": "Jira (jira.example)", "project": "ACME Shop", "folders": ["shop"]},
+            {"tracker": "Linear (linear.example/acme)", "project": "INT Integrations", "folders": ["bank"]},
+            {"tracker": "GitHub", "project": "Assistant repo", "folders": ["assistant"]}
+        ]}"#;
+
+    #[test]
+    fn a_project_named_from_its_key_has_the_key_for_a_product_with_keys() {
+        let found = parse(NAMED_PROJECTS);
+        let link = |folder: &str, ticket: &str| found.ticket_link(folder, ticket);
+        assert_eq!(
+            link("/w/platform", "PLAT-12").as_deref(),
+            Some("https://track.example/issue/PLAT-12")
+        );
+        assert_eq!(
+            link("/w/wiki", "PLAT-3").as_deref(),
+            Some("https://track.example/issue/PLAT-3")
+        );
+        assert_eq!(
+            link("/w/shop", "ACME-7").as_deref(),
+            Some("https://jira.example/browse/ACME-7")
+        );
+        // The address of a tracker with none of its own is the one its name carries.
+        assert_eq!(
+            link("/w/bank", "INT-5").as_deref(),
+            Some("https://linear.example/acme/issue/INT-5")
+        );
+        // Another key, or a word that only starts like it, is no ticket of the project.
+        assert_eq!(link("/w/platform", "PLATFORM-1"), None);
+        assert_eq!(link("/w/platform", "ACME-7"), None);
+        // The issues of a repository are numbers: a name that starts like a key says nothing of them.
+        assert_eq!(link("/w/mirror", "PLAT-12"), None);
+        assert_eq!(link("/w/assistant", "ASSISTANT-4"), None);
+    }
+
+    #[test]
+    fn the_name_of_a_tracker_gives_an_address_only_when_it_carries_one() {
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "Linear (linear.example/acme)", "kind": "issue tracker"},
+                {"name": "Jira 2024.1 server", "kind": "Jira"},
+                {"name": "Jira e.g. cloud", "kind": "Jira"},
+                {"name": "YouTrack", "kind": "YouTrack", "url": "https://yt.example"},
+                {"name": "GitHub (github.example/org/repo)", "kind": "GitHub"}
+            ],
+            "mappings": [
+                {"tracker": "Linear (linear.example/acme)", "project": "INT", "folders": ["lin"]},
+                {"tracker": "Jira 2024.1 server", "project": "JI", "folders": ["old"]},
+                {"tracker": "Jira e.g. cloud", "project": "EG", "folders": ["eg"]},
+                {"tracker": "GitHub (github.example/org/repo)", "project": "GH", "folders": ["gh"]}
+            ]}"#,
+        );
+        let link = |folder: &str, ticket: &str| found.ticket_link(folder, ticket);
+        assert_eq!(
+            link("/w/lin", "INT-1").as_deref(),
+            Some("https://linear.example/acme/issue/INT-1")
+        );
+        assert_eq!(link("/w/old", "JI-1"), None);
+        assert_eq!(link("/w/eg", "EG-1"), None);
+        assert_eq!(
+            link("/w/gh", "GH-9").as_deref(),
+            Some("https://github.example/org/repo/issues/9")
+        );
+    }
+
+    #[test]
+    fn a_ticket_takes_the_address_from_the_other_tickets_of_its_key() {
+        let found = parse(NAMED_PROJECTS);
+        let mut sessions = vec![
+            // The folder of the tracker: its own address.
+            linked_session("/w/platform", "PLAT-1", &[]),
+            // The folder of no tracker, of a repository that is no tracker of the key, of a
+            // tracker of another product: the key is the one the first session showed.
+            linked_session("/w/elsewhere", "PLAT-2", &["PLAT-9"]),
+            linked_session("/w/assistant", "PLAT-3", &[]),
+            linked_session("/w/mirror", "PLAT-4", &[]),
+            // A key nothing shows the tracker of, and a session with no ticket.
+            linked_session("/w/elsewhere", "ZED-1", &[]),
+            linked_session("/w/elsewhere", "", &[]),
+            // The other trackers are linked by the same rule.
+            linked_session("/w/shop", "ACME-1", &[]),
+            linked_session("/w/assistant", "ACME-2", &[]),
+            linked_session("/w/bank", "INT-1", &[]),
+            linked_session("/w/elsewhere", "INT-2", &[]),
+        ];
+        found.link_tickets(&mut sessions);
+        let urls: Vec<&str> = sessions.iter().map(|s| s.ticket_url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://track.example/issue/PLAT-1",
+                "https://track.example/issue/PLAT-2",
+                "https://track.example/issue/PLAT-3",
+                "https://track.example/issue/PLAT-4",
+                "",
+                "",
+                "https://jira.example/browse/ACME-1",
+                "https://jira.example/browse/ACME-2",
+                "https://linear.example/acme/issue/INT-1",
+                "https://linear.example/acme/issue/INT-2",
+            ]
+        );
+        assert_eq!(
+            sessions[1].tasks[0].ticket_url,
+            "https://track.example/issue/PLAT-9"
+        );
+    }
+
+    #[test]
+    fn issues_of_a_repository_are_linked_by_the_key_the_folder_shows() {
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "repo", "kind": "GitHub", "url": "https://github.com/o/r"}
+            ],
+            "mappings": [{"tracker": "repo", "project": "SHOP", "folders": ["shop"]}]}"#,
+        );
+        let mut sessions = vec![
+            linked_session("/w/shop", "SHOP-7", &[]),
+            linked_session("/w/elsewhere", "SHOP-8", &[]),
+        ];
+        found.link_tickets(&mut sessions);
+        assert_eq!(sessions[0].ticket_url, "https://github.com/o/r/issues/7");
+        assert_eq!(sessions[1].ticket_url, "https://github.com/o/r/issues/8");
+    }
+
+    #[test]
+    fn a_key_two_trackers_show_is_left_to_the_folder() {
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "alpha", "kind": "YouTrack", "url": "https://a.example"},
+                {"name": "beta", "kind": "Jira", "url": "https://b.example"}
+            ],
+            "mappings": [
+                {"tracker": "alpha", "project": "WEB", "folders": ["site-a"]},
+                {"tracker": "beta", "project": "WEB", "folders": ["site-b"]}
+            ]}"#,
+        );
+        let mut sessions = vec![
+            linked_session("/w/site-a", "WEB-1 (alpha)", &[]),
+            linked_session("/w/site-b", "WEB-2 (beta)", &[]),
+            linked_session("/w/elsewhere", "WEB-3", &[]),
+        ];
+        found.link_tickets(&mut sessions);
+        let urls: Vec<&str> = sessions.iter().map(|s| s.ticket_url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://a.example/issue/WEB-1",
+                "https://b.example/browse/WEB-2",
+                ""
+            ]
+        );
     }
 
     #[test]
