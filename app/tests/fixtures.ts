@@ -349,6 +349,8 @@ export const test = base.extend<{ session: Session; app: ElectronApplication; pa
       XDG_CONFIG_HOME: configHome,
       CODEX_HOME: codexHome,
       CLAUDE_CONFIG_DIR: claudeHome,
+      // The Browser page opens a site at start; a test that is not about it starts with a blank tab, and reaches no site.
+      CONSTRUCT_BROWSER_URL: '',
     });
     let agent: ChildProcess | null = null;
 

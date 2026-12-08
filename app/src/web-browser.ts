@@ -138,6 +138,29 @@ export const blankBrowser: WebBrowserState = {
   bookmarks: [],
 };
 
+/** The variable of the app's environment that replaces the address the first tab opens; an empty value means no address. */
+export const BROWSER_START_VARIABLE = 'CONSTRUCT_BROWSER_URL';
+
+/** The address the first tab opens when the environment says nothing: the Fabric Pass site. */
+export const DEFAULT_BROWSER_START_ADDRESS = 'https://pass.cfabric.org/';
+
+/**
+ * The address the first tab of the Browser page opens when the app starts: the environment's when
+ * it is a web address; none (`null`, a tab with no page) when the variable is set to an empty text;
+ * else `DEFAULT_BROWSER_START_ADDRESS`. A value that is set but is not a web address is ignored
+ * like an unset one.
+ */
+export function browserStartAddress(
+  env: Readonly<Record<string, string | undefined>>,
+  builtIn: string = DEFAULT_BROWSER_START_ADDRESS,
+): string | null {
+  const fromEnv = env[BROWSER_START_VARIABLE];
+  if (fromEnv?.trim() === '') {
+    return null;
+  }
+  return typedAddress(fromEnv) ?? typedAddress(builtIn);
+}
+
 /** The search engine a text that is not an address goes to; the text follows, encoded. */
 export const SEARCH_ADDRESS = 'https://duckduckgo.com/?q=';
 

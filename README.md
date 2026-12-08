@@ -164,6 +164,11 @@ star that keeps a page as a bookmark, and a button that opens the page in your s
 opens at once (`example.com/docs`, `localhost:3000`, `https://…`; only `http` and `https` open), and any other text is
 searched for on DuckDuckGo. A tab with no page lists the bookmarks. A page that asks for a new window gets a new tab.
 
+The first tab opens `https://pass.cfabric.org/` when the page is first shown after the app starts. A tab you add (the
+plus button) has no page and lists the bookmarks, and a first tab you close stays blank. `CONSTRUCT_BROWSER_URL` in the
+environment of the app replaces the start address, and an empty value means a blank first tab. A link that the system
+hands to the app before the page is shown takes the first tab instead.
+
 Unlike the Glasshouse page it has none of the restrictions of restricted mode: any site opens, copying, printing and
 screenshots work, and it names itself an ordinary browser, never Construct. Its session (cookies and site storage) stays
 on disk between runs, apart from the app's, the Glasshouse page's and the link panel's. Like the link panel, it saves no

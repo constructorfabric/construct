@@ -328,6 +328,84 @@ describe('the Browser page', () => {
     expect(webBrowser.state().bookmarks).toEqual([{ title: '', url: 'https://example.com/b' }]);
   });
 
+  describe('its start address', () => {
+    const start = 'https://start.example/';
+    /** A browser whose first tab opens `start` when the page is first shown. */
+    function starting() {
+      const stand = standInWindow(WEB_BROWSER_STATE_CHANNEL);
+      const webBrowser = new WebBrowser(
+        () => stand.window as never,
+        memoryBookmarks(),
+        null,
+        start,
+      );
+      return { webBrowser, ...stand };
+    }
+
+    it('opens in the first tab when the page is first shown, and not before', () => {
+      const { webBrowser, children } = starting();
+      expect(made.views).toHaveLength(0);
+      expect(webBrowser.state()).toEqual(blankBrowser);
+      // A box that is not one shows nothing, and keeps the address for the box that is.
+      webBrowser.show('nonsense');
+      expect(made.views).toHaveLength(0);
+      expect(webBrowser.show(bounds)).toMatchObject({ address: start });
+      expect(made.views).toHaveLength(1);
+      expect(made.views[0]?.webContents.loaded).toEqual([start]);
+      expect(children).toEqual([made.views[0]]);
+      expect(made.views[0]?.visible.at(-1)).toBe(true);
+    });
+
+    it('opens once: the page shown again, or the first tab closed, leaves no page of it', () => {
+      const { webBrowser } = starting();
+      webBrowser.show(bounds);
+      webBrowser.hide();
+      webBrowser.show(bounds);
+      expect(made.views).toHaveLength(1);
+      expect(made.views[0]?.webContents.loaded).toEqual([start]);
+
+      const id = webBrowser.state().activeTab;
+      webBrowser.closeTab(id);
+      // The last tab stays, with no page, and showing the page again does not open the address.
+      expect(webBrowser.state().tabs).toHaveLength(1);
+      expect(webBrowser.state().address).toBe('');
+      webBrowser.hide();
+      webBrowser.show(bounds);
+      expect(webBrowser.state().address).toBe('');
+    });
+
+    it('is not in a tab that is added, which is blank', () => {
+      const { webBrowser } = starting();
+      webBrowser.show(bounds);
+      webBrowser.newTab();
+      const state = webBrowser.state();
+      expect(state.tabs).toHaveLength(2);
+      expect(state.address).toBe('');
+      expect(made.views).toHaveLength(1);
+    });
+
+    it('gives the first tab to a link that was handed over before, and opens nothing of its own', () => {
+      const { webBrowser } = starting();
+      webBrowser.open('https://example.com/handed');
+      webBrowser.show(bounds);
+      expect(webBrowser.state().tabs).toHaveLength(1);
+      expect(webBrowser.state().address).toBe('https://example.com/handed');
+      expect(made.views).toHaveLength(1);
+      expect(made.views[0]?.webContents.loaded).toEqual(['https://example.com/handed']);
+    });
+
+    it('lets a link that is handed over after it open in a tab of its own', () => {
+      const { webBrowser } = starting();
+      webBrowser.show(bounds);
+      webBrowser.open('https://example.com/handed');
+      expect(webBrowser.state().tabs).toHaveLength(2);
+      expect(made.views.map((view) => view.webContents.loaded)).toEqual([
+        [start],
+        ['https://example.com/handed'],
+      ]);
+    });
+  });
+
   describe('its session', () => {
     it('is the browser’s own, kept on disk, and shared by every tab', () => {
       const { webBrowser } = opened();

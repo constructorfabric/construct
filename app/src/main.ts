@@ -113,6 +113,7 @@ import {
   WEB_BROWSER_SELECT_TAB_CHANNEL,
   WEB_BROWSER_SHOW_CHANNEL,
   WEB_BROWSER_STEP_CHANNEL,
+  browserStartAddress,
 } from './web-browser';
 import { WebBrowser } from './web-browser-view';
 import { FileBookmarks } from './bookmarks';
@@ -513,11 +514,13 @@ function startApp(): void {
     });
     ipcMain.handle(LINK_PANEL_GET_CHANNEL, () => linkPanel.state());
     // The Browser page is the app's own browser: its pages are made when an address first opens in a
-    // tab, and they keep running while another page of the app is open.
+    // tab, and they keep running while another page of the app is open. Its first tab opens the
+    // start address when the page is first shown; a tab added after that has no page.
     const webBrowser = new WebBrowser(
       () => mainWindow,
       new FileBookmarks(path.join(app.getPath('userData'), 'browser-bookmarks.json')),
       chrome,
+      browserStartAddress(process.env),
     );
     ipcMain.handle(WEB_BROWSER_SHOW_CHANNEL, (_event, bounds: unknown) => webBrowser.show(bounds));
     ipcMain.handle(WEB_BROWSER_HIDE_CHANNEL, () => {
