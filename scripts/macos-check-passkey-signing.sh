@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks that a signed Construct Browser app can use native passkeys: its main program carries the entitlements
-# of the team and the provisioning profile inside the app allows them, and nothing else in the app carries them.
+# of the team and the provisioning profile inside the app allows them, nothing else in the app carries them, and with
+# the browser entitlement the native module of the system's passkeys is in the app and signed by the team.
 # It fails the signed release job when the build was made without the profile or without the entitlements,
 # before the disk image is signed and uploaded, because such an app is notarized and shipped without Touch ID
 # passkeys, or macOS refuses to start it, and nobody finds out until a person tries.
@@ -34,7 +35,7 @@ case "${MAC_BROWSER_PASSKEY_ENTITLEMENT:-}" in
   '' | 0 | false | FALSE | False) browser=false ;;
   *) fail "MAC_BROWSER_PASSKEY_ENTITLEMENT is '$MAC_BROWSER_PASSKEY_ENTITLEMENT', and it has to be 1 or 0" ;;
 esac
-for tool in codesign plutil security jq openssl shasum; do
+for tool in codesign plutil security jq openssl shasum lipo; do
   command -v "$tool" >/dev/null || fail "$tool is not installed"
 done
 
@@ -120,8 +121,23 @@ else
   ok 'the browser entitlement is off, and the signature has none'
 fi
 
+# --- the native module of the system's passkeys, which only a build with the browser entitlement is for: without
+# it the entitlement is in the signature and nothing in the app uses it, and a module that another team signed
+# is one that the hardened runtime refuses to load.
+module="$app/Contents/Resources/passkeys.node"
+if [ "$browser" = true ]; then
+  [ -s "$module" ] || fail "The app has no Contents/Resources/passkeys.node, the native module of the system's passkeys: the build could not make it, or the package did not take it in"
+  archs=$(lipo -archs "$module" 2>/dev/null) || fail 'passkeys.node is not a program that macOS can load'
+  [[ " $archs " == *' arm64 '* && " $archs " == *' x86_64 '* ]] \
+    || fail "passkeys.node is built for: $archs, and it has to be for arm64 and x86_64"
+  module_team=$(codesign -d --verbose=2 "$module" 2>&1 | sed -n 's/^TeamIdentifier=//p') || true
+  [ "$module_team" = "$team" ] \
+    || fail "passkeys.node is signed by team '${module_team:-none}', and the hardened runtime loads only one signed by $team"
+  ok "the native module of the system's passkeys is in the app, universal and signed by $team"
+fi
+
 # --- no other program carries them: a helper or the agent that did would hold the keychain group too
-others=("$app/Contents/Resources/construct-agent")
+others=("$app/Contents/Resources/construct-agent" "$module")
 while IFS= read -r helper; do
   others+=("$helper")
 done < <(find "$app/Contents/Frameworks" -maxdepth 1 -name '*.app' 2>/dev/null)

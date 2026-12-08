@@ -61,6 +61,34 @@ jobs:
       - name: Test the check of the passkey entitlements that the signed release runs
         run: scripts/test-macos-check-passkey-signing.sh
 
+  passkeys-module:
+    name: macOS passkeys module
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Build the native module of the system's passkeys
+        run: npm run build:passkeys
+      - name: Load it and ask what this Mac and this build can do
+        # An unsigned build has no browser entitlement, so the module has to say so and take no request.
+        run: |
+          node -e "
+            const status = JSON.parse(require('./native/build/passkeys.node').status());
+            console.log(status);
+            if (typeof status.platformApi !== 'boolean' || status.entitled !== false) process.exit(1);
+          "
+
   cfs-validate:
     name: cfs validate
     runs-on: ubuntu-22.04
