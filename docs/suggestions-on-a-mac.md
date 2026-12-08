@@ -46,9 +46,9 @@ printf 'suggestion-preview {"id":"<id>","option":"instruct","instruction":"<what
 ```
 
 `<id>` is the 16 characters in the `id` field of a suggestion. The `option` is one of `do_it`,
-`create_task`, `add_item`, `implement` and `dismiss`; a suggestion lists the ones it has in `choices`. A sixth
-value, `instruct`, is in no `choices`: it is the option of what you type for a suggestion whose `choices`
-hold nothing to run, and it is the only one that takes an `instruction` (the other options take none, and
+`create_task`, `add_item`, `implement`, `log_time` and `dismiss`; a suggestion lists the ones it has in
+`choices`. A seventh value, `instruct`, is in no `choices`: it is the option of what you type for a
+suggestion whose `choices` hold nothing to run, and it is the only one that takes an `instruction` (the other options take none, and
 `instruct` needs one). The instruction is up to 4000 characters, as is a reply. A link in it counts as a link
 of the request for the folder the run uses, so `suggestion-preview` with the words typed so far says
 where they would run. A suggestion that has an option to run does not take one, and one that has a finished
@@ -293,6 +293,58 @@ Before a run, `suggestion-preview` shows the prompt parts of an option. The sect
 usually works** is in the prompt only when the agent has saved preferences of the person. On the Mac of
 the run it was not: the preview said "No preferences saved yet.", so the runs above had no such section. The
 runs were not stopped for it, and no full read of the person's history was started to fill it.
+
+## Log my time
+
+The Time tracker holds the time of your sessions by ticket. **Log my time** puts that time in your own
+tracker, with your own Claude Code: the run uses the time tool of the tracker connector you have set up
+there (YouTrack, Jira, Linear, GitHub or any other that has one). Construct names no tracker and sends
+nothing to one; the prompt only says "your tracker".
+
+It is a suggestion like the others. It stands in New as **Log your time since 8 Dec 00:00**, with the options
+**Log it** and **Dismiss**, and it goes through In progress and Done like any card: you can reply to the run
+and continue it in Claude. It has no quote and no session behind it, and it says nothing of the time (no
+tickets, no minutes), so nothing on it can be out of date. The date is frozen when the card is made.
+
+**When it appears.** The agent looks at the Time tracker's numbers whenever its own loop wakes, at most once
+in 5 minutes: a plain sum, with no model and no reading of chats. When the time on tickets since the date of
+the next card adds up to 30 minutes (`MIN_TICKET_MINUTES`) and no such card is open or running, it makes the
+card. Time with no ticket does not count. There is one card at a time.
+
+**The date it counts from.** The end of the last run that put everything in the tracker; or the moment you
+dismissed a card, if that is later; with neither, the start of today. It never goes back more than 31 days.
+A run says whether it put everything in with a last line, `Logged: all`, `Logged: partly` or
+`Logged: nothing`, which the page does not show. Only `all` moves the date on; after a run that logged part of
+it, or failed, the next card starts where the last one did, and the minutes are counted again.
+
+**What a run does.** Press Log it, and the run is given the numbers up to the moment it starts, for each ticket
+and day: the day's total in the Time tracker, and the part since the date. It says what it is about to log
+before it calls any tool, reads what your tracker already holds for each ticket and day, and adds only the
+minutes that are missing (the day's total less what is logged there, whoever logged it). A second press
+cannot double anything, and what you logged by hand counts. It never edits or deletes a work item. Time
+with no ticket is listed in the report as left out. The report says what was logged where, what was skipped
+and why. Whether the tracker call really succeeds depends on your connector; this was not run against a real
+tracker.
+
+Minutes are summed first and rounded once, to whole minutes, per ticket and day. A day is a day in your zone;
+a stretch over midnight is split between two days.
+
+**Where it runs.** In the folder the agent picks for any run without a link (the folder where most of your
+sessions of the last 7 days ended), so the tracker connector has to be one that Claude Code has there:
+a connector of your own user is. A connector set up only in another project's folder is not.
+
+**The button.** The Time tracker's page has a **Log my time** button, a shortcut to that card. It runs the
+open card; or it makes the card on the spot, for any time on a ticket, when none is open; or it says
+"Nothing to log since 8 Dec 00:00". It shows Logging while the run goes and the first line of the report when
+it is done, the same state the card shows.
+
+To try it from a shell:
+
+```sh
+# the card, made now if there is time to log, or the reason why not
+printf 'suggestion-time-card\n' | nc -U "$sock"
+printf 'suggestion-run {"id":"<id>","option":"log_time"}\n' | nc -U "$sock"
+```
 
 ## Notes on the run
 

@@ -113,6 +113,13 @@ pub const IMPLEMENT: &str = "implement";
 /// The run of what the person typed for a suggestion that offers nothing to run. It is no option of
 /// any suggestion and has no label: the answerer cannot name it, and the run records it.
 pub const INSTRUCT: &str = "instruct";
+/// The option of a Log my time suggestion: put the time the Time tracker holds in the person's own
+/// tracker. The host makes the suggestion, so it is not among the names the finder may give
+/// ([`label_of`] does not know it).
+pub const LOG_TIME: &str = "log_time";
+/// What the `source` of a Log my time suggestion is: it is made from the Time tracker's numbers,
+/// not found in a record, so it has no session and no quote.
+pub const TIME_TRACKER: &str = "time-tracker";
 
 /// The label the person sees for an option, or `None` for a name that is no option.
 #[must_use]
@@ -195,6 +202,22 @@ pub struct Seen {
     pub time: String,
 }
 
+/// What a Log my time suggestion is about: the moment its period starts, and where the next one
+/// starts. The time itself is not kept here: a run counts it from the Time tracker when it starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeLog {
+    /// Where the period starts (RFC 3339, in the person's zone), frozen when the suggestion is made.
+    pub since: String,
+    /// The moment the last run counted the time up to; empty until a run starts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub until: String,
+    /// Where the next suggestion starts, once this one is settled: the moment a run counted up to
+    /// when it put everything in the tracker, or the moment the person dismissed it. Empty until
+    /// then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next: String,
+}
+
 /// A thing of the person's profile a suggestion is about, by its id there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
@@ -233,6 +256,9 @@ pub struct Suggestion {
     /// The task of the tracker this is about, once there is one: a run made it, or it was seen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<Task>,
+    /// The time a Log my time suggestion logs: set by the host only, never found in the records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_log: Option<TimeLog>,
     #[serde(default)]
     pub state: State,
     /// The last run of an option on this suggestion, if one was started.
@@ -785,6 +811,93 @@ impl Suggestions {
         .map(|_| ())
     }
 
+    /// Notes the moment a run of the Log my time suggestion `id` counted the time up to. Returns
+    /// whether it is one.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn time_counted(&self, id: &str, until: &str) -> io::Result<bool> {
+        let epoch = self.epoch();
+        self.change(epoch, id, |s| match s.time_log.as_mut() {
+            Some(log) => {
+                until.clone_into(&mut log.until);
+                true
+            }
+            None => false,
+        })
+    }
+
+    /// Notes that the next Log my time suggestion starts at `at` (RFC 3339), because of this one:
+    /// the person dismissed it, or a run put all of it in the tracker (then `at` is `None`, and
+    /// the moment the run counted up to is where the next one starts). Returns whether anything
+    /// changed.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn time_settled(&self, id: &str, at: Option<&str>) -> io::Result<bool> {
+        let epoch = self.epoch();
+        self.change_with(epoch, id, true, |s| {
+            let Some(log) = s.time_log.as_mut() else {
+                return false;
+            };
+            let at = at.unwrap_or(&log.until);
+            if at.is_empty() || at == log.next {
+                return false;
+            }
+            at.clone_into(&mut log.next);
+            true
+        })
+    }
+
+    /// The latest moment a Log my time suggestion says the next one starts at; `None` when none
+    /// does.
+    #[must_use]
+    pub fn time_next(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        lock(&self.inner)
+            .list
+            .iter()
+            .filter_map(|s| s.time_log.as_ref())
+            .filter_map(|log| chrono::DateTime::parse_from_rfc3339(&log.next).ok())
+            .max()
+    }
+
+    /// Forgets the Log my time suggestions that are out of sight or done, but the `keep` newest
+    /// of them: one is made for each time the person logs, and the file holds a few hundred. The
+    /// newest hold where the next one starts.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn forget_old_time_logs(&self, keep: usize) -> io::Result<()> {
+        let mut inner = lock(&self.inner);
+        let settled = |s: &Suggestion| s.time_log.is_some() && s.state != State::Open;
+        let surplus = inner
+            .list
+            .iter()
+            .filter(|s| settled(s))
+            .count()
+            .saturating_sub(keep);
+        if surplus == 0 {
+            return Ok(());
+        }
+        let mut gone = surplus;
+        let next: Vec<Suggestion> = inner
+            .list
+            .iter()
+            .filter(|s| {
+                if gone > 0 && settled(s) {
+                    gone -= 1;
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect();
+        self.write(&next)?;
+        inner.list = next;
+        Ok(())
+    }
+
     /// Notes that the open or held suggestion `id` is about `task`, when it has none yet: its options then
     /// offer Implement it and not Create a task. Returns whether it was changed.
     ///
@@ -943,6 +1056,7 @@ mod tests {
             links: Vec::new(),
             facts: Vec::new(),
             task: None,
+            time_log: None,
             state,
             run: run.map(|status| Run {
                 option: DO_IT.into(),

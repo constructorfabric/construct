@@ -881,6 +881,10 @@ mod unix {
                 || error_response("suggestions are not available"),
                 Suggester::all_line,
             ),
+            ("suggestion-time-card", _) if argument.is_empty() => shared.suggest.map_or_else(
+                || error_response("suggestions are not available"),
+                Suggester::time_card_line,
+            ),
             ("suggestion-preview", _) => shared.suggest.map_or_else(
                 || error_response("suggestions are not available"),
                 |s| s.preview_line(argument),

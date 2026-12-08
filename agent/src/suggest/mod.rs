@@ -56,6 +56,7 @@ pub mod profile;
 pub mod progress;
 pub mod run;
 pub mod store;
+pub mod time_log;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
@@ -78,8 +79,8 @@ use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
 use store::{
-    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, INSTRUCT, Kind, Link, Put,
-    Seen, State, Suggestion, Suggestions, Task, label_of, with_task,
+    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, INSTRUCT, Kind, LOG_TIME, Link,
+    Put, Seen, State, Suggestion, Suggestions, Task, label_of, with_task,
 };
 
 /// The most turns waiting for a pass; the oldest go first when more come.
@@ -227,6 +228,12 @@ struct Inner {
     /// How many passes are looking now: what they give the answerer is out of the queue, so a
     /// presence leaves its release to the end of the pass.
     looking: std::sync::atomic::AtomicUsize,
+    /// The Time tracker, when the host has one: the numbers of the suggestion Log my time.
+    tracked: std::sync::OnceLock<Arc<dyn time_log::Tracked>>,
+    /// Lets one look at the Time tracker at a time.
+    time_gate: std::sync::Mutex<()>,
+    /// When the look that comes on its own was last made.
+    time_checked: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 /// The most places the presence remembers.
@@ -333,6 +340,9 @@ struct Job<'a> {
     /// What the run is for: an option, the work of the task the suggestion has, or the words the
     /// person typed.
     work: run::Work<'a>,
+    /// For Log my time, the moment its numbers were counted up to: kept on the suggestion when the
+    /// run begins.
+    counted: Option<String>,
 }
 
 /// The argument of `suggestion-reply`.
@@ -395,6 +405,9 @@ impl Suggester {
                 presence: std::sync::Mutex::new(VecDeque::new()),
                 released_by_presence: std::sync::atomic::AtomicUsize::new(0),
                 looking: std::sync::atomic::AtomicUsize::new(0),
+                tracked: std::sync::OnceLock::new(),
+                time_gate: std::sync::Mutex::new(()),
+                time_checked: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -768,7 +781,7 @@ impl Suggester {
             return outcome;
         }
         outcome.asked = batch.len();
-        let known = inner.store.all();
+        let known = self.known();
         let things = self.things().await;
         let names = self.names().await;
         let answer = inner
@@ -820,6 +833,17 @@ impl Suggester {
             .retain(|item| is_the_persons(item, &names));
         self.keep(epoch, &batch, &known, &things, found, &mut outcome);
         outcome
+    }
+
+    /// The suggestions the finder knows, in any state: all but the ones the host makes itself
+    /// (Log my time), which the finder does not see, settle or repeat.
+    fn known(&self) -> Vec<Suggestion> {
+        self.inner
+            .store
+            .all()
+            .into_iter()
+            .filter(|s| s.time_log.is_none())
+            .collect()
     }
 
     /// The id of a found suggestion. The same task is the same thread, whoever named it; else the
@@ -1048,6 +1072,7 @@ impl Suggester {
                 links,
                 facts: facts_from(&item.facts),
                 task: task.clone(),
+                time_log: None,
                 also: Vec::new(),
                 choices: choices(&item.options, task.as_ref()),
                 state,
@@ -1097,13 +1122,15 @@ impl Suggester {
         }
         // The verdicts come after the items: a request seen again in a second window has that
         // window among its places by now, and the verdicts judge the suggestions as they are.
-        self.settle_verdicts(epoch, batch, &store.all(), found.done, &again, outcome);
+        self.settle_verdicts(epoch, batch, &self.known(), found.done, &again, outcome);
     }
 
     /// Wakes every [`Config::every`] and runs a pass when records are waiting, for ever.
     pub async fn run(self) {
         loop {
             tokio::time::sleep(self.inner.config.every).await;
+            // The Time tracker is looked at as often as it is worth, whatever the records hold.
+            self.time_log_tick();
             // Only a pass with records waiting, or a release to count, is one: a quiet minute is
             // no pass, so the short pause costs nothing and fills no history.
             if lock(&self.inner.queue).is_empty()
@@ -1171,6 +1198,10 @@ impl Suggester {
             .find(|c| c.id == option)
             .filter(|c| c.id != ADD_ITEM && c.id != DISMISS)
             .ok_or("this option does not run the agent")?;
+        // The numbers of Log my time are counted when the run starts, not when it was offered.
+        if option == LOG_TIME {
+            return self.run_log_time(&suggestion, context, agent).await;
+        }
         let folder =
             run::choose_folder(&suggestion, option, context).ok_or("no folder to work in")?;
         let implement = option == IMPLEMENT;
@@ -1191,6 +1222,7 @@ impl Suggester {
             } else {
                 run::Work::Option
             },
+            counted: None,
         };
         self.start(&suggestion, &job, context, agent).await
     }
@@ -1230,6 +1262,7 @@ impl Suggester {
             folder,
             instruction: run::person_instruction(text),
             work: run::Work::Typed(text),
+            counted: None,
         };
         self.start(&suggestion, &job, context, agent).await
     }
@@ -1283,7 +1316,11 @@ impl Suggester {
             began: false,
         };
         match self.inner.store.begin_run(id, started.clone()) {
-            Ok(store::Begin::Started) => {}
+            Ok(store::Begin::Started) => {
+                if let Some(until) = &job.counted {
+                    let _ = self.inner.store.time_counted(id, until);
+                }
+            }
             Ok(store::Begin::Busy) => return Err("a run is going on this suggestion".into()),
             Ok(store::Begin::Finished) => {
                 return Err("this suggestion has a finished run; reply to it".into());
@@ -1338,11 +1375,14 @@ impl Suggester {
         let before = run.status;
         let finished = before == store::RunStatus::Done;
         let mut guard = RunGuard::new(self, id, before, run.message.clone(), progress.clone());
-        let prompt = if finished {
+        let mut prompt = if finished {
             run::reply_prompt(reply)
         } else {
             run::continue_prompt(reply)
         };
+        if run.option == LOG_TIME {
+            prompt = format!("{prompt}\n\n---\n\n{}", time_log::REPLY_END);
+        }
         let outcome = agent
             .resume(
                 &run.session,
@@ -1708,15 +1748,29 @@ impl Suggester {
         outcome: Result<run::Report, String>,
         began: bool,
     ) -> Result<store::Run, String> {
+        // The last line of a report of Log my time says whether everything is in the tracker.
+        let logs_time = run.option == LOG_TIME;
+        let mut logged_all = false;
         // The last line of a report may name the task the run made; it goes on the suggestion.
         let (status, message, skills, task) = match outcome {
             Ok(report) => {
-                let (task, message) = run::split_task(&report.message);
+                let message = if logs_time {
+                    let (all, rest) = time_log::split_logged(&report.message);
+                    logged_all = all;
+                    rest
+                } else {
+                    report.message
+                };
+                let (task, message) = run::split_task(&message);
                 (store::RunStatus::Done, message, report.skills, task)
             }
             Err(reason) => (store::RunStatus::Failed, reason, Vec::new(), None),
         };
         self.settle_run(id, status, &message, &skills, task.as_ref(), began)?;
+        // Only a run that put everything in the tracker moves the next suggestion's date on.
+        if logged_all {
+            let _ = self.inner.store.time_settled(id, None);
+        }
         run.status = status;
         run.began |= began || status == store::RunStatus::Done;
         run.message = message;
@@ -1876,6 +1930,14 @@ impl Suggester {
                 let _ = self.stop_run(id);
                 if !done.is_listed() {
                     self.forget_progress(id);
+                }
+                // A Log my time that the person turned down is not offered again: the next one
+                // starts now.
+                if done.time_log.is_some() && done.state != State::Closed {
+                    let _ = self
+                        .inner
+                        .store
+                        .time_settled(id, Some(&self.now().to_rfc3339()));
                 }
                 suggestion_answer(&done)
             }
