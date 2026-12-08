@@ -109,6 +109,7 @@ import {
   MEMORY_VERSION_CHANNEL,
 } from './memory-protocol';
 import { offerMoveToApplications } from './move-to-applications';
+import { startNativePasskeys } from './native-passkeys';
 import { createSettingsHandlers } from './settings-calls';
 import { createPhoneHandlers } from './phone-calls';
 import {
@@ -282,6 +283,9 @@ function startApp(): void {
   });
 
   void app.whenReady().then(async () => {
+    // Touch ID passkeys, and the system's with Apple's browser entitlement, as far as the signature of this
+    // build allows; first, so that the sessions of the pages made later have the chooser (native-passkeys.ts).
+    void startNativePasskeys({ window: () => mainWindow });
     app.on('before-quit', (event) => {
       quitting = true;
       if (quitReady || (phoneShutdown === null && !phone.needsClose())) return;
