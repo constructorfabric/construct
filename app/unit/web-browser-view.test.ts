@@ -309,6 +309,51 @@ describe('the Browser page', () => {
     ]);
   });
 
+  it('says what the tab in front shows, and tells the chat every time that changes', () => {
+    const { webBrowser, contents, view } = opened('https://example.com/a');
+    const heard = vi.fn();
+    webBrowser.onChange = heard;
+    contents.url = 'https://example.com/a';
+    contents.title = 'Page A';
+    expect(webBrowser.activePage()).toEqual({ url: 'https://example.com/a', title: 'Page A' });
+    // Chromium reports a title and an address as each arrives.
+    contents.fire('page-title-updated');
+    contents.navigate('https://example.com/b');
+    expect(heard).toHaveBeenCalledTimes(2);
+    // A new tab has no page: the tab in front shows none, and the one before it is not in front.
+    webBrowser.newTab();
+    expect(webBrowser.activePage()).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(3);
+    webBrowser.selectTab(webBrowser.state().tabs[0]?.id);
+    expect(webBrowser.activePage()).toEqual({ url: 'https://example.com/b', title: 'Page A' });
+    expect(view).toBe(made.views[0]);
+  });
+
+  it('keeps a page running while its window is hidden or covered only when the debugging port is open', () => {
+    const open = (keepRunning: boolean) => {
+      made.reset();
+      const stand = standInWindow(WEB_BROWSER_STATE_CHANNEL);
+      const webBrowser = new WebBrowser(
+        () => stand.window as never,
+        memoryBookmarks(),
+        null,
+        keepRunning,
+      );
+      webBrowser.show(bounds);
+      webBrowser.go('https://example.com/');
+      return made.views.at(-1)?.webContents.throttling;
+    };
+    expect(open(true)).toBe(false);
+    expect(open(false)).toBe(true);
+    // The default is a browser that throttles its background pages, as any browser does.
+    made.reset();
+    const stand = standInWindow(WEB_BROWSER_STATE_CHANNEL);
+    const webBrowser = new WebBrowser(() => stand.window as never, memoryBookmarks());
+    webBrowser.show(bounds);
+    webBrowser.go('https://example.com/');
+    expect(made.views.at(-1)?.webContents.throttling).toBe(true);
+  });
+
   it('keeps a page under the title it has, forgets it, and says which are kept', () => {
     const { webBrowser, sent, contents } = opened('https://example.com/a');
     contents.navigate('https://example.com/a');

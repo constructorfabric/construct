@@ -22,6 +22,15 @@ import {
 import { readAgentStatus } from './agent-socket';
 import { readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
+import {
+  BROWSER_CHAT_GET_CHANNEL,
+  BROWSER_CHAT_NPX_CHANNEL,
+  BROWSER_CHAT_SET_CHANNEL,
+} from './browser-chat-protocol';
+import { startBrowserEndpoint, openBrowserChatPort } from './browser-chat';
+import { endpointPath } from './browser-endpoint';
+import { BROWSER_CHAT_FILE, FileBrowserChat } from './browser-chat-switch';
+import { findNpx } from './npx-lookup';
 import { applyChromiumFeatures } from './chromium-features';
 import { createChatHandlers } from './chat-calls';
 import type { ChatHandlers } from './chat-calls';
@@ -160,6 +169,11 @@ function retirePhoneRenderer(): void {
 }
 
 let needsMove = false;
+// Whether the chat may use the Browser page (browser-chat.ts); the debugging port is opened, or not, at the start.
+const browserChatSwitch = new FileBrowserChat(
+  path.join(app.getPath('userData'), BROWSER_CHAT_FILE),
+);
+let browserChatPort = false;
 // A second launch has nothing to open until the first one has finished starting.
 let startupDone = false;
 // The web addresses that the system hands to the app (see web-link-handoff.ts).
@@ -508,6 +522,7 @@ function startApp(): void {
       () => mainWindow,
       new FileBookmarks(path.join(app.getPath('userData'), 'browser-bookmarks.json')),
       browserStartAddress(process.env),
+      browserChatPort,
     );
     ipcMain.handle(WEB_BROWSER_SHOW_CHANNEL, (_event, bounds: unknown) => webBrowser.show(bounds));
     ipcMain.handle(WEB_BROWSER_HIDE_CHANNEL, () => {
@@ -533,6 +548,24 @@ function startApp(): void {
       webBrowser.closeTab(id);
     });
     ipcMain.handle(WEB_BROWSER_GET_CHANNEL, () => webBrowser.state());
+    // The chat reaches the tabs through the debugging port; the agent finds it in a file that follows the active tab.
+    const endpoint = startBrowserEndpoint({
+      browser: webBrowser,
+      file: endpointPath(process.env, process.platform),
+      userData: app.getPath('userData'),
+      opened: browserChatPort,
+    });
+    browserChatSwitch.listen((enabled) => endpoint?.setPaused(!enabled));
+    app.once('will-quit', () => endpoint?.remove());
+    ipcMain.handle(BROWSER_CHAT_GET_CHANNEL, () => browserChatSwitch.enabled());
+    ipcMain.handle(BROWSER_CHAT_SET_CHANNEL, (_event, enabled: unknown) =>
+      browserChatSwitch.set(enabled),
+    );
+    // The chat runs its browser tool with `npx`, found where the agent looks for it.
+    ipcMain.handle(
+      BROWSER_CHAT_NPX_CHANNEL,
+      () => findNpx(process.env, process.platform, app.getPath('home')) !== null,
+    );
     // The handlers come first: a second launch can open a window while the dialog is up.
     if (await moveToApplications()) {
       return;
@@ -581,6 +614,12 @@ applyChromiumFeatures(app.commandLine, process.platform);
 if (started || !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  browserChatPort = openBrowserChatPort(
+    app.commandLine,
+    browserChatSwitch.enabled(),
+    process.env,
+    process.platform,
+  );
   startApp();
 }
 

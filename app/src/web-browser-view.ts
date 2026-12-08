@@ -55,6 +55,8 @@ export class WebBrowser {
   private readonly watched = new WeakSet<BrowserWindow>();
   // What the first tab opens when the page is first shown; `null` once it has, or when there is none.
   private start: string | null;
+  /** Called whenever a tab, its address or its title changes (browser-chat.ts follows it). */
+  onChange: (() => void) | null = null;
 
   /**
    * `start` is the address the first tab opens the first time the page is shown, so it is not
@@ -65,6 +67,8 @@ export class WebBrowser {
     private readonly window: () => BrowserWindow | null,
     private readonly bookmarks: Bookmarks,
     start: string | null = null,
+    /** The debugging port is open (browser-chat.ts): a page keeps running when its window is hidden. */
+    private readonly keepRunning = false,
   ) {
     this.start = start;
     this.active = this.addTab();
@@ -75,6 +79,16 @@ export class WebBrowser {
         callback();
       }
     });
+  }
+
+  /** The page of the tab in front, as an address and a title; `null` when that tab has no page. */
+  activePage(): { url: string; title: string } | null {
+    const page = this.active.page;
+    if (!page.isOpen()) {
+      return null;
+    }
+    const { address, title } = page.navigation();
+    return { url: address, title };
   }
 
   state(): WebBrowserState {
@@ -355,6 +369,11 @@ export class WebBrowser {
 
   private configurePage(tab: Tab, contents: WebContents): void {
     tab.contentsId = contents.id;
+    // A tool that clicks in a page waits for a frame to draw: with the port open a page keeps
+    // running when its window is hidden or covered.
+    if (this.keepRunning) {
+      contents.setBackgroundThrottling(false);
+    }
     watchPasskeyRequests(contents, (waiting) => {
       this.setPasskeyWaiting(tab, waiting);
     });
@@ -413,6 +432,7 @@ export class WebBrowser {
   }
 
   private publish(): void {
+    this.onChange?.();
     const window = this.window();
     if (window !== null && !window.isDestroyed()) {
       window.webContents.send(WEB_BROWSER_STATE_CHANNEL, this.state());

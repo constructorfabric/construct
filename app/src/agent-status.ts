@@ -2,6 +2,7 @@ import { isCount, isRecord } from './agent-json';
 import { isHarness } from './agent-settings';
 import type { Harness, ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
+import type { BrowserChatApi } from './browser-chat-protocol';
 import type { ClaudeMemoryApi } from './claude-memory-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
@@ -112,6 +113,7 @@ export type AgentStatus =
   | { readonly state: 'unknown'; readonly reason: string; readonly startAtLogin: StartAtLogin };
 
 export type ConstructAgentApi = ModelSettingsApi &
+  BrowserChatApi &
   ChatApi &
   ClaudeMemoryApi &
   DashboardApi &

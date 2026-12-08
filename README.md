@@ -191,6 +191,51 @@ makes itself the default. A link that the system opens with the app opens in the
 the window up front, whatever page the app was on; on Windows and Linux a link given as an argument of a second launch does
 the same. Apple grants its browser entitlement for passkeys only to an app that is a web browser.
 
+### The chat in the Browser page
+
+The chat can read the tabs of the Browser page, take screenshots of them, and click, type, scroll and navigate in them,
+with an existing browser tool and none of the app's own: the app opens Chromium's debugging port on `127.0.0.1` (a
+random one) and the chat's Claude Code is given the `chrome-devtools-mcp` server for it. It works with the window hidden
+or behind another one, and needs no extra system permission. Settings, Model, "Let the chat use the Browser page" is the
+switch. It is on by default; the port is opened when the app starts, so a change applies after the app starts again.
+
+Only the chat on Claude Code has the Browser. The chat on My model (the one with an API key) does not yet. The server is
+not shipped with the app: `npx` fetches `chrome-devtools-mcp` at its pinned version the first time the chat uses it, so it
+needs Node and the network. The agent looks for `npx` on `PATH`, then in `~/.local/bin`, `~/.claude/local`,
+`~/.npm-global/bin`, `~/.volta/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. Without it the
+chat silently has no browser server; the Settings row says so when the app does not find `npx` either.
+
+The port is written in `browser-endpoint.json`, next to the agent's socket (`$TMPDIR/construct/` on macOS,
+`$XDG_RUNTIME_DIR/construct/` on Linux; there is no file on Windows, where the agent does not run yet), a file that only
+you can read, in a folder that only you can enter. It says the port, the path of the browser on that port and the tab in
+front, and goes with the app:
+
+```json
+{
+  "port": 54321,
+  "ws": "/devtools/browser/0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+  "active": { "url": "https://example.com/", "title": "Example" }
+}
+```
+
+`ws` is the second line of Chromium's own `DevToolsActivePort` file in the app's data folder, which is new at each start
+of the app: a program that reads the port can ask `http://127.0.0.1:<port>/json/version` and check that its
+`webSocketDebuggerUrl` ends with it, to know the port is this app's. `active` is `null` when the tab in front has no page;
+its address is cut at 500 characters and its title at 200 (with `...`), and it follows the tab at most a second late.
+The file is there once the port answers, which can take a few seconds after the app starts. Where the app opens no port,
+on Windows, the Settings page has no such switch. Any other agent that speaks MCP (Claude Code, Codex, OpenCode) is
+pointed at the same port with the same entry, once the port is read from that file:
+
+```sh
+npx -y chrome-devtools-mcp@1.15.0 --browser-url http://127.0.0.1:<port> --no-usage-statistics --no-performance-crux
+```
+
+The `new_page` tool is not supported by the Browser page (open an address in a tab that is there, with `navigate_page`);
+the other tools list the tabs, read a page, take a snapshot or a screenshot, and click, fill, press keys and wait.
+
+One security fact: an open debugging port can be reached by any program on this computer, and it controls every page of the
+app, its own window included. That is accepted for now; turn the switch off to have no port.
+
 ## The Glasshouse page
 
 The Glasshouse page of the app, and of the iPhone and Android apps, opens `https://studio-test.cfabric.org/` with no
