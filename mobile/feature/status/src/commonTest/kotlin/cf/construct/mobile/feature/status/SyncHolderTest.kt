@@ -199,15 +199,88 @@ class SyncHolderTest {
             assertTrue(seen.isEmpty(), "the notice is not announced again by a check that finds the same")
             assertEquals(SyncNotice.NotReachable, holder.state.value.notice)
 
-            // It works again: the notice goes, and a later loss is told again.
+            // It works again: the notice says the copy is up to date for a few seconds, and a later loss is told again.
             syncer.result = SyncResult.Done
             advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(SyncNotice.JustSynced, holder.state.value.notice)
+            advanceTimeBy(3.seconds)
             runCurrent()
             assertEquals(SyncNotice.None, holder.state.value.notice)
             syncer.result = SyncResult.Missed(ComputerLink.Unreachable)
             advanceTimeBy(60.seconds)
             runCurrent()
             assertEquals(SyncNotice.NotReachable, holder.state.value.notice)
+        }
+
+    @Test
+    fun theFirstCheckThatWorksAfterANoticeOfALostComputerSaysUpToDateWithTheNewTime() =
+        runTest {
+            val syncer = FakeSyncer()
+            syncer.result = SyncResult.Missed(ComputerLink.Unreachable)
+            val holder = holder(syncer)
+            holder.setForeground(true)
+            runCurrent()
+            assertEquals(SyncNotice.NotReachable, holder.state.value.notice)
+            assertEquals("2026-11-10T12:00:00Z", holder.state.value.lastSyncedAt)
+            val seen = watch(holder)
+            runCurrent()
+            seen.clear()
+
+            syncer.result = SyncResult.Done
+            syncer.record = syncer.record.copy(syncedAt = "2026-11-10T12:07:00Z")
+            advanceTimeBy(60.seconds)
+            runCurrent()
+
+            assertEquals(SyncNotice.JustSynced, holder.state.value.notice)
+            assertEquals("2026-11-10T12:07:00Z", holder.state.value.lastSyncedAt)
+            assertTrue(seen.none { it.notice == SyncNotice.Syncing }, "nobody waits for this check")
+            advanceTimeBy(3.seconds)
+            runCurrent()
+            assertEquals(SyncNotice.None, holder.state.value.notice)
+        }
+
+    @Test
+    fun aSyncThatBringsTheComputerBackWhileItIsTheFirstCopyIsToldByTheFirstCopyScreenOnly() =
+        runTest {
+            val syncer = FakeSyncer(SyncRecord(computer = "A"))
+            syncer.result = SyncResult.Missed(ComputerLink.Unreachable)
+            val holder = holder(syncer)
+            holder.setForeground(true)
+            runCurrent()
+            assertEquals(SyncNotice.NotReachable, holder.state.value.notice)
+            assertNotNull(holder.state.value.firstCopy)
+            val seen = watch(holder)
+            runCurrent()
+            seen.clear()
+
+            // The copy is whole only when the sync is done, as a real sync stores it.
+            syncer.result = SyncResult.Done
+            syncer.after = {
+                syncer.record = SyncRecord(computer = "A", firstCopyDone = true, syncedAt = "2026-11-10T12:07:00Z")
+            }
+            advanceTimeBy(60.seconds)
+            runCurrent()
+
+            assertNull(holder.state.value.firstCopy)
+            assertEquals(SyncNotice.None, holder.state.value.notice)
+            assertTrue(seen.none { it.notice == SyncNotice.JustSynced }, "the loading screen is not also a banner")
+        }
+
+    @Test
+    fun aCheckThatIsCutWhileTheComputerIsNotReachableKeepsTheNotice() =
+        runTest {
+            val syncer = FakeSyncer()
+            syncer.result = SyncResult.Missed(ComputerLink.Unreachable)
+            val holder = holder(syncer)
+            holder.setForeground(true)
+            runCurrent()
+
+            syncer.result = SyncResult.Cut
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(SyncNotice.NotReachable, holder.state.value.notice)
+            assertEquals("2026-11-10T12:00:00Z", holder.state.value.lastSyncedAt)
         }
 
     @Test

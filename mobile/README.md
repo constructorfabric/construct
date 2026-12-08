@@ -686,7 +686,9 @@ Android app are not one list, so it stays while a page scrolls. "Up to date. Syn
 The holder runs a sync when
 the app comes to the front, every minute while it
 stays there, and when a person asks for one. It says "syncing" and "just synced" only for a sync the person
-waits for, and "not reachable" once when the computer stops answering. A sync that is cut shows no notice and
+waits for, and "not reachable" once when the computer stops answering; "not reachable" stays, with the time of the
+last sync, until a sync works, and that sync, a check too, says "Up to date. Synced just now." for a few seconds,
+so the person reads that the copy has caught up. A sync that is cut shows no notice and
 leaves "last synced" where it was. The other link states (not paired, no network permission, a pairing that
 cannot be opened, an app or a computer to update) are the Computer page's to show.
 
