@@ -245,7 +245,7 @@ export interface SuggestionsApi {
 
 /**
  * The suggestion Log my time, as the agent answers to the button of the Time tracker, or why there
- * is none ("Nothing to log since 5 Dec 10:15").
+ * is none ("Nothing to submit since 5 Dec 10:15").
  */
 export type TimeCardResult =
   | { readonly ok: true; readonly id: string; readonly running: boolean }

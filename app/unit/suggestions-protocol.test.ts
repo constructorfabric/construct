@@ -705,7 +705,7 @@ const logMyTime = (
   id,
   kind: 'request',
   from: '',
-  what: 'Log your time since 5 Dec 10:15',
+  what: 'Submit spent time since 5 Dec 10:15',
   line: 'Puts the tracked time in your tracker.',
   source: 'time-tracker',
   session: '',
@@ -713,7 +713,7 @@ const logMyTime = (
   quote: '',
   choices: [
     { id: 'dismiss', label: 'Dismiss', does: 'Hides it.' },
-    { id: 'log_time', label: 'Log it', does: 'Logs it.' },
+    { id: 'log_time', label: 'Submit it', does: 'Submits it.' },
   ],
   state,
   time_log: {
@@ -725,7 +725,7 @@ const logMyTime = (
   ...(run === undefined ? {} : { run }),
 });
 
-describe('the suggestion Log my time', () => {
+describe('the suggestion Submit spent time', () => {
   it('is read with no quote and no session to go on in', () => {
     const [card] = read(logMyTime('open'));
     expect(card?.source).toBe(TIME_TRACKER_SOURCE);
@@ -775,7 +775,7 @@ describe('the suggestion Log my time', () => {
     expect(other && 'pending' in other).toBe(false);
   });
 
-  it('runs its option for a period the person looked at like the option Log it', () => {
+  it('runs its option for a period the person looked at like the option Submit it', () => {
     expect(isOptionId('log_checked')).toBe(true);
     expect(chooseLine('00000000000000b1', 'log_checked')).toBe(
       `suggestion-run ${JSON.stringify({ id: '00000000000000b1', option: 'log_checked' })}`,
@@ -836,9 +836,9 @@ describe('the suggestion Log my time', () => {
     expect(
       parseTimeCardReply(JSON.stringify({ suggestion: logMyTime('open', undefined, running) })),
     ).toEqual({ ok: true, id: '00000000000000bb', running: true });
-    expect(parseTimeCardReply('{"error":"Nothing to log since 5 Dec 10:15"}')).toEqual({
+    expect(parseTimeCardReply('{"error":"Nothing to submit since 5 Dec 10:15"}')).toEqual({
       ok: false,
-      error: 'Nothing to log since 5 Dec 10:15',
+      error: 'Nothing to submit since 5 Dec 10:15',
     });
     expect(() => parseTimeCardReply('{"suggestion":{"id":"x y"}}')).toThrow();
     expect(() => parseTimeCardReply('{"nothing":1}')).toThrow();

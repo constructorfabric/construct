@@ -1994,7 +1994,7 @@ mod tests {
         card.choices = vec![
             Choice {
                 id: LOG_TIME.into(),
-                label: "Log it".into(),
+                label: "Submit it".into(),
                 does: "x".into(),
             },
             Choice {

@@ -79,10 +79,10 @@ describe('the suggestions handlers', () => {
   });
 
   it('pass on the line of why there is no time suggestion', async () => {
-    await withFakeAgent('{"error":"Nothing to log since 5 Dec 10:15"}', async (handlers) => {
+    await withFakeAgent('{"error":"Nothing to submit since 5 Dec 10:15"}', async (handlers) => {
       expect(await handlers.timeCard()).toEqual({
         ok: false,
-        error: 'Nothing to log since 5 Dec 10:15',
+        error: 'Nothing to submit since 5 Dec 10:15',
       });
     });
   });

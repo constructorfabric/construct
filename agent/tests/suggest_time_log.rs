@@ -375,7 +375,7 @@ async fn thirty_minutes_on_tickets_since_the_start_of_today_make_the_suggestion(
     let card = rig.card();
     assert_eq!(card.id, id);
     // Named by its date alone: no counts, so nothing on it can be out of date.
-    assert_eq!(card.what, "Log your time since 7 Dec 00:00");
+    assert_eq!(card.what, "Submit spent time since 7 Dec 00:00");
     // It starts yesterday, and nothing here can see what the person logged: it says so.
     assert!(card.line.contains("It starts yesterday"), "{}", card.line);
     assert!(!card.what.contains("PRJ"));
@@ -390,9 +390,9 @@ async fn thirty_minutes_on_tickets_since_the_start_of_today_make_the_suggestion(
     assert!(card.session.is_empty() && card.quote.is_empty() && card.also.is_empty());
     let options: Vec<&str> = card.choices.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(options, ["log_time", "dismiss"]);
-    // Log it says who does the work; Dismiss says the skipped time stays unlogged; and neither
+    // Log it says who does the work; Dismiss says the skipped time stays unsubmitted; and neither
     // says again what the card says.
-    assert!(card.choices[1].does.contains("stays unlogged"));
+    assert!(card.choices[1].does.contains("stays unsubmitted"));
     assert_ne!(card.choices[0].does, card.line);
     assert!(card.line.contains("task names"), "{}", card.line);
     // The lists the page and the phone read have it, with the date it was frozen at.
@@ -441,7 +441,7 @@ async fn time_on_the_number_of_an_issue_is_not_counted_and_is_left_out_of_the_ru
     assert!(told.contains("- PRJ-1: 40 min."), "{told}");
     assert!(
         told.contains(
-            "- No ticket, not logged: 2 h 30 min (\"Fix the redirect\"; \"Review the guide\")"
+            "- No ticket, not submitted: 2 h 30 min (\"Fix the redirect\"; \"Review the guide\")"
         ),
         "{told}"
     );
@@ -477,7 +477,7 @@ async fn one_suggestion_at_a_time_open_or_in_progress() {
 async fn the_button_makes_it_for_any_time_on_a_ticket_and_says_when_there_is_none() {
     let rig = Rig::new();
     let nothing: Value = serde_json::from_str(&rig.suggest.time_card_line()).unwrap();
-    assert_eq!(nothing["error"], "Nothing to log since 7 Dec 00:00");
+    assert_eq!(nothing["error"], "Nothing to submit since 7 Dec 00:00");
     rig.tracker
         .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 5.0);
     // Five minutes are too few for the check that comes on its own, and enough for the button.
@@ -492,7 +492,7 @@ async fn the_button_makes_it_for_any_time_on_a_ticket_and_says_when_there_is_non
     let made: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
         made["suggestion"]["what"],
-        "Log your time since 7 Dec 00:00"
+        "Submit spent time since 7 Dec 00:00"
     );
     assert_eq!(rig.cards().len(), 1);
     // A second press gives the one that is there.
@@ -533,7 +533,7 @@ async fn the_first_card_starts_yesterday_so_the_button_finds_the_tickets_of_yest
         .unwrap();
     let made: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
-        made["suggestion"]["what"], "Log your time since 7 Dec 00:00",
+        made["suggestion"]["what"], "Submit spent time since 7 Dec 00:00",
         "{line}"
     );
     assert_eq!(
@@ -597,7 +597,7 @@ async fn the_check_on_its_own_makes_the_first_card_from_yesterday_with_both_days
     );
     Rig::made(check(&rig.suggest, false).await.unwrap());
     let card = rig.card();
-    assert_eq!(card.what, "Log your time since 7 Dec 00:00");
+    assert_eq!(card.what, "Submit spent time since 7 Dec 00:00");
     let pending: Vec<(String, String, u32)> = card
         .time_log
         .unwrap()
@@ -624,14 +624,14 @@ async fn the_first_card_follows_the_midnight_and_a_card_that_exists_keeps_its_da
     rig.tracker
         .add("2026-12-06T20:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
     let id = Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 6 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 6 Dec 00:00");
     // The next minute is the next day, and the card keeps the date it was made with.
     rig.set_now("2026-12-08T00:00:00+01:00");
     assert_eq!(
         check(&rig.suggest, true).await.unwrap(),
         Check::Open(id.clone())
     );
-    assert_eq!(rig.card().what, "Log your time since 6 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 6 Dec 00:00");
     // A person who is dismissing it starts the next one at that moment, not at yesterday.
     let _ = rig.suggest.settle_line(&id, State::Dismissed);
     rig.set_now("2026-12-08T12:00:00+01:00");
@@ -646,7 +646,7 @@ async fn the_first_card_follows_the_midnight_and_a_card_that_exists_keeps_its_da
         35.0,
     );
     Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 8 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 8 Dec 00:00");
     assert!(!rig.card().line.contains("It starts yesterday"));
 
     // At the very midnight, the day that begins is today, and yesterday is the day that ended.
@@ -655,7 +655,7 @@ async fn the_first_card_follows_the_midnight_and_a_card_that_exists_keeps_its_da
     rig.tracker
         .add("2026-12-07T23:50:00+01:00", "PRJ-1", "Fix the export", 40.0);
     Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 7 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 7 Dec 00:00");
 }
 
 #[tokio::test]
@@ -689,7 +689,7 @@ async fn the_previous_day_is_found_over_a_change_of_the_clocks() {
     Rig::made(check(&rig.suggest, false).await.unwrap());
     let card = rig.card();
     assert_eq!(card.time_log.unwrap().since, "2026-10-25T00:00:00+02:00");
-    assert_eq!(card.what, "Log your time since 25 Oct 00:00");
+    assert_eq!(card.what, "Submit spent time since 25 Oct 00:00");
 }
 
 #[tokio::test]
@@ -724,7 +724,7 @@ async fn the_run_is_told_the_slice_of_each_ticket_and_day_and_what_to_say_first(
     );
     assert!(told.contains("- PRJ-2: 25 min."), "{told}");
     assert!(
-        told.contains("- No ticket, not logged: 20 min (\"Look at the feed\")"),
+        told.contains("- No ticket, not submitted: 20 min (\"Look at the feed\")"),
         "{told}"
     );
     // The period, from the date of the suggestion to the moment the run started.
@@ -736,17 +736,17 @@ async fn the_run_is_told_the_slice_of_each_ticket_and_day_and_what_to_say_first(
     // tracker's own connector and no other way, only the person's own items, and success only
     // when the tool says so.
     for part in [
-        "before you call any tool, say in one short message what you are about to log",
+        "before you call any tool, say in one short message what you are about to submit",
         "Say also that the comments are made from my task names",
         "Do not reach the tracker any other way",
-        "If there is no such tool, or the connection does not work, log nothing",
+        "If there is no such tool, or the connection does not work, submit nothing",
         "Only my own work items count",
         "never count, change or rely on anyone else's",
-        "Count a line as logged only when the tool reported that the work item was added",
-        "count that line as not logged",
+        "Count a line as submitted only when the tool reported that the work item was added",
+        "count that line as not submitted",
         "Never edit or delete anything in the tracker",
         "Date each work item with the day it is for",
-        "Time that has no ticket is not logged. List it as left out.",
+        "Time that has no ticket is not submitted. List it as left out.",
         "that is their go-ahead",
         "`Logged item: <ticket> <YYYY-MM-DD> <minutes>`",
         "`Logged: all`",
@@ -833,7 +833,7 @@ async fn the_next_suggestion_starts_where_a_run_that_logged_everything_counted_u
         .add("2026-12-08T11:00:00+01:00", "PRJ-1", "Fix the export", 35.0);
     let second = Rig::made(check(&rig.suggest, false).await.unwrap());
     assert_ne!(second, id);
-    assert_eq!(rig.card().what, "Log your time since 8 Dec 10:00");
+    assert_eq!(rig.card().what, "Submit spent time since 8 Dec 10:00");
     rig.run(&second, &claude).await.unwrap();
     let told = rig.told(2);
     // The 35 minutes since the date, and not the 95 of the day: what the first run logged is
@@ -883,7 +883,7 @@ async fn a_partly_run_then_a_new_suggestion_does_not_log_the_same_items_again() 
     rig.tracker
         .add("2026-12-08T11:00:00+01:00", "PRJ-1", "Fix the export", 35.0);
     let second = Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 7 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 7 Dec 00:00");
     rig.run(&second, &claude).await.unwrap();
     let told = rig.told(2);
     // 75 minutes were tracked on PRJ-1 in the period and 40 were added: 35 are left. PRJ-2 was
@@ -945,7 +945,7 @@ async fn a_ticket_that_cannot_be_logged_does_not_bring_a_new_suggestion_every_fe
     .unwrap();
     assert_eq!(
         made["suggestion"]["what"],
-        "Log your time since 7 Dec 00:00"
+        "Submit spent time since 7 Dec 00:00"
     );
     let _ = rig
         .suggest
@@ -975,7 +975,7 @@ async fn a_report_that_does_not_say_what_it_logged_makes_the_next_run_careful() 
         .add("2026-12-08T11:00:00+01:00", "PRJ-1", "Fix the export", 35.0);
     let second = Rig::made(check(&rig.suggest, false).await.unwrap());
     // The card says so, and the run is told to add a line only when it can see it is missing.
-    assert!(rig.card().line.contains("did not say what it logged"));
+    assert!(rig.card().line.contains("did not say what it submitted"));
     rig.run(&second, &claude).await.unwrap();
     let told = rig.told(2);
     assert!(
@@ -1389,9 +1389,9 @@ async fn a_dismissed_suggestion_moves_the_date_and_the_time_it_skipped_stays_out
     rig.tracker
         .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 90.0);
     let id = Rig::made(check(&rig.suggest, false).await.unwrap());
-    // Dismissing it says what it does: the time stays unlogged.
+    // Dismissing it says what it does: the time stays unsubmitted.
     let does = rig.card().choices[1].does.clone();
-    assert!(does.contains("stays unlogged"), "{does}");
+    assert!(does.contains("stays unsubmitted"), "{does}");
     rig.set_now("2026-12-08T12:00:00+01:00");
     let _ = rig.suggest.settle_line(&id, State::Dismissed);
     // What was skipped is not offered again, however much of it there is.
@@ -1406,7 +1406,7 @@ async fn a_dismissed_suggestion_moves_the_date_and_the_time_it_skipped_stays_out
         .add("2026-12-08T12:10:00+01:00", "PRJ-1", "Fix the export", 40.0);
     rig.set_now("2026-12-08T13:00:00+01:00");
     let second = Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 8 Dec 12:00");
+    assert_eq!(rig.card().what, "Submit spent time since 8 Dec 12:00");
     let claude = rig.claude(&[&Rig::report(
         "Added 40 min.",
         &[("PRJ-1", "2026-12-08", 40)],
@@ -1434,7 +1434,7 @@ async fn a_suggestion_does_not_reach_back_more_than_a_month() {
     rig.tracker
         .add("2027-02-14T09:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
     Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 15 Jan 09:00");
+    assert_eq!(rig.card().what, "Submit spent time since 15 Jan 09:00");
 }
 
 #[tokio::test]
@@ -1448,7 +1448,7 @@ async fn a_date_ahead_of_now_is_pulled_back_to_now_and_another_year_is_said() {
     // The clock goes back an hour: the date of the next one is not ahead of it.
     rig.set_now("2026-12-08T11:00:00+01:00");
     let nothing: Value = serde_json::from_str(&rig.suggest.time_card_line()).unwrap();
-    assert_eq!(nothing["error"], "Nothing to log since 8 Dec 11:00");
+    assert_eq!(nothing["error"], "Nothing to submit since 8 Dec 11:00");
     assert_eq!(
         check(&rig.suggest, false).await.unwrap(),
         Check::Nothing(at("2026-12-08T11:00:00+01:00"))
@@ -1466,7 +1466,7 @@ async fn a_date_ahead_of_now_is_pulled_back_to_now_and_another_year_is_said() {
     rig.tracker
         .add("2027-01-04T09:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
     Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 30 Dec 2026 23:30");
+    assert_eq!(rig.card().what, "Submit spent time since 30 Dec 2026 23:30");
 }
 
 #[tokio::test]
@@ -1499,7 +1499,7 @@ async fn the_start_of_today_is_the_midnight_of_the_persons_zone_whatever_the_clo
     // The first card starts at the midnight of the day before, which was +02:00 as well.
     let log = rig.card().time_log.unwrap();
     assert_eq!(log.since, "2026-10-24T00:00:00+02:00");
-    assert_eq!(rig.card().what, "Log your time since 24 Oct 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 24 Oct 00:00");
 }
 
 #[tokio::test]
@@ -1614,7 +1614,7 @@ async fn nothing_to_log_when_the_time_has_gone_by_the_time_of_the_run() {
     let error = rig.run(&id, &rig.claude(&["x"])).await.unwrap_err();
     assert_eq!(
         error,
-        "Nothing to log since 7 Dec 00:00: no time on a ticket is left to log"
+        "Nothing to submit since 7 Dec 00:00: no time on a ticket is left to submit"
     );
     // Nothing was started, so there is nothing to wait for: it is open as it was.
     assert!(rig.calls().is_empty());
@@ -1645,7 +1645,7 @@ async fn the_finder_never_sees_the_suggestion_and_no_record_settles_it() {
     let outcome = rig.suggest.pass().await;
     assert_eq!(outcome.asked, 1);
     let asked = rig.finder.asked.lock().unwrap().join("\n");
-    assert!(!asked.contains("Log your time"), "{asked}");
+    assert!(!asked.contains("Submit spent time"), "{asked}");
     assert!(!asked.contains(&id), "{asked}");
     assert_eq!(outcome.closed, 0);
     assert_eq!(rig.card().state, State::Open);
@@ -1695,7 +1695,7 @@ async fn the_agents_own_loop_looks_at_the_time_tracker_and_makes_the_suggestion_
     tokio::time::sleep(Duration::from_millis(300)).await;
     looping.abort();
     assert_eq!(rig.cards().len(), 1);
-    assert_eq!(rig.card().what, "Log your time since 7 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 7 Dec 00:00");
 }
 
 #[tokio::test]
@@ -1718,7 +1718,7 @@ async fn only_the_newest_settled_suggestions_are_kept_and_the_date_still_follows
     // The twenty before it, the one before the last, which says where the date is until the last
     // one is made, and the last one.
     assert_eq!(rig.cards().len(), 22);
-    assert_eq!(rig.card().what, "Log your time since 24 Dec 10:00");
+    assert_eq!(rig.card().what, "Submit spent time since 24 Dec 10:00");
 }
 
 #[tokio::test]
@@ -1746,7 +1746,7 @@ async fn a_period_that_is_not_all_logged_keeps_its_suggestions_whatever_is_prune
     }
     // All of the period are still there, and so is the date they are for.
     assert_eq!(rig.cards().len(), 23);
-    assert_eq!(rig.card().what, "Log your time since 7 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 7 Dec 00:00");
     // A twenty-fourth hour: the run is told 40 minutes, not the 960 of the day.
     rig.tracker
         .add("2026-12-08T23:30:00+01:00", "PRJ-1", "Fix the export", 40.0);
@@ -1873,7 +1873,7 @@ async fn a_period_older_than_a_month_keeps_its_date_and_what_it_is_unsure_of() {
     let second = Rig::made(check(&rig.suggest, false).await.unwrap());
     let card = rig.card();
     assert_eq!(card.time_log.unwrap().since, key);
-    assert_eq!(card.what, "Log your time since 10 Dec 2026 09:00");
+    assert_eq!(card.what, "Submit spent time since 10 Dec 2026 09:00");
     assert!(card.line.contains("may be in your tracker already"));
     let careful = rig.claude(&[&Rig::report("Nothing else could be seen.", &[], "nothing")]);
     rig.forget_calls();
@@ -2166,7 +2166,7 @@ async fn all_does_not_move_the_date_while_a_line_of_the_list_is_in_no_report() {
         45.0,
     );
     let second = Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 7 Dec 00:00");
+    assert_eq!(rig.card().what, "Submit spent time since 7 Dec 00:00");
     let more = rig.claude(&[&Rig::report(
         "Added the rest.",
         &[
@@ -2298,7 +2298,7 @@ async fn dismissing_a_card_whose_run_put_it_all_in_does_not_move_the_date_to_now
         "2026-12-08T10:00:00+01:00"
     );
     Rig::made(check(&rig.suggest, false).await.unwrap());
-    assert_eq!(rig.card().what, "Log your time since 8 Dec 10:00");
+    assert_eq!(rig.card().what, "Submit spent time since 8 Dec 10:00");
 }
 
 #[tokio::test]
@@ -2447,7 +2447,7 @@ async fn an_unsure_card_says_what_the_option_adds_and_the_card_lists_the_lines()
     let choice = card.choices.iter().find(|c| c.id == "log_checked").unwrap();
     assert_eq!(
         choice.label,
-        "Log all not reported, even if the tracker has it"
+        "Submit all not reported, even if the tracker has it"
     );
     assert!(
         choice.does.contains("in your tracker already"),

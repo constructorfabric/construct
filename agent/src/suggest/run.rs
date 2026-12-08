@@ -1096,14 +1096,14 @@ fn log_time_rest(out: &mut String, suggestion: &Suggestion, uses: &Uses) {
     let _ = write!(
         out,
         "\n\n## How to work\n\n\
-         The person pressed Log it on \"{}\": that is their go-ahead to log exactly the time \
-         listed above in their own tracker, and nothing else. Change nothing but the time of the \
-         tickets listed. The minutes listed are final: a saved preference above about rounding or \
-         changing the time you log does not apply to this run. Do not stop to ask the person for \
-         approval; make the reasonable choice and say it. End with a short final report: for each \
-         ticket and day, how many minutes you added and to which ticket, what you skipped and why, \
-         and the time that was left out because it has no ticket. That report is the only thing \
-         the person is shown. {}\n",
+         The person pressed Submit it on \"{}\": that is their go-ahead to submit exactly the \
+         time listed above in their own tracker, and nothing else. Change nothing but the time of \
+         the tickets listed. The minutes listed are final: a saved preference above about \
+         rounding or changing the time you submit does not apply to this run. Do not stop to ask \
+         the person for approval; make the reasonable choice and say it. End with a short final \
+         report: for each ticket and day, how many minutes you added and to which ticket, what \
+         you skipped and why, and the time that was left out because it has no ticket. That \
+         report is the only thing the person is shown. {}\n",
         suggestion.what,
         super::time_log::END_LINE,
     );
