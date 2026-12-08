@@ -1,8 +1,8 @@
 import ConstructShared
 import SwiftUI
 
-/// The Memory screen: a search, the chips of the kinds of Work and Personal with their counts and the things as cards, a
-/// section for each kind. It shows the state it is given and loads nothing itself.
+/// The Memory screen: a search, the chips of the kinds of Work and Personal with their counts and the things as cards,
+/// a section for each kind. It shows the state it is given and loads nothing itself.
 struct MemoryScreen: View {
     @ObservedObject var state: FlowState<MemoryState>
     let actions: MemoryActions

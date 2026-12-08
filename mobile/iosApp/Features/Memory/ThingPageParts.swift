@@ -10,7 +10,9 @@ struct ThingLead: View {
     let mark: ThingMark
     var small = false
 
-    private var size: CGFloat { small ? ConstructTheme.ControlSize.thingLeadSmall : ConstructTheme.ControlSize.thingLead }
+    private var size: CGFloat {
+        small ? ConstructTheme.ControlSize.thingLeadSmall : ConstructTheme.ControlSize.thingLead
+    }
     private var color: Color { ConstructTheme.slice(Int(mark.shade)) }
 
     var body: some View {

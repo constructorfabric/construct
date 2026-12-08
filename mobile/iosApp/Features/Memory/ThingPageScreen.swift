@@ -3,9 +3,9 @@ import SwiftUI
 
 /// The page of one thing, read-only, as the design draws it: a hero with Ask Construct, its summary and details, what
 /// the Time tracker counted, the latest decisions, the next actions, promises and follow-ups with due marks (done ones
-/// crossed out), metrics, questions, the people who work on it, related things and where it was learned. A linked thing
-/// calls `open`; `back` goes back to `below`; Ask Construct calls `ask` with the name of the thing. It shows the page it
-/// is given and reads nothing itself.
+/// crossed out), metrics, questions, the people who work on it, related things and where it was learned. A linked
+/// thing calls `open`; `back` goes back to `below`; Ask Construct calls `ask` with the name of the thing. It shows the
+/// page it is given and reads nothing itself.
 struct ThingPageScreen: View {
     let page: ThingPage
     let below: PageBelow?
@@ -110,9 +110,12 @@ struct ThingPageScreen: View {
             if !tracked.tasks.isEmpty {
                 ThingCard(title: TrackedText.tasksTitle, symbol: "clock") {
                     FoldedRows(items: tracked.tasks) { task in
-                        DesignRow(title: task.name, sub: TrackedText.details(task), lead: { EmptyView() }) {
-                            EmptyView()
-                        }
+                        DesignRow(
+                            title: task.name,
+                            sub: TrackedText.details(task),
+                            lead: { EmptyView() },
+                            trail: { EmptyView() }
+                        )
                     }
                 }
             }
@@ -125,10 +128,14 @@ struct ThingPageScreen: View {
     }
 
     @ViewBuilder private func linkedRow(_ link: TrackedLink) -> some View {
-        let row = DesignRow(title: link.name, lead: { EmptyView() }) {
-            TrailText(TrackedText.time(link.minutes))
-            if link.id != nil { RowChevron() }
-        }
+        let row = DesignRow(
+            title: link.name,
+            lead: { EmptyView() },
+            trail: {
+                TrailText(TrackedText.time(link.minutes))
+                if link.id != nil { RowChevron() }
+            }
+        )
         if let id = link.id {
             Button { open(id) } label: { row }
                 .buttonStyle(.plain)
