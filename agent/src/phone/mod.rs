@@ -34,7 +34,8 @@
 //! **Versions.** Both sides state a protocol number (`v`). The agent answers phones from
 //! [`MIN_PROTOCOL`] to [`PROTOCOL`]. Protocol 2 is the one whose sync carries the Time tracker's
 //! tasks (the `tracker` items of `sync-dashboard`); a phone of protocol 1 skips those items and
-//! keeps working as before.
+//! keeps working as before. The suggestions (`sync-suggestions`) did not need a new number: a phone
+//! that does not know the command never asks for it, and ignores the `suggestions` token of a check.
 //!
 //! Errors carry fixed texts; the secret, the codes, the tokens and the keys are in no log.
 
@@ -44,6 +45,7 @@ pub mod paired;
 pub mod pairing;
 pub mod push;
 mod service;
+pub mod suggestions;
 pub mod sync;
 mod tls;
 

@@ -81,6 +81,7 @@ impl Rig {
             link: Link::default(),
             dashboard: None,
             numbers: None,
+            suggest: None,
         });
         let engine = Engine::new(
             Arc::clone(&live) as Arc<dyn Data>,

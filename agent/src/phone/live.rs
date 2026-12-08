@@ -15,6 +15,7 @@ use crate::dashboard::Source;
 use crate::dashboard_document::Dashboard;
 use crate::dashboard_numbers::{Data as Activity, Numbers};
 use crate::host::loopback_agent;
+use crate::suggest::Suggester;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE: usize = 100;
@@ -34,6 +35,8 @@ pub struct Live {
     pub link: Link,
     pub dashboard: Option<Dashboard>,
     pub numbers: Option<Numbers>,
+    /// The suggester, when it is on; a computer without it gives no suggestions.
+    pub suggest: Option<Suggester>,
 }
 
 impl Live {
@@ -242,6 +245,16 @@ impl Data for Live {
 
     fn delete_chat(&self, id: &str, time: &str, erased: &dyn Fn() -> bool) -> Result<(), Reason> {
         self.chat.delete_from_phone(id, time, erased).map(|_| ())
+    }
+
+    fn suggestions(&self) -> Result<Vec<Value>, Reason> {
+        let suggest = self.suggest.as_ref().ok_or("suggestions unavailable")?;
+        Ok(suggest
+            .store()
+            .listed()
+            .iter()
+            .map(super::suggestions::item)
+            .collect())
     }
 
     fn document(&self) -> Result<Option<Value>, Reason> {

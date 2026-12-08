@@ -1478,6 +1478,7 @@ mod sync {
 
     const FACT_TEXT: &str = "Likes tea at four";
     const CHAT_TEXT: &str = "Remember the blue folder";
+    const SUGGESTION_QUOTE: &str = "please fix the export before Friday";
 
     struct Inner {
         version: Option<u64>,
@@ -1487,6 +1488,8 @@ mod sync {
         sessions: Vec<SessionMinutes>,
         blocks: Vec<Block>,
         document: Value,
+        /// The `suggestion` items; `None` is a computer whose suggester is off.
+        suggestions: Option<Vec<Value>>,
     }
 
     /// Made-up data that a test changes while the endpoint runs. The agent's own settings, with a
@@ -1505,6 +1508,16 @@ mod sync {
         json!({
             "fact_id": id, "entity_kind": "preference", "property": "drink", "value": text,
             "stored_at": "2026-11-01T10:00:00Z",
+        })
+    }
+
+    fn suggestion_item(id: &str, what: &str) -> Value {
+        json!({
+            "kind": "suggestion", "id": id, "ask": "request", "from": "Anna", "what": what,
+            "line": "I would fix it.", "source": "claude-code", "time": "2026-12-05T09:00:00Z",
+            "quote": SUGGESTION_QUOTE, "state": "open",
+            "choices": [{"id": "do_it", "label": "Do it", "does": "Fixes it."}],
+            "links": [], "facts": [],
         })
     }
 
@@ -1561,6 +1574,7 @@ mod sync {
                     )],
                     blocks: Vec::new(),
                     document: small_document(),
+                    suggestions: Some(Vec::new()),
                 }),
                 broken: AtomicBool::new(false),
                 reads: AtomicUsize::new(0),
@@ -1614,6 +1628,16 @@ mod sync {
                 added: push.turns.len(),
                 deleted: false,
             })
+        }
+
+        fn suggestions(&self) -> Result<Vec<Value>, Reason> {
+            self.check()?;
+            self.inner
+                .lock()
+                .unwrap()
+                .suggestions
+                .clone()
+                .ok_or("suggestions unavailable")
         }
 
         fn document(&self) -> Result<Option<Value>, Reason> {
@@ -1816,10 +1840,77 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn the_suggestions_come_as_items_a_phone_of_protocol_1_skips() {
+        let rig = rig().await;
+        let sent = vec![
+            suggestion_item("s1", "Fix the export"),
+            suggestion_item("s2", "Send the report"),
+        ];
+        rig.fake.change(|d| d.suggestions = Some(sent.clone()));
+        let mut phone = rig.phone().await;
+        let (items, first) = pull(&mut phone, json!({"cmd": "sync-suggestions"})).await;
+        assert_eq!(items, sent);
+        assert_eq!(first["format"], 3);
+        assert_eq!(first["token"], rig.tokens().await["suggestions"]);
+        // The kind is one an old phone does not know, so it skips the item.
+        assert!(items.iter().all(|i| known_kind(i).is_none()));
+        // The other parts do not have them.
+        for command in ["sync-facts", "sync-chats", "sync-dashboard"] {
+            let (items, _) = pull(&mut phone, json!({"cmd": command})).await;
+            assert!(items.iter().all(|i| i["kind"] != "suggestion"), "{command}");
+        }
+    }
+
+    #[tokio::test]
+    async fn many_suggestions_come_in_pages_that_hold_to_one_state() {
+        let rig = rig().await;
+        let long = "w".repeat(3000);
+        let sent: Vec<Value> = (0..30)
+            .map(|n| suggestion_item(&format!("s{n}"), &long))
+            .collect();
+        rig.fake.change(|d| d.suggestions = Some(sent.clone()));
+        let mut phone = rig.phone().await;
+        let (items, first) = pull(&mut phone, json!({"cmd": "sync-suggestions"})).await;
+        assert_eq!(items, sent);
+        assert!(first["next"].is_number(), "{first}");
+        // A page asked for with the token of another state is a changed part, with no items.
+        phone
+            .send(&json!({"cmd": "sync-suggestions", "after": 1, "token": "another"}))
+            .await;
+        let changed = phone.recv().await.unwrap();
+        assert_eq!(changed["changed"], true);
+        assert_eq!(changed["items"], json!([]));
+        // A suggestion that was closed meanwhile changes the token the pages carry.
+        let held = first["token"].clone();
+        rig.fake.change(|d| {
+            d.suggestions.as_mut().unwrap()[3]["state"] = json!("closed");
+        });
+        phone
+            .send(&json!({"cmd": "sync-suggestions", "after": 1, "token": held}))
+            .await;
+        assert_eq!(phone.recv().await.unwrap()["changed"], true);
+    }
+
+    #[tokio::test]
+    async fn a_computer_whose_suggester_is_off_has_no_suggestions_token() {
+        let rig = rig().await;
+        rig.fake.change(|d| d.suggestions = None);
+        let tokens = rig.tokens().await;
+        assert!(tokens["suggestions"].is_null());
+        assert!(tokens["facts"].is_string());
+        let mut phone = rig.phone().await;
+        phone.send(&json!({"cmd": "sync-suggestions"})).await;
+        assert_eq!(
+            phone.recv().await.unwrap(),
+            json!({"error": "suggestions unavailable"})
+        );
+    }
+
+    #[tokio::test]
     async fn the_token_of_a_part_changes_only_when_that_part_changes() {
         let rig = rig().await;
         let before = rig.tokens().await;
-        for part in ["facts", "chats", "dashboard"] {
+        for part in ["facts", "chats", "dashboard", "suggestions"] {
             assert!(before[part].is_string());
         }
         assert_eq!(
@@ -1829,7 +1920,7 @@ mod sync {
         );
 
         let changed = |after: &Value, part: &str| {
-            ["facts", "chats", "dashboard"]
+            ["facts", "chats", "dashboard", "suggestions"]
                 .iter()
                 .filter(|p| after[**p] != before[**p])
                 .copied()
@@ -1856,6 +1947,16 @@ mod sync {
                 .push(minute_number("2026-11-04T09:01:00Z").unwrap());
         });
         assert!(changed(&rig.tokens().await, "dashboard"));
+        rig.fake.change(|d| {
+            d.sessions[0].minutes.pop();
+        });
+        assert_eq!(rig.tokens().await, before);
+
+        rig.fake
+            .change(|d| d.suggestions = Some(vec![suggestion_item("s1", "Fix the export")]));
+        assert!(changed(&rig.tokens().await, "suggestions"));
+        rig.fake.change(|d| d.suggestions = Some(Vec::new()));
+        assert_eq!(rig.tokens().await, before);
     }
 
     #[tokio::test]
@@ -1867,12 +1968,13 @@ mod sync {
         let check = phone.recv().await.unwrap();
         assert_eq!(
             check["tokens"],
-            json!({"facts": null, "chats": null, "dashboard": null})
+            json!({"facts": null, "chats": null, "dashboard": null, "suggestions": null})
         );
         let mut seen = vec![check.to_string()];
         for ask in [
             json!({"cmd": "sync-facts"}),
             json!({"cmd": "sync-chats"}),
+            json!({"cmd": "sync-suggestions"}),
             json!({"cmd": "sync-chat", "id": FACT_TEXT}),
             json!({"cmd": "sync-dashboard"}),
             json!({"cmd": "sync-facts", "after": "x", "extra": CHAT_TEXT}),
@@ -3335,7 +3437,13 @@ mod sync {
             ),
         )));
         let mut phone = rig.phone().await;
-        for command in ["sync-check", "sync-facts", "sync-chats", "sync-dashboard"] {
+        for command in [
+            "sync-check",
+            "sync-facts",
+            "sync-chats",
+            "sync-suggestions",
+            "sync-dashboard",
+        ] {
             phone.send(&json!({"cmd": command})).await;
             let answer = phone.recv().await.unwrap();
             assert_eq!(answer, json!({"error": "erasing"}), "{command}");
