@@ -5,6 +5,7 @@ import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.database.SyncRecord
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.TimeTrackerPeriod
@@ -25,8 +26,9 @@ class PushedMemory(
     initial: List<MemoryFact>,
     private val fake: FakeConstruct = FakeConstruct(scope.backgroundScope),
     links: List<MemoryLink> = emptyList(),
+    learned: List<MemoryLearned> = emptyList(),
 ) : Construct by fake {
-    val facts = MutableStateFlow<Outcome<MemoryFacts>>(Outcome.Ok(MemoryFacts(initial, 1, links)))
+    val facts = MutableStateFlow<Outcome<MemoryFacts>>(Outcome.Ok(MemoryFacts(initial, 1, links, learned)))
 
     override val memoryFacts: Flow<Outcome<MemoryFacts>> = facts
 

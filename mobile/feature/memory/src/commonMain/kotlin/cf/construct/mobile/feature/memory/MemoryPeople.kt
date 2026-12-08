@@ -22,6 +22,9 @@ internal fun personOf(person: MemoryFact): MemoryPerson {
     return MemoryPerson(name, initials(name), shadeOf(name))
 }
 
+/** The mark that leads the thing named [name] on its page and in the rows that name it. */
+internal fun markOf(name: String): ThingMark = ThingMark(initials(name), shadeOf(name))
+
 /** The first letters of the first two words of [name]. */
 fun initials(name: String): String =
     name

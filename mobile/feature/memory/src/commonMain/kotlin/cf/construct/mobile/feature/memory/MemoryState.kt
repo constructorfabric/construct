@@ -95,6 +95,8 @@ data class MemoryRow(
     val peek: TrackedPeek? = null,
     /** Whether only the Time tracker knows the thing. */
     val trackerOnly: Boolean = false,
+    /** The tools that taught the profile the thing, as its page words them, the most first; the first few. */
+    val tools: List<String> = emptyList(),
 )
 
 /** The cards of one kind that the list shows together under the name of the kind. */
@@ -124,6 +126,10 @@ data class MemoryState(
     val nothingLearned: Boolean = false,
     /** The page of the thing the person opened, or null for the list. Read-only: it has no Forget and no edit. */
     val page: ThingPage? = null,
+    /** The thing under [page], or null when the list is under it or no page is open. */
+    val below: PageBelow? = null,
+    /** How many open items of every thing are past their due day: the count on the Memory tab. */
+    val overdue: Int = 0,
 ) {
     /** Every card of [sections], in order. */
     val rows: List<MemoryRow> get() = sections.flatMap { it.rows }

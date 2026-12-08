@@ -103,8 +103,8 @@ class MemoryHolder(
                             zone = zoneOf(remembered()?.zone)
                             facts = read.value.facts
                             links = read.value.links
-                            book = Book(facts, links, tracked)
                             learned = read.value.learned
+                            book = Book(facts, links, tracked, learned)
                             failure = null
                         }
 
@@ -130,7 +130,7 @@ class MemoryHolder(
             val current = construct.getTimeTracker(TrackerSpan.WEEK, monday.toString())
             if (last is Outcome.Ok || current is Outcome.Ok) {
                 tracked = trackedOf(last.valueOrNull(), current.valueOrNull())
-                book = Book(facts, links, tracked)
+                book = Book(facts, links, tracked, learned)
                 publish()
             }
         }
@@ -186,6 +186,10 @@ class MemoryHolder(
                 val part = book.part(thing)?.page(thing.entityKind, trackerOnly = id.startsWith(TRACKED_ONLY))
                 thingPage(thing, MemoryFacts(facts, null, links, learned), now(), zone, part)
             }
+        val below =
+            pages.getOrNull(pages.size - 2)?.let { id ->
+                book.things.firstOrNull { it.factId == id }?.let { PageBelow(it.entityKind, it.spaceOfThing()) }
+            }
         val tabs = book.tabs()
         // A chosen kind that is gone (its last thing was forgotten) gives way to every kind.
         val kind = tabs.firstOrNull { it.kind == chosenKind }?.kind
@@ -200,6 +204,8 @@ class MemoryHolder(
                 sections = book.sections(kind, searchText, now(), zone),
                 nothingLearned = !loading && failure == null && book.things.isEmpty(),
                 page = page,
+                below = below,
+                overdue = book.overdue(now(), zone),
             )
     }
 }

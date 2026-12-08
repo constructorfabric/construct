@@ -315,6 +315,37 @@ class ThingPageTest {
         }
 
     @Test
+    fun theBackOfAPageOpenedFromAnotherNamesTheOneBelow() =
+        runTest {
+            val (holder, _) = holder()
+            assertNull(holder.state.value.below)
+
+            holder.openThing("p1")
+            assertNull(holder.state.value.below)
+            holder.openThing("c1")
+            assertEquals(PageBelow("project", MemorySpace.WORK), holder.state.value.below)
+
+            holder.back()
+            assertNull(holder.state.value.below)
+        }
+
+    @Test
+    fun aPageAndItsPeopleAndRelatedThingsHaveMarks() =
+        runTest {
+            val (holder, _) = holder()
+
+            holder.openThing("p1")
+
+            val page = assertNotNull(holder.state.value.page)
+            assertEquals(ThingMark("GB", shadeOf("Glasshouse beta")), page.mark)
+            assertEquals(
+                listOf(ThingMark("AL", shadeOf("Aaron Lee")), ThingMark("PS", shadeOf("Priya Shah"))),
+                page.working.map { it.mark },
+            )
+            assertEquals(listOf(ThingMark("QR", shadeOf("Q1 roadmap"))), page.related.map { it.mark })
+        }
+
+    @Test
     fun anIdThatIsNoThingOpensNoPage() =
         runTest {
             val (holder, _) = holder()

@@ -1,6 +1,7 @@
 package cf.construct.mobile.feature.memory
 
 import cf.construct.mobile.core.model.MemoryFact
+import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
@@ -39,6 +40,7 @@ internal const val DUE_SOON = 2
 /** How many lines of the profile a card shows when nothing was finished on its thing, and how many people. */
 private const val KEY_FACTS = 2
 private const val PEOPLE_SHOWN = 4
+private const val TOOLS_SHOWN = 3
 private const val MINUTES_PER_HOUR = 60
 private const val HOURS_PER_DAY = 24
 private const val DAYS_PER_WEEK = 7
@@ -75,7 +77,13 @@ internal class Book(
     facts: List<MemoryFact>,
     links: List<MemoryLink> = emptyList(),
     private val tracked: Tracked? = null,
+    learned: List<MemoryLearned> = emptyList(),
 ) {
+    private val tools: Map<String, List<String>> =
+        learned.groupBy { it.factId }.mapValues { (_, items) ->
+            learnedFrom(items).sortedByDescending { it.count }.take(TOOLS_SHOWN).map { it.tool }
+        }
+
     private val lined: Lined? = tracked?.let { inLineWith(facts.filter { it.isThing() }, it) }
     val things: List<MemoryFact> = lined?.things ?: facts.filter { it.isThing() }
     private val owned: Map<String, List<MemoryFact>> =
@@ -116,6 +124,20 @@ internal class Book(
         return tabs().mapNotNull { tab ->
             matching[tab.kind]?.sortedBy { it.displayText().lowercase() }?.let { found ->
                 MemorySection(tab.kind, found.map { row(it, now, zone) })
+            }
+        }
+    }
+
+    /** How many open items of the things are past their due day on the day of [now] in [zone]. */
+    fun overdue(
+        now: Instant,
+        zone: TimeZone,
+    ): Int {
+        val today = now.toLocalDateTime(zone).date
+        return things.sumOf { thing ->
+            owned[thing.factId].orEmpty().count { fact ->
+                val item = if (fact.entityKind == "commitment") commitmentOf(fact, today)?.first else null
+                item != null && !item.done && item.tone == DueTone.OVERDUE
             }
         }
     }
@@ -161,6 +183,7 @@ internal class Book(
             weeks = part?.weeks,
             peek = part?.takeIf { trackerOnly }?.peek(),
             trackerOnly = trackerOnly,
+            tools = tools[thing.factId].orEmpty(),
         )
     }
 
