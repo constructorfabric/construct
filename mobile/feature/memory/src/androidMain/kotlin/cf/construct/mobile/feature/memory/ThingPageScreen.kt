@@ -26,13 +26,11 @@ import cf.construct.mobile.core.designsystem.Chevron
 import cf.construct.mobile.core.designsystem.DesignRow
 import cf.construct.mobile.core.designsystem.DesignTopBar
 import cf.construct.mobile.core.designsystem.RowDivider
+import cf.construct.mobile.core.designsystem.SectionLabel
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.designsystem.TitledCard
 import cf.construct.mobile.core.designsystem.Tone
 import cf.construct.mobile.core.designsystem.TrailText
-
-private const val OPEN_SHOWN = 4
-private const val DONE_SHOWN = 2
 
 /**
  * The page of one thing, read-only: its summary and details, the latest decisions, the next actions, promises and
@@ -59,8 +57,9 @@ fun ThingPageScreen(
                 item { Hero(page) }
                 summary(page)
                 tracked(page, onOpen)
+                decisions(page)
                 commitments(page)
-                notes(page)
+                metricsAndQuestions(page)
                 people(page, onOpen)
             }
         }
@@ -220,21 +219,25 @@ private fun LazyListScope.commitmentCard(
     }
 }
 
-/** The decisions, the questions and the metrics. */
-private fun LazyListScope.notes(page: ThingPage) {
-    if (page.decisions.isNotEmpty()) {
-        item {
-            TitledCard("Latest decisions") {
-                page.decisions.forEachIndexed { index, decision ->
-                    if (index > 0) RowDivider()
-                    Entry(decision.text, meta = listOf({ MetaText(dayText(decision.date)) }))
-                }
+/** The decisions, which come first as in the design. */
+private fun LazyListScope.decisions(page: ThingPage) {
+    if (page.decisions.isEmpty()) return
+    item {
+        TitledCard("Latest decisions") {
+            page.decisions.forEachIndexed { index, decision ->
+                if (index > 0) RowDivider()
+                Entry(decision.text, meta = listOf({ MetaText(shortDay(decision.date, page.todayYear)) }))
             }
         }
     }
+}
+
+/** The metrics, under a label of their own, and the questions. */
+private fun LazyListScope.metricsAndQuestions(page: ThingPage) {
     if (page.metrics.isNotEmpty()) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
+                SectionLabel("Metrics")
                 page.metrics.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
                         pair.forEach { MetricCard(it, Modifier.weight(1f)) }
@@ -253,7 +256,7 @@ private fun LazyListScope.notes(page: ThingPage) {
                         main = question.text,
                         done = question.answer.isNotEmpty(),
                         extra = question.answer.takeIf { it.isNotEmpty() }?.let { "Answered: $it" },
-                        meta = listOf({ MetaText("asked ${dayText(question.askedAt)}") }),
+                        meta = listOf({ MetaText("asked ${shortDay(question.askedAt, page.todayYear)}") }),
                     )
                 }
             }
@@ -289,6 +292,7 @@ private fun LazyListScope.people(
                     if (index > 0) RowDivider()
                     DesignRow(
                         related.name,
+                        sub = related.line.takeIf { it.isNotEmpty() },
                         lead = { ThingLead(related.kind, related.name, small = true) },
                         trail = {
                             Badge(kindLabel(related.kind, related.space), tone = Tone.Neutral)

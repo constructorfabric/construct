@@ -29,6 +29,12 @@ class ThingPageTextTest {
     }
 
     @Test
+    fun aDayOfThisYearHasNoYearAndAnotherYearHasIt() {
+        assertEquals("1 Dec", shortDay("2026-12-01", 2026))
+        assertEquals("1 Dec 2025", shortDay("2025-12-01", 2026))
+    }
+
+    @Test
     fun countsAreWrittenOnlyWhenThereAreSome() {
         assertEquals("1 overdue · 2 due soon", dueCountsText(1, 2))
         assertEquals("2 due soon", dueCountsText(0, 2))
