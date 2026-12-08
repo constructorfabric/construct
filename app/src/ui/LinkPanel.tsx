@@ -6,6 +6,7 @@ import type { Bounds } from '../glasshouse';
 import { t } from '../translation';
 import { BrowserBox } from './BrowserBox';
 import styles from './link-panel.module.css';
+import { PasskeyNotice } from './PasskeyNotice';
 import type { LinkPanelView } from './useLinkPanel';
 
 const showPanel = (bounds: Bounds): void => {
@@ -104,19 +105,12 @@ export function LinkPanel({
         </p>
       ) : null}
       {state.passkeyWaiting ? (
-        <div id="link-panel-passkey" role="status" className={styles.notice}>
-          <p>{t('LinkPanel.Passkey.Notice')}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            // The same gate as the button of the bar: only a web address leaves for the system browser.
-            onClick={() => void window.constructAgent.openLink(state.outsideAddress)}
-            icon={<ExternalLink />}
-          >
-            {t('LinkPanel.OpenOutside')}
-          </Button>
-        </div>
+        <PasskeyNotice
+          id="link-panel-passkey"
+          openLabel={t('LinkPanel.OpenOutside')}
+          // The same gate as the button of the bar: only a web address leaves for the system browser.
+          onOpenOutside={() => void window.constructAgent.openLink(state.outsideAddress)}
+        />
       ) : null}
       {held === null ? null : (
         <div id="link-panel-page" className={styles.page} hidden={!own}>

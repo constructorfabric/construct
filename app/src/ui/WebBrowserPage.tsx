@@ -7,6 +7,7 @@ import { t } from '../translation';
 import type { WebBrowserState } from '../web-browser';
 import { BrowserBox, boxMessage } from './BrowserBox';
 import tabStyles from './glasshouse.module.css';
+import { PasskeyNotice } from './PasskeyNotice';
 import styles from './web-browser.module.css';
 
 const hideBrowser = (): void => {
@@ -205,18 +206,11 @@ export function WebBrowserPage(): ReactNode {
         </p>
       ) : null}
       {state?.passkeyWaiting ? (
-        <div id="browser-passkey" role="status" className={styles.notice}>
-          <p>{t('LinkPanel.Passkey.Notice')}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={openOutside}
-            icon={<ExternalLink />}
-          >
-            {t('WebBrowser.OpenOutside')}
-          </Button>
-        </div>
+        <PasskeyNotice
+          id="browser-passkey"
+          openLabel={t('WebBrowser.OpenOutside')}
+          onOpenOutside={openOutside}
+        />
       ) : null}
       {refused ? (
         <p id="browser-refused" role="alert" className={tabStyles.note}>

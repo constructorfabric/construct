@@ -398,6 +398,9 @@ test('Open in system browser hands the page’s address over', async ({ app, pag
  */
 const signIn = (site: Site) => site.url.replace('127.0.0.1', 'localhost');
 
+/** Two lines of the notice's text with its padding: by default it takes no more. */
+const MAX_NOTICE_HEIGHT = 80;
+
 test('a page that waits for a passkey says what the window cannot do, and offers the system browser', async ({
   app,
   page,
@@ -409,8 +412,31 @@ test('a page that waits for a passkey says what the window cannot do, and offers
   const notice = page.locator('#browser-passkey');
   await inPage(app, base, "document.getElementById('sign-in').click()");
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText('USB security key');
+  await expect(notice).toContainText(
+    'This page asks for a passkey, which this window cannot use yet.',
+  );
+  // Two lines at most by default: the details are a click away.
+  const details = page.locator('#browser-passkey-details');
+  await expect(details).toBeHidden();
+  expect((await notice.boundingBox())?.height).toBeLessThan(MAX_NOTICE_HEIGHT);
   await screenshotBothThemes(page, 'browser-passkey');
+  const toggle = notice.getByRole('button', { name: 'Details' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(details).toBeVisible();
+  await expect(details).toContainText('A USB security key that asks for no PIN works here');
+  await expect(details).toContainText('signed build');
+  await screenshotBothThemes(page, 'browser-passkey-details');
+  // The keyboard opens and closes it too.
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(details).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Space');
+  await expect(details).toBeVisible();
+  await toggle.click();
+  await expect(details).toBeHidden();
 
   await notice.getByRole('button', { name: 'Open in system browser' }).click();
   await expect.poll(outside).toEqual([`${base}/passkey`]);
