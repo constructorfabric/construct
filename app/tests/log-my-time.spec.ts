@@ -383,3 +383,47 @@ test('a run that logged only part of it is marked on its row and on its page', a
     await screenshotBothThemes(page, 'log-my-time-partly-detail');
   });
 });
+
+const unsureText =
+  ' Some of this time may be in your tracker already: an earlier run for this period was cut off after it began, or did not say what it logged. Log it adds a line only when it can see in your tracker that it is missing. Look in your tracker: what you find there is not counted here. When it holds nothing you mind adding again, press "I checked the tracker, log what is left", and the run adds all that no run reported as added. Dismiss skips the period.';
+const checkedLabel = 'I checked the tracker, log what is left';
+const checkedText =
+  'Use it after you looked in your tracker: it adds all the time of the period that no run reported as added, as if no earlier run had been unclear. Time that is in your tracker already and in no report is added a second time.';
+
+test('a period that may be in the tracker already says so, and the person who looked can log what is left', async ({
+  session,
+}) => {
+  const agent: Agent = {
+    card: logMyTimeCard({
+      line: `${lineText}${unsureText}`,
+      choices: [
+        { id: 'log_time', label: 'Log it', does: logItText },
+        { id: 'log_checked', label: checkedLabel, does: checkedText },
+        { id: 'dismiss', label: 'Dismiss', does: skipText },
+      ],
+    }),
+    nothing: false,
+    lines: [],
+  };
+  await withStandIn(session, answer(agent), async (page, app) => {
+    await openPage(app, page, 'Suggestions', 'Suggestions');
+    const row = page.locator(`li[data-suggestion="${cardId}"]`);
+    await expect(row.getByRole('button', { name: 'Log it', exact: true })).toBeEnabled();
+    await expect(row.getByRole('button', { name: checkedLabel, exact: true })).toBeEnabled();
+    await expect(row.getByRole('button', { name: 'Dismiss', exact: true })).toBeEnabled();
+    await screenshotBothThemes(page, 'log-my-time-unsure');
+
+    await row.locator('[data-suggestion-open]').click();
+    const detail = page.locator(`article[data-suggestion="${cardId}"]`);
+    await expect(detail.getByText(/may be in your tracker already/)).toHaveCount(1);
+    await expect(detail.getByText(/Look in your tracker/)).toBeVisible();
+    await expect(detail.getByText(checkedText)).toHaveCount(1);
+    await screenshotBothThemes(page, 'log-my-time-unsure-detail');
+
+    // The second option is pressed on purpose: it runs the same run, under its own name.
+    await detail.getByRole('button', { name: checkedLabel, exact: true }).click();
+    await expect
+      .poll(() => agent.lines.filter((line) => line.startsWith('suggestion-run ')))
+      .toEqual([`suggestion-run ${JSON.stringify({ id: cardId, option: 'log_checked' })}`]);
+  });
+});

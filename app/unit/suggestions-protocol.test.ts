@@ -737,6 +737,16 @@ describe('the suggestion Log my time', () => {
     expect(none && 'logged' in none).toBe(false);
     const [odd] = read(logMyTime('open', undefined, undefined, 'most'));
     expect(odd && 'logged' in odd).toBe(false);
+    // What the person looked at is no way a run ended: the card shows nothing of it.
+    const [checked] = read(logMyTime('open', undefined, undefined, 'checked'));
+    expect(checked && 'logged' in checked).toBe(false);
+  });
+
+  it('runs its option for a period the person looked at like the option Log it', () => {
+    expect(isOptionId('log_checked')).toBe(true);
+    expect(chooseLine('00000000000000b1', 'log_checked')).toBe(
+      `suggestion-run ${JSON.stringify({ id: '00000000000000b1', option: 'log_checked' })}`,
+    );
   });
 
   it('leaves the outcome out of any other suggestion', () => {
