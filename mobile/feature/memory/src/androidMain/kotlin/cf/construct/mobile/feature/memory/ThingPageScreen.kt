@@ -84,7 +84,9 @@ private fun Hero(page: ThingPage) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
             ) {
-                if (page.status.isNotEmpty()) Badge(page.status, tone = statusTone(page.status), dot = true)
+                if (page.status.isNotEmpty()) {
+                    Badge(page.status, tone = statusTone(page.status), dot = statusDot(page.status))
+                }
                 page.changed?.let { MetaText(agoText(it)) }
             }
             page.tracked?.let { MetaText("Time tracker: ${weeksText(it.weeks)}") }

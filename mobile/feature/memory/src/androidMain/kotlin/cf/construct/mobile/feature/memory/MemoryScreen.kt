@@ -24,7 +24,6 @@ import cf.construct.mobile.core.designsystem.DesignIcons
 import cf.construct.mobile.core.designsystem.DesignSearch
 import cf.construct.mobile.core.designsystem.EmptyState
 import cf.construct.mobile.core.designsystem.SectionLabel
-import cf.construct.mobile.core.designsystem.SectionNote
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
@@ -42,6 +41,7 @@ fun MemoryScreen(
     modifier: Modifier = Modifier,
     onOpen: (String) -> Unit = {},
     onBack: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val page = state.page
     if (page != null) {
@@ -76,7 +76,7 @@ fun MemoryScreen(
             }
 
             else -> {
-                Content(state, onKind, onSearch, onOpen)
+                Content(state, onKind, onSearch, onOpen, onOpenSettings)
             }
         }
     }
@@ -88,6 +88,7 @@ private fun Content(
     onKind: (String?) -> Unit,
     onSearch: (String) -> Unit,
     onOpen: (String) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -116,7 +117,7 @@ private fun Content(
                 ThingCard(row, onOpen, Modifier.padding(top = if (index == 0) Spacing.S.dp else CARD_GAP.dp))
             }
         }
-        item { SectionNote("Construct learns this from your connected tools.", Modifier.padding(top = Spacing.L.dp)) }
+        item { LearnsFromNote(onOpenSettings, Modifier.padding(top = Spacing.L.dp)) }
     }
 }
 

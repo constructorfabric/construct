@@ -1,0 +1,76 @@
+package cf.construct.mobile.feature.memory
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cf.construct.mobile.core.designsystem.LocalDesignColors
+import cf.construct.mobile.core.designsystem.Spacing
+
+/** The letter that marks a tool, in place of its logo: the first letter of its name. */
+internal fun toolLetter(tool: String): String = initials(tool).take(1)
+
+/** The tools that taught the profile a thing, each a small round mark with its first letter. */
+@Composable
+internal fun ToolMarks(tools: List<String>) {
+    if (tools.isEmpty()) return
+    val chart = LocalDesignColors.current.chart
+    Row(
+        Modifier.semantics { contentDescription = "Read from " + tools.joinToString() },
+        horizontalArrangement = Arrangement.spacedBy(TOOL_GAP.dp),
+    ) {
+        tools.forEach { tool -> ToolMark(tool, chart[shadeOf(tool) % chart.size]) }
+    }
+}
+
+/** One tool as a round mark with its first letter. */
+@Composable
+internal fun ToolMark(
+    tool: String,
+    color: Color,
+    size: Int = TOOL_MARK,
+) {
+    Box(Modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Text(toolLetter(tool), color = Color.White, fontSize = (size * TOOL_LETTER).sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private const val TOOL_MARK = 16
+private const val TOOL_GAP = 4
+private const val TOOL_LETTER = 0.56f
+
+/** The line under the list: where Construct learns what it knows, and a link to choose what it reads. */
+@Composable
+internal fun LearnsFromNote(
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val text =
+        buildAnnotatedString {
+            append("Construct learns this from your connected tools. ")
+            val link = TextLinkStyles(SpanStyle(color = scheme.primary, fontWeight = FontWeight.Medium))
+            withLink(LinkAnnotation.Clickable("settings", link) { onOpenSettings() }) { append("Choose what it reads") }
+        }
+    Text(text, modifier.padding(horizontal = Spacing.XS.dp), color = scheme.onSurfaceVariant, fontSize = 13.sp)
+}

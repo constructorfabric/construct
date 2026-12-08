@@ -1,5 +1,6 @@
 package cf.construct.mobile.feature.memory
 
+import cf.construct.mobile.core.designsystem.Tone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -11,6 +12,24 @@ class MemoryTextTest {
         assertEquals("Projects", tabLabel("project"))
         assertEquals("Colleagues · 3", sectionLabel("person", 3))
         assertEquals("People · 1", sectionLabel(PERSONAL_PEOPLE, 1))
+    }
+
+    @Test
+    fun anAbandonedThingHasAPlainBadgeWithNoDotAsOnlyARunningOrNewThingHasOne() {
+        assertEquals(Tone.Neutral, statusTone("Abandoned"))
+        assertEquals(Tone.Neutral, statusTone("Paused"))
+        assertEquals(Tone.Success, statusTone("Active"))
+        assertEquals(Tone.Info, statusTone("Pilot"))
+        assertEquals(false, statusDot("Abandoned"))
+        assertEquals(true, statusDot("Active"))
+        assertEquals(true, statusDot("In development"))
+    }
+
+    @Test
+    fun aToolIsMarkedByItsFirstLetter() {
+        assertEquals("Z", toolLetter("Zulip"))
+        assertEquals("C", toolLetter("claude Code"))
+        assertEquals("A", toolLetter("AI tool"))
     }
 
     @Test

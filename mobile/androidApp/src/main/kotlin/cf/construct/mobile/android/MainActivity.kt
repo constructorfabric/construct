@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
                         computerContent = { page, open ->
                             ComputerPageContent(page, open, connectionState, syncState, operation)
                         },
-                    ) { page, openComputer ->
+                    ) { page, openComputer, openPage ->
                         when (page) {
                             Page.Memory -> {
                                 // Back closes a thing's page before it leaves the Memory page.
@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
                                     onRefresh = memory.holder::refresh,
                                     onKind = memory.holder::chooseKind,
                                     onSearch = memory.holder::search,
+                                    onOpenSettings = { openPage(Page.Settings) },
                                 )
                             }
 

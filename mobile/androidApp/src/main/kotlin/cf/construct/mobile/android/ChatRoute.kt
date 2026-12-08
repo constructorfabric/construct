@@ -37,7 +37,7 @@ internal fun ChatRoute(
     sync: SyncState,
     onTryAgain: () -> Unit,
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
-    otherPage: @Composable (Page, () -> Unit) -> Unit,
+    otherPage: @Composable (page: Page, openComputer: () -> Unit, openPage: (Page) -> Unit) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(Page.Chat) }
     var fromChat by rememberSaveable { mutableStateOf(false) }
@@ -96,7 +96,10 @@ internal fun ChatRoute(
                 ChatPage(chat, suggestions, suggested, actions)
             }
         } else {
-            otherPage(page, openComputer)
+            otherPage(page, openComputer) {
+                fromChat = false
+                selected = it
+            }
         }
     }
 }
