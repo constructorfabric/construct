@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_DOCK_WIDTH,
   MIN_DOCK_WIDTH,
-  MIN_PAGE_WIDTH,
   clampDockWidth,
   defaultDockPrefs,
   parseDockPrefs,
@@ -35,17 +34,15 @@ describe('what the app remembers about the chat column', () => {
 });
 
 describe('how wide the column may be', () => {
-  it('keeps the width the person asked for when there is room', () => {
-    expect(clampDockWidth(450, 1200)).toBe(450);
+  it('keeps the width the person asked for', () => {
+    expect(clampDockWidth(450)).toBe(450);
+    expect(clampDockWidth(450.4)).toBe(450);
   });
 
   it('is never narrower than the least, nor wider than the most', () => {
-    expect(clampDockWidth(10, 1200)).toBe(MIN_DOCK_WIDTH);
-    expect(clampDockWidth(5000, 5000)).toBe(MAX_DOCK_WIDTH);
-  });
-
-  it('leaves the page its room, but never goes under the least width', () => {
-    expect(clampDockWidth(900, 900)).toBe(900 - MIN_PAGE_WIDTH);
-    expect(clampDockWidth(400, 500)).toBe(MIN_DOCK_WIDTH);
+    expect(clampDockWidth(10)).toBe(MIN_DOCK_WIDTH);
+    expect(clampDockWidth(5000)).toBe(MAX_DOCK_WIDTH);
+    expect(clampDockWidth(MIN_DOCK_WIDTH)).toBe(MIN_DOCK_WIDTH);
+    expect(clampDockWidth(MAX_DOCK_WIDTH)).toBe(MAX_DOCK_WIDTH);
   });
 });

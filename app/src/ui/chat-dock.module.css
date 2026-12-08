@@ -20,16 +20,16 @@
   overflow: hidden;
 }
 
-/* As a column it stands on the right of every page, and stays in place while a long page scrolls
-   beside it. The width is the person's, else a share of the window; the page keeps its room. */
+/* As a column it stands on the right of every page (it follows the page in the tree), and stays in
+   place while a long page scrolls beside it. The width is the person's, else a share of the window;
+   whatever is stored, the page keeps 20rem of the area, or the column gives way to 18rem. */
 .dock[data-mode='side'] {
   align-self: flex-start;
   background: var(--card);
   border-inline-start: var(--border-width, 1px) solid var(--border);
   flex: none;
   height: 100vh;
-  max-width: max(18rem, calc(100vw - var(--sidebar-width) - 20rem));
-  order: 1;
+  max-width: max(18rem, calc(100% - 20rem));
   overflow: hidden;
   position: sticky;
   top: 0;
@@ -66,7 +66,6 @@
   flex: none;
   height: 100vh;
   justify-content: center;
-  order: 1;
   padding: var(--space-2);
   position: sticky;
   top: 0;

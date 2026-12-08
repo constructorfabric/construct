@@ -226,3 +226,140 @@ test('a chat opened as the page and then given back as the column is remembered 
     await second.app.close();
   }
 });
+
+const storedWidth = async (page: Page): Promise<number | null> => {
+  const raw = await stored(page);
+  const width = raw === null ? null : (JSON.parse(raw) as { width?: unknown }).width;
+  return typeof width === 'number' ? width : null;
+};
+
+test('the column follows the page in the tree as it does on the screen, so the keyboard goes the same way', async ({
+  page,
+}) => {
+  for (const name of ['Browser', 'Memory', 'Settings']) {
+    await openPage(page, name);
+    const inOrder = await page.evaluate(() => {
+      const area = [...document.querySelectorAll('main > div:not(#ask-bar):not(#chat-tab)')].at(-1);
+      const column = document.querySelector('#chat-dock');
+      return (
+        area !== undefined &&
+        column !== null &&
+        (area.compareDocumentPosition(column) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      );
+    });
+    expect(inOrder, name).toBe(true);
+  }
+});
+
+test('the link panel follows the chat in the tree as it does on the screen, with the chat as the page', async ({
+  page,
+  provider,
+}) => {
+  provider.script = { chunks: ['See [the plan](construct://plan).'], pauseMs: 0 };
+  await configure(page, { address: provider.url });
+  await ask(page, 'where');
+  await assistant(page).getByRole('link', { name: 'the plan' }).click();
+  await expect(page.locator('#link-panel')).toBeVisible();
+  const [panel, chat] = await Promise.all([
+    page.locator('#link-panel').boundingBox(),
+    page.locator('#chat-input').boundingBox(),
+  ]);
+  // The page stands left of the chat, and comes first in the tree.
+  expect(panel?.x ?? Infinity).toBeLessThan(chat?.x ?? 0);
+  const inOrder = await page.evaluate(
+    () =>
+      (document
+        .querySelector('#link-panel')
+        ?.compareDocumentPosition(document.querySelector('#chat-thread') ?? document.body) ?? 0) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(inOrder).not.toBe(0);
+});
+
+test('a width the person chose is kept as chosen where the page leaves less room, and is back where it fits', async ({
+  page,
+}) => {
+  // The Browser page has the sidebar as a rail, so a wide column fits beside it.
+  await grip(page).focus();
+  for (let press = 0; press < 8; press += 1) {
+    await page.keyboard.press('ArrowLeft');
+  }
+  await expect.poll(() => storedWidth(page)).toBeGreaterThan(500);
+  const chosen = (await storedWidth(page)) ?? Number.NaN;
+  await expect.poll(() => dockWidth(page)).toBe(chosen);
+
+  // Settings has the sidebar open: the page keeps 20rem of the room and the column gives way to it,
+  // and what is stored stays what the person chose.
+  await openPage(page, 'Settings');
+  await expect.poll(() => dockWidth(page)).toBeLessThan(chosen - 50);
+  await page.waitForTimeout(300);
+  expect(await storedWidth(page)).toBe(chosen);
+  // The key that widens a column the page has cut changes nothing, and takes nothing down.
+  await grip(page).focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(300);
+  expect(await storedWidth(page)).toBe(chosen);
+  const room = await page.evaluate(
+    () =>
+      document.querySelector('main > div:not(#ask-bar):not(#chat-tab)')?.getBoundingClientRect()
+        .width ?? 0,
+  );
+  expect(room).toBeGreaterThanOrEqual(320 - 1);
+
+  await openPage(page, 'Browser');
+  await expect.poll(() => dockWidth(page)).toBe(chosen);
+  expect(await storedWidth(page)).toBe(chosen);
+});
+
+test('dragging the edge moves only the column, and the width is kept when the pointer is let go', async ({
+  page,
+}) => {
+  const before = await dockWidth(page);
+  // A new profile has written nothing yet, so what is read after the moves is what they wrote.
+  expect(await stored(page)).toBeNull();
+  const edge = await grip(page).boundingBox();
+  if (edge === null) {
+    throw new Error('the edge is not on the page');
+  }
+  const y = edge.y + edge.height / 2;
+  await page.mouse.move(edge.x + 2, y);
+  await page.mouse.down();
+  await page.mouse.move(edge.x - 120, y, { steps: 6 });
+  // The column follows the pointer; nothing is written down while the edge is held.
+  expect(await stored(page)).toBeNull();
+  await expect.poll(() => dockWidth(page)).toBeGreaterThan(before + 60);
+  const held = await dockWidth(page);
+  await page.mouse.up();
+  await expect.poll(() => storedWidth(page)).toBe(held);
+  expect(await dockWidth(page)).toBe(held);
+});
+
+test('a link to the tracker in a column chat opens the tracker beside it, and one to the plan opens the panel with the chat as the page', async ({
+  page,
+  provider,
+}) => {
+  provider.script = {
+    chunks: ['See [the tracker](construct://time-tracker) and [the plan](construct://plan).'],
+    pauseMs: 0,
+  };
+  await configure(page, { address: provider.url });
+  await ask(page, 'where');
+  await openPage(page, 'Memory');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+
+  await assistant(page).getByRole('link', { name: 'the tracker' }).click();
+  await expect(
+    sidebar(page).getByRole('button', { name: 'My tracker', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  await expect(assistant(page)).toContainText('See the tracker');
+
+  await openPage(page, 'Settings');
+  await assistant(page).getByRole('link', { name: 'the plan' }).click();
+  await expect(dock(page)).toHaveAttribute('data-mode', 'page');
+  await expect(page.locator('#link-panel-address')).toHaveText('construct://plan');
+  await expect(
+    page.locator('#link-panel-page').getByRole('heading', { name: 'My plan' }),
+  ).toBeVisible();
+  await screenshotBothThemes(page, 'chat-link-plan-beside-chat');
+});
