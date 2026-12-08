@@ -176,6 +176,13 @@ pub fn ticket_id(text: &str) -> Option<String> {
     (found.len() == 1 && found[0] == text).then(|| found.remove(0))
 }
 
+/// Whether a word is the key of a project as the ids of its tickets write it: `PLAT` of `PLAT-12`,
+/// in capitals, with the shape and the exceptions of [`ticket_id`]. `Platform` and `iOS` are not.
+#[must_use]
+pub fn is_ticket_key(word: &str) -> bool {
+    ticket_id(&format!("{word}-1")).is_some()
+}
+
 /// Every id a name (of a worktree folder or a branch) holds, in order.
 #[must_use]
 pub fn tickets_in_name(name: &str) -> Vec<String> {

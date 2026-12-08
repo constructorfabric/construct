@@ -91,29 +91,42 @@ impl Product {
     }
 }
 
-/// The words of a kind that say nothing of what the tracker is: the name of the tracker may.
-const GENERIC_KIND_WORDS: [&str; 21] = [
-    "issue",
-    "issues",
-    "task",
-    "tasks",
-    "bug",
-    "bugs",
-    "ticket",
-    "tickets",
-    "project",
-    "projects",
-    "tracker",
-    "trackers",
-    "tracking",
-    "management",
-    "system",
-    "other",
-    "unknown",
-    "generic",
-    "custom",
-    "cloud",
-    "server",
+/// Trackers the findings may name that no address is known of. A kind that names one of them is
+/// not one of the five above, whatever the name says: the name of a Notion page called `Linear
+/// algebra course` is no Linear.
+const OTHER_TRACKERS: &[&str] = &[
+    "notion",
+    "asana",
+    "trello",
+    "monday",
+    "clickup",
+    "basecamp",
+    "bitbucket",
+    "redmine",
+    "shortcut",
+    "wrike",
+    "todoist",
+    "airtable",
+    "azure",
+    "devops",
+    "bugzilla",
+    "mantis",
+    "mantisbt",
+    "phabricator",
+    "taiga",
+    "teamwork",
+    "zoho",
+    "pivotal",
+    "height",
+    "plane",
+    "gitea",
+    "forgejo",
+    "codeberg",
+    "sourcehut",
+    "trac",
+    "kanboard",
+    "openproject",
+    "smartsheet",
 ];
 
 /// The endings of a file or of a language, which are no top-level domain of a tracker: `README.md`.
@@ -123,12 +136,21 @@ const FILE_ENDINGS: [&str; 40] = [
     "log", "pdf", "doc", "docx", "png", "jpg", "gif", "svg", "zip", "gz", "tar", "ini", "cfg",
 ];
 
+/// The top-level domains a host is taken for with nothing else to show it is one: `yt.acme.com`
+/// in `Acme tasks at yt.acme.com`. Another ending needs a product named before the host.
+const COMMON_DOMAINS: &[&str] = &[
+    "com", "org", "net", "io", "app", "dev", "cloud", "ai", "co", "eu", "info", "biz", "tech",
+    "online", "site", "me", "us", "uk", "de", "fr", "nl", "ru", "pl", "ch", "ca", "au", "jp", "cn",
+    "br", "es", "se", "ua", "tv",
+];
+
 impl Tracker {
     /// The product of the tracker. Its kind names it, when it does (`GitHub Issues`). A kind that
-    /// says nothing of the sort (`issue tracker`, none) leaves it to the name, but a kind that names
-    /// another tracker (`Notion`) leaves none: the name of a tracker is not looked at then. The words
-    /// of the name that are an address (`github.com/linear-team/repo`) say nothing either. Two
-    /// products named leave none.
+    /// names another tracker (`Notion`) leaves none: the name of a tracker is not looked at then.
+    /// Any other kind (`issue tracker`, `self-hosted`, none) leaves it to the name. The words of
+    /// the name name it, and so does the host of an address in it (`linear.app`), but never the
+    /// path of the address (`github.com/linear-team/repo` is no Linear). Two products named leave
+    /// none.
     fn product(&self) -> Option<Product> {
         let one = |found: Vec<Product>| match found.as_slice() {
             [product] => Some(*product),
@@ -138,20 +160,27 @@ impl Tracker {
         if !by_kind.is_empty() {
             return one(by_kind);
         }
-        let says_nothing = self
+        let another = self
             .kind
             .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .all(|word| GENERIC_KIND_WORDS.contains(&word.to_ascii_lowercase().as_str()));
-        if !says_nothing {
+            .any(|word| OTHER_TRACKERS.contains(&word.to_ascii_lowercase().as_str()));
+        if another {
             return None;
         }
-        let words: Vec<&str> = self
-            .name
-            .split(|c: char| c.is_whitespace() || ",;()[]".contains(c))
-            .filter(|word| !word.contains(['.', '/', ':']))
-            .collect();
-        one(Product::named_in(&words.join(" ")))
+        let mut found = Vec::new();
+        for (word, _) in words_of(&self.name) {
+            let named = match host_of(word) {
+                Some(host) => host.split('.').flat_map(Product::named_in).collect(),
+                None if word.contains(['.', '/', ':']) => Vec::new(),
+                None => Product::named_in(word),
+            };
+            for product in named {
+                if !found.contains(&product) {
+                    found.push(product);
+                }
+            }
+        }
+        one(found)
     }
 
     /// Where its tickets are opened: the address the setup found, or else the address the name of
@@ -165,47 +194,119 @@ impl Tracker {
     }
 }
 
-/// The web address a name carries: one written with its `https://`, or a host written in lower
-/// case inside brackets. Any other word with a dot in it is a file, a version or a name
-/// (`README.md`, `2024.1`, `Node.js`), not an address.
+/// The words of a name, and whether each stands inside brackets. A word ends at a space, a comma,
+/// a semicolon or a bracket.
+fn words_of(name: &str) -> Vec<(&str, bool)> {
+    let mut words = Vec::new();
+    let mut depth = 0usize;
+    let mut start: Option<(usize, bool)> = None;
+    for (at, c) in name.char_indices() {
+        let separator = c.is_whitespace() || ",;()[]".contains(c);
+        match start {
+            None if !separator => start = Some((at, depth > 0)),
+            Some((from, inside)) if separator => {
+                words.push((&name[from..at], inside));
+                start = None;
+            }
+            _ => {}
+        }
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    if let Some((from, inside)) = start {
+        words.push((&name[from..], inside));
+    }
+    words
+}
+
+/// A word that is a host of the web, with a port and a path or without.
+struct Host<'a> {
+    /// The word without a dot at its end.
+    text: &'a str,
+    /// The name of the host: no port, no path.
+    name: &'a str,
+    /// How many parts the name has: `3` for `yt.acme.com`.
+    parts: usize,
+    /// Its top-level domain, in lower case.
+    domain: String,
+}
+
+/// The host a word is, or `None` for any other word: parts of letters, digits and dashes, a
+/// top-level domain of letters that no file ends with, and a port of digits when there is one.
+/// With two parts it is a host only when written in lower case: `ASP.NET` and `Node.Js` are names.
+/// An address of numbers (`10.0.0.5:8080`) and a name with no dot (`localhost:8080`) are none.
+fn host_in(word: &str) -> Option<Host<'_>> {
+    let text = word.trim_end_matches('.');
+    let authority = text.split('/').next().unwrap_or_default();
+    let name = match authority.rsplit_once(':') {
+        Some((name, port)) => {
+            (!port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()))
+                .then_some(name)?
+        }
+        None => authority,
+    };
+    let parts: Vec<&str> = name.split('.').collect();
+    let domain = parts.last()?.to_ascii_lowercase();
+    let proper = parts.len() >= 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        && (2..=24).contains(&domain.len())
+        && domain.bytes().all(|b| b.is_ascii_lowercase())
+        && !FILE_ENDINGS.contains(&domain.as_str());
+    let capitals = name.bytes().any(|b| b.is_ascii_uppercase());
+    (proper && (!capitals || parts.len() >= 3)).then_some(Host {
+        text,
+        name,
+        parts: parts.len(),
+        domain,
+    })
+}
+
+/// The name of the host an address or a host word has: `linear.app` in `linear.app/team` and in
+/// `https://linear.app/team`.
+fn host_of(word: &str) -> Option<&str> {
+    let scheme = ["https://", "http://"]
+        .into_iter()
+        .find(|scheme| {
+            word.get(..scheme.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+        })
+        .map_or(0, str::len);
+    host_in(&word[scheme..]).map(|host| host.name)
+}
+
+/// The web address a name carries: one written with its `https://`, or a host: inside brackets
+/// (`Jira (jira.acme.com:8443)`), or with nothing else to show it is one, a host that ends in a
+/// common domain (`at yt.acme.com`) or has a subdomain and follows the name of a product
+/// (`YouTrack tracker.acme.corp`). Any other word with a dot in it is a file, a version or a name
+/// (`README.md`, `2024.1`, `Node.js`, `ASP.NET`), not an address.
 fn address_in(name: &str) -> Option<String> {
-    let written = name
-        .split(|c: char| c.is_whitespace() || ",;()[]".contains(c))
+    let words = words_of(name);
+    let written = words
+        .iter()
+        .map(|(word, _)| *word)
         .filter(|word| {
             let word = word.to_ascii_lowercase();
             word.starts_with("https://") || word.starts_with("http://")
         })
         .map(web_address);
-    let in_brackets = bracketed(name)
-        .flat_map(|inside| inside.split(|c: char| c.is_whitespace() || ",;".contains(c)))
-        .filter(|word| is_host(word))
-        .map(|word| web_address(&format!("https://{word}")));
-    written
-        .chain(in_brackets)
-        .find(|address| !address.is_empty())
-}
-
-/// Whether a word is a host of the web with a path or none, written in lower case: labels of
-/// letters, digits and dashes, and a top-level domain of letters that no file ends with.
-fn is_host(word: &str) -> bool {
-    let host = word.split('/').next().unwrap_or_default();
-    let mut labels: Vec<&str> = host.split('.').collect();
-    let Some(tld) = labels.pop() else {
-        return false;
-    };
-    !labels.is_empty()
-        && !host.bytes().any(|b| b.is_ascii_uppercase())
-        && labels.iter().all(|label| {
-            !label.is_empty()
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-        && (2..=24).contains(&tld.len())
-        && tld.bytes().all(|b| b.is_ascii_lowercase())
-        && !FILE_ENDINGS.contains(&tld)
+    let hosts = words.iter().enumerate().filter_map(|(at, (word, inside))| {
+        let host = host_in(word)?;
+        let follows_product = host.parts >= 3
+            && words[..at]
+                .iter()
+                .any(|(before, _)| !Product::named_in(before).is_empty());
+        (*inside || COMMON_DOMAINS.contains(&host.domain.as_str()) || follows_product)
+            .then(|| web_address(&format!("https://{}", host.text)))
+    });
+    written.chain(hosts).find(|address| !address.is_empty())
 }
 
 /// What stands inside the brackets of a text: `PLAT` in `Platform migration (PLAT)`.
@@ -222,12 +323,19 @@ fn first_word(name: &str) -> Option<&str> {
         .find(|word| !word.is_empty())
 }
 
+/// The words of the name of a project that can be its key: the first word and the words in
+/// brackets, when they are written as a key is (`PLAT`, not `Platform` or `iOS`).
+fn keys_in(project: &str) -> impl Iterator<Item = &str> {
+    first_word(project)
+        .into_iter()
+        .chain(bracketed(project))
+        .filter(|word| assign::is_ticket_key(word))
+}
+
 /// Whether the name of a project carries `key`: it starts with it as a word (`PLAT Platform`) or
-/// has it in brackets (`Platform migration (PLAT)`).
+/// has it in brackets (`Platform migration (PLAT)`), written as a key is.
 fn project_names(project: &str, key: &str) -> bool {
-    !key.is_empty()
-        && (first_word(project).is_some_and(|word| word.eq_ignore_ascii_case(key))
-            || bracketed(project).any(|inside| inside.eq_ignore_ascii_case(key)))
+    !key.is_empty() && keys_in(project).any(|word| word.eq_ignore_ascii_case(key))
 }
 
 /// A named set of projects that belong together: the work of one client, one course, one topic.
@@ -667,8 +775,7 @@ impl Findings {
     fn area_label(&self, tracker: &str, project: &str) -> String {
         // The project itself is the key, or its name carries one: the same rule as for a ticket.
         let shared = std::iter::once(project)
-            .chain(first_word(project))
-            .chain(bracketed(project))
+            .chain(keys_in(project))
             .any(|key| self.trackers_showing(key).len() >= 2);
         if shared {
             format!("{project} ({tracker})")
@@ -1402,6 +1509,70 @@ mod tests {
     }
 
     #[test]
+    fn a_word_of_a_name_is_a_key_only_when_it_is_written_as_one() {
+        // Two names that start with a word of the language are two projects, not one key.
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"},
+                {"name": "jr", "kind": "Jira", "url": "https://jr.example"}
+            ],
+            "mappings": [
+                {"tracker": "yt", "project": "Platform backend", "folders": ["back"]},
+                {"tracker": "jr", "project": "Platform docs", "folders": ["docs"]}
+            ]}"#,
+        );
+        assert_eq!(found.assign("/w/back", "", &[]).area, "Platform backend");
+        assert_eq!(found.assign("/w/docs", "", &[]).area, "Platform docs");
+        // A word in brackets that is written as a word (`iOS`) is no key of the project beside the
+        // other tracker's `IOS`: the stored labels of both stay as they are.
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"},
+                {"name": "jr", "kind": "Jira", "url": "https://jr.example"}
+            ],
+            "mappings": [
+                {"tracker": "yt", "project": "Mobile app (iOS)", "folders": ["app"]},
+                {"tracker": "jr", "project": "IOS", "folders": ["ios"]}
+            ]}"#,
+        );
+        let jira = found.assign("/w/ios", "IOS-5-x", &[]);
+        assert_eq!(jira.area, "IOS");
+        assert_eq!(jira.ticket, "IOS-5");
+        assert_eq!(found.assign("/w/app", "", &[]).area, "Mobile app (iOS)");
+        assert_eq!(
+            found.ticket_link("/w/ios", "IOS-5").as_deref(),
+            Some("https://jr.example/browse/IOS-5")
+        );
+        // A key written as one still counts, at the start of the name and in brackets, and tells
+        // the two trackers apart.
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"},
+                {"name": "jr", "kind": "Jira", "url": "https://jr.example"}
+            ],
+            "mappings": [
+                {"tracker": "yt", "project": "Mobile app (IOS)", "folders": ["app"]},
+                {"tracker": "jr", "project": "IOS", "folders": ["ios"]}
+            ]}"#,
+        );
+        assert_eq!(found.assign("/w/ios", "IOS-5-x", &[]).area, "IOS (jr)");
+        assert_eq!(found.assign("/w/ios", "IOS-5-x", &[]).ticket, "IOS-5 (jr)");
+        assert_eq!(
+            found.assign("/w/app", "", &[]).area,
+            "Mobile app (IOS) (yt)"
+        );
+        // The shape is the one of the ids: `ISO` is no key, and a key is 2 to 10 letters.
+        assert!(assign::is_ticket_key("PLAT"));
+        assert!(assign::is_ticket_key("AB"));
+        assert!(!assign::is_ticket_key("A"));
+        assert!(!assign::is_ticket_key("ISO"));
+        assert!(!assign::is_ticket_key("Platform"));
+        assert!(!assign::is_ticket_key("iOS"));
+        assert!(!assign::is_ticket_key("PLATFORMING"));
+        assert!(!assign::is_ticket_key("PLAT docs"));
+    }
+
+    #[test]
     fn the_kind_names_the_product_first_and_by_whole_words() {
         let product = |kind: &str, name: &str| {
             Tracker {
@@ -1450,6 +1621,80 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_that_names_no_other_tracker_leaves_the_product_to_the_name() {
+        let product = |kind: &str, name: &str| {
+            Tracker {
+                name: name.to_owned(),
+                kind: kind.to_owned(),
+                url: String::new(),
+            }
+            .product()
+        };
+        // Whatever the kind says that is not a tracker, the name is read.
+        for kind in [
+            "self-hosted",
+            "work tracker",
+            "issue tracker",
+            "Cloud",
+            "on premises",
+            "",
+        ] {
+            assert_eq!(
+                product(kind, "YouTrack (yt.acme.com)"),
+                Some(Product::YouTrack),
+                "{kind}"
+            );
+            assert_eq!(
+                product(kind, "Acme (linear.app/acme)"),
+                Some(Product::Linear),
+                "{kind}"
+            );
+        }
+        // The host of an address names the product, its path never does.
+        assert_eq!(
+            product("self-hosted", "Acme (gitlab.acme.com/linear/jira)"),
+            Some(Product::GitLab)
+        );
+        assert_eq!(product("self-hosted", "Acme (tasks.acme.com)"), None);
+        // A kind that names another tracker, known or not as a product, leaves the name alone.
+        for kind in ["Notion", "Asana board", "Azure DevOps", "Redmine"] {
+            assert_eq!(product(kind, "Linear algebra course"), None, "{kind}");
+            assert_eq!(product(kind, "YouTrack (yt.acme.com)"), None, "{kind}");
+        }
+        // And a kind that names a product is that product, whatever the name says.
+        assert_eq!(
+            product("self-hosted Jira", "YouTrack (yt.acme.com)"),
+            Some(Product::Jira)
+        );
+        // The links follow: a tracker of such a kind has the address its name carries.
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "YouTrack (yt.acme.com)", "kind": "self-hosted"},
+                {"name": "Acme (linear.app/acme)", "kind": "issue tracker"},
+                {"name": "Jira (jira.acme.com:8443)", "kind": "work tracker"}
+            ],
+            "mappings": [
+                {"tracker": "YouTrack (yt.acme.com)", "project": "YT", "folders": ["yt"]},
+                {"tracker": "Acme (linear.app/acme)", "project": "LIN", "folders": ["lin"]},
+                {"tracker": "Jira (jira.acme.com:8443)", "project": "JI", "folders": ["ji"]}
+            ]}"#,
+        );
+        let link = |folder: &str, ticket: &str| found.ticket_link(folder, ticket);
+        assert_eq!(
+            link("/w/yt", "YT-1").as_deref(),
+            Some("https://yt.acme.com/issue/YT-1")
+        );
+        assert_eq!(
+            link("/w/lin", "LIN-2").as_deref(),
+            Some("https://linear.app/acme/issue/LIN-2")
+        );
+        assert_eq!(
+            link("/w/ji", "JI-3").as_deref(),
+            Some("https://jira.acme.com:8443/browse/JI-3")
+        );
+    }
+
+    #[test]
     fn a_name_gives_an_address_only_when_it_is_written_as_one() {
         let base = |name: &str| {
             Tracker {
@@ -1459,36 +1704,61 @@ mod tests {
             }
             .base()
         };
-        // Files, versions and names of products are not hosts, in brackets or not.
+        // Files, versions, names of products, numbers and a machine of one's own are no hosts, in
+        // brackets or not.
         for name in [
             "Jira (README.md)",
             "Jira (Node.js)",
+            "Jira (Node.JS)",
+            "Jira (next.js)",
             "Jira (ASP.NET)",
             "Jira (v1.2.3)",
+            "Jira (10.0.0.5:8080)",
+            "Jira (localhost:8080)",
             "Jira 2024.1 server",
             "Jira e.g. cloud",
             "Jira, see notes.md",
-            "Jira docs.example.com",
+            "Jira ASP.NET",
+            "Jira Node.js",
+            "Jira (jira.acme.com:port)",
+            // A host of an ending nobody knows, with no product named before it.
+            "Tasks tasks.acme.corp",
         ] {
             assert_eq!(base(name), None, "{name}");
         }
-        // A host in lower case in brackets, or an address written with its scheme.
-        assert_eq!(
-            base("Jira (acme.atlassian.net)").as_deref(),
-            Some("https://acme.atlassian.net")
-        );
-        assert_eq!(
-            base("Linear [linear.app/team]").as_deref(),
-            Some("https://linear.app/team")
-        );
-        assert_eq!(
-            base("Jira https://jira.example.com/ cloud").as_deref(),
-            Some("https://jira.example.com")
-        );
-        assert_eq!(
-            base("Jira (http://jira.local:8080/jira)").as_deref(),
-            Some("http://jira.local:8080/jira")
-        );
+        // A host in brackets, with a port, in any case; the address is the host in lower case.
+        for (name, address) in [
+            ("Jira (acme.atlassian.net)", "https://acme.atlassian.net"),
+            ("Linear [linear.app/team]", "https://linear.app/team"),
+            ("Jira (jira.acme.com:8443)", "https://jira.acme.com:8443"),
+            ("Jira (JIRA.ACME.COM)", "https://jira.acme.com"),
+            ("Jira (Jira.Acme.com/jira)", "https://jira.acme.com/jira"),
+            // A host written outside brackets, when nothing else could be it.
+            (
+                "YouTrack - youtrack.example.com",
+                "https://youtrack.example.com",
+            ),
+            ("Acme tasks at yt.acme.com", "https://yt.acme.com"),
+            (
+                "Jira at jira.acme.com:8443/jira",
+                "https://jira.acme.com:8443/jira",
+            ),
+            ("Jira docs.example.com", "https://docs.example.com"),
+            ("Jira at jira.acme.com.", "https://jira.acme.com"),
+            // A host of an unknown ending, after the name of a product.
+            ("YouTrack tracker.acme.corp", "https://tracker.acme.corp"),
+            // The address written with its scheme.
+            (
+                "Jira https://jira.example.com/ cloud",
+                "https://jira.example.com",
+            ),
+            (
+                "Jira (http://jira.local:8080/jira)",
+                "http://jira.local:8080/jira",
+            ),
+        ] {
+            assert_eq!(base(name).as_deref(), Some(address), "{name}");
+        }
         // The address the setup found is the one that counts.
         let found = Tracker {
             name: "Jira (acme.atlassian.net)".to_owned(),
