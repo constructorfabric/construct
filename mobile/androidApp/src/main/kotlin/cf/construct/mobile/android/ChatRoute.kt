@@ -37,6 +37,7 @@ internal fun ChatRoute(
     sync: SyncState,
     onTryAgain: () -> Unit,
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
+    badges: Map<Page, Int> = emptyMap(),
     otherPage: @Composable (page: Page, openComputer: () -> Unit, openPage: (Page) -> Unit) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(Page.Chat) }
@@ -87,6 +88,7 @@ internal fun ChatRoute(
         pageActions = {
             if (onChat && !suggested.open) ChatBarActions(state, chat.holder::newChat, chat.holder::delete)
         },
+        badges = badges,
         computerContent = computerContent,
     ) { page, openComputer ->
         if (page == Page.Chat) {

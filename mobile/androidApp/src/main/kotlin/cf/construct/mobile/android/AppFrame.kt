@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +43,7 @@ import cf.construct.mobile.feature.status.SyncState
  *
  * A page that is itself one step down (the chats' history) gives [onPageBack] for the Back arrow, and [pageTitle]
  * for TalkBack in place of the name of the page. [pageLeading] puts actions next to the arrow, at the start.
+ * [badges] puts a count on a tab: the Memory tab says how many open items are overdue.
  */
 @Composable
 fun AppFrame(
@@ -54,6 +57,7 @@ fun AppFrame(
     pageTitle: String? = null,
     pageLeading: @Composable RowScope.() -> Unit = {},
     pageActions: @Composable RowScope.() -> Unit = {},
+    badges: Map<Page, Int> = emptyMap(),
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
     content: @Composable (Page, () -> Unit) -> Unit,
 ) {
@@ -69,7 +73,7 @@ fun AppFrame(
         topBar = {
             if (hasBar) FrameBar(detail, selected, goBack, onPageBack, pageTitle, pageLeading, pageActions)
         },
-        bottomBar = { if (detail == null) PageBar(selected, onSelect) },
+        bottomBar = { if (detail == null) PageBar(selected, onSelect, badges) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             // The Glasshouse page and the pages one step down (the Computer page) tell nothing of the sync.
@@ -119,6 +123,19 @@ private fun PageHeading(title: String) {
     )
 }
 
+/** The icon of a tab, with the count of what is overdue on it when there is any. */
+@Composable
+private fun PageIcon(
+    page: Page,
+    count: Int,
+) {
+    if (count <= 0) {
+        Icon(page.icon, contentDescription = null)
+        return
+    }
+    BadgedBox(badge = { Badge { Text(count.toString()) } }) { Icon(page.icon, contentDescription = null) }
+}
+
 enum class ComputerPage(
     val title: String,
 ) {
@@ -131,16 +148,27 @@ enum class ComputerPage(
 private fun PageBar(
     selected: Page,
     onSelect: (Page) -> Unit,
+    badges: Map<Page, Int>,
 ) {
     Column {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
             for (page in Page.entries) {
                 val active = page == selected
+                val count = badges[page] ?: 0
                 NavigationBarItem(
                     selected = active,
+                    // The item hides its icon from TalkBack, so the count is said on the item itself.
+                    modifier =
+                        if (count >
+                            0
+                        ) {
+                            Modifier.semantics { contentDescription = "$count overdue" }
+                        } else {
+                            Modifier
+                        },
                     onClick = { onSelect(page) },
-                    icon = { Icon(page.icon, contentDescription = null) },
+                    icon = { PageIcon(page, count) },
                     // The active page is told apart by the pill and a heavier label, not by colour alone.
                     label = {
                         Text(

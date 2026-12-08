@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
                         computerContent = { page, open ->
                             ComputerPageContent(page, open, connectionState, syncState, operation)
                         },
+                        badges = mapOf(Page.Memory to state.overdue),
                     ) { page, openComputer, openPage ->
                         when (page) {
                             Page.Memory -> {
