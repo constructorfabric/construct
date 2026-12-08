@@ -84,7 +84,7 @@ export function LinkPanel({
             aria-label={t('LinkPanel.OpenOutside')}
             title={t('LinkPanel.OpenOutside')}
             // The address goes through the same gate as any other link to the system browser.
-            onClick={() => void window.constructAgent.openLink(state.address)}
+            onClick={() => void window.constructAgent.openLink(state.outsideAddress)}
             icon={<ExternalLink />}
           />
         )}
@@ -111,7 +111,7 @@ export function LinkPanel({
             variant="outline"
             size="sm"
             // The same gate as the button of the bar: only a web address leaves for the system browser.
-            onClick={() => void window.constructAgent.openLink(state.address)}
+            onClick={() => void window.constructAgent.openLink(state.outsideAddress)}
             icon={<ExternalLink />}
           >
             {t('LinkPanel.OpenOutside')}

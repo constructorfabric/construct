@@ -25,6 +25,12 @@ export interface LinkPanelState {
    * that asks for no PIN, so the panel says what else it cannot do and offers the system browser.
    */
   readonly passkeyWaiting: boolean;
+  /**
+   * The address that "Open in system browser" gives the system browser: the page's own address when
+   * that opens anywhere, and otherwise the one the person opened (see `outsideAddress`). Empty
+   * while the panel is closed.
+   */
+  readonly outsideAddress: string;
 }
 
 export const closedLinkPanel: LinkPanelState = {
@@ -36,6 +42,7 @@ export const closedLinkPanel: LinkPanelState = {
   problem: null,
   downloadRefused: false,
   passkeyWaiting: false,
+  outsideAddress: '',
 };
 
 export interface LinkPanelApi {
@@ -85,4 +92,46 @@ export function panelUserAgent(base: string, version: string): string {
     .split(' ')
     .filter((token) => !token.startsWith('Electron/') && !token.endsWith(`/${version}`))
     .join(' ');
+}
+
+/** What the main process saw lead the panel's page to the address it is on. */
+export interface PageTrail {
+  /** The address the person opened in the panel, the link they clicked; empty when none is known. */
+  readonly opened: string;
+  /** The address the page is on. */
+  readonly current: string;
+  /** `true` when a GET request made the document on `current`, `false` when a posted form did. */
+  readonly byGet: boolean;
+  /** `true` when, since `opened`, a form was posted or a redirect led to another site: a sign-in. */
+  readonly left: boolean;
+}
+
+/** Whether two web addresses are on the same site (scheme, host and port). */
+export function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The address to give the system browser for the page of the panel. The page's own address is the
+ * one when it opens anywhere: a document that a GET request made, on the site the person opened, or
+ * a page the person went to on another site. Midway through a sign-in it does not: the step that a
+ * form posted answers a GET with an error, and a login on another site carries a state that only
+ * this window holds. There the address the person opened goes instead, so that the system browser
+ * starts the sign-in itself, with the session and the passkeys it has.
+ */
+export function outsideAddress({ opened, current, byGet, left }: PageTrail): string {
+  if (opened === '' || current === opened) {
+    return current;
+  }
+  if (current === '') {
+    return opened;
+  }
+  if (!byGet) {
+    return opened;
+  }
+  return sameOrigin(current, opened) || !left ? current : opened;
 }

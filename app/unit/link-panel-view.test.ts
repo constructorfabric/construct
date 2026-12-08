@@ -243,6 +243,74 @@ describe('the link panel', () => {
     expect(sent.at(-1)).toMatchObject({ downloadRefused: true });
   });
 
+  describe('the address that the system browser is given', () => {
+    const ticket = 'https://tracker.example/issue/1';
+
+    /** The page asks for `address` with `method` and the answer commits there. */
+    const arrive = (
+      contents: ReturnType<typeof opened>['contents'],
+      address: string,
+      method = 'GET',
+    ) => {
+      session().request(method);
+      contents.navigate(address);
+    };
+
+    it('is the opened address once a redirect has taken the page to a sign-in of another site', () => {
+      const { linkPanel, contents } = opened(ticket);
+      expect(linkPanel.state().outsideAddress).toBe(ticket);
+      contents.fire(
+        'will-redirect',
+        standInEvent({ url: 'https://login.example/authorize?state=1', isMainFrame: true }),
+      );
+      arrive(contents, 'https://login.example/authorize?state=1');
+      expect(linkPanel.state().address).toBe('https://login.example/authorize?state=1');
+      expect(linkPanel.state().outsideAddress).toBe(ticket);
+    });
+
+    it('is the opened address for a page that a posted form made, even on the same site', () => {
+      const { linkPanel, contents } = opened(ticket);
+      arrive(contents, 'https://tracker.example/login-step', 'POST');
+      expect(linkPanel.state().address).toBe('https://tracker.example/login-step');
+      expect(linkPanel.state().outsideAddress).toBe(ticket);
+      // The next page is a GET on the same site again: its own address opens anywhere.
+      arrive(contents, 'https://tracker.example/issue/2');
+      expect(linkPanel.state().outsideAddress).toBe('https://tracker.example/issue/2');
+    });
+
+    it('is the page’s own address where the person went on, with no redirect or form on the way', () => {
+      const { linkPanel, contents } = opened(ticket);
+      arrive(contents, 'https://docs.example/page');
+      expect(linkPanel.state().outsideAddress).toBe('https://docs.example/page');
+    });
+
+    it('is the address of the last link the person opened, and none while the panel is closed', () => {
+      const { linkPanel, contents } = opened(ticket);
+      arrive(contents, 'https://login.example/step', 'POST');
+      expect(linkPanel.state().outsideAddress).toBe(ticket);
+      linkPanel.open('https://tracker.example/issue/9');
+      arrive(contents, 'https://login.example/authorize?state=2', 'GET');
+      // The new link's own trail starts clean: a GET to another site, no redirect seen yet.
+      expect(linkPanel.state().outsideAddress).toBe('https://login.example/authorize?state=2');
+      contents.fire(
+        'will-redirect',
+        standInEvent({ url: 'https://login.example/authorize?state=2', isMainFrame: true }),
+      );
+      expect(linkPanel.state().outsideAddress).toBe('https://tracker.example/issue/9');
+      linkPanel.close();
+      expect(linkPanel.state().outsideAddress).toBe('');
+      expect(linkPanel.state()).toMatchObject({ open: false });
+    });
+
+    it('does not take what a frame or a script asks for as a step of the page', () => {
+      const { linkPanel, contents } = opened(ticket);
+      session().request('POST', 'xhr');
+      session().request('POST', 'subFrame');
+      arrive(contents, 'https://tracker.example/issue/3');
+      expect(linkPanel.state().outsideAddress).toBe('https://tracker.example/issue/3');
+    });
+  });
+
   describe('a passkey or a security key', () => {
     const accounts = [
       { credentialId: 'first', name: 'alice@example.com', displayName: 'Alice' },

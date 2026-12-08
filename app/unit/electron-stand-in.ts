@@ -44,7 +44,14 @@ export class StandInSession extends Emitter {
     | null = null;
   permissionCheck: ((contents: unknown, permission: string) => boolean) | null = null;
   devicePermission: (() => boolean) | null = null;
-  readonly webRequest = { onHeadersReceived: () => undefined };
+  /** The listener of the page's own requests, as the panel set it. */
+  sendHeaders: ((details: { resourceType: string; method: string }) => void) | null = null;
+  readonly webRequest = {
+    onHeadersReceived: () => undefined,
+    onSendHeaders: (_filter: unknown, listener: StandInSession['sendHeaders']) => {
+      this.sendHeaders = listener;
+    },
+  };
 
   constructor(readonly partition: string) {
     super();
@@ -63,6 +70,11 @@ export class StandInSession extends Emitter {
   setDevicePermissionHandler = (handler: StandInSession['devicePermission']) => {
     this.devicePermission = handler;
   };
+
+  /** The page makes a request of its own, as Chromium reports it to the session. */
+  request(method: string, resourceType = 'mainFrame'): void {
+    this.sendHeaders?.({ resourceType, method });
+  }
 
   /** What the page is told when it asks for `permission`. */
   ask(permission: string): boolean | undefined {
