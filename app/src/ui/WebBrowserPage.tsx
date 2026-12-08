@@ -6,7 +6,6 @@ import type { Bounds } from '../glasshouse';
 import { t } from '../translation';
 import type { WebBrowserState } from '../web-browser';
 import { BrowserBox, boxMessage } from './BrowserBox';
-import { ChromeSignInOffer, ChromeSignInStatus } from './ChromeSignIn';
 import tabStyles from './glasshouse.module.css';
 import styles from './web-browser.module.css';
 
@@ -217,22 +216,8 @@ export function WebBrowserPage(): ReactNode {
           >
             {t('WebBrowser.OpenOutside')}
           </Button>
-          {state === null ? null : (
-            <ChromeSignInOffer
-              state={state}
-              prefix="browser"
-              onSignIn={() => void window.constructAgent.signInBrowserWithChrome(state.signInSites)}
-            />
-          )}
         </div>
       ) : null}
-      {state === null ? null : (
-        <ChromeSignInStatus
-          state={state}
-          prefix="browser"
-          onDismiss={() => void window.constructAgent.dismissBrowserChromeSignIn()}
-        />
-      )}
       {refused ? (
         <p id="browser-refused" role="alert" className={tabStyles.note}>
           {t('WebBrowser.Refused')}

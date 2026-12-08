@@ -1,7 +1,6 @@
 import type { Bounds, GlasshouseProblem, GoResult } from './glasshouse';
 import { hasExplicitScheme, typedAddress } from './glasshouse';
-import { idleChromeSignIn, LINK_PANEL_PERMISSIONS } from './link-panel';
-import type { ChromeSignInState } from './link-panel';
+import { LINK_PANEL_PERMISSIONS } from './link-panel';
 
 /**
  * What the Browser page and the main process say to each other. The Browser page is the app's own
@@ -49,14 +48,6 @@ export interface WebBrowserState {
   readonly passkeyWaiting: boolean;
   /** The address that "Open in system browser" gives the system browser; see `outsideAddress`. */
   readonly outsideAddress: string;
-  /**
-   * The sites that "Use my Chrome sign-in" would copy the person's Chrome cookies for: the host the
-   * tab was opened on, those its sign-in passed through, and the one it is on. Empty for a tab with
-   * no page and wherever the copy is not offered (it is, on macOS only).
-   */
-  readonly signInSites: readonly string[];
-  /** How the last copy of Chrome's sign-in for this tab went; it stays until the person dismisses it. */
-  readonly chromeSignIn: ChromeSignInState;
   /** The pages the person kept, oldest first. */
   readonly bookmarks: readonly Bookmark[];
 }
@@ -76,14 +67,6 @@ export interface WebBrowserApi {
    */
   readonly openInBrowser: (address: string) => Promise<boolean>;
   readonly stepBrowser: (step: 'back' | 'forward' | 'reload') => Promise<void>;
-  /**
-   * Copies the person's own Chrome cookies for `signInSites` of the active tab, and for no other
-   * site, into the browser's session, and loads the tab again. The window sends the sites it
-   * showed, and nothing is copied unless they are the ones the main process names now.
-   */
-  readonly signInBrowserWithChrome: (sites: readonly string[]) => Promise<void>;
-  /** Takes the sentence about the last copy off the active tab. */
-  readonly dismissBrowserChromeSignIn: () => Promise<void>;
   /** Adds a tab with no page and shows it. */
   readonly newBrowserTab: () => Promise<void>;
   readonly selectBrowserTab: (id: number) => Promise<void>;
@@ -102,8 +85,6 @@ export const WEB_BROWSER_GO_CHANNEL = 'web-browser:go';
 export const WEB_BROWSER_OPEN_CHANNEL = 'web-browser:open';
 export const WEB_BROWSER_BOOKMARK_CHANNEL = 'web-browser:bookmark';
 export const WEB_BROWSER_STEP_CHANNEL = 'web-browser:step';
-export const WEB_BROWSER_CHROME_CHANNEL = 'web-browser:chrome-sign-in';
-export const WEB_BROWSER_CHROME_DISMISS_CHANNEL = 'web-browser:chrome-dismiss';
 export const WEB_BROWSER_NEW_TAB_CHANNEL = 'web-browser:new-tab';
 export const WEB_BROWSER_SELECT_TAB_CHANNEL = 'web-browser:select-tab';
 export const WEB_BROWSER_CLOSE_TAB_CHANNEL = 'web-browser:close-tab';
@@ -133,8 +114,6 @@ export const blankBrowser: WebBrowserState = {
   downloadRefused: false,
   passkeyWaiting: false,
   outsideAddress: '',
-  signInSites: [],
-  chromeSignIn: idleChromeSignIn,
   bookmarks: [],
 };
 

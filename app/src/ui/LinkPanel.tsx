@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import type { ConstructPage } from '../construct-pages';
 import type { Bounds } from '../glasshouse';
 import { t } from '../translation';
-import { ChromeSignInOffer, ChromeSignInStatus } from './ChromeSignIn';
 import { BrowserBox } from './BrowserBox';
 import styles from './link-panel.module.css';
 import type { LinkPanelView } from './useLinkPanel';
@@ -117,18 +116,8 @@ export function LinkPanel({
           >
             {t('LinkPanel.OpenOutside')}
           </Button>
-          <ChromeSignInOffer
-            state={state}
-            prefix="link-panel"
-            onSignIn={() => void window.constructAgent.signInWithChrome(state.signInSites)}
-          />
         </div>
       ) : null}
-      <ChromeSignInStatus
-        state={state}
-        prefix="link-panel"
-        onDismiss={() => void window.constructAgent.dismissChromeSignIn()}
-      />
       {held === null ? null : (
         <div id="link-panel-page" className={styles.page} hidden={!own}>
           {page ?? <ConstructPlaceholder page={held} />}

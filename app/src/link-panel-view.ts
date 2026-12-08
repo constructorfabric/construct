@@ -1,8 +1,6 @@
 import { app } from 'electron';
-import type { BrowserWindow, Session } from 'electron';
+import type { BrowserWindow } from 'electron';
 import { BrowserPage } from './browser-view';
-import { copyChromeSignIn } from './chrome-copy';
-import type { ChromeReader } from './chrome-session';
 import { webAddress } from './external';
 import {
   DOWNLOAD_NOTICE_MS,
@@ -10,16 +8,11 @@ import {
   LINK_PANEL_PERMISSIONS,
   LINK_PANEL_STATE_CHANNEL,
   closedLinkPanel,
-  hostOf,
-  idleChromeSignIn,
   outsideAddress,
   panelUserAgent,
   sameOrigin,
-  sameSites,
-  signInSites,
-  sitesOfSignIn,
 } from './link-panel';
-import type { ChromeSignInState, LinkPanelState } from './link-panel';
+import type { LinkPanelState } from './link-panel';
 import { chooseAccount, watchPasskeyRequests } from './passkey';
 
 /**
@@ -38,22 +31,9 @@ export class LinkPanel {
   private requestMethod = 'GET';
   private byGet = true;
   private left = false;
-  // The hosts the page went through since the link opened it, for the copy of Chrome's sign-in.
-  private visited: string[] = [];
-  private session: Session | null = null;
-  private chromeSignIn: ChromeSignInState = idleChromeSignIn;
-  // Counts the links and closings, so that a copy that outlives its page is dropped.
-  private generation = 0;
   private readonly watched = new WeakSet<BrowserWindow>();
 
-  /**
-   * `chrome` reads the person's Chrome cookies for some hosts; without it (anywhere but macOS) the
-   * panel offers no copy of Chrome's sign-in.
-   */
-  constructor(
-    private readonly window: () => BrowserWindow | null,
-    private readonly chrome: ChromeReader | null = null,
-  ) {
+  constructor(private readonly window: () => BrowserWindow | null) {
     this.page = new BrowserPage(window, {
       partition: LINK_PANEL_PARTITION,
       userAgent: (base) => panelUserAgent(base, app.getVersion()),
@@ -67,7 +47,6 @@ export class LinkPanel {
       // A passkey on a security key signs in only with an account the person chose; Electron
       // cancels the request when nothing answers it.
       configureSession: (ses) => {
-        this.session = ses;
         ses.on('select-webauthn-account', (_event, details, callback) => {
           void chooseAccount(this.window(), details)
             .catch(() => undefined)
@@ -79,7 +58,6 @@ export class LinkPanel {
           if (details.resourceType === 'mainFrame') {
             this.requestMethod = details.method;
             this.left ||= details.method !== 'GET';
-            this.visit(details.url);
           }
         });
       },
@@ -93,7 +71,6 @@ export class LinkPanel {
         contents.on('did-navigate', () => {
           this.setPasskeyWaiting(false);
           this.byGet = this.requestMethod === 'GET';
-          this.visit(contents.getURL());
         });
         // A redirect to another site than the one the person opened is a sign-in, as a rule.
         contents.on('will-redirect', (details) => {
@@ -130,19 +107,7 @@ export class LinkPanel {
         byGet: this.byGet,
         left: this.left,
       }),
-      signInSites: this.chrome === null ? [] : this.sites(navigation.address),
-      chromeSignIn: this.chromeSignIn,
     };
-  }
-
-  /** The hosts of the sign-in so far, the page's own last: it is always among them. */
-  private sites(current: string): string[] {
-    return sitesOfSignIn(this.visited, current);
-  }
-
-  /** Notes the host of an address the page was at or went through. */
-  private visit(address: string): void {
-    this.visited = signInSites([...this.visited, hostOf(address)]);
   }
 
   /** Opens a web address in the panel, making its page if the panel was closed. */
@@ -153,7 +118,6 @@ export class LinkPanel {
     }
     this.forgetTrail();
     this.opened = address;
-    this.visit(address);
     this.page.ensure();
     this.page.load(address);
     return true;
@@ -180,56 +144,6 @@ export class LinkPanel {
     this.page.step(raw);
   }
 
-  /**
-   * Copies the person's Chrome cookies for the sites the panel names into its session, and loads the
-   * page again. Called by the person's click; reads nothing before it and for no other site.
-   */
-  async signInWithChrome(shown: unknown): Promise<void> {
-    const { chrome, session } = this;
-    if (chrome === null || session === null || !this.page.isOpen()) {
-      return;
-    }
-    if (this.chromeSignIn.status === 'working') {
-      return;
-    }
-    const address = this.page.navigation().address;
-    const sites = this.sites(address);
-    // Only the sites that the person was shown: a host that came into the chain since is not read.
-    if (sites.length === 0 || !sameSites(shown, sites)) {
-      return;
-    }
-    const generation = this.generation;
-    this.setChromeSignIn({ status: 'working', sites });
-    const outcome = await copyChromeSignIn(
-      chrome,
-      session,
-      sites,
-      // The person went on to another link or address, or closed the panel, while macOS asked.
-      () =>
-        generation === this.generation &&
-        this.page.isOpen() &&
-        this.page.navigation().address === address,
-    );
-    if (outcome === null) {
-      // The page was left by a step inside it; a new link or a closing has reset the state already.
-      if (generation === this.generation) {
-        this.setChromeSignIn(idleChromeSignIn);
-      }
-      return;
-    }
-    this.setChromeSignIn(outcome);
-    if (outcome.status === 'done') {
-      // The address that starts the sign-in again, with the cookies now there.
-      this.page.load(this.state().outsideAddress);
-    }
-  }
-
-  dismissChromeSignIn(): void {
-    if (this.chromeSignIn.status !== 'working') {
-      this.setChromeSignIn(idleChromeSignIn);
-    }
-  }
-
   close(): void {
     if (!this.page.isOpen()) {
       return;
@@ -241,15 +155,7 @@ export class LinkPanel {
     this.publish();
   }
 
-  private setChromeSignIn(state: ChromeSignInState): void {
-    this.chromeSignIn = state;
-    this.publish();
-  }
-
   private forgetTrail(): void {
-    this.generation += 1;
-    this.chromeSignIn = idleChromeSignIn;
-    this.visited = [];
     this.opened = '';
     this.byGet = true;
     this.left = false;
