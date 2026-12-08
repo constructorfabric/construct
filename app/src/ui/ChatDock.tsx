@@ -7,7 +7,7 @@ import {
   TooltipTrigger,
 } from '@gears-frontx/ui-kit';
 import { MessageSquare, Maximize2, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { t } from '../translation';
 import { MAX_DOCK_WIDTH, MIN_DOCK_WIDTH, clampDockWidth } from './chat-dock-prefs';
@@ -23,6 +23,12 @@ const shortcutLabel = (): string => (onMac() ? '⌘J' : 'Ctrl+J');
 
 /** How far a key moves the edge of the column, in pixels. */
 const GRIP_STEP = 24;
+
+/**
+ * How long a held edge may rest before the width is given to the app. A button let go over a web
+ * page, which is drawn over the window and does not tell it, then still ends with the width kept.
+ */
+const GRIP_REST_MS = 400;
 
 /**
  * The place of the chat. It is always in the tree, so the chat is never mounted again and an answer
@@ -55,34 +61,76 @@ export function ChatDock({
   readonly children: ReactNode;
 }): ReactNode {
   const dock = useRef<HTMLElement>(null);
-  // The width a reader of the edge is told: measured when the edge takes focus, and what it was moved to after that.
+  // The width a reader of the edge is told: the one the column has when the edge takes focus, and
+  // after each move. The stored width may be cut by the room of the page, so it is measured.
   const [shown, setShown] = useState<number | null>(null);
-  /** The room of the column and the page together: the area the column stands in. */
-  const area = (): number => dock.current?.parentElement?.getBoundingClientRect().width ?? 0;
+  // The width the edge was dragged to and the app has not been told: while it is held, only the
+  // column's own style follows the pointer, so nothing else is drawn again, or written down.
+  const dragged = useRef<number | null>(null);
+  const rest = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // The latest `onResize`: a width given after a rest or a change of mode is not the render's of the move.
+  const resizeTo = useRef(onResize);
+  resizeTo.current = onResize;
   const current = (): number => dock.current?.getBoundingClientRect().width ?? 0;
-  const resize = (wanted: number): void => {
-    const width = clampDockWidth(wanted, area());
-    setShown(width);
-    onResize(width);
+  const measure = (): void => {
+    setShown(Math.round(current()));
   };
+  const commit = (width: number): void => {
+    resizeTo.current(width);
+    // The column has its new width once the app has drawn it.
+    requestAnimationFrame(measure);
+  };
+  /** Tells the app where the edge was let go, or has rested. */
+  const drop = (): void => {
+    clearTimeout(rest.current);
+    const width = dragged.current;
+    dragged.current = null;
+    if (width !== null) {
+      commit(width);
+    }
+  };
+  // An edge that goes with the column (the chat became the page, or closed) while it is held has
+  // no more events to tell: its width is given now, so the style it left is not the only place it is.
+  useEffect(() => {
+    if (mode !== 'side') {
+      clearTimeout(rest.current);
+      const width = dragged.current;
+      dragged.current = null;
+      if (width !== null) {
+        resizeTo.current(width);
+      }
+    }
+  }, [mode]);
   const drag = (event: PointerEvent<HTMLDivElement>): void => {
-    // `buttons` is 1 only while the edge is held, so a button let go over a web page, which does not tell this window, ends it.
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
       return;
     }
+    // `buttons` is 1 only while the edge is held, so a button let go over a web page, which does
+    // not tell this window, ends the drag.
     if (event.buttons !== 1) {
       event.currentTarget.releasePointerCapture(event.pointerId);
+      drop();
       return;
     }
     const edge = dock.current?.parentElement?.getBoundingClientRect().right ?? window.innerWidth;
-    resize(edge - event.clientX);
+    const width = clampDockWidth(edge - event.clientX);
+    dragged.current = width;
+    dock.current?.style.setProperty('--chat-width', `${String(width)}px`);
+    clearTimeout(rest.current);
+    rest.current = setTimeout(drop, GRIP_REST_MS);
   };
   const nudge = (event: KeyboardEvent<HTMLDivElement>): void => {
     const step =
       event.key === 'ArrowLeft' ? GRIP_STEP : event.key === 'ArrowRight' ? -GRIP_STEP : 0;
     if (step !== 0) {
       event.preventDefault();
-      resize(current() + step);
+      const drawn = current();
+      // A column that the room of the page has cut cannot be made wider here, and what is stored
+      // is not taken down by the key that was to widen it.
+      if (step > 0 && width !== null && width > drawn + 1) {
+        return;
+      }
+      commit(clampDockWidth(drawn + step));
     }
   };
   const hint = t('ChatDock.Close', { shortcut: shortcutLabel() });
@@ -114,9 +162,13 @@ export function ChatDock({
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
           onPointerMove={drag}
-          onFocus={() => {
-            setShown(Math.round(current()));
+          onPointerUp={(event) => {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+            drop();
           }}
+          onPointerCancel={drop}
+          onLostPointerCapture={drop}
+          onFocus={measure}
           onKeyDown={nudge}
         />
       ) : null}

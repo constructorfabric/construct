@@ -19,11 +19,7 @@
   min-width: 0;
 }
 
-/* The chat comes first in the tree, and stands after the page; the page's line is on the chat's side. */
-.split > :first-child {
-  order: 1;
-}
-
+/* The page comes first in the tree, as it does on the screen, and the chat stands after it; the page's line is on the chat's side. */
 .split > .panel {
   border-inline-end: 1px solid var(--border);
   border-inline-start: 0;

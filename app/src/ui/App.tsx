@@ -199,6 +199,10 @@ export function App(): ReactNode {
     const target = constructPage(address);
     if (target === 'glasshouse') {
       openPage('glasshouse');
+    } else if (target === 'time-tracker' && !chatIsPage) {
+      // The tracker is a page of its own: with the chat as a column it opens there, and the chat
+      // stays on its right.
+      openPage('dashboard');
     } else if (target === null && !chatIsPage) {
       // With the chat as a column the browser is the page beside it: the address opens there, and
       // the chat stays on its right. With the chat as the page, the panel opens beside it.
@@ -208,6 +212,11 @@ export function App(): ReactNode {
         }
       });
     } else {
+      // The panel stands beside the chat as the page; a page of the app that has none of its own
+      // (the plan, the projects) takes the chat there from the column.
+      if (!chatIsPage) {
+        showChat('page');
+      }
       linkPanel.openAddress(address);
     }
   };
@@ -419,67 +428,6 @@ export function App(): ReactNode {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset render={<main className={styles.workspace} />}>
-        {/* While a ticket is open beside the tracker the chat column gives its room to the window; it is only hidden. */}
-        <ChatDock
-          mode={ticketOpen ? 'closed' : shownMode}
-          width={dockPrefs.width}
-          banner={banner}
-          title={
-            chat.state.conversations.find(
-              (conversation) => conversation.id === activeThread(chat.state).conversation,
-            )?.title ?? ''
-          }
-          onExpand={() => {
-            showChat('page');
-          }}
-          onClose={closeChat}
-          onResize={(width) => {
-            rememberDock({ width });
-          }}
-        >
-          {/* The chat stays in the same place of the tree, so a page or a link never remounts it. */}
-          <div className={linkPanel.open && chatIsPage ? splitStyles.split : splitStyles.single}>
-            <ChatPage
-              chat={chat}
-              positions={threadPositions.current}
-              modelSet={modelSet}
-              profileAvailable={profileAvailable}
-              userName={userName}
-              focusToken={focusToken}
-              asPage={chatIsPage}
-              onboarding={
-                consent.sources === null ? null : (
-                  <Onboarding
-                    onboarding={onboarding}
-                    status={status}
-                    onOpenMemory={openMemory}
-                    onOpenTracker={openTracker}
-                    onClose={consent.done}
-                  />
-                )
-              }
-              onScreen={chatMode !== 'closed' && !ticketOpen}
-              onOpenLink={openLink}
-              onOpenSettings={() => {
-                openPage('settings');
-              }}
-            />
-            {linkPanel.open && chatIsPage ? (
-              <LinkPanel
-                panel={linkPanel}
-                page={
-                  (linkPanel.page ?? linkPanel.parked) === 'time-tracker' ? (
-                    <DashboardPage
-                      status={status}
-                      onOpenSettings={() => openPage('settings')}
-                      onOpenLink={openTicketInPanel}
-                    />
-                  ) : null
-                }
-              />
-            ) : null}
-          </div>
-        </ChatDock>
         {chatIsPage ? null : (
           <div className={styles.pageArea}>
             <PageFrame
@@ -543,6 +491,67 @@ export function App(): ReactNode {
             ) : null}
           </div>
         )}
+        {/* The column follows the page in the tree, as it does on the screen, so the keyboard reaches them in that order. While a ticket is open beside the tracker it gives its room to the window; it is only hidden. */}
+        <ChatDock
+          mode={ticketOpen ? 'closed' : shownMode}
+          width={dockPrefs.width}
+          banner={banner}
+          title={
+            chat.state.conversations.find(
+              (conversation) => conversation.id === activeThread(chat.state).conversation,
+            )?.title ?? ''
+          }
+          onExpand={() => {
+            showChat('page');
+          }}
+          onClose={closeChat}
+          onResize={(width) => {
+            rememberDock({ width });
+          }}
+        >
+          {/* The chat stays in the same place of the tree, so a page or a link never remounts it. */}
+          <div className={linkPanel.open && chatIsPage ? splitStyles.split : splitStyles.single}>
+            {linkPanel.open && chatIsPage ? (
+              <LinkPanel
+                panel={linkPanel}
+                page={
+                  (linkPanel.page ?? linkPanel.parked) === 'time-tracker' ? (
+                    <DashboardPage
+                      status={status}
+                      onOpenSettings={() => openPage('settings')}
+                      onOpenLink={openTicketInPanel}
+                    />
+                  ) : null
+                }
+              />
+            ) : null}
+            <ChatPage
+              chat={chat}
+              positions={threadPositions.current}
+              modelSet={modelSet}
+              profileAvailable={profileAvailable}
+              userName={userName}
+              focusToken={focusToken}
+              asPage={chatIsPage}
+              onboarding={
+                consent.sources === null ? null : (
+                  <Onboarding
+                    onboarding={onboarding}
+                    status={status}
+                    onOpenMemory={openMemory}
+                    onOpenTracker={openTracker}
+                    onClose={consent.done}
+                  />
+                )
+              }
+              onScreen={chatMode !== 'closed' && !ticketOpen}
+              onOpenLink={openLink}
+              onOpenSettings={() => {
+                openPage('settings');
+              }}
+            />
+          </div>
+        </ChatDock>
         {/* A web page is drawn over the window, so the bar would be under it: a strip beside the page opens the chat there. */}
         {chatMode === 'closed' && !ticketOpen ? (
           page === 'glasshouse' || page === 'browser' ? (
