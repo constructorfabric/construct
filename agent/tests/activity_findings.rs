@@ -502,12 +502,16 @@ mod store {
 
     #[tokio::test]
     #[ignore = "starts PostgreSQL; run with --ignored"]
-    async fn a_session_gets_the_link_of_its_ticket_from_the_url_of_its_tracker() {
+    async fn a_session_gets_the_link_of_its_ticket_from_the_one_tracker_that_has_an_address() {
         let stand = Stand::new("act-findings-links").await;
         let store = stand.store().await;
         store.rebuild(&sink(&stand)).await.unwrap();
+        let alpha =
+            r#"{ "name": "alpha", "kind": "issue tracker", "evidence": "PLAT-12 in the history" }"#;
+        let beta =
+            r#"{ "name": "beta", "kind": "issue tracker", "evidence": "BLOG-3 in the history" }"#;
         let linked = FINDINGS.replace(
-            r#"{ "name": "alpha", "kind": "issue tracker", "evidence": "PLAT-12 in the history" }"#,
+            alpha,
             r#"{ "name": "alpha", "kind": "YouTrack", "url": "https://track.example" }"#,
         );
         assert_ne!(linked, FINDINGS);
@@ -519,8 +523,19 @@ mod store {
                 .collect::<BTreeMap<_, _>>()
         };
         let found = urls(&store.session_minutes().await.unwrap());
-        // The shop's tracker has an address; the blog's has none.
+        // The one tracker whose ids look like `KEY-12` and that has an address opens them all; the
+        // blog's tracker names no product and is none of them.
         assert_eq!(found["shop"], "https://track.example/issue/PLAT-12");
+        assert_eq!(found["blog"], "https://track.example/issue/BLOG-3");
+        // A second tracker of such a product, and no ticket is told to be of one of them.
+        let two = linked.replace(
+            beta,
+            r#"{ "name": "beta", "kind": "Jira", "url": "https://jira.example" }"#,
+        );
+        assert_ne!(two, linked);
+        store.set_findings(parse(&two)).await.unwrap();
+        let found = urls(&store.session_minutes().await.unwrap());
+        assert_eq!(found["shop"], "");
         assert_eq!(found["blog"], "");
         store.close().await;
         stand.finish().await;
