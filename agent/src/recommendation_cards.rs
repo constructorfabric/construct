@@ -1,45 +1,56 @@
 //! The recommendations the Time tracker shows: at most three cards, each with a category, a title,
-//! a caption, the saving in minutes a week and a "Why?" text.
+//! the saving in minutes a week and a "Why?" text.
 //!
 //! The work and the numbers come from [`crate::recommendations`]: what recurs and the saving
 //! range, counted from the tracked time with the fixed assumptions of each category. The person's
-//! model only writes the words (title, caption and the reason). It is given the numbers and must
+//! model only writes the words (the title and the reason). It is given the numbers and must
 //! give them back unchanged; an answer for a candidate whose category or range differs, or whose
 //! text names a number the candidate does not have, is dropped, and the card is written by the
 //! agent instead. So the numbers of a card are always the tracked ones, and the model being off
 //! or wrong costs the wording only. The "Why?" text always ends with the assumptions of the
 //! candidate, as the agent wrote them. The words are kept for the work they are for, and every
 //! answer recounts the numbers from the time tracked now, so the model is asked again only when
-//! the work changes, not with each minute tracked.
+//! the work changes, not with each minute tracked. The projects the page hides are left out, as
+//! the page leaves them out.
+//!
+//! The agent writes a card itself for the work the model gave nothing usable for, and these plain
+//! cards are what the page gets at once, while the model is asked. When the model could not be
+//! asked at all (none, refused, too late, or a thread that failed), the plain cards are kept for
+//! [`RETRY`] only, so the model is asked again then and not with every look of the page.
 //!
 //! The model's text is not trusted: it is read as JSON, cut to a length, flattened to one line and
 //! refused when it holds markup or a link. The model is given activity names of the common list,
 //! counts and minutes, never the text of a record, and nothing but counts goes to the log.
 //!
 //! [`Recommender::answer`] serves the `recommendations` command: `{"days": [...]}` as in
-//! `dashboard-numbers`, the last 30 days of the person. It answers at once, with `working` while
-//! the model is asked, and with the cards once they are known. No recurring work gives an empty
-//! list and no question to the model.
+//! `dashboard-numbers`, the last 30 days of the person. It answers at once: `working` with the plain
+//! cards while the model is asked, and `done` with the cards once they are known. No recurring
+//! work gives an empty list and no question to the model. The model is asked on the first look
+//! after the agent starts and again only when the work changes, or [`RETRY`] after a failed ask:
+//! never with each look of the page or each minute tracked.
 
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::activity::label::{Answer, Ask};
 use crate::activity::rules::{Day, SessionMinutes, check_days};
-use crate::dashboard::Source;
-use crate::dashboard_numbers::{Numbers, RawDay, read_days};
-use crate::recommendations::{Candidate, Category, MAX_RECOMMENDATIONS, candidates};
+use crate::dashboard_numbers::{Numbers, RawDay, TrackerInput, read_days};
+use crate::recommendations::{
+    Candidate, Category, MAX_RECOMMENDATIONS, candidates, candidates_for,
+};
 
 const MAX_TITLE: usize = 60;
-const MAX_CAPTION: usize = 120;
 const MAX_REASON: usize = 300;
-/// The answers kept, by the candidates they are for.
+/// The answers kept, by the work they are for.
 const KEEP: usize = 4;
+/// How long cards the model did not word are kept: a model that is down is not asked at each look.
+pub const RETRY: Duration = Duration::from_mins(5);
 
 /// One recommendation, as a card shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +59,6 @@ pub struct Card {
     /// The activity of the common list the recommendation is for.
     pub activity: String,
     pub title: String,
-    pub caption: String,
     /// The saving in whole minutes a week, low and high: the candidate's own.
     pub low: u32,
     pub high: u32,
@@ -63,15 +73,10 @@ impl Card {
     /// stay, the saving and its assumptions are the tracked ones.
     #[must_use]
     fn counted(&self, candidate: &Candidate) -> Self {
-        let why = if self.reason.is_empty() {
-            candidate.assumption.clone()
-        } else {
-            format!("{} {}", self.reason, candidate.assumption)
-        };
         Self {
             low: candidate.low,
             high: candidate.high,
-            why,
+            why: why_of(&self.reason, &candidate.assumption),
             ..self.clone()
         }
     }
@@ -82,11 +87,24 @@ impl Card {
             "category": self.category.name(),
             "activity": self.activity,
             "title": self.title,
-            "caption": self.caption,
             "minutes_per_week": { "low": self.low, "high": self.high },
             "why": self.why,
         })
     }
+}
+
+/// The "Why?" of a card: the reason the model wrote, as a sentence, then the assumptions.
+fn why_of(reason: &str, assumption: &str) -> String {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return assumption.to_owned();
+    }
+    let stop = if reason.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{reason}{stop} {assumption}")
 }
 
 /// The candidates that become cards: the three with the largest saving, and when none of them is
@@ -109,13 +127,12 @@ Each candidate is work the person does again and again, with the minutes a week 
 counted from their tracked time. Write for each candidate, and only for those:\n\
 - `title`: at most 8 words, what to do. For the category Automate it is to build a skill or an \
 agent for that recurring work.\n\
-- `caption`: one short sentence, what it is about.\n\
 - `reason`: one or two sentences, why this work is a fit.\n\
 Rules: copy `activity`, `category`, `low` and `high` of the candidate unchanged into your answer. \
-Never write a number in the title, caption or reason. Plain text only: no markup, no links. \
+Never write a number in the title or the reason. Plain text only: no markup, no links. \
 Answer with one JSON object and nothing else: \
 {\"recommendations\": [{\"activity\": \"...\", \"category\": \"...\", \"low\": 0, \"high\": 0, \
-\"title\": \"...\", \"caption\": \"...\", \"reason\": \"...\"}]}";
+\"title\": \"...\", \"reason\": \"...\"}]}";
 
 fn user_text(found: &[Candidate]) -> String {
     let list: Vec<Value> = found
@@ -145,7 +162,6 @@ struct Item {
     low: u32,
     high: u32,
     title: String,
-    caption: String,
     reason: String,
 }
 
@@ -176,7 +192,7 @@ fn object_in(text: &str) -> Option<&str> {
 
 /// The words of the card of `candidate` that the model wrote, when it wrote them right: for this
 /// candidate, with its category and range unchanged and text that is fit to show.
-fn words(candidate: &Candidate, items: &[Item]) -> Option<(String, String, String)> {
+fn words(candidate: &Candidate, items: &[Item]) -> Option<(String, String)> {
     let item = items.iter().find(|i| i.activity == candidate.activity)?;
     if item.category != candidate.category.name()
         || item.low != candidate.low
@@ -186,7 +202,6 @@ fn words(candidate: &Candidate, items: &[Item]) -> Option<(String, String, Strin
     }
     Some((
         plain(&item.title, MAX_TITLE)?,
-        plain(&item.caption, MAX_CAPTION)?,
         plain(&item.reason, MAX_REASON)?,
     ))
 }
@@ -194,25 +209,15 @@ fn words(candidate: &Candidate, items: &[Item]) -> Option<(String, String, Strin
 /// The card the agent writes itself, for a candidate the model gave nothing usable for.
 fn plain_card(candidate: &Candidate) -> Card {
     let activity = candidate.activity.to_lowercase();
-    let (title, caption) = match candidate.category {
-        Category::Automate => (
-            format!("Build a skill or an agent for {activity}"),
-            format!("{activity} comes back often; a draft made for you leaves the review"),
-        ),
-        Category::Consolidate => (
-            format!("Fewer, longer slots for {activity}"),
-            format!("{activity} is spread over many short occurrences"),
-        ),
-        Category::Focus => (
-            format!("A fixed slot for {activity}"),
-            format!("{activity} takes uninterrupted time"),
-        ),
+    let title = match candidate.category {
+        Category::Automate => format!("Build a skill or an agent for {activity}"),
+        Category::Consolidate => format!("Fewer, longer slots for {activity}"),
+        Category::Focus => format!("A fixed slot for {activity}"),
     };
     Card {
         category: candidate.category,
         activity: candidate.activity.clone(),
         title,
-        caption,
         low: candidate.low,
         high: candidate.high,
         why: candidate.assumption.clone(),
@@ -220,11 +225,17 @@ fn plain_card(candidate: &Candidate) -> Card {
     }
 }
 
-/// The cards for `found`, the words written by the model where it wrote them right. A candidate
-/// is never left out for the model's fault.
-pub async fn cards(ask: &dyn Ask, found: &[Candidate]) -> Vec<Card> {
+/// The cards the agent writes itself for `found`, with no model: what the page gets at once.
+#[must_use]
+pub fn plain_cards(found: &[Candidate]) -> Vec<Card> {
+    found.iter().map(plain_card).collect()
+}
+
+/// The cards for `found`, the words written by the model where it wrote them right, and how many
+/// cards the model worded. A candidate is never left out for the model's fault.
+async fn word(ask: &dyn Ask, found: &[Candidate]) -> (Vec<Card>, usize) {
     if found.is_empty() {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
     let written = match ask.ask(SYSTEM, &user_text(found)).await {
         Answer::Text(text) => object_in(&text)
@@ -237,12 +248,11 @@ pub async fn cards(ask: &dyn Ask, found: &[Candidate]) -> Vec<Card> {
     let out = found
         .iter()
         .map(|candidate| match words(candidate, &items) {
-            Some((title, caption, reason)) => {
+            Some((title, reason)) => {
                 right += 1;
                 Card {
                     title,
-                    caption,
-                    why: format!("{reason} {}", candidate.assumption),
+                    why: why_of(&reason, &candidate.assumption),
                     reason,
                     ..plain_card(candidate)
                 }
@@ -255,7 +265,13 @@ pub async fn cards(ask: &dyn Ask, found: &[Candidate]) -> Vec<Card> {
         "recommendations: {right} of {} cards worded by the model",
         found.len()
     );
-    out
+    (out, right)
+}
+
+/// The cards for `found`, the words written by the model where it wrote them right. A candidate
+/// is never left out for the model's fault.
+pub async fn cards(ask: &dyn Ask, found: &[Candidate]) -> Vec<Card> {
+    word(ask, found).await.0
 }
 
 /// The cards for the sessions and days given, through `ask`: the whole of the command but the
@@ -272,22 +288,31 @@ pub async fn recommend(
     Ok(cards(ask, &found).await)
 }
 
+/// The cards kept for one work.
+struct Kept {
+    key: u64,
+    cards: Vec<Card>,
+    /// When the cards stop standing for the answer; none for cards the model worded.
+    until: Option<Instant>,
+}
+
 #[derive(Default)]
 struct State {
     /// The cards by the key of the work they are for, the oldest first.
-    answers: VecDeque<(u64, Vec<Card>)>,
+    answers: VecDeque<Kept>,
     /// The key being asked for, when the model is asked.
     running: Option<u64>,
 }
 
-/// Reads the sessions the recommendations are counted from, or says in a plain reason why it
-/// cannot (for instance, that the activity time is still being built).
-pub type ReadSessions = Arc<dyn Fn() -> Result<Vec<SessionMinutes>, &'static str> + Send + Sync>;
+/// Reads what the recommendations are counted from, or says in a plain reason why it cannot (for
+/// instance, that the activity time is still being built).
+pub type ReadSessions = Arc<dyn Fn() -> Result<TrackerInput, &'static str> + Send + Sync>;
 
 struct Inner {
     ask: Arc<dyn Ask>,
     read: ReadSessions,
     runtime: tokio::runtime::Handle,
+    retry: Duration,
     state: Mutex<State>,
 }
 
@@ -338,23 +363,51 @@ fn reply(state: &str, cards: &[Card]) -> String {
     .to_string()
 }
 
+/// What the thread that asks the model leaves when it ends, in whatever way: the cards it made,
+/// kept; or, when it ended without them (it panicked), the plain cards for [`RETRY`]. Either way
+/// the question is no longer running, so the page is never left waiting for a thread that is gone.
+struct Finish {
+    recommender: Recommender,
+    key: u64,
+    found: Vec<Candidate>,
+    /// The cards and how many of them the model worded.
+    made: Option<(Vec<Card>, usize)>,
+}
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        let (cards, until) = match self.made.take() {
+            // A model that worded none of them was not there, or not understood: ask again later.
+            Some((cards, worded)) if worded > 0 => (cards, None),
+            Some((cards, _)) => (cards, Some(Instant::now() + self.recommender.inner.retry)),
+            None => (
+                plain_cards(&self.found),
+                Some(Instant::now() + self.recommender.inner.retry),
+            ),
+        };
+        let mut state = self.recommender.state();
+        state.running = None;
+        state.answers.retain(|kept| kept.key != self.key);
+        state.answers.push_back(Kept {
+            key: self.key,
+            cards,
+            until,
+        });
+        while state.answers.len() > KEEP {
+            state.answers.pop_front();
+        }
+    }
+}
+
 impl Recommender {
-    /// A recommender that counts the sessions of the person's own AI tools, as the Time tracker
-    /// does.
+    /// A recommender that counts the person's own sessions as the Time tracker does, without the
+    /// projects the page hides.
     #[must_use]
     pub fn new(ask: Arc<dyn Ask>, numbers: Numbers, runtime: tokio::runtime::Handle) -> Self {
-        Self::with_reader(
-            ask,
-            Arc::new(move || {
-                numbers
-                    .read_data(Source::AiSessions)
-                    .map(|data| data.sessions)
-            }),
-            runtime,
-        )
+        Self::with_reader(ask, Arc::new(move || numbers.tracker_input()), runtime)
     }
 
-    /// A recommender that counts the sessions `read` gives.
+    /// A recommender that counts what `read` gives.
     #[must_use]
     pub fn with_reader(
         ask: Arc<dyn Ask>,
@@ -366,9 +419,20 @@ impl Recommender {
                 ask,
                 read,
                 runtime,
+                retry: RETRY,
                 state: Mutex::new(State::default()),
             }),
         }
+    }
+
+    /// The same, keeping the cards the model did not word for `retry` instead of [`RETRY`]. Only
+    /// before the recommender is cloned.
+    #[must_use]
+    pub fn with_retry(mut self, retry: Duration) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.retry = retry;
+        }
+        self
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -387,20 +451,26 @@ impl Recommender {
     }
 
     /// The JSON line for `recommendations`: `{"ok": true, "state": "done" | "working",
-    /// "recommendations": [{"category", "activity", "title", "caption", "minutes_per_week":
-    /// {"low", "high"}, "why"}]}` (at most three, an empty list when too little recurs), or an
-    /// error.
+    /// "recommendations": [{"category", "activity", "title", "minutes_per_week": {"low", "high"},
+    /// "why"}]}` (at most three, an empty list when too little recurs), or an error. While the
+    /// model is asked (`working`) the cards are the plain ones, which the model's words replace
+    /// when they are known.
     #[must_use]
     pub fn answer(&self, argument: &str) -> String {
         let days = match Self::days_of(argument) {
             Ok(days) => days,
             Err(reason) => return crate::ipc::error_response(&reason),
         };
-        let sessions = match (self.inner.read)() {
-            Ok(sessions) => sessions,
+        let tracked = match (self.inner.read)() {
+            Ok(tracked) => tracked,
             Err(reason) => return crate::ipc::error_response(reason),
         };
-        let found = match candidates(&sessions, &days) {
+        let found = match candidates_for(
+            &tracked.sessions,
+            &days,
+            &tracked.hidden_projects,
+            &tracked.project_names,
+        ) {
             Ok(found) => pick(&found),
             Err(e) => return crate::ipc::error_response(&e.to_string()),
         };
@@ -408,33 +478,39 @@ impl Recommender {
             return reply("done", &[]);
         }
         let key = key_of(&found);
+        let now = Instant::now();
         let mut state = self.state();
+        state
+            .answers
+            .retain(|kept| kept.until.is_none_or(|until| until > now));
         if let Some(cards) = state
             .answers
             .iter()
-            .find(|(one, _)| *one == key)
-            .and_then(|(_, kept)| counted(kept, &found))
+            .find(|kept| kept.key == key)
+            .and_then(|kept| counted(&kept.cards, &found))
         {
             return reply("done", &cards);
         }
+        let plain = plain_cards(&found);
         if state.running.is_some() {
-            return reply("working", &[]);
+            return reply("working", &plain);
         }
         state.running = Some(key);
         drop(state);
         let this = self.clone();
         std::thread::spawn(move || {
-            let cards = this
-                .inner
-                .runtime
-                .block_on(cards(this.inner.ask.as_ref(), &found));
-            let mut state = this.state();
-            state.running = None;
-            state.answers.push_back((key, cards));
-            while state.answers.len() > KEEP {
-                state.answers.pop_front();
-            }
+            let mut finish = Finish {
+                recommender: this.clone(),
+                key,
+                found,
+                made: None,
+            };
+            finish.made = Some(
+                this.inner
+                    .runtime
+                    .block_on(word(this.inner.ask.as_ref(), &finish.found)),
+            );
         });
-        reply("working", &[])
+        reply("working", &plain)
     }
 }

@@ -6,34 +6,31 @@
       "category": "Focus",
       "activity": "PM review",
       "title": "Title for PM review",
-      "caption": "A short caption",
       "minutes_per_week": {
         "low": 12,
         "high": 24
       },
-      "why": "It comes back again and again Tracked: PM review on 8 of the last 28 days, 60 min each on average (480 min in all). Assuming 10–20% of that time is saved, because one fixed slot without interruptions cuts the time lost to switching: save 12–24 min/week, excluding setup."
+      "why": "It comes back again and again. Tracked: PM review on 8 of the last 28 days, 60 min each on average (480 min in all). Assuming 10–20% of that time is saved, because one fixed slot without interruptions cuts the time lost to switching: save 12–24 min/week, excluding setup."
     },
     {
       "category": "Focus",
       "activity": "Requirements writing",
       "title": "Title for Requirements writing",
-      "caption": "A short caption",
       "minutes_per_week": {
         "low": 9,
         "high": 18
       },
-      "why": "It comes back again and again Tracked: Requirements writing on 8 of the last 28 days, 45 min each on average (360 min in all). Assuming 10–20% of that time is saved, because one fixed slot without interruptions cuts the time lost to switching: save 9–18 min/week, excluding setup."
+      "why": "It comes back again and again. Tracked: Requirements writing on 8 of the last 28 days, 45 min each on average (360 min in all). Assuming 10–20% of that time is saved, because one fixed slot without interruptions cuts the time lost to switching: save 9–18 min/week, excluding setup."
     },
     {
       "category": "Automate",
       "activity": "Status reporting",
       "title": "Title for Status reporting",
-      "caption": "A short caption",
       "minutes_per_week": {
         "low": 8,
         "high": 11
       },
-      "why": "It comes back again and again Tracked: Status reporting on 4 of the last 28 days, 15 min each on average (60 min in all). Assuming 50–75% of that time is saved, because an automated draft replaces the manual work and the rest is review: save 8–11 min/week, excluding setup."
+      "why": "It comes back again and again. Tracked: Status reporting on 4 of the last 28 days, 15 min each on average (60 min in all). Assuming 50–75% of that time is saved, because an automated draft replaces the manual work and the rest is review: save 8–11 min/week, excluding setup."
     }
   ]
 }
