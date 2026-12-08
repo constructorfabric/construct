@@ -24,6 +24,13 @@ pub const NO_PROJECT: &str = "No project";
 const DEFAULT_BRANCHES: [&str; 4] = ["main", "master", "develop", "HEAD"];
 /// Words that look like an id (`UTF-8`) and are not one.
 const NOT_TICKETS: [&str; 8] = ["UTF", "SHA", "ISO", "RFC", "CVE", "TLS", "HTTP", "GPT"];
+/// More words that look like an id and are no ticket of anyone's tracker: a session may hold one
+/// (`AES-256` in a branch), and it stays its ticket, but it is not opened in a tracker, unless a
+/// project of a tracker with keys carries it (`CSS`, `SQL Warehouse`). Kept apart from
+/// [`NOT_TICKETS`] so that the ticket of a session that has one is not made again.
+const NOT_LINKED: [&str; 13] = [
+    "AES", "PEP", "WPA", "COVID", "MD", "RSA", "IPV", "UTC", "CSS", "SSL", "GMT", "HTML", "SQL",
+];
 const WORKTREES: &str = "/.claude/worktrees/";
 
 /// An id: 2 to 10 capital letters, a dash and up to 18 digits, as a whole word. So `PROJ-12-3`
@@ -156,6 +163,15 @@ pub fn project_labels<'a>(projects: impl IntoIterator<Item = &'a str>) -> BTreeM
 
 fn is_not_a_ticket(letters: &str) -> bool {
     NOT_TICKETS.contains(&letters)
+}
+
+/// Whether an id (as [`ticket_id`] gives it) can be opened in a tracker: its letters are none of
+/// the words of [`NOT_LINKED`]. A project of a tracker with keys that carries the letters makes
+/// them a key all the same; the caller knows the projects, this does not.
+#[must_use]
+pub fn is_linkable(id: &str) -> bool {
+    let letters = id.split('-').next().unwrap_or_default();
+    !NOT_LINKED.contains(&letters) && !is_not_a_ticket(letters)
 }
 
 /// Every id in a text, in the order they come. Returns the ids only; the text goes nowhere.

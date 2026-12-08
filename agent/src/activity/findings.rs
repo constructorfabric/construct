@@ -41,7 +41,9 @@ pub struct Tracker {
     pub url: String,
 }
 
-/// The trackers whose tickets can be opened by an address: the product decides the form of it.
+/// The product a tracker is of, as far as its kind or the host of its address say. A ticket is
+/// opened by an address only in a product whose ids are of the shape `KEY-12` (see
+/// [`Product::keyed`]); the issues of a GitHub or GitLab are numbers, which a key does not name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Product {
     YouTrack,
@@ -78,18 +80,13 @@ impl Product {
         matches!(self, Self::YouTrack | Self::Jira | Self::Linear)
     }
 
-    /// The address of the ticket `id` in the tracker at `base`; `None` for a product whose
-    /// address needs the number of the ticket and an id that has none.
+    /// The address of the ticket `id` in the tracker at `base`, in the form of its product; `None`
+    /// for a product whose issues are numbers, which an id of the shape `KEY-12` is not.
     fn address(self, base: &str, id: &str) -> Option<String> {
-        let number = id
-            .rsplit('-')
-            .next()
-            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         match self {
             Self::YouTrack | Self::Linear => Some(format!("{base}/issue/{id}")),
             Self::Jira => Some(format!("{base}/browse/{id}")),
-            Self::GitHub => Some(format!("{base}/issues/{}", number?)),
-            Self::GitLab => Some(format!("{base}/-/issues/{}", number?)),
+            Self::GitHub | Self::GitLab => None,
         }
     }
 }
@@ -401,11 +398,21 @@ impl Findings {
     /// two, or with one that has no address, the ticket has no address: a wrong link costs more
     /// than none. Two records of one tracker (the same product at the same address) are one, and a
     /// record that names no product (`issue tracker`) is none of them.
+    ///
+    /// Two kinds of id have none either, unless a tracker with keys has a project the key names
+    /// (see [`Findings::trackers_showing`]): one whose key only the projects of a GitHub or GitLab
+    /// carry, where it is the number of an issue, which this does not open; and one whose letters
+    /// are no key of anyone's tracker (`AES-256`, see [`assign::is_linkable`]).
     #[must_use]
     pub fn ticket_url(&self, ticket: &str) -> String {
         let Some(id) = ticket.split_whitespace().next().and_then(assign::ticket_id) else {
             return String::new();
         };
+        let showing = self.trackers_showing(id.split('-').next().unwrap_or_default());
+        let of_a_keyed_tracker = showing.iter().any(|name| self.names_projects_by_key(name));
+        if !of_a_keyed_tracker && (!showing.is_empty() || !assign::is_linkable(&id)) {
+            return String::new();
+        }
         let mut keyed: Vec<(Product, &str)> = Vec::new();
         for tracker in &self.trackers {
             if let Some(product) = tracker.product().filter(|product| product.keyed()) {
@@ -993,6 +1000,15 @@ mod tests {
             ),
             ""
         );
+        // The same product at the same address is one tracker, however the records say it.
+        assert_eq!(
+            none(
+                r#"[{"name": "a", "kind": "YouTrack", "url": "https://YouTrack.example/"},
+                    {"name": "b", "kind": "time tracker", "url": "https://youtrack.example"},
+                    {"name": "c", "kind": "YouTrack", "url": "https://youtrack.example/?x=1#top"}]"#
+            ),
+            "https://youtrack.example/issue/PLAT-12"
+        );
         // A keyed tracker with no address is one of the two too; a record that names no product,
         // as the setup writes them, is none; two records of one tracker are one.
         assert_eq!(
@@ -1090,6 +1106,165 @@ mod tests {
                 "",
             ]
         );
+    }
+
+    #[test]
+    fn a_key_that_is_a_project_of_a_github_only_is_not_taken_for_a_ticket_of_the_youtrack() {
+        let found = parse(
+            r#"{"trackers": [
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"},
+                {"name": "gh", "kind": "GitHub", "url": "https://github.com/o/construct"},
+                {"name": "gl", "kind": "GitLab", "url": "https://git.example/o/lab"}
+            ],
+            "mappings": [
+                {"tracker": "gh", "project": "CON", "folders": ["construct"]},
+                {"tracker": "gl", "project": "LAB", "folders": ["lab"]},
+                {"tracker": "gl", "project": "WEB", "folders": ["web-gl"]},
+                {"tracker": "yt", "project": "WEB", "folders": ["web-yt"]},
+                {"tracker": "yt", "project": "WEBS Site", "folders": ["site"]},
+                {"tracker": "gh", "project": "WEBS repo", "folders": ["repo"]}
+            ]}"#,
+        );
+        // The branch `CON-12-fix` of the folder `construct` names a GitHub issue, not a YouTrack's.
+        assert_eq!(
+            found.assign("/w/construct", "CON-12-fix", &[]).ticket,
+            "CON-12"
+        );
+        assert_eq!(found.ticket_url("CON-12"), "");
+        assert_eq!(found.ticket_url("LAB-3"), "");
+        // A key the YouTrack has a project for as well, or only a name that carries it, or none at
+        // all, is the YouTrack's.
+        assert_eq!(found.ticket_url("WEB-1"), "https://yt.example/issue/WEB-1");
+        assert_eq!(
+            found.ticket_url("WEBS-1"),
+            "https://yt.example/issue/WEBS-1"
+        );
+        assert_eq!(found.ticket_url("ABC-1"), "https://yt.example/issue/ABC-1");
+        // A key of a record that names no product is not known to be a number.
+        let unknown = parse(
+            r#"{"trackers": [
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"},
+                {"name": "board", "kind": "issue tracker"}
+            ],
+            "mappings": [{"tracker": "board", "project": "CON", "folders": ["construct"]}]}"#,
+        );
+        assert_eq!(
+            unknown.ticket_url("CON-12"),
+            "https://yt.example/issue/CON-12"
+        );
+    }
+
+    #[test]
+    fn an_id_that_is_no_ticket_of_anyones_tracker_is_not_linked_and_stays_the_ticket_of_its_session()
+     {
+        let youtrack = r#"[{"name": "alpha", "kind": "YouTrack", "url": "https://track.example"}]"#;
+        for id in [
+            "AES-256", "PEP-8", "WPA-2", "COVID-19", "MD-5", "RSA-2048", "IPV-6", "UTC-3", "CSS-3",
+            "SSL-3", "GMT-5", "HTML-5", "SQL-92",
+            // And those the plain rules do not take for an id at all.
+            "SHA-256", "UTF-8", "ISO-8859", "RFC-2616", "CVE-2024", "TLS-1", "HTTP-2", "GPT-4",
+        ] {
+            assert_eq!(url_with(youtrack, id), "", "{id}");
+        }
+        // The plain rules still give such a session this ticket: it is not made again.
+        let none = Findings::default();
+        assert_eq!(none.assign("/w/x", "AES-256-test", &[]).ticket, "AES-256");
+        assert_eq!(none.assign("/w/x", "MD-5", &[]).ticket, "MD-5");
+        // A key that only starts like one of them is a key.
+        assert_eq!(
+            url_with(youtrack, "MDX-5"),
+            "https://track.example/issue/MDX-5"
+        );
+    }
+
+    #[test]
+    fn a_word_on_the_list_is_a_key_when_a_project_of_a_tracker_with_keys_carries_it() {
+        let found = parse(
+            r#"{"trackers": [{"name": "yt", "kind": "YouTrack", "url": "https://yt.example"}],
+            "mappings": [
+                {"tracker": "yt", "project": "CSS", "folders": ["styles"]},
+                {"tracker": "yt", "project": "SQL Warehouse", "folders": ["warehouse"]},
+                {"tracker": "yt", "project": "Utilities (UTC)", "folders": ["utils"]},
+                {"tracker": "yt", "project": "MD", "folders": ["notes"]}
+            ]}"#,
+        );
+        for id in ["CSS-12", "SQL-3", "UTC-7", "MD-1"] {
+            assert_eq!(
+                found.ticket_url(id),
+                format!("https://yt.example/issue/{id}"),
+                "{id}"
+            );
+        }
+        // No mapping carries these, so they are words and not keys.
+        for id in ["AES-256", "COVID-19", "HTML-5"] {
+            assert_eq!(found.ticket_url(id), "", "{id}");
+        }
+        assert_eq!(found.ticket_url("ZZ-9"), "https://yt.example/issue/ZZ-9");
+        // A GitHub project of that name does not make it a key of the YouTrack.
+        let github = parse(
+            r#"{"trackers": [
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"},
+                {"name": "gh", "kind": "GitHub", "url": "https://github.com/o/styles"}
+            ],
+            "mappings": [{"tracker": "gh", "project": "CSS", "folders": ["styles"]}]}"#,
+        );
+        assert_eq!(github.ticket_url("CSS-12"), "");
+    }
+
+    #[test]
+    fn a_key_the_youtrack_names_is_its_own_though_a_gitlab_project_has_the_same_letters() {
+        for youtrack_project in ["PLAT Platform", "Platform (PLAT)", "PLAT"] {
+            let found = parse(&format!(
+                r#"{{"trackers": [
+                    {{"name": "yt", "kind": "YouTrack", "url": "https://yt.example"}},
+                    {{"name": "gl", "kind": "GitLab", "url": "https://git.example/o/platform"}}
+                ],
+                "mappings": [
+                    {{"tracker": "yt", "project": "{youtrack_project}", "folders": ["work"]}},
+                    {{"tracker": "gl", "project": "PLAT", "folders": ["platform"]}}
+                ]}}"#
+            ));
+            for id in ["PLAT-4", "PLAT-7"] {
+                assert_eq!(
+                    found.ticket_url(id),
+                    format!("https://yt.example/issue/{id}"),
+                    "{youtrack_project} {id}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_generic_kind_leaves_the_product_to_the_host_and_never_to_the_name() {
+        // Two differences from reading the name, accepted: a record whose kind says nothing and
+        // whose name says GitHub is of no product, so its projects are named by a key as any
+        // unknown tracker's; and one whose kind says nothing and whose address is a GitLab's is a
+        // GitLab, whose projects a key does not name.
+        let by_name = parse(
+            r#"{"trackers": [
+                {"name": "GitHub board", "kind": "issue tracker"},
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"}
+            ],
+            "mappings": [
+                {"tracker": "GitHub board", "project": "WEB Site", "folders": ["site-a"]},
+                {"tracker": "yt", "project": "WEB Shop", "folders": ["site-b"]}
+            ]}"#,
+        );
+        assert_eq!(
+            by_name.assign("/w/site-a", "WEB-1-x", &[]).ticket,
+            "WEB-1 (GitHub board)"
+        );
+        let by_host = parse(
+            r#"{"trackers": [
+                {"name": "board", "kind": "issue tracker", "url": "https://gitlab.example/o/r"},
+                {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"}
+            ],
+            "mappings": [
+                {"tracker": "board", "project": "WEB Site", "folders": ["site-a"]},
+                {"tracker": "yt", "project": "WEB Shop", "folders": ["site-b"]}
+            ]}"#,
+        );
+        assert_eq!(by_host.assign("/w/site-a", "WEB-1-x", &[]).ticket, "WEB-1");
     }
 
     #[test]

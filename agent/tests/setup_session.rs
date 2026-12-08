@@ -538,6 +538,8 @@ fn the_instruction_and_the_tool_list_are_the_same_in_every_request() {
     // What it must say, and what it must leave to the model.
     for said in [
         "never invent a tracker",
+        "one record for the whole instance",
+        "two repositories are two records",
         "say what you are unsure of",
         "You must only read",
         "go back to the original file whenever a detail matters",
