@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { glasshouseUserAgent } from '../src/glasshouse';
-import { outsideAddress, panelUserAgent, sameOrigin } from '../src/link-panel';
+import {
+  hostOf,
+  MAX_SIGN_IN_SITES,
+  outsideAddress,
+  panelUserAgent,
+  sameOrigin,
+  signInScope,
+  signInSites,
+} from '../src/link-panel';
 
 describe('the User-Agent of the link panel', () => {
   const base =
@@ -64,5 +72,41 @@ describe('sameOrigin', () => {
     expect(sameOrigin('https://a.example/', 'https://a.example:8443/')).toBe(false);
     expect(sameOrigin('https://a.example/', 'https://b.example/')).toBe(false);
     expect(sameOrigin('', 'https://a.example/')).toBe(false);
+  });
+});
+
+describe('the sites of a sign-in', () => {
+  it('are the hosts of web addresses only', () => {
+    expect(hostOf('https://Login.Example.com:8443/a?b=1')).toBe('login.example.com');
+    expect(hostOf('http://localhost:3000/')).toBe('localhost');
+    for (const address of ['', 'mailto:me@example.com', 'file:///etc/hosts', 'not an address']) {
+      expect(hostOf(address)).toBe('');
+    }
+  });
+
+  it('are shown as the widest domain whose cookies come with them', () => {
+    expect(signInScope('login.microsoftonline.com')).toBe('microsoftonline.com');
+    expect(signInScope('a.b.example.com')).toBe('example.com');
+    expect(signInScope('example.com')).toBe('example.com');
+    expect(signInScope('idp.localhost')).toBe('idp.localhost');
+    expect(signInScope('localhost')).toBe('localhost');
+    expect(signInScope('127.0.0.1')).toBe('127.0.0.1');
+    expect(signInScope('[::1]')).toBe('[::1]');
+  });
+
+  it('are named once each, in the order the page met them', () => {
+    expect(signInSites(['a.test', 'b.test', '', 'a.test', 'c.test'])).toEqual([
+      'a.test',
+      'b.test',
+      'c.test',
+    ]);
+  });
+
+  it('keep the first site and the latest of a long chain', () => {
+    const chain = Array.from({ length: 30 }, (_, index) => `hop${index}.test`);
+    const sites = signInSites(chain);
+    expect(sites).toHaveLength(MAX_SIGN_IN_SITES);
+    expect(sites[0]).toBe('hop0.test');
+    expect(sites.slice(1)).toEqual(chain.slice(-(MAX_SIGN_IN_SITES - 1)));
   });
 });

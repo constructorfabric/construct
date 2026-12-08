@@ -31,7 +31,36 @@ export interface LinkPanelState {
    * while the panel is closed.
    */
   readonly outsideAddress: string;
+  /**
+   * The sites that "Use my Chrome sign-in" would copy the person's Chrome cookies for: the site the
+   * panel was opened on, those its sign-in passed through, and the one it is on. Empty while the
+   * panel is closed and wherever the copy is not offered (it is, on macOS only).
+   */
+  readonly signInSites: readonly string[];
+  /** How the last copy of Chrome's sign-in went; it stays until the person dismisses it. */
+  readonly chromeSignIn: ChromeSignInState;
 }
+
+/** Why the sign-in of Chrome could not be copied; the panel has a sentence for each. */
+export type ChromeSignInProblem = 'no-chrome' | 'no-cookies' | 'keychain' | 'unreadable' | 'failed';
+
+export type ChromeSignInState =
+  | { readonly status: 'idle' }
+  | { readonly status: 'working'; readonly sites: readonly string[] }
+  | {
+      readonly status: 'done';
+      /** The sites Chrome had cookies for, and those it had none for. */
+      readonly sites: readonly string[];
+      readonly missing: readonly string[];
+      readonly profile: string;
+    }
+  | {
+      readonly status: 'failed';
+      readonly sites: readonly string[];
+      readonly problem: ChromeSignInProblem;
+    };
+
+export const idleChromeSignIn: ChromeSignInState = { status: 'idle' };
 
 export const closedLinkPanel: LinkPanelState = {
   open: false,
@@ -43,6 +72,8 @@ export const closedLinkPanel: LinkPanelState = {
   downloadRefused: false,
   passkeyWaiting: false,
   outsideAddress: '',
+  signInSites: [],
+  chromeSignIn: idleChromeSignIn,
 };
 
 export interface LinkPanelApi {
@@ -53,6 +84,13 @@ export interface LinkPanelApi {
   /** Takes the page off the window, while another page of the app is open; it keeps its place. */
   readonly hideLinkPanel: () => Promise<void>;
   readonly stepLinkPanel: (step: 'back' | 'forward' | 'reload') => Promise<void>;
+  /**
+   * Copies the person's own Chrome cookies for `signInSites`, and for no other site, into the
+   * panel's session, and reloads the page. It names no site itself: the main process knows them.
+   */
+  readonly signInWithChrome: () => Promise<void>;
+  /** Takes the sentence about the last copy off the panel. */
+  readonly dismissChromeSignIn: () => Promise<void>;
   /** Closes the panel: the page goes, with its history. */
   readonly closeLinkPanel: () => Promise<void>;
   readonly getLinkPanel: () => Promise<LinkPanelState>;
@@ -67,6 +105,8 @@ export const LINK_PANEL_STEP_CHANNEL = 'link-panel:step';
 export const LINK_PANEL_CLOSE_CHANNEL = 'link-panel:close';
 export const LINK_PANEL_GET_CHANNEL = 'link-panel:get';
 export const LINK_PANEL_STATE_CHANNEL = 'link-panel:state';
+export const LINK_PANEL_CHROME_CHANNEL = 'link-panel:chrome-sign-in';
+export const LINK_PANEL_CHROME_DISMISS_CHANNEL = 'link-panel:chrome-dismiss';
 
 /** The session of the panel's page: its own storage, kept on disk, apart from the app's and Glasshouse's. */
 export const LINK_PANEL_PARTITION = 'persist:links';
@@ -104,6 +144,40 @@ export interface PageTrail {
   readonly byGet: boolean;
   /** `true` when, since `opened`, a form was posted or a redirect led to another site: a sign-in. */
   readonly left: boolean;
+}
+
+/** The most sites the copy of a sign-in names: the first one, which was opened, and the latest. */
+export const MAX_SIGN_IN_SITES = 8;
+
+/** The host of a web address, or `''` when it is not one. */
+export function hostOf(address: string): string {
+  try {
+    const url = new URL(address);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.hostname : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The name under which a host is shown to the person who is asked to copy its sign-in: the widest
+ * domain whose cookies come with it (a cookie of `.microsoftonline.com` is sent to
+ * `login.microsoftonline.com`), which is the host's last two labels. An address or a bare name
+ * stands for itself.
+ */
+export function signInScope(host: string): string {
+  if (host.includes(':') || /^\d+(\.\d+){3}$/.test(host)) {
+    return host;
+  }
+  return host.split('.').slice(-2).join('.');
+}
+
+/** The hosts in the order they were visited, each once; a long chain keeps its first and its latest. */
+export function signInSites(visited: readonly string[]): string[] {
+  const hosts = [...new Set(visited.filter((host) => host !== ''))];
+  return hosts.length <= MAX_SIGN_IN_SITES
+    ? hosts
+    : [hosts[0] ?? '', ...hosts.slice(hosts.length - (MAX_SIGN_IN_SITES - 1))];
 }
 
 /** Whether two web addresses are on the same site (scheme, host and port). */
