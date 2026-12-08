@@ -792,6 +792,18 @@ mod tests {
     }
 
     #[test]
+    fn the_number_of_an_issue_is_a_ticket_to_group_by_as_an_id_is() {
+        let half = 5 * PARTS_PER_MINUTE;
+        let issues = two_tasks_session("owner/repo#148", "#7");
+        for grouping in [Grouping::Ticket, Grouping::TicketOrProject] {
+            assert_eq!(
+                by_ticket(&issues, grouping),
+                [("#7".to_owned(), half), ("owner/repo#148".to_owned(), half)]
+            );
+        }
+    }
+
+    #[test]
     fn a_line_and_a_task_carry_the_ticket_of_the_task() {
         let mut session = two_tasks_session("NEW-1", "");
         session.tasks[0].ticket_url = "https://t.example/NEW-1".to_owned();

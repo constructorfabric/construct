@@ -399,6 +399,9 @@ impl Findings {
     /// than none. Two records of one tracker (the same product at the same address) are one, and a
     /// record that names no product (`issue tracker`) is none of them.
     ///
+    /// An id of another shape (`#148`, `owner/repo#148`, see [`assign::task_ticket`]) has none: its
+    /// shape does not tell which tracker holds it.
+    ///
     /// Two kinds of id have none either, unless a tracker with keys has a project the key names
     /// (see [`Findings::trackers_showing`]): one whose key only the projects of a GitHub or GitLab
     /// carry, where it is the number of an issue, which this does not open; and one whose letters
@@ -946,6 +949,28 @@ mod tests {
                 "AB-5"
             ),
             "https://t.example/base/issue/AB-5"
+        );
+    }
+
+    #[test]
+    fn the_number_of_an_issue_has_no_address_whatever_trackers_the_findings_have() {
+        // Which tracker holds `#148` is for whoever names it to say; the shape does not tell, so
+        // a GitHub at the very repository, a YouTrack and a Linear do not make it theirs.
+        let trackers = r#"[
+            {"name": "yt", "kind": "YouTrack", "url": "https://yt.example"},
+            {"name": "gh", "kind": "GitHub", "url": "https://github.com/owner/repo"}
+        ]"#;
+        for ticket in [
+            "#148",
+            "owner/repo#148",
+            "group/sub/project#148",
+            "#148 (alpha)",
+        ] {
+            assert_eq!(url_with(trackers, ticket), "", "{ticket}");
+        }
+        assert_eq!(
+            url_with(trackers, "PLAT-12"),
+            "https://yt.example/issue/PLAT-12"
         );
     }
 

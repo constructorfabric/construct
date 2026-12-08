@@ -37,7 +37,7 @@ use super::store::{
     TIME_TRACKER, TimeLog,
 };
 use super::{Counted, Job, Suggester, run};
-use crate::activity::assign::NO_TICKET;
+use crate::activity::assign::{MAX_TICKET, NO_TICKET};
 use crate::activity::rules::Day;
 use crate::activity::tasks::UNNAMED;
 use crate::dashboard_numbers::{self, TrackerInput};
@@ -60,8 +60,6 @@ const KEEP_SETTLED: usize = 20;
 const MAX_COMMENT: usize = 200;
 /// The most characters of the name of one task in a comment or in the list of what is left out.
 const MAX_NAME: usize = 60;
-/// The most characters of a ticket as the run is given it.
-const MAX_TICKET: usize = 40;
 /// The most characters of the link of a ticket.
 const MAX_LINK: usize = 200;
 /// The most task names of the time that has no ticket.
