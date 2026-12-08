@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
-import { agentBinaryPath, shouldRegisterAgent } from '../src/agent-service';
+import { TEST_RUN_VARIABLE, agentBinaryPath, shouldRegisterAgent } from '../src/agent-service';
 import { screenshotBothThemes } from './screenshots';
 
 const appDir = path.resolve(__dirname, '..');
@@ -40,45 +40,58 @@ test.describe('where the agent is', () => {
   });
 });
 
+const onMac = process.platform === 'darwin';
+
 type Sandbox = {
-  readonly configHome: string;
-  readonly systemctlLog: string;
+  /** What the stand-in service tool was asked, one call a line. */
+  readonly toolLog: string;
   readonly runtimeDir: string;
+  /** The file a registration writes: the systemd unit, or on a Mac the `LaunchAgent` plist. */
+  readonly registration: string;
   readonly env: Record<string, string>;
 };
 
-// The unit directory is a throw-away `XDG_CONFIG_HOME`, and `systemctl` is a script that only
-// writes down its arguments, so no run touches the real user services.
+// Nothing a run does reaches the person's own login service. `HOME` is a private directory, so the
+// plist lands in its `Library/LaunchAgents` and the unit in its `XDG_CONFIG_HOME`; the service
+// tool, `launchctl` on a Mac and `systemctl` elsewhere, is a script that only writes down its
+// arguments. The app refuses to register in a test run that is set up any other way.
 function makeSandbox(startAgentOnEnable = false): Sandbox {
   const root = mkdtempSync(path.join(tmpdir(), 'cb-reg-'));
   const bin = path.join(root, 'bin');
-  const systemctlLog = path.join(root, 'systemctl.log');
+  const toolLog = path.join(root, 'service-tool.log');
+  const home = path.join(root, 'home');
   const configHome = path.join(root, 'config');
   const runtimeDir = path.join(root, 'run');
-  execFileSync('mkdir', [bin, runtimeDir]);
-  const fake = path.join(bin, 'systemctl');
+  execFileSync('mkdir', [bin, runtimeDir, home]);
+  // Like a first install: nothing is loaded yet (`print` and `bootout` fail) and `bootstrap` loads the job.
+  const launchctl = `case "$1" in bootstrap) exit 0 ;; *) exit 1 ;; esac\n`;
   // Like systemd, `enable --now` starts the agent as a process of its own, not a child of the caller
   // and without the caller's open files (Playwright waits for the app's pipes to close, and
   // Electron leaves many of them open in its children).
-  const start = startAgentOnEnable
+  const systemctl = startAgentOnEnable
     ? `case "$*" in *"enable --now"*) ( for f in /proc/self/fd/*; do n=\${f##*/}; [ "$n" -gt 2 ] && eval "exec $n>&-"; done; exec setsid "${agentBinary}" run ) </dev/null >/dev/null 2>&1 & ;; esac\n`
     : '';
-  writeFileSync(fake, `#!/bin/bash\necho "$@" >> "${systemctlLog}"\n${start}`);
-  chmodSync(fake, 0o755);
+  const tool = path.join(bin, onMac ? 'launchctl' : 'systemctl');
+  writeFileSync(tool, `#!/bin/bash\necho "$@" >> "${toolLog}"\n${onMac ? launchctl : systemctl}`);
+  chmodSync(tool, 0o755);
   return {
-    configHome,
-    systemctlLog,
+    toolLog,
     runtimeDir,
+    registration: onMac
+      ? path.join(home, 'Library', 'LaunchAgents', 'cf.construct.agent.plist')
+      : path.join(configHome, 'systemd', 'user', 'construct-agent.service'),
     env: stringEnv({
       PATH: `${bin}:${process.env.PATH ?? ''}`,
+      HOME: home,
       XDG_CONFIG_HOME: configHome,
       XDG_RUNTIME_DIR: runtimeDir,
+      [TEST_RUN_VARIABLE]: '1',
     }),
   };
 }
 
-const unitFile = (sandbox: Sandbox) =>
-  path.join(sandbox.configHome, 'systemd', 'user', 'construct-agent.service');
+const toolCalls = (sandbox: Sandbox) =>
+  existsSync(sandbox.toolLog) ? readFileSync(sandbox.toolLog, 'utf8') : '';
 
 test('a development run that asks registers the agent with this repo’s binary', async () => {
   const sandbox = makeSandbox();
@@ -88,14 +101,20 @@ test('a development run that asks registers the agent with this repo’s binary'
     env: { ...sandbox.env, CONSTRUCT_AGENT_REGISTER: '1' },
   });
   try {
-    await expect.poll(() => existsSync(unitFile(sandbox))).toBe(true);
-    expect(readFileSync(unitFile(sandbox), 'utf8')).toContain(`ExecStart="${agentBinary}" run`);
-    expect(readFileSync(sandbox.systemctlLog, 'utf8')).toContain(
-      '--user enable --now construct-agent.service',
+    // The service tool is called after the registration is written.
+    await expect
+      .poll(() => toolCalls(sandbox))
+      .toContain(
+        onMac
+          ? `bootstrap gui/${process.getuid?.()} ${sandbox.registration}`
+          : '--user enable --now construct-agent.service',
+      );
+    expect(readFileSync(sandbox.registration, 'utf8')).toContain(
+      onMac ? `<string>${agentBinary}</string>` : `ExecStart="${agentBinary}" run`,
     );
   } finally {
     await app.close();
-    rmSync(path.dirname(sandbox.systemctlLog), { recursive: true, force: true });
+    rmSync(path.dirname(sandbox.toolLog), { recursive: true, force: true });
     rmSync(userData, { recursive: true, force: true });
   }
 });
@@ -111,16 +130,19 @@ test('a plain development run registers nothing', async () => {
     const window = await app.firstWindow();
     await window.getByRole('button', { name: 'Status', exact: true }).click();
     await expect(window.locator('#agent-status')).toBeVisible();
-    expect(existsSync(unitFile(sandbox))).toBe(false);
-    expect(existsSync(sandbox.systemctlLog)).toBe(false);
+    expect(existsSync(sandbox.registration)).toBe(false);
+    expect(existsSync(sandbox.toolLog)).toBe(false);
   } finally {
     await app.close();
-    rmSync(path.dirname(sandbox.systemctlLog), { recursive: true, force: true });
+    rmSync(path.dirname(sandbox.toolLog), { recursive: true, force: true });
     rmSync(userData, { recursive: true, force: true });
   }
 });
 
 test('the app registers the agent, shows it, and leaves it running when it quits', async () => {
+  // The stand-in `systemctl` starts the agent; a stand-in `launchctl` would have to start it on a Mac
+  // with its own `HOME`, database and all, which this test does not take on.
+  test.skip(onMac, 'only the stand-in systemctl starts the agent');
   const sandbox = makeSandbox(true);
   const userData = mkdtempSync(path.join(tmpdir(), 'cb-data-'));
   const status = () =>
@@ -134,7 +156,7 @@ test('the app registers the agent, shows it, and leaves it running when it quits
   let agentPid: number | undefined;
   try {
     // The app's registration made the (fake) service manager start the agent.
-    await expect.poll(() => existsSync(unitFile(sandbox))).toBe(true);
+    await expect.poll(() => existsSync(sandbox.registration)).toBe(true);
     await expect(() => {
       agentPid = status().pid;
     }).toPass({ timeout: 10_000 });
@@ -152,7 +174,7 @@ test('the app registers the agent, shows it, and leaves it running when it quits
     if (agentPid !== undefined) {
       process.kill(agentPid, 'SIGTERM');
     }
-    rmSync(path.dirname(sandbox.systemctlLog), { recursive: true, force: true });
+    rmSync(path.dirname(sandbox.toolLog), { recursive: true, force: true });
     rmSync(userData, { recursive: true, force: true });
   }
 });

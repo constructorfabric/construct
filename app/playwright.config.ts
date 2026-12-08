@@ -1,4 +1,10 @@
 import { defineConfig } from '@playwright/test';
+import { TEST_RUN_VARIABLE } from './src/agent-service';
+
+// Every app a test starts inherits this. The app then refuses to register the agent as a login service
+// unless the test gave it a private `HOME` and a stand-in service tool (see `register-agent.spec.ts`),
+// so no test run replaces the agent a person has installed on the machine it runs on.
+process.env[TEST_RUN_VARIABLE] = '1';
 
 export default defineConfig({
   testDir: 'tests',

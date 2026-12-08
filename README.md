@@ -237,6 +237,15 @@ window, takes a screenshot of each page in both themes and fails on any content 
 `make smoke` checks that the installed agent answers `status` with `running` and that the app is still alive
 after 15 seconds.
 
+The Electron tests (Playwright, `app/tests`) are safe to run on your own machine, a Mac included: they never touch
+the agent you have installed. The Playwright config sets `CONSTRUCT_TEST_RUN=1`, and in such a run the app refuses to
+register the agent as a login service unless the folder that holds the service file (on a Mac `HOME`, on Linux the
+systemd user folder) and the service tool (`launchctl` on a Mac, `systemctl` on Linux) are inside the temporary
+directory. The test that makes the app register the agent (`app/tests/register-agent.spec.ts`) gives it a private
+`HOME` and a stand-in service tool; a new test that sets `CONSTRUCT_AGENT_REGISTER=1` must do the same, with
+`makeSandbox` there as the example. The test that lets the agent run on after the app quits needs a stand-in
+`systemctl` that starts it, so it is skipped on a Mac.
+
 ## Install from source
 
 Build the app from source when a [download](#download) is unavailable for your system or you need a specific
