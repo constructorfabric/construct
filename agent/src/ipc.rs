@@ -40,13 +40,17 @@
 //! `{"ok": true, "sessions": <how many>}` (see `activity::forgotten`).
 //! `dashboard-numbers <JSON object>` answers the numbers of a widget, or of a period, for the days
 //! the request lists (see `dashboard_numbers`); the answer is longer than a status.
-//! `chat-tools` answers `{"tools": [{"name", "description", "inputSchema"}, ...]}`: the tools of the
-//! chat that this agent runs (the Time tracker's `render_dashboard`, the tools for the other apps
-//! open on a Mac), as the chat on the model API has them. `chat-tool-call <JSON object>`
-//! (`{"name": <tool>, "arguments": <object>}`) runs one of them and answers `{"text": ...}`, the
-//! tool's text, or an error that is the tool's own reason. It is how the chat on Claude Code has
-//! the tools (see `mcp`): a tool added to the agent's list is in both chats, and the server and
-//! this protocol do not change.
+//! `chat-tools <JSON object>` (`{"token": <token>}`) answers `{"tools": [{"name", "description",
+//! "inputSchema"}, ...]}`: the tools of the chat that this agent runs (the Time tracker's
+//! `render_dashboard`, the tools for the other apps open on a Mac), as the chat on the model API has
+//! them. `chat-tool-call <JSON object>` (`{"token": <token>, "name": <tool>, "arguments":
+//! <object>}`) runs one of them and answers `{"text": ...}`, the tool's text, or an error that is
+//! the tool's own reason. It is how the chat on Claude Code has the tools (see `mcp`): a tool added
+//! to the agent's list is in both chats, and the server and this protocol do not change. Both
+//! commands are for the app's own server of that chat alone: the socket is open to every program of
+//! the person, and these tools act in their other apps, so a command with no token, or the wrong
+//! one, is refused (see `ToolAccess`), and so is one while the chat does not run on Claude Code. A
+//! `chat-tool-call` line may be as long as a `chat-send` line, for a text to type.
 //! `dashboard-sessions <JSON object>`, `dashboard-summary <JSON object>` and `dashboard-state` answer
 //! the sessions behind a group, the summary of a day and how far the data is (see
 //! `dashboard_details`).
@@ -60,7 +64,7 @@
 //! `settings-test` answers with several JSON lines when its request has `"progress": true`.
 //! The chat commands (see `chat`) answer with several JSON lines: `chat-send <JSON object>`
 //! streams an answer, `chat-get` sends one line per record. A request line is at most
-//! `MAX_REQUEST` bytes, and a `chat-send` line at most `chat::MAX_REQUEST`.
+//! `MAX_REQUEST` bytes, and a `chat-send` or `chat-tool-call` line at most `chat::MAX_REQUEST`.
 
 use std::io;
 use std::path::PathBuf;
@@ -193,7 +197,7 @@ pub fn socket_path() -> io::Result<PathBuf> {
 }
 
 #[cfg(unix)]
-pub use unix::{Server, create_private_dir, query_status, request};
+pub use unix::{Server, ToolAccess, create_private_dir, query_status, request};
 
 #[cfg(unix)]
 mod unix {
@@ -254,6 +258,61 @@ mod unix {
         fs::set_permissions(dir, fs::Permissions::from_mode(DIR_MODE))
     }
 
+    /// Who may use the chat's tools through the socket, and while.
+    ///
+    /// The socket is open to every program of the person, and the chat's tools act in their other
+    /// apps with the grant Construct has. So a call carries a token that only the app's own server
+    /// of the chat is started with (it is made at the start of the agent and put in that server's
+    /// environment), and the tools are served only while the chat runs on Claude Code. A program
+    /// that can read another one's command line or environment can read the token too: it keeps
+    /// out what only has the socket, not what has the person's whole account.
+    #[derive(Clone)]
+    pub struct ToolAccess {
+        token: Arc<str>,
+        open: Arc<dyn Fn() -> bool + Send + Sync>,
+    }
+
+    impl ToolAccess {
+        /// A new random token, and `open`, which says whether the chat runs on Claude Code now.
+        #[must_use]
+        pub fn random(open: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+            let token = format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            );
+            Self {
+                token: token.into(),
+                open: Arc::new(open),
+            }
+        }
+
+        /// The token the app's server of the chat is started with.
+        #[must_use]
+        pub fn token(&self) -> &str {
+            &self.token
+        }
+
+        /// The fixed reason the call that carries `given` is refused, `None` when it may go on.
+        fn refusal(&self, given: &str) -> Option<&'static str> {
+            let (given, token) = (given.as_bytes(), self.token.as_bytes());
+            // Compared in a time that does not tell how much of it is right.
+            let same = given.len() == token.len()
+                && given
+                    .iter()
+                    .zip(token)
+                    .fold(0_u8, |all, (a, b)| all | (a ^ b))
+                    == 0;
+            if !same {
+                Some("the tools of the chat are for its own server only")
+            } else if !(self.open)() {
+                Some("the chat does not run on Claude Code now, so it has no tools here")
+            } else {
+                None
+            }
+        }
+    }
+
     pub struct Server {
         listener: UnixListener,
         path: PathBuf,
@@ -269,6 +328,7 @@ mod unix {
         dashboard: Option<Dashboard>,
         numbers: Option<Numbers>,
         chat_tools: Arc<[Arc<dyn ChatTool>]>,
+        tool_access: Option<ToolAccess>,
         details: Option<Details>,
         setup: Option<SetupJob>,
         screen: Option<Screen>,
@@ -318,6 +378,7 @@ mod unix {
                 dashboard: None,
                 numbers: None,
                 chat_tools: Arc::from([]),
+                tool_access: None,
                 details: None,
                 setup: None,
                 screen: None,
@@ -426,10 +487,15 @@ mod unix {
 
         /// Serve `chat-tools` and `chat-tool-call` with `tools`: the tools the chat has that are
         /// run by this agent, which the chat on Claude Code has through the app's MCP server (see
-        /// `mcp`). Without any, `chat-tools` lists none and `chat-tool-call` answers an error.
+        /// `mcp`), to the callers `access` lets in. Without them both commands answer an error.
         #[must_use]
-        pub fn with_chat_tools(mut self, tools: Vec<Arc<dyn ChatTool>>) -> Self {
+        pub fn with_chat_tools(
+            mut self,
+            tools: Vec<Arc<dyn ChatTool>>,
+            access: ToolAccess,
+        ) -> Self {
             self.chat_tools = tools.into();
+            self.tool_access = Some(access);
             self
         }
 
@@ -532,6 +598,7 @@ mod unix {
                         let dashboard = self.dashboard.clone();
                         let numbers = self.numbers.clone();
                         let chat_tools = Arc::clone(&self.chat_tools);
+                        let tool_access = self.tool_access.clone();
                         let details = self.details.clone();
                         let setup = self.setup.clone();
                         let screen = self.screen.clone();
@@ -557,6 +624,7 @@ mod unix {
                                 dashboard: dashboard.as_ref(),
                                 numbers: numbers.as_ref(),
                                 chat_tools: &chat_tools,
+                                tool_access: tool_access.as_ref(),
                                 details: details.as_ref(),
                                 setup: setup.as_ref(),
                                 screen: screen.as_ref(),
@@ -618,23 +686,42 @@ mod unix {
         }
     }
 
+    /// The commands whose request line may be longer than `MAX_REQUEST`, up to `chat::MAX_REQUEST`:
+    /// a message of the chat, and the arguments of a call of one of its tools (a text to type).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Long {
+        ChatSend,
+        ToolCall,
+    }
+
     /// What `read_request` found.
     enum Request {
         Line(Vec<u8>),
-        /// A line over its limit; `chat` when it is a `chat-send`.
+        /// A line over its limit; `long` is the command that has the greater limit, when it is one.
         TooLong {
-            chat: bool,
+            long: Option<Long>,
         },
     }
 
-    /// Whether `line` starts with the command word `chat-send`.
-    fn is_chat_send(line: &[u8]) -> bool {
-        line.strip_prefix(b"chat-send")
+    /// Whether `line` starts with the command word `word`.
+    fn starts_with_command(line: &[u8], word: &[u8]) -> bool {
+        line.strip_prefix(word)
             .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
     }
 
+    /// The command of `line` that has the greater limit on its length, when it is one.
+    fn long_command(line: &[u8]) -> Option<Long> {
+        if starts_with_command(line, b"chat-send") {
+            Some(Long::ChatSend)
+        } else if starts_with_command(line, b"chat-tool-call") {
+            Some(Long::ToolCall)
+        } else {
+            None
+        }
+    }
+
     /// Read one request line without its line end: at most `MAX_REQUEST` bytes, or
-    /// `chat::MAX_REQUEST` for a `chat-send`.
+    /// `chat::MAX_REQUEST` for a `chat-send` or a `chat-tool-call`.
     fn read_request(stream: &UnixStream) -> io::Result<Request> {
         let mut line = Vec::new();
         let limit = u64::try_from(MAX_REQUEST + 1).unwrap_or(u64::MAX);
@@ -642,11 +729,11 @@ mod unix {
         if line.len() <= MAX_REQUEST {
             return Ok(Request::Line(line));
         }
-        let chat = is_chat_send(&line);
-        if chat && line.ends_with(b"\n") {
+        let long = long_command(&line);
+        if long.is_some() && line.ends_with(b"\n") {
             return Ok(Request::Line(line));
         }
-        if chat {
+        if long.is_some() {
             // The first read took everything it was given, so the second starts where it ended.
             let more = u64::try_from(chat::MAX_REQUEST - MAX_REQUEST).unwrap_or(u64::MAX);
             BufReader::new(io::Read::take(stream, more)).read_until(b'\n', &mut line)?;
@@ -657,7 +744,7 @@ mod unix {
         if !line.ends_with(b"\n") {
             discard_rest(stream);
         }
-        Ok(Request::TooLong { chat })
+        Ok(Request::TooLong { long })
     }
 
     /// Read and drop the rest of an over-long line, up to `DRAIN_LIMIT` bytes, so that closing
@@ -693,6 +780,7 @@ mod unix {
         dashboard: Option<&'a Dashboard>,
         numbers: Option<&'a Numbers>,
         chat_tools: &'a [Arc<dyn ChatTool>],
+        tool_access: Option<&'a ToolAccess>,
         details: Option<&'a Details>,
         setup: Option<&'a SetupJob>,
         screen: Option<&'a Screen>,
@@ -706,9 +794,30 @@ mod unix {
         recommender: Option<&'a Recommender>,
     }
 
+    /// The reason the call of the chat's tools that carries `token` is refused, `None` when it may
+    /// go on. A fixed text, never the arguments.
+    fn tool_refusal(access: Option<&ToolAccess>, token: &str) -> Option<&'static str> {
+        access.map_or(Some("the tools of the chat are not available"), |access| {
+            access.refusal(token)
+        })
+    }
+
     /// The answer to `chat-tools`: each tool by its name, its description and its argument schema
     /// as the chat gives them to a model. A tool whose schema is not JSON is left out.
-    fn chat_tools_reply(tools: &[Arc<dyn ChatTool>]) -> String {
+    fn chat_tools_reply(
+        tools: &[Arc<dyn ChatTool>],
+        access: Option<&ToolAccess>,
+        request: &str,
+    ) -> String {
+        #[derive(serde::Deserialize, Default)]
+        struct Ask {
+            #[serde(default)]
+            token: String,
+        }
+        let ask: Ask = serde_json::from_str(request).unwrap_or_default();
+        if let Some(reason) = tool_refusal(access, &ask.token) {
+            return error_response(reason);
+        }
         let listed: Vec<serde_json::Value> = tools
             .iter()
             .filter_map(|tool| {
@@ -725,12 +834,25 @@ mod unix {
 
     /// The answer to `chat-tool-call`: the text the chat's tool gives for the arguments, cut as the
     /// chat cuts a result, or the tool's own reason, which is a fixed text and never the arguments.
-    fn chat_tool_reply(tools: &[Arc<dyn ChatTool>], request: &str) -> String {
+    fn chat_tool_reply(
+        tools: &[Arc<dyn ChatTool>],
+        access: Option<&ToolAccess>,
+        request: &str,
+    ) -> String {
+        #[derive(serde::Deserialize, Default)]
+        struct Who {
+            #[serde(default)]
+            token: String,
+        }
         #[derive(serde::Deserialize)]
         struct Call {
             name: String,
             #[serde(default)]
             arguments: serde_json::Value,
+        }
+        let who: Who = serde_json::from_str(request).unwrap_or_default();
+        if let Some(reason) = tool_refusal(access, &who.token) {
+            return error_response(reason);
         }
         let Ok(call) = serde_json::from_str::<Call>(request) else {
             return error_response("the call needs a tool name and its arguments");
@@ -870,8 +992,10 @@ mod unix {
                 || error_response("the dashboard numbers are not available"),
                 |numbers| numbers.answer(argument),
             ),
-            ("chat-tools", _) => chat_tools_reply(shared.chat_tools),
-            ("chat-tool-call", _) => chat_tool_reply(shared.chat_tools, argument),
+            ("chat-tools", _) => chat_tools_reply(shared.chat_tools, shared.tool_access, argument),
+            ("chat-tool-call", _) => {
+                chat_tool_reply(shared.chat_tools, shared.tool_access, argument)
+            }
             ("dashboard-sessions", _) => shared.details.map_or_else(
                 || error_response("the dashboard details are not available"),
                 |details| details.sessions(argument),
@@ -1047,8 +1171,13 @@ mod unix {
                 }
                 reply(&line, shared)
             }
-            Request::TooLong { chat: true } => chat::event_error("request too large"),
-            Request::TooLong { chat: false } => error_response("request too long"),
+            Request::TooLong {
+                long: Some(Long::ChatSend),
+            } => chat::event_error("request too large"),
+            Request::TooLong {
+                long: Some(Long::ToolCall),
+            } => error_response("request too large"),
+            Request::TooLong { long: None } => error_response("request too long"),
         };
         writeln!(stream, "{reply}")
     }

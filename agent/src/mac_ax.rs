@@ -14,7 +14,6 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
 use accessibility_sys::{
@@ -44,13 +43,10 @@ const SECURE: &str = "AXSecureTextField";
 /// # Errors
 /// When the thread cannot be started.
 pub fn start() -> io::Result<Worker> {
-    // The first generation of the refs depends on the time, so a ref kept from an agent that was
-    // started before this one does not name another element.
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let first = u32::try_from(seconds % 9_000 + 1_000).unwrap_or(1_000);
-    Worker::start(MacAx::default, first)
+    // The first generation of the refs is a random 64-bit number, so a ref kept from an agent that
+    // was started before this one does not name another element.
+    let first = uuid::Uuid::new_v4().as_u64_pair().0;
+    Worker::start(MacAx::new, first)
 }
 
 /// The reader of this Mac.
@@ -61,11 +57,16 @@ struct MacAx {
 }
 
 impl MacAx {
+    fn new() -> Self {
+        // The timeout of the system-wide element is the default of every element of every app, so
+        // it is set once here and not on each app. A failure only means the system's own (long)
+        // default stays.
+        let _ = AXUIElement::system_wide().set_messaging_timeout(AX_TIMEOUT_SECONDS);
+        Self::default()
+    }
+
     fn app(pid: i32) -> AXUIElement {
-        let app = AXUIElement::application(pid);
-        // A failed timeout only means the system's own (long) default stays.
-        let _ = app.set_messaging_timeout(AX_TIMEOUT_SECONDS);
-        app
+        AXUIElement::application(pid)
     }
 }
 
@@ -99,6 +100,13 @@ fn is_empty_answer(error: &accessibility::Error) -> bool {
         accessibility::Error::Ax(code)
             if *code == kAXErrorNoValue || *code == kAXErrorAttributeUnsupported
     )
+}
+
+/// Whether the value of an element may be asked for: its role and its subrole were both answered
+/// (or answered that there is none), and neither is a password field's. An element that did not
+/// say what it is may be one, so its value is not asked for.
+fn may_read_value(answered: bool, role: &str, subrole: &str) -> bool {
+    answered && role != SECURE && subrole != SECURE
 }
 
 /// The text a value shows as: a string, a number or a switch; anything else has none.
@@ -177,22 +185,32 @@ impl Backend for MacAx {
     }
 
     fn node(&self, element: &AXUIElement) -> Result<Node, Fault> {
-        let role = match element.role() {
-            Ok(role) => role.to_string(),
-            Err(e) => match fault(&e) {
-                lost @ (Fault::NoGrant | Fault::Gone | Fault::Busy) => return Err(lost),
-                _ => String::new(),
-            },
+        // Whether the role and the subrole were both answered (or answered that there is none):
+        // when one was not, it is not known that the element is not a password field.
+        let mut known = true;
+        let mut text_attribute = |read: Result<CFString, accessibility::Error>| match read {
+            Ok(text) => Ok(text.to_string()),
+            Err(e) if is_empty_answer(&e) => Ok(String::new()),
+            Err(e) => {
+                let why = fault(&e);
+                if matches!(why, Fault::NoGrant | Fault::Gone | Fault::Busy) {
+                    return Err(why);
+                }
+                known = false;
+                Ok(String::new())
+            }
         };
+        let role = text_attribute(element.role())?;
+        let subrole = text_attribute(element.subrole())?;
         let text = |read: Result<CFString, accessibility::Error>| {
             read.map(|text| text.to_string()).unwrap_or_default()
         };
-        let subrole = text(element.subrole());
-        // A password is never asked for: not here, so it is in no result and no log.
-        let value = if role == SECURE || subrole == SECURE {
-            None
-        } else {
+        // A password is never asked for: not here, so it is in no result and no log. Nor is the
+        // value of an element that did not say what it is.
+        let value = if may_read_value(known, &role, &subrole) {
             element.value().ok().and_then(|value| text_of(&value))
+        } else {
+            None
         };
         Ok(Node {
             role,
@@ -207,6 +225,14 @@ impl Backend for MacAx {
                 .map(|names| names.iter().map(|name| name.to_string()).collect())
                 .unwrap_or_default(),
         })
+    }
+
+    fn title(&self, element: &AXUIElement) -> Result<String, Fault> {
+        match element.title() {
+            Ok(title) => Ok(title.to_string()),
+            Err(e) if is_empty_answer(&e) => Ok(String::new()),
+            Err(e) => Err(fault(&e)),
+        }
     }
 
     fn children(&self, element: &AXUIElement) -> Result<Vec<AXUIElement>, Fault> {
@@ -246,5 +272,29 @@ impl Backend for MacAx {
             ask_for_the_tree(&Self::app(pid));
             thread::sleep(TREE_WAIT);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_asked_for_only_when_the_element_is_known_not_to_be_a_password_field() {
+        assert!(may_read_value(true, "AXTextField", ""));
+        assert!(may_read_value(true, "AXTextField", "AXSearchField"));
+        assert!(!may_read_value(true, "AXTextField", SECURE));
+        assert!(!may_read_value(true, SECURE, ""));
+        // The read of the role or the subrole failed for another reason than "there is none".
+        assert!(!may_read_value(false, "AXTextField", ""));
+    }
+
+    #[test]
+    fn only_an_answer_of_no_value_is_an_empty_one() {
+        let ax = accessibility::Error::Ax;
+        assert!(is_empty_answer(&ax(kAXErrorNoValue)));
+        assert!(is_empty_answer(&ax(kAXErrorAttributeUnsupported)));
+        assert!(!is_empty_answer(&ax(kAXErrorCannotComplete)));
+        assert!(!is_empty_answer(&ax(kAXErrorInvalidUIElement)));
     }
 }

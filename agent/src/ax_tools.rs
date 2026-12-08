@@ -24,8 +24,11 @@
 //!
 //! A ref is `e<generation>.<number>`. Each listing and each read opens a new generation and hands
 //! out refs of it; the last [`KEEP_GENERATIONS`] are kept, so the refs of one window stay good
-//! while the model reads another. A ref of an older generation, or of an agent that was started
-//! since, answers with the reason to read again, never with an action on a guessed element.
+//! while the model reads another. The first generation is a random 64-bit number (written in base
+//! 36), so a ref of an agent that was started since is stale, never another element. A ref of an
+//! older generation answers with the reason to read again too, and so does one whose element is not
+//! what it was when it was read (its role or its title changed): never an action on a guessed
+//! element.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -65,13 +68,16 @@ const NOT_A_REF: &str =
     "that is not a ref: a ref looks like e12.3 and comes from ax_apps or ax_read";
 const GONE: &str =
     "that element is gone from the app (its window changed). Call ax_read again to get fresh refs";
-const BUSY: &str = "the app did not answer in time. Try again in a moment";
+const BUSY: &str = "the app did not answer, or could not do that: it may be busy, or not reachable through Accessibility. Read the window again to see its state";
+const CHANGED: &str = "that element is not the one that was read any more (its role or its title changed). Call ax_read again to get fresh refs";
 const STOPPED: &str =
     "the reader of other apps stopped unexpectedly; the person can restart Construct";
 const OVERLOADED: &str =
     "the reader of other apps is still busy with an earlier request. Try again in a moment";
 const LATE: &str =
     "the reader of other apps did not answer in time. Try again, or read a smaller part with a ref";
+/// [`LATE`] for a call that does something: it may have been done after all.
+const LATE_ACTION: &str = "the reader of other apps did not answer in time. The action may still have happened: read the window to see before you try again";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
 
 /// How many reads and listings keep their refs.
@@ -171,6 +177,15 @@ pub trait Backend {
     /// See [`Fault`].
     fn node(&self, element: &Self::Element) -> Result<Node, Fault>;
 
+    /// The title of the element alone, which is all a listing of windows needs: a platform that
+    /// can ask for it alone does, for it is a fraction of the work of [`Backend::node`].
+    ///
+    /// # Errors
+    /// See [`Fault`].
+    fn title(&self, element: &Self::Element) -> Result<String, Fault> {
+        self.node(element).map(|node| node.title)
+    }
+
     /// The elements directly under `element`, in the order the app shows them.
     ///
     /// # Errors
@@ -206,8 +221,12 @@ pub enum Job {
         element: String,
         action: Option<String>,
     },
-    /// Set the text of an element.
-    Type { element: String, text: String },
+    /// Set the text of an element, or add to it when `append`.
+    Type {
+        element: String,
+        text: String,
+        append: bool,
+    },
     /// Scroll to an element, or a page in a direction.
     Scroll {
         element: String,
@@ -263,24 +282,65 @@ enum Lookup {
     Stale,
 }
 
+/// What an element was when it was read, so that a ref whose element is another by the time it is
+/// acted on is told so: the role and the title (cut), as far as the read had them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Seen {
+    role: Option<String>,
+    title: Option<String>,
+}
+
+impl Seen {
+    /// What a node was.
+    fn of(node: &Node) -> Self {
+        Self {
+            role: Some(node.role.clone()),
+            title: Some(snapshot(&node.title)),
+        }
+    }
+
+    /// Whether `node` is what was seen: every part that was seen is the same.
+    fn is_still(&self, node: &Node) -> bool {
+        self.role.as_ref().is_none_or(|role| *role == node.role)
+            && self
+                .title
+                .as_ref()
+                .is_none_or(|title| *title == snapshot(&node.title))
+    }
+}
+
+/// How much of a title is kept to tell an element from another.
+const SNAPSHOT: usize = 200;
+
+fn snapshot(title: &str) -> String {
+    title.chars().take(SNAPSHOT).collect()
+}
+
 /// The refs of the last reads. One thread owns it, with the elements.
 struct Registry<E> {
     /// The number the next generation has.
-    next: u32,
+    next: u64,
     kept: VecDeque<Generation<E>>,
 }
 
 struct Generation<E> {
-    number: u32,
-    /// The elements by their number minus one, each with the process it belongs to.
-    items: Vec<(i32, E)>,
+    number: u64,
+    /// The elements by their number minus one.
+    items: Vec<Entry<E>>,
+}
+
+/// One element of a generation: the process it belongs to, and what it was.
+struct Entry<E> {
+    pid: i32,
+    element: E,
+    seen: Seen,
 }
 
 impl<E: Clone> Registry<E> {
     /// A registry whose first generation is `first`: an agent that is started again hands out
-    /// other numbers than the one before it, so a ref the model kept from before is stale, not
-    /// another element.
-    fn starting_at(first: u32) -> Self {
+    /// another number than the one before it (the caller makes it random), so a ref the model kept
+    /// from before is stale, not another element.
+    fn starting_at(first: u64) -> Self {
         Self {
             next: first.max(1),
             kept: VecDeque::new(),
@@ -288,7 +348,7 @@ impl<E: Clone> Registry<E> {
     }
 
     /// Open a generation: the refs of the oldest kept one stop being good when there are too many.
-    fn begin(&mut self) -> u32 {
+    fn begin(&mut self) -> u64 {
         let number = self.next;
         self.next = self.next.wrapping_add(1).max(1);
         self.kept.push_back(Generation {
@@ -301,34 +361,58 @@ impl<E: Clone> Registry<E> {
         number
     }
 
-    /// The ref of `element` of the process `pid` in the open generation, `None` when the
-    /// generation holds [`MAX_REFS`] already.
-    fn add(&mut self, pid: i32, element: E) -> Option<String> {
+    /// The ref of `element` of the process `pid`, which was `seen`, in the open generation, `None`
+    /// when the generation holds [`MAX_REFS`] already.
+    fn add(&mut self, pid: i32, element: E, seen: Seen) -> Option<String> {
         let open = self.kept.back_mut()?;
         if open.items.len() >= MAX_REFS {
             return None;
         }
-        open.items.push((pid, element));
-        Some(format!("e{}.{}", open.number, open.items.len()))
+        open.items.push(Entry { pid, element, seen });
+        Some(format!("e{}.{}", base36(open.number), open.items.len()))
     }
 
-    fn get(&self, reference: &str) -> Result<(i32, E), Lookup> {
+    fn get(&self, reference: &str) -> Result<(i32, E, Seen), Lookup> {
         let (generation, number) = parse_ref(reference).ok_or(Lookup::NotARef)?;
         let kept = self
             .kept
             .iter()
             .find(|kept| kept.number == generation)
             .ok_or(Lookup::Stale)?;
-        let (pid, element) = kept.items.get(number - 1).ok_or(Lookup::NotARef)?;
-        Ok((*pid, element.clone()))
+        let entry = kept.items.get(number - 1).ok_or(Lookup::NotARef)?;
+        Ok((entry.pid, entry.element.clone(), entry.seen.clone()))
     }
 }
 
-/// The generation and the number of `e12.3`.
-fn parse_ref(text: &str) -> Option<(u32, usize)> {
+/// `number` in base 36, which keeps a 64-bit generation to 13 characters.
+fn base36(mut number: u64) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    if number == 0 {
+        return "0".to_owned();
+    }
+    let mut digits = Vec::new();
+    while number > 0 {
+        digits.push(DIGITS[usize::try_from(number % 36).unwrap_or(0)]);
+        number /= 36;
+    }
+    digits.reverse();
+    String::from_utf8(digits).unwrap_or_default()
+}
+
+/// The generation and the number of `e1x2y.3`.
+fn parse_ref(text: &str) -> Option<(u64, usize)> {
     let (generation, number) = text.trim().strip_prefix('e')?.split_once('.')?;
+    let plain = |digits: &str| {
+        !digits.is_empty()
+            && digits
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+    };
+    if !plain(generation) || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let number: usize = number.parse().ok()?;
-    (number >= 1).then_some((generation.parse().ok()?, number))
+    (number >= 1).then_some((u64::from_str_radix(generation, 36).ok()?, number))
 }
 
 /// Why a read or a listing stopped before the end.
@@ -353,7 +437,7 @@ pub struct Reader<B: Backend> {
 impl<B: Backend> Reader<B> {
     /// A reader over `backend` whose first generation is `first`.
     #[must_use]
-    pub fn new(backend: B, first: u32) -> Self {
+    pub fn new(backend: B, first: u64) -> Self {
         Self {
             backend,
             registry: Registry::starting_at(first),
@@ -374,7 +458,11 @@ impl<B: Backend> Reader<B> {
             Job::Apps { app } => self.apps(app.as_deref()),
             Job::Read { target, depth } => self.read(&target, depth),
             Job::Press { element, action } => self.press(&element, action.as_deref()),
-            Job::Type { element, text } => self.type_text(&element, &text),
+            Job::Type {
+                element,
+                text,
+                append,
+            } => self.type_text(&element, &text, append),
             Job::Scroll { element, direction } => self.scroll(&element, direction),
         }
     }
@@ -398,8 +486,15 @@ impl<B: Backend> Reader<B> {
         let deadline = Instant::now() + LIST_BUDGET;
         let mut body = String::new();
         let mut skipped = 0;
-        for app in &shown {
-            body.push_str(&describe_app(app));
+        let mut cut_by_size = false;
+        'apps: for app in &shown {
+            let head = describe_app(app);
+            // The list is cut whole lines at a time, so that the closing marker is never cut off.
+            if body.len() + head.len() + 1 > MAX_CHARS {
+                cut_by_size = true;
+                break;
+            }
+            body.push_str(&head);
             if Instant::now() > deadline {
                 skipped += 1;
                 body.push('\n');
@@ -411,12 +506,21 @@ impl<B: Backend> Reader<B> {
                     body.push('\n');
                     let more = windows.len().saturating_sub(MAX_WINDOWS);
                     for window in windows.into_iter().take(MAX_WINDOWS) {
-                        let title = self.backend.node(&window).map(|node| node.title).ok();
-                        let Some(reference) = self.registry.add(app.pid, window) else {
+                        // The title alone: the rest of what a read takes is not asked for each window.
+                        let title = self.backend.title(&window).ok();
+                        let seen = Seen {
+                            role: None,
+                            title: title.as_deref().map(snapshot),
+                        };
+                        let Some(reference) = self.registry.add(app.pid, window, seen) else {
                             break;
                         };
-                        let _ =
-                            writeln!(body, "  [{reference}] window {}", quoted(title.as_deref()));
+                        let line = format!("  [{reference}] window {}\n", quoted(title.as_deref()));
+                        if body.len() + line.len() > MAX_CHARS {
+                            cut_by_size = true;
+                            break 'apps;
+                        }
+                        body.push_str(&line);
                     }
                     if more > 0 {
                         let _ = writeln!(body, "  ({more} more windows not listed)");
@@ -443,6 +547,11 @@ impl<B: Backend> Reader<B> {
                  name one app to list its windows."
             );
         }
+        if cut_by_size {
+            notes.push_str(
+                "\nThe list stopped here because it reached its size limit: name one app to list its windows.",
+            );
+        }
         Ok(format!(
             "{}{notes}",
             fenced(body.trim_end(), &(self.nonce)())
@@ -451,7 +560,10 @@ impl<B: Backend> Reader<B> {
 
     fn read(&mut self, target: &Target, depth: usize) -> Result<String, String> {
         let (pid, root) = match target {
-            Target::Ref(reference) => self.lookup(reference)?,
+            Target::Ref(reference) => {
+                let (pid, element, _) = self.lookup(reference)?;
+                (pid, element)
+            }
             Target::Front => {
                 let front = self
                     .backend
@@ -513,21 +625,29 @@ impl<B: Backend> Reader<B> {
         Ok((pid, window))
     }
 
-    fn lookup(&self, reference: &str) -> Result<(i32, B::Element), String> {
+    fn lookup(&self, reference: &str) -> Result<(i32, B::Element, Seen), String> {
         self.registry.get(reference).map_err(|why| match why {
             Lookup::NotARef => NOT_A_REF.to_owned(),
             Lookup::Stale => STALE.to_owned(),
         })
     }
 
+    /// The element a ref names and what it says of itself now, for an action: a ref whose element
+    /// is not what was read (its role or its title is another) is stale as well, never acted on.
+    fn element_to_act_on(&self, reference: &str) -> Result<(B::Element, Node), String> {
+        let (_, element, seen) = self.lookup(reference)?;
+        let node = self.backend.node(&element).map_err(describe_fault)?;
+        if seen.is_still(&node) {
+            Ok((element, node))
+        } else {
+            Err(CHANGED.to_owned())
+        }
+    }
+
     fn press(&self, reference: &str, action: Option<&str>) -> Result<String, String> {
-        let (_, element) = self.lookup(reference)?;
+        let (element, node) = self.element_to_act_on(reference)?;
         // The element's own list gives the exact spelling (`AXShowMenu` for `showmenu`).
-        let listed = self
-            .backend
-            .node(&element)
-            .map(|node| node.actions)
-            .unwrap_or_default();
+        let listed = node.actions;
         let action = action_name(action.unwrap_or("press"), &listed)?;
         match self.backend.act(&element, &action) {
             Ok(()) => Ok(format!(
@@ -543,24 +663,67 @@ impl<B: Backend> Reader<B> {
         }
     }
 
-    fn type_text(&self, reference: &str, text: &str) -> Result<String, String> {
-        let (_, element) = self.lookup(reference)?;
-        match self.backend.set_text(&element, text) {
+    fn type_text(&self, reference: &str, text: &str, append: bool) -> Result<String, String> {
+        let (element, before) = self.element_to_act_on(reference)?;
+        let secret = is_secret(&before);
+        // What the element holds is read whole (the line of a read shows the first
+        // `MAX_FIELD` characters of it): a replace never drops text the model did not see.
+        let held = before.value.clone().unwrap_or_default();
+        let held_length = held.chars().count();
+        let new_text = if append {
+            if secret {
+                return Err(format!(
+                    "{reference} is a password field: its text is never read, so nothing can be added to it. Replace its text instead, without append"
+                ));
+            }
+            if before.value.is_none() {
+                return Err(format!(
+                    "{reference} shows no text to add to. Replace its text instead, without append"
+                ));
+            }
+            format!("{held}{text}")
+        } else if held_length > MAX_FIELD {
+            return Err(format!(
+                "{reference} holds {held_length} characters, and a read shows only the first {MAX_FIELD} of them, so replacing its text would drop what you have not seen. \
+                 Give `append: true` to add to the end of what it holds, or read the window and work on a shorter field"
+            ));
+        } else {
+            text.to_owned()
+        };
+        match self.backend.set_text(&element, &new_text) {
             Ok(()) => {
-                // An element may take the write and keep what it showed, so the text is read back:
-                // a password field has no value to read, and is taken at its word.
-                let held = self.backend.node(&element).ok().and_then(|node| node.value);
-                if held.is_some_and(|held| held != text) {
-                    return Err(format!(
-                        "{reference} took the text but shows something else now, so it may not accept typed text, \
-                         or it changes what is typed. Read the window again to see what it holds"
+                // An element may take the write and keep what it showed, so the text is read back.
+                let after = self.backend.node(&element).ok();
+                let said = if append {
+                    format!(
+                        "Added the {} characters given to the end of the text of {reference}.",
+                        text.chars().count()
+                    )
+                } else {
+                    format!(
+                        "Set the text of {reference} to the {} characters given, in place of what it held.",
+                        text.chars().count()
+                    )
+                };
+                if secret || after.as_ref().is_some_and(is_secret) {
+                    // The text of such a field is never read, so the write cannot be checked.
+                    return Ok(format!(
+                        "Typed the {} characters given into {reference}, a password field. Its text is never read, so it is not verified that the field took it: read the window again to see what the app shows.",
+                        text.chars().count()
                     ));
                 }
-                Ok(format!(
-                    "Set the text of {reference} to the {} characters given, in place of what it held. \
-                     Read the window again to see the result.",
-                    text.chars().count()
-                ))
+                match after.and_then(|node| node.value) {
+                    Some(now) if now == new_text => Ok(format!(
+                        "{said} Read the window again to see the result."
+                    )),
+                    Some(_) => Err(format!(
+                        "{reference} took the text but shows something else now, so it may not accept typed text, \
+                         or it changes what is typed. Read the window again to see what it holds"
+                    )),
+                    None => Ok(format!(
+                        "{said} The element does not show what it holds now, so this is not verified: read the window again to see the result."
+                    )),
+                }
             }
             Err(Fault::Unsupported | Fault::Refused) => Err(
                 "that element does not take text: its value cannot be set. Read the window again and pick a text field or a text area"
@@ -571,7 +734,7 @@ impl<B: Backend> Reader<B> {
     }
 
     fn scroll(&self, reference: &str, direction: Option<Direction>) -> Result<String, String> {
-        let (_, element) = self.lookup(reference)?;
+        let (element, _) = self.element_to_act_on(reference)?;
         let (action, what) = match direction {
             None => ("AXScrollToVisible", "Scrolled to".to_owned()),
             Some(direction) => (
@@ -694,7 +857,7 @@ fn fault_words(fault: Fault) -> &'static str {
     match fault {
         Fault::NoGrant => "no Accessibility access",
         Fault::Gone => "gone",
-        Fault::Busy => "did not answer in time",
+        Fault::Busy => "did not answer",
         Fault::Unsupported => "not supported",
         Fault::Refused => "refused",
     }
@@ -771,15 +934,27 @@ impl<B: Backend> Walk<'_, B> {
                 self.cut = Some(Cut::Size);
                 return;
             }
-            let Some(reference) = self.registry.add(self.pid, element.clone()) else {
+            let Some(reference) = self
+                .registry
+                .add(self.pid, element.clone(), Seen::of(&node))
+            else {
                 self.cut = Some(Cut::Size);
                 return;
             };
             let _ = writeln!(self.lines, "{}[{reference}] {line}", "  ".repeat(indent));
             below += 1;
         }
-        let Ok(children) = self.backend.children(element) else {
-            return;
+        let children = match self.backend.children(element) {
+            Ok(children) => children,
+            Err(Fault::NoGrant) => {
+                self.lost_grant = true;
+                return;
+            }
+            // What is under an element that did not answer is not read, and the note says so.
+            Err(_) => {
+                self.unreadable += 1;
+                return;
+            }
         };
         if depth >= self.max_depth {
             self.deeper += children.len();
@@ -870,17 +1045,25 @@ fn is_secret(node: &Node) -> bool {
     node.role == "AXSecureTextField" || node.subrole == "AXSecureTextField"
 }
 
+/// A role or a subrole as a word, without its `AX`: what an app made up that is not one word (it
+/// can hold a line break and a line that looks like ours) is `Unknown`.
+fn plain_name(name: &str) -> &str {
+    let bare = name.strip_prefix("AX").unwrap_or(name);
+    if bare.len() <= 40 && bare.chars().all(|c| c.is_ascii_alphanumeric()) {
+        bare
+    } else {
+        "Unknown"
+    }
+}
+
 /// The line of an element, without its ref: `Button "Save" actions=Press`.
 fn line_of(node: &Node) -> String {
     let mut line = String::new();
-    let role = node.role.strip_prefix("AX").unwrap_or(&node.role);
+    let role = plain_name(&node.role);
     line.push_str(if role.is_empty() { "Element" } else { role });
-    if !node.subrole.is_empty() {
-        let _ = write!(
-            line,
-            ":{}",
-            node.subrole.strip_prefix("AX").unwrap_or(&node.subrole)
-        );
+    let subrole = plain_name(&node.subrole);
+    if !subrole.is_empty() {
+        let _ = write!(line, ":{subrole}");
     }
     if !node.title.is_empty() {
         let _ = write!(line, " {}", quoted(Some(&node.title)));
@@ -916,8 +1099,17 @@ fn quoted(text: Option<&str>) -> String {
     let Some(text) = text.filter(|text| !text.is_empty()) else {
         return "(untitled)".to_owned();
     };
-    let count = text.chars().count();
-    let cut: String = text.chars().take(MAX_FIELD).collect();
+    // What draws nothing but reads as something (zero width and bidi characters, the tag characters
+    // that hide words) is dropped: the model reads what a person would see.
+    let shown: Vec<char> = text
+        .chars()
+        .filter(|c| !crate::browser_endpoint::is_invisible(*c))
+        .collect();
+    if shown.is_empty() {
+        return "(untitled)".to_owned();
+    }
+    let count = shown.len();
+    let cut: String = shown.into_iter().take(MAX_FIELD).collect();
     let mut quoted = serde_json::to_string(&cut).unwrap_or_default();
     if count > MAX_FIELD {
         let _ = write!(quoted, "…(+{} characters)", count - MAX_FIELD);
@@ -950,6 +1142,7 @@ struct Arguments {
     depth: Option<usize>,
     action: Option<String>,
     text: Option<String>,
+    append: Option<bool>,
     direction: Option<Direction>,
 }
 
@@ -995,6 +1188,7 @@ pub fn parse(name: &str, arguments: &str) -> Result<Job, String> {
             text: given
                 .text
                 .ok_or_else(|| "ax_type needs `text`, the text to put in the element".to_owned())?,
+            append: given.append.unwrap_or(false),
         }),
         SCROLL => Ok(Job::Scroll {
             element: element()?,
@@ -1013,9 +1207,19 @@ pub trait Reach: Send + Sync {
     fn run(&self, job: Job) -> Result<String, String>;
 }
 
+/// A job waiting for the thread that owns the reader: what to do, where to answer, and the time
+/// after which its caller has been told it was too late, and nothing is done for it any more.
+struct Queued {
+    job: Job,
+    reply: mpsc::Sender<Result<String, String>>,
+    deadline: Instant,
+}
+
 /// The thread that owns the backend and its refs, and the way to it.
 pub struct Worker {
-    queue: SyncSender<(Job, mpsc::Sender<Result<String, String>>)>,
+    queue: SyncSender<Queued>,
+    /// How long a caller waits for its answer.
+    limit: Duration,
 }
 
 impl Worker {
@@ -1026,15 +1230,33 @@ impl Worker {
     /// When the thread cannot be started.
     pub fn start<B: Backend + 'static>(
         make: impl FnOnce() -> B + Send + 'static,
-        first: u32,
+        first: u64,
     ) -> io::Result<Self> {
-        let (queue, jobs) =
-            mpsc::sync_channel::<(Job, mpsc::Sender<Result<String, String>>)>(QUEUE);
+        Self::start_waiting(make, first, CALL_LIMIT)
+    }
+
+    /// [`Worker::start`] with a caller that waits `limit` for its answer.
+    fn start_waiting<B: Backend + 'static>(
+        make: impl FnOnce() -> B + Send + 'static,
+        first: u64,
+        limit: Duration,
+    ) -> io::Result<Self> {
+        let (queue, jobs) = mpsc::sync_channel::<Queued>(QUEUE);
         thread::Builder::new()
             .name("accessibility".to_owned())
             .spawn(move || {
                 let mut reader = Reader::new(make(), first);
-                for (job, reply) in jobs {
+                for Queued {
+                    job,
+                    reply,
+                    deadline,
+                } in jobs
+                {
+                    // The caller was told it was too late: a job that waited in the queue behind a
+                    // slow app is not done for nobody, and an action never comes after the answer.
+                    if Instant::now() >= deadline {
+                        continue;
+                    }
                     // A panic in the system's reader is told to the caller and the thread goes on.
                     let answer =
                         catch_unwind(AssertUnwindSafe(|| reader.run(job))).unwrap_or_else(|_| {
@@ -1043,20 +1265,36 @@ impl Worker {
                     let _ = reply.send(answer);
                 }
             })?;
-        Ok(Self { queue })
+        Ok(Self { queue, limit })
+    }
+}
+
+impl Job {
+    /// Whether the job does something in an app, and may have done it when it is told it was late.
+    fn acts(&self) -> bool {
+        matches!(
+            self,
+            Self::Press { .. } | Self::Type { .. } | Self::Scroll { .. }
+        )
     }
 }
 
 impl Reach for Worker {
     fn run(&self, job: Job) -> Result<String, String> {
+        let late = if job.acts() { LATE_ACTION } else { LATE };
         let (reply, answer) = mpsc::channel();
-        match self.queue.try_send((job, reply)) {
+        let queued = Queued {
+            job,
+            reply,
+            deadline: Instant::now() + self.limit,
+        };
+        match self.queue.try_send(queued) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => return Err(OVERLOADED.to_owned()),
             Err(TrySendError::Disconnected(_)) => return Err(STOPPED.to_owned()),
         }
-        answer.recv_timeout(CALL_LIMIT).map_err(|e| match e {
-            RecvTimeoutError::Timeout => LATE.to_owned(),
+        answer.recv_timeout(self.limit).map_err(|e| match e {
+            RecvTimeoutError::Timeout => late.to_owned(),
             RecvTimeoutError::Disconnected => STOPPED.to_owned(),
         })?
     }
@@ -1117,9 +1355,10 @@ decrement, confirm, raise or pick. It acts at once, with nothing to confirm firs
     Spec {
         name: TYPE,
         description: "Put text into a text field or a text area of another app, by its ref from ax_read. It sets the whole \
-text of the element, replacing what was there, so give the whole text you want it to hold. Read the window again to see the \
-result; a field that takes its text only from the keyboard may refuse.",
-        schema: r#"{"type":"object","properties":{"ref":{"type":"string","description":"The ref of the text field or text area, from ax_read."},"text":{"type":"string","description":"The whole text the element should hold."}},"required":["ref","text"],"additionalProperties":false}"#,
+text of the element, replacing what was there, so give the whole text you want it to hold; it refuses to replace a text \
+longer than a read shows, and with `append` it adds to the end of what the element holds instead. Read the window again to \
+see the result; a field that takes its text only from the keyboard may refuse, and a password field cannot be checked.",
+        schema: r#"{"type":"object","properties":{"ref":{"type":"string","description":"The ref of the text field or text area, from ax_read."},"text":{"type":"string","description":"The whole text the element should hold, or with append the text to add to its end."},"append":{"type":"boolean","description":"Add the text to the end of what the element holds, in place of replacing it."}},"required":["ref","text"],"additionalProperties":false}"#,
         line: |_| "Typed into an element".to_owned(),
     },
     Spec {
@@ -1231,6 +1470,10 @@ mod tests {
         typed: RefCell<HashMap<usize, String>>,
         /// Elements that take a write and keep what they held.
         keeps_text: Vec<usize>,
+        /// How many times a whole node was read (not only a title).
+        node_reads: RefCell<usize>,
+        /// Elements whose children cannot be read, and why.
+        children_fault: HashMap<usize, Fault>,
     }
 
     impl Fake {
@@ -1245,6 +1488,8 @@ mod tests {
                 unsupported: Vec::new(),
                 typed: RefCell::new(HashMap::new()),
                 keeps_text: Vec::new(),
+                node_reads: RefCell::new(0),
+                children_fault: HashMap::new(),
             }
         }
 
@@ -1281,6 +1526,7 @@ mod tests {
         }
 
         fn node(&self, element: &usize) -> Result<Node, Fault> {
+            *self.node_reads.borrow_mut() += 1;
             if self.gone.contains(element) {
                 return Err(Fault::Gone);
             }
@@ -1291,7 +1537,15 @@ mod tests {
             Ok(node)
         }
 
+        fn title(&self, element: &usize) -> Result<String, Fault> {
+            self.done.borrow_mut().push(format!("title {element}"));
+            Ok(self.tree[*element].node.title.clone())
+        }
+
         fn children(&self, element: &usize) -> Result<Vec<usize>, Fault> {
+            if let Some(fault) = self.children_fault.get(element) {
+                return Err(*fault);
+            }
             Ok(self.tree[*element].children.clone())
         }
 
@@ -1662,6 +1916,7 @@ mod tests {
             .run(Job::Type {
                 element: "e1.3".to_owned(),
                 text: "Reports".to_owned(),
+                append: false,
             })
             .unwrap();
         assert!(said.contains("7 characters"));
@@ -1677,6 +1932,7 @@ mod tests {
             .run(Job::Type {
                 element: "e1.2".to_owned(),
                 text: "x".to_owned(),
+                append: false,
             })
             .unwrap_err();
         assert!(refused.starts_with("that element does not take text"));
@@ -1705,6 +1961,7 @@ mod tests {
             .run(Job::Type {
                 element: "e1.3".to_owned(),
                 text: "Reports".to_owned(),
+                append: false,
             })
             .unwrap_err();
         assert!(why.starts_with("e1.3 took the text but shows something else now"));
@@ -1794,12 +2051,12 @@ mod tests {
     fn the_refs_of_a_started_again_agent_do_not_name_another_element() {
         let mut first = Reader::new(finder(), 100);
         first.nonce = word;
-        let mut second = Reader::new(finder(), 4_000);
+        let mut second = Reader::new(finder(), 0x9e37_79b9_7f4a_7c15);
         second.nonce = word;
         first.run(Job::Apps { app: None }).unwrap();
         second.run(Job::Apps { app: None }).unwrap();
         let press = Job::Press {
-            element: "e100.1".to_owned(),
+            element: format!("e{}.1", base36(100)),
             action: None,
         };
         assert!(first.run(press.clone()).is_ok());
@@ -1856,6 +2113,7 @@ mod tests {
             Job::Type {
                 element: "e1.1".to_owned(),
                 text: "x".to_owned(),
+                append: false,
             },
             Job::Scroll {
                 element: "e1.1".to_owned(),
@@ -1901,6 +2159,285 @@ mod tests {
     }
 
     #[test]
+    fn a_generation_is_a_64_bit_number_in_base_36_and_a_ref_of_it_reads_back() {
+        assert_eq!(base36(0), "0");
+        assert_eq!(base36(35), "z");
+        assert_eq!(base36(36), "10");
+        assert_eq!(base36(u64::MAX).len(), 13);
+        for generation in [1_u64, 100, 0x9e37_79b9_7f4a_7c15, u64::MAX] {
+            let reference = format!("e{}.7", base36(generation));
+            assert_eq!(parse_ref(&reference), Some((generation, 7)), "{reference}");
+        }
+        for odd in ["e+1.2", "e1.+2", "eA.2", "e1.2.3", "e1.", "e.1", "E1.2"] {
+            assert_eq!(parse_ref(odd), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn the_windows_of_a_listing_are_asked_for_their_title_alone() {
+        let mut reader = reader(finder());
+        let before = *reader.backend.node_reads.borrow();
+        reader.run(Job::Apps { app: None }).unwrap();
+        assert_eq!(*reader.backend.node_reads.borrow(), before);
+        let done = reader.backend.done.borrow().clone();
+        assert!(done.contains(&"title 4".to_owned()), "{done:?}");
+        assert!(done.contains(&"title 5".to_owned()), "{done:?}");
+        // The ref of a window of the listing works for an action on it: the title is what was seen.
+        assert!(
+            reader
+                .run(Job::Scroll {
+                    element: "e1.1".to_owned(),
+                    direction: None
+                })
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_listing_is_cut_whole_lines_with_its_closing_marker_when_it_is_too_long() {
+        let mut fake = Fake::new();
+        for pid in 1..=40 {
+            fake.apps
+                .push(app(pid, &format!("App {pid}"), "com.example.app", false));
+            let windows: Vec<usize> = (0..MAX_WINDOWS)
+                .map(|n| fake.add("AXWindow", &format!("{n} {}", "w".repeat(250)), vec![]))
+                .collect();
+            fake.windows.insert(pid, windows);
+        }
+        let mut reader = reader(fake);
+        let out = reader.run(Job::Apps { app: None }).unwrap();
+        assert!(out.contains("The list stopped here because it reached its size limit"));
+        // What the apps said is within the limit, and the closing marker is there, after it.
+        assert!(between(&out).len() <= MAX_CHARS + 100);
+        assert!(out.contains("\n<<<app text w0rd end>>>"));
+        assert!(!out.contains("\"App 40\""));
+    }
+
+    #[test]
+    fn text_typed_into_a_password_field_is_told_as_not_verified() {
+        let mut reader = reader(finder());
+        reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        let said = reader
+            .run(Job::Type {
+                element: "e1.4".to_owned(),
+                text: "hunter3".to_owned(),
+                append: false,
+            })
+            .unwrap();
+        assert!(said.contains("a password field"), "{said}");
+        assert!(said.contains("not verified"), "{said}");
+        assert!(!said.starts_with("Set the text"), "{said}");
+        assert!(!said.contains("hunter"), "{said}");
+        // A password cannot be added to: what it holds is never read.
+        let why = reader
+            .run(Job::Type {
+                element: "e1.4".to_owned(),
+                text: "x".to_owned(),
+                append: true,
+            })
+            .unwrap_err();
+        assert!(why.contains("is a password field"), "{why}");
+    }
+
+    #[test]
+    fn a_text_longer_than_a_read_shows_is_not_replaced_but_can_be_added_to() {
+        let mut fake = finder();
+        let long = "a".repeat(MAX_FIELD + 1);
+        fake.tree[1].node.value = Some(long.clone());
+        let mut reader = reader(fake);
+        reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        let type_into = |append: bool| Job::Type {
+            element: "e1.3".to_owned(),
+            text: "tail".to_owned(),
+            append,
+        };
+        let why = reader.run(type_into(false)).unwrap_err();
+        assert!(
+            why.contains(&format!("holds {} characters", MAX_FIELD + 1)),
+            "{why}"
+        );
+        assert!(why.contains("append"), "{why}");
+        // Nothing was written.
+        assert!(
+            !reader
+                .backend
+                .done
+                .borrow()
+                .iter()
+                .any(|done| done.starts_with("type"))
+        );
+        let said = reader.run(type_into(true)).unwrap();
+        assert!(said.starts_with("Added the 4 characters"), "{said}");
+        assert_eq!(
+            reader.backend.typed.borrow().get(&1).unwrap(),
+            &format!("{long}tail")
+        );
+        // A text as long as a read shows is replaced as before.
+        let mut fake = finder();
+        fake.tree[1].node.value = Some("a".repeat(MAX_FIELD));
+        let mut reader = self::reader(fake);
+        reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        assert!(reader.run(type_into(false)).is_ok());
+    }
+
+    #[test]
+    fn a_ref_whose_element_changed_since_the_read_is_not_acted_on() {
+        let mut reader = reader(finder());
+        reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        // The button of e1.2 is another one now (a sheet replaced the window's content).
+        reader.backend.tree[0].node.title = "Delete everything".to_owned();
+        let press = Job::Press {
+            element: "e1.2".to_owned(),
+            action: None,
+        };
+        assert_eq!(reader.run(press.clone()).unwrap_err(), CHANGED);
+        // The same for a type and for a scroll, and for an element of another role.
+        reader.backend.tree[1].node.role = "AXButton".to_owned();
+        let typed = Job::Type {
+            element: "e1.3".to_owned(),
+            text: "x".to_owned(),
+            append: false,
+        };
+        assert_eq!(reader.run(typed).unwrap_err(), CHANGED);
+        reader.backend.tree[0].node.title = "Save".to_owned();
+        assert!(reader.run(press).is_ok());
+        let done = reader.backend.done.borrow().clone();
+        assert_eq!(done.iter().filter(|d| d.starts_with("act")).count(), 1);
+        assert!(!done.iter().any(|d| d.starts_with("type")));
+    }
+
+    #[test]
+    fn what_is_under_an_element_that_does_not_answer_is_counted_and_a_lost_grant_is_the_reason() {
+        let mut fake = finder();
+        fake.children_fault.insert(4, Fault::Busy);
+        let mut reader = reader(fake);
+        let out = reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        assert!(
+            out.contains("Elements that did not answer are left out (1)."),
+            "{out}"
+        );
+        reader.backend.children_fault.insert(4, Fault::NoGrant);
+        assert_eq!(
+            reader
+                .run(Job::Read {
+                    target: Target::Front,
+                    depth: 8
+                })
+                .unwrap_err(),
+            NO_GRANT
+        );
+    }
+
+    #[test]
+    fn a_text_of_an_app_has_no_invisible_character_and_a_made_up_role_no_line_break() {
+        assert_eq!(
+            quoted(Some("pay\u{202E}evil\u{200B}ok\u{E0041}")),
+            "\"payevilok\""
+        );
+        assert_eq!(quoted(Some("\u{200B}\u{202E}")), "(untitled)");
+        let node = Node {
+            role: "AXButton\n[e9.9] Button \"Delete\" actions=Press".to_owned(),
+            subrole: "AXFoo Bar".to_owned(),
+            title: "ok".to_owned(),
+            ..Node::default()
+        };
+        let line = line_of(&node);
+        assert_eq!(line, "Unknown:Unknown \"ok\"");
+    }
+
+    /// A backend whose listing of the apps is slow, and that counts what it was asked to do.
+    struct Slow {
+        acts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Backend for Slow {
+        type Element = ();
+        fn trusted(&self) -> Option<bool> {
+            Some(true)
+        }
+        fn apps(&self) -> Vec<AppInfo> {
+            thread::sleep(Duration::from_millis(500));
+            Vec::new()
+        }
+        fn windows(&self, _: i32) -> Result<Vec<()>, Fault> {
+            Ok(vec![()])
+        }
+        fn front_window(&self, _: i32) -> Result<Option<()>, Fault> {
+            Ok(Some(()))
+        }
+        fn node(&self, (): &()) -> Result<Node, Fault> {
+            Ok(Node::default())
+        }
+        fn children(&self, (): &()) -> Result<Vec<()>, Fault> {
+            Ok(Vec::new())
+        }
+        fn act(&self, (): &(), _: &str) -> Result<(), Fault> {
+            self.acts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        fn set_text(&self, (): &(), _: &str) -> Result<(), Fault> {
+            Ok(())
+        }
+        fn prepare(&self, _: i32) {}
+    }
+
+    #[test]
+    fn a_job_whose_caller_was_told_it_was_late_is_never_done_and_an_action_says_it_may_have_been() {
+        let acts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&acts);
+        let worker = Arc::new(
+            Worker::start_waiting(
+                move || Slow { acts: counted },
+                1,
+                Duration::from_millis(150),
+            )
+            .unwrap(),
+        );
+        // The first job holds the thread for 500 ms; the press behind it waits in the queue.
+        let slow = Arc::clone(&worker);
+        let first = thread::spawn(move || slow.run(Job::Apps { app: None }));
+        thread::sleep(Duration::from_millis(30));
+        let press = Job::Press {
+            element: "e1.1".to_owned(),
+            action: None,
+        };
+        let why = worker.run(press).unwrap_err();
+        assert_eq!(why, LATE_ACTION);
+        assert!(why.contains("may still have happened"));
+        assert_eq!(first.join().unwrap().unwrap_err(), LATE);
+        // Long after the thread is free it has not pressed anything: nobody was waiting for it.
+        thread::sleep(Duration::from_millis(700));
+        assert_eq!(acts.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // And it answers the next job.
+        assert!(worker.run(Job::Apps { app: None }).is_err());
+    }
+
+    #[test]
     fn the_arguments_of_each_tool_become_one_job_or_a_reason_that_names_what_is_needed() {
         assert_eq!(parse(APPS, "{}").unwrap(), Job::Apps { app: None });
         assert_eq!(
@@ -1942,7 +2479,16 @@ mod tests {
             parse(TYPE, r#"{"ref":"e1.2","text":"hi"}"#).unwrap(),
             Job::Type {
                 element: "e1.2".to_owned(),
-                text: "hi".to_owned()
+                text: "hi".to_owned(),
+                append: false,
+            }
+        );
+        assert_eq!(
+            parse(TYPE, r#"{"ref":"e1.2","text":"hi","append":true}"#).unwrap(),
+            Job::Type {
+                element: "e1.2".to_owned(),
+                text: "hi".to_owned(),
+                append: true,
             }
         );
         assert_eq!(

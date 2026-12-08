@@ -285,8 +285,18 @@ answers that Construct has no Accessibility access and where to give it: the Acc
 **Settings > Collection > Apps and websites**, or **System Settings > Privacy & Security > Accessibility**.
 What a tool reads from an app reaches the model between marker lines, as data and not as instructions; the
 value of a password field is never read; and a tree that is too long for the model is cut, with a note that
-says where and how to read the rest. Windows (UI Automation) and Linux (AT-SPI) are follow-ups: the tools are
-not listed there.
+says where and how to read the rest. Only what the two reading tools return is marked: the web tools of the
+chat and the Browser page's tools are not, and they can steer `ax_press` and `ax_type`, with no question per
+action. `ax_type` sets the whole text of a field, refuses to replace a text longer than a read shows (it can
+add to the end of it instead), and says plainly when it cannot check a write, as in a password field. A ref
+whose element has changed since the read is refused, and so is a job that waited too long: it is not done
+afterwards. Windows (UI Automation) and Linux (AT-SPI) are follow-ups: the tools are not listed there.
+
+On Claude Code the tools reach the model through the agent's socket, which every program of yours can open.
+So the socket serves them to the app's own server of the chat alone: a command has to carry a random token
+that only that server is started with (it is made when the agent starts), and the tools are served only while
+the chat runs on Claude Code. A program that can read the command line or the environment of another one of
+yours can read the token too.
 
 ## Size and memory
 

@@ -60,7 +60,7 @@ pub struct Endpoint {
 /// Whether `c` draws nothing or changes how text is read: a format character (zero width, bidi
 /// controls, the tag characters a page can hide words in), a private use character, a separator
 /// of a line or a paragraph.
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{061C}' | '\u{180E}'
         | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}'

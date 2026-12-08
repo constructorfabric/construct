@@ -24,7 +24,8 @@ use construct_agent::chat::tool::{ChatTool, chat_list, standard_tools};
 use construct_agent::chat::{Chat, Deadlines};
 use construct_agent::claude_chat::{AppServer, ClaudeChat};
 use construct_agent::dashboard::ACTIVITY_FILE;
-use construct_agent::ipc::{RUNTIME_VAR, Server};
+use construct_agent::ipc::{RUNTIME_VAR, Server, ToolAccess};
+use construct_agent::mcp::TOKEN_VAR;
 use construct_agent::settings::{Settings, Update};
 use construct_agent::workspace::{DIR_NAME, Workspace};
 use serde_json::{Value, json};
@@ -51,14 +52,14 @@ const CLIENT: &str = r#"
 config=$(awk 'f{print; exit} $0=="--mcp-config"{f=1}' "$d/args.txt")
 cmd=$(printf '%s' "$config" | sed -n 's/.*"command":"\([^"]*\)".*/\1/p')
 margs=$(printf '%s' "$config" | sed -n 's/.*"args":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
-var=$(printf '%s' "$config" | sed -n 's/.*"env":{"\([A-Za-z_]*\)":.*/\1/p')
-val=$(printf '%s' "$config" | sed -n 's/.*"env":{"[A-Za-z_]*":"\([^"]*\)"}.*/\1/p')
+tok=$(printf '%s' "$config" | sed -n 's/.*"CONSTRUCT_CHAT_TOKEN":"\([^"]*\)".*/\1/p')
+val=$(printf '%s' "$config" | sed -n 's/.*"@RUNTIME_VAR@":"\([^"]*\)".*/\1/p')
 printf '%s\n' \
  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.331"}}}' \
  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"render_dashboard","arguments":{"period":"this_week","group_by":"project"}}}' \
- | env -i "$var=$val" "$cmd" $margs > "$d/mcp-out.txt"
+ | env -i "@RUNTIME_VAR@=$val" "CONSTRUCT_CHAT_TOKEN=$tok" "$cmd" $margs > "$d/mcp-out.txt"
 text=$(sed -n 3p "$d/mcp-out.txt" | sed -n 's/.*"content":\[{"text":"\(.*\)","type":"text"}\],"isError":false.*/\1/p')
 "#;
 
@@ -67,6 +68,8 @@ struct Rig {
     workspace: PathBuf,
     tool: Arc<dyn ChatTool>,
     chat: Chat,
+    /// What the agent wants in a command of the chat's tools.
+    token: String,
     _rt: tokio::runtime::Runtime,
 }
 
@@ -105,17 +108,23 @@ impl Rig {
 
         let runtime_dir = base.join("run");
         let socket = runtime_dir.join("construct/agent.sock");
+        let access = ToolAccess::random(|| true);
+        let token = access.token().to_owned();
         let server = Server::bind(&socket)
             .unwrap()
-            .with_chat_tools(vec![Arc::clone(&tool)]);
+            .with_chat_tools(vec![Arc::clone(&tool)], access);
         thread::spawn(move || server.serve());
 
+        // The turn has the app's server alone: no Browser page of this computer, which a running app
+        // would open to it and put in the config next to the app's server.
         let harness = ClaudeChat::new(settings.clone(), folder.clone())
             .with_program(program)
-            .with_app_server(AppServer::with_runtime_dir(
-                PathBuf::from(AGENT),
-                runtime_dir,
-            ));
+            .with_browser_dir(base.join("no-browser-page"))
+            .with_app_server(
+                AppServer::with_runtime_dir(PathBuf::from(AGENT), runtime_dir)
+                    .with_token(&token)
+                    .with_listed(vec![tool.name().to_owned()]),
+            );
         let tools = chat_list(standard_tools(&workspace, Some(Arc::clone(&tool))), true).unwrap();
         let chat = Chat::new(settings, &data, rt.handle().clone(), Deadlines::default())
             .unwrap()
@@ -126,6 +135,7 @@ impl Rig {
             workspace: folder,
             tool,
             chat,
+            token,
             _rt: rt,
         }
     }
@@ -166,7 +176,8 @@ impl Drop for Rig {
 fn turn() -> String {
     let result = r#"printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"%s"}]}}\n' "$text""#;
     format!(
-        "{CLIENT}{}{result}\n{}",
+        "{}{}{result}\n{}",
+        CLIENT.replace("@RUNTIME_VAR@", RUNTIME_VAR),
         echo(&[call(
             "toolu_1",
             "mcp__construct__render_dashboard",
@@ -243,9 +254,7 @@ fn the_turn_has_that_server_and_its_tool_next_to_the_persons_own_and_is_otherwis
         after(&args, "--allowedTools"),
         format!(
             "Read({scope}),Edit({scope}),Write({scope}),mcp__construct__render_dashboard,\
-             mcp__construct__ax_apps,mcp__construct__ax_read,mcp__construct__ax_press,\
-             mcp__construct__ax_type,mcp__construct__ax_scroll,WebSearch,WebFetch,\
-             mcp__claude-in-chrome"
+             WebSearch,WebFetch,mcp__claude-in-chrome"
         )
     );
     // Only these built-in tools exist: not the ones a newer `claude` adds, and no lookup of tools.
@@ -321,11 +330,12 @@ struct McpServer {
 }
 
 impl McpServer {
-    fn start(run: &Path) -> Self {
+    fn start(run: &Path, token: &str) -> Self {
         let mut child = Command::new(AGENT)
             .args(["mcp", "--chat"])
             .env_clear()
             .env(RUNTIME_VAR, run)
+            .env(TOKEN_VAR, token)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -370,7 +380,7 @@ fn text_of(answer: &Value) -> &str {
 #[test]
 fn the_server_gives_the_numbers_by_period_and_grouping_and_checks_the_file_after_an_edit() {
     let rig = Rig::new(&echo(&[success()]));
-    let mut server = McpServer::start(&rig.base.join("run"));
+    let mut server = McpServer::start(&rig.base.join("run"), &rig.token);
     let init = server.ask(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
     }));
@@ -417,7 +427,7 @@ fn the_server_gives_the_numbers_by_period_and_grouping_and_checks_the_file_after
 #[test]
 fn the_reason_of_the_tool_reaches_the_model_and_the_server_serves_no_other_tool() {
     let rig = Rig::new(&echo(&[success()]));
-    let mut server = McpServer::start(&rig.base.join("run"));
+    let mut server = McpServer::start(&rig.base.join("run"), &rig.token);
     // A period with no grouping is the tool's own refusal, with its plain reason.
     let answer = server.call(1, "render_dashboard", &json!({ "period": "this_week" }));
     assert_eq!(answer["result"]["isError"], true);
@@ -448,13 +458,23 @@ fn the_reason_of_the_tool_reaches_the_model_and_the_server_serves_no_other_tool(
 fn the_socket_command_answers_the_tools_text_or_its_reason_and_the_tool_is_never_open_without_it() {
     let rig = Rig::new(&echo(&[success()]));
     let socket = rig.base.join("run/construct/agent.sock");
-    let call = |arguments: &str| {
-        format!(r#"chat-tool-call {{"name":"render_dashboard","arguments":{arguments}}}"#)
+    let with_token = |command: &str, mut fields: Value| {
+        fields["token"] = json!(rig.token);
+        format!("{command} {fields}")
     };
-    let reply = connect(&socket, &call(THIS_WEEK));
+    let call = |name: &str, arguments: &str| {
+        with_token(
+            "chat-tool-call",
+            json!({ "name": name, "arguments": serde_json::from_str::<Value>(arguments).unwrap() }),
+        )
+    };
+    let reply = connect(&socket, &call("render_dashboard", THIS_WEEK));
     assert_eq!(reply.len(), 1);
     assert_eq!(reply[0]["text"], rig.tool.run(THIS_WEEK).unwrap().as_str());
-    let reply = connect(&socket, &call(r#"{"group_by":"project"}"#));
+    let reply = connect(
+        &socket,
+        &call("render_dashboard", r#"{"group_by":"project"}"#),
+    );
     assert_eq!(
         reply[0]["error"],
         rig.tool
@@ -463,7 +483,7 @@ fn the_socket_command_answers_the_tools_text_or_its_reason_and_the_tool_is_never
             .as_str()
     );
     // The list is the tool's own text, as the model API is given it.
-    let reply = connect(&socket, "chat-tools");
+    let reply = connect(&socket, &with_token("chat-tools", json!({})));
     let listed = reply[0]["tools"].as_array().unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["name"], "render_dashboard");
@@ -473,30 +493,38 @@ fn the_socket_command_answers_the_tools_text_or_its_reason_and_the_tool_is_never
         serde_json::from_str::<Value>(rig.tool.schema()).unwrap()
     );
     // A tool the agent does not have, and a call that names none, are refused with a plain reason.
-    let reply = connect(
-        &socket,
-        r#"chat-tool-call {"name":"forget","arguments":{}}"#,
-    );
+    let reply = connect(&socket, &call("forget", "{}"));
     assert_eq!(reply[0]["error"], "there is no such tool");
-    let reply = connect(&socket, "chat-tool-call {}");
+    let reply = connect(&socket, &with_token("chat-tool-call", json!({})));
     assert_eq!(
         reply[0]["error"],
         "the call needs a tool name and its arguments"
     );
-    // An agent with no tool to run has none to list or call.
+    // A command with no token is no one's: the tool is not run and nothing is listed.
+    let reply = connect(
+        &socket,
+        &format!(r#"chat-tool-call {{"name":"render_dashboard","arguments":{THIS_WEEK}}}"#),
+    );
+    assert_eq!(
+        reply[0]["error"],
+        "the tools of the chat are for its own server only"
+    );
+    let reply = connect(&socket, "chat-tools");
+    assert!(reply[0].get("tools").is_none(), "{reply:?}");
+    // An agent with no tool to run has none to list or call, token or not.
     let bare = rig.base.join("bare/construct/agent.sock");
     let server = Server::bind(&bare).unwrap();
     thread::spawn(move || server.serve());
-    let reply = connect(&bare, "chat-tools");
-    assert_eq!(reply[0]["tools"], json!([]));
-    let reply = connect(&bare, &call(THIS_WEEK));
-    assert_eq!(reply[0]["error"], "there is no such tool");
+    let reply = connect(&bare, &with_token("chat-tools", json!({})));
+    assert_eq!(reply[0]["error"], "the tools of the chat are not available");
+    let reply = connect(&bare, &call("render_dashboard", THIS_WEEK));
+    assert_eq!(reply[0]["error"], "the tools of the chat are not available");
 }
 
 #[test]
 fn with_no_agent_running_the_server_says_so_to_the_model() {
     let rig = Rig::new(&echo(&[success()]));
-    let mut server = McpServer::start(&rig.base.join("nobody-runs-here"));
+    let mut server = McpServer::start(&rig.base.join("nobody-runs-here"), &rig.token);
     let answer = server.call(1, "render_dashboard", &json!({}));
     assert_eq!(answer["result"]["isError"], true);
     assert_eq!(

@@ -117,6 +117,10 @@ impl Rig {
                 })
                 .with_browser_dir(base.join("runtime"));
             open_browser_page(&base);
+        } else {
+            // Not the runtime directory of this computer: a running app has its Browser page open
+            // to the chat there, and a turn would carry its server and its note.
+            harness = harness.with_browser_dir(base.join("no-browser-page"));
         }
         let chat = Chat::new(
             settings.clone(),
