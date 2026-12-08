@@ -314,13 +314,17 @@ describe('the link panel', () => {
       expect(sent.at(-1)).toMatchObject({ passkeyWaiting: false });
     });
 
-    it('stops saying it when the page goes to another document, not within the same one', () => {
+    it('keeps saying it until another document commits, not when a navigation only starts', () => {
       const { linkPanel, contents } = opened();
       contents.debugger.callBinding(PASSKEY_BINDING, PASSKEY_ASKED);
-      contents.fire('did-start-navigation', { isMainFrame: true, isSameDocument: true });
-      contents.fire('did-start-navigation', { isMainFrame: false, isSameDocument: false });
-      expect(linkPanel.state().passkeyWaiting).toBe(true);
+      // Starts, and may never commit: a download, a refused address, "Stay" on a page with unsaved work.
       contents.fire('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+      contents.fire('did-navigate-in-page', standInEvent(), 'https://example.com/#top', true);
+      expect(linkPanel.state().passkeyWaiting).toBe(true);
+      // The old document may still ask while the new one loads: that is still a wait.
+      contents.debugger.callBinding(PASSKEY_BINDING, PASSKEY_ASKED);
+      expect(linkPanel.state().passkeyWaiting).toBe(true);
+      contents.navigate('https://example.com/next');
       expect(linkPanel.state().passkeyWaiting).toBe(false);
     });
 

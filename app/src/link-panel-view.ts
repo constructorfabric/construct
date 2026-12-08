@@ -50,11 +50,11 @@ export class LinkPanel {
         watchPasskeyRequests(contents, (waiting) => {
           this.setPasskeyWaiting(waiting);
         });
-        // A request does not outlive the document that made it.
-        contents.on('did-start-navigation', (details) => {
-          if (details.isMainFrame && !details.isSameDocument) {
-            this.setPasskeyWaiting(false);
-          }
+        // A request lives as long as its document: a navigation that starts may still not commit (a
+        // download, a refused address, "Stay" on a page with something unsaved), so only a new
+        // document ends it.
+        contents.on('did-navigate', () => {
+          this.setPasskeyWaiting(false);
         });
       },
       onChange: () => {

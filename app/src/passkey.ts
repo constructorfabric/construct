@@ -107,6 +107,8 @@ export function watchPasskeyRequests(
   });
   // Sent together, so that they are in place before the first document the page loads has run: the
   // session answers in order, and the page needs the domains on, the binding and the script.
+  // `Runtime.enable` stays: without it the binding exists in the first document only, none of the
+  // later ones has it (checked on Electron 45), and the notice would go with the first navigation.
   void Promise.all([
     session.sendCommand('Page.enable'),
     session.sendCommand('Runtime.enable'),
