@@ -73,6 +73,8 @@ export interface WebBrowserApi {
   /** Closes a tab, with its page; the last tab stays, with no page. */
   readonly closeBrowserTab: (id: number) => Promise<void>;
   readonly getBrowser: () => Promise<WebBrowserState>;
+  /** The listener is called when an address that the system handed to the app has opened in the browser; the result stops it. */
+  readonly onBrowserOpened: (listener: () => void) => () => void;
   /** The listener gets every change of the state; the result stops it. */
   readonly onBrowserState: (listener: (state: WebBrowserState) => void) => () => void;
 }
@@ -88,6 +90,8 @@ export const WEB_BROWSER_SELECT_TAB_CHANNEL = 'web-browser:select-tab';
 export const WEB_BROWSER_CLOSE_TAB_CHANNEL = 'web-browser:close-tab';
 export const WEB_BROWSER_GET_CHANNEL = 'web-browser:get';
 export const WEB_BROWSER_STATE_CHANNEL = 'web-browser:state';
+/** Sent to the window when the system handed the app an address that now opens in the Browser page. */
+export const WEB_BROWSER_OPENED_CHANNEL = 'web-browser:opened';
 
 /** The session of the pages: their own storage, kept on disk, apart from the app's, Glasshouse's and the link panel's. */
 export const WEB_BROWSER_PARTITION = 'persist:browser';

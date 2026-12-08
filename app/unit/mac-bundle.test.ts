@@ -55,6 +55,18 @@ describe('what macOS needs from the app', () => {
     expect(/pub const LABEL: &str = "([^"]+)";/.exec(source)?.[1]).toBe(agentIdentifier);
   });
 
+  it('declares http and https, so the system offers the app as a web browser', () => {
+    expect(macInfoPlist.CFBundleURLTypes).toEqual([
+      { CFBundleURLName: 'Web address', CFBundleURLSchemes: ['http', 'https'] },
+    ]);
+  });
+
+  it.skipIf(packagedInfoPlists().length === 0)('carries both schemes in a packaged bundle', () => {
+    for (const path of packagedInfoPlists()) {
+      expect(readPlist(path)['CFBundleURLTypes']).toEqual(macInfoPlist.CFBundleURLTypes);
+    }
+  });
+
   it('hands the usage description to the packager', () => {
     expect(config.packagerConfig?.extendInfo).toEqual(macInfoPlist);
   });

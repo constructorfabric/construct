@@ -27,11 +27,19 @@ export const appRequirement = `designated => identifier "${appIdentifier}"`;
 
 /**
  * Added to the app's Info.plist. Without the description, macOS refuses the Apple Events that read browser tabs
- * and shows no prompt.
+ * and shows no prompt. The `http` and `https` schemes make the app a web browser to the system: it is offered for
+ * links, and the person may choose it as the default browser (the app never does that itself). Apple grants its
+ * browser entitlement for passkeys only to an app that is a web browser.
  */
 export const macInfoPlist = {
   NSAppleEventsUsageDescription:
     'Construct Browser reads the title and the address of your browser tab to count the time you spend on each website. They stay on this computer.',
+  CFBundleURLTypes: [
+    {
+      CFBundleURLName: 'Web address',
+      CFBundleURLSchemes: ['http', 'https'],
+    },
+  ],
 };
 
 /**

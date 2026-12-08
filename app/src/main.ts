@@ -75,6 +75,7 @@ import {
 } from './dashboard-setup-protocol';
 import { createCopyHandler, createLinkHandler, createPaneHandler } from './external-calls';
 import { COPY_TEXT_CHANNEL, OPEN_LINK_CHANNEL, OPEN_PANE_CHANNEL } from './external';
+import { createWebLinkHandoff, webAddressOfArguments } from './web-link-handoff';
 import {
   CAPTURE_USER_DEFAULT,
   GLASSHOUSE_CLOSE_TAB_CHANNEL,
@@ -106,6 +107,7 @@ import {
   WEB_BROWSER_HIDE_CHANNEL,
   WEB_BROWSER_NEW_TAB_CHANNEL,
   WEB_BROWSER_OPEN_CHANNEL,
+  WEB_BROWSER_OPENED_CHANNEL,
   WEB_BROWSER_SELECT_TAB_CHANNEL,
   WEB_BROWSER_SHOW_CHANNEL,
   WEB_BROWSER_STEP_CHANNEL,
@@ -162,6 +164,8 @@ function retirePhoneRenderer(): void {
 let needsMove = false;
 // A second launch has nothing to open until the first one has finished starting.
 let startupDone = false;
+// The web addresses that the system hands to the app (see web-link-handoff.ts).
+const webLinks = createWebLinkHandoff();
 
 const moveDeclinedMarker = () => path.join(app.getPath('userData'), 'move-declined');
 
@@ -282,8 +286,14 @@ const createWindow = () => {
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
 // can stay alive without a window) and quits.
 function startApp(): void {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     if (!startupDone || quitting) {
+      return;
+    }
+    // A link opened with the app on Windows and Linux comes as an argument of the second launch.
+    const handedOver = webAddressOfArguments(argv.slice(1));
+    if (handedOver !== null) {
+      webLinks.receive(handedOver);
       return;
     }
     if (mainWindow === null) {
@@ -532,6 +542,24 @@ function startApp(): void {
     void registerAgent();
     createWindow();
     startupDone = true;
+    // An address of the system opens in the Browser page, with its window up front; the page is
+    // shown by the window, which is told so when it is on another page.
+    webLinks.ready((address) => {
+      if (quitting) {
+        return;
+      }
+      if (mainWindow === null) {
+        createWindow();
+      }
+      if (!webBrowser.open(address) || mainWindow === null) {
+        return;
+      }
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.focus();
+      mainWindow.webContents.send(WEB_BROWSER_OPENED_CHANNEL);
+    });
 
     app.on('activate', () => {
       if (!quitting && BrowserWindow.getAllWindows().length === 0) {
@@ -540,6 +568,13 @@ function startApp(): void {
     });
   });
 }
+
+// macOS hands a link to the app that the person chose for it, which can come before the app is up.
+// Only a web address is ever taken, and the app does not make itself the default browser.
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  webLinks.receive(url);
+});
 
 // A Chromium switch counts only before the app is ready.
 applyChromiumFeatures(app.commandLine, process.platform);
