@@ -691,8 +691,18 @@ test('a ticket in the Time spent rows opens in the browser window, and one with 
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(agent.sessionRequests).toEqual([]);
     // The rows are still there beside the window. PLAN-31, which has no address, opens its
-    // sessions, grouped by ticket.
-    await spent.getByRole('button', { name: 'Open the sessions of PLAN-31' }).click();
+    // sessions, grouped by ticket, and says so with a dotted line, as an id in the Tasks list does;
+    // an id with an address has a solid one.
+    const look = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      return { line: style.textDecorationLine, style: style.textDecorationStyle };
+    };
+    const unlinked = spent.getByRole('button', { name: 'Open the sessions of PLAN-31' });
+    expect(await unlinked.evaluate(look)).toEqual({ line: 'underline', style: 'dotted' });
+    expect(
+      await spent.getByRole('button', { name: 'Open MOB-214 in its tracker' }).evaluate(look),
+    ).toEqual({ line: 'underline', style: 'solid' });
+    await unlinked.click();
     await expect(page.getByRole('dialog')).toContainText('PLAN-31');
     expect(agent.sessionRequests[0]).toMatchObject({ group: 'PLAN-31', group_by: 'ticket' });
   });

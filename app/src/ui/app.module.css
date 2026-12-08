@@ -1211,7 +1211,8 @@
 /* The name wraps at two lines and ends in an ellipsis after them. It is as wide as its text, so
    the click and the ring of the focus are the text's, not the whole column's. */
 .spentName > .rowName,
-.spentName > .ticketLink {
+.spentName > .ticketLink,
+.spentName > .ticketText {
   -webkit-box-orient: vertical;
   align-self: flex-start;
   display: -webkit-box;
