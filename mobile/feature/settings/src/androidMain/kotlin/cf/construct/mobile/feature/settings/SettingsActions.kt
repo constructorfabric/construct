@@ -11,7 +11,8 @@ class SettingsActions(
 
 /**
  * What the Settings list offers besides the model: the parts no copy holds yet ([extras], hidden when null), the
- * look of the app, the deletion of the chats started on the phone (hidden when null) and the app's version.
+ * look of the app, the deletion of the chats started on the phone (hidden when null), the app's version and whether
+ * the computer answers, which the line under the list tells.
  */
 class SettingsOptions(
     val extras: SettingsExtras? = null,
@@ -19,4 +20,5 @@ class SettingsOptions(
     val onTheme: (ThemeChoice) -> Unit = {},
     val onDeleteChats: (() -> Unit)? = null,
     val version: String = "",
+    val connected: Boolean = false,
 )

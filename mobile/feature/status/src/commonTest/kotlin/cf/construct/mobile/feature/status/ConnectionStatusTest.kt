@@ -25,6 +25,16 @@ class ConnectionStatusTest {
     }
 
     @Test
+    fun everyStateHasABadgeAndOnlyAConnectedComputerRuns() {
+        assertEquals("Running", ConnectionStatusKind.Connected.badge)
+        assertEquals("Not reachable", ConnectionStatusKind.Unreachable.badge)
+        assertEquals("Not reachable", ConnectionStatusKind.NoNetwork.badge)
+        assertEquals("Not paired", ConnectionStatusKind.NotPaired.badge)
+        val notRunning = ConnectionStatusKind.entries.count { it.badge != "Running" }
+        assertEquals(ConnectionStatusKind.entries.size - 1, notRunning)
+    }
+
+    @Test
     fun theReasonsForNoConnectionTellTheCause() {
         assertEquals(
             "This phone has no network connection.",

@@ -11,6 +11,24 @@ internal object PageIcons {
             "m16 8 2-2a3 3 0 0 0-4-4l-4 4a3 3 0 0 0 0 4",
         )
 
+    val activity =
+        lucide(
+            "activity",
+            "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 " +
+                "8.36A2 2 0 0 1 4.49 12H2",
+        )
+
+    val agent =
+        lucide(
+            "bot",
+            "M12 8V4H8",
+            "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z",
+            "M2 14h2",
+            "M20 14h2",
+            "M15 13v2",
+            "M9 13v2",
+        )
+
     val chat =
         lucide(
             "message-square",

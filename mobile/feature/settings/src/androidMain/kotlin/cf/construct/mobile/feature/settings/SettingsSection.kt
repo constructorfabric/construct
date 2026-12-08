@@ -41,7 +41,7 @@ internal fun SettingsList(
     state: SettingsState,
     actions: SettingsActions,
     options: SettingsOptions,
-    computerRow: @Composable () -> Unit,
+    statusRow: @Composable () -> Unit,
     modifier: Modifier,
 ) {
     var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
@@ -103,7 +103,7 @@ internal fun SettingsList(
                         ) { section = SettingsSection.Setup }
                     }
                     RowDivider(DIVIDER_INSET)
-                    computerRow()
+                    statusRow()
                 }
                 SectionLabel("App")
                 DesignCard {
@@ -126,7 +126,7 @@ internal fun SettingsList(
                 }
                 if (options.version.isNotEmpty()) {
                     Text(
-                        "Construct ${options.version}",
+                        footer(options),
                         Modifier.fillMaxWidth().padding(vertical = Spacing.XS.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium,
@@ -139,6 +139,10 @@ internal fun SettingsList(
 }
 
 private const val DIVIDER_INSET = 60
+
+/** The line under the lists: the app's version, and that the computer answers when it does. */
+private fun footer(options: SettingsOptions) =
+    "Construct ${options.version}" + if (options.connected) " · Connected to your computer" else ""
 
 @Composable
 private fun SectionRow(

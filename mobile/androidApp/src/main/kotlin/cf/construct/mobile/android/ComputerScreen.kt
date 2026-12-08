@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -46,12 +45,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.connection.PAIRING_CODE_LENGTH
+import cf.construct.mobile.core.designsystem.Badge
 import cf.construct.mobile.core.designsystem.Chevron
+import cf.construct.mobile.core.designsystem.DesignCard
 import cf.construct.mobile.core.designsystem.DesignRow
 import cf.construct.mobile.core.designsystem.LocalDesignColors
+import cf.construct.mobile.core.designsystem.RowDivider
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.designsystem.Tile
-import cf.construct.mobile.core.designsystem.TrailText
+import cf.construct.mobile.core.designsystem.Tone
 import cf.construct.mobile.feature.status.ComputerOperation
 import cf.construct.mobile.feature.status.ConnectionStatus
 import cf.construct.mobile.feature.status.ConnectionStatusKind
@@ -59,24 +61,6 @@ import cf.construct.mobile.feature.status.SyncNotice
 import cf.construct.mobile.feature.status.SyncState
 import cf.construct.mobile.feature.status.dotColor
 import cf.construct.mobile.feature.status.lastSyncText
-
-@Composable
-internal fun ComputerSettingsRow(
-    connection: ConnectionStatus,
-    open: () -> Unit,
-) {
-    DesignRow(
-        "Computer",
-        sub = connection.endpoint,
-        lead = { Tile(PageIcons.unlink, LocalDesignColors.current.success, small = true, solid = true) },
-        trail = {
-            TrailText(connection.label)
-            Chevron()
-        },
-        modifier = Modifier.testTag("open-computer"),
-        onClick = open,
-    )
-}
 
 @Composable
 internal fun ComputerScreen(
@@ -183,6 +167,7 @@ private fun ComputerDetails(
 ) {
     val connected = connection.kind == ConnectionStatusKind.Connected
     val dot = connection.kind.dotColor()
+    StatusHeading(connection.kind)
     if (!connected) {
         ComputerNotice(
             connection.kind.title + "." +
@@ -191,15 +176,25 @@ private fun ComputerDetails(
                     .orEmpty(),
         )
     }
-    Column {
-        connection.endpoint?.let { ComputerDetail("Paired computer", it) }
-        ComputerDetail("Connection", connection.label, lastSyncText(sync.lastSyncedAt), dot)
-        ComputerDetail(
+    DesignCard {
+        DesignRow(
             "Agent",
-            if (connected) "Running" else "Unknown",
-            "Known again when the computer answers.".takeUnless { connected },
-            if (connected) dot else MaterialTheme.colorScheme.onSurfaceVariant,
+            sub = "Known again when the computer answers.".takeUnless { connected },
+            lead = { Tile(PageIcons.agent, LocalDesignColors.current.catBlue, small = true) },
+            trail = {
+                Badge(
+                    if (connected) "Running" else "Unknown",
+                    tone = if (connected) Tone.Success else Tone.Neutral,
+                    dot = true,
+                )
+            },
         )
+        connection.endpoint?.let {
+            RowDivider()
+            ComputerDetail("Paired computer", it)
+        }
+        RowDivider()
+        ComputerDetail("Connection", connection.label, lastSyncText(sync.lastSyncedAt), dot)
     }
     // One button for a state: "Sync now" when the computer answers, "Try again" when it does not.
     if (connected) {
@@ -207,6 +202,25 @@ private fun ComputerDetails(
     }
     if (connection.kind.canRetry) {
         WideButton(onClick = retry, enabled = !busy) { Text("Try again") }
+    }
+}
+
+/** What the page is about, with how the agent is: all is well, or the state of the connection. */
+@Composable
+private fun StatusHeading(kind: ConnectionStatusKind) {
+    val connected = kind == ConnectionStatusKind.Connected
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp),
+    ) {
+        Text(
+            "Construct agent",
+            Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Badge(if (connected) "Everything is working" else kind.badge, tone = kind.tone(), dot = true)
     }
 }
 
@@ -218,7 +232,7 @@ private fun ComputerDetail(
     dot: Color? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = Spacing.M.dp),
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.L.dp, vertical = Spacing.M.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -241,7 +255,6 @@ private fun ComputerDetail(
             Text(value, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.End)
         }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 private val ConnectionStatus.label: String

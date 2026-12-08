@@ -54,7 +54,7 @@ internal class PairingFixture(
 
     fun openSettings() {
         compose.onNodeWithText("Settings").performClick()
-        waitForText("Computer")
+        waitForText("Status")
     }
 
     fun openComputerRow() {

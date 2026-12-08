@@ -27,6 +27,7 @@ import cf.construct.mobile.core.designsystem.ButtonTone
 import cf.construct.mobile.core.designsystem.DesignButton
 import cf.construct.mobile.core.designsystem.DesignCard
 import cf.construct.mobile.core.designsystem.DesignTopBar
+import cf.construct.mobile.core.designsystem.LocalDesignColors
 import cf.construct.mobile.core.designsystem.SectionNote
 import cf.construct.mobile.core.designsystem.Spacing
 
@@ -41,7 +42,7 @@ fun SettingsScreen(
     actions: SettingsActions,
     modifier: Modifier = Modifier,
     options: SettingsOptions = SettingsOptions(),
-    computerRow: @Composable () -> Unit = {},
+    statusRow: @Composable () -> Unit = {},
 ) {
     when {
         state.unavailable != null -> {
@@ -52,7 +53,7 @@ fun SettingsScreen(
                     Modifier.testTag("settings-unavailable"),
                 )
                 TextButton(onClick = actions.onTryAgain) { Text("Try again", fontWeight = FontWeight.Bold) }
-                computerRow()
+                statusRow()
             }
         }
 
@@ -68,7 +69,7 @@ fun SettingsScreen(
         }
 
         else -> {
-            SettingsList(state, actions, options, computerRow, modifier)
+            SettingsList(state, actions, options, statusRow, modifier)
         }
     }
 }
@@ -144,13 +145,14 @@ private fun ActionRow(
             DesignButton("Save", actions.onSave, Modifier.weight(1f).testTag("settings-save"))
         }
         if (state.keyIsSet) {
-            DesignButton(
-                "Remove key",
-                actions.onRemoveKey,
-                Modifier.testTag("settings-remove-key"),
-                tone = ButtonTone.Destructive,
-                small = true,
-            )
+            // A red word and not a button: the page's own actions are Test and Save, and this one is rarer.
+            TextButton(actions.onRemoveKey, Modifier.testTag("settings-remove-key")) {
+                Text(
+                    "Remove key",
+                    color = LocalDesignColors.current.dangerText,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 }

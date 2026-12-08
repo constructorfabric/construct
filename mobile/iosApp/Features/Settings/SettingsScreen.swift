@@ -9,9 +9,10 @@ struct SettingsActions {
     let reload: () -> Void
 }
 
-/// The Settings list: the Construct group (collection, model, dashboard setup, the computer) and the App group
-/// (appearance), each row a page one step down. `extras` holds what no copy holds yet; without it the collection and
-/// dashboard rows are hidden.
+/// The Settings list: the Construct group (collection, model, dashboard setup, the status of the computer's agent) and
+/// the App group (appearance), each row a page one step down, and under them a line with the app's version and whether
+/// the computer answers. `extras` holds what no copy holds yet; without it the collection and dashboard rows are
+/// hidden. The app does not know the person's name, so the list has no profile card.
 struct SettingsScreen<Computer: View>: View {
     @ObservedObject var state: FlowState<SettingsState>
     let actions: SettingsActions
@@ -38,6 +39,7 @@ struct SettingsScreen<Computer: View>: View {
                             }
                             construct
                             app
+                            footer
                         }
                         .padding(.horizontal, ConstructTheme.Space.large)
                         .padding(.bottom, ConstructTheme.Space.large)
@@ -81,7 +83,7 @@ struct SettingsScreen<Computer: View>: View {
                 NavigationLink {
                     computer
                 } label: {
-                    ComputerSettingsRow(status: status)
+                    StatusSettingsRow(status: status)
                 }
                 .accessibilityIdentifier("open-computer")
             }
@@ -100,6 +102,28 @@ struct SettingsScreen<Computer: View>: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// The app's version and build, and that the computer answers when it does.
+    private var footer: some View {
+        Text(Self.footerText(connected: status.connected))
+            .font(.system(size: ConstructTheme.TextSize.caption))
+            .foregroundStyle(ConstructTheme.color(.mutedForeground))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, ConstructTheme.Space.extraSmall)
+            .accessibilityIdentifier("settings-footer")
+    }
+
+    static func footerText(connected: Bool, version: String = Self.appVersion) -> String {
+        "Construct \(version)" + (connected ? " · Connected to your computer" : "")
+    }
+
+    private static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? version : "\(version) (\(build))"
     }
 
     private func row(_ title: String, _ sub: String?, _ tint: DesignColor, _ icon: String, trail: String? = nil,

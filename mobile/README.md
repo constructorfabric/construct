@@ -546,7 +546,7 @@ storage.
 the authenticated channel. A revocation received on that channel clears the pairing; a lost route or
 a computer that does not answer keeps the pairing and shows the time of the last sync.
 
-On both phones, Settings opens the Computer page: scan the QR code with the camera, or type the
+On both phones, Settings opens the Status page: scan the QR code with the camera, or type the
 address and the code. Android's scanner uses CameraX and the ZXing core QR reader, the iPhone's uses
 `AVFoundation`; both decode frames on the phone without an account or a network call. Each asks for
 camera access when the scanner opens. Android asks for local network access on a phone that has that
@@ -677,7 +677,7 @@ the tabs while a first copy runs and the computer answers, so the page the perso
 ends: three steps with their counts, a bar filled a third for each step, no time left. The notice at the top of a
 page (`Core/SyncNoticeRow.swift`) is the first row of the Chat, Memory and Settings pages, so it goes away with the
 page when they scroll; the frame gives it to every page but the Glasshouse page, which has nothing to sync, and
-nothing shows while all is fine. "Sync now" and the time of the last sync are on the Computer page. A pairing that
+nothing shows while all is fine. "Sync now" and the time of the last sync are on the Status page. A pairing that
 completes starts the first copy at once. The Android app builds the same holder (`SyncViewModel`) and shows it the
 same way, with two differences from the iPhone: the loading screen (`FirstCopyScreen` in `feature/status`) is drawn over
 the app, which stays composed under it, with its semantics cleared so that neither a touch nor a screen reader reaches
@@ -690,7 +690,7 @@ waits for, and "not reachable" once when the computer stops answering; "not reac
 last sync, until a sync works, and that sync, a check too, says "Up to date. Synced just now." for a few seconds,
 so the person reads that the copy has caught up. A sync that is cut shows no notice and
 leaves "last synced" where it was. The other link states (not paired, no network permission, a pairing that
-cannot be opened, an app or a computer to update) are the Computer page's to show.
+cannot be opened, an app or a computer to update) are the Status page's to show; the Status row of Settings carries the same state as a badge, and the line under the list says the version and whether the computer answers.
 
 The tests against the fake computer run with `./gradlew check`. `RealAgentSyncTest` runs the same
 engine against the test program of the computer's endpoint, over real TLS. It is skipped unless the

@@ -118,6 +118,10 @@ struct RootView: View {
 
 /// What the Computer page and the Settings row say about the connection and the copy.
 private func computerStatus(_ connection: ConnectionStatus, _ sync: SyncState) -> ComputerStatus {
+    #if DEBUG && targetEnvironment(simulator)
+    // The Simulator's screenshot run has no computer, so its Settings and Status page show one that answers.
+    if ProcessInfo.processInfo.arguments.contains("--design-shots") { return .designSample }
+    #endif
     let kind = connection.kind
     let unreachable = kind == .unreachable || kind == .noNetwork
     let needsLocalNetwork = kind == .networkPermission
@@ -134,9 +138,23 @@ private func computerStatus(_ connection: ConnectionStatus, _ sync: SyncState) -
         connected: kind == .connected,
         canRetry: kind.canRetry,
         needsLocalNetwork: needsLocalNetwork,
-        dot: kind.dot
+        dot: kind.dot,
+        badge: kind.badge,
+        tone: kind.tone
     )
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension ComputerStatus {
+    /// A paired computer that answers, for the screenshots of the Settings list and the Status page.
+    static let designSample = Self(
+        label: ConnectionStatusKind.connected.title, notice: ConnectionStatusKind.connected.title + ".",
+        endpoint: "192.168.1.20:4510", lastSynced: Date(), syncing: false, checking: false, unpaired: false,
+        connected: true, canRetry: false, needsLocalNetwork: false, dot: ConnectionStatusKind.connected.dot,
+        badge: ConnectionStatusKind.connected.badge, tone: ConnectionStatusKind.connected.tone
+    )
+}
+#endif
 
 extension ConnectionStatusKind {
     /// The dot of a state: green when connected, red when the computer cannot be reached, grey while the state is
@@ -146,6 +164,16 @@ extension ConnectionStatusKind {
         case .connected: return .success
         case .checking, .notPaired: return .borderStrong
         default: return .destructive
+        }
+    }
+
+    /// The tone of the badge of a state: green when the computer answers, red when it cannot be reached.
+    var tone: DesignTone {
+        switch self {
+        case .connected: return .success
+        case .checking, .notPaired: return .neutral
+        case .networkPermission, .phoneUpdate, .computerUpdate: return .warning
+        default: return .danger
         }
     }
 }

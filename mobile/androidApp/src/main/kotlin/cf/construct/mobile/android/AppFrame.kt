@@ -122,7 +122,7 @@ private fun PageHeading(title: String) {
 enum class ComputerPage(
     val title: String,
 ) {
-    Overview("Computer"),
+    Overview("Status"),
     Manual("Pair with a computer"),
     Scan("Scan QR code"),
 }

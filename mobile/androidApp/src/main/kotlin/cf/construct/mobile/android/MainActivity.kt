@@ -196,9 +196,10 @@ class MainActivity : ComponentActivity() {
                                             onTheme = onTheme,
                                             onDeleteChats = { chat.holder.delete(DELETE_ALL_CONVERSATIONS) },
                                             version = (application as ConstructApp).versionName,
+                                            connected = connectionState.kind == ConnectionStatusKind.Connected,
                                         ),
                                 ) {
-                                    ComputerSettingsRow(connectionState, openComputer)
+                                    StatusSettingsRow(connectionState, openComputer)
                                 }
                             }
 

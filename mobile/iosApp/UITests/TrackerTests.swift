@@ -38,7 +38,7 @@ final class TrackerTests: ComputerTestCase {
         XCTAssertTrue(app.staticTexts["Copying from your computer"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.staticTexts["Copying from your computer"].waitForNonExistence(timeout: 120))
         XCTAssertTrue(app.staticTexts["Paired computer"].waitForExistence(timeout: 10))
-        app.navigationBars["Computer"].buttons.firstMatch.tap()
+        app.navigationBars["Status"].buttons.firstMatch.tap()
         expected = try parse(exchange("expect", with: fixture))
     }
 
@@ -60,7 +60,7 @@ final class TrackerTests: ComputerTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         alert.buttons["Unpair"].tap()
         XCTAssertTrue(app.staticTexts["Not paired yet"].waitForExistence(timeout: 10))
-        app.navigationBars["Computer"].buttons.firstMatch.tap()
+        app.navigationBars["Status"].buttons.firstMatch.tap()
         openTracker()
         XCTAssertTrue(element("tracker-empty").waitForExistence(timeout: 10), "no empty Time tracker after unpairing")
     }
