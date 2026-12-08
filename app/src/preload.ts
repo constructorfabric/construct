@@ -101,6 +101,7 @@ import {
   WEB_BROWSER_OPEN_CHANNEL,
   WEB_BROWSER_SELECT_TAB_CHANNEL,
   WEB_BROWSER_SHOW_CHANNEL,
+  WEB_BROWSER_OPENED_CHANNEL,
   WEB_BROWSER_STATE_CHANNEL,
   WEB_BROWSER_STEP_CHANNEL,
 } from './web-browser';
@@ -295,6 +296,15 @@ const api: ConstructAgentApi = {
     ipcRenderer.on(WEB_BROWSER_STATE_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(WEB_BROWSER_STATE_CHANNEL, handler);
+    };
+  },
+  onBrowserOpened: (listener) => {
+    const handler = (): void => {
+      listener();
+    };
+    ipcRenderer.on(WEB_BROWSER_OPENED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(WEB_BROWSER_OPENED_CHANNEL, handler);
     };
   },
   openInPanel: (url) => ipcRenderer.invoke(LINK_PANEL_OPEN_CHANNEL, url) as Promise<boolean>,

@@ -108,6 +108,18 @@ export function App(): ReactNode {
     // Glasshouse has the agent's chat of its own, so the app's chat steps out of its way.
     setChatMode((mode) => (target === 'glasshouse' ? 'closed' : mode === 'page' ? 'side' : mode));
   };
+  // A web address that the system handed to the app opened in the Browser page: show it.
+  const showOpenedAddress = useRef<() => void>(() => undefined);
+  showOpenedAddress.current = () => {
+    openPage('browser');
+  };
+  useEffect(
+    () =>
+      window.constructAgent.onBrowserOpened(() => {
+        showOpenedAddress.current();
+      }),
+    [],
+  );
   const showChat = (mode: ChatMode): void => {
     // As the page the chat has the window beside it itself.
     if (mode === 'page') {

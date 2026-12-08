@@ -172,6 +172,12 @@ site that asks for a client certificate none, and says what a passkey needs when
 in `browser-bookmarks.json` in the app's data folder. A link of a chat answer opens in the active tab when it has no page
 yet, and in a new tab otherwise.
 
+On macOS the app declares the `http` and `https` schemes in its Info.plist, so the system treats it as a web browser: it
+is offered for links, and you may choose it under System Settings, Desktop & Dock, Default web browser. The app never
+makes itself the default. A link that the system opens with the app opens in the Browser page, in a tab of its own, with
+the window up front, whatever page the app was on; on Windows and Linux a link given as an argument of a second launch does
+the same. Apple grants its browser entitlement for passkeys only to an app that is a web browser.
+
 ## The Glasshouse page
 
 The Glasshouse page of the app, and of the iPhone and Android apps, opens `https://studio-test.cfabric.org/` with no
