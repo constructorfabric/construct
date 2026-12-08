@@ -6,8 +6,8 @@ import type { Bounds } from '../glasshouse';
 import { t } from '../translation';
 import type { WebBrowserState } from '../web-browser';
 import { BrowserBox, boxMessage } from './BrowserBox';
-import { ChromeSignInOffer, ChromeSignInStatus } from './ChromeSignIn';
 import tabStyles from './glasshouse.module.css';
+import { PasskeyNotice } from './PasskeyNotice';
 import styles from './web-browser.module.css';
 
 const hideBrowser = (): void => {
@@ -206,33 +206,12 @@ export function WebBrowserPage(): ReactNode {
         </p>
       ) : null}
       {state?.passkeyWaiting ? (
-        <div id="browser-passkey" role="status" className={styles.notice}>
-          <p>{t('LinkPanel.Passkey.Notice')}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={openOutside}
-            icon={<ExternalLink />}
-          >
-            {t('WebBrowser.OpenOutside')}
-          </Button>
-          {state === null ? null : (
-            <ChromeSignInOffer
-              state={state}
-              prefix="browser"
-              onSignIn={() => void window.constructAgent.signInBrowserWithChrome(state.signInSites)}
-            />
-          )}
-        </div>
-      ) : null}
-      {state === null ? null : (
-        <ChromeSignInStatus
-          state={state}
-          prefix="browser"
-          onDismiss={() => void window.constructAgent.dismissBrowserChromeSignIn()}
+        <PasskeyNotice
+          id="browser-passkey"
+          openLabel={t('WebBrowser.OpenOutside')}
+          onOpenOutside={openOutside}
         />
-      )}
+      ) : null}
       {refused ? (
         <p id="browser-refused" role="alert" className={tabStyles.note}>
           {t('WebBrowser.Refused')}

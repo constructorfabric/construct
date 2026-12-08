@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChromeCookiesResult, ChromeReader } from '../src/chrome-session';
 import { made, standInEvent, standInWindow } from './electron-stand-in';
 import type { Bookmark, Bookmarks } from '../src/web-browser';
 
@@ -333,12 +332,7 @@ describe('the Browser page', () => {
     /** A browser whose first tab opens `start` when the page is first shown. */
     function starting() {
       const stand = standInWindow(WEB_BROWSER_STATE_CHANNEL);
-      const webBrowser = new WebBrowser(
-        () => stand.window as never,
-        memoryBookmarks(),
-        null,
-        start,
-      );
+      const webBrowser = new WebBrowser(() => stand.window as never, memoryBookmarks(), start);
       return { webBrowser, ...stand };
     }
 
@@ -494,7 +488,7 @@ describe('the Browser page', () => {
       address: string,
       method = 'GET',
     ) => {
-      session().request(method, 'mainFrame', '', contents.id);
+      session().request(method, 'mainFrame', contents.id);
       contents.navigate(address);
     };
 
@@ -534,9 +528,9 @@ describe('the Browser page', () => {
 
     it('does not take what a frame, a script or another page asks for as a step of the page', () => {
       const { webBrowser, contents } = opened(ticket);
-      session().request('POST', 'xhr', '', contents.id);
-      session().request('POST', 'subFrame', '', contents.id);
-      session().request('POST', 'mainFrame', '', contents.id + 100);
+      session().request('POST', 'xhr', contents.id);
+      session().request('POST', 'subFrame', contents.id);
+      session().request('POST', 'mainFrame', contents.id + 100);
       arrive(contents, 'https://tracker.example/issue/3');
       expect(webBrowser.state().outsideAddress).toBe('https://tracker.example/issue/3');
     });
@@ -587,268 +581,5 @@ describe('the Browser page', () => {
         expect(chosen).toHaveBeenCalledWith('second');
       });
     });
-  });
-});
-
-describe('copying the sign-in of Chrome into the Browser page', () => {
-  const app = 'https://app.example.com/start';
-  const idp = 'https://login.idp.example/authorize';
-  const SECRET = 'cookie-value-that-must-not-be-shown';
-
-  const done = (): ChromeCookiesResult => ({
-    ok: true,
-    profile: 'Work',
-    cookies: [
-      {
-        url: 'https://login.idp.example/',
-        name: 'sso',
-        value: SECRET,
-        domain: '.idp.example',
-        path: '/',
-        secure: true,
-        httpOnly: true,
-        sameSite: 'lax',
-      },
-      {
-        url: 'https://app.example.com/',
-        name: 'app',
-        value: SECRET,
-        path: '/',
-        secure: true,
-        httpOnly: true,
-        sameSite: 'unspecified',
-      },
-    ],
-    found: ['app.example.com', 'login.idp.example'],
-    missing: [],
-  });
-  const ok = () => Promise.resolve(done());
-
-  /** A browser that has a Chrome to read, whose first tab is on the identity provider of `app`. */
-  function withChrome(answer: () => Promise<ChromeCookiesResult>) {
-    const read = vi.fn<ChromeReader>(() => answer());
-    const stand = standInWindow(WEB_BROWSER_STATE_CHANNEL);
-    const webBrowser = new WebBrowser(() => stand.window as never, memoryBookmarks(), read);
-    webBrowser.show(bounds);
-    webBrowser.go(app);
-    const contents = made.views.at(-1)?.webContents;
-    if (contents === undefined) {
-      throw new Error('no page was made');
-    }
-    // The site redirects to its identity provider, whose page is the one the tab is on.
-    session().request('GET', 'mainFrame', app, contents.id);
-    session().request('GET', 'mainFrame', idp, contents.id);
-    contents.navigate(idp);
-    return { webBrowser, read, contents, ...stand };
-  }
-
-  beforeEach(() => {
-    made.reset();
-  });
-
-  it('is not offered without a Chrome to read, which is anywhere but macOS', () => {
-    const { webBrowser } = opened(app);
-    expect(webBrowser.state()).toMatchObject({ signInSites: [], chromeSignIn: { status: 'idle' } });
-  });
-
-  it('names the sites of the tab’s own sign-in, reads nothing before the click, and keeps each tab’s apart', () => {
-    const { webBrowser, read } = withChrome(ok);
-    expect(webBrowser.state().signInSites).toEqual(['app.example.com', 'login.idp.example']);
-    webBrowser.open('https://docs.example/page');
-    made.views[1]?.webContents.navigate('https://docs.example/page');
-    expect(webBrowser.state().signInSites).toEqual(['docs.example']);
-    webBrowser.selectTab(webBrowser.state().tabs[0]?.id);
-    expect(webBrowser.state().signInSites).toEqual(['app.example.com', 'login.idp.example']);
-    webBrowser.newTab();
-    expect(webBrowser.state().signInSites).toEqual([]);
-    expect(read).not.toHaveBeenCalled();
-  });
-
-  it('copies the cookies of the named sites into the browser’s own session and loads the tab again', async () => {
-    const { webBrowser, read, contents, sent } = withChrome(ok);
-    const before = contents.loaded.length;
-    // A step that a posted form made, which no other browser can open: the opened address starts it again.
-    session().request('POST', 'mainFrame', `${idp}/step`, contents.id);
-    contents.navigate(`${idp}/step`);
-    await webBrowser.signInWithChrome(webBrowser.state().signInSites);
-
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(read.mock.calls[0]?.[0]).toEqual(['app.example.com', 'login.idp.example']);
-    // The cookies go to the session that stays on disk, and to no other.
-    expect(session().cookieSets.map((c) => c.name)).toEqual(['sso', 'app']);
-    expect(session().cookieSets[0]).toMatchObject({ domain: '.idp.example', value: SECRET });
-    expect(session().flushed).toBe(1);
-    expect(made.sessions.has('persist:links')).toBe(false);
-    expect(webBrowser.state().chromeSignIn).toEqual({
-      status: 'done',
-      sites: ['app.example.com', 'login.idp.example'],
-      missing: [],
-      profile: 'Work',
-    });
-    expect(contents.loaded).toHaveLength(before + 1);
-    expect(contents.loaded.at(-1)).toBe(app);
-    // The window was told when it began and when it was over, and never a value.
-    expect(
-      sent.map((state) => (state as { chromeSignIn: { status: string } }).chromeSignIn.status),
-    ).toEqual(expect.arrayContaining(['working', 'done']));
-    expect(JSON.stringify(sent)).not.toContain(SECRET);
-    expect(JSON.stringify(webBrowser.state())).not.toContain(SECRET);
-  });
-
-  it('reloads an ordinary page itself, and leaves the other tabs as they were', async () => {
-    const { webBrowser, contents } = withChrome(ok);
-    webBrowser.open('https://docs.example/page');
-    const other = made.views[1]?.webContents;
-    other?.navigate('https://docs.example/page');
-    webBrowser.selectTab(webBrowser.state().tabs[0]?.id);
-    await webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    expect(contents.loaded.at(-1)).toBe(webBrowser.state().outsideAddress);
-    expect(other?.loaded).toEqual(['https://docs.example/page']);
-    // The sentence belongs to the tab it was for.
-    expect(webBrowser.state().chromeSignIn.status).toBe('done');
-    webBrowser.selectTab(webBrowser.state().tabs[1]?.id);
-    expect(webBrowser.state().chromeSignIn).toEqual({ status: 'idle' });
-  });
-
-  it.each(['no-chrome', 'no-cookies', 'keychain', 'unreadable', 'failed'] as const)(
-    'says so when it cannot (%s), copies nothing and leaves the tab alone',
-    async (problem) => {
-      const { webBrowser, contents } = withChrome(() => Promise.resolve({ ok: false, problem }));
-      const before = contents.loaded.length;
-      await webBrowser.signInWithChrome(webBrowser.state().signInSites);
-      expect(webBrowser.state().chromeSignIn).toEqual({
-        status: 'failed',
-        sites: ['app.example.com', 'login.idp.example'],
-        problem,
-      });
-      expect(session().cookieSets).toEqual([]);
-      expect(contents.loaded).toHaveLength(before);
-      webBrowser.dismissChromeSignIn();
-      expect(webBrowser.state().chromeSignIn).toEqual({ status: 'idle' });
-    },
-  );
-
-  it('says it failed when the reading throws, or the session takes none of the cookies', async () => {
-    const throwing = withChrome(() => Promise.reject(new Error(SECRET)));
-    await throwing.webBrowser.signInWithChrome(throwing.webBrowser.state().signInSites);
-    expect(throwing.webBrowser.state().chromeSignIn).toMatchObject({
-      status: 'failed',
-      problem: 'failed',
-    });
-    expect(JSON.stringify(throwing.sent)).not.toContain(SECRET);
-
-    made.reset();
-    const refusing = withChrome(ok);
-    session().refusedCookies.add('sso').add('app');
-    await refusing.webBrowser.signInWithChrome(refusing.webBrowser.state().signInSites);
-    expect(refusing.webBrowser.state().chromeSignIn).toMatchObject({
-      status: 'failed',
-      problem: 'failed',
-    });
-  });
-
-  it('cannot be asked again, or dismissed, while macOS is asking for that tab', async () => {
-    let answer: (result: ChromeCookiesResult) => void = () => undefined;
-    const { webBrowser, read } = withChrome(
-      () =>
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
-    );
-    const first = webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    await webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    expect(read).toHaveBeenCalledTimes(1);
-    webBrowser.dismissChromeSignIn();
-    expect(webBrowser.state().chromeSignIn.status).toBe('working');
-    answer({ ok: false, problem: 'keychain' });
-    await first;
-    expect(webBrowser.state().chromeSignIn.status).toBe('failed');
-  });
-
-  it('tells the reader which tab’s page is still wanted, so a read that waits its turn can be dropped', async () => {
-    const answers: ((result: ChromeCookiesResult) => void)[] = [];
-    const { webBrowser, read } = withChrome(
-      () =>
-        new Promise((resolve) => {
-          answers.push(resolve);
-        }),
-    );
-    const first = webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    const wanted = read.mock.calls[0]?.[1];
-    expect(wanted?.()).toBe(true);
-    // Another tab asks while the first question is open: its read is handed over with its own check.
-    webBrowser.open('https://docs.example/page');
-    made.views[1]?.webContents.navigate('https://docs.example/page');
-    void webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(read.mock.calls[1]?.[0]).toEqual(['docs.example']);
-    // The first tab was closed meanwhile: its read, if it were waiting, would not be made.
-    webBrowser.closeTab(webBrowser.state().tabs[0]?.id);
-    expect(wanted?.()).toBe(false);
-    expect(read.mock.calls[1]?.[1]?.()).toBe(true);
-    for (const answer of answers) {
-      answer({ ok: false, problem: 'keychain' });
-    }
-    await first;
-  });
-
-  it('reads only the sites the person was shown', async () => {
-    const { webBrowser, read } = withChrome(ok);
-    await webBrowser.signInWithChrome(['app.example.com']);
-    await webBrowser.signInWithChrome(['login.idp.example', 'app.example.com']);
-    await webBrowser.signInWithChrome(undefined);
-    await webBrowser.signInWithChrome('app.example.com');
-    expect(read).not.toHaveBeenCalled();
-    expect(webBrowser.state().chromeSignIn).toEqual({ status: 'idle' });
-  });
-
-  it('drops an answer that comes after the tab went on inside itself, and is not left working', async () => {
-    let answer: (result: ChromeCookiesResult) => void = () => undefined;
-    const { webBrowser, contents } = withChrome(
-      () =>
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
-    );
-    const copy = webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    const before = contents.loaded.length;
-    // Back, a link or a script of the page: no address of the person's.
-    contents.navigate('https://login.idp.example/other-step');
-    answer(done());
-    await copy;
-    expect(session().cookieSets).toEqual([]);
-    expect(contents.loaded).toHaveLength(before);
-    expect(webBrowser.state().chromeSignIn).toEqual({ status: 'idle' });
-  });
-
-  it('drops an answer that comes after the tab opened another address or was closed', async () => {
-    let answer: (result: ChromeCookiesResult) => void = () => undefined;
-    const pending = () =>
-      new Promise<ChromeCookiesResult>((resolve) => {
-        answer = resolve;
-      });
-    const { webBrowser, contents } = withChrome(pending);
-    const copy = webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    webBrowser.go('https://elsewhere.example/');
-    answer(done());
-    await copy;
-    expect(session().cookieSets).toEqual([]);
-    expect(webBrowser.state().chromeSignIn).toEqual({ status: 'idle' });
-    expect(contents.loaded.at(-1)).toBe('https://elsewhere.example/');
-
-    const second = webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    webBrowser.closeTab(webBrowser.state().activeTab);
-    answer(done());
-    await second;
-    expect(session().cookieSets).toEqual([]);
-  });
-
-  it('does nothing for a tab with no page', async () => {
-    const stand = standInWindow(WEB_BROWSER_STATE_CHANNEL);
-    const read = vi.fn<ChromeReader>(ok);
-    const webBrowser = new WebBrowser(() => stand.window as never, memoryBookmarks(), read);
-    await webBrowser.signInWithChrome(webBrowser.state().signInSites);
-    expect(read).not.toHaveBeenCalled();
-    expect(webBrowser.state().chromeSignIn).toEqual({ status: 'idle' });
   });
 });

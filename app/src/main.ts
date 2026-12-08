@@ -23,7 +23,6 @@ import { readAgentStatus } from './agent-socket';
 import { readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import { applyChromiumFeatures } from './chromium-features';
-import { chromeReader } from './chrome-session';
 import { createChatHandlers } from './chat-calls';
 import type { ChatHandlers } from './chat-calls';
 import {
@@ -89,8 +88,6 @@ import {
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
 import {
-  LINK_PANEL_CHROME_CHANNEL,
-  LINK_PANEL_CHROME_DISMISS_CHANNEL,
   LINK_PANEL_CLOSE_CHANNEL,
   LINK_PANEL_GET_CHANNEL,
   LINK_PANEL_HIDE_CHANNEL,
@@ -101,8 +98,6 @@ import {
 import { LinkPanel } from './link-panel-view';
 import {
   WEB_BROWSER_BOOKMARK_CHANNEL,
-  WEB_BROWSER_CHROME_CHANNEL,
-  WEB_BROWSER_CHROME_DISMISS_CHANNEL,
   WEB_BROWSER_CLOSE_TAB_CHANNEL,
   WEB_BROWSER_GET_CHANNEL,
   WEB_BROWSER_GO_CHANNEL,
@@ -399,7 +394,9 @@ function startApp(): void {
       env: process.env,
       platform: process.platform,
     });
-    ipcMain.handle(CLAUDE_MEMORY_GET_CHANNEL, (_event, target: unknown) => claudeMemory.get(target));
+    ipcMain.handle(CLAUDE_MEMORY_GET_CHANNEL, (_event, target: unknown) =>
+      claudeMemory.get(target),
+    );
     ipcMain.handle(CLAUDE_MEMORY_CONNECT_CHANNEL, (_event, target: unknown) =>
       claudeMemory.connect(target),
     );
@@ -491,14 +488,7 @@ function startApp(): void {
     });
     // A link of a chat answer opens beside the chat; the page is made by the first link, and goes
     // when the person closes the panel.
-    // Where Chrome's sign-in can be copied (macOS), the panel and the Browser page offer it; only a
-    // click of the person starts it.
-    const chrome = chromeReader({
-      platform: process.platform,
-      packaged: app.isPackaged,
-      env: process.env,
-    });
-    const linkPanel = new LinkPanel(() => mainWindow, chrome);
+    const linkPanel = new LinkPanel(() => mainWindow);
     ipcMain.handle(LINK_PANEL_OPEN_CHANNEL, (_event, url: unknown) => linkPanel.open(url));
     ipcMain.handle(LINK_PANEL_SHOW_CHANNEL, (_event, bounds: unknown) => linkPanel.show(bounds));
     ipcMain.handle(LINK_PANEL_HIDE_CHANNEL, () => {
@@ -506,12 +496,6 @@ function startApp(): void {
     });
     ipcMain.handle(LINK_PANEL_STEP_CHANNEL, (_event, step: unknown) => {
       linkPanel.step(step);
-    });
-    ipcMain.handle(LINK_PANEL_CHROME_CHANNEL, (_event, sites: unknown) =>
-      linkPanel.signInWithChrome(sites),
-    );
-    ipcMain.handle(LINK_PANEL_CHROME_DISMISS_CHANNEL, () => {
-      linkPanel.dismissChromeSignIn();
     });
     ipcMain.handle(LINK_PANEL_CLOSE_CHANNEL, () => {
       linkPanel.close();
@@ -523,7 +507,6 @@ function startApp(): void {
     const webBrowser = new WebBrowser(
       () => mainWindow,
       new FileBookmarks(path.join(app.getPath('userData'), 'browser-bookmarks.json')),
-      chrome,
       browserStartAddress(process.env),
     );
     ipcMain.handle(WEB_BROWSER_SHOW_CHANNEL, (_event, bounds: unknown) => webBrowser.show(bounds));
@@ -539,12 +522,6 @@ function startApp(): void {
     });
     ipcMain.handle(WEB_BROWSER_STEP_CHANNEL, (_event, step: unknown) => {
       webBrowser.step(step);
-    });
-    ipcMain.handle(WEB_BROWSER_CHROME_CHANNEL, (_event, sites: unknown) =>
-      webBrowser.signInWithChrome(sites),
-    );
-    ipcMain.handle(WEB_BROWSER_CHROME_DISMISS_CHANNEL, () => {
-      webBrowser.dismissChromeSignIn();
     });
     ipcMain.handle(WEB_BROWSER_NEW_TAB_CHANNEL, () => {
       webBrowser.newTab();

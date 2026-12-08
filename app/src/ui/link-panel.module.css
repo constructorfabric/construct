@@ -78,28 +78,6 @@
   padding: var(--space-2) var(--space-3);
 }
 
-/* A sentence with the button that answers it, above the page. */
-.notice {
-  align-items: center;
-  border-block-end: 1px solid var(--border);
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-}
-
-.notice p {
-  color: var(--muted-foreground);
-  flex: 1 1 14rem;
-  font-size: 0.875rem;
-  margin: 0;
-}
-
-.notice button {
-  flex: none;
-}
-
 /* A page of the app, drawn in the panel in place of a web page. */
 .page {
   flex: 1;

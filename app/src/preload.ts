@@ -80,8 +80,6 @@ import {
 } from './glasshouse';
 import type { Bounds, GlasshouseState, GoResult } from './glasshouse';
 import {
-  LINK_PANEL_CHROME_CHANNEL,
-  LINK_PANEL_CHROME_DISMISS_CHANNEL,
   LINK_PANEL_CLOSE_CHANNEL,
   LINK_PANEL_GET_CHANNEL,
   LINK_PANEL_HIDE_CHANNEL,
@@ -93,8 +91,6 @@ import {
 import type { LinkPanelState } from './link-panel';
 import {
   WEB_BROWSER_BOOKMARK_CHANNEL,
-  WEB_BROWSER_CHROME_CHANNEL,
-  WEB_BROWSER_CHROME_DISMISS_CHANNEL,
   WEB_BROWSER_CLOSE_TAB_CHANNEL,
   WEB_BROWSER_GET_CHANNEL,
   WEB_BROWSER_GO_CHANNEL,
@@ -286,10 +282,6 @@ const api: ConstructAgentApi = {
   openInBrowser: (address: string) =>
     ipcRenderer.invoke(WEB_BROWSER_OPEN_CHANNEL, address) as Promise<boolean>,
   stepBrowser: (step) => ipcRenderer.invoke(WEB_BROWSER_STEP_CHANNEL, step) as Promise<void>,
-  signInBrowserWithChrome: (sites) =>
-    ipcRenderer.invoke(WEB_BROWSER_CHROME_CHANNEL, sites) as Promise<void>,
-  dismissBrowserChromeSignIn: () =>
-    ipcRenderer.invoke(WEB_BROWSER_CHROME_DISMISS_CHANNEL) as Promise<void>,
   newBrowserTab: () => ipcRenderer.invoke(WEB_BROWSER_NEW_TAB_CHANNEL) as Promise<void>,
   selectBrowserTab: (id) => ipcRenderer.invoke(WEB_BROWSER_SELECT_TAB_CHANNEL, id) as Promise<void>,
   closeBrowserTab: (id) => ipcRenderer.invoke(WEB_BROWSER_CLOSE_TAB_CHANNEL, id) as Promise<void>,
@@ -318,9 +310,6 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(LINK_PANEL_SHOW_CHANNEL, bounds) as Promise<LinkPanelState>,
   hideLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_HIDE_CHANNEL) as Promise<void>,
   stepLinkPanel: (step) => ipcRenderer.invoke(LINK_PANEL_STEP_CHANNEL, step) as Promise<void>,
-  signInWithChrome: (sites) =>
-    ipcRenderer.invoke(LINK_PANEL_CHROME_CHANNEL, sites) as Promise<void>,
-  dismissChromeSignIn: () => ipcRenderer.invoke(LINK_PANEL_CHROME_DISMISS_CHANNEL) as Promise<void>,
   closeLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_CLOSE_CHANNEL) as Promise<void>,
   getLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_GET_CHANNEL) as Promise<LinkPanelState>,
   onLinkPanelState: (listener) => {
