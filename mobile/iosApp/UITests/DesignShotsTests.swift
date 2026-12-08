@@ -23,6 +23,31 @@ final class DesignShotsTests: XCTestCase {
         tour("dark")
     }
 
+    /// The Settings list and the pages below it, in both themes: the list, Model, Status and Appearance.
+    func testSettingsForTheScreenshots() throws {
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
+        app.launchArguments = ["--design-shots"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        for theme in ["light", "dark"] {
+            open("open-appearance")
+            open("appearance-\(theme)")
+            shot(theme, "5-settings-appearance")
+            back()
+            XCTAssertTrue(app.descendants(matching: .any)["settings-footer"].waitForExistence(timeout: 20))
+            shot(theme, "5-settings")
+            open("open-model")
+            shot(theme, "5-settings-model")
+            back()
+            open("open-computer")
+            shot(theme, "5-settings-status")
+            back()
+        }
+    }
+
     /// The Tracker of a computer that has sent nothing yet, in both themes.
     func testTrackerWithNothingForTheScreenshots() throws {
         guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
