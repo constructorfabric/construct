@@ -94,6 +94,35 @@ export function isTrackerWidget(widget: Widget): boolean {
   return widget.kind === 'time_spent' || widget.kind === 'task_list';
 }
 
+/**
+ * Where the recommendations stand among the widgets of the Time tracker, as the design has them
+ * between Time spent and Tasks, whatever else the page holds: before the first Tasks, else after
+ * the last Time spent, else on top. The widgets that start above that row are `above`; the rest
+ * are `below`, moved up so that they start from the top of their own grid.
+ */
+export function splitAtRecommendations(widgets: readonly Widget[]): {
+  readonly above: Widget[];
+  readonly below: Widget[];
+} {
+  const tasks = widgets
+    .filter(({ kind }) => kind === 'task_list')
+    .map(({ position }) => position.row);
+  const spent = widgets
+    .filter(({ kind }) => kind === 'time_spent')
+    .map(({ position }) => position.row + position.height);
+  const row = tasks.length > 0 ? Math.min(...tasks) : spent.length > 0 ? Math.max(...spent) : 0;
+  const above = widgets.filter(({ position }) => position.row < row);
+  const below = widgets.filter(({ position }) => position.row >= row);
+  const top = Math.min(...below.map(({ position }) => position.row));
+  return {
+    above,
+    below: below.map((widget) => ({
+      ...widget,
+      position: { ...widget.position, row: widget.position.row - top },
+    })),
+  };
+}
+
 /** Whether the document has a block of the Time tracker, which the page then draws as one. */
 export function hasTracker(document: DashboardDocument | null): boolean {
   return document?.widgets.some(isTrackerWidget) === true;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { GroupMinutes } from '../src/dashboard-protocol';
+import type { GroupMinutes, Widget } from '../src/dashboard-protocol';
 import type { SpentRow } from '../src/ui/time-tracker';
 import {
   activityGroups,
@@ -14,6 +14,7 @@ import {
   shares,
   spentRows,
   spentTabs,
+  splitAtRecommendations,
   tasksCsv,
   tasksOf,
   trackerLabel,
@@ -471,5 +472,69 @@ describe('spentTabs', () => {
 
   it('keeps the tab that is chosen, though the block is written with another', () => {
     expect(spentTabs('project', 'meeting')).toEqual(['project', 'activity', 'ticket', 'meeting']);
+  });
+});
+
+describe('where the recommendations stand among the widgets', () => {
+  function at(
+    id: string,
+    kind: Widget['kind'],
+    [column, row, width, height]: [number, number, number, number],
+  ): Widget {
+    return { id, kind, position: { column, row, width, height } };
+  }
+  const ids = (widgets: readonly Widget[]): string[] => widgets.map(({ id }) => id);
+
+  it('puts them between the time spent and the tasks of the Time tracker', () => {
+    const { above, below } = splitAtRecommendations([
+      at('time-spent', 'time_spent', [0, 0, 12, 6]),
+      at('tasks', 'task_list', [0, 6, 12, 11]),
+    ]);
+    expect(ids(above)).toEqual(['time-spent']);
+    expect(ids(below)).toEqual(['tasks']);
+  });
+
+  it('keeps them before the tasks when widgets are added around the two', () => {
+    const { above, below } = splitAtRecommendations([
+      at('by-activity', 'table', [0, 0, 6, 5]),
+      at('per-day', 'bars_per_day', [6, 0, 6, 5]),
+      at('time-spent', 'time_spent', [0, 5, 12, 6]),
+      at('tasks', 'task_list', [0, 11, 12, 11]),
+      at('end-of-day', 'day_summary', [0, 22, 12, 3]),
+    ]);
+    expect(ids(above)).toEqual(['by-activity', 'per-day', 'time-spent']);
+    expect(ids(below)).toEqual(['tasks', 'end-of-day']);
+  });
+
+  it('moves the widgets under them up to the top of their own grid', () => {
+    const { below } = splitAtRecommendations([
+      at('time-spent', 'time_spent', [0, 0, 12, 6]),
+      at('tasks', 'task_list', [0, 6, 12, 11]),
+      at('per-day', 'bars_per_day', [0, 17, 12, 5]),
+    ]);
+    expect(below.map(({ id, position }) => [id, position.row])).toEqual([
+      ['tasks', 0],
+      ['per-day', 11],
+    ]);
+  });
+
+  it('stands under the time spent when the tasks are taken off the page', () => {
+    const { above, below } = splitAtRecommendations([
+      at('per-day', 'bars_per_day', [0, 0, 12, 4]),
+      at('time-spent', 'time_spent', [0, 4, 12, 6]),
+      at('by-activity', 'table', [0, 10, 12, 5]),
+    ]);
+    expect(ids(above)).toEqual(['per-day', 'time-spent']);
+    expect(ids(below)).toEqual(['by-activity']);
+  });
+
+  it('puts them on top when the page has no time spent and no tasks', () => {
+    const { above, below } = splitAtRecommendations([at('per-day', 'bars_per_day', [0, 3, 12, 4])]);
+    expect(above).toEqual([]);
+    expect(ids(below)).toEqual(['per-day']);
+  });
+
+  it('has nothing to move for a page with no widgets', () => {
+    expect(splitAtRecommendations([])).toEqual({ above: [], below: [] });
   });
 });
