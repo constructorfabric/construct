@@ -214,3 +214,133 @@ async fn no_activity_gives_an_empty_list_and_no_question() {
     assert!(recommend(&ask, &few, &days()).await.unwrap().is_empty());
     assert_eq!(ask.0.load(Ordering::SeqCst), 0);
 }
+
+/// The command on a real socket, as the app's window asks it: the agent that answers
+/// `recommendations` at all, and the reply the app reads (`app/unit/recommendations-contract.test.ts`
+/// reads the same file).
+mod on_the_socket {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use construct_agent::ipc::{Server, request};
+    use construct_agent::recommendation_cards::Recommender;
+    use serde_json::{Value, json};
+
+    use super::{AtomicUsize, Good, Ordering, busy};
+
+    /// The days as the window sends them: the label, and the start and the end in UTC.
+    fn days_argument() -> Value {
+        let list: Vec<Value> = (1..=28)
+            .map(|d| {
+                json!({
+                    "label": format!("2026-11-{d:02}"),
+                    "start": format!("2026-11-{d:02}T00:00:00Z"),
+                    "end": if d == 28 {
+                        "2026-11-29T00:00:00Z".to_owned()
+                    } else {
+                        format!("2026-11-{:02}T00:00:00Z", d + 1)
+                    },
+                })
+            })
+            .collect();
+        json!({ "days": list })
+    }
+
+    fn serve(server: Server) -> std::path::PathBuf {
+        let socket = server.path().to_path_buf();
+        std::thread::spawn(move || {
+            let _ = server.serve();
+        });
+        socket
+    }
+
+    fn bind(name: &str) -> (Server, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("cb-recs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let server = Server::bind(&root.join("agent.sock")).unwrap();
+        (server, root)
+    }
+
+    fn ask(socket: &Path, argument: &Value) -> Value {
+        let line = format!("recommendations {argument}");
+        let reply = request(socket, &line, Duration::from_secs(10)).unwrap();
+        serde_json::from_str(&reply).unwrap()
+    }
+
+    /// The reply of the command once the model has been asked, as `Good` words the cards.
+    fn done(socket: &Path) -> Value {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let reply = ask(socket, &days_argument());
+            if reply["state"] == "done" {
+                return reply;
+            }
+            assert!(Instant::now() < until, "still not done: {reply}");
+            assert_eq!(
+                reply,
+                json!({ "ok": true, "state": "working", "recommendations": [] })
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_command_answers_cards_in_the_form_the_app_reads() {
+        let (server, root) = bind("cards");
+        let asked = Arc::new(Good(AtomicUsize::new(0)));
+        let recommender = Recommender::with_reader(
+            asked.clone(),
+            Arc::new(|| Ok(busy())),
+            tokio::runtime::Handle::current(),
+        );
+        let socket = serve(server.with_recommender(recommender));
+        let reply = tokio::task::spawn_blocking(move || {
+            let first = done(&socket);
+            // Asked again, the page gets the same cards and the model is not asked again.
+            assert_eq!(done(&socket), first);
+            first
+        })
+        .await
+        .unwrap();
+        assert_eq!(asked.0.load(Ordering::SeqCst), 1);
+        let fixture = include_str!("fixtures/recommendations-reply.json");
+        assert_eq!(reply, serde_json::from_str::<Value>(fixture).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_command_passes_the_reason_the_time_is_not_counted_and_refuses_a_bad_request() {
+        let (server, root) = bind("errors");
+        let recommender = Recommender::with_reader(
+            Arc::new(Good(AtomicUsize::new(0))),
+            Arc::new(|| Err("the activity time is being built")),
+            tokio::runtime::Handle::current(),
+        );
+        let socket = serve(server.with_recommender(recommender));
+        tokio::task::spawn_blocking(move || {
+            // The page waits and asks again on this sentence, and on no other.
+            assert_eq!(
+                ask(&socket, &days_argument()),
+                json!({ "error": "the activity time is being built" })
+            );
+            assert!(ask(&socket, &json!({ "days": [] }))["error"].is_string());
+            assert!(ask(&socket, &json!({ "days": [], "more": 1 }))["error"].is_string());
+        })
+        .await
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_agent_without_a_model_says_recommendations_are_not_available() {
+        let (server, root) = bind("none");
+        let socket = serve(server);
+        // Not "unknown command", which is what an agent that never had the command says.
+        assert_eq!(
+            ask(&socket, &days_argument()),
+            json!({ "error": "recommendations are not available" })
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

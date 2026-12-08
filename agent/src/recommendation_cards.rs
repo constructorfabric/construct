@@ -257,9 +257,13 @@ struct State {
     running: Option<u64>,
 }
 
+/// Reads the sessions the recommendations are counted from, or says in a plain reason why it
+/// cannot (for instance, that the activity time is still being built).
+pub type ReadSessions = Arc<dyn Fn() -> Result<Vec<SessionMinutes>, &'static str> + Send + Sync>;
+
 struct Inner {
     ask: Arc<dyn Ask>,
-    numbers: Numbers,
+    read: ReadSessions,
     runtime: tokio::runtime::Handle,
     state: Mutex<State>,
 }
@@ -294,12 +298,32 @@ fn reply(state: &str, cards: &[Card]) -> String {
 }
 
 impl Recommender {
+    /// A recommender that counts the sessions of the person's own AI tools, as the Time tracker
+    /// does.
     #[must_use]
     pub fn new(ask: Arc<dyn Ask>, numbers: Numbers, runtime: tokio::runtime::Handle) -> Self {
+        Self::with_reader(
+            ask,
+            Arc::new(move || {
+                numbers
+                    .read_data(Source::AiSessions)
+                    .map(|data| data.sessions)
+            }),
+            runtime,
+        )
+    }
+
+    /// A recommender that counts the sessions `read` gives.
+    #[must_use]
+    pub fn with_reader(
+        ask: Arc<dyn Ask>,
+        read: ReadSessions,
+        runtime: tokio::runtime::Handle,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 ask,
-                numbers,
+                read,
                 runtime,
                 state: Mutex::new(State::default()),
             }),
@@ -331,11 +355,11 @@ impl Recommender {
             Ok(days) => days,
             Err(reason) => return crate::ipc::error_response(&reason),
         };
-        let data = match self.inner.numbers.read_data(Source::AiSessions) {
-            Ok(data) => data,
+        let sessions = match (self.inner.read)() {
+            Ok(sessions) => sessions,
             Err(reason) => return crate::ipc::error_response(reason),
         };
-        let found = match candidates(&data.sessions, &days) {
+        let found = match candidates(&sessions, &days) {
             Ok(found) => pick(&found),
             Err(e) => return crate::ipc::error_response(&e.to_string()),
         };
