@@ -1359,6 +1359,9 @@ impl Suggester {
             "Stopped".to_owned(),
             progress.clone(),
         );
+        if job.option == LOG_TIME {
+            guard = guard.for_time_log(0, false);
+        }
         let outcome = agent
             .start(&session, &job.folder, &prompt, &stop, &progress)
             .await;
@@ -1405,6 +1408,9 @@ impl Suggester {
         let before = run.status;
         let finished = before == store::RunStatus::Done;
         let mut guard = RunGuard::new(self, id, before, run.message.clone(), progress.clone());
+        if run.option == LOG_TIME {
+            guard = guard.for_time_log(called_before, true);
+        }
         let mut prompt = if finished {
             run::reply_prompt(reply)
         } else {
@@ -1453,7 +1459,7 @@ impl Suggester {
                             reply: true,
                         },
                     );
-                    self.time_log_offer_checked(id);
+                    self.time_log_after_run(id);
                 }
                 Err(reason)
             }
@@ -1841,7 +1847,7 @@ impl Suggester {
                     reply: ended.reply,
                 },
             );
-            self.time_log_offer_checked(id);
+            self.time_log_after_run(id);
         }
         run.status = status;
         run.began |= began || status == store::RunStatus::Done;
@@ -2005,7 +2011,7 @@ impl Suggester {
                 }
                 // A Log my time that the person turned down is not offered again: the next one
                 // starts now.
-                if done.time_log.is_some() && done.state != State::Closed {
+                if done.time_log.is_some() && state == State::Dismissed {
                     let _ = self.inner.store.time_settled(id, &self.now().to_rfc3339());
                 }
                 suggestion_answer(&done)
@@ -2046,6 +2052,9 @@ struct RunGuard<'a> {
     message: String,
     /// What the agent did of the run: whether it began is kept with the run.
     progress: progress::Progress,
+    /// For a run or a reply of Log my time: how many tools had been called before it began, and
+    /// whether it is a reply. A tool called after that may have added time that nothing reports.
+    time_log: Option<(u32, bool)>,
     done: bool,
 }
 
@@ -2063,8 +2072,16 @@ impl<'a> RunGuard<'a> {
             status,
             message,
             progress,
+            time_log: None,
             done: false,
         }
+    }
+
+    /// Marks the guard as that of a run (`reply` false) or a reply of Log my time, which has
+    /// called `called_before` tools already.
+    fn for_time_log(mut self, called_before: u32, reply: bool) -> Self {
+        self.time_log = Some((called_before, reply));
+        self
     }
 
     fn finish(&mut self) {
@@ -2083,6 +2100,21 @@ impl Drop for RunGuard<'_> {
                 None,
                 self.progress.began(),
             );
+            // A run of Log my time that was stopped after it called a tool may have added time
+            // that no report says: the period is unsure, and the card offers the way on.
+            if let Some((before, reply)) = self.time_log {
+                let _ = self.suggester.inner.store.time_reported(
+                    &self.id,
+                    &store::TimeReport {
+                        says: None,
+                        items: &[],
+                        called: self.progress.called() > before,
+                        cut: true,
+                        reply,
+                    },
+                );
+                self.suggester.time_log_after_run(&self.id);
+            }
         }
     }
 }

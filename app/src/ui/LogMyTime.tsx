@@ -2,7 +2,7 @@ import { Badge, Button, Spinner } from '@gears-frontx/ui-kit';
 import { Clock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { LOG_TIME_OPTION, timeCardOf } from '../suggestions-protocol';
+import { LOG_CHECKED_OPTION, LOG_TIME_OPTION, timeCardOf } from '../suggestions-protocol';
 import type { LogOutcome, Suggestion, SuggestionGroup } from '../suggestions-protocol';
 import { t } from '../translation';
 import styles from './log-my-time.module.css';
@@ -34,6 +34,23 @@ function doneText(logged: LogOutcome | undefined): string {
 interface Card {
   readonly suggestion: Suggestion;
   readonly group: SuggestionGroup;
+}
+
+/**
+ * Whether the period of the card may hold time that is in the tracker already (an earlier run
+ * did not say what it logged): the card did not end the period, so a press can add only what the
+ * agent sees is missing, and the way to log all that is not reported is the card's second option.
+ */
+function isUnsure(card: Card): boolean {
+  return card.suggestion.unsure === true && card.suggestion.logged !== 'all';
+}
+
+/** What the button says of such a period: look in the tracker, and the option that goes on. */
+function unsureLine(card: Card): string {
+  const option = card.suggestion.choices.find((choice) => choice.id === LOG_CHECKED_OPTION);
+  return option === undefined
+    ? t('TimeTracker.LogMyTime.Unsure.LineNoOption')
+    : t('TimeTracker.LogMyTime.Unsure.Line', { option: option.label });
 }
 
 /**
@@ -111,25 +128,56 @@ export function LogMyTime(): ReactNode {
       </span>
     );
   } else if (failed !== null) {
+    // A run that was cut off after it began may have logged: the way on is said with the reason.
+    const unsure = card !== null && isUnsure(card);
+    const line = unsure && card !== null ? `${failed} ${unsureLine(card)}` : failed;
     status = (
-      <span className={styles.status} data-log-problem>
+      <span className={styles.status} data-log-problem data-log-unsure={unsure ? '' : undefined}>
         <Badge variant="warning" dot>
           {t('TimeTracker.LogMyTime.Problem')}
         </Badge>
-        <span className={styles.line} title={failed}>
-          {failed}
+        <span
+          className={unsure ? `${styles.line} ${styles.lineWrapped}` : styles.line}
+          title={line}
+        >
+          {unsure ? line : failed}
         </span>
       </span>
     );
   } else if (group === 'done' && !running && card !== null) {
-    const complete = card.suggestion.logged === undefined || card.suggestion.logged === 'all';
+    const unsure = isUnsure(card);
+    const complete =
+      !unsure && (card.suggestion.logged === undefined || card.suggestion.logged === 'all');
     status = (
-      <span className={styles.status} data-log-done data-log-outcome={card.suggestion.logged}>
+      <span
+        className={styles.status}
+        data-log-done
+        data-log-outcome={card.suggestion.logged}
+        data-log-unsure={unsure ? '' : undefined}
+      >
         <Badge variant={complete ? 'success' : 'warning'} dot>
-          {doneText(card.suggestion.logged)}
+          {unsure ? t('TimeTracker.LogMyTime.Unsure') : doneText(card.suggestion.logged)}
         </Badge>
-        <span className={styles.line} title={run?.message}>
-          {firstLine(run?.message ?? '')}
+        <span
+          className={unsure ? `${styles.line} ${styles.lineWrapped}` : styles.line}
+          title={unsure ? `${firstLine(run?.message ?? '')} ${unsureLine(card)}` : run?.message}
+        >
+          {unsure ? unsureLine(card) : firstLine(run?.message ?? '')}
+        </span>
+      </span>
+    );
+  } else if (card !== null && isUnsure(card) && group === 'new') {
+    // Ready, and unsure: a press runs Log it, which logs only what it can see is missing.
+    status = (
+      <span className={styles.status} data-log-since data-log-unsure>
+        <Badge variant="warning" dot>
+          {t('TimeTracker.LogMyTime.Unsure.Ready')}
+        </Badge>
+        <span
+          className={`${styles.line} ${styles.lineWrapped}`}
+          title={`${card.suggestion.what} ${unsureLine(card)}`}
+        >
+          {unsureLine(card)}
         </span>
       </span>
     );

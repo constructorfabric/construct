@@ -219,7 +219,7 @@ pub struct Logged {
 /// What a Log my time suggestion is about: the moment its period starts, where the next one
 /// starts, and what its runs reported as logged. The time itself is not kept here: a run counts it
 /// from the Time tracker when it starts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeLog {
     /// Where the period starts (RFC 3339, in the person's zone), frozen when the suggestion is made.
     pub since: String,
@@ -245,6 +245,15 @@ pub struct TimeLog {
     /// the most the run and its replies may add. A report is kept only as far as this goes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<Logged>,
+    /// What a run started now would be asked to add, by ticket and day: the time of the period
+    /// less what its reports listed, as of the last look. The card shows it, so that the person
+    /// sees what a press adds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<Logged>,
+    /// Whether what the runs of the period added is not known (see the outcome `unknown`): the
+    /// card then says that some of it may be in the tracker, and offers the second option.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
 }
 
 /// What a run or a reply of Log my time came back with, for [`Suggestions::time_reported`].
@@ -288,20 +297,15 @@ fn put_logged(ledger: &mut Vec<Logged>, ticket: &str, day: &str, minutes: u32) {
     }
 }
 
-/// Keeps the items of a report that the plan allows: those for a planned ticket and day, up to the
-/// minutes planned for it, each of an exact line once. Returns whether anything else was in the
+/// Keeps the items of a report that the plan allows: those for a planned ticket and day, added up
+/// as far as the minutes planned for it go, so two lines of 20 minutes for 40 planned are 40. A
+/// line that says what another did again is not told from a second work item, so it counts as
+/// one: past the plan it is more than was asked. Returns whether anything else was in the
 /// report (an item that was not planned, or more than was planned): the run did something that
 /// it was not told to, and what it did is not known.
 fn keep_planned(log: &mut TimeLog, items: &[Logged]) -> bool {
     let mut odd = false;
-    let mut seen: Vec<&Logged> = Vec::new();
     for item in items {
-        if seen.iter().any(|s| {
-            s.day == item.day && s.minutes == item.minutes && same_ticket(&s.ticket, &item.ticket)
-        }) {
-            continue;
-        }
-        seen.push(item);
         let Some(at) = log
             .plan
             .iter()
@@ -311,16 +315,6 @@ fn keep_planned(log: &mut TimeLog, items: &[Logged]) -> bool {
             continue;
         };
         let (ticket, left) = (log.plan[at].ticket.clone(), log.plan[at].minutes);
-        let kept = log
-            .logged
-            .iter()
-            .find(|l| l.ticket == ticket && l.day == item.day)
-            .map_or(0, |l| l.minutes);
-        // A line that says again what was kept already (a reply that lists the whole block once
-        // more) is not more time.
-        if left == 0 && kept == item.minutes {
-            continue;
-        }
         let give = item.minutes.min(left);
         odd |= give < item.minutes;
         log.plan[at].minutes -= give;
@@ -982,11 +976,12 @@ impl Suggestions {
                 let Some(log) = s.time_log.as_mut() else {
                     return false;
                 };
+                let was = std::mem::take(&mut log.unsure);
                 if log.outcome == "unknown" || (log.outcome.is_empty() && ran) {
                     "checked".clone_into(&mut log.outcome);
                     true
                 } else {
-                    false
+                    was
                 }
             })?;
         }
@@ -1018,7 +1013,9 @@ impl Suggestions {
     }
 
     /// Notes that the next Log my time suggestion starts at `at` (RFC 3339), because the person
-    /// dismissed this one. Returns whether anything changed.
+    /// dismissed this one. A suggestion that says where the next starts already (its run put
+    /// everything in the tracker) keeps that: the time after it is not skipped. Returns whether
+    /// anything changed.
     ///
     /// # Errors
     /// When the file cannot be written.
@@ -1028,7 +1025,7 @@ impl Suggestions {
             let Some(log) = s.time_log.as_mut() else {
                 return false;
             };
-            if at.is_empty() || at == log.next {
+            if at.is_empty() || !log.next.is_empty() {
                 return false;
             }
             at.clone_into(&mut log.next);
@@ -1070,12 +1067,62 @@ impl Suggestions {
             let Some(word) = word else {
                 return false;
             };
+            // `all` is believed only when what the run listed covers the whole plan: a line of
+            // the list that is in no report is not in the tracker as far as is known.
+            let word = if word == "all" && log.plan.iter().any(|p| p.minutes > 0) {
+                "partly".to_owned()
+            } else {
+                word
+            };
             if log.outcome != "unknown" || word == "all" {
                 word.clone_into(&mut log.outcome);
             }
             if word == "all" && !log.until.is_empty() {
                 log.next.clone_from(&log.until);
             }
+            log.pending = log.plan.iter().filter(|p| p.minutes > 0).cloned().collect();
+            true
+        })
+    }
+
+    /// Keeps what a run started now would be asked to add, as of the last look at the Time
+    /// tracker, on the suggestion `id`, when no run is going on it. Returns whether anything
+    /// changed.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn time_pending(&self, id: &str, pending: &[Logged]) -> io::Result<bool> {
+        let epoch = self.epoch();
+        self.change_with(epoch, id, true, |s| {
+            if s.is_running() {
+                return false;
+            }
+            let Some(log) = s.time_log.as_mut() else {
+                return false;
+            };
+            if log.pending == pending {
+                return false;
+            }
+            log.pending = pending.to_vec();
+            true
+        })
+    }
+
+    /// Keeps whether what the runs of the period of the suggestion `id` added is not known.
+    /// Returns whether anything changed.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn time_unsure(&self, id: &str, unsure: bool) -> io::Result<bool> {
+        let epoch = self.epoch();
+        self.change_with(epoch, id, true, |s| {
+            let Some(log) = s.time_log.as_mut() else {
+                return false;
+            };
+            if log.unsure == unsure {
+                return false;
+            }
+            log.unsure = unsure;
             true
         })
     }
@@ -1624,9 +1671,6 @@ mod tests {
         card.time_log = Some(TimeLog {
             since: since.into(),
             until: "2026-12-08T10:00:00+01:00".into(),
-            next: String::new(),
-            outcome: String::new(),
-            logged: Vec::new(),
             plan: plan
                 .iter()
                 .map(|(ticket, day, minutes)| Logged {
@@ -1635,6 +1679,7 @@ mod tests {
                     minutes: *minutes,
                 })
                 .collect(),
+            ..TimeLog::default()
         });
         card
     }
@@ -1710,21 +1755,46 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_is_matched_without_punctuation_or_case_and_a_line_said_twice_is_one() {
+    fn a_ticket_is_matched_without_punctuation_or_case() {
         let store = kept(vec![time_card("a", SINCE, &[("PRJ-1", DAY, 40)])]);
-        let items = [item("`prj-1`,", DAY, 40), item("PRJ-1", DAY, 40)];
+        let items = [item("`prj-1`,", DAY, 40)];
         store
             .time_reported("a", &report(Some("all"), &items, true))
             .unwrap();
         let log = log_of(&store, "a");
-        assert_eq!((log.outcome.as_str(), log.logged.len()), ("all", 1));
+        assert_eq!(log.outcome, "all");
         // It is kept under the ticket as the run was given it.
         assert_eq!(log.logged, [item("PRJ-1", DAY, 40)]);
         assert_eq!(log.next, "2026-12-08T10:00:00+01:00");
     }
 
     #[test]
-    fn a_reply_that_lists_the_block_again_is_not_more_time() {
+    fn two_equal_lines_of_a_ticket_and_day_are_two_work_items_added_up() {
+        let store = kept(vec![time_card("a", SINCE, &[("PRJ-1", DAY, 40)])]);
+        let items = [item("PRJ-1", DAY, 20), item("PRJ-1", DAY, 20)];
+        store
+            .time_reported("a", &report(Some("all"), &items, true))
+            .unwrap();
+        let log = log_of(&store, "a");
+        assert_eq!(
+            (log.outcome.as_str(), log.next.as_str()),
+            ("all", "2026-12-08T10:00:00+01:00")
+        );
+        assert_eq!(log.logged, [item("PRJ-1", DAY, 40)]);
+        // The same line again past the plan is more than was asked: it is not kept, and the
+        // report is not believed.
+        let store = kept(vec![time_card("b", SINCE, &[("PRJ-1", DAY, 40)])]);
+        let items = [item("PRJ-1", DAY, 40), item("PRJ-1", DAY, 40)];
+        store
+            .time_reported("b", &report(Some("all"), &items, true))
+            .unwrap();
+        let log = log_of(&store, "b");
+        assert_eq!((log.outcome.as_str(), log.next.as_str()), ("unknown", ""));
+        assert_eq!(log.logged, [item("PRJ-1", DAY, 40)]);
+    }
+
+    #[test]
+    fn a_reply_that_lists_the_block_again_is_more_than_was_planned() {
         let store = kept(vec![time_card("a", SINCE, &[("PRJ-1", DAY, 40)])]);
         let items = [item("PRJ-1", DAY, 40)];
         store
@@ -1734,18 +1804,67 @@ mod tests {
         again.reply = true;
         store.time_reported("a", &again).unwrap();
         let log = log_of(&store, "a");
+        // What was kept stays as it was; a reply that adds the same again is not believed.
         assert_eq!(log.logged, [item("PRJ-1", DAY, 40)]);
-        assert_eq!(log.outcome, "partly");
-        // A different amount for the same ticket and day is more than the plan has left.
-        let more = [item("PRJ-1", DAY, 15)];
-        let mut extra = report(Some("partly"), &more, true);
-        extra.reply = true;
-        store.time_reported("a", &extra).unwrap();
+        assert_eq!(log.outcome, "unknown");
+    }
+
+    #[test]
+    fn all_is_believed_only_when_every_planned_minute_is_listed() {
+        let plan = [("PRJ-1", DAY, 40), ("PRJ-2", DAY, 20)];
+        let store = kept(vec![time_card("a", SINCE, &plan)]);
+        let items = [item("PRJ-1", DAY, 30)];
+        store
+            .time_reported("a", &report(Some("all"), &items, true))
+            .unwrap();
         let log = log_of(&store, "a");
+        // The 10 minutes of PRJ-1 and the 20 of PRJ-2 are in no list: `partly`, and the date
+        // stays, so that they are offered again.
+        assert_eq!((log.outcome.as_str(), log.next.as_str()), ("partly", ""));
+        assert_eq!(log.logged, [item("PRJ-1", DAY, 30)]);
         assert_eq!(
-            (log.logged[0].minutes, log.outcome.as_str()),
-            (40, "unknown")
+            log.pending,
+            [item("PRJ-1", DAY, 10), item("PRJ-2", DAY, 20)]
         );
+        // A run that lists what it found as well as what it added covers the plan.
+        let store = kept(vec![time_card("b", SINCE, &plan)]);
+        let found = [item("PRJ-1", DAY, 40), item("PRJ-2", DAY, 20)];
+        store
+            .time_reported("b", &report(Some("all"), &found, true))
+            .unwrap();
+        let log = log_of(&store, "b");
+        assert_eq!(
+            (log.outcome.as_str(), log.next.as_str()),
+            ("all", "2026-12-08T10:00:00+01:00")
+        );
+        assert!(log.pending.is_empty());
+        // `all` with no line at all covers nothing.
+        let store = kept(vec![time_card("c", SINCE, &plan)]);
+        store
+            .time_reported("c", &report(Some("all"), &[], true))
+            .unwrap();
+        assert_eq!(log_of(&store, "c").outcome, "partly");
+    }
+
+    #[test]
+    fn a_dismissal_does_not_move_the_date_a_run_set() {
+        let mut card = time_card("a", SINCE, &[]);
+        "2026-12-08T10:00:00+01:00".clone_into(&mut card.time_log.as_mut().unwrap().next);
+        let store = kept(vec![card]);
+        assert!(
+            !store
+                .time_settled("a", "2026-12-08T12:30:00+01:00")
+                .unwrap()
+        );
+        assert_eq!(log_of(&store, "a").next, "2026-12-08T10:00:00+01:00");
+        // One that has none yet gets it from the dismissal.
+        let store = kept(vec![time_card("b", SINCE, &[])]);
+        assert!(
+            store
+                .time_settled("b", "2026-12-08T12:30:00+01:00")
+                .unwrap()
+        );
+        assert_eq!(log_of(&store, "b").next, "2026-12-08T12:30:00+01:00");
     }
 
     #[test]
@@ -1786,7 +1905,7 @@ mod tests {
         let log = log_of(&store, "a");
         assert_eq!(log.outcome, "unknown");
         store
-            .time_reported("a", &report(Some("all"), &[], true))
+            .time_reported("a", &report(Some("all"), &some, true))
             .unwrap();
         let log = log_of(&store, "a");
         assert_eq!(
@@ -1848,8 +1967,10 @@ mod tests {
     fn the_person_who_checked_clears_the_doubt_of_the_period_and_of_no_other() {
         let mut other = time_card("other", "2026-12-01T00:00:00+01:00", &[]);
         "unknown".clone_into(&mut other.time_log.as_mut().unwrap().outcome);
+        other.time_log.as_mut().unwrap().unsure = true;
         let mut cut = time_card("cut", SINCE, &[]);
         "unknown".clone_into(&mut cut.time_log.as_mut().unwrap().outcome);
+        cut.time_log.as_mut().unwrap().unsure = true;
         let mut unreported = time_card("unreported", SINCE, &[]);
         unreported.run.as_mut().unwrap().began = true;
         let mut clear = time_card("clear", SINCE, &[]);
@@ -1862,6 +1983,9 @@ mod tests {
         assert_eq!(log_of(&store, "unreported").outcome, "checked");
         assert_eq!(log_of(&store, "clear").outcome, "nothing");
         assert_eq!(log_of(&store, "other").outcome, "unknown");
+        // The cards of the period are no longer unsure; the card of another period is as it was.
+        assert!(!log_of(&store, "cut").unsure);
+        assert!(log_of(&store, "other").unsure);
     }
 
     #[test]

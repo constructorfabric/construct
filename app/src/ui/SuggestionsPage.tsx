@@ -22,6 +22,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
   INSTRUCT_OPTION,
+  LOG_CHECKED_OPTION,
   TIME_TRACKER_SOURCE,
   canClose,
   canInstruct,
@@ -34,6 +35,7 @@ import {
   maxWordsText,
 } from '../suggestions-protocol';
 import type {
+  PlannedLine,
   ProgressEntry,
   RunProgress,
   Suggestion,
@@ -78,6 +80,50 @@ function loggedBadge(suggestion: Suggestion): 'partly' | 'nothing' | 'unknown' |
   return done && suggestion.logged !== undefined && suggestion.logged !== 'all'
     ? suggestion.logged
     : null;
+}
+
+/** The minutes of a planned line in words: 40 min, 1 h 35 min, 2 h. */
+function plannedMinutes(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) {
+    return t('SuggestionsPage.TimeLog.Min', { count: rest });
+  }
+  return rest === 0
+    ? t('SuggestionsPage.TimeLog.Hours', { count: hours })
+    : t('SuggestionsPage.TimeLog.HoursMin', { hours, count: rest });
+}
+
+/**
+ * The lines Log my time would add, by ticket and day, so that the person who presses it, or its
+ * second option, sees what is added. A new card lists what a run would be asked now; a finished
+ * one that did not log all of it, what no report says is in the tracker.
+ */
+function PlannedLines({
+  lines,
+  group,
+}: {
+  readonly lines: readonly PlannedLine[];
+  readonly group: SuggestionGroup | null;
+}): ReactNode {
+  return (
+    <div data-planned-lines={group ?? undefined}>
+      <Text typography="meta" tone="muted">
+        {t(group === 'done' ? 'SuggestionsPage.TimeLog.Left' : 'SuggestionsPage.TimeLog.Adds')}
+      </Text>
+      <ul className={styles.plannedLines}>
+        {lines.map((line) => (
+          <li key={`${line.ticket}|${line.day}`} data-planned-line>
+            {t('SuggestionsPage.TimeLog.Line', {
+              ticket: line.ticket,
+              day: line.day,
+              minutes: plannedMinutes(line.minutes),
+            })}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** The option that runs the agent first on a card; `null` when the card has none. */
@@ -690,6 +736,10 @@ function SuggestionDetail({
         <WorkingNow id={suggestion.id} progress={progress} supported={stepsSupported} />
       )}
       {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
+      {(suggestion.pending?.length ?? 0) > 0 &&
+        (group === 'new' || (group === 'done' && suggestion.logged !== 'all')) && (
+          <PlannedLines lines={suggestion.pending ?? []} group={group} />
+        )}
       <Text typography="meta" tone="muted">
         {whereText(suggestion, true)}
       </Text>
@@ -929,7 +979,13 @@ function SuggestionRow({
           {actions.length > 0 && (
             <ul className={styles.suggestionRowActions} aria-label={t('SuggestionsPage.Options')}>
               {actions.map((choice) => (
-                <li key={choice.id} data-option={choice.id}>
+                <li
+                  key={choice.id}
+                  data-option={choice.id}
+                  className={
+                    choice.id === LOG_CHECKED_OPTION ? styles.suggestionRowOption : undefined
+                  }
+                >
                   <Button
                     size="sm"
                     variant={choice.id === 'dismiss' ? 'outline' : 'secondary'}
@@ -943,6 +999,17 @@ function SuggestionRow({
                   >
                     {choice.label}
                   </Button>
+                  {choice.id === LOG_CHECKED_OPTION && (
+                    <Text
+                      typography="meta"
+                      tone="muted"
+                      render={<span />}
+                      className={styles.suggestionRowDoes}
+                      data-option-does
+                    >
+                      {choice.does}
+                    </Text>
+                  )}
                 </li>
               ))}
             </ul>

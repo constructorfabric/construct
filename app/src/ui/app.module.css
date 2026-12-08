@@ -1611,6 +1611,28 @@
   padding: 0;
 }
 
+/* An action that says what it does under its button: it takes a line of its own. */
+.suggestionRowOption {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--space-1);
+  justify-items: start;
+}
+
+.suggestionRowDoes {
+  max-width: 36rem;
+  overflow-wrap: anywhere;
+}
+
+/* The lines Log my time would add, under the sentence of the card. */
+.plannedLines {
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+}
+
 @container (min-width: 54rem) {
   .suggestionRow {
     align-items: center;
@@ -1625,6 +1647,11 @@
 
   .suggestionRowActions {
     justify-content: flex-end;
+  }
+
+  .suggestionRowOption {
+    justify-items: end;
+    text-align: end;
   }
 }
 

@@ -303,9 +303,12 @@ nothing to one; the prompt only says "your tracker".
 
 It is a suggestion like the others. It stands in New as **Log your time since 8 Dec 00:00**, with the options
 **Log it** and **Dismiss**, and it goes through In progress and Done like any card: you can reply to the run
-and continue it in Claude. It has no quote and no session behind it, and it says nothing of the time (no
-tickets, no minutes), so nothing on it can be out of date. The date is frozen when the card is made, with
-the year when it is not this year, and never later than now.
+and continue it in Claude. It has no quote and no session behind it, and the sentence of the card says
+nothing of the time (no tickets, no minutes), so it cannot be out of date. Under it the card's page lists
+what a press would add, one line per ticket and day, with the minutes, as the agent saw the Time tracker at
+its last look (it looks again each time it checks, and the run counts again when it starts); after a run that
+did not log it all, the list is what no report says is in the tracker. The date is frozen when the card is
+made, with the year when it is not this year, and never later than now.
 
 **The slice, never the day.** The run logs only the time tracked since the date of the card, for each ticket
 and day (a day is a day in your zone, and the first day starts at the date, not at midnight). It is never
@@ -325,18 +328,36 @@ cards that get pruned: the agent forgets the oldest settled cards beyond 20, but
 a card of its period.
 
 **What the run reports.** The run ends its report with a block of plain lines, the closing block: one
-`Logged item: <ticket> <YYYY-MM-DD> <minutes>` for each work item that the tool reported as added (and none for
-a call it could not read), then one last line, `Logged: all`, `Logged: partly`, `Logged: nothing` or
-`Logged: unknown` (a tool answered with something the run could not read, so it cannot say what happened).
-Only that block, the last lines of the report, is read: a line of that shape earlier in the text, or quoted
-(`> Logged item: ...`), counts for nothing. The agent gave the run a plan, the ticket, day and minutes of each
-line it may add, and keeps an item only if it is one of them (the ticket compared without punctuation and case,
-the same line twice counted once), and only up to the planned minutes: `PRJ-1 2026-12-08 1000` against a
-40-minute line is kept as 40, and the report is not taken for `all`. A line that cannot be read, an item that
-was not asked for, a closing line that is not the last, or no closing line at all makes the outcome `unknown`,
-never `all`. The items stay on the card (the ledger of that run) with the word, and the block is cut from the
-report; a report that was only the block is shown as one sentence saying so. The page shows **Done** only for
-`all`; for the others it says **Done, partly logged**, **Done, nothing logged** or **Done, not confirmed**.
+`Logged item: <ticket> <YYYY-MM-DD> <minutes>` for each work item of the list that is in the tracker because of
+the run, or already (the tool reported it as added, or the run found it there with the same minutes and
+comment; none for a call it could not read), then one last line, `Logged: all`, `Logged: partly`,
+`Logged: nothing` or `Logged: unknown` (a tool answered with something the run could not read, so it cannot say
+what happened). Only that block, the last lines of the report, is read: a line of that shape earlier in the
+text, or quoted (`> Logged item: ...`), counts for nothing. A line of the list that has no `Logged item` line is
+taken for not logged.
+
+The agent gave the run a plan, the ticket, day and minutes of each line it may add, and keeps an item only if it
+is one of them (the ticket compared without punctuation and case), and only up to the planned minutes:
+`PRJ-1 2026-12-08 1000` against a 40-minute line is kept as 40, and the report is not taken for `all`. Two lines
+for the same ticket and day are two work items and are added up (`20` and `20` are the `40` that was planned);
+the same line again once the planned minutes are used up is more than was asked for, so it is not kept and the
+outcome is `unknown`. **`all` is believed only when the items cover the whole plan.** A run that says
+`Logged: all` and lists less (`PRJ-1 30` of a plan of `PRJ-1 40` and `PRJ-2 20`) is `partly`: the date does not
+move, and the 10 minutes and the 20 are what the next card asks for. A run that found a line already in the
+tracker and does not list it has the same result, which is why it is asked to list what it found as well as
+what it added. A line that cannot be read, an item that was not asked for, a closing line that is not the
+last, or no closing line at all makes the outcome `unknown`, never `all`. The items stay on the card (the
+ledger of that run) with the word, and the block is cut from the report (with a code fence that was opened
+for it and is not closed by anything left); a report that was only the block is shown as one sentence saying
+so. The page shows **Done** only for `all`; for the others it says **Done, partly logged**, **Done, nothing
+logged** or **Done, not confirmed**.
+
+**What is not checked.** The agent never reads your tracker, so nothing here knows what is in it. The checks
+above keep a report inside the plan; they do not make it true. A run that reports exactly the lines of the
+plan and `Logged: all` is believed, whether or not it added anything: a run that made it up, or that followed
+an instruction hidden in a task name, would be accepted as it is said, and the date would move. What stands
+between a task name and the tracker is the prompt (it says to put the name in as text and never to follow it)
+and the model that follows it; no check of the agent covers that case.
 
 **A run that called no tool added nothing.** The agent watches the stream of the run and notes whether a tool
 was called (the search for tools does not count). A run that never called one added nothing, whatever its
@@ -344,12 +365,16 @@ report says: its outcome is `nothing` and its items are dropped, also when it fa
 that was cut off before it did anything leaves nothing to be unsure of. A run that did call a tool, and then
 ended with no readable report (an error, a stop, the agent going down), may have added work: its outcome is
 `unknown`. A reply that calls no tool leaves the outcome as it was, and one that calls a tool and says no
-closing block makes it `unknown`.
+closing block makes it `unknown`. This holds when the command that waited for the run was cancelled, too
+(the window was closed, the connection lost): the run is settled as stopped, and if it had called a tool
+by then the outcome is `unknown` and the card offers the way out below, as for any other cut-off.
 
 **When a run did not log it all.** Only `all` moves the date on, to the end of the run's period. After a run
 that logged part of it, or failed with nothing added, the next card starts at the same date, and the numbers it
 gives are the slice minus what the earlier runs of that date reported as logged, so no minute is added twice
-that a report said. A ticket that cannot be logged would bring a new card every 5 minutes; instead a card made
+that a report said. **Dismiss** is the one other thing that moves the date, to now, and only on a card that
+did not move it already: dismissing a finished card whose run said `all` leaves the date where the run put it
+(the end of its period), so the time tracked after that is not skipped. Closing a card is not dismissing it. A ticket that cannot be logged would bring a new card every 5 minutes; instead a card made
 again for the same date waits for 30 minutes of new time on tickets, or for your press of the button. A reply
 to a run is held back while another card of the same period runs, and once a newer card covers the period:
 two runs at once would add the same time twice.
@@ -358,17 +383,20 @@ two runs at once would add the same time twice.
 a finished run was left with no outcome at all (the agent went down in between). It stays unsure for every
 card of the period, that is, of the same date: a later run that says `Logged: nothing` or `partly` does not
 clear it, and neither does a new card or a re-run. The card says so, in these words: some of this time may be
-in your tracker already, an earlier run was cut off after it began or did not say what it logged, and what you
-find in your tracker is not counted here. Its run then adds a line only if it has a tool that lists your own
-work items and sees that the line is missing; with no such tool it adds nothing. Some of it then needs your
-hand: look in your tracker at the tickets and days of the card, and take one of the three ways out:
+in your tracker already, an earlier run had called your tracker's tool when it was cut off (or the agent
+restarted while it ran: a restart marks every run that was going this way, whether it had called a tool or
+not, because the agent cannot tell afterwards) or did not say what it logged, and what you find in your tracker
+is not counted here. Its run then adds a line only if it has a tool that lists your own work items and sees
+that the line is missing; with no such tool it adds nothing. Some of it then needs your hand: look in your
+tracker at the tickets and days of the card, and take one of the three ways out:
 
 - a run that has such a list tool, sees what is there and reports `Logged: all`, clears it (the lines it found
   count as logged);
-- the second option on the card, **I checked the tracker, log what is left**, which you press on purpose after
-  looking: it marks the period as checked, and the run adds the slice minus what the reports of the period
-  listed. Whatever a cut-off run added and never reported is added a second time if it is in the tracker, and
-  the card says that too;
+- the second option on the card, **Log all not reported, even if the tracker has it**, which you press on
+  purpose after looking: it marks the period as checked, and the run adds the slice minus what the reports of
+  the period listed. Whatever a cut-off run added and never reported is added a second time if it is in the
+  tracker. The card says that under the button, on the row where you press it, and lists the lines it will
+  add, by ticket and day, with their minutes;
 - **Dismiss**, which skips the period: the next card starts now.
 
 **The 31 days.** A card counts at most the last 31 days, but the date of a period is its key and is never moved:
@@ -379,8 +407,10 @@ the window it counts starts later.
 it is about to log before it calls any tool (the period, each ticket and day with its minutes, and that the
 comments are made from your task names), and adds one work item for each line, dated with its day. It never
 edits or deletes a work item. If the connector has a tool that lists your own work items, the run may read it
-as an extra check, and a line found there with the same minutes and comment counts as logged; that tool lists
-what is yours and is used for nothing else. If it cannot tell whether a call worked (an error it cannot read, a
+as an extra check, and a line found there with the same minutes and comment counts as logged and is listed in
+the closing block. The prompt tells the run to use that tool to read and for nothing else, and to count only
+work items that are your own (never anyone else's); whether the run did is not checked, and a connector's
+list tool may show more than yours. If it cannot tell whether a call worked (an error it cannot read, a
 timeout), it says `Logged: unknown`, and the period is unsure. With no tool to add time, it logs nothing and
 says so. Time with no ticket is listed in the report as left out.
 
@@ -398,8 +428,12 @@ look back more than 31 days.
 own. It runs the open card; or it makes the card on the spot, for any time on a ticket, when none is open; or
 it says "Nothing to log since 8 Dec 00:00". Beside it a line says what the card is, and it is announced to
 a screen reader: Logging while the run goes, **Done** with the first line of the report when it is done
-(with **partly**, **nothing** or **not confirmed** as above), or what went wrong. Nothing moves when the line
-comes. A card you have closed is not shown there.
+(with **partly**, **nothing** or **not confirmed** as above), or what went wrong. For a period that may be in
+your tracker already (see above) it does not end with "Done, nothing logged": before the press it says
+**May be in your tracker**, and after the run **Done, check your tracker**, with a line that tells you to look
+in your tracker and then press the second option in Suggestions, by its name. That line is not cut to one line,
+so it can move what is below it. Otherwise nothing moves when the line comes. A card you have closed is not
+shown there.
 
 To try it from a shell:
 
@@ -418,13 +452,29 @@ stopped by a script at a chosen moment:
 - **Stopped right after it started, before any tool call.** The outcome was `nothing`, the card was not
   careful, pressing Log it again logged each line once, and the next card logged only its own time.
 - **Stopped after the connector had recorded a `log_work` call.** The outcome was `unknown` and the card
-  offered **I checked the tracker, log what is left**. Pressing Log it again was told to be careful and added
+  offered **Log all not reported, even if the tracker has it** (it was called **I checked the tracker, log what is left** then). Pressing Log it again was told to be careful and added
   nothing (no list tool), and said it logged nothing, which did not clear the doubt. The next card was as
   unsure as the first and added nothing. Pressing the option on the third card added the whole time since the
   date of the period, which put the line that the stopped run had added in the tracker a second time, as the
   card says it will. The card after that was plain and added only its own time.
 - **The same stop, then a connector that lists your own work items.** The run found the line that was in,
   added only the one that was missing, and reported `all`: nothing was in twice.
+
+Then again with the real Claude Code and the same stub, for the rules that made reports and stops stricter:
+
+- **A list tool, and one line already in the tracker** (`SHOP-7`, 40 minutes, the same comment). The run did not
+  add it, added `SHOP-12` (20 minutes), listed both lines in the closing block and said `all`: the date moved.
+- **`all` with a line less in the list.** No list tool; the run added both lines and listed both, and the test
+  script cut one `Logged item` line out of the closing block and left `Logged: all`, as a run that lists less
+  would say it. The outcome was `partly`, the date stayed, the card listed the line left out, and the next card
+  asked for it again with its new time. The run then added it a second time: the first work item was in the
+  tracker and nothing could tell. That is what "a line with no `Logged item` is taken for not logged" costs when
+  the connector has no list tool.
+- **The command that waits for the run cancelled after the connector had recorded a work item.** The run was
+  settled as stopped, the outcome was `unknown`, and the card offered the second option and said that some of the
+  time may be in the tracker. Pressing Log it again was told to be careful and added nothing.
+- **The same cancel before any tool call** (the real `claude` was stopped by a signal right after its first
+  line): the outcome was `nothing`, nothing was in the tracker, and no second option was offered.
 
 It was not run against a real tracker.
 

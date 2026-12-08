@@ -79,16 +79,17 @@ const SKIP: &str = "Skips it: the time since then stays unlogged, and the next s
                     now.";
 /// What a suggestion made after an unclear report adds to its line.
 const UNSURE: &str = " Some of this time may be in your tracker already: an earlier run for this \
-                      period was cut off after it began, or did not say what it logged. Log it \
-                      adds a line only when it can see in your tracker that it is missing. Look in \
-                      your tracker: what you find there is not counted here. When it holds \
-                      nothing you mind adding again, press \"I checked the tracker, log what is \
-                      left\", and the run adds all that no run reported as added. Dismiss skips \
-                      the period.";
+                      period had called your tracker's tool when it was cut off (or the agent \
+                      restarted while it ran), or did not say what it logged. Log it adds a line \
+                      only when it can see in your tracker that it is missing. Look in your \
+                      tracker first: what you find there is not counted here. \"Log all not \
+                      reported, even if the tracker has it\" adds all the listed time that no run \
+                      reported as added, and time that is in your tracker already is then in it \
+                      twice. Dismiss skips the period.";
 /// The label and the words of the option that goes on after the person looked in the tracker.
-const CHECKED_LABEL: &str = "I checked the tracker, log what is left";
-const CHECKED: &str = "Use it after you looked in your tracker: it adds all the time of the period \
-                       that no run reported as added, as if no earlier run had been unclear. Time \
+const CHECKED_LABEL: &str = "Log all not reported, even if the tracker has it";
+const CHECKED: &str = "Use it only after you looked in your tracker. It adds every line listed that \
+                       no run reported as added, as if no earlier run had been unclear. A line \
                        that is in your tracker already and in no report is added a second time.";
 
 /// The option of a suggestion whose period may have time in the tracker that no report says.
@@ -442,8 +443,9 @@ pub fn instruction(
     );
     if unsure {
         text.push_str(
-            "\n8. An earlier report for this same period did not say what it logged, or the run \
-             was cut off after it began, so some of these lines may be in the tracker already. \
+            "\n8. An earlier report for this same period did not say what it logged, or its run \
+             was cut off after it had called a tool (or the agent restarted while it ran), so \
+             some of these lines may be in the tracker already. \
              Add a line only if you have a tool that lists my own work items and you can see \
              there that the line is missing. With no such tool, add nothing, list every line as \
              not checked, and end with `Logged: nothing`.",
@@ -455,17 +457,19 @@ pub fn instruction(
 /// What the report of a run of Log it ends with, which the prompt asks for.
 pub const END_LINE: &str = "End your final report with a closing block of plain lines, with no bold, no bullets and \
      nothing after it: first one line `Logged item: <ticket> <YYYY-MM-DD> <minutes>` for each work \
-     item the tool reported as added (the ticket exactly as listed, the day it is for, the \
-     minutes you added), and none when you added nothing; then a last line that is exactly \
-     `Logged: all` when every line of the list is now in the tracker (added now, or found there \
-     already), `Logged: partly` when some is not and you know it for each line, `Logged: \
-     unknown` when for any line you could not tell whether it was added, or `Logged: nothing` \
-     when none is.";
+     item of the list that is in the tracker because of you or already (the ticket exactly as \
+     listed, the day it is for, the minutes of that work item: those you added, and those you \
+     found there already with the same minutes and comment), and none when nothing of the list \
+     is there; then a last line that is exactly `Logged: all` when every line of the list is \
+     now in the tracker and has its `Logged item:` line, `Logged: partly` when some is not and \
+     you know it for each line, `Logged: unknown` when for any line you could not tell whether \
+     it was added, or `Logged: nothing` when none is. A line of the list that has no `Logged \
+     item:` line is taken for not logged.";
 
 /// What is added to the reply of the person to a report of Log it.
 pub const REPLY_END: &str = "Keep the closing block at the end of your message, in plain lines: one \
      `Logged item: <ticket> <YYYY-MM-DD> <minutes>` line for each work item you added in this \
-     reply only (none if you added none), and then the last line, exactly `Logged: all`, \
+     reply only (none if you added or found none), and then the last line, exactly `Logged: all`, \
      `Logged: partly`, `Logged: unknown` (when for any line you could not tell) or \
      `Logged: nothing`, which says how the whole list stands now.";
 
@@ -604,7 +608,7 @@ pub fn parse_report(message: &str) -> Report {
         _ => Outcome::Unknown,
     };
     let rest = match block.first() {
-        Some(first) => lines[..*first].join("\n").trim().to_owned(),
+        Some(first) => without_open_fence(&lines[..*first]),
         None => message.trim().to_owned(),
     };
     let closed = says.is_some();
@@ -618,6 +622,22 @@ pub fn parse_report(message: &str) -> Report {
         },
         items,
     }
+}
+
+/// `lines` as one text, without a code fence that was opened for the closing block and is not
+/// closed by anything left: when the lines hold an odd number of fences, the last one is that, if
+/// nothing but blank lines follows it.
+fn without_open_fence(lines: &[&str]) -> String {
+    let fence = |line: &str| line.trim_start().starts_with("```");
+    let mut lines = lines.to_vec();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    let fences = lines.iter().filter(|l| fence(l)).count();
+    if fences % 2 == 1 && lines.last().is_some_and(|l| fence(l)) {
+        lines.pop();
+    }
+    lines.join("\n").trim().to_owned()
 }
 
 /// The Time tracker of the host, as [`Tracked`]: the tasks of each day counted as the page counts
@@ -854,6 +874,7 @@ impl Suggester {
             return Err("collection is switched off".into());
         }
         if let Some(open) = inner.store.all().into_iter().find(is_active) {
+            self.time_log_refresh(tracked.as_ref(), &open);
             return Ok(Check::Open(open.id));
         }
         let epoch = inner.store.epoch();
@@ -862,7 +883,8 @@ impl Suggester {
         let since = window(key, now);
         let chain = inner.store.time_chain(key);
         let lines = tracked.lines(since, now).map_err(str::to_owned)?;
-        let left = planned_minutes(&plan(&lines, &ledger_of(&chain)));
+        let planned = plan(&lines, &ledger_of(&chain));
+        let left = planned_minutes(&planned);
         if left < if any { 1 } else { MIN_TICKET_MINUTES } {
             return Ok(Check::Nothing(since));
         }
@@ -879,7 +901,13 @@ impl Suggester {
                 }
             }
         }
-        let card = Self::time_log_card(key, since, now, chain.iter().any(is_unsure));
+        let card = Self::time_log_card(
+            key,
+            since,
+            now,
+            chain.iter().any(is_unsure),
+            plan_items(&planned),
+        );
         let id = card.id.clone();
         inner
             .store
@@ -902,6 +930,7 @@ impl Suggester {
         since: DateTime<FixedOffset>,
         now: DateTime<FixedOffset>,
         unsure: bool,
+        pending: Vec<Logged>,
     ) -> Suggestion {
         Suggestion {
             id: format!(
@@ -946,11 +975,9 @@ impl Suggester {
             task: None,
             time_log: Some(TimeLog {
                 since: key.to_rfc3339(),
-                until: String::new(),
-                next: String::new(),
-                outcome: String::new(),
-                logged: Vec::new(),
-                plan: Vec::new(),
+                pending,
+                unsure,
+                ..TimeLog::default()
             }),
             state: State::Open,
             run: None,
@@ -1039,19 +1066,50 @@ impl Suggester {
     /// was offered.
     pub(super) fn time_log_offer_open(&self) {
         for card in self.inner.store.open_ones() {
-            if is_unsure(&card) {
-                let _ = self.inner.store.offer(&card.id, &checked_choice(), UNSURE);
+            if card.time_log.is_some() {
+                self.time_log_after_run(&card.id);
             }
         }
     }
 
-    /// Offers the option that goes on after a look in the tracker on the suggestion `id`, when
-    /// its runs may have added time that no report says.
-    pub(super) fn time_log_offer_checked(&self, id: &str) {
-        let unsure = self.inner.store.get(id).is_some_and(|s| is_unsure(&s));
+    /// After a run or a reply of the Log my time suggestion `id` ended, or was cut off: keeps
+    /// whether what the runs of its period added is not known, and offers the option that goes
+    /// on after a look in the tracker when it is not. A suggestion whose run put everything in
+    /// the tracker ends the period, so it is not unsure whatever an earlier one of it was.
+    pub(super) fn time_log_after_run(&self, id: &str) {
+        let Some(card) = self.inner.store.get(id) else {
+            return;
+        };
+        let Some(log) = card.time_log.as_ref() else {
+            return;
+        };
+        let Some(key) = read_moment(&log.since) else {
+            return;
+        };
+        let unsure = log.outcome != "all" && self.inner.store.time_chain(key).iter().any(is_unsure);
+        let _ = self.inner.store.time_unsure(id, unsure);
         if unsure {
             let _ = self.inner.store.offer(id, &checked_choice(), UNSURE);
         }
+    }
+
+    /// Keeps, on an open suggestion that no run is going on, what a press would be asked to add
+    /// now, as the Time tracker has it: the card shows it, so that the time of the period is not
+    /// news to the person who presses.
+    fn time_log_refresh(&self, tracked: &dyn Tracked, card: &Suggestion) {
+        if card.is_running() {
+            return;
+        }
+        let Some(key) = card.time_log.as_ref().and_then(|l| read_moment(&l.since)) else {
+            return;
+        };
+        let now = self.now();
+        let chain = self.inner.store.time_chain(key);
+        let Ok(lines) = tracked.lines(window(key, now), now) else {
+            return;
+        };
+        let pending = plan_items(&plan(&lines, &ledger_of(&chain)));
+        let _ = self.inner.store.time_pending(&card.id, &pending);
     }
 
     /// Why a reply to the Log my time suggestion `id` cannot go now, when it cannot: a reply adds
@@ -1475,12 +1533,64 @@ mod tests {
         assert!(!report.closed);
     }
 
+    #[test]
+    fn a_fence_opened_for_the_closing_block_does_not_stay_in_the_report() {
+        // The block, fenced as a model does: the opening fence was in the report, its closing one
+        // is not read, and nothing may be left open.
+        let report = parse_report(
+            "Added 40 minutes.\n\n```\nLogged item: PRJ-1 2026-12-08 40\nLogged: all\n```",
+        );
+        assert_eq!(report.outcome, Outcome::All);
+        assert_eq!(report.rest, "Added 40 minutes.");
+        let report = parse_report(
+            "Added 40 minutes.\n```text\nLogged item: PRJ-1 2026-12-08 40\nLogged: all\n```",
+        );
+        assert_eq!(report.rest, "Added 40 minutes.");
+        // A fence of the report itself, with its two ends, is the report's.
+        let report = parse_report(
+            "The call:\n```\nlog_work PRJ-1\n```\nLogged item: PRJ-1 2026-12-08 40\nLogged: all",
+        );
+        assert_eq!(report.rest, "The call:\n```\nlog_work PRJ-1\n```");
+        // A report that is a fence and the block says only its lines.
+        let only = parse_report("```\nLogged: nothing\n```");
+        assert!(
+            only.rest.starts_with("The run gave no report"),
+            "{}",
+            only.rest
+        );
+    }
+
+    #[test]
+    fn the_run_is_asked_to_list_what_it_found_and_told_what_a_cut_off_is() {
+        let end = END_LINE;
+        assert!(
+            end.contains("in the tracker because of you or already"),
+            "{end}"
+        );
+        assert!(end.contains("those you found there already"), "{end}");
+        assert!(
+            end.contains("has no `Logged item:` line is taken for not logged"),
+            "{end}"
+        );
+        let (since, until) = (
+            at("2026-12-08T00:00:00+01:00"),
+            at("2026-12-08T10:00:00+01:00"),
+        );
+        let text = instruction(&[], since, until, true);
+        assert!(text.contains("had called a tool"), "{text}");
+        assert!(
+            UNSURE.contains("had called your tracker's tool"),
+            "{UNSURE}"
+        );
+        assert!(!UNSURE.contains("cut off after it began"), "{UNSURE}");
+    }
+
     fn card_with(outcome: &str, run: Option<(RunStatus, bool)>) -> Suggestion {
         let (since, now) = (
             at("2026-12-08T00:00:00+01:00"),
             at("2026-12-08T10:00:00+01:00"),
         );
-        let mut card = Suggester::time_log_card(since, since, now, false);
+        let mut card = Suggester::time_log_card(since, since, now, false, Vec::new());
         outcome.clone_into(&mut card.time_log.as_mut().unwrap().outcome);
         card.run = run.map(|(status, began)| super::super::store::Run {
             option: LOG_TIME.to_owned(),

@@ -82,6 +82,25 @@ export interface Suggestion {
    * Done. It is left out of a suggestion that is not one, and until a run has reported.
    */
   readonly logged?: LogOutcome;
+  /**
+   * Log my time only: what a run started now would be asked to add, by ticket and day, as of the
+   * agent's last look at the Time tracker (or, after a run, what no report says is in the
+   * tracker). Left out of a suggestion that is not one, and when there is none.
+   */
+  readonly pending?: readonly PlannedLine[];
+  /**
+   * Log my time only: whether what the runs of its period added is not known, so that some of
+   * the time may be in the tracker already. Left out when it is.
+   */
+  readonly unsure?: boolean;
+}
+
+/** One line of the time Log my time would add: a ticket, the day it is for, and the minutes. */
+export interface PlannedLine {
+  readonly ticket: string;
+  /** The day, as `YYYY-MM-DD`. */
+  readonly day: string;
+  readonly minutes: number;
 }
 
 /**
@@ -256,6 +275,9 @@ export const TIME_TRACKER_SOURCE = 'time-tracker';
 /** The option of that suggestion that runs it: the one the Time tracker's button chooses. */
 export const LOG_TIME_OPTION = 'log_time';
 
+/** The option that goes on after the person looked in the tracker: it adds every line not reported. */
+export const LOG_CHECKED_OPTION = 'log_checked';
+
 /** The id comes from the window: only the shape the agent makes is put in a command. */
 const idShape = /^[0-9a-f]{16}$/;
 
@@ -381,6 +403,20 @@ function parseFact(value: unknown): SuggestionFact | null {
     : { kind: value.kind, name: value.name, link: webLink(value.link) };
 }
 
+function parsePlanned(value: unknown): PlannedLine | null {
+  if (
+    !isRecord(value) ||
+    typeof value.ticket !== 'string' ||
+    typeof value.day !== 'string' ||
+    typeof value.minutes !== 'number' ||
+    !Number.isInteger(value.minutes) ||
+    value.minutes <= 0
+  ) {
+    return null;
+  }
+  return { ticket: value.ticket, day: value.day, minutes: value.minutes };
+}
+
 function parseTask(value: unknown): SuggestionTask | null {
   if (!isRecord(value) || typeof value.id !== 'string' || value.id.trim() === '') {
     return null;
@@ -401,6 +437,11 @@ function parseSuggestion(value: unknown): Suggestion {
   const links = Array.isArray(value.links) ? value.links : [];
   const facts = Array.isArray(value.facts) ? value.facts : [];
   const outcome = isRecord(value.time_log) ? text(value.time_log.outcome) : '';
+  const pending =
+    isRecord(value.time_log) && Array.isArray(value.time_log.pending)
+      ? value.time_log.pending.map(parsePlanned).filter((line) => line !== null)
+      : [];
+  const unsure = isRecord(value.time_log) && value.time_log.unsure === true;
   return {
     id: value.id,
     kind: value.kind,
@@ -417,6 +458,8 @@ function parseSuggestion(value: unknown): Suggestion {
     state: value.state as SuggestionState,
     run: parseRun(value.run),
     ...(logOutcomes.includes(outcome) ? { logged: outcome as LogOutcome } : {}),
+    ...(pending.length > 0 ? { pending } : {}),
+    ...(unsure ? { unsure } : {}),
   };
 }
 
