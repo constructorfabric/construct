@@ -24,7 +24,8 @@
 //! `memory-search <JSON object>` and `memory-entry <JSON object>` read the person's memory for the
 //! tools outside the app (see `memory_tools`); `claude-memory-get`, `claude-memory-connect` and
 //! `claude-memory-disconnect` add this agent to the person's Claude Code as the server of those
-//! reads, or take it out (see `claude_mcp`).
+//! reads, or take it out (see `claude_mcp`); the `claude-app-memory-*` commands do the same for the
+//! Claude desktop app (see `claude_app_mcp`).
 //! `recommendations <JSON object>` (`{"days": [...]}`, the last 30 days, as `dashboard-numbers`
 //! takes them) answers up to three recommendations to save time, at least one of them to build a
 //! skill or an agent when recurring work allows it, or an empty list (see `recommendation_cards`):
@@ -206,6 +207,7 @@ mod unix {
     use crate::activity::Feed;
     use crate::chat::tool::{ChatTool, limited};
     use crate::chat::{self, Chat};
+    use crate::claude_app_mcp::ClaudeAppMemory;
     use crate::claude_mcp::ClaudeMemory;
     use crate::dashboard_details::Details;
     use crate::dashboard_document::Dashboard;
@@ -273,6 +275,7 @@ mod unix {
         matcher: Option<Matcher>,
         memory: Option<Memory>,
         claude_memory: Option<ClaudeMemory>,
+        claude_app_memory: Option<ClaudeAppMemory>,
         recommender: Option<Recommender>,
     }
 
@@ -321,6 +324,7 @@ mod unix {
                 matcher: None,
                 memory: None,
                 claude_memory: None,
+                claude_app_memory: None,
                 recommender: None,
             })
         }
@@ -471,6 +475,13 @@ mod unix {
             self
         }
 
+        /// Serve the `claude-app-memory-*` commands. Without it they answer an error.
+        #[must_use]
+        pub fn with_claude_app_memory(mut self, claude_app_memory: ClaudeAppMemory) -> Self {
+            self.claude_app_memory = Some(claude_app_memory);
+            self
+        }
+
         /// Show the screen samples as the `screen` row of `status`.
         #[must_use]
         pub fn with_screen(mut self, screen: Screen) -> Self {
@@ -526,6 +537,7 @@ mod unix {
                         let matcher = self.matcher.clone();
                         let memory = self.memory.clone();
                         let claude_memory = self.claude_memory.clone();
+                        let claude_app_memory = self.claude_app_memory.clone();
                         let recommender = self.recommender.clone();
                         thread::spawn(move || {
                             let shared = Shared {
@@ -550,6 +562,7 @@ mod unix {
                                 matcher: matcher.as_ref(),
                                 memory: memory.as_ref(),
                                 claude_memory: claude_memory.as_ref(),
+                                claude_app_memory: claude_app_memory.as_ref(),
                                 recommender: recommender.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
@@ -685,6 +698,7 @@ mod unix {
         matcher: Option<&'a Matcher>,
         memory: Option<&'a Memory>,
         claude_memory: Option<&'a ClaudeMemory>,
+        claude_app_memory: Option<&'a ClaudeAppMemory>,
         recommender: Option<&'a Recommender>,
     }
 
@@ -893,6 +907,24 @@ mod unix {
                 shared.claude_memory.map_or_else(
                     || error_response("Claude Code is not available"),
                     ClaudeMemory::disconnect,
+                )
+            }
+            ("claude-app-memory-get", _) if argument.is_empty() => {
+                shared.claude_app_memory.map_or_else(
+                    || error_response("the Claude app is not available"),
+                    ClaudeAppMemory::get,
+                )
+            }
+            ("claude-app-memory-connect", _) if argument.is_empty() => {
+                shared.claude_app_memory.map_or_else(
+                    || error_response("the Claude app is not available"),
+                    ClaudeAppMemory::connect,
+                )
+            }
+            ("claude-app-memory-disconnect", _) if argument.is_empty() => {
+                shared.claude_app_memory.map_or_else(
+                    || error_response("the Claude app is not available"),
+                    ClaudeAppMemory::disconnect,
                 )
             }
             ("suggestions-list", _) if argument.is_empty() => shared.suggest.map_or_else(

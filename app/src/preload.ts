@@ -248,12 +248,12 @@ const api: ConstructAgentApi = {
   startDashboardSetup: () => ipcRenderer.invoke(SETUP_START_CHANNEL) as Promise<SetupResult>,
   getDashboardSetup: () => ipcRenderer.invoke(SETUP_STATUS_CHANNEL) as Promise<SetupResult>,
   cancelDashboardSetup: () => ipcRenderer.invoke(SETUP_CANCEL_CHANNEL) as Promise<SetupResult>,
-  getClaudeMemory: () =>
-    ipcRenderer.invoke(CLAUDE_MEMORY_GET_CHANNEL) as Promise<ClaudeMemoryResult>,
-  connectClaudeMemory: () =>
-    ipcRenderer.invoke(CLAUDE_MEMORY_CONNECT_CHANNEL) as Promise<ClaudeMemoryResult>,
-  disconnectClaudeMemory: () =>
-    ipcRenderer.invoke(CLAUDE_MEMORY_DISCONNECT_CHANNEL) as Promise<ClaudeMemoryResult>,
+  getClaudeMemory: (target) =>
+    ipcRenderer.invoke(CLAUDE_MEMORY_GET_CHANNEL, target) as Promise<ClaudeMemoryResult>,
+  connectClaudeMemory: (target) =>
+    ipcRenderer.invoke(CLAUDE_MEMORY_CONNECT_CHANNEL, target) as Promise<ClaudeMemoryResult>,
+  disconnectClaudeMemory: (target) =>
+    ipcRenderer.invoke(CLAUDE_MEMORY_DISCONNECT_CHANNEL, target) as Promise<ClaudeMemoryResult>,
   openLink: (url) => ipcRenderer.invoke(OPEN_LINK_CHANNEL, url) as Promise<boolean>,
   openPane: (pane) => ipcRenderer.invoke(OPEN_PANE_CHANNEL, pane) as Promise<boolean>,
   copyText: (text) => ipcRenderer.invoke(COPY_TEXT_CHANNEL, text) as Promise<boolean>,

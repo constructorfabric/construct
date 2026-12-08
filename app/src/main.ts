@@ -399,9 +399,13 @@ function startApp(): void {
       env: process.env,
       platform: process.platform,
     });
-    ipcMain.handle(CLAUDE_MEMORY_GET_CHANNEL, () => claudeMemory.get());
-    ipcMain.handle(CLAUDE_MEMORY_CONNECT_CHANNEL, () => claudeMemory.connect());
-    ipcMain.handle(CLAUDE_MEMORY_DISCONNECT_CHANNEL, () => claudeMemory.disconnect());
+    ipcMain.handle(CLAUDE_MEMORY_GET_CHANNEL, (_event, target: unknown) => claudeMemory.get(target));
+    ipcMain.handle(CLAUDE_MEMORY_CONNECT_CHANNEL, (_event, target: unknown) =>
+      claudeMemory.connect(target),
+    );
+    ipcMain.handle(CLAUDE_MEMORY_DISCONNECT_CHANNEL, (_event, target: unknown) =>
+      claudeMemory.disconnect(target),
+    );
     const suggestions = createSuggestionsHandlers(
       { env: process.env, platform: process.platform },
       {

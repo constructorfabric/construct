@@ -337,10 +337,12 @@ test('the Settings page keeps its blocks apart with a running agent', async ({ p
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
   // The heading of the page, then the tabs with the one tab shown.
   await expectBlocksApart(page, 2, normalGap, 'Settings');
-  // Phones, the memory in Claude Code and your data, the three blocks of the last tab.
+  // Phones, the memory in Claude Code and in the Claude app, and your data: the four blocks of the
+  // last tab.
   await page.getByRole('tab', { name: 'Your data', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Pair a phone' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your memory in Claude Code' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your memory in the Claude app' })).toBeVisible();
   const panelGaps = await page.evaluate(() => {
     const panel = document.querySelector('[role=tabpanel]');
     const boxes = [...(panel?.children ?? [])]
@@ -349,6 +351,7 @@ test('the Settings page keeps its blocks apart with a running agent', async ({ p
     return boxes.slice(1).map((box, index) => box.top - (boxes[index]?.bottom ?? 0));
   });
   expect(panelGaps, 'Settings: the space between the blocks of Your data').toEqual([
+    normalGap,
     normalGap,
     normalGap,
   ]);
