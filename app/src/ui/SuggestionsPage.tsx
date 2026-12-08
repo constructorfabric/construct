@@ -22,6 +22,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
   INSTRUCT_OPTION,
+  TIME_TRACKER_SOURCE,
   canClose,
   canInstruct,
   canReply,
@@ -55,6 +56,28 @@ import type { SuggestionsState } from './useSuggestions';
 function whenText(time: string): string {
   const at = new Date(time);
   return Number.isNaN(at.getTime()) ? time : agoText(at, new Date());
+}
+
+/**
+ * Where a suggestion came from, as a line: a record it was seen in, or the Time tracker's numbers.
+ * The detail page already says in its head that one is from the Time tracker, so it only says when.
+ */
+function whereText(suggestion: Suggestion, inDetail: boolean): string {
+  const time = whenText(suggestion.time);
+  if (suggestion.source !== TIME_TRACKER_SOURCE) {
+    return t('SuggestionsPage.Where', { source: connectorName(suggestion.source), time });
+  }
+  return t(inDetail ? 'SuggestionsPage.MadeTimeTracker' : 'SuggestionsPage.WhereTimeTracker', {
+    time,
+  });
+}
+
+/** The run of a done Log my time that did not log all of it: how the badge says so; else `null`. */
+function loggedBadge(suggestion: Suggestion): 'partly' | 'nothing' | 'unknown' | null {
+  const done = groupOf(suggestion) === 'done' && suggestion.run?.status === 'done';
+  return done && suggestion.logged !== undefined && suggestion.logged !== 'all'
+    ? suggestion.logged
+    : null;
 }
 
 /** The option that runs the agent first on a card; `null` when the card has none. */
@@ -655,9 +678,11 @@ function SuggestionDetail({
         id="suggestions-back"
         title={suggestion.what}
         description={
-          suggestion.kind === 'idea'
-            ? t('SuggestionsPage.Idea')
-            : t('SuggestionsPage.From', { name: suggestion.from })
+          suggestion.source === TIME_TRACKER_SOURCE
+            ? t('SuggestionsPage.FromTimeTracker')
+            : suggestion.kind === 'idea'
+              ? t('SuggestionsPage.Idea')
+              : t('SuggestionsPage.From', { name: suggestion.from })
         }
         onBack={onBack}
       />
@@ -666,10 +691,7 @@ function SuggestionDetail({
       )}
       {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
       <Text typography="meta" tone="muted">
-        {t('SuggestionsPage.Where', {
-          source: connectorName(suggestion.source),
-          time: whenText(suggestion.time),
-        })}
+        {whereText(suggestion, true)}
       </Text>
       {suggestion.quote !== '' && (
         <blockquote className={styles.suggestionQuote}>{suggestion.quote}</blockquote>
@@ -700,6 +722,13 @@ function SuggestionDetail({
         <Text typography="meta" tone="muted">
           {t('SuggestionsPage.RunFailed', { reason: suggestion.run.message })}
         </Text>
+      )}
+      {loggedBadge(suggestion) !== null && (
+        <div data-detail-logged={suggestion.logged}>
+          <Badge variant="warning" dot>
+            {t(`SuggestionsPage.Row.Logged.${loggedBadge(suggestion) ?? 'unknown'}`)}
+          </Badge>
+        </div>
       )}
       {suggestion.run?.status === 'done' && suggestion.run.message !== '' && (
         <div
@@ -846,6 +875,7 @@ function SuggestionRow({
   const actions = group === 'new' ? suggestion.choices : next === null ? [] : [next];
   const problem = failure !== null || settleFailure !== null;
   const running = group === 'running';
+  const logged = loggedBadge(suggestion);
   return (
     <li
       className={styles.suggestionRow}
@@ -876,15 +906,10 @@ function SuggestionRow({
               {latest}
             </span>
           )}
-          <span className={styles.suggestionRowWhere}>
-            {t('SuggestionsPage.Where', {
-              source: connectorName(suggestion.source),
-              time: whenText(suggestion.time),
-            })}
-          </span>
+          <span className={styles.suggestionRowWhere}>{whereText(suggestion, false)}</span>
         </span>
       </button>
-      {(running || problem || actions.length > 0) && (
+      {(running || problem || logged !== null || actions.length > 0) && (
         <div className={styles.suggestionRowEnd}>
           {running && (
             <Badge variant="info" className={styles.suggestionRowStatus} data-row-status>
@@ -894,6 +919,11 @@ function SuggestionRow({
           {problem && (
             <Badge variant="warning" dot data-row-problem>
               {t('SuggestionsPage.Row.Problem')}
+            </Badge>
+          )}
+          {logged !== null && (
+            <Badge variant="warning" dot data-row-logged={logged}>
+              {t(`SuggestionsPage.Row.Logged.${logged}`)}
             </Badge>
           )}
           {actions.length > 0 && (

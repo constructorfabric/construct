@@ -77,7 +77,20 @@ export interface Suggestion {
   readonly task: SuggestionTask | null;
   readonly state: SuggestionState;
   readonly run: SuggestionRun | null;
+  /**
+   * Log my time only: how the last report of its run said it went, which the page shows beside
+   * Done. It is left out of a suggestion that is not one, and until a run has reported.
+   */
+  readonly logged?: LogOutcome;
 }
+
+/**
+ * How a run of Log my time ended: `all` of the list is in the tracker, `partly` or `nothing` of
+ * it is, or `unknown` when the report did not say.
+ */
+export type LogOutcome = 'all' | 'partly' | 'nothing' | 'unknown';
+
+const logOutcomes: readonly string[] = ['all', 'partly', 'nothing', 'unknown'];
 
 export type SuggestionsResult =
   | { readonly ok: true; readonly suggestions: readonly Suggestion[] }
@@ -203,9 +216,24 @@ export interface SuggestionsApi {
   readonly canContinueSuggestion: (id: string) => Promise<SuggestionContinueCheck>;
   /** Opens the run's session in the Claude desktop app. */
   readonly continueSuggestion: (id: string) => Promise<SuggestionContinueResult>;
+  /**
+   * Log my time, from the Time tracker: the suggestion of that name is made now when there is time
+   * on tickets to log and none is open, and its id comes back. Nothing runs: the person's press of
+   * Log it does.
+   */
+  readonly makeTimeCard: () => Promise<TimeCardResult>;
 }
 
+/**
+ * The suggestion Log my time, as the agent answers to the button of the Time tracker, or why there
+ * is none ("Nothing to log since 5 Dec 10:15").
+ */
+export type TimeCardResult =
+  | { readonly ok: true; readonly id: string; readonly running: boolean }
+  | { readonly ok: false; readonly error: string };
+
 export const SUGGESTIONS_LIST_CHANNEL = 'suggestions:list';
+export const SUGGESTIONS_TIME_CARD_CHANNEL = 'suggestions:time-card';
 export const SUGGESTIONS_DISMISS_CHANNEL = 'suggestions:dismiss';
 export const SUGGESTIONS_CLOSE_CHANNEL = 'suggestions:close';
 export const SUGGESTIONS_REPLY_CHANNEL = 'suggestions:reply';
@@ -218,6 +246,15 @@ export const SUGGESTIONS_CONTINUE_CHANNEL = 'suggestions:continue';
 
 /** Every suggestion in any state, newest first. */
 export const suggestionsListLine = 'suggestions-all';
+
+/** Makes the suggestion Log my time when there is time to log; the agent runs nothing for it. */
+export const timeCardLine = 'suggestion-time-card';
+
+/** The `source` of the suggestion Log my time: the agent makes it from the Time tracker's numbers. */
+export const TIME_TRACKER_SOURCE = 'time-tracker';
+
+/** The option of that suggestion that runs it: the one the Time tracker's button chooses. */
+export const LOG_TIME_OPTION = 'log_time';
 
 /** The id comes from the window: only the shape the agent makes is put in a command. */
 const idShape = /^[0-9a-f]{16}$/;
@@ -363,6 +400,7 @@ function parseSuggestion(value: unknown): Suggestion {
   const choices = Array.isArray(value.choices) ? value.choices : [];
   const links = Array.isArray(value.links) ? value.links : [];
   const facts = Array.isArray(value.facts) ? value.facts : [];
+  const outcome = isRecord(value.time_log) ? text(value.time_log.outcome) : '';
   return {
     id: value.id,
     kind: value.kind,
@@ -378,6 +416,7 @@ function parseSuggestion(value: unknown): Suggestion {
     task: parseTask(value.task),
     state: value.state as SuggestionState,
     run: parseRun(value.run),
+    ...(logOutcomes.includes(outcome) ? { logged: outcome as LogOutcome } : {}),
   };
 }
 
@@ -408,6 +447,39 @@ export function parseDismissReply(line: string): SuggestionDismissResult {
     throw new Error('the agent reply is not a dismissed suggestion');
   }
   return { ok: true };
+}
+
+/** Turns the reply of `suggestion-time-card` into a result; the error is a line for the person. */
+export function parseTimeCardReply(line: string): TimeCardResult {
+  const reply = parseLine(line);
+  const error = replyError(reply);
+  if (error !== null) {
+    return { ok: false, error };
+  }
+  if (!isRecord(reply.suggestion) || !isSuggestionId(reply.suggestion.id)) {
+    throw new Error('the agent reply is not a suggestion');
+  }
+  const run = parseRun(reply.suggestion.run);
+  return { ok: true, id: reply.suggestion.id, running: run?.status === 'running' };
+}
+
+/**
+ * The latest suggestion Log my time that is still on the page, with its group: the Time tracker's
+ * button shows the same state the card does. `null` when there is none.
+ */
+export function timeCardOf(
+  suggestions: readonly Suggestion[],
+): { readonly suggestion: Suggestion; readonly group: SuggestionGroup } | null {
+  for (const suggestion of suggestions) {
+    // A closed one is out of the way: it stays on the page, in Done, but the button has done with
+    // it, unless a reply to it is going.
+    const away = suggestion.state === 'closed' && suggestion.run?.status !== 'running';
+    const group = suggestion.source === TIME_TRACKER_SOURCE && !away ? groupOf(suggestion) : null;
+    if (group !== null) {
+      return { suggestion, group };
+    }
+  }
+  return null;
 }
 
 /**

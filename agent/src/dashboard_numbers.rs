@@ -910,6 +910,35 @@ impl Numbers {
     pub fn read_data(&self, source: Source) -> Result<Data, &'static str> {
         read_data(&self.feed, &self.runtime, source)
     }
+
+    /// What the Time tracker counts with: the sessions of the person's own AI tools, and the
+    /// projects the page hides and the names it shows for them, as the page and the phone count.
+    /// Blocks on the runtime, so not from a task of it.
+    ///
+    /// # Errors
+    /// With a plain reason when the store cannot be read or the page's settings are unreadable.
+    pub fn tracker_input(&self) -> Result<TrackerInput, &'static str> {
+        let document = self.dashboard.to_json()["document"].clone();
+        let (hidden_projects, project_names) = if document.is_null() {
+            Default::default()
+        } else {
+            let payload =
+                payload_of(Some(&document)).map_err(|_| "the page settings are unreadable")?;
+            (payload.hidden_projects, payload.project_names)
+        };
+        Ok(TrackerInput {
+            sessions: self.read_data(Source::AiSessions)?.sessions,
+            hidden_projects,
+            project_names,
+        })
+    }
+}
+
+/// What [`tracker`] counts: the sessions, and the page's hidden projects and names.
+pub struct TrackerInput {
+    pub sessions: Vec<SessionMinutes>,
+    pub hidden_projects: Vec<String>,
+    pub project_names: BTreeMap<String, String>,
 }
 
 /// What a request of `source` counts, read from the store of `feed` on `runtime`: the sessions

@@ -14,7 +14,9 @@ export function connectorName(name: string): string {
             ? t('StatusPage.Connector.screen-text')
             : name === 'chat'
               ? t('StatusPage.Connector.chat')
-              : name;
+              : name === 'time-tracker'
+                ? t('StatusPage.Connector.time-tracker')
+                : name;
 }
 
 /**

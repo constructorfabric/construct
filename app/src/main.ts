@@ -56,6 +56,7 @@ import {
   SUGGESTIONS_PREVIEW_CHANNEL,
   SUGGESTIONS_PROGRESS_CHANNEL,
   SUGGESTIONS_REPLY_CHANNEL,
+  SUGGESTIONS_TIME_CARD_CHANNEL,
 } from './suggestions-protocol';
 import { createClaudeMemoryHandlers } from './claude-memory-calls';
 import {
@@ -368,6 +369,7 @@ function startApp(): void {
       },
     );
     ipcMain.handle(SUGGESTIONS_LIST_CHANNEL, () => suggestions.list());
+    ipcMain.handle(SUGGESTIONS_TIME_CARD_CHANNEL, () => suggestions.timeCard());
     ipcMain.handle(SUGGESTIONS_DISMISS_CHANNEL, (_event, id: unknown) => suggestions.dismiss(id));
     ipcMain.handle(SUGGESTIONS_CLOSE_CHANNEL, (_event, id: unknown) => suggestions.close(id));
     ipcMain.handle(SUGGESTIONS_CHOOSE_CHANNEL, (_event, id: unknown, option: unknown) =>

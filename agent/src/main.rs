@@ -193,6 +193,16 @@ fn run() -> std::io::Result<()> {
                 rt.handle().clone(),
             );
             sync_numbers = Some(numbers.clone());
+            // The suggestion Log my time counts the Time tracker the way the page does.
+            if let Some(suggest) = &suggest {
+                let tracker = numbers.clone();
+                suggest.set_tracked(std::sync::Arc::new(
+                    construct_agent::suggest::time_log::HostTracked {
+                        read: Box::new(move || tracker.tracker_input()),
+                        calendar: construct_agent::phone::sync::local_calendar(),
+                    },
+                ));
+            }
             let read = numbers.clone();
             let tool = construct_agent::chat::dashboard_view::tool(
                 dashboard.clone(),

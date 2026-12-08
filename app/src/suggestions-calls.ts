@@ -13,6 +13,7 @@ import {
   isOptionId,
   isSuggestionId,
   parseInstructReply,
+  parseTimeCardReply,
   parsePreviewReply,
   parseProgressReply,
   parseSessionReply,
@@ -22,6 +23,7 @@ import {
   parseSuggestionsReply,
   sessionLine,
   suggestionsListLine,
+  timeCardLine,
 } from './suggestions-protocol';
 import type {
   SuggestionChooseResult,
@@ -34,6 +36,7 @@ import type {
   SuggestionProgressResult,
   SuggestionReplyResult,
   SuggestionsResult,
+  TimeCardResult,
 } from './suggestions-protocol';
 
 export interface SuggestionsHandlers {
@@ -66,6 +69,8 @@ export interface SuggestionsHandlers {
   readonly canContinue: (id: unknown) => Promise<SuggestionContinueCheck>;
   /** Opens the run in the Claude desktop app, by a link made here from what the agent says of it. */
   readonly continueIn: (id: unknown) => Promise<SuggestionContinueResult>;
+  /** Makes Log my time when there is time to log; answers at once and runs nothing. */
+  readonly timeCard: () => Promise<TimeCardResult>;
 }
 
 /** What the handlers need of the person's computer to continue a run in the Claude desktop app. */
@@ -131,6 +136,7 @@ export function createSuggestionsHandlers(where: Where, desktop: DesktopHost): S
   };
   return {
     list: () => call(suggestionsListLine, parseSuggestionsReply) as Promise<SuggestionsResult>,
+    timeCard: () => call(timeCardLine, parseTimeCardReply) as Promise<TimeCardResult>,
     dismiss: (id) =>
       isSuggestionId(id)
         ? (call(dismissLine(id), parseDismissReply) as Promise<SuggestionDismissResult>)

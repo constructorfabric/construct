@@ -977,6 +977,9 @@ pub enum Work<'a> {
     /// What the person typed for a suggestion that offers nothing to run. The line of what
     /// Construct would do is left out of the request: the words are the ask.
     Typed(&'a str),
+    /// Log my time: the time of the Time tracker, put in the person's own tracker. The
+    /// instruction is the whole of the request, and the work is no work in a repository.
+    LogTime,
 }
 
 impl Work<'_> {
@@ -985,7 +988,7 @@ impl Work<'_> {
     pub fn words(&self) -> &str {
         match self {
             Work::Typed(text) => text,
-            Work::Option | Work::Implement => "",
+            Work::Option | Work::Implement | Work::LogTime => "",
         }
     }
 }
@@ -1008,6 +1011,10 @@ pub fn prompt(
     out.push_str("You work for the person whose computer this is, unattended: nobody answers questions while you work.\n\n");
     out.push_str("## What to do\n\n");
     out.push_str(instruction.trim());
+    if work == Work::LogTime {
+        log_time_rest(&mut out, suggestion, uses);
+        return out;
+    }
     out.push_str("\n\n## The request\n\n");
     request_section(&mut out, suggestion, work);
     let mut text = format!("{} {} {}", suggestion.what, suggestion.quote, work.words());
@@ -1069,6 +1076,37 @@ pub fn prompt(
          request, if there is one, comes just before it.\n",
     );
     out
+}
+
+/// The rest of the prompt of Log my time, after the instruction: how the person usually works, the
+/// skills, and how to work. No repository is involved, and no task is made, so none of that is told.
+fn log_time_rest(out: &mut String, suggestion: &Suggestion, uses: &Uses) {
+    if !uses.preferences.is_empty() {
+        out.push_str("\n\n## How the person usually works\n\n");
+        for preference in &uses.preferences {
+            let _ = writeln!(out, "- {preference}");
+        }
+    }
+    if !uses.skills.is_empty() {
+        out.push_str("\n## Skills to use when they fit\n\n");
+        for skill in &uses.skills {
+            let _ = writeln!(out, "- {skill}");
+        }
+    }
+    let _ = write!(
+        out,
+        "\n\n## How to work\n\n\
+         The person pressed Log it on \"{}\": that is their go-ahead to log exactly the time \
+         listed above in their own tracker, and nothing else. Change nothing but the time of the \
+         tickets listed. The minutes listed are final: a saved preference above about rounding or \
+         changing the time you log does not apply to this run. Do not stop to ask the person for \
+         approval; make the reasonable choice and say it. End with a short final report: for each \
+         ticket and day, how many minutes you added and to which ticket, what you skipped and why, \
+         and the time that was left out because it has no ticket. That report is the only thing \
+         the person is shown. {}\n",
+        suggestion.what,
+        super::time_log::END_LINE,
+    );
 }
 
 /// What a run does when its work changes a git repository: a branch in a worktree of its own, a
@@ -1303,6 +1341,7 @@ mod tests {
             run: None,
             facts: Vec::new(),
             task,
+            time_log: None,
             earlier: Vec::new(),
         }
     }

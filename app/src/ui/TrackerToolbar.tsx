@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { addDays, startOfDay } from 'date-fns';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { LogMyTime } from './LogMyTime';
 import { reachesToday, trackerLabel } from './time-tracker';
 import type { TrackerView } from './time-tracker';
 
@@ -82,6 +83,7 @@ export function TrackerToolbar({
           </TabsList>
         </Tabs>
       </div>
+      <LogMyTime />
     </>
   );
 }
