@@ -327,6 +327,13 @@ a time. The date of the next card is the one the newest card of this kind ends w
 cards that get pruned: the agent forgets the oldest settled cards beyond 20, but never the newest card nor
 a card of its period.
 
+**The first card.** With no card ever made, the date is the start of the previous day in your zone, so the
+first card covers yesterday and today so far, and the tickets of yesterday that the page shows can be
+logged. Its sentence says that it starts yesterday: nothing here can see your tracker, and **Log it** adds
+every line the card lists, so a first card that lists time you already logged yourself is for **Dismiss**.
+Nothing is added then, and the next card starts now. After the first card, its period ends where it ended
+or where you dismissed it, and the days before that date are never offered again.
+
 **What the run reports.** The run ends its report with a block of plain lines, the closing block: one
 `Logged item: <ticket> <YYYY-MM-DD> <minutes>` for each work item of the list that is in the tracker because of
 the run, or already (the tool reported it as added, or the run found it there with the same minutes and

@@ -9,8 +9,8 @@
 //! * The date of a new suggestion is where the newest one left off: the moment its run counted up
 //!   to when that run put everything in the tracker, or the moment the person dismissed it;
 //!   otherwise the date of the newest one stays, so the period is not lost. With none, it is the
-//!   start of today in the person's zone. It never goes back more than [`MAX_BACK_DAYS`] days, and
-//!   never ahead of now.
+//!   start of the previous day in the person's zone, so that the first suggestion covers yesterday
+//!   and today so far. It never goes back more than [`MAX_BACK_DAYS`] days, and never ahead of now.
 //! * Log it starts a normal run. The run is given only the time tracked in the period of its
 //!   suggestion, for each ticket and day, less what earlier runs for the same period reported as
 //!   added. It adds exactly that. It is never told the whole day, so the time the person
@@ -75,6 +75,10 @@ const LOG_IT: &str = "Runs your own coding agent once, with the time tool of you
 /// What Dismiss does to this suggestion: the time it skips stays unlogged.
 const SKIP: &str = "Skips it: the time since then stays unlogged, and the next suggestion starts \
                     now.";
+/// What the first suggestion adds to its line: it starts before today, and nothing here can see
+/// whether the person logged that time themselves.
+const STARTS_YESTERDAY: &str = " It starts yesterday: if you already logged some of it yourself, \
+                                Dismiss it, because Log it adds every line listed.";
 /// What a suggestion made after an unclear report adds to its line.
 const UNSURE: &str = " Some of this time may be in your tracker already: an earlier run for this \
                       period had called your tracker's tool when it was cut off (or the agent \
@@ -797,6 +801,14 @@ fn window(since: DateTime<FixedOffset>, now: DateTime<FixedOffset>) -> DateTime<
         .min(now)
 }
 
+/// The date of the first suggestion, when none was ever made: the start of the previous day in the
+/// person's zone. A person who opens the Time tracker finds the tickets of yesterday in the page
+/// too, and the first suggestion must be able to log them. It is found from the minute before the
+/// start of today, so that a day of 23 or 25 hours is no trouble.
+fn first_since(tracked: &dyn Tracked, now: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
+    tracked.start_of_day(tracked.start_of_day(now) - chrono::Duration::minutes(1))
+}
+
 /// The most of each ticket and day that a plan allows a run to add, as the suggestion keeps it.
 fn plan_items(plan: &[DayTime]) -> Vec<Logged> {
     plan.iter()
@@ -831,9 +843,9 @@ impl Suggester {
     /// The date of the next suggestion, which is the key of its period: where the newest one left
     /// off (the moment its run counted up to when everything was logged, or the moment it was
     /// dismissed), else the date it was made for, so that a period that is not all logged is not
-    /// lost. With none made, the start of today. It is not moved to fit [`MAX_BACK_DAYS`] or
-    /// `now`: what the runs of the period logged is found by it. Only what is counted is limited
-    /// (see [`window`]).
+    /// lost. With none made, the start of the previous day (see [`first_since`]). It is not moved
+    /// to fit [`MAX_BACK_DAYS`] or `now`: what the runs of the period logged is found by it. Only
+    /// what is counted is limited (see [`window`]).
     fn time_log_since(
         &self,
         tracked: &dyn Tracked,
@@ -851,7 +863,7 @@ impl Suggester {
                     &log.next
                 })
             });
-        left_off.unwrap_or_else(|| tracked.start_of_day(now))
+        left_off.unwrap_or_else(|| first_since(tracked, now))
     }
 
     /// One look at the Time tracker, which makes the suggestion when there is time to log and no
@@ -883,6 +895,7 @@ impl Suggester {
         }
         let epoch = inner.store.epoch();
         let now = self.now();
+        let first = inner.store.time_newest().is_none();
         let key = self.time_log_since(tracked.as_ref(), now);
         let since = window(key, now);
         let chain = inner.store.time_chain(key);
@@ -910,6 +923,7 @@ impl Suggester {
             since,
             now,
             chain.iter().any(is_unsure),
+            first,
             plan_items(&planned),
         );
         let id = card.id.clone();
@@ -928,12 +942,13 @@ impl Suggester {
 
     /// The suggestion Log my time, made at `now` for the period with the key `key`, whose time is
     /// counted from `since`. `unsure` is whether an earlier run for that period did not say what
-    /// it logged.
+    /// it logged, and `first` whether it is the first one ever made.
     fn time_log_card(
         key: DateTime<FixedOffset>,
         since: DateTime<FixedOffset>,
         now: DateTime<FixedOffset>,
         unsure: bool,
+        first: bool,
         pending: Vec<Logged>,
     ) -> Suggestion {
         Suggestion {
@@ -948,11 +963,11 @@ impl Suggester {
             kind: Kind::Idea,
             from: "you".to_owned(),
             what: what(since, now),
-            line: if unsure {
-                format!("{LINE}{UNSURE}")
-            } else {
-                LINE.to_owned()
-            },
+            line: format!(
+                "{LINE}{}{}",
+                if unsure { UNSURE } else { "" },
+                if first { STARTS_YESTERDAY } else { "" }
+            ),
             source: TIME_TRACKER.to_owned(),
             session: String::new(),
             time: now.to_rfc3339(),
@@ -1627,7 +1642,7 @@ mod tests {
             at("2026-12-08T00:00:00+01:00"),
             at("2026-12-08T10:00:00+01:00"),
         );
-        let mut card = Suggester::time_log_card(since, since, now, false, Vec::new());
+        let mut card = Suggester::time_log_card(since, since, now, false, false, Vec::new());
         outcome.clone_into(&mut card.time_log.as_mut().unwrap().outcome);
         card.run = run.map(|(status, began)| super::super::store::Run {
             option: LOG_TIME.to_owned(),
