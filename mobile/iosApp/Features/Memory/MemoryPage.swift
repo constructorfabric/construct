@@ -5,12 +5,15 @@ import SwiftUI
 struct MemoryPage: View {
     @StateObject private var model: MemoryModel
 
-    init(construct: Construct, copy: CopyStore) {
+    private let openSettings: () -> Void
+
+    init(construct: Construct, copy: CopyStore, openSettings: @escaping () -> Void) {
         _model = StateObject(wrappedValue: MemoryModel(construct: construct, copy: copy))
+        self.openSettings = openSettings
     }
 
     var body: some View {
-        MemoryScreen(state: model.state, actions: model.actions)
+        MemoryScreen(state: model.state, actions: model.actions(openSettings: openSettings))
             .onAppear(perform: model.refresh)
     }
 }
@@ -18,12 +21,13 @@ struct MemoryPage: View {
 /// What the person can do on the page, so that the screen needs no state holder.
 struct MemoryActions {
     let refresh: () -> Void
-    let chooseSpace: (MemorySpace) -> Void
     /// A kind to list alone, or nil for every kind.
     let chooseKind: (String?) -> Void
     let search: (String) -> Void
     let open: (String) -> Void
     let back: () -> Void
+    /// Settings, where the person chooses which tools Construct reads.
+    let openSettings: () -> Void
 }
 
 /// Owns the holder and the scope its reads run in, and closes the scope with the page.
@@ -38,14 +42,14 @@ final class MemoryModel: ObservableObject {
         state = FlowState(holder.state)
     }
 
-    var actions: MemoryActions {
+    func actions(openSettings: @escaping () -> Void) -> MemoryActions {
         MemoryActions(
             refresh: holder.refresh,
-            chooseSpace: holder.chooseSpace,
             chooseKind: holder.chooseKind,
             search: holder.search,
             open: holder.openThing,
-            back: holder.back
+            back: holder.back,
+            openSettings: openSettings
         )
     }
 

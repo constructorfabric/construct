@@ -4,23 +4,21 @@ import XCTest
 
 /// How the Memory page words its tabs, due marks and times, without drawing it.
 final class MemoryTextTests: XCTestCase {
-    func testAPersonIsAColleagueAtWorkAndAPersonInPersonal() {
-        XCTAssertEqual(MemoryText.tab("person", space: .work), "Colleagues")
-        XCTAssertEqual(MemoryText.tab("person", space: .personal), "People")
-        XCTAssertEqual(MemoryText.tab("project", space: .work), "Projects")
-        XCTAssertEqual(MemoryText.tab("identity", space: .personal), "Identity")
-        XCTAssertEqual(MemoryText.tab("preference", space: .personal), "Preferences")
-        XCTAssertEqual(MemoryText.space(.work), "Work")
-        XCTAssertEqual(MemoryText.space(.personal), "Personal")
+    func testAPersonOfWorkIsAColleagueAndOneOfPersonalIsAPerson() {
+        XCTAssertEqual(MemoryText.tab("person"), "Colleagues")
+        XCTAssertEqual(MemoryText.tab(MemoryRowsKt.PERSONAL_PEOPLE), "People")
+        XCTAssertEqual(MemoryText.tab("project"), "Projects")
+        XCTAssertEqual(MemoryText.tab("identity"), "Identity")
+        XCTAssertEqual(MemoryText.tab("preference"), "Preferences")
     }
 
     func testAKindWithNoNameIsItsKindInWordsInThePlural() {
-        XCTAssertEqual(MemoryText.tab("workflow", space: .work), "Workflows")
-        XCTAssertEqual(MemoryText.tab("coding_standard", space: .work), "Coding standards")
-        XCTAssertEqual(MemoryText.tab("communication-style", space: .work), "Communication styles")
-        XCTAssertEqual(MemoryText.tab("autonomy_policy", space: .work), "Autonomy policys")
-        XCTAssertEqual(MemoryText.tab("open_source_hygiene", space: .work), "Open source hygienes")
-        XCTAssertEqual(MemoryText.tab("process", space: .work), "Process")
+        XCTAssertEqual(MemoryText.tab("workflow"), "Workflows")
+        XCTAssertEqual(MemoryText.tab("coding_standard"), "Coding standards")
+        XCTAssertEqual(MemoryText.tab("communication-style"), "Communication styles")
+        XCTAssertEqual(MemoryText.tab("autonomy_policy"), "Autonomy policys")
+        XCTAssertEqual(MemoryText.tab("open_source_hygiene"), "Open source hygienes")
+        XCTAssertEqual(MemoryText.tab("process"), "Process")
     }
 
     func testTheDueWordsFollowTheDays() {
@@ -51,8 +49,7 @@ final class MemoryTextTests: XCTestCase {
         XCTAssertEqual(MemoryText.ago(Ago(unit: .date, count: 0, date: "2025-09-01")), "1 Sep 2025")
     }
 
-    func testTheEmptyAndNothingFoundWords() {
-        XCTAssertEqual(MemoryText.emptySpace(.personal), "Nothing in Personal yet.")
+    func testTheNothingFoundWords() {
         XCTAssertEqual(MemoryText.nothingFound, "Nothing found")
         XCTAssertEqual(MemoryText.nothingFoundText(" acme "), "Construct doesn’t know anything about “acme” yet.")
         XCTAssertEqual(MemoryText.nothingFoundText("  "), "Construct has forgotten everything here.")
@@ -64,16 +61,23 @@ final class MemoryTextTests: XCTestCase {
     }
 
     func testASectionIsItsKindAndHowManyThingsItHolds() {
-        XCTAssertEqual(MemoryText.sectionLabel("project", space: .work, count: 9), "Projects · 9")
-        XCTAssertEqual(MemoryText.sectionLabel("person", space: .work, count: 3), "Colleagues · 3")
-        XCTAssertEqual(MemoryText.sectionLabel("person", space: .personal, count: 1), "People · 1")
+        XCTAssertEqual(MemoryText.sectionLabel("project", count: 9), "Projects · 9")
+        XCTAssertEqual(MemoryText.sectionLabel("person", count: 3), "Colleagues · 3")
+        XCTAssertEqual(MemoryText.sectionLabel(MemoryRowsKt.PERSONAL_PEOPLE, count: 1), "People · 1")
     }
 
-    func testAStatusBadgeIsGreenForRunningThingsAndYellowForAbandonedOnes() {
+    func testAToolIsMarkedByItsFirstLetter() {
+        XCTAssertEqual(ToolMark.letter("editor"), "E")
+        XCTAssertEqual(ToolMark.letter("slack"), "S")
+        XCTAssertEqual(ToolMark.letter(""), "")
+        XCTAssertEqual(ToolMark.readFrom(["slack", "editor"]), "Read from slack, editor")
+    }
+
+    func testAStatusBadgeIsGreenForRunningThingsAndPlainForAbandonedOnes() {
         XCTAssertEqual(MemoryCard.tone("Active"), .success)
         XCTAssertEqual(MemoryCard.tone("Beta"), .success)
         XCTAssertEqual(MemoryCard.tone("Pilot"), .info)
-        XCTAssertEqual(MemoryCard.tone("Abandoned"), .warning)
+        XCTAssertEqual(MemoryCard.tone("Abandoned"), .neutral)
         XCTAssertEqual(MemoryCard.tone("Planning"), .neutral)
     }
 }

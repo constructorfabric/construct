@@ -8,19 +8,16 @@ enum MemoryText {
     static let tryAgain = "Try again"
     static let all = "All"
 
-    static func space(_ space: MemorySpace) -> String {
-        space == .work ? "Work" : "Personal"
-    }
-
     private static let tabLabels: [String: String] = [
         "project": "Projects", "product": "Products", "activity": "Activities", "team": "Teams",
         "competitor": "Competitors", "customer": "Customers", "partner": "Partners",
         "identity": "Identity", "role": "Roles", "skill": "Skills", "preference": "Preferences"
     ]
 
-    /// The label of a tab: a person is a colleague at work.
-    static func tab(_ kind: String, space: MemorySpace) -> String {
-        if kind == "person" { return space == .work ? "Colleagues" : "People" }
+    /// The label of a tab: a person of Work, or of no space, is a colleague; one of Personal is a person.
+    static func tab(_ kind: String) -> String {
+        if kind == "person" { return "Colleagues" }
+        if kind == MemoryRowsKt.PERSONAL_PEOPLE { return "People" }
         return tabLabels[kind] ?? otherKind(kind)
     }
 
@@ -40,15 +37,11 @@ enum MemoryText {
     }
 
     /// The label of a section: its kind and how many things it lists, "Projects · 9".
-    static func sectionLabel(_ kind: String, space: MemorySpace, count: Int) -> String {
-        "\(tab(kind, space: space)) · \(count)"
+    static func sectionLabel(_ kind: String, count: Int) -> String {
+        "\(tab(kind)) · \(count)"
     }
 
     static let nothingFound = "Nothing found"
-
-    static func emptySpace(_ space: MemorySpace) -> String {
-        "Nothing in \(Self.space(space)) yet."
-    }
 
     /// The line under "Nothing found": what was searched for, or that Construct has nothing here.
     static func nothingFoundText(_ search: String) -> String {
@@ -59,6 +52,7 @@ enum MemoryText {
     }
 
     static let learnsFrom = "Construct learns this from your connected tools."
+    static let chooseWhatItReads = "Choose what it reads"
 
     /// "2 h ago", "Yesterday", "Last week".
     static func ago(_ ago: Ago) -> String {

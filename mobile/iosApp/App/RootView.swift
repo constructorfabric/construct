@@ -95,7 +95,8 @@ struct RootView: View {
                     },
                     pageExtra: { SuggestionsPage(state: suggestions.state, actions: suggestions.actions) }
                 )
-            case .memory: MemoryPage(construct: composition.construct, copy: composition.copy)
+            case .memory:
+                MemoryPage(construct: composition.construct, copy: composition.copy) { selected = .settings }
             case .tracker:
                 // The computer's Time tracker from the copy, as on Android.
                 TimeTrackerPage(

@@ -33,5 +33,8 @@ fun initials(name: String): String =
         .take(2)
         .joinToString("") { it.first().uppercase() }
 
-/** A number that depends on [name] alone, for the colour of its mark: the sum of its UTF-16 code units. */
+/**
+ * A number that depends on [name] alone, for the colour of its mark: the sum of its UTF-16 code units. Public so that
+ * the iPhone tints the mark of a tool as Android does.
+ */
 fun shadeOf(name: String): Int = name.sumOf { it.code }

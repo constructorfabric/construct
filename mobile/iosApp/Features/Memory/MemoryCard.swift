@@ -2,19 +2,19 @@ import ConstructShared
 import SwiftUI
 
 /// One thing of the list as a card, top to bottom: its name and when it last changed; its status; the last step
-/// finished on it, or two lines of its profile; what the Time tracker counted for it; and the people who work on it.
+/// finished on it, or two lines of its profile; what the Time tracker counted for it; and a foot with the people who
+/// work on it and the tools Construct learned it from.
 struct MemoryCard: View {
     let row: MemoryRow
     let open: (String) -> Void
 
     private var abandoned: Bool { row.status == MemoryCardText.abandoned }
 
-    /// The tone of a status badge: running things green, new ones blue, abandoned ones yellow, the rest grey.
+    /// The tone of a status badge: running things green, new ones blue, the rest, abandoned ones too, grey.
     static func tone(_ status: String) -> DesignTone {
         switch status {
         case "Active", "Live", "Beta": .success
         case "In development", "Pilot": .info
-        case MemoryCardText.abandoned: .warning
         default: .neutral
         }
     }
@@ -33,7 +33,7 @@ struct MemoryCard: View {
                 if let lastWorked = row.lastWorked { LastWorkedBox(text: lastWorked) }
                 keyFacts
                 trackedLines
-                MemoryPeopleRow(people: row.people, more: Int(row.morePeople))
+                foot
             }
             .padding(.horizontal, ConstructTheme.Space.large)
             .padding(.vertical, ConstructTheme.Card.padding)
@@ -60,11 +60,23 @@ struct MemoryCard: View {
         if !row.status.isEmpty || row.trackerOnly {
             HStack(spacing: ConstructTheme.Space.small) {
                 if !row.status.isEmpty {
-                    DesignBadge(text: row.status, tone: Self.tone(row.status), dot: true, compact: true)
+                    let tone = Self.tone(row.status)
+                    DesignBadge(text: row.status, tone: tone, dot: tone != .neutral, compact: true)
                 }
                 if row.trackerOnly {
                     DesignBadge(text: TrackedText.badge, tone: .outline, compact: true)
                 }
+            }
+        }
+    }
+
+    /// The people on the leading side and the tools on the trailing side, as `.mem-foot` of the design.
+    @ViewBuilder private var foot: some View {
+        if !row.people.isEmpty || !row.tools.isEmpty {
+            HStack(spacing: ConstructTheme.Space.small) {
+                MemoryPeopleRow(people: row.people, more: Int(row.morePeople))
+                Spacer(minLength: ConstructTheme.Space.none)
+                ToolMarks(tools: row.tools)
             }
         }
     }
