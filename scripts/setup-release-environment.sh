@@ -12,7 +12,11 @@
 #   Android  ANDROID_KEYSTORE_PATH (the keystore file), ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD,
 #            and ANDROID_KEY_PASSWORD when the key has a password of its own
 #   desktop  MAC_CERTIFICATE_PATH (the Developer ID Application .p12 file), MAC_CERTIFICATE_PASSWORD, APPLE_ID,
-#            APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+#            APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID, MAC_PROVISIONING_PROFILE_PATH (the Developer ID
+#            .provisionprofile file of the App ID cf.construct.browser; docs/passkeys-on-macos.md). Optional:
+#            MAC_BROWSER_PASSKEY_ENTITLEMENT=1, once Apple has granted the browser entitlement and the profile
+#            allows it (0 removes the variable again), and MAC_KEYCHAIN_ACCESS_GROUP, a keychain group of your
+#            own, without a wildcard; they become variables.
 #
 # REPO names the repository (default constructorfabric/construct). DRY_RUN=1 checks the inputs and says what it
 # would set, and changes nothing. The values go straight to GitHub; nothing is written to a file or printed.
@@ -69,8 +73,9 @@ if complete ANDROID_KEYSTORE_PATH ANDROID_KEY_ALIAS ANDROID_KEYSTORE_PASSWORD; t
   if [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then secret ANDROID_KEY_PASSWORD "$ANDROID_KEY_PASSWORD"; fi
 fi
 
-if complete MAC_CERTIFICATE_PATH MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; then
+if complete MAC_CERTIFICATE_PATH MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID MAC_PROVISIONING_PROFILE_PATH; then
   readable "$MAC_CERTIFICATE_PATH"
+  readable "$MAC_PROVISIONING_PROFILE_PATH"
   subject=
   for legacy in "" "-legacy"; do
     # shellcheck disable=SC2086 # the empty option must vanish
@@ -80,11 +85,34 @@ if complete MAC_CERTIFICATE_PATH MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPE
   [ -n "$subject" ] || fail "MAC_CERTIFICATE_PATH does not open with MAC_CERTIFICATE_PASSWORD"
   grep -q 'Developer ID Application' <<<"$subject" \
     || fail "the certificate is not a Developer ID Application certificate: $subject"
+  # The profile is a signed message; its text holds the team and the entitlements it allows.
+  profile_text=$(openssl smime -verify -noverify -inform DER -in "$MAC_PROVISIONING_PROFILE_PATH" 2>/dev/null) \
+    || fail "MAC_PROVISIONING_PROFILE_PATH is not a provisioning profile"
+  grep -Fq "<string>$APPLE_TEAM_ID</string>" <<<"$profile_text" \
+    || fail "the provisioning profile does not belong to the team $APPLE_TEAM_ID"
+  grep -Fq '<key>keychain-access-groups</key>' <<<"$profile_text" \
+    || fail "the provisioning profile allows no keychain group, which Touch ID passkeys need"
+  case "${MAC_BROWSER_PASSKEY_ENTITLEMENT:-}" in
+    '') ;;
+    0) planned+=("unset:MAC_BROWSER_PASSKEY_ENTITLEMENT:") ;;
+    1)
+      grep -Fq '<key>com.apple.developer.web-browser.public-key-credential</key>' <<<"$profile_text" \
+        || fail "MAC_BROWSER_PASSKEY_ENTITLEMENT is 1, and the provisioning profile does not allow the browser entitlement: Apple has to grant it, and the profile has to be made again"
+      planned+=("variable:MAC_BROWSER_PASSKEY_ENTITLEMENT:1")
+      ;;
+    *) fail "MAC_BROWSER_PASSKEY_ENTITLEMENT has to be 1, 0 or empty" ;;
+  esac
+  if [ -n "${MAC_KEYCHAIN_ACCESS_GROUP:-}" ]; then
+    [[ "$MAC_KEYCHAIN_ACCESS_GROUP" =~ ^$APPLE_TEAM_ID\.[A-Za-z0-9][A-Za-z0-9.-]*$ ]] \
+      || fail "MAC_KEYCHAIN_ACCESS_GROUP has to start with $APPLE_TEAM_ID. and have no wildcard"
+    planned+=("variable:MAC_KEYCHAIN_ACCESS_GROUP:$MAC_KEYCHAIN_ACCESS_GROUP")
+  fi
   secret MAC_CERTIFICATE_BASE64 "$(encoded "$MAC_CERTIFICATE_PATH")"
   secret MAC_CERTIFICATE_PASSWORD "$MAC_CERTIFICATE_PASSWORD"
   secret APPLE_ID "$APPLE_ID"
   secret APPLE_APP_SPECIFIC_PASSWORD "$APPLE_APP_SPECIFIC_PASSWORD"
   secret APPLE_TEAM_ID "$APPLE_TEAM_ID"
+  secret MAC_PROVISIONING_PROFILE_BASE64 "$(encoded "$MAC_PROVISIONING_PROFILE_PATH")"
 fi
 
 [ "${#planned[@]}" -gt 0 ] || fail "no credentials given: see the variables at the top of this script"
@@ -153,6 +181,11 @@ for item in "${planned[@]}"; do
   value=${rest#*:}
   if [ "$kind" = secret ]; then
     printf '%s' "$value" | gh secret set "$name" --env "$environment" --repo "$repo"
+  elif [ "$kind" = unset ]; then
+    # A variable that is not there is already unset.
+    if gh variable list --env "$environment" --repo "$repo" --json name --jq '.[].name' | grep -qx "$name"; then
+      gh variable delete "$name" --env "$environment" --repo "$repo"
+    fi
   else
     gh variable set "$name" --env "$environment" --repo "$repo" --body "$value"
   fi

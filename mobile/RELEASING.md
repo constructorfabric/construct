@@ -16,11 +16,14 @@ environment, `release`. Allow deployments from the `main` branch and from `v*` t
 the credentials are not available to workflows of other branches. Keep the credentials as
 environment secrets.
 
-| Release | Secrets                                                                                                          | Variable                    |
-| ------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| iPhone  | `APP_STORE_CONNECT_KEY_P8_BASE64`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`                     | `TESTFLIGHT_INTERNAL_GROUP` |
-| Android | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, optional `ANDROID_KEY_PASSWORD`     |                             |
-| Desktop | `MAC_CERTIFICATE_BASE64`, `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` |                             |
+| Release | Secrets                                                                                                                                             | Variable                                                                |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| iPhone  | `APP_STORE_CONNECT_KEY_P8_BASE64`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`                                                        | `TESTFLIGHT_INTERNAL_GROUP`                                             |
+| Android | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, optional `ANDROID_KEY_PASSWORD`                                        |                                                                         |
+| Desktop | `MAC_CERTIFICATE_BASE64`, `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `MAC_PROVISIONING_PROFILE_BASE64` | optional `MAC_BROWSER_PASSKEY_ENTITLEMENT`, `MAC_KEYCHAIN_ACCESS_GROUP` |
+
+The provisioning profile of the desktop release is what lets the signed app keep Touch ID passkeys;
+[Passkeys on macOS](../docs/passkeys-on-macos.md) says who makes it and how the optional variables are used.
 
 `scripts/setup-release-environment.sh` creates the environment and sets these secrets from environment
 variables and files; the variables are listed at the top of the script. Run it as an administrator of
