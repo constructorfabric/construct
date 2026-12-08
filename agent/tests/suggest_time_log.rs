@@ -405,6 +405,51 @@ async fn thirty_minutes_on_tickets_since_the_start_of_today_make_the_suggestion(
 }
 
 #[tokio::test]
+async fn time_on_the_number_of_an_issue_is_not_counted_and_is_left_out_of_the_run() {
+    let rig = Rig::new();
+    rig.tracker.add(
+        "2026-12-08T08:00:00+01:00",
+        "owner/repo#148",
+        "Fix the redirect",
+        90.0,
+    );
+    rig.tracker
+        .add("2026-12-08T09:30:00+01:00", "#7", "Review the guide", 60.0);
+    // No ticket the run can log: not for the check that comes on its own, nor for the button.
+    assert_eq!(
+        check(&rig.suggest, false).await.unwrap(),
+        Check::Nothing(at("2026-12-08T00:00:00+01:00"))
+    );
+    assert_eq!(
+        check(&rig.suggest, true).await.unwrap(),
+        Check::Nothing(at("2026-12-08T00:00:00+01:00"))
+    );
+    assert!(rig.cards().is_empty());
+
+    rig.tracker
+        .add("2026-12-08T09:50:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let claude = rig.claude(&[&Rig::report(
+        "Added 40 min to PRJ-1.",
+        &[("PRJ-1", "2026-12-08", 40)],
+        "all",
+    )]);
+    assert_eq!(rig.run(&id, &claude).await.unwrap(), RunStatus::Done);
+    let told = rig.told(1);
+    assert!(told.contains("- PRJ-1: 40 min."), "{told}");
+    assert!(
+        told.contains(
+            "- No ticket, not logged: 2 h 30 min (\"Fix the redirect\"; \"Review the guide\")"
+        ),
+        "{told}"
+    );
+    assert!(
+        !told.contains("- owner/repo#148") && !told.contains("- #7:"),
+        "{told}"
+    );
+}
+
+#[tokio::test]
 async fn one_suggestion_at_a_time_open_or_in_progress() {
     let rig = Rig::new();
     rig.tracker

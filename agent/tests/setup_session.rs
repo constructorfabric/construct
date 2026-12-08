@@ -539,6 +539,7 @@ fn the_instruction_and_the_tool_list_are_the_same_in_every_request() {
     for said in [
         "never invent a tracker",
         "owner/repo#148",
+        "the path of a folder is no name of an owner or a repository",
         "one record for the whole instance",
         "two repositories are two records",
         "say what you are unsure of",
