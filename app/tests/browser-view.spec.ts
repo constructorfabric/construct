@@ -77,22 +77,20 @@ test('opens by itself when the app starts, with no address to open, and the chat
 
   // The chat is a column, and it stands on the right of the browser.
   await expect(dock(page)).toHaveAttribute('data-mode', 'side');
-  await expect(dock(page)).toHaveAttribute('data-edge', 'end');
   await expect(input(page)).toBeVisible();
   expect(await left(dock(page))).toBeGreaterThan(await left(browser(page)));
   await screenshotBothThemes(page, 'browser-start');
 });
 
-test('the chat is on the left of every other page, and on the right of the browser again', async ({
-  page,
-}) => {
+test('the chat is on the right of the browser, and of every other page too', async ({ page }) => {
   for (const name of ['Memory', 'Status', 'Settings']) {
     await sidebar(page).getByRole('button', { name, exact: true }).click();
-    await expect(dock(page)).toHaveAttribute('data-edge', 'start');
+    await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+    await expect.poll(() => left(dock(page))).toBeGreaterThan(300);
   }
   await sidebar(page).getByRole('button', { name: 'Browser', exact: true }).click();
-  await expect(dock(page)).toHaveAttribute('data-edge', 'end');
   await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  expect(await left(dock(page))).toBeGreaterThan(await left(browser(page)));
 });
 
 test('opens its start address in the first tab at start, and a tab added after it is blank', async ({
@@ -273,7 +271,8 @@ test('a link of a chat answer opens in the browser, and the chat stays on its ri
   await assistant(page).getByRole('link', { name: 'third' }).click();
   await expect(tabButtons(page)).toHaveCount(2);
   await expect(addressBar(page)).toHaveValue(`${site.url}/third`);
-  await expect(dock(page)).toHaveAttribute('data-edge', 'end');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  expect(await left(dock(page))).toBeGreaterThan(await left(browser(page)));
 });
 
 test('a link clicked in a chat column on another page brings the browser up, with the chat on its right', async ({
@@ -285,11 +284,12 @@ test('a link clicked in a chat column on another page brings the browser up, wit
   await configure(page, { address: provider.url });
   await ask(page, 'where');
   await sidebar(page).getByRole('button', { name: 'Memory', exact: true }).click();
-  await expect(dock(page)).toHaveAttribute('data-edge', 'start');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
   await assistant(page).getByRole('link', { name: 'second' }).click();
   await expect(browser(page)).toBeVisible();
   await expect(addressBar(page)).toHaveValue(`${site.url}/second`);
-  await expect(dock(page)).toHaveAttribute('data-edge', 'end');
+  await expect(dock(page)).toHaveAttribute('data-mode', 'side');
+  expect(await left(dock(page))).toBeGreaterThan(await left(browser(page)));
   await expect(assistant(page)).toContainText('See second.');
 });
 
@@ -315,7 +315,7 @@ test('the chat as the page covers the browser, which keeps its pages, and the ch
     .toBeGreaterThan(width);
   await page.keyboard.press(shortcut);
   await expect(dock(page)).toHaveAttribute('data-mode', 'side');
-  await expect(dock(page)).toHaveAttribute('data-edge', 'end');
+  expect(await left(dock(page))).toBeGreaterThan(await left(browser(page)));
 });
 
 test('keeps its own cookies after a restart, apart from Glasshouse and the link panel', async ({

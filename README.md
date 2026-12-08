@@ -69,6 +69,14 @@ Open Status in the app to see why the Construct agent is unavailable on Windows.
   page has its own cookies, apart from the app and the Glasshouse page, and does not save downloads. While the
   chat is a column beside another page, a link opens in the Browser page instead (see
   [The Browser page](#the-browser-page)).
+- **The chat beside every page.** The chat is a column on the right of every page (the Browser page, Glasshouse,
+  My tracker, Memory, Suggestions, Status and Settings), and the same conversation, with what you have typed, stays
+  in it as you move between pages. Drag its left edge (or focus the edge and press the arrow keys) to choose its
+  width. The cross in its head closes it, and Ctrl+J (⌘J on a Mac) or the "Ask Construct" bar, or on a page that
+  shows a web page the strip on the right, opens it again; the width and whether it is open are kept for the next
+  run. The button in its head opens it as the Chat page, and New chat or a chat of Recents does the same. In a window
+  narrower than 52 rem there is no room for a column beside a page: an open chat is the page itself, and choosing a
+  page gives the page back.
 
 To try the suggestions path on a Mac with the real windows and the real Claude Code chat, and to see the times
 and the steps that do not work yet, read [Suggestions on a Mac, end to end](docs/suggestions-on-a-mac.md).
@@ -159,7 +167,7 @@ certificate and its paired phones, so a paired phone connects again to the same 
 ## The Browser page
 
 The Browser page is the app's own web browser, and it opens by itself each time the app starts, with the chat in a column
-on its right (the chat stands on the left of every other page). It has tabs, an address bar, Back, Forward and Reload, a
+on its right. It has tabs, an address bar, Back, Forward and Reload, a
 star that keeps a page as a bookmark, and a button that opens the page in your system browser. A text that is an address
 opens at once (`example.com/docs`, `localhost:3000`, `https://…`; only `http` and `https` open), and any other text is
 searched for on DuckDuckGo. A tab with no page lists the bookmarks. A page that asks for a new window gets a new tab.

@@ -1,4 +1,4 @@
-/* The chat, beside the page (left of it, or right of it on the Browser page) or as the page; a closed chat is only hidden, never unmounted. */
+/* The chat, as a column on the right of the page or as the page; a closed chat is only hidden, never unmounted. */
 .dock {
   --page-padding: var(--space-4);
   box-sizing: border-box;
@@ -20,24 +20,56 @@
   overflow: hidden;
 }
 
-/* As a column it stays in place while a long page scrolls beside it. */
+/* As a column it stands on the right of every page, and stays in place while a long page scrolls
+   beside it. The width is the person's, else a share of the window; the page keeps its room. */
 .dock[data-mode='side'] {
   align-self: flex-start;
   background: var(--card);
-  border-inline-end: var(--border-width, 1px) solid var(--border);
+  border-inline-start: var(--border-width, 1px) solid var(--border);
   flex: none;
   height: 100vh;
+  max-width: max(18rem, calc(100vw - var(--sidebar-width) - 20rem));
+  order: 1;
   overflow: hidden;
   position: sticky;
   top: 0;
-  width: clamp(21rem, 30vw, 29rem);
+  width: var(--chat-width, clamp(21rem, 30vw, 29rem));
 }
 
-/* On the Browser page the column stands right of the page, with its line on the page's side. */
-.dock[data-mode='side'][data-edge='end'] {
-  border-inline-end: 0;
+/* The edge of the column that is dragged; a few pixels wide, over the line. */
+.grip {
+  bottom: 0;
+  cursor: col-resize;
+  inset-inline-start: 0;
+  position: absolute;
+  top: 0;
+  touch-action: none;
+  width: 0.375rem;
+  z-index: 1;
+}
+
+.grip:hover,
+.grip:focus-visible,
+.grip:active {
+  background: color-mix(in oklab, var(--primary) 35%, transparent);
+  outline: none;
+}
+
+/* What a closed chat leaves where the bar cannot be: a strip on the right of the page. */
+.tab {
+  align-items: flex-start;
+  align-self: flex-start;
+  background: var(--card);
   border-inline-start: var(--border-width, 1px) solid var(--border);
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  height: 100vh;
+  justify-content: center;
   order: 1;
+  padding: var(--space-2);
+  position: sticky;
+  top: 0;
 }
 
 .banner {

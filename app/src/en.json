@@ -812,6 +812,8 @@
   "ChatDock.Close": "Close the chat ({{shortcut}} opens it again)",
   "ChatDock.CloseLabel": "Close the chat",
   "ChatDock.Expand": "Open the chat as a page",
+  "ChatDock.Open": "Open the chat ({{shortcut}})",
+  "ChatDock.Resize": "Resize the chat",
   "AskBar.Placeholder": "Ask Construct…",
   "AskBar.Label": "Ask Construct",
   "EmptyChat.Morning": "Good morning, {{name}}",
