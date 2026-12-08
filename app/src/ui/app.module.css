@@ -1183,6 +1183,199 @@
   padding: 0;
 }
 
+/* The blocks of the Time tracker, with the recommendations between the time spent and the tasks. */
+.trackerStack {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/*
+ * The recommendations of the Time tracker: up to three tinted cards side by side, one under the
+ * other when the room is narrow. The tints are the design's category colours, in turn.
+ */
+.recommendations {
+  container-type: inline-size;
+}
+
+.recommendationList {
+  align-items: start;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+@container (max-width: 36rem) {
+  .recommendationList {
+    grid-template-columns: 1fr;
+  }
+}
+
+.recommendation {
+  --tone: var(--chart-category-blue);
+  --ink: color-mix(in oklab, var(--tone) 65%, var(--foreground));
+  background: color-mix(in oklab, var(--tone) 9%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--tone) 24%, var(--border));
+  border-radius: var(--radius-lg);
+  border-top: 3px solid var(--tone);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.recommendation[data-tone='teal'] {
+  --tone: var(--chart-category-teal);
+}
+
+.recommendation[data-tone='purple'] {
+  --tone: var(--chart-category-purple);
+}
+
+.recommendationCategory {
+  align-items: center;
+  color: var(--ink);
+  display: flex;
+  font-size: 0.75rem;
+  font-weight: 600;
+  gap: var(--space-2);
+}
+
+.recommendationCategory > svg {
+  height: 0.875rem;
+  width: 0.875rem;
+}
+
+/* Two lines high, so that the savings of the cards stand level. */
+.recommendationTitle {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  margin: 0;
+  min-height: 2.5rem;
+}
+
+.recommendationSaving {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+
+.recommendationSavedLabel {
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.recommendationSavedValue {
+  align-items: baseline;
+  color: var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.recommendationSavedValue > strong {
+  flex-shrink: 0;
+  font-size: 1.875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.06em;
+  line-height: 2.25rem;
+  white-space: nowrap;
+}
+
+.recommendationSavedValue > span {
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.recommendationWhy {
+  border-top: 1px solid color-mix(in oklab, var(--tone) 20%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  padding-top: var(--space-2);
+}
+
+.recommendationWhy summary {
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.recommendationWhy p {
+  margin: var(--space-2) 0 0;
+}
+
+.recommendationsAbout {
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  margin-top: var(--space-3);
+}
+
+.recommendationsAbout summary {
+  cursor: pointer;
+}
+
+.recommendationsAbout p {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  margin: var(--space-2) 0 0;
+}
+
+/* Nothing to recommend yet: the three colours of the cards, faint, behind a plain note. */
+.recommendationsEmpty {
+  align-items: center;
+  background: linear-gradient(
+    110deg,
+    color-mix(in oklab, var(--chart-category-blue) 7%, var(--card)),
+    color-mix(in oklab, var(--chart-category-teal) 7%, var(--card)),
+    color-mix(in oklab, var(--chart-category-purple) 7%, var(--card))
+  );
+  border: 1px solid color-mix(in oklab, var(--chart-category-blue) 18%, var(--border));
+  border-radius: var(--radius-lg);
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.recommendationsEmptyIcon {
+  align-items: center;
+  background: var(--card);
+  border: 1px solid color-mix(in oklab, var(--chart-category-purple) 22%, var(--border));
+  border-radius: var(--radius-lg);
+  color: var(--chart-category-purple);
+  display: grid;
+  flex: none;
+  height: 2.625rem;
+  place-items: center;
+  width: 2.625rem;
+}
+
+.recommendationsEmptyIcon > svg {
+  height: 1.375rem;
+  width: 1.375rem;
+}
+
+.recommendationsEmpty h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  margin: 0 0 var(--space-1);
+}
+
+.recommendationsEmpty p {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  margin: 0;
+}
+
 /* The dot, the name over its note, the number: the dot and the number stand at the first line, and
    a name that is long wraps inside its own column, so no part of the cell moves down. */
 .spentRow {

@@ -4,8 +4,9 @@
 //! [`crate::dashboard_numbers::numbers`], so it counts what the Time tracker counts: unattended
 //! sessions are left out and parallel time counts once. It does not depend on the view of the page:
 //! the caller sends the days (the last 30), whole days of the period: the weekly rate divides by
-//! the number of days sent, so a period the person tracked only in part understates it. All the
-//! sessions count, including those of projects the page hides: the page's settings are not applied.
+//! the number of days sent, so a period the person tracked only in part understates it. [`candidates`]
+//! counts all the sessions, including those of projects the page hides; [`candidates_for`] leaves
+//! those projects out, as the page does.
 //!
 //! An activity recurs when it has time on at least [`MIN_DAYS`] days. A day is an occurrence when
 //! the activity has at least [`MIN_OCCURRENCE_MINUTES`] on it; shorter days are left out of every
@@ -166,10 +167,27 @@ fn candidate(activity: &str, category: Category, tally: &Tally, days: usize) -> 
 /// # Errors
 /// Fails when a day is empty or two days overlap.
 pub fn candidates(sessions: &[SessionMinutes], days: &[Day]) -> Result<Vec<Candidate>, DaysError> {
+    candidates_for(sessions, days, &[], &BTreeMap::new())
+}
+
+/// The recurring activities of `days`, the largest saving first, counted as the page counts: the
+/// projects it hides are left out, and `project_names` are the names it shows, which a hidden
+/// project may be listed by.
+///
+/// # Errors
+/// Fails when a day is empty or two days overlap.
+pub fn candidates_for(
+    sessions: &[SessionMinutes],
+    days: &[Day],
+    hidden_projects: &[String],
+    project_names: &BTreeMap<String, String>,
+) -> Result<Vec<Candidate>, DaysError> {
     check_days(days)?;
     let spec = Spec {
         kind: Some(Kind::Person),
         grouping: Some(Grouping::Activity),
+        hidden_projects: hidden_projects.to_vec(),
+        project_names: project_names.clone(),
         ..Spec::default()
     };
     let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();

@@ -561,7 +561,7 @@ pub(crate) fn whole_minute(time: &str) -> Option<i64> {
     minute_number(time)
 }
 
-fn read_days(raw: Vec<RawDay>) -> Result<Vec<Day>, String> {
+pub(crate) fn read_days(raw: Vec<RawDay>) -> Result<Vec<Day>, String> {
     if raw.is_empty() {
         return Err("days is empty".to_owned());
     }

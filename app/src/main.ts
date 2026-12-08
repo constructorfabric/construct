@@ -35,6 +35,8 @@ import {
   CHAT_STOP_CHANNEL,
 } from './chat-protocol';
 import { createDashboardHandlers } from './dashboard-calls';
+import { createRecommendationsHandlers } from './recommendations-calls';
+import { RECOMMENDATIONS_CHANNEL } from './recommendations-protocol';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
   DASHBOARD_NUMBERS_CHANNEL,
@@ -345,6 +347,11 @@ function startApp(): void {
     ipcMain.handle(DASHBOARD_FORGET_ACTIVITY_CHANNEL, (_event, activity: unknown) =>
       dashboard.forgetActivity(activity),
     );
+    const recommendations = createRecommendationsHandlers({
+      env: process.env,
+      platform: process.platform,
+    });
+    ipcMain.handle(RECOMMENDATIONS_CHANNEL, (_event, input: unknown) => recommendations.get(input));
     const memory = createMemoryHandlers({ env: process.env, platform: process.platform });
     ipcMain.handle(MEMORY_PROFILE_CHANNEL, () => memory.profile());
     ipcMain.handle(MEMORY_NODE_CHANNEL, (_event, factId: unknown) => memory.node(factId));
