@@ -7,6 +7,8 @@ struct RootView: View {
     let composition: Composition
     @Environment(\.scenePhase) private var scenePhase
     @State private var selected = Page.chat
+    /// A chat Memory asked for, until the Chat page has started it.
+    @State private var ask: ChatAsk?
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @StateObject private var connection: ConnectionModel
     @StateObject private var sync: SyncModel
@@ -93,10 +95,20 @@ struct RootView: View {
                             suggestionsOpen = true
                         }
                     },
-                    pageExtra: { SuggestionsPage(state: suggestions.state, actions: suggestions.actions) }
+                    pageExtra: { SuggestionsPage(state: suggestions.state, actions: suggestions.actions) },
+                    ask: ask,
+                    asked: { ask = nil }
                 )
             case .memory:
-                MemoryPage(construct: composition.construct, copy: composition.copy) { selected = .settings }
+                MemoryPage(
+                    construct: composition.construct,
+                    copy: composition.copy,
+                    openSettings: { selected = .settings },
+                    ask: { name in
+                        ask = ChatAsk(about: name)
+                        selected = .chat
+                    }
+                )
             case .tracker:
                 // The computer's Time tracker from the copy, as on Android.
                 TimeTrackerPage(

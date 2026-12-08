@@ -113,6 +113,10 @@ enum ConstructTheme {
         static let toolLead: CGFloat = 32
         /// The letter of a tool's mark, as a part of the mark.
         static let toolLetter: CGFloat = 0.56
+        /// The lead of a thing's page, the small one of a row that names a thing, and the icon of a card's head.
+        static let thingLead: CGFloat = 36
+        static let thingLeadSmall: CGFloat = 28
+        static let cardIcon: CGFloat = 18
         /// A segment of a segmented control.
         static let segment: CGFloat = 34
         /// The width of the small Day and Week switch beside a period.

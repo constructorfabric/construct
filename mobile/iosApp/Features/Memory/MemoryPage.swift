@@ -6,14 +6,21 @@ struct MemoryPage: View {
     @StateObject private var model: MemoryModel
 
     private let openSettings: () -> Void
+    private let ask: (String) -> Void
 
-    init(construct: Construct, copy: CopyStore, openSettings: @escaping () -> Void) {
+    init(
+        construct: Construct,
+        copy: CopyStore,
+        openSettings: @escaping () -> Void,
+        ask: @escaping (String) -> Void
+    ) {
         _model = StateObject(wrappedValue: MemoryModel(construct: construct, copy: copy))
         self.openSettings = openSettings
+        self.ask = ask
     }
 
     var body: some View {
-        MemoryScreen(state: model.state, actions: model.actions(openSettings: openSettings))
+        MemoryScreen(state: model.state, actions: model.actions(openSettings: openSettings, ask: ask))
             .onAppear(perform: model.refresh)
     }
 }
@@ -28,6 +35,8 @@ struct MemoryActions {
     let back: () -> Void
     /// Settings, where the person chooses which tools Construct reads.
     let openSettings: () -> Void
+    /// A new chat about the thing of that name.
+    let ask: (String) -> Void
 }
 
 /// Owns the holder and the scope its reads run in, and closes the scope with the page.
@@ -42,14 +51,15 @@ final class MemoryModel: ObservableObject {
         state = FlowState(holder.state)
     }
 
-    func actions(openSettings: @escaping () -> Void) -> MemoryActions {
+    func actions(openSettings: @escaping () -> Void, ask: @escaping (String) -> Void) -> MemoryActions {
         MemoryActions(
             refresh: holder.refresh,
             chooseKind: holder.chooseKind,
             search: holder.search,
             open: holder.openThing,
             back: holder.back,
-            openSettings: openSettings
+            openSettings: openSettings,
+            ask: ask
         )
     }
 

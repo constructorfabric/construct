@@ -15,6 +15,15 @@ struct ChatActions {
     let stop: () -> Void
     let retry: () -> Void
     let delete: (String) -> Void
+    /// A new chat with a question about a thing begun in the composer.
+    let ask: (String) -> Void
+}
+
+/// A chat another page asks for: one about the thing it names. Each ask is new, so the same thing can be asked about
+/// twice.
+struct ChatAsk: Equatable {
+    let id = UUID()
+    let about: String
 }
 
 /// The chat page. The app may put one more thing on it: a button in the bar over a chat, and a page one step below the
@@ -26,6 +35,8 @@ struct ChatPage<BarExtra: View, PageExtra: View>: View {
     @Binding var pageExtraOpen: Bool
     let barExtra: BarExtra
     let pageExtra: PageExtra
+    let ask: ChatAsk?
+    let asked: () -> Void
 
     init(
         construct: Construct,
@@ -35,7 +46,9 @@ struct ChatPage<BarExtra: View, PageExtra: View>: View {
         openSettings: @escaping () -> Void,
         pageExtraOpen: Binding<Bool>,
         @ViewBuilder barExtra: () -> BarExtra,
-        @ViewBuilder pageExtra: () -> PageExtra
+        @ViewBuilder pageExtra: () -> PageExtra,
+        ask: ChatAsk?,
+        asked: @escaping () -> Void
     ) {
         _model = StateObject(wrappedValue: ChatPageModel(
             construct: construct, settings: settings, settingsChanges: settingsChanges
@@ -45,6 +58,8 @@ struct ChatPage<BarExtra: View, PageExtra: View>: View {
         _pageExtraOpen = pageExtraOpen
         self.barExtra = barExtra()
         self.pageExtra = pageExtra()
+        self.ask = ask
+        self.asked = asked
     }
 
     var body: some View {
@@ -55,7 +70,9 @@ struct ChatPage<BarExtra: View, PageExtra: View>: View {
             openSettings: openSettings,
             pageExtraOpen: $pageExtraOpen,
             barExtra: barExtra,
-            pageExtra: pageExtra
+            pageExtra: pageExtra,
+            ask: ask,
+            asked: asked
         )
     }
 }
@@ -68,6 +85,8 @@ private struct ChatNavigation<BarExtra: View, PageExtra: View>: View {
     @Binding var pageExtraOpen: Bool
     let barExtra: BarExtra
     let pageExtra: PageExtra
+    let ask: ChatAsk?
+    let asked: () -> Void
 
     var body: some View {
         ChatThreadScreen(
@@ -85,6 +104,19 @@ private struct ChatNavigation<BarExtra: View, PageExtra: View>: View {
         }
         .navigationDestination(isPresented: $pageExtraOpen) { pageExtra }
         .onChange(of: active) { if $0 { actions.refresh() } }
+        // An ask made before the page was first drawn is applied when it appears, a later one when it comes.
+        .onAppear(perform: applyAsk)
+        .onChange(of: ask?.id) { _ in applyAsk() }
+    }
+
+    /// Starts the chat the pending ask is for, on the chat itself rather than the history or the extra page, and marks
+    /// it done.
+    private func applyAsk() {
+        guard let ask else { return }
+        actions.closeHistory()
+        pageExtraOpen = false
+        actions.ask(ask.about)
+        asked()
     }
 }
 
@@ -119,7 +151,8 @@ private final class ChatPageModel: ObservableObject {
             send: { [holder] in holder.send(text: $0) },
             stop: { [holder] in holder.stop() },
             retry: { [holder] in holder.retry() },
-            delete: { [holder] in holder.delete(which: $0) }
+            delete: { [holder] in holder.delete(which: $0) },
+            ask: { [holder] in holder.ask(about: $0) }
         )
     }
 

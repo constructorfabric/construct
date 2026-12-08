@@ -8,10 +8,6 @@ final class ThingPageTextTests: XCTestCase {
         PageCommitment(id: id, kind: .action, text: id, due: nil, tone: nil, dueInDays: nil, done: done)
     }
 
-    func testTheBackButtonNamesTheMemoryPageThePersonComesFrom() {
-        XCTAssertEqual(ThingPageText.back, "Memory")
-    }
-
     func testACardShowsFourOpenEntriesAndTwoDoneOnesBeforeShowFullHistory() {
         let items = (1...6).map { item("open\($0)", done: false) } + (1...4).map { item("done\($0)", done: true) }
         let ids = ThingPageText.shown(items, all: false).map(\.id)
@@ -27,23 +23,7 @@ final class ThingPageTextTests: XCTestCase {
     func testADayOfThisYearHasNoYearAndAnotherYearHasIt() {
         XCTAssertEqual(ThingPageText.day("2026-12-01", todayYear: 2026), "1 Dec")
         XCTAssertEqual(ThingPageText.day("2025-12-01", todayYear: 2026), "1 Dec 2025")
-    }
-
-    func testAToolTaughtTheProfileOnceOrManyTimes() {
-        XCTAssertEqual(ThingPageText.learned(PageLearned(tool: "Zulip", count: 1)), "once")
-        XCTAssertEqual(ThingPageText.learned(PageLearned(tool: "Zulip", count: 96)), "96 times")
-    }
-
-    func testEveryKindOfThingHasAnIconAndAnUnknownKindHasACircle() {
-        XCTAssertEqual(ThingPageText.symbol("project"), "folder")
-        XCTAssertEqual(ThingPageText.symbol("customer"), "building.2")
-        XCTAssertEqual(ThingPageText.symbol("something-new"), "circle")
-    }
-
-    func testTheDueCountsNameWhatIsOverdueAndWhatIsDueSoon() {
-        XCTAssertEqual(ThingPageText.dueCounts(overdue: 2, dueSoon: 1), "2 overdue · 1 due soon")
-        XCTAssertEqual(ThingPageText.dueCounts(overdue: 0, dueSoon: 3), "3 due soon")
-        XCTAssertNil(ThingPageText.dueCounts(overdue: 0, dueSoon: 0))
+        XCTAssertEqual(ThingPageText.asked("2025-12-01", todayYear: 2026), "asked 1 Dec 2025")
     }
 
     func testADoneEntryIsMarkedDone() {

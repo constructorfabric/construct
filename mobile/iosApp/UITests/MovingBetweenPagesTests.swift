@@ -57,4 +57,19 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertTrue(app.firstScreen("Tracker").waitForExistence(timeout: 5))
         XCTAssertFalse(projectRow.exists, "Tracker shows the list of Memory")
     }
+
+    /// Ask Construct on a thing's page opens Chat with a new chat about the thing in the composer, even when Chat was
+    /// never opened before.
+    func testAskConstructOpensAChatAboutTheThing() {
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
+        projectRow.tap()
+        let ask = app.buttons["thing-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the page has no Ask Construct")
+        ask.tap()
+        XCTAssertTrue(app.tabBars.buttons["Chat"].isSelected, "Ask Construct did not open Chat")
+        let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "Chat has no composer")
+        XCTAssertEqual(composer.value as? String, "About “Construct Browser onboarding”: ")
+    }
 }

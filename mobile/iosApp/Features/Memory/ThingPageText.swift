@@ -3,8 +3,15 @@ import Foundation
 
 /// The words of a thing's page, as the Android page words them.
 enum ThingPageText {
-    /// What the back button says: the page the person comes from, as the design's does.
-    static let back = "Memory"
+    static let ask = "Ask Construct"
+    static let now = "Now"
+    static let metrics = "Metrics"
+
+    /// The title of the back button: the page below, "Memory" for the list or the kind of the thing below.
+    static func back(_ below: PageBelow?) -> String {
+        guard let below else { return "Memory" }
+        return kind(below.kind, space: below.space)
+    }
 
     /// The mark under an item: "Done" for a done one, its due words otherwise, none with no day.
     static func mark(_ item: PageCommitment, todayYear: Int) -> String? {
@@ -12,13 +19,6 @@ enum ThingPageText {
         guard let due = item.due else { return nil }
         let days = item.dueInDays?.intValue ?? 0
         return MemoryText.dueMark(due: due, days: days, tone: item.tone, todayYear: todayYear)
-    }
-
-    /// "2 overdue · 1 due soon", or nil when nothing is overdue or soon.
-    static func dueCounts(overdue: Int, dueSoon: Int) -> String? {
-        let parts = [overdue > 0 ? "\(overdue) overdue" : nil, dueSoon > 0 ? "\(dueSoon) due soon" : nil]
-        let text = parts.compactMap { $0 }.joined(separator: " · ")
-        return text.isEmpty ? nil : text
     }
 
     /// The kind as the title of a page: a person is a colleague at work.
@@ -36,29 +36,40 @@ enum ThingPageText {
         }
     }
 
-    /// How many times a tool taught the profile a thing: "once", "3 times".
-    static func learned(_ item: PageLearned) -> String {
-        item.count == 1 ? "once" : "\(item.count) times"
+    /// The symbol on the tile of a kind, as the design draws each kind.
+    static func kindSymbol(_ kind: String) -> String {
+        switch kind {
+        case "project": return "folder"
+        case "product": return "shippingbox"
+        case "activity": return "repeat"
+        case "team": return "person.3"
+        case "competitor": return "scope"
+        case "person": return "person"
+        case "customer": return "building.2"
+        case "partner": return "person.2"
+        default: return "circle.grid.2x2"
+        }
+    }
+
+    /// How often a tool taught the profile a thing: "once", "3 times".
+    static func learnedCount(_ count: Int64) -> String {
+        count == 1 ? "once" : "\(count) times"
+    }
+
+    /// The line under an answered question.
+    static func answered(_ answer: String) -> String {
+        "Answered: \(answer)"
+    }
+
+    /// When a question was asked: "asked 3 Jan", with the year when it is not the year of today.
+    static func asked(_ text: String, todayYear: Int) -> String {
+        "asked \(day(text, todayYear: todayYear))"
     }
 
     /// A `YYYY-MM-DD` day as "1 Dec", with the year when it is not the year of today: "1 Dec 2025".
     static func day(_ text: String, todayYear: Int) -> String {
         let year = Int(text.prefix(4)).map { $0 != todayYear } ?? false
         return MemoryText.day(text, withYear: year)
-    }
-
-    /// The icon of a kind of thing.
-    static func symbol(_ kind: String) -> String {
-        switch kind {
-        case "project": "folder"
-        case "product": "shippingbox"
-        case "activity": "arrow.2.squarepath"
-        case "team": "person.2"
-        case "competitor": "scope"
-        case "customer": "building.2"
-        case "partner": "link"
-        default: "circle"
-        }
     }
 
     /// The entries a card shows before "Show full history": the first open ones and the latest done ones, in order.
@@ -74,10 +85,5 @@ enum ThingPageText {
             open += 1
             return open <= Int(ThingPageKt.OPEN_SHOWN)
         }
-    }
-
-    /// Whether a question is still open or has an answer; the screen draws the answer itself.
-    static func question(_ item: PageQuestion) -> String {
-        item.answer.isEmpty ? "Open" : "Answered"
     }
 }

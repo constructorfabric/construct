@@ -66,6 +66,24 @@ final class MemoryTextTests: XCTestCase {
         XCTAssertEqual(MemoryText.sectionLabel(MemoryRowsKt.PERSONAL_PEOPLE, count: 1), "People · 1")
     }
 
+    func testTheBackOfAPageNamesThePageBelow() {
+        XCTAssertEqual(ThingPageText.back(nil), "Memory")
+        XCTAssertEqual(ThingPageText.back(PageBelow(kind: "project", space: .work)), "Project")
+        XCTAssertEqual(ThingPageText.back(PageBelow(kind: "person", space: .personal)), "Person")
+        XCTAssertEqual(ThingPageText.back(PageBelow(kind: "person", space: .work)), "Colleague")
+    }
+
+    func testAToolTaughtOnceOrMoreTimes() {
+        XCTAssertEqual(ThingPageText.learnedCount(1), "once")
+        XCTAssertEqual(ThingPageText.learnedCount(3), "3 times")
+    }
+
+    func testEachKindHasItsSymbol() {
+        XCTAssertEqual(ThingPageText.kindSymbol("partner"), "person.2")
+        XCTAssertEqual(ThingPageText.kindSymbol("project"), "folder")
+        XCTAssertEqual(ThingPageText.kindSymbol("identity"), "circle.grid.2x2")
+    }
+
     func testAToolIsMarkedByItsFirstLetter() {
         XCTAssertEqual(ToolMark.letter("editor"), "E")
         XCTAssertEqual(ToolMark.letter("slack"), "S")

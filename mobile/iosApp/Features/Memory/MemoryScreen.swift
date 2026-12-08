@@ -50,7 +50,8 @@ struct MemoryContent: View {
         case .firstReadFailed: SyncNoticePage { failure }
         case .nothingLearned: SyncNoticePage { message(MemoryText.nothingLearned) }
         case .page: page
-        case .thing(let thing): ThingPageScreen(page: thing, open: actions.open, back: actions.back)
+        case .thing(let thing):
+            ThingPageScreen(page: thing, below: state.below, open: actions.open, back: actions.back, ask: actions.ask)
         }
     }
 
