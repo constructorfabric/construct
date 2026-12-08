@@ -1,0 +1,9 @@
+-- The computer's suggestions are copied too. The table is empty and the token is not there, so the next sync reads the
+-- list from the computer whatever else it finds unchanged.
+ALTER TABLE sync ADD COLUMN suggestions_token TEXT;
+
+CREATE TABLE suggestion (
+    position INTEGER NOT NULL PRIMARY KEY,
+    id TEXT NOT NULL,
+    suggestion_json TEXT NOT NULL
+);

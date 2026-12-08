@@ -167,7 +167,7 @@ class CopySyncTest {
         assertEquals(DocumentState(document, null), store.document())
         assertEquals(numbers, store.numbers(input))
         assertEquals(
-            SyncRecord("A", "m1", "tf1", "tc1", "td1", "Europe/Berlin", true, "2026-11-03T10:00:00Z"),
+            SyncRecord("A", "m1", "tf1", "tc1", "td1", null, "Europe/Berlin", true, "2026-11-03T10:00:00Z"),
             store.syncRecord(),
         )
     }

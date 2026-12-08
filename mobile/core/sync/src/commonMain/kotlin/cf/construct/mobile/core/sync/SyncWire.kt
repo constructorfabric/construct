@@ -59,6 +59,7 @@ internal class Check(
     val facts: String?,
     val chats: String?,
     val dashboard: String?,
+    val suggestions: String?,
     val reset: String?,
     val format: Int,
 )
@@ -78,6 +79,7 @@ internal fun ComputerChannel.check(): Check {
         facts = tokens.text("facts"),
         chats = tokens.text("chats"),
         dashboard = tokens.text("dashboard"),
+        suggestions = tokens.text("suggestions"),
         reset = reply.text("reset"),
         format = reply.number("format") ?: 1,
     )

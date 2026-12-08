@@ -10,6 +10,7 @@ import cf.construct.mobile.core.model.DocumentState
 import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.flow.Flow
@@ -92,8 +93,18 @@ interface DashboardApi {
     val dashboardChanges: Flow<Unit>
 }
 
-/** The one interface the screens use for chats, memory and the dashboard. */
+interface SuggestionApi {
+    /**
+     * The computer's suggestions as the copy holds them, the newest first: what the copy holds now, and again after
+     * each change to it. A write that leaves the list as it was gives nothing. It never ends and never throws: a read
+     * that fails is an [Outcome.Failed] item and the stream goes on.
+     */
+    val suggestions: Flow<Outcome<List<Suggestion>>>
+}
+
+/** The one interface the screens use for chats, memory, the dashboard and the suggestions. */
 interface Construct :
     ChatApi,
     MemoryApi,
-    DashboardApi
+    DashboardApi,
+    SuggestionApi

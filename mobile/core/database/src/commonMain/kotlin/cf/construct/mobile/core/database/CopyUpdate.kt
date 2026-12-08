@@ -6,6 +6,7 @@ import cf.construct.mobile.core.model.DashboardInput
 import cf.construct.mobile.core.model.DashboardNumbers
 import cf.construct.mobile.core.model.MemoryFact
 import cf.construct.mobile.core.model.MemoryFacts
+import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 
 /**
@@ -21,6 +22,7 @@ data class SyncRecord(
     val factsToken: String? = null,
     val chatsToken: String? = null,
     val dashboardToken: String? = null,
+    val suggestionsToken: String? = null,
     /** The time zone of the computer's days. */
     val zone: String? = null,
     /** Whether one whole sync from [computer] has been applied. */
@@ -101,6 +103,15 @@ class DashboardUpdate(
 )
 
 /**
+ * Every suggestion of the computer, in the order it lists them (the newest first). What the copy held is replaced when
+ * it differs.
+ */
+class SuggestionsUpdate(
+    val token: String,
+    val suggestions: List<Suggestion>,
+)
+
+/**
  * One sync, whole. A part that is null did not change and is not touched. [computer] is the identity of the
  * computer it came from: the copy refuses it unless it is the copy's own computer. [resetMarker] is the marker
  * the computer gave in this sync.
@@ -112,6 +123,7 @@ class CopyUpdate(
     val facts: FactsUpdate? = null,
     val chats: ChatsUpdate? = null,
     val dashboard: DashboardUpdate? = null,
+    val suggestions: SuggestionsUpdate? = null,
 )
 
 /** The copy is not what the update was made for: another computer was paired meanwhile, or two syncs ran at once. */

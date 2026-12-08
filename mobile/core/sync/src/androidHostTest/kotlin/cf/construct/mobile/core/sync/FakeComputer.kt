@@ -28,6 +28,9 @@ class FakeComputer(
     var facts = listOf<JsonObject>()
     var chats = linkedMapOf<String, FakeChat>()
     var numbers = listOf<JsonObject>()
+
+    /** The `suggestion` items of the computer; null is a computer that has no suggestions to give (an older one). */
+    var suggestions: List<JsonObject>? = null
     var document: JsonObject? = null
     var zone = "Europe/Berlin"
     var reset: String? = "marker-1"
@@ -96,6 +99,8 @@ class FakeComputer(
 
     private fun dashboardToken() = "dashboard-${listOf(numbers, document, zone).hashCode()}"
 
+    private fun suggestionsToken() = "suggestions-${suggestions.hashCode()}"
+
     private inner class Channel : ComputerChannel {
         override val identity: String get() = this@FakeComputer.identity
 
@@ -153,6 +158,10 @@ class FakeComputer(
                 part(request, dashboardToken(), numbers)
             }
 
+            "sync-suggestions" -> {
+                part(request, suggestionsToken(), suggestions.orEmpty())
+            }
+
             else -> {
                 failure("unknown command")
             }
@@ -170,6 +179,7 @@ class FakeComputer(
                     put("facts", factsToken())
                     put("chats", chatsToken())
                     put("dashboard", dashboardToken())
+                    if (suggestions != null) put("suggestions", suggestionsToken())
                 },
             )
             reset?.let { put("reset", it) }

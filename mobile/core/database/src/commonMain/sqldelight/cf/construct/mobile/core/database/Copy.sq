@@ -98,7 +98,16 @@ CREATE TABLE sync (
     chats_token TEXT,
     dashboard_token TEXT,
     zone TEXT,
-    first_copy_done INTEGER NOT NULL DEFAULT 0
+    first_copy_done INTEGER NOT NULL DEFAULT 0,
+    suggestions_token TEXT
+);
+
+-- The computer's suggestions in the order it lists them (the newest first). `suggestion_json` is the suggestion as the
+-- phone holds it. The whole list is replaced when the computer's token for it changes.
+CREATE TABLE suggestion (
+    position INTEGER NOT NULL PRIMARY KEY,
+    id TEXT NOT NULL,
+    suggestion_json TEXT NOT NULL
 );
 
 listConversations:
@@ -294,7 +303,8 @@ deleteSync:
 DELETE FROM sync;
 
 readSync:
-SELECT computer, reset_marker, facts_token, chats_token, dashboard_token, zone, first_copy_done, synced_at
+SELECT computer, reset_marker, facts_token, chats_token, dashboard_token, zone, first_copy_done, synced_at,
+    suggestions_token
 FROM sync WHERE id = 1;
 
 saveComputer:
@@ -311,6 +321,18 @@ UPDATE sync SET chats_token = ? WHERE id = 1;
 
 saveDashboardToken:
 UPDATE sync SET dashboard_token = ?, zone = ? WHERE id = 1;
+
+saveSuggestionsToken:
+UPDATE sync SET suggestions_token = ? WHERE id = 1;
+
+listSuggestions:
+SELECT suggestion_json FROM suggestion ORDER BY position;
+
+saveSuggestion:
+INSERT INTO suggestion(position, id, suggestion_json) VALUES (?, ?, ?);
+
+deleteAllSuggestions:
+DELETE FROM suggestion;
 
 saveFirstCopyDone:
 UPDATE sync SET first_copy_done = 1 WHERE id = 1;
