@@ -182,6 +182,9 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                             ? t('TimeTracker.Unassigned')
                             : row.label;
                       const linked = by === 'ticket' && row.ticketUrl !== '';
+                      // An id with no address opens the sessions and says so with a dotted line, as in
+                      // the Tasks list; the time with no ticket is not an id.
+                      const plainTicket = by === 'ticket' && !linked && row.name !== noTicket;
                       // Under the name: the project of a ticket, or how many tasks the row adds up.
                       const note =
                         by === 'ticket'
@@ -202,7 +205,13 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                           <span className={styles.spentName}>
                             <button
                               type="button"
-                              className={linked ? styles.ticketLink : styles.rowName}
+                              className={
+                                linked
+                                  ? styles.ticketLink
+                                  : plainTicket
+                                    ? styles.ticketText
+                                    : styles.rowName
+                              }
                               title={shown}
                               aria-label={
                                 linked
