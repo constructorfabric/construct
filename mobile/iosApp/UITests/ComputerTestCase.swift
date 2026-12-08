@@ -23,7 +23,7 @@ class ComputerTestCase: XCTestCase {
         for _ in 0..<3 where !row.isHittable { app.swipeUp() }
         XCTAssertTrue(row.isHittable)
         row.tap()
-        XCTAssertTrue(app.navigationBars["Computer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Status"].waitForExistence(timeout: 5))
     }
 
     /// The list of chats is one step below the chat of the Chat page: the history button at the start of its bar opens

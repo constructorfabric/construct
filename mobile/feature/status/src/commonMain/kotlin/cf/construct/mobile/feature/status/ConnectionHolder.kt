@@ -72,6 +72,23 @@ enum class ConnectionStatusKind(
     PhoneUpdate("Update this app to connect to the computer"),
     ComputerUpdate("Update Construct on the computer to connect"),
     StorageError("The saved pairing could not be opened", canRetry = true),
+    ;
+
+    /**
+     * The one or two words of a state for a badge: what the Settings list and the Status page tell at a glance. The
+     * agent runs when the computer answers, so [Connected] reads "Running".
+     */
+    val badge: String
+        get() =
+            when (this) {
+                Checking -> "Checking"
+                NotPaired -> "Not paired"
+                Connected -> "Running"
+                NoNetwork, Unreachable -> "Not reachable"
+                NetworkPermission -> "No access"
+                PhoneUpdate, ComputerUpdate -> "Update needed"
+                StorageError -> "Error"
+            }
 }
 
 data class ConnectionStatus(

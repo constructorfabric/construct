@@ -101,7 +101,7 @@ class ComputerPageTest {
         fixture.waitForTextContaining("The computer is not reachable. Last sync")
         fixture.capture("chat-unreachable")
         compose.onNodeWithText("Settings").performClick()
-        fixture.waitForText("Computer")
+        fixture.waitForText("Status")
         fixture.openComputerRow()
 
         fixture.signal("computer-retry")

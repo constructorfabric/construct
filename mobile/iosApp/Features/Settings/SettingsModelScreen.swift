@@ -96,32 +96,36 @@ struct SettingsModelPage: View {
         Binding(get: { state.value[keyPath: keyPath] }, set: { actions.edit(field, $0) })
     }
 
+    /// Test and Save side by side, and under them, when a key is saved, Remove key as a red link.
     private func buttons(_ current: SettingsState) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: ConstructTheme.Space.small) { formActions(current) }
-                .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.small) { formActions(current) }
-        }
-    }
-
-    @ViewBuilder
-    private func formActions(_ current: SettingsState) -> some View {
-        Button("Save") { run(actions.save) }
-            .buttonStyle(SettingsButton(fill: .primary, ink: .primaryForeground))
-        Button {
-            run(actions.test)
-        } label: {
-            HStack {
-                if current.testing { ProgressView().controlSize(.small).accessibilityHidden(true) }
-                Text("Test")
+        VStack(spacing: ConstructTheme.Space.small) {
+            HStack(spacing: ConstructTheme.Space.small) {
+                Button {
+                    run(actions.test)
+                } label: {
+                    HStack {
+                        if current.testing { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                        Text("Test")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SettingsButton(fill: .card, ink: .foreground, outlined: true))
+                .disabled(!current.canTest)
+                Button {
+                    run(actions.save)
+                } label: {
+                    Text("Save").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SettingsButton(fill: .primary, ink: .primaryForeground))
+            }
+            if current.keyIsSet {
+                Button("Remove key", role: .destructive) { run(actions.remove) }
+                    .font(.system(size: ConstructTheme.TextSize.secondary, weight: .medium))
+                    .foregroundStyle(ConstructTheme.color(.dangerForeground))
+                    .frame(minHeight: ConstructTheme.ControlSize.touch)
             }
         }
-        .buttonStyle(SettingsButton(fill: .secondary, ink: .secondaryForeground))
-        .disabled(!current.canTest)
-        if current.keyIsSet {
-            Button("Remove key", role: .destructive) { run(actions.remove) }
-                .buttonStyle(SettingsButton(fill: .dangerSoft, ink: .dangerForeground))
-        }
+        .frame(maxWidth: .infinity)
     }
 
     private func run(_ action: () -> Void) {
@@ -133,6 +137,7 @@ struct SettingsModelPage: View {
 private struct SettingsButton: ButtonStyle {
     let fill: ColorRole
     let ink: ColorRole
+    var outlined = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -142,6 +147,12 @@ private struct SettingsButton: ButtonStyle {
             .frame(minHeight: ConstructTheme.ControlSize.touch)
             .foregroundStyle(ConstructTheme.color(ink))
             .background(ConstructTheme.color(fill), in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium))
+            .overlay {
+                if outlined {
+                    RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium)
+                        .strokeBorder(ConstructTheme.color(.input), lineWidth: ConstructTheme.ControlSize.stroke)
+                }
+            }
             .opacity(configuration.isPressed || !enabled ? 0.55 : 1)
     }
 }

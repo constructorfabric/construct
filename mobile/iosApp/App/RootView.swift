@@ -134,7 +134,9 @@ private func computerStatus(_ connection: ConnectionStatus, _ sync: SyncState) -
         connected: kind == .connected,
         canRetry: kind.canRetry,
         needsLocalNetwork: needsLocalNetwork,
-        dot: kind.dot
+        dot: kind.dot,
+        badge: kind.badge,
+        tone: kind.tone
     )
 }
 
@@ -146,6 +148,16 @@ extension ConnectionStatusKind {
         case .connected: return .success
         case .checking, .notPaired: return .borderStrong
         default: return .destructive
+        }
+    }
+
+    /// The tone of the badge of a state: green when the computer answers, red when it cannot be reached.
+    var tone: DesignTone {
+        switch self {
+        case .connected: return .success
+        case .checking, .notPaired: return .neutral
+        case .networkPermission, .phoneUpdate, .computerUpdate: return .warning
+        default: return .danger
         }
     }
 }

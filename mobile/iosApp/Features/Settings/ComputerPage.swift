@@ -37,7 +37,7 @@ struct ComputerPage: View {
             syncNow: syncNow,
             unpair: model.unpair
         )
-        .navigationTitle("Computer")
+        .navigationTitle("Status")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         // Leaving while the unpairing removes the copied data would show the Memory or Chat page before the

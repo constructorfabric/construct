@@ -37,7 +37,7 @@ final class SyncTests: ComputerTestCase {
         XCTAssertTrue(app.staticTexts["Copying from your computer"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.tabBars.buttons["Settings"].isHittable, "a touch reaches the tabs under the loading screen")
         XCTAssertFalse(
-            app.navigationBars["Computer"].buttons.firstMatch.isHittable,
+            app.navigationBars["Status"].buttons.firstMatch.isHittable,
             "a touch reaches the page under the loading screen"
         )
         // The counts rise: the facts are copied first, then the chats one by one, then the dashboard.
@@ -55,7 +55,7 @@ final class SyncTests: ComputerTestCase {
         // The first copy is not followed by "Synced just now", and it leaves the page the person was on.
         XCTAssertTrue(app.staticTexts["Paired computer"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts[justSynced].exists)
-        app.navigationBars["Computer"].buttons.firstMatch.tap()
+        app.navigationBars["Status"].buttons.firstMatch.tap()
         XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
     }
 
@@ -113,7 +113,7 @@ final class SyncTests: ComputerTestCase {
         button.tap()
         XCTAssertTrue(app.buttons["Syncing…"].waitForExistence(timeout: 10))
         XCTAssertTrue(button.waitForExistence(timeout: 20))
-        app.navigationBars["Computer"].buttons.firstMatch.tap()
+        app.navigationBars["Status"].buttons.firstMatch.tap()
         XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
     }
 
