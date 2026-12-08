@@ -6,7 +6,7 @@ const width = async (page: Page, selector: string) =>
   (await page.locator(selector).boundingBox())?.width ?? Number.NaN;
 
 // The pages the toggle must work on; each is opened from the menu by its name.
-const pageNames = ['Memory', 'Status', 'Settings', 'My tracker', 'Glasshouse'] as const;
+const pageNames = ['Memory', 'Status', 'Settings', 'My tracker', 'Glasshouse', 'Browser'] as const;
 
 test('the sidebar collapses to a rail of icons on every page, and expands again', async ({
   page,
@@ -14,6 +14,9 @@ test('the sidebar collapses to a rail of icons on every page, and expands again'
   const toggle = page.locator('#sidebar-toggle');
   const brand = page.locator('#sidebar').getByText('Construct Browser', { exact: true });
   const logo = page.locator('#sidebar img');
+  // The app starts on the Browser page with the sidebar as a rail; New chat leaves it open.
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  await page.locator('#chat-new').click();
   await expect(toggle).toHaveAccessibleName('Collapse sidebar');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   // Open, the header has the logo and the name of the app.
@@ -89,6 +92,7 @@ test('in the smallest window the expanded sidebar fits, and the window itself do
     BrowserWindow.getAllWindows()[0]?.setContentSize(720, 480);
   });
   await page.waitForFunction(() => window.innerHeight === 480);
+  await page.locator('#chat-new').click();
   await expect(page.locator('#sidebar-agent-state')).toBeVisible();
   expect(await width(page, '#sidebar')).toBe(240);
   expect(

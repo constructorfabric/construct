@@ -45,8 +45,14 @@ export class StandInSession extends Emitter {
   permissionCheck: ((contents: unknown, permission: string) => boolean) | null = null;
   devicePermission: (() => boolean) | null = null;
   /** The listener of the page's own requests, as the panel set it. */
-  sendHeaders: ((details: { resourceType: string; method: string; url: string }) => void) | null =
-    null;
+  sendHeaders:
+    | ((details: {
+        resourceType: string;
+        method: string;
+        url: string;
+        webContentsId?: number;
+      }) => void)
+    | null = null;
   readonly webRequest = {
     onHeadersReceived: () => undefined,
     onSendHeaders: (_filter: unknown, listener: StandInSession['sendHeaders']) => {
@@ -90,9 +96,14 @@ export class StandInSession extends Emitter {
     this.devicePermission = handler;
   };
 
-  /** The page makes a request of its own, as Chromium reports it to the session. */
-  request(method: string, resourceType = 'mainFrame', url = ''): void {
-    this.sendHeaders?.({ resourceType, method, url });
+  /** The page makes a request of its own, as Chromium reports it to the session; `from` is the page's id. */
+  request(method: string, resourceType = 'mainFrame', url = '', from?: number): void {
+    this.sendHeaders?.({
+      resourceType,
+      method,
+      url,
+      ...(from === undefined ? {} : { webContentsId: from }),
+    });
   }
 
   /** What the page is told when it asks for `permission`. */
@@ -131,6 +142,8 @@ export class StandInDebugger extends Emitter {
 
 /** The page of a view: what it was told to load, and the address it is on once it navigated. */
 export class StandInContents extends Emitter {
+  /** Each page of a run has an id of its own, as Electron's contents have. */
+  readonly id = ++made.contents;
   readonly loaded: string[] = [];
   url = '';
   title = '';
@@ -193,6 +206,7 @@ export class StandInView {
 
 /** Everything the stand-ins made, for a test to read; `reset` empties it between tests. */
 export const made = {
+  contents: 0,
   views: [] as StandInView[],
   sessions: new Map<string, StandInSession>(),
   app: new Emitter(),
@@ -203,6 +217,7 @@ export const made = {
   button: 0,
   asked: [] as { readonly window: unknown; readonly options: Record<string, unknown> }[],
   reset(): void {
+    made.contents = 0;
     made.views.length = 0;
     made.sessions.clear();
     made.app.listeners.clear();

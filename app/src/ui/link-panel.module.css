@@ -1,8 +1,8 @@
-/* The chat and the opened link side by side; the chat keeps a readable width. */
+/* The opened link and the chat side by side, the chat on the right of the page; it keeps a readable width. */
 .split {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(18rem, 2fr) 3fr;
+  grid-template-columns: 3fr minmax(18rem, 2fr);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
@@ -17,6 +17,16 @@
 
 .split > * {
   min-width: 0;
+}
+
+/* The chat comes first in the tree, and stands after the page; the page's line is on the chat's side. */
+.split > :first-child {
+  order: 1;
+}
+
+.split > .panel {
+  border-inline-end: 1px solid var(--border);
+  border-inline-start: 0;
 }
 
 .panel {

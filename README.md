@@ -64,9 +64,11 @@ Open Status in the app to see why the Construct agent is unavailable on Windows.
   can test the call, and can remove the key. The key is never written to a log or shown in the status. A
   change applies to the next call, with no restart.
 - **Chat.** The Chat page streams the model's answers as Markdown, lets you stop an answer, and keeps your
-  conversations on your computer. A link in an answer opens in a panel beside the chat, with Back, Forward,
-  Reload and a button that opens the page in your system browser; the page has its own cookies, apart from
-  the app and the Glasshouse page, and does not save downloads.
+  conversations on your computer. A link in an answer opens in a panel beside the chat (the chat stands on the
+  right of the page), with Back, Forward, Reload and a button that opens the page in your system browser; the
+  page has its own cookies, apart from the app and the Glasshouse page, and does not save downloads. While the
+  chat is a column beside another page, a link opens in the Browser page instead (see
+  [The Browser page](#the-browser-page)).
 
 To try the suggestions path on a Mac with the real windows and the real Claude Code chat, and to see the times
 and the steps that do not work yet, read [Suggestions on a Mac, end to end](docs/suggestions-on-a-mac.md).
@@ -153,6 +155,22 @@ To serve made-up facts, chats and numbers instead of the real ones, give the exa
 command, so a test can change it while the program runs. Stop it with Ctrl-C (or `stop` on stdin with `--control`)
 and start it again with the same `--dir` and a fixed port in `--bind`, for example `--bind 0.0.0.0:47821`: it keeps its
 certificate and its paired phones, so a paired phone connects again to the same address.
+
+## The Browser page
+
+The Browser page is the app's own web browser, and it opens by itself each time the app starts, with the chat in a column
+on its right (the chat stands on the left of every other page). It has tabs, an address bar, Back, Forward and Reload, a
+star that keeps a page as a bookmark, and a button that opens the page in your system browser. A text that is an address
+opens at once (`example.com/docs`, `localhost:3000`, `https://…`; only `http` and `https` open), and any other text is
+searched for on DuckDuckGo. A tab with no page lists the bookmarks. A page that asks for a new window gets a new tab.
+
+Unlike the Glasshouse page it has none of the restrictions of restricted mode: any site opens, copying, printing and
+screenshots work, and it names itself an ordinary browser, never Construct. Its session (cookies and site storage) stays
+on disk between runs, apart from the app's, the Glasshouse page's and the link panel's. Like the link panel, it saves no
+download (it says so and offers the system browser), gives a page no permission but writing to the clipboard, hands a
+site that asks for a client certificate none, and says what a passkey needs when a page waits for one. The bookmarks are
+in `browser-bookmarks.json` in the app's data folder. A link of a chat answer opens in the active tab when it has no page
+yet, and in a new tab otherwise.
 
 ## The Glasshouse page
 

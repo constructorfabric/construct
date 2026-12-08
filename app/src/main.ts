@@ -98,6 +98,20 @@ import {
   LINK_PANEL_STEP_CHANNEL,
 } from './link-panel';
 import { LinkPanel } from './link-panel-view';
+import {
+  WEB_BROWSER_BOOKMARK_CHANNEL,
+  WEB_BROWSER_CLOSE_TAB_CHANNEL,
+  WEB_BROWSER_GET_CHANNEL,
+  WEB_BROWSER_GO_CHANNEL,
+  WEB_BROWSER_HIDE_CHANNEL,
+  WEB_BROWSER_NEW_TAB_CHANNEL,
+  WEB_BROWSER_OPEN_CHANNEL,
+  WEB_BROWSER_SELECT_TAB_CHANNEL,
+  WEB_BROWSER_SHOW_CHANNEL,
+  WEB_BROWSER_STEP_CHANNEL,
+} from './web-browser';
+import { WebBrowser } from './web-browser-view';
+import { FileBookmarks } from './bookmarks';
 import { createMemoryHandlers } from './memory-calls';
 import {
   MEMORY_DELETE_CHANNEL,
@@ -481,6 +495,36 @@ function startApp(): void {
       linkPanel.close();
     });
     ipcMain.handle(LINK_PANEL_GET_CHANNEL, () => linkPanel.state());
+    // The Browser page is the app's own browser: its pages are made when an address first opens in a
+    // tab, and they keep running while another page of the app is open.
+    const webBrowser = new WebBrowser(
+      () => mainWindow,
+      new FileBookmarks(path.join(app.getPath('userData'), 'browser-bookmarks.json')),
+    );
+    ipcMain.handle(WEB_BROWSER_SHOW_CHANNEL, (_event, bounds: unknown) => webBrowser.show(bounds));
+    ipcMain.handle(WEB_BROWSER_HIDE_CHANNEL, () => {
+      webBrowser.hide();
+    });
+    ipcMain.handle(WEB_BROWSER_GO_CHANNEL, (_event, address: unknown) => webBrowser.go(address));
+    ipcMain.handle(WEB_BROWSER_OPEN_CHANNEL, (_event, address: unknown) =>
+      webBrowser.open(address),
+    );
+    ipcMain.handle(WEB_BROWSER_BOOKMARK_CHANNEL, (_event, address: unknown) => {
+      webBrowser.toggleBookmark(address);
+    });
+    ipcMain.handle(WEB_BROWSER_STEP_CHANNEL, (_event, step: unknown) => {
+      webBrowser.step(step);
+    });
+    ipcMain.handle(WEB_BROWSER_NEW_TAB_CHANNEL, () => {
+      webBrowser.newTab();
+    });
+    ipcMain.handle(WEB_BROWSER_SELECT_TAB_CHANNEL, (_event, id: unknown) => {
+      webBrowser.selectTab(id);
+    });
+    ipcMain.handle(WEB_BROWSER_CLOSE_TAB_CHANNEL, (_event, id: unknown) => {
+      webBrowser.closeTab(id);
+    });
+    ipcMain.handle(WEB_BROWSER_GET_CHANNEL, () => webBrowser.state());
     // The handlers come first: a second launch can open a window while the dialog is up.
     if (await moveToApplications()) {
       return;

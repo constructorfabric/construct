@@ -647,6 +647,9 @@ test('Glasshouse opens with the sidebar collapsed each time, and the page takes 
           ?.contentView.children.find((view) => view.getVisible())
           ?.getBounds().width,
     );
+  // The app starts on the Browser page, which collapses the sidebar as well: New chat leaves it open.
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  await page.locator('#chat-new').click();
   await expect(toggle).toHaveAccessibleName('Collapse sidebar');
 
   await openGlasshouse(page);

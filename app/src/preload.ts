@@ -92,6 +92,20 @@ import {
 } from './link-panel';
 import type { LinkPanelState } from './link-panel';
 import {
+  WEB_BROWSER_BOOKMARK_CHANNEL,
+  WEB_BROWSER_CLOSE_TAB_CHANNEL,
+  WEB_BROWSER_GET_CHANNEL,
+  WEB_BROWSER_GO_CHANNEL,
+  WEB_BROWSER_HIDE_CHANNEL,
+  WEB_BROWSER_NEW_TAB_CHANNEL,
+  WEB_BROWSER_OPEN_CHANNEL,
+  WEB_BROWSER_SELECT_TAB_CHANNEL,
+  WEB_BROWSER_SHOW_CHANNEL,
+  WEB_BROWSER_STATE_CHANNEL,
+  WEB_BROWSER_STEP_CHANNEL,
+} from './web-browser';
+import type { WebBrowserState } from './web-browser';
+import {
   MEMORY_DELETE_CHANNEL,
   MEMORY_ERASE_CHANNEL,
   MEMORY_ERASING_CHANNEL,
@@ -257,6 +271,30 @@ const api: ConstructAgentApi = {
     ipcRenderer.on(GLASSHOUSE_STATE_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(GLASSHOUSE_STATE_CHANNEL, handler);
+    };
+  },
+  showBrowser: (bounds: Bounds) =>
+    ipcRenderer.invoke(WEB_BROWSER_SHOW_CHANNEL, bounds) as Promise<WebBrowserState>,
+  hideBrowser: () => ipcRenderer.invoke(WEB_BROWSER_HIDE_CHANNEL) as Promise<void>,
+  goBrowser: (address: string) =>
+    ipcRenderer.invoke(WEB_BROWSER_GO_CHANNEL, address) as Promise<GoResult>,
+  toggleBookmark: (address: string) =>
+    ipcRenderer.invoke(WEB_BROWSER_BOOKMARK_CHANNEL, address) as Promise<void>,
+  openInBrowser: (address: string) =>
+    ipcRenderer.invoke(WEB_BROWSER_OPEN_CHANNEL, address) as Promise<boolean>,
+  stepBrowser: (step) => ipcRenderer.invoke(WEB_BROWSER_STEP_CHANNEL, step) as Promise<void>,
+  newBrowserTab: () => ipcRenderer.invoke(WEB_BROWSER_NEW_TAB_CHANNEL) as Promise<void>,
+  selectBrowserTab: (id) => ipcRenderer.invoke(WEB_BROWSER_SELECT_TAB_CHANNEL, id) as Promise<void>,
+  closeBrowserTab: (id) => ipcRenderer.invoke(WEB_BROWSER_CLOSE_TAB_CHANNEL, id) as Promise<void>,
+  getBrowser: () => ipcRenderer.invoke(WEB_BROWSER_GET_CHANNEL) as Promise<WebBrowserState>,
+  onBrowserState: (listener) => {
+    // Only the state goes through, never Electron's own event object.
+    const handler = (_event: IpcRendererEvent, state: WebBrowserState): void => {
+      listener(state);
+    };
+    ipcRenderer.on(WEB_BROWSER_STATE_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(WEB_BROWSER_STATE_CHANNEL, handler);
     };
   },
   openInPanel: (url) => ipcRenderer.invoke(LINK_PANEL_OPEN_CHANNEL, url) as Promise<boolean>,

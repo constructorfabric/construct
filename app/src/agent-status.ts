@@ -6,6 +6,7 @@ import type { ClaudeMemoryApi } from './claude-memory-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
 import type { LinkPanelApi } from './link-panel';
+import type { WebBrowserApi } from './web-browser';
 import type { DashboardSetupApi } from './dashboard-setup-protocol';
 import type { SuggestionsApi } from './suggestions-protocol';
 import type { ExternalApi } from './external';
@@ -118,6 +119,7 @@ export type ConstructAgentApi = ModelSettingsApi &
   ExternalApi &
   GlasshouseApi &
   LinkPanelApi &
+  WebBrowserApi &
   MemoryApi &
   PhoneApi &
   RecommendationsApi &

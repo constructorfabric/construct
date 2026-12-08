@@ -1,0 +1,60 @@
+/* A sentence with the button that answers it, above the page: a passkey the window cannot use. */
+.notice {
+  align-items: center;
+  border-block: 1px solid var(--border);
+  display: flex;
+  flex: none;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.notice p {
+  color: var(--muted-foreground);
+  flex: 1;
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+.notice button {
+  flex: none;
+}
+
+/* The button that adds a tab stands after the last one. */
+.newTab {
+  align-items: center;
+  display: flex;
+  flex: none;
+}
+
+/* The pages the person kept, on a tab with no page: one line each, as wide as the box allows. */
+.bookmarks {
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  max-width: 100%;
+  padding: 0;
+  width: 24rem;
+}
+
+.bookmark {
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  max-width: 100%;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.bookmark:hover,
+.bookmark:focus-visible {
+  background-color: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}

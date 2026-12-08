@@ -181,6 +181,8 @@ const inYourData = (
     (line) => reply(agent, host, line),
     async (page) => {
       host.announce();
+      // The app starts on the Browser page with the chat in a column; these tests start on the chat page.
+      await page.locator('#chat-new').click();
       await check(page);
     },
   );

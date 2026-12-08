@@ -10,7 +10,17 @@ import {
   windowText,
   withStandIn,
 } from './fixtures';
-import { ask, assistant, configure, input, rows, test, toolLines, toolRuns } from './chat-helpers';
+import {
+  ask,
+  assistant,
+  configure,
+  input,
+  openChatPage,
+  rows,
+  test,
+  toolLines,
+  toolRuns,
+} from './chat-helpers';
 import { settingsReply } from './dashboard-shared';
 import { closedPort, goodKey, goodModel } from './provider';
 import { screenshotBothThemes } from './screenshots';
@@ -238,6 +248,7 @@ test('after closing the app and the agent and starting both again the conversati
 
   const second = await openApp(session);
   try {
+    await openChatPage(second.page);
     await expect(rows(second.page)).toHaveCount(1);
     await expect(rows(second.page).first()).toContainText('what do I write');
     await expect(second.page.locator('#chat-empty')).toBeVisible();
@@ -990,6 +1001,7 @@ test('tool calls in a row are one line that moves while they run, folds, opens, 
 
   const second = await openApp(session);
   try {
+    await openChatPage(second.page);
     await rows(second.page).first().getByRole('button').first().click();
     await expect(assistant(second.page)).toHaveText('I saved the plan.');
     expect(await roles(second.page)).toEqual(['user', 'tool-run', 'assistant']);
@@ -1053,6 +1065,7 @@ test('the old chats show once an agent that was not there at the start comes up,
 
   const second = await openApp(session);
   try {
+    await openChatPage(second.page);
     await expect(second.page.locator('#chat-notice')).toBeVisible();
     await expect(rows(second.page)).toHaveCount(0);
     await session.startAgent();
@@ -1079,6 +1092,7 @@ test('a first read of the list that fails shows its reason, and the list shows o
       return reads === 1 ? JSON.stringify({ error: 'the store is still starting' }) : keptChat;
     },
     async (page) => {
+      await openChatPage(page);
       await expect(page.locator('#chat-notice')).toContainText('the store is still starting');
       await expect(rows(page)).toHaveText(['kept chat'], { timeout: listDeadlineMs });
       await expect(page.locator('#chat-notice')).toHaveCount(0);
@@ -1109,6 +1123,7 @@ test('the list is read again as soon as the agent says it is running, not at the
         : keptChat;
     },
     async (page) => {
+      await openChatPage(page);
       await expect(rows(page)).toHaveText(['kept chat'], { timeout: listDeadlineMs });
       await expect(page.locator('#chat-notice')).toHaveCount(0);
       // The second read came before the retry was due, so the agent saying it is running made it.
@@ -1127,6 +1142,7 @@ test('against an agent that is up the list shows at once', async ({ session }) =
     session,
     (line) => (line === 'chat-list' ? keptChat : notReady),
     async (page) => {
+      await openChatPage(page);
       await expect(rows(page)).toHaveText(['kept chat'], { timeout: atOnceMs });
       await expect(page.locator('#chat-notice')).toHaveCount(0);
     },

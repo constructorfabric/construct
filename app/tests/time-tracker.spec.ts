@@ -759,6 +759,8 @@ test('a ticket opened from the tracker in the panel beside the chat leaves the t
       session,
       agent,
       async (page, app) => {
+        // The app starts on the Browser page with the chat in a column; the panel is beside the chat as the page.
+        await page.locator('#chat-new').click();
         await page.locator('#chat-conversations li').first().click();
         await page.locator('[data-role=assistant]').getByRole('link', { name: 'tracker' }).click();
         const held = page.locator('#link-panel-page');

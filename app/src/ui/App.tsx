@@ -10,7 +10,16 @@ import {
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
-import { Activity, Brain, ChartColumn, Globe, Lightbulb, Plus, Settings } from 'lucide-react';
+import {
+  Activity,
+  Brain,
+  ChartColumn,
+  Compass,
+  Globe,
+  Lightbulb,
+  Plus,
+  Settings,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -43,14 +52,23 @@ import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
 import { useSuggestions } from './useSuggestions';
+import { WebBrowserPage } from './WebBrowserPage';
 import { useOnboarding } from './useOnboarding';
 
 /** The pages that stand beside the chat; the chat is a place of its own, not one of them. */
-type Page = 'dashboard' | 'memory' | 'suggestions' | 'glasshouse' | 'status' | 'settings';
+type Page =
+  | 'browser'
+  | 'dashboard'
+  | 'memory'
+  | 'suggestions'
+  | 'glasshouse'
+  | 'status'
+  | 'settings';
 
 // New chat comes first in the menu and is not a page, see `ChatMode`. Plan and Projects have no
 // real data yet, so they are not in the menu.
 const pages = [
+  { page: 'browser', icon: Compass, label: 'App.Browser' },
   { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
   { page: 'dashboard', icon: ChartColumn, label: 'App.Dashboard' },
   { page: 'memory', icon: Brain, label: 'App.Memory' },
@@ -60,19 +78,21 @@ const pages = [
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
 
 export function App(): ReactNode {
-  // A page is a piece of state: the app has no addresses to navigate to. The chat opens as the
-  // page itself, over the one that was open last, and goes to a column beside it when another
-  // page is chosen.
-  const [page, setPage] = useState<Page>('dashboard');
-  const [chatMode, setChatMode] = useState<ChatMode>('page');
+  // A page is a piece of state: the app has no addresses to navigate to. The app starts on the
+  // Browser page, with the chat in a column on its right; the chat becomes the page itself when
+  // New chat or a chat of Recents is chosen, and goes back to a column when another page is chosen.
+  const [page, setPage] = useState<Page>('browser');
+  const [chatMode, setChatMode] = useState<ChatMode>('side');
   // Counts the times the chat was asked to take the cursor.
   const [focusToken, setFocusToken] = useState(0);
   const [userName, setUserName] = useState('');
-  // Glasshouse opens with the sidebar collapsed each time; the other pages keep the person's choice.
+  // The Browser page and Glasshouse open with the sidebar collapsed each time, to give a web page
+  // the room; the other pages keep the person's choice.
   const [collapsed, setCollapsed] = useState(false);
-  const [glasshouseCollapsed, setGlasshouseCollapsed] = useState(true);
+  const [browserCollapsed, setBrowserCollapsed] = useState(true);
   const chatIsPage = chatMode === 'page';
-  const compact = page === 'glasshouse' && !chatIsPage ? glasshouseCollapsed : collapsed;
+  const ofWeb = (page === 'glasshouse' || page === 'browser') && !chatIsPage;
+  const compact = ofWeb ? browserCollapsed : collapsed;
   // The thing of Memory a suggestion's link opened; the sidebar's own Memory item opens the list.
   const [memoryThing, setMemoryThing] = useState<string | null>(null);
   // A ticket of the tracker is open in the browser window beside the page, which keeps its day, its
@@ -81,8 +101,8 @@ export function App(): ReactNode {
   const openPage = (target: Page): void => {
     setMemoryThing(null);
     setTicketOnPage(false);
-    if (target === 'glasshouse' && (page !== 'glasshouse' || chatIsPage)) {
-      setGlasshouseCollapsed(true);
+    if ((target === 'glasshouse' || target === 'browser') && (page !== target || chatIsPage)) {
+      setBrowserCollapsed(true);
     }
     setPage(target);
     // Glasshouse has the agent's chat of its own, so the app's chat steps out of its way.
@@ -118,8 +138,17 @@ export function App(): ReactNode {
   // The function keeps its identity: the answers of the chat are not drawn again for a new one.
   const openLinkNow = useRef<(address: string) => void>(() => undefined);
   openLinkNow.current = (address) => {
-    if (constructPage(address) === 'glasshouse') {
+    const target = constructPage(address);
+    if (target === 'glasshouse') {
       openPage('glasshouse');
+    } else if (target === null && !chatIsPage) {
+      // With the chat as a column the browser is the page beside it: the address opens there, and
+      // the chat stays on its right. With the chat as the page, the panel opens beside it.
+      void window.constructAgent.openInBrowser(address).then((opened) => {
+        if (opened) {
+          openPage('browser');
+        }
+      });
     } else {
       linkPanel.openAddress(address);
     }
@@ -132,8 +161,12 @@ export function App(): ReactNode {
   // page of the panel beside the chat, the tracker stays under the browser, which Back and Close
   // end.
   const openTicketOnPage = (address: string): void => {
-    openLink(address);
-    setTicketOnPage(constructPage(address) !== 'glasshouse');
+    if (constructPage(address) === 'glasshouse') {
+      openPage('glasshouse');
+      return;
+    }
+    linkPanel.openAddress(address);
+    setTicketOnPage(true);
   };
   const openTicketInPanel = (address: string): void => {
     linkPanel.openAddress(address, true);
@@ -155,6 +188,13 @@ export function App(): ReactNode {
   // read. Nothing is collected until the first step is answered; the end opens Memory.
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
   const onboarding = useOnboarding(consent.sources, consent.switchOn, status);
+  // The first-run walk-through is the chat's, and wants the room of a page.
+  const onboardingUp = consent.sources !== null;
+  useEffect(() => {
+    if (onboardingUp) {
+      setChatMode('page');
+    }
+  }, [onboardingUp]);
   const openMemory = (): void => {
     consent.done();
     openPage('memory');
@@ -261,11 +301,7 @@ export function App(): ReactNode {
           <SidebarToggle
             collapsed={compact}
             controls="sidebar"
-            onToggle={() =>
-              page === 'glasshouse' && !chatIsPage
-                ? setGlasshouseCollapsed(!compact)
-                : setCollapsed(!compact)
-            }
+            onToggle={() => (ofWeb ? setBrowserCollapsed(!compact) : setCollapsed(!compact))}
           />
         </SidebarHeader>
         <SidebarContent>
@@ -328,6 +364,8 @@ export function App(): ReactNode {
         {/* While a ticket is open beside the tracker the chat column gives its room to the window; it is only hidden. */}
         <ChatDock
           mode={ticketOpen ? 'closed' : chatMode}
+          // A web page of the Browser page has the chat on its right; the other pages have it on their left.
+          edge={page === 'browser' ? 'end' : 'start'}
           banner={banner}
           title={
             chat.state.conversations.find(
@@ -387,7 +425,7 @@ export function App(): ReactNode {
         {chatIsPage ? null : (
           <div className={styles.pageArea}>
             <PageFrame
-              layout={page === 'glasshouse' ? 'chat' : 'page'}
+              layout={page === 'glasshouse' || page === 'browser' ? 'chat' : 'page'}
               spacing="normal"
               width={
                 page === 'dashboard' ||
@@ -408,6 +446,8 @@ export function App(): ReactNode {
                   onOpenSettings={() => openPage('settings')}
                   onOpenLink={openTicketOnPage}
                 />
+              ) : page === 'browser' ? (
+                <WebBrowserPage />
               ) : page === 'glasshouse' ? (
                 <GlasshousePage />
               ) : page === 'suggestions' ? (
@@ -445,7 +485,8 @@ export function App(): ReactNode {
             ) : null}
           </div>
         )}
-        {chatMode === 'closed' && page !== 'glasshouse' && !ticketOpen ? (
+        {/* A web page is drawn over the window, so the bar would be under it: the shortcut opens the chat there. */}
+        {chatMode === 'closed' && page !== 'glasshouse' && page !== 'browser' && !ticketOpen ? (
           <AskBar onOpen={() => showChat('side')} />
         ) : null}
       </SidebarInset>

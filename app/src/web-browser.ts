@@ -1,0 +1,142 @@
+import type { Bounds, GlasshouseProblem, GoResult } from './glasshouse';
+import { hasExplicitScheme, typedAddress } from './glasshouse';
+import { LINK_PANEL_PERMISSIONS } from './link-panel';
+
+/**
+ * What the Browser page and the main process say to each other. The Browser page is the app's own
+ * web browser: tabs, an address bar, any site, and sessions that stay between runs. It has none of
+ * the Glasshouse page's restrictions, and it shares no storage with that page or with the link panel.
+ */
+
+/** One tab of the Browser page. */
+export interface WebBrowserTab {
+  readonly id: number;
+  /** The page's title, else its address; empty for a tab with no page yet. */
+  readonly title: string;
+}
+
+/** A page the person kept: the address it had, and the title it was kept with. */
+export interface Bookmark {
+  readonly title: string;
+  readonly url: string;
+}
+
+/** Where the bookmarks are kept. */
+export interface Bookmarks {
+  readonly list: () => readonly Bookmark[];
+  /** Keeps the page, or forgets it when it is kept already; a text that is not a web address changes nothing. */
+  readonly toggle: (address: string, title: string) => void;
+}
+
+export interface WebBrowserState {
+  /** The tabs, in order. There is always at least one. */
+  readonly tabs: readonly WebBrowserTab[];
+  /** The id of the tab shown; the rest of the state is this tab's. */
+  readonly activeTab: number;
+  /** The address the page is on, or the one it is going to. Empty for a tab with no page yet. */
+  readonly address: string;
+  readonly loading: boolean;
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+  readonly problem: GlasshouseProblem | null;
+  /** `true` for a moment after a page asked to download a file, which the browser does not save. */
+  readonly downloadRefused: boolean;
+  /**
+   * `true` while the page waits for a passkey or a security key: the window can use only a USB key
+   * that asks for no PIN, so the page says what else it cannot do and offers the system browser.
+   */
+  readonly passkeyWaiting: boolean;
+  /** The address that "Open in system browser" gives the system browser; see `outsideAddress`. */
+  readonly outsideAddress: string;
+  /** The pages the person kept, oldest first. */
+  readonly bookmarks: readonly Bookmark[];
+}
+
+export interface WebBrowserApi {
+  /** Shows the active tab's page in this box; a tab with no page yet shows nothing there. */
+  readonly showBrowser: (bounds: Bounds) => Promise<WebBrowserState>;
+  /** Takes the pages off the window; they keep running. */
+  readonly hideBrowser: () => Promise<void>;
+  /** Opens what the person typed in the active tab: a web address, or else a search. */
+  readonly goBrowser: (address: string) => Promise<GoResult>;
+  /** Keeps the page of this address under the title it has now, or forgets it when it is kept already. */
+  readonly toggleBookmark: (address: string) => Promise<void>;
+  /**
+   * Opens a web address that something else asked for (a link of a chat answer): in the active tab
+   * when it has no page yet, else in a new tab. `false` when it is not a web address.
+   */
+  readonly openInBrowser: (address: string) => Promise<boolean>;
+  readonly stepBrowser: (step: 'back' | 'forward' | 'reload') => Promise<void>;
+  /** Adds a tab with no page and shows it. */
+  readonly newBrowserTab: () => Promise<void>;
+  readonly selectBrowserTab: (id: number) => Promise<void>;
+  /** Closes a tab, with its page; the last tab stays, with no page. */
+  readonly closeBrowserTab: (id: number) => Promise<void>;
+  readonly getBrowser: () => Promise<WebBrowserState>;
+  /** The listener gets every change of the state; the result stops it. */
+  readonly onBrowserState: (listener: (state: WebBrowserState) => void) => () => void;
+}
+
+export const WEB_BROWSER_SHOW_CHANNEL = 'web-browser:show';
+export const WEB_BROWSER_HIDE_CHANNEL = 'web-browser:hide';
+export const WEB_BROWSER_GO_CHANNEL = 'web-browser:go';
+export const WEB_BROWSER_OPEN_CHANNEL = 'web-browser:open';
+export const WEB_BROWSER_BOOKMARK_CHANNEL = 'web-browser:bookmark';
+export const WEB_BROWSER_STEP_CHANNEL = 'web-browser:step';
+export const WEB_BROWSER_NEW_TAB_CHANNEL = 'web-browser:new-tab';
+export const WEB_BROWSER_SELECT_TAB_CHANNEL = 'web-browser:select-tab';
+export const WEB_BROWSER_CLOSE_TAB_CHANNEL = 'web-browser:close-tab';
+export const WEB_BROWSER_GET_CHANNEL = 'web-browser:get';
+export const WEB_BROWSER_STATE_CHANNEL = 'web-browser:state';
+
+/** The session of the pages: their own storage, kept on disk, apart from the app's, Glasshouse's and the link panel's. */
+export const WEB_BROWSER_PARTITION = 'persist:browser';
+
+/**
+ * What a page may do without a prompt: the link panel's own set. The Browser page has no prompt to
+ * ask with either, so every other permission is refused.
+ */
+export const WEB_BROWSER_PERMISSIONS: ReadonlySet<string> = LINK_PANEL_PERMISSIONS;
+
+/** The state of a browser that has not been opened: one tab with no page. */
+export const blankBrowser: WebBrowserState = {
+  tabs: [{ id: 1, title: '' }],
+  activeTab: 1,
+  address: '',
+  loading: false,
+  canGoBack: false,
+  canGoForward: false,
+  problem: null,
+  downloadRefused: false,
+  passkeyWaiting: false,
+  outsideAddress: '',
+  bookmarks: [],
+};
+
+/** The search engine a text that is not an address goes to; the text follows, encoded. */
+export const SEARCH_ADDRESS = 'https://duckduckgo.com/?q=';
+
+/**
+ * The web address that what the person typed opens, or `null` when it opens nothing. A text with a
+ * scheme of its own is an address or nothing (`file:`, `javascript:` and `mailto:` are never
+ * searched for). One with no scheme is an address when it is one word that has a dot or a port in
+ * it (`example.com/docs`, `localhost:3000`), and a search otherwise, as in any browser.
+ */
+export function browserTarget(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const text = raw.trim();
+  if (text === '') {
+    return null;
+  }
+  if (hasExplicitScheme(text)) {
+    return typedAddress(text);
+  }
+  const host = /^[^\s/?#]*/.exec(text)?.[0] ?? '';
+  const oneWord = !/\s/.test(text);
+  if (oneWord && (host.includes('.') || host.includes(':') || host.toLowerCase() === 'localhost')) {
+    return typedAddress(text);
+  }
+  return typedAddress(`${SEARCH_ADDRESS}${encodeURIComponent(text)}`);
+}

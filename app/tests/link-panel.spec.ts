@@ -77,6 +77,12 @@ test('a link of an answer opens beside the chat, which keeps what is typed and s
   await expect(input(page)).toBeEditable();
   expect(await outside()).toEqual([]);
   expect(await windows(app)).toBe(1);
+  // The page is on the left and the chat on its right, as on the Browser page.
+  const [panelBox, chatBox] = await Promise.all([
+    panel(page).boundingBox(),
+    page.locator('#chat-input').boundingBox(),
+  ]);
+  expect((panelBox?.x ?? Infinity) + (panelBox?.width ?? 0)).toBeLessThanOrEqual(chatBox?.x ?? 0);
   await screenshotWindowBothThemes(app, page, 'link-panel-open');
 
   // The chat sends with the page open, and the page stays where it is.

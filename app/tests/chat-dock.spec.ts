@@ -8,9 +8,10 @@ const askBar = (page: Page) => page.locator('#ask-bar textarea');
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Pages' });
 const shortcut = process.platform === 'darwin' ? 'Meta+j' : 'Control+j';
 
-test('the sidebar has New chat first, then Glasshouse and the pages in their order', async ({ page }) => {
+test('the sidebar has New chat first, then Browser, Glasshouse and the pages in their order', async ({ page }) => {
   await expect(sidebar(page).getByRole('list').first().getByRole('button')).toHaveText(['New chat']);
   await expect(sidebar(page).getByRole('list').nth(1).getByRole('button')).toHaveText([
+    'Browser',
     'Glasshouse',
     'My tracker',
     'Memory',
@@ -33,6 +34,7 @@ test('the empty chat greets the person by name at the hour of the day, and asks 
   ] as const) {
     await page.clock.setFixedTime(new Date(2026, 11, 5, hour, 0, 0));
     await page.reload();
+    await page.locator('#chat-new').click();
     await expect(title).toHaveText(name === '' ? 'What can I help with?' : `${greeting}, ${name}`);
   }
 });
