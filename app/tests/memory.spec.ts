@@ -148,20 +148,33 @@ test('the cards of one row of Projects are as tall as the tallest, and what each
       expect(one.box?.y, one.name).toBeCloseTo(first?.box?.y ?? 0, 0);
       expect(one.box?.height, one.name).toBeCloseTo(first?.box?.height ?? 0, 0);
     }
-    // The card that has no avatars at its foot ends with its last step: the box stands on the
-    // padding of the card, and the room a taller neighbour gives is above it, not under it.
+    // The boxes with the last step stand level across the row, whether a neighbour has people
+    // under its box or not, and a card that has no people ends a person's height under its box,
+    // not a gap that reaches to the top of the card.
     const atlas = row.find((one) => one.name === 'Atlas rollout');
     const onboarding = row.find((one) => one.name === 'Construct Browser onboarding');
-    expect(atlas?.box?.height).toBeGreaterThan(0);
-    expect(onboarding?.last).not.toBeNull();
+    expect(atlas?.last, 'the last step of Atlas').not.toBeNull();
+    expect(onboarding?.last, 'the last step of onboarding').not.toBeNull();
+    expect(atlas?.last?.y).toBeCloseTo(onboarding?.last?.y ?? 0, 0);
+    expect(atlas?.last?.height).toBeCloseTo(onboarding?.last?.height ?? 0, 0);
+    const room = (one: typeof atlas): number =>
+      (one?.box?.y ?? 0) +
+      (one?.box?.height ?? 0) -
+      ((one?.last?.y ?? 0) + (one?.last?.height ?? 0));
     const padding = await card(page, 'Atlas rollout').evaluate((element) =>
       Number.parseFloat(getComputedStyle(element).paddingBottom),
     );
-    const under =
-      (atlas?.box?.y ?? 0) +
-      (atlas?.box?.height ?? 0) -
-      ((atlas?.last?.y ?? 0) + (atlas?.last?.height ?? 0));
-    expect(under, 'the room under the last step').toBeLessThanOrEqual(padding + 1);
+    expect(room(atlas), 'the room under the last step of Atlas').toBeCloseTo(room(onboarding), 0);
+    expect(room(atlas), 'the room under the last step of Atlas').toBeLessThanOrEqual(padding + 56);
+    // What a card says stands under its head, whatever the neighbours hold: the badges of the
+    // card with no description follow its title, they do not wait for a description.
+    const gapAfterTitle = async (name: string): Promise<number> =>
+      card(page, name).evaluate((element) => {
+        const title = element.querySelector('h3')?.getBoundingClientRect();
+        const text = element.querySelector('p')?.getBoundingClientRect();
+        return (text?.y ?? Number.NaN) - ((title?.y ?? Number.NaN) + (title?.height ?? Number.NaN));
+      });
+    expect(await gapAfterTitle('Q1 roadmap')).toBeCloseTo(await gapAfterTitle('Atlas rollout'), 0);
     await screenshotBothThemes(page, 'memory-projects-grid');
 
     // The half of a screen, the narrowest the window goes: the cards make fewer columns, each row

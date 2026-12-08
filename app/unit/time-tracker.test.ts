@@ -152,6 +152,28 @@ describe('the tasks of the Time tracker', () => {
     expect(rows[0]).toMatchObject({ name: 'MOB-214', project: 'Mobile app' });
   });
 
+  it('gives a ticket row the address its tasks share, and none when they have two', () => {
+    const at = (name: string, ticket: string, ticketUrl: string, minutes: number): GroupMinutes => {
+      const one = row(name, 'p', 'Development', ticket, minutes);
+      return { ...one, task: one.task === undefined ? undefined : { ...one.task, ticketUrl } };
+    };
+    const groups = [
+      at('A', 'WEB-1', 'https://a.example/issue/WEB-1', 30),
+      at('B', 'WEB-1', '', 20),
+      at('C', 'WEB-2', 'https://a.example/issue/WEB-2', 20),
+      at('D', 'WEB-2', 'https://b.example/browse/WEB-2', 10),
+      at('E', 'WEB-3', '', 10),
+    ];
+    const rows = spentRows(tasksOf(groups, 90), 'ticket');
+    const urlOf = (name: string): string | undefined =>
+      rows.find((one) => one.name === name)?.ticketUrl;
+    // The tasks that know the address give it to the row, the tasks that do not leave it as it is.
+    expect(urlOf('WEB-1')).toBe('https://a.example/issue/WEB-1');
+    // Two addresses are two trackers' tickets in one row: it opens neither.
+    expect(urlOf('WEB-2')).toBe('');
+    expect(urlOf('WEB-3')).toBe('');
+  });
+
   it('colours each row of the bar in turn, and the time that belongs to nothing in the neutral one', () => {
     const tasks = tasksOf(sample, total);
     const byProject = spentRows(tasks, 'project');

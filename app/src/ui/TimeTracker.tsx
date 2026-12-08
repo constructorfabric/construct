@@ -182,6 +182,16 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                             ? t('TimeTracker.Unassigned')
                             : row.label;
                       const linked = by === 'ticket' && row.ticketUrl !== '';
+                      // Under the name: the project of a ticket, or how many tasks the row adds up.
+                      const note =
+                        by === 'ticket'
+                          ? row.project
+                          : t(
+                              row.tasks === 1 ? 'TimeTracker.Tasks.One' : 'TimeTracker.Tasks.Many',
+                              {
+                                count: row.tasks,
+                              },
+                            );
                       return (
                         <li key={row.name} className={styles.spentRow}>
                           <span
@@ -210,15 +220,8 @@ export function TimeSpentCard(props: TrackerProps): ReactNode {
                             >
                               {shown}
                             </button>
-                            <span className={styles.spentSub}>
-                              {by === 'ticket'
-                                ? row.project
-                                : t(
-                                    row.tasks === 1
-                                      ? 'TimeTracker.Tasks.One'
-                                      : 'TimeTracker.Tasks.Many',
-                                    { count: row.tasks },
-                                  )}
+                            <span className={styles.spentSub} title={note}>
+                              {note}
                             </span>
                           </span>
                           <span className={styles.spentNumber}>
@@ -387,6 +390,7 @@ export function TaskListCard(props: TrackerProps): ReactNode {
                                 className={
                                   task.ticketUrl === '' ? styles.ticketText : styles.ticketLink
                                 }
+                                title={task.ticket}
                                 aria-label={
                                   task.ticketUrl === ''
                                     ? t('TimeTracker.Ticket.Open', { name: task.ticket })

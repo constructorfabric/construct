@@ -615,6 +615,20 @@ test('the ticket id of the task list is a control of its own: it opens beside th
       await expect(tasks.nth(1).getByRole('button')).toHaveText(['Draft Q1 roadmap', 'PLAN-31']);
       await expect(tasks.nth(4).getByRole('button')).toHaveText(['Interview two designers']);
       await expect(panel(page)).toHaveCount(0);
+      // And it looks like one: the dotted line says so where the text around it has none, and it
+      // has the name in a tooltip.
+      const unlinked = tasks.nth(1).getByRole('button', { name: 'Open the sessions of PLAN-31' });
+      expect(
+        await unlinked.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return {
+            line: style.textDecorationLine,
+            style: style.textDecorationStyle,
+            cursor: style.cursor,
+          };
+        }),
+      ).toEqual({ line: 'underline', style: 'dotted', cursor: 'pointer' });
+      await expect(unlinked).toHaveAttribute('title', 'PLAN-31');
 
       // The keyboard reaches it: Tab leaves the name for the id, Enter opens the ticket.
       await tasks
@@ -1155,8 +1169,15 @@ const longNames: readonly Task[] = [
 interface EntryBoxes {
   readonly cell: Box;
   readonly dot: Box;
+  /** The column the name and its note stand in. */
+  readonly column: Box;
   readonly name: Box;
   readonly number: Box;
+  /** The width of the text of the name, and of the number, as drawn. */
+  readonly nameText: number;
+  readonly numberText: number;
+  /** The note under the name: its text, its tooltip, and whether it is cut. */
+  readonly note: { readonly text: string; readonly title: string; readonly cut: boolean };
   /** The height of one line of the name. */
   readonly line: number;
   readonly lines: number;
@@ -1182,11 +1203,27 @@ async function legendBoxes(page: Page): Promise<EntryBoxes[]> {
       };
       const name = entry.querySelector('button');
       const line = Number.parseFloat(name === null ? '' : getComputedStyle(name).lineHeight);
+      const textWidth = (element: Element | null): number => {
+        const range = document.createRange();
+        if (element !== null) {
+          range.selectNodeContents(element);
+        }
+        return range.getBoundingClientRect().width;
+      };
+      const note = entry.querySelector<HTMLElement>('span[title]');
       return {
         cell: box(entry),
         dot: box(entry.querySelector('[aria-hidden="true"]')),
+        column: box(entry.children[1] ?? null),
         name: box(name),
         number: box(entry.lastElementChild),
+        nameText: textWidth(name),
+        numberText: textWidth(entry.lastElementChild),
+        note: {
+          text: note?.textContent ?? '',
+          title: note?.title ?? '',
+          cut: note === null ? false : note.scrollWidth > note.clientWidth,
+        },
         line,
         lines: Math.round(box(name).height / line),
       };
@@ -1206,11 +1243,25 @@ function expectLegendGrid(entries: readonly EntryBoxes[]): void {
     expect(entry.name.x + entry.name.width, 'the name').toBeLessThanOrEqual(entry.number.x + 1);
     // A long name wraps or is cut at two lines: it never takes the cell over.
     expect(entry.lines, 'the lines of the name').toBeLessThanOrEqual(2);
-    // The number ends where the cell ends.
+    // The number ends where the cell ends, and its column is as wide as the number: the name has
+    // the rest of the cell, none of it held back for a number that is longer than this one.
     expect(
       Math.abs(entry.number.x + entry.number.width - (entry.cell.x + entry.cell.width)),
       'the number edge',
     ).toBeLessThanOrEqual(1);
+    expect(entry.number.width - entry.numberText, 'the room of the number').toBeLessThanOrEqual(1);
+    expect(entry.number.x - (entry.column.x + entry.column.width), 'the gap').toBeLessThanOrEqual(
+      9,
+    );
+    // The name is as wide as its text, or as its column when it wraps: its click and its focus
+    // ring are its own, not the whole column's.
+    expect(entry.name.width, 'the width of the name').toBeLessThanOrEqual(
+      Math.max(entry.nameText + 1, entry.lines > 1 ? entry.column.width : 0),
+    );
+    // A note that is cut says in full what it is.
+    if (entry.note.cut) {
+      expect(entry.note.title, 'the tooltip of a cut note').toBe(entry.note.text);
+    }
   }
   // The cells of one column are as wide as each other and the same distance from its edges: the
   // name and the number begin at the same x in every cell, so the entries read as a table.
@@ -1226,8 +1277,6 @@ function expectLegendGrid(entries: readonly EntryBoxes[]): void {
         (column[0]?.name.x ?? 0) - (column[0]?.cell.x ?? 0),
         0,
       );
-      expect(entry.name.width).toBeCloseTo(column[0]?.name.width ?? 0, 0);
-      expect(entry.number.width).toBeCloseTo(column[0]?.number.width ?? 0, 0);
     }
   }
   // The cells of one row are as tall as each other.

@@ -728,25 +728,34 @@
   min-width: 0;
 }
 
+/*
+ * Each card is four rows of the grid it stands in: the head, the text, the box with the last step
+ * and the people. The cards of one row share those rows, so they are as tall as the tallest and
+ * what they hold stands level: the boxes line up whether a neighbour has people under its box or
+ * not, and a row that no card of the row uses has no height.
+ */
 .memoryCards {
+  column-gap: var(--space-4);
   display: grid;
-  gap: var(--space-4);
   grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
-  /* The cards of one row are as tall as the tallest of them: a short card does not end above its neighbour. */
-  align-items: stretch;
   margin-top: var(--space-4);
 }
 
-.thingCard {
+.memoryCards > .thingCard {
+  display: grid;
+  gap: 0;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+  margin-bottom: var(--space-4);
   min-width: 0;
 }
 
-/* What the card holds fills it, so that the box at its foot stands at the same place in every card of a row. */
 .cardInner {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
   min-height: 0;
+  min-width: 0;
 }
 
 .thingCardOpen {
@@ -824,11 +833,23 @@
   white-space: nowrap;
 }
 
+.cardHead {
+  grid-row: 1;
+}
+
+/* The rows of the body are the last three of the card. */
 .cardBody {
+  display: grid;
+  grid-row: 2 / span 3;
+  grid-template-rows: subgrid;
+}
+
+/* The description and the badges stand together under the head, whatever the neighbours hold. */
+.cardText {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: var(--space-3);
+  grid-row: 1;
 }
 
 .cardSummary {
@@ -859,13 +880,16 @@
   border-radius: var(--radius-md);
   display: grid;
   gap: var(--space-1);
-  margin: auto 0 0;
+  grid-row: 2;
+  margin: var(--space-3) 0 0;
   overflow-wrap: anywhere;
   padding: var(--space-2) var(--space-3);
 }
 
 .cardPeople {
+  grid-row: 3;
   justify-self: start;
+  margin-top: var(--space-3);
 }
 
 .mark_overdue,
@@ -1091,15 +1115,14 @@
 /*
  * The Time tracker: time spent by project, activity or ticket, and the list of tasks. The legend of
  * the bar, the rows of tasks and the rows of activities keep one rhythm: a row has the same space
- * above and below it, and the number of a row stands in a column of one width, flush to the right
- * edge, so that the names of every row wrap at the same place whatever the number says.
+ * above and below it, and the number of a row stands flush to the right edge in a column as wide as
+ * it is, so the name has all the rest of the row.
  */
 .spent,
 .taskList,
 .activities {
   --tracker-row-space: var(--space-3);
   --tracker-gap: var(--space-4);
-  --tracker-number: 7.5rem;
 }
 
 .spent {
@@ -1166,7 +1189,7 @@
   align-items: start;
   display: grid;
   gap: var(--space-2);
-  grid-template-columns: 10px minmax(0, 1fr) minmax(var(--tracker-number), max-content);
+  grid-template-columns: 10px minmax(0, 1fr) max-content;
   line-height: 1.4;
 }
 
@@ -1185,13 +1208,16 @@
   min-width: 0;
 }
 
-/* The name wraps at two lines and ends in an ellipsis after them. */
+/* The name wraps at two lines and ends in an ellipsis after them. It is as wide as its text, so
+   the click and the ring of the focus are the text's, not the whole column's. */
 .spentName > .rowName,
 .spentName > .ticketLink {
   -webkit-box-orient: vertical;
+  align-self: flex-start;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+  max-width: 100%;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
@@ -1246,7 +1272,8 @@
   text-decoration-thickness: 2px;
 }
 
-/* The id of a ticket that has no address reads as the text around it and opens its sessions. */
+/* The id of a ticket that has no address keeps the colour of the text around it and opens its
+   sessions: the dotted line under it says it is a control, and turns solid on hover. */
 .ticketText {
   background: none;
   border: 0;
@@ -1255,10 +1282,12 @@
   font: inherit;
   padding: 0;
   text-align: start;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
 }
 
 .ticketText:hover {
-  text-decoration: underline;
+  text-decoration-style: solid;
 }
 
 .rowName:focus-visible,
@@ -1305,7 +1334,7 @@
   border-top: 1px solid var(--border);
   display: grid;
   gap: var(--tracker-gap);
-  grid-template-columns: minmax(0, 1fr) minmax(5rem, max-content);
+  grid-template-columns: minmax(0, 1fr) max-content;
   padding-block: var(--tracker-row-space);
 }
 
@@ -1371,7 +1400,7 @@
   border-top: 1px solid var(--border);
   display: grid;
   gap: var(--tracker-gap);
-  grid-template-columns: minmax(0, 1fr) minmax(5rem, max-content);
+  grid-template-columns: minmax(0, 1fr) max-content;
   padding-block: var(--tracker-row-space);
 }
 
