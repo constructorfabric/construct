@@ -111,7 +111,7 @@ final class Composition: ObservableObject {
         if arguments.contains("--design-shots"), !arguments.contains("--design-shots-nothing") {
             let sample = SyncRecord(
                 computer: "sample", resetMarker: nil, factsToken: nil, chatsToken: nil, dashboardToken: "sample",
-                zone: TimeZone.current.identifier, firstCopyDone: true, syncedAt: nil
+                suggestionsToken: nil, zone: TimeZone.current.identifier, firstCopyDone: true, syncedAt: nil
             )
             return { sample }
         }
