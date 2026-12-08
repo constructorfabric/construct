@@ -1498,6 +1498,73 @@ mod tests {
         assert_eq!(found.base().as_deref(), Some("https://other.example"));
     }
 
+    /// The trackers of one person, with the names made up: a `YouTrack`, a GitHub and a GitLab with an
+    /// address each, and five records the setup wrote that name no product and have no address. The
+    /// projects of the `YouTrack` and of the GitLab are named from the same key.
+    const MANY_TRACKERS: &str = r#"{"trackers": [
+            {"name": "Tracker Y", "kind": "YouTrack", "url": "https://track.example"},
+            {"name": "Tracker H", "kind": "GitHub", "url": "https://github.com/org/repo"},
+            {"name": "Tracker L", "kind": "GitLab", "url": "https://git.example"},
+            {"name": "Coordination board", "kind": "coordination and bot review tracker"},
+            {"name": "Linear board", "kind": "issue tracker"},
+            {"name": "Course board", "kind": "local teaching tracker"},
+            {"name": "Checklist", "kind": "onboarding/checklist tracker"},
+            {"name": "Drafts", "kind": "email draft and coordination tracker"}
+        ],
+        "mappings": [
+            {"tracker": "Tracker Y", "project": "PLAT Platform", "folders": ["platform"]},
+            {"tracker": "Tracker Y", "project": "PLAT docs", "folders": ["docs"]},
+            {"tracker": "Tracker Y", "project": "PLAT mobile", "folders": ["mobile"]},
+            {"tracker": "Tracker Y", "project": "OPS Operations", "folders": ["ops"]},
+            {"tracker": "Tracker H", "project": "Assistant repo", "folders": ["assistant"]},
+            {"tracker": "Tracker H", "project": "Site repo", "folders": ["site"]},
+            {"tracker": "Tracker L", "project": "PLAT mirror", "folders": ["mirror"]},
+            {"tracker": "Tracker L", "project": "PLAT tools", "folders": ["tools"]},
+            {"tracker": "Tracker L", "project": "Lab", "folders": ["lab"]},
+            {"tracker": "Linear board", "project": "Integrations", "folders": ["bank"]},
+            {"tracker": "Course board", "project": "Algebra", "folders": ["algebra"]},
+            {"tracker": "Course board", "project": "Geometry", "folders": ["geometry"]},
+            {"tracker": "Course board", "project": "Logic", "folders": ["logic"]},
+            {"tracker": "Checklist", "project": "Onboarding", "folders": ["onboarding"]},
+            {"tracker": "Drafts", "project": "Letters", "folders": ["letters"]}
+        ]}"#;
+
+    #[test]
+    fn the_ids_and_the_labels_of_sessions_stay_as_they_were_with_many_trackers() {
+        // The stored ticket and project of a session are made from these, and a new version of the
+        // agent must not give an old session another one.
+        let found = parse(MANY_TRACKERS);
+        let assigned = |folder: &str, branch: &str| {
+            let a = found.assign(folder, branch, &[]);
+            (a.ticket, a.area)
+        };
+        let pair = |ticket: &str, area: &str| (ticket.to_owned(), area.to_owned());
+        // The key of the YouTrack's projects is named by the GitLab's projects too, but the issues
+        // of a GitLab are numbers: the ticket is not told apart by a tracker, nor the project.
+        assert_eq!(
+            assigned("/w/platform", "PLAT-12-x"),
+            pair("PLAT-12", "PLAT Platform")
+        );
+        assert_eq!(assigned("/w/docs", "PLAT-3"), pair("PLAT-3", "PLAT docs"));
+        assert_eq!(
+            assigned("/w/mirror", "PLAT-4"),
+            pair("PLAT-4", "PLAT mirror")
+        );
+        assert_eq!(assigned("/w/ops", "OPS-1"), pair("OPS-1", "OPS Operations"));
+        // No tracker has a project that is the bare key, so no id is another tracker's: the plain
+        // rules take it, as they did before.
+        assert_eq!(
+            assigned("/w/assistant", "PLAT-5"),
+            pair("PLAT-5", "Assistant repo")
+        );
+        assert_eq!(assigned("/w/lab", "OPS-9"), pair("OPS-9", "Lab"));
+        // A key no tracker has is no claim, and a folder tied to none takes the id of any tracker.
+        assert_eq!(assigned("/w/lab", "ZZ-1"), pair("ZZ-1", "Lab"));
+        assert_eq!(assigned("/w/elsewhere", "PLAT-6"), pair("PLAT-6", ""));
+        // The records that name no product and have no address are trackers like the others.
+        assert_eq!(assigned("/w/bank", "INT-2"), pair("INT-2", "Integrations"));
+    }
+
     #[test]
     fn a_half_written_file_is_not_findings() {
         assert!(Findings::try_parse("{\"mappings\": [").is_none());
