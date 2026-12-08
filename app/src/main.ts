@@ -62,7 +62,6 @@ import {
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
 import {
-  PROCTOR_GO_CHANNEL,
   PROCTOR_HIDE_CHANNEL,
   PROCTOR_SHOW_CHANNEL,
   PROCTOR_STEP_CHANNEL,
@@ -403,7 +402,6 @@ function startApp(): void {
     ipcMain.handle(PROCTOR_HIDE_CHANNEL, () => {
       proctor.hide();
     });
-    ipcMain.handle(PROCTOR_GO_CHANNEL, (_event, address: unknown) => proctor.go(address));
     ipcMain.handle(PROCTOR_STEP_CHANNEL, (_event, step: unknown) => {
       proctor.step(step);
     });

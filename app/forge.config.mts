@@ -95,6 +95,11 @@ const config: ForgeConfig = {
           target: 'main',
         },
         {
+          entry: 'src/proctor-page-preload.ts',
+          config: 'vite.preload.config.mts',
+          target: 'preload',
+        },
+        {
           entry: 'src/preload.ts',
           config: 'vite.preload.config.mts',
           target: 'preload',

@@ -1,5 +1,4 @@
-import { typedAddress } from './glasshouse';
-import type { BlockedAction, Bounds, GlasshouseProblem, GoResult, ScreenshotMode } from './glasshouse';
+import type { BlockedAction, Bounds, GlasshouseProblem, ScreenshotMode } from './glasshouse';
 
 /**
  * What the Proctor page and the main process say to each other. The page itself works exactly
@@ -13,43 +12,56 @@ import type { BlockedAction, Bounds, GlasshouseProblem, GoResult, ScreenshotMode
 export interface ProctorState {
   readonly address: string;
   readonly loading: boolean;
-  readonly canGoBack: boolean;
-  readonly canGoForward: boolean;
-  /** `true` when nothing has been opened yet: no deep link, no manual address. */
-  readonly noStartAddress: boolean;
   readonly problem: GlasshouseProblem | null;
   readonly screenshot: ScreenshotMode;
-  readonly waiting: boolean;
   readonly blocked: BlockedAction | null;
 }
 
 export interface ProctorApi {
   readonly showProctor: (bounds: Bounds) => Promise<ProctorState>;
   readonly hideProctor: () => Promise<void>;
-  readonly goProctor: (address: string) => Promise<GoResult>;
-  readonly stepProctor: (step: 'back' | 'forward' | 'reload' | 'continue') => Promise<void>;
+  readonly stepProctor: (step: 'reload') => Promise<void>;
   readonly onProctorState: (listener: (state: ProctorState) => void) => () => void;
   readonly onProctorRequested: (listener: () => void) => () => void;
 }
 
 export const PROCTOR_SHOW_CHANNEL = 'proctor:show';
 export const PROCTOR_HIDE_CHANNEL = 'proctor:hide';
-export const PROCTOR_GO_CHANNEL = 'proctor:go';
 export const PROCTOR_STEP_CHANNEL = 'proctor:step';
 export const PROCTOR_STATE_CHANNEL = 'proctor:state';
 export const PROCTOR_REQUESTED_CHANNEL = 'proctor:requested';
 export const PROCTOR_TAKE_REQUEST_CHANNEL = 'proctor:take-request';
 
-/** The environment variable with the address the page opens on its own, if any. Empty, and it opens none. */
-export const PROCTOR_START_ADDRESS_VARIABLE = 'CONSTRUCT_PROCTOR_URL';
-
-/** The session of the page: its own storage, kept on disk, apart from Glasshouse's and the app's. */
+/** Separate persistent storage for the exam page. */
 export const PROCTOR_PARTITION = 'persist:proctor';
-
-/**
- * The start address: the environment's, when it is a web address. `null` when it is unset or not
- * one, which leaves the page empty until a deep link or the person's own address opens it.
- */
-export function proctorStartAddress(env: Readonly<Record<string, string | undefined>>): string | null {
-  return typedAddress(env[PROCTOR_START_ADDRESS_VARIABLE]);
-}
+export const PROCTOR_NATIVE_GET_OS_CHANNEL = 'proctor:native:getOS';
+export const PROCTOR_NATIVE_GET_OS_SYNC_CHANNEL = 'proctor:native:getOSSync';
+export const PROCTOR_NATIVE_GET_OS_ARCHITECTURE_CHANNEL = 'proctor:native:getOSArchitecture';
+export const PROCTOR_NATIVE_GET_DESKTOP_APP_VERSION_CHANNEL = 'proctor:native:getDesktopAppVersion';
+export const PROCTOR_NATIVE_GET_APP_TYPE_CHANNEL = 'proctor:native:getAppType';
+export const PROCTOR_NATIVE_IS_ONE_DISPLAY_CHANNEL = 'proctor:native:isOneDisplay';
+export const PROCTOR_NATIVE_GET_SOURCES_FOR_DESKTOP_MEDIA_CHANNEL =
+  'proctor:native:getSourcesForDesktopMedia';
+export const PROCTOR_NATIVE_GET_SCREEN_RECORDING_PERMISSION_CHANNEL =
+  'proctor:native:getScreenRecordingPermission';
+export const PROCTOR_NATIVE_OPEN_SCREEN_RECORDING_SETTINGS_CHANNEL =
+  'proctor:native:openScreenRecordingSettings';
+export const PROCTOR_NATIVE_OPEN_ACCESSIBILITY_SETTINGS_CHANNEL =
+  'proctor:native:openAccessibilitySettings';
+export const PROCTOR_NATIVE_OPEN_PRIVACY_SETTINGS_CHANNEL = 'proctor:native:openPrivacySettings';
+export const PROCTOR_NATIVE_IS_ACCESSIBILITY_PERMISSIONS_GAINED_CHANNEL =
+  'proctor:native:isAccessibilityPermissionsGained';
+export const PROCTOR_NATIVE_DETECT_VIRTUAL_ENVIRONMENT_CHANNEL =
+  'proctor:native:detectVirtualEnvironment';
+export const PROCTOR_NATIVE_GET_FORBIDDEN_PROCESSES_CHANNEL =
+  'proctor:native:getForbiddenProcesses';
+export const PROCTOR_NATIVE_KILL_PROCESSES_CHANNEL = 'proctor:native:killProcesses';
+export const PROCTOR_NATIVE_GET_USB_DEVICES_CHANNEL = 'proctor:native:getUsbDevices';
+export const PROCTOR_NATIVE_DISABLE_HOTKEYS_CHANNEL = 'proctor:native:disableHotkeys';
+export const PROCTOR_NATIVE_ENABLE_HOTKEYS_CHANNEL = 'proctor:native:enableHotkeys';
+export const PROCTOR_NATIVE_APPLY_HIGH_SECURITY_SCREEN_FEATURES_CHANNEL =
+  'proctor:native:applyHighSecurityScreenFeatures';
+export const PROCTOR_NATIVE_DISABLE_HIGH_SECURITY_SCREEN_FEATURES_CHANNEL =
+  'proctor:native:disableHighSecurityScreenFeatures';
+export const PROCTOR_NATIVE_IS_SECURITY_LEVEL_SUPPORTED_CHANNEL =
+  'proctor:native:isSecurityLevelSupported';

@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { registerProctorNative } from './proctor-native';
 import { app } from 'electron';
 import type { BrowserWindow, WebContents } from 'electron';
 import { BrowserPage, isBounds } from './browser-view';
@@ -12,10 +14,9 @@ import {
   refusedShortcut,
   screenshotModeOf,
   glasshouseUserAgent,
-  typedAddress,
 } from './glasshouse';
 import type { BlockedAction, GoResult } from './glasshouse';
-import { PROCTOR_PARTITION, PROCTOR_REQUESTED_CHANNEL, PROCTOR_STATE_CHANNEL, proctorStartAddress } from './proctor';
+import { PROCTOR_PARTITION, PROCTOR_REQUESTED_CHANNEL, PROCTOR_STATE_CHANNEL } from './proctor';
 import type { ProctorState } from './proctor';
 
 /**
@@ -23,14 +24,13 @@ import type { ProctorState } from './proctor';
  * reached from its own entry in the side menu instead of Glasshouse's. Camera, microphone and a
  * share of the screen go only to a trusted origin (`glasshouse-trust.ts`), the same allowlist
  * Glasshouse uses; any other address gets none, print or developer tools. A link
- * (`construct://proctor?url=<address>`) opens it directly; the address bar is the backup, for
- * when no link reached the app wrapped this way.
+ * (`construct://proctor?url=<address>`) is the only way to start an exam.
  */
 export class ProctorView {
   private readonly page: BrowserPage;
   private bounds: unknown = null;
   private closedAt: string | null = null;
-  private pendingStart: string | null = null;
+  private nativeContents: WebContents | null = null;
   private requested: string | null = null;
   private requestPending = false;
   private readonly trusted: readonly string[];
@@ -45,7 +45,7 @@ export class ProctorView {
 
   constructor(
     private readonly window: () => BrowserWindow | null,
-    private readonly env: Readonly<Record<string, string | undefined>>,
+    env: Readonly<Record<string, string | undefined>>,
     private readonly platform: NodeJS.Platform,
     captureAllowed: boolean,
     packagedTrusted = '',
@@ -55,6 +55,7 @@ export class ProctorView {
     this.screen = new ScreenGuard(this.screenshot);
     this.page = new BrowserPage(window, {
       partition: PROCTOR_PARTITION,
+      preload: path.join(__dirname, 'proctor-page-preload.cjs'),
       userAgent: (base) => glasshouseUserAgent(base, app.getVersion()),
       permissions: new Set(),
       refuseClientCertificates: false,
@@ -80,16 +81,17 @@ export class ProctorView {
         this.publish();
       },
     });
+    registerProctorNative(() => this.nativeContents, this.window);
   }
 
   state(): ProctorState {
     const navigation = this.page.navigation();
     return {
-      ...navigation,
+      address: navigation.address,
+      loading: navigation.loading,
+      problem: navigation.problem,
       ...(this.closedAt === null ? {} : { address: this.closedAt, problem: { kind: 'crashed' } }),
-      noStartAddress: proctorStartAddress(this.env) === null,
       screenshot: this.screenshot,
-      waiting: this.pendingStart !== null,
       blocked: this.blocked,
     };
   }
@@ -116,37 +118,14 @@ export class ProctorView {
     void this.clipboard.release();
   }
 
-  go(raw: unknown): GoResult {
-    const address = typedAddress(raw);
-    if (address === null) {
-      return 'refused';
-    }
-    this.pendingStart = null;
-    this.reopen();
-    this.page.load(address);
-    return 'opened';
-  }
-
   step(raw: unknown): void {
-    const closedAt = this.closedAt;
-    if (closedAt !== null) {
-      if (raw === 'reload') {
-        this.reopen();
-        const address = closedAt === '' ? proctorStartAddress(this.env) : closedAt;
-        if (address !== null) {
-          this.page.load(address);
-        }
-      }
-      return;
-    }
-    if (raw !== 'continue') {
-      this.page.step(raw);
-      return;
-    }
-    const start = this.pendingStart;
-    this.pendingStart = null;
-    if (start !== null && this.page.isOpen()) {
-      this.page.load(start);
+    if (raw !== 'reload') return;
+    if (this.closedAt !== null) {
+      const address = this.closedAt;
+      this.reopen();
+      if (address !== '') this.page.load(address);
+    } else {
+      this.page.step('reload');
     }
   }
 
@@ -156,7 +135,6 @@ export class ProctorView {
     if (address === null) {
       return 'refused';
     }
-    this.pendingStart = null;
     this.requestPending = true;
     if (this.page.isOpen() || this.closedAt !== null) {
       this.reopen();
@@ -203,16 +181,13 @@ export class ProctorView {
   }
 
   private start(): void {
-    const start = this.requested ?? proctorStartAddress(this.env);
+    const start = this.requested;
     this.requested = null;
-    if (start !== null && this.screenshot === 'open' && !isTrusted(start, this.trusted)) {
-      this.pendingStart = start;
-    } else if (start !== null) {
-      this.page.load(start);
-    }
+    if (start !== null) this.page.load(start);
   }
 
   private configurePage(contents: WebContents): void {
+    this.nativeContents = contents;
     contents.on('before-input-event', (event, input) => {
       const action = refusedShortcut(input, this.platform);
       if (action !== null) {

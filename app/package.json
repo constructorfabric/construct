@@ -30,7 +30,8 @@
     "react-grid-layout": "1.5.4",
     "react-markdown": "10.1.0",
     "recharts": "3.10.1",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "@constructor/proctor-native-checks": "file:/Users/nebojsa/Projects/proctor-native-checks"
   },
   "devDependencies": {
     "@electron-forge/cli": "8.0.1",

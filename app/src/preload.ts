@@ -46,7 +46,6 @@ import {
 } from './glasshouse';
 import type { Bounds, GlasshouseState, GoResult } from './glasshouse';
 import {
-  PROCTOR_GO_CHANNEL,
   PROCTOR_HIDE_CHANNEL,
   PROCTOR_REQUESTED_CHANNEL,
   PROCTOR_SHOW_CHANNEL,
@@ -204,8 +203,6 @@ const api: ConstructAgentApi = {
   showProctor: (bounds: Bounds) =>
     ipcRenderer.invoke(PROCTOR_SHOW_CHANNEL, bounds) as Promise<ProctorState>,
   hideProctor: () => ipcRenderer.invoke(PROCTOR_HIDE_CHANNEL) as Promise<void>,
-  goProctor: (address: string) =>
-    ipcRenderer.invoke(PROCTOR_GO_CHANNEL, address) as Promise<GoResult>,
   stepProctor: (step) => ipcRenderer.invoke(PROCTOR_STEP_CHANNEL, step) as Promise<void>,
   onProctorState: (listener) => {
     const handler = (_event: IpcRendererEvent, state: ProctorState): void => {
