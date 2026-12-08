@@ -1,4 +1,4 @@
-/* The chat, left of the page or as the page; a closed chat is only hidden, never unmounted. */
+/* The chat, beside the page (left of it, or right of it on the Browser page) or as the page; a closed chat is only hidden, never unmounted. */
 .dock {
   --page-padding: var(--space-4);
   box-sizing: border-box;
@@ -31,6 +31,13 @@
   position: sticky;
   top: 0;
   width: clamp(21rem, 30vw, 29rem);
+}
+
+/* On the Browser page the column stands right of the page, with its line on the page's side. */
+.dock[data-mode='side'][data-edge='end'] {
+  border-inline-end: 0;
+  border-inline-start: var(--border-width, 1px) solid var(--border);
+  order: 1;
 }
 
 .banner {

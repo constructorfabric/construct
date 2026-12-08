@@ -742,6 +742,8 @@ test('the sidebar rail keeps the count on the icon of Suggestions', async ({ ses
     session,
     agentAnswer(() => structuredClone(oneOfEach)),
     async (page) => {
+      // The app starts on the Browser page with the sidebar as a rail already; New chat opens it.
+      await page.locator('#chat-new').click();
       await expect(sidebarCount(page)).toHaveText('3');
       await page.locator('#sidebar-toggle').click();
       await expect(page.locator('#sidebar-toggle')).toHaveAccessibleName('Expand sidebar');

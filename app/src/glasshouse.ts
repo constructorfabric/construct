@@ -87,6 +87,12 @@ const schemePrefix = /^([a-z][a-z0-9+.-]*):/i;
 // `host:8080` reads like a scheme to the pattern above; a port is digits and then the end or a path.
 const portAfterHost = /^:\d+(?:[/?#]|$)/;
 
+/** Whether a typed text starts with a scheme of its own (`mailto:`, `https://`), and not with `host:8080`. */
+export function hasExplicitScheme(text: string): boolean {
+  const scheme = schemePrefix.exec(text);
+  return scheme !== null && !portAfterHost.test(text.slice(scheme[1]?.length ?? 0));
+}
+
 /**
  * The web address a person typed, or `null` when it is not one that opens. An address with no
  * scheme gets `https://`; only `http` and `https` open, whoever asks.
@@ -99,11 +105,9 @@ export function typedAddress(raw: unknown): string | null {
   if (text === '') {
     return null;
   }
-  const scheme = schemePrefix.exec(text);
-  const hasScheme = scheme !== null && !portAfterHost.test(text.slice(scheme[1]?.length ?? 0));
   let url: URL;
   try {
-    url = new URL(hasScheme ? text : `https://${text}`);
+    url = new URL(hasExplicitScheme(text) ? text : `https://${text}`);
   } catch {
     return null;
   }

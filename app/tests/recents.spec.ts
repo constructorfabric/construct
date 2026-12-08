@@ -35,6 +35,8 @@ test('Recents shows five chats and the open one, and Show more and Show less swi
   const host = newHost(session);
   await withHostAndAgent(session, host, agentWith(titles(8)), async (page) => {
     host.announce();
+    // The app starts on the Browser page with the sidebar as a rail; New chat opens it.
+    await page.locator('#chat-new').click();
     await expect(page.getByText('Recents', { exact: true })).toBeVisible();
     await expect(rows(page)).toHaveCount(5);
     await expect(rows(page).last()).toContainText('Talk 5');
@@ -61,6 +63,7 @@ test('Recents has no Show more when every chat is shown, and no label when there
   const host = newHost(session);
   await withHostAndAgent(session, host, agentWith(titles(5)), async (page) => {
     host.announce();
+    await page.locator('#chat-new').click();
     await expect(rows(page)).toHaveCount(5);
     await expect(page.locator('#chat-show-more')).toHaveCount(0);
   });

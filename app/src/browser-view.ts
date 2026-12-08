@@ -101,6 +101,11 @@ export class BrowserPage {
     return this.view !== null;
   }
 
+  /** Whether `contents` is the page shown now. */
+  owns(contents: WebContents): boolean {
+    return this.view !== null && this.view.webContents === contents;
+  }
+
   navigation(): BrowserNavigation {
     const contents = this.view?.webContents;
     const history = contents?.navigationHistory;

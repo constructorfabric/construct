@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './chat-dock.module.css';
 
-/** How the chat stands in the window: the whole page area, a column left of a page, or not shown. */
+/** How the chat stands in the window: the whole page area, a column beside a page, or not shown. */
 export type ChatMode = 'page' | 'side' | 'closed';
 
 /** Whether the window runs on a Mac, where the chat's key is ⌘J and elsewhere Ctrl+J. */
@@ -19,6 +19,7 @@ const shortcutLabel = (): string => (onMac() ? '⌘J' : 'Ctrl+J');
  */
 export function ChatDock({
   mode,
+  edge = 'start',
   banner,
   title,
   onExpand,
@@ -26,6 +27,8 @@ export function ChatDock({
   children,
 }: {
   readonly mode: ChatMode;
+  /** Which side of the page the column stands on: before it, or after it. */
+  readonly edge?: 'start' | 'end';
   readonly banner: ReactNode;
   /** The name of the open chat, for the head of the column. */
   readonly title: string;
@@ -41,6 +44,7 @@ export function ChatDock({
       id="chat-dock"
       className={styles.dock}
       data-mode={mode}
+      data-edge={edge}
       aria-label={t('ChatDock.Title')}
     >
       {mode === 'page' && banner ? <div className={styles.banner}>{banner}</div> : null}

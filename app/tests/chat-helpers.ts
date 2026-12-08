@@ -21,6 +21,12 @@ export async function configure(
   await page.locator('#chat-new').click();
 }
 
+/** The app starts on the Browser page with the chat in a column; New chat makes the chat the page. */
+export async function openChatPage(page: Page): Promise<void> {
+  await page.locator('#chat-new').click();
+  await expect(page.locator('#chat-dock')).toHaveAttribute('data-mode', 'page');
+}
+
 export const rows = (page: Page) => page.locator('#chat-conversations li');
 export const input = (page: Page) => page.locator('#chat-input');
 export const assistant = (page: Page) => page.locator('[data-role=assistant]');
