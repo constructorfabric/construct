@@ -267,7 +267,8 @@ Electron Forge writes the disk image to `app/out/make/dmg/arm64/`. A disk image 
 by a pull request, uses an ad hoc signature and ships without notarization. The disk image of a release
 (a `v*` tag, or a manual run of the Desktop release workflow) is signed with the team's Developer ID
 certificate and notarized when the `release` environment holds the signing secrets. Without them the release
-ships the ad hoc image.
+ships the ad hoc image. Only a build signed with the team's provisioning profile can use Touch ID passkeys in the
+web panel; [Passkeys on macOS](docs/passkeys-on-macos.md) says what the team has to set up for that.
 
 Install with one script, for the first install and for every update. Run it only for a release of this
 repository or a disk image built from a reviewed commit: it clears the quarantine of the copy it installs, so
