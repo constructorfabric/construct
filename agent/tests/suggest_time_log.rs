@@ -2015,6 +2015,124 @@ async fn a_card_left_unsure_by_a_restart_offers_the_option_when_the_agent_starts
     let _ = running.await.unwrap();
 }
 
+/// The words of a card as the agent kept them before the action was called Submit spent time,
+/// for each of the words it says now.
+const KEPT_BEFORE: [(&str, &str); 6] = [
+    ("Submit spent time since ", "Log your time since "),
+    (
+        "Submit all not reported, even if the tracker has it",
+        "Log all not reported, even if the tracker has it",
+    ),
+    ("Submit it", "Log it"),
+    ("stays unsubmitted", "stays unlogged"),
+    (
+        "if you already submitted some of it yourself",
+        "if you already logged some of it yourself",
+    ),
+    (
+        "did not say what it submitted",
+        "did not say what it logged",
+    ),
+];
+
+/// The agent that starts over the files of `rig`, after its suggestions file was put back as the
+/// agent of before kept it when `as_before` (its cards say the old words), else left as it is.
+fn started_over(rig: &Rig, as_before: bool) -> Suggester {
+    let file = rig.root.join("data/suggestions.json");
+    if as_before {
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        for (new, old) in KEPT_BEFORE {
+            text = text.replace(new, old);
+        }
+        assert!(text.contains("Log your time since "));
+        std::fs::write(&file, text).unwrap();
+    }
+    Suggester::new(
+        Suggestions::open(&rig.root.join("data")),
+        Settings::open(&rig.root.join("config")).unwrap(),
+        rig.finder.clone(),
+        Config {
+            every: Duration::from_millis(40),
+        },
+    )
+}
+
+#[tokio::test]
+async fn an_open_card_kept_with_the_old_words_reads_the_new_ones_when_the_agent_starts() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let made = rig.card();
+    assert!(made.line.contains("if you already submitted some of it"));
+    // A card made with the new words is not changed by a start.
+    let again = started_over(&rig, false);
+    assert_eq!(again.store().get(&id).unwrap(), made);
+    // One kept with the old words reads the new ones, and is the same card in everything else.
+    let again = started_over(&rig, true);
+    assert_eq!(again.store().get(&id).unwrap(), made);
+    let file = std::fs::read_to_string(rig.root.join("data/suggestions.json")).unwrap();
+    assert!(!file.contains("Log your time since") && !file.contains("Log it"));
+    assert!(file.contains("log_time") && file.contains("time_log"));
+    // A second start finds nothing to change.
+    assert_eq!(started_over(&rig, false).store().get(&id).unwrap(), made);
+}
+
+#[tokio::test]
+async fn an_unsure_card_kept_with_the_old_words_reads_the_new_ones_with_one_note() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // No closing block: the card goes on offering the option that follows a look in the tracker.
+    let claude = rig.claude(&["Added some of it."]);
+    rig.run(&id, &claude).await.unwrap();
+    let made = rig.card();
+    assert_eq!(rig.options(), ["log_time", "log_checked", "dismiss"]);
+    assert_eq!(
+        made.choices[1].label,
+        "Submit all not reported, even if the tracker has it"
+    );
+    let again = started_over(&rig, true);
+    let card = again.store().get(&id).unwrap();
+    assert_eq!(card, made);
+    assert_eq!(
+        card.line.matches("may be in your tracker already").count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_done_or_dismissed_card_keeps_the_words_it_was_kept_with() {
+    for state in [State::Closed, State::Dismissed] {
+        let rig = Rig::new();
+        rig.tracker
+            .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+        let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+        if state == State::Closed {
+            // A card is done by a run that finished.
+            let claude = rig.claude(&[&Rig::report(
+                "Added 40 min to PRJ-1.",
+                &[("PRJ-1", "2026-12-08", 40)],
+                "all",
+            )]);
+            assert_eq!(rig.run(&id, &claude).await.unwrap(), RunStatus::Done);
+        }
+        let _ = rig.suggest.settle_line(&id, state);
+        assert_eq!(rig.card().state, state);
+        let again = started_over(&rig, true);
+        let card = again.store().get(&id).unwrap();
+        assert_eq!(card.state, state);
+        assert!(
+            card.what.starts_with("Log your time since "),
+            "{}",
+            card.what
+        );
+        assert_eq!(card.choices[0].label, "Log it");
+        assert!(card.line.contains("if you already logged some of it"));
+    }
+}
+
 /// A run of `option` on `id` that has called a tool when `calls` and then hangs, run on a task of
 /// its own: the task is returned once the agent has started and said what it said.
 async fn hanging(

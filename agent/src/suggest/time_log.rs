@@ -96,6 +96,32 @@ const CHECKED: &str = "Use it only after you looked in your tracker. It adds eve
                        no run reported as added, as if no earlier run had been unclear. A line \
                        that is in your tracker already and in no report is added a second time.";
 
+/// What an open suggestion kept before the action was called Submit spent time says, and what it
+/// says now, as `(old, new)`: the pairs are put in place when the agent starts, so that the
+/// person never reads both words on one card. The older label of the option that goes on after a
+/// look in the tracker is here too. No new text holds an old one, so a second pass changes nothing.
+const REWORDED: [(&str, &str); 7] = [
+    ("Log your time since ", "Submit spent time since "),
+    (
+        "I checked the tracker, log what is left",
+        "Submit all not reported, even if the tracker has it",
+    ),
+    (
+        "Log all not reported, even if the tracker has it",
+        "Submit all not reported, even if the tracker has it",
+    ),
+    ("Log it", "Submit it"),
+    ("stays unlogged", "stays unsubmitted"),
+    (
+        "if you already logged some of it yourself",
+        "if you already submitted some of it yourself",
+    ),
+    (
+        "did not say what it logged",
+        "did not say what it submitted",
+    ),
+];
+
 /// The option of a suggestion whose period may have time in the tracker that no report says.
 #[must_use]
 pub fn checked_choice() -> Choice {
@@ -1081,13 +1107,15 @@ impl Suggester {
         })
     }
 
-    /// Offers the option that goes on after a look in the tracker on every open Log my time
-    /// suggestion whose runs may have added time that no report says, when the agent starts: a
-    /// run that was going when it went down is left so, and so is a card made before the option
-    /// was offered.
+    /// Puts the words of today on every open Log my time suggestion that was kept with the old
+    /// ones, then offers the option that goes on after a look in the tracker on every open one
+    /// whose runs may have added time that no report says, when the agent starts: a run that was
+    /// going when it went down is left so, and so is a card made before the option was offered.
+    /// The words go first, so that the sentence the option adds is not added twice.
     pub(super) fn time_log_offer_open(&self) {
         for card in self.inner.store.open_ones() {
             if card.time_log.is_some() {
+                let _ = self.inner.store.time_reworded(&card.id, &REWORDED);
                 self.time_log_after_run(&card.id);
             }
         }
