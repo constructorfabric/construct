@@ -517,6 +517,33 @@ test('a passkey on a security key is not used when the person cancels', async ({
   expect(await accountQuestions(app)).toHaveLength(1);
 });
 
+test('Open in system browser gives the address the person opened, not a step of a sign-in', async ({
+  app,
+  page,
+  provider,
+  site,
+}) => {
+  const outside = await recordOpenedLinks(app);
+  const base = signIn(site);
+  // The link redirects to a page that posts a form by itself, and the panel ends on the step that
+  // only a POST reaches: opened as it is in another browser, that address is refused.
+  await openFromChat(page, provider, [{ name: 'ticket', href: `${base}/flow-start` }]);
+  await expect(address(page)).toHaveText(`${base}/flow-step`);
+  // The page is the answer to the POST: a GET to the same address is refused by the site.
+  expect(await inPage(app, base, "document.querySelector('h1')?.textContent")).toBe('Sign in');
+
+  await panel(page).getByRole('button', { name: 'Open in system browser' }).click();
+  await expect.poll(outside).toEqual([`${base}/flow-start`]);
+
+  // The sentence about a passkey has the same button, and gives the same address.
+  await inPage(app, base, "document.getElementById('sign-in').click()");
+  await page
+    .locator('#link-panel-passkey')
+    .getByRole('button', { name: 'Open in system browser' })
+    .click();
+  await expect.poll(outside).toEqual([`${base}/flow-start`, `${base}/flow-start`]);
+});
+
 test('the panel stays while another page of the app is open', async ({ page, provider, site }) => {
   await openFromChat(page, provider, [{ name: 'second', href: `${site.url}/second` }]);
   await expect.poll(() => paths(site)).toContain('/second');

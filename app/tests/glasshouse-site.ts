@@ -59,6 +59,12 @@ const passkey = page(
    <button id="sign-in" onclick="window.outcome = 'waiting'; navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } }).then(() => { window.outcome = 'signed in'; }, (error) => { window.outcome = error.name; });">Use a passkey</button>`,
 );
 
+// The middle of a single sign-on: a page that posts a form by itself to a step that a GET cannot reach.
+const flowForm = page(
+  `<form id="flow" method="post" action="/flow-step"></form>
+   <script>document.getElementById('flow').submit();</script>`,
+);
+
 const pages: Record<string, string> = {
   '/': home,
   '/second': page('<h1>Second</h1>'),
@@ -134,6 +140,20 @@ export function startSite(): Promise<Site> {
       };
       response.writeHead(302, { location: targets[route] ?? '/second' });
       response.end();
+    } else if (route === '/flow-start') {
+      response.writeHead(302, { location: '/flow-form' });
+      response.end();
+    } else if (route === '/flow-form') {
+      send('text/html', flowForm);
+    } else if (route === '/flow-step') {
+      // The sign-in page of the flow, which only a posted form gets; a GET is told so, as a login endpoint does.
+      request.resume();
+      if (request.method === 'POST') {
+        send('text/html', passkey);
+      } else {
+        response.writeHead(405, { 'content-type': 'text/plain' });
+        response.end('The endpoint only accepts POST requests. Received a GET request.');
+      }
     } else if (route === '/cookie') {
       send('text/html', page('<h1>Cookie</h1>'), {
         'set-cookie': 'remembered=yes; Max-Age=3600; Secure; Path=/',

@@ -8,7 +8,9 @@ import {
   LINK_PANEL_PERMISSIONS,
   LINK_PANEL_STATE_CHANNEL,
   closedLinkPanel,
+  outsideAddress,
   panelUserAgent,
+  sameOrigin,
 } from './link-panel';
 import type { LinkPanelState } from './link-panel';
 import { chooseAccount, watchPasskeyRequests } from './passkey';
@@ -24,6 +26,11 @@ export class LinkPanel {
   private downloadRefused = false;
   private downloadTimer: NodeJS.Timeout | null = null;
   private passkeyWaiting = false;
+  // What led the page to where it is, for the address that the system browser is given.
+  private opened = '';
+  private requestMethod = 'GET';
+  private byGet = true;
+  private left = false;
   private readonly watched = new WeakSet<BrowserWindow>();
 
   constructor(private readonly window: () => BrowserWindow | null) {
@@ -45,6 +52,14 @@ export class LinkPanel {
             .catch(() => undefined)
             .then(callback);
         });
+        // The method of each request of the page itself, which says whether its address opens in
+        // another browser: a step that a posted form made answers a GET with an error.
+        ses.webRequest.onSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+          if (details.resourceType === 'mainFrame') {
+            this.requestMethod = details.method;
+            this.left ||= details.method !== 'GET';
+          }
+        });
       },
       configurePage: (contents) => {
         watchPasskeyRequests(contents, (waiting) => {
@@ -55,6 +70,13 @@ export class LinkPanel {
         // document ends it.
         contents.on('did-navigate', () => {
           this.setPasskeyWaiting(false);
+          this.byGet = this.requestMethod === 'GET';
+        });
+        // A redirect to another site than the one the person opened is a sign-in, as a rule.
+        contents.on('will-redirect', (details) => {
+          if (details.isMainFrame && !sameOrigin(details.url, this.opened)) {
+            this.left = true;
+          }
         });
       },
       onChange: () => {
@@ -63,6 +85,7 @@ export class LinkPanel {
       onClosed: () => {
         this.clearDownloadNotice();
         this.passkeyWaiting = false;
+        this.forgetTrail();
         this.publish();
       },
     });
@@ -72,11 +95,18 @@ export class LinkPanel {
     if (!this.page.isOpen()) {
       return closedLinkPanel;
     }
+    const navigation = this.page.navigation();
     return {
       open: true,
-      ...this.page.navigation(),
+      ...navigation,
       downloadRefused: this.downloadRefused,
       passkeyWaiting: this.passkeyWaiting,
+      outsideAddress: outsideAddress({
+        opened: this.opened,
+        current: navigation.address,
+        byGet: this.byGet,
+        left: this.left,
+      }),
     };
   }
 
@@ -86,6 +116,8 @@ export class LinkPanel {
     if (address === null) {
       return false;
     }
+    this.forgetTrail();
+    this.opened = address;
     this.page.ensure();
     this.page.load(address);
     return true;
@@ -119,7 +151,14 @@ export class LinkPanel {
     this.page.close();
     this.clearDownloadNotice();
     this.passkeyWaiting = false;
+    this.forgetTrail();
     this.publish();
+  }
+
+  private forgetTrail(): void {
+    this.opened = '';
+    this.byGet = true;
+    this.left = false;
   }
 
   private setPasskeyWaiting(waiting: boolean): void {
