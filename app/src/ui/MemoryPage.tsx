@@ -212,8 +212,8 @@ function ThingCard({
         onOpen(thing.id);
       }}
     >
-      <div ref={ref}>
-        <CardHeader>
+      <div ref={ref} className={styles.cardInner}>
+        <CardHeader className={styles.cardHead}>
           <CardTitle render={<h3 />} className={styles.cardTitle}>
             <span
               className={styles.cardIcon}
@@ -241,33 +241,41 @@ function ThingCard({
           )}
         </CardHeader>
         <CardContent className={styles.cardBody}>
-          {thing.summary !== '' && <p className={styles.cardAbout}>{thing.summary}</p>}
-          {(thing.status !== '' ||
+          {(thing.summary !== '' ||
+            thing.status !== '' ||
             card.active ||
             card.counts.overdue > 0 ||
             card.counts.dueSoon > 0) && (
-            <p className={styles.cardTags}>
-              {thing.status !== '' && (
-                <Badge size="xs" variant={statusVariant(thing.status)} dot>
-                  {thing.status}
-                </Badge>
+            <div className={styles.cardText}>
+              {thing.summary !== '' && <p className={styles.cardAbout}>{thing.summary}</p>}
+              {(thing.status !== '' ||
+                card.active ||
+                card.counts.overdue > 0 ||
+                card.counts.dueSoon > 0) && (
+                <p className={styles.cardTags}>
+                  {thing.status !== '' && (
+                    <Badge size="xs" variant={statusVariant(thing.status)} dot>
+                      {thing.status}
+                    </Badge>
+                  )}
+                  {card.active && thing.status.trim().toLocaleLowerCase() !== 'active' && (
+                    <Badge size="xs" variant="success" dot>
+                      {t('MemoryPage.Card.Active')}
+                    </Badge>
+                  )}
+                  {card.counts.overdue > 0 && (
+                    <span className={styles.mark_overdue}>
+                      {t('MemoryPage.Card.Overdue', { count: card.counts.overdue })}
+                    </span>
+                  )}
+                  {card.counts.dueSoon > 0 && (
+                    <span className={styles.mark_soon}>
+                      {t('MemoryPage.Card.DueSoon', { count: card.counts.dueSoon })}
+                    </span>
+                  )}
+                </p>
               )}
-              {card.active && thing.status.trim().toLocaleLowerCase() !== 'active' && (
-                <Badge size="xs" variant="success" dot>
-                  {t('MemoryPage.Card.Active')}
-                </Badge>
-              )}
-              {card.counts.overdue > 0 && (
-                <span className={styles.mark_overdue}>
-                  {t('MemoryPage.Card.Overdue', { count: card.counts.overdue })}
-                </span>
-              )}
-              {card.counts.dueSoon > 0 && (
-                <span className={styles.mark_soon}>
-                  {t('MemoryPage.Card.DueSoon', { count: card.counts.dueSoon })}
-                </span>
-              )}
-            </p>
+            </div>
           )}
           {card.lastWorked !== null && (
             <p className={styles.cardLast}>

@@ -78,7 +78,10 @@ export interface SpentRow {
   readonly tasks: number;
   /** The project of the first task, which a ticket row names under it. */
   readonly project: string;
-  /** For a ticket row, the link of the ticket in its tracker that a task of it has; else empty. */
+  /**
+   * For a ticket row, the link of the ticket in its tracker that its tasks have; empty when none
+   * has one, and when they have two: one row never opens two trackers' tickets.
+   */
   readonly ticketUrl: string;
   /** The row's share of all the rows in whole percent; the shares of the rows add up to 100. */
   readonly share: number;
@@ -175,6 +178,7 @@ export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
     string,
     { label: string; minutes: number; tasks: number; project: string; ticketUrl: string }
   >();
+  const addresses = new Map<string, Set<string>>();
   for (const task of tasks) {
     const name = nameOf(task, by);
     const row = rows.get(name) ?? {
@@ -184,8 +188,8 @@ export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
       project: task.project,
       ticketUrl: '',
     };
-    if (by === 'ticket' && row.ticketUrl === '') {
-      row.ticketUrl = task.ticketUrl;
+    if (by === 'ticket' && task.ticketUrl !== '') {
+      addresses.set(name, (addresses.get(name) ?? new Set<string>()).add(task.ticketUrl));
     }
     row.minutes += task.minutes;
     row.tasks += 1;
@@ -193,7 +197,10 @@ export function spentRows(tasks: readonly Task[], by: SpentBy): SpentRow[] {
   }
   const last = lastRow(by);
   const sorted = [...rows]
-    .map(([name, row]) => ({ name, ...row }))
+    .map(([name, row]) => {
+      const urls = [...(addresses.get(name) ?? [])];
+      return { name, ...row, ticketUrl: urls.length === 1 ? (urls[0] ?? '') : '' };
+    })
     .sort(
       (a, b) =>
         Number(a.name === last) - Number(b.name === last) ||

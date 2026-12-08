@@ -1,5 +1,5 @@
 import type { ElectronApplication, Page } from '@playwright/test';
-import { expect, gate, recordOpenedLinks, test, withStandIn } from './fixtures';
+import { closeChat, expect, gate, recordOpenedLinks, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { gridPlaces, now, settingsReply, widget } from './dashboard-shared';
 import type { StandInWidget } from './dashboard-shared';
@@ -593,7 +593,7 @@ test('a ticket opens in the app’s own browser beside the tracker, which keeps 
   }
 });
 
-test('a ticket of the task list opens beside the tracker, and one without an address is plain text', async ({
+test('the ticket id of the task list is a control of its own: it opens beside the tracker, or, with no address, its sessions', async ({
   session,
 }) => {
   const site = await startTicketSite();
@@ -601,15 +601,47 @@ test('a ticket of the task list opens beside the tracker, and one without an add
     const agent = newAgent({ matched: tasksOnSite(site.url) });
     await withAgent(session, agent, async (page, app) => {
       const outside = await recordOpenedLinks(app);
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(1400, 900);
+      });
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1400);
       const tasks = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
-      // PLAN-31 has no address: its key is text, not a button.
-      await expect(tasks.nth(1)).toContainText('PLAN-31');
-      await expect(tasks.nth(1).getByRole('button', { name: /PLAN-31/ })).toHaveCount(0);
       await tasks.first().scrollIntoViewIfNeeded();
+      // The id is a button apart from the name of the task, not a part of it, and the name is
+      // still the control of the task's sessions.
+      await expect(tasks.first().getByRole('button')).toHaveText(['Fix iOS login bug', 'MOB-214']);
+      expect(await tasks.first().locator('button button').count()).toBe(0);
+      // A ticket with no address is a control too, and a task with no ticket has none.
+      await expect(tasks.nth(1).getByRole('button')).toHaveText(['Draft Q1 roadmap', 'PLAN-31']);
+      await expect(tasks.nth(4).getByRole('button')).toHaveText(['Interview two designers']);
       await expect(panel(page)).toHaveCount(0);
-      await page.getByRole('button', { name: 'Open MOB-214 in its tracker' }).click();
+      // And it looks like one: the dotted line says so where the text around it has none, and it
+      // has the name in a tooltip.
+      const unlinked = tasks.nth(1).getByRole('button', { name: 'Open the sessions of PLAN-31' });
+      expect(
+        await unlinked.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return {
+            line: style.textDecorationLine,
+            style: style.textDecorationStyle,
+            cursor: style.cursor,
+          };
+        }),
+      ).toEqual({ line: 'underline', style: 'dotted', cursor: 'pointer' });
+      await expect(unlinked).toHaveAttribute('title', 'PLAN-31');
+
+      // The keyboard reaches it: Tab leaves the name for the id, Enter opens the ticket.
+      await tasks
+        .first()
+        .getByRole('button', { name: /Fix iOS login bug/ })
+        .focus();
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('button', { name: 'Open MOB-214 in its tracker' })).toBeFocused();
+      await page.keyboard.press('Enter');
       await expect(panel(page)).toBeVisible();
       await expect(page.locator('#link-panel-address')).toHaveText(`${site.url}/issue/MOB-214`);
+      await expect.poll(async () => (await drawnViews(app)).length).toBe(1);
+      await screenshotWindowBothThemes(app, page, 'time-tracker-task-ticket-window');
       // The tracker stays on the same week, with its list, and the other ticket is one click away.
       await expect(page.locator('#dashboard-period')).toHaveText('This week · Nov 16 – Nov 22');
       await expect(page.locator('#value-time-spent')).toHaveText('22 h');
@@ -619,6 +651,20 @@ test('a ticket of the task list opens beside the tracker, and one without an add
       expect(await outside()).toEqual([]);
       await expect(page.getByRole('dialog')).toHaveCount(0);
       expect(agent.sessionRequests).toEqual([]);
+
+      // PLAN-31 has no address: its id opens the sessions of the ticket, as in the Time spent rows.
+      await page.getByRole('button', { name: 'Open the sessions of PLAN-31' }).first().click();
+      await expect(page.getByRole('dialog')).toContainText('PLAN-31');
+      expect(agent.sessionRequests).toHaveLength(1);
+      expect(agent.sessionRequests[0]).toMatchObject({ group: 'PLAN-31', group_by: 'ticket' });
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+
+      // And the name of that task still opens the sessions of the task.
+      await page.getByRole('button', { name: 'Open the sessions of Draft Q1 roadmap' }).click();
+      await expect(page.getByRole('dialog')).toContainText('Draft Q1 roadmap');
+      expect(agent.sessionRequests[1]).toMatchObject({ widget: 'tasks' });
+      await page.keyboard.press('Escape');
       await panel(page).getByRole('button', { name: 'Close' }).click();
       await expect(panel(page)).toHaveCount(0);
       await expect(page.locator('#value-time-spent')).toHaveText('22 h');
@@ -1074,5 +1120,268 @@ test('the time is added up by task, incoming task, meeting, epic and story with 
     await expect(page.locator('#spent-by-epic')).toHaveAttribute('aria-pressed', 'true');
     await expect(rows.first()).toContainText('9 h 30 min · 62%');
     await expect(rows.last()).toContainText('5 h 55 min · 38%');
+  });
+});
+
+/** Work whose names differ a lot in length: the legend and the rows must hold whatever they say. */
+const longNames: readonly Task[] = [
+  {
+    name: 'Fix iOS login bug',
+    project: 'Mobile app',
+    activity: 'Development',
+    ticket: 'MOB-214',
+    ticketUrl: 'https://tracker.example/issue/MOB-214',
+    minutes: 370,
+  },
+  {
+    name: 'Agree the rollout plan with every team that depends on the new login before the launch week starts',
+    project:
+      'Cross-team launch programme for the mobile and web clients of the second half of the year',
+    activity: 'Cross-team coordination and stakeholder alignment workshops',
+    ticket: 'PLAN-31',
+    minutes: 300,
+  },
+  {
+    name: 'Write onboarding spec',
+    project: 'Mobile app',
+    activity: 'Documentation',
+    ticket: 'MOB-220',
+    minutes: 200,
+  },
+  {
+    name: 'Demo for Tuesday review',
+    project: 'Website',
+    activity: 'Meetings',
+    ticket: 'WEB-118',
+    minutes: 165,
+  },
+  {
+    name: 'Interview two designers',
+    project: 'Team',
+    activity: 'Hiring and onboarding of the designers who join the platform team in spring',
+    ticket: '',
+    minutes: 120,
+  },
+  { name: '1:1 with Mark', project: 'Team', activity: 'Planning', ticket: '', minutes: 45 },
+];
+
+/** Where the parts of each legend entry of Time spent stand, in the window's pixels. */
+interface EntryBoxes {
+  readonly cell: Box;
+  readonly dot: Box;
+  /** The column the name and its note stand in. */
+  readonly column: Box;
+  readonly name: Box;
+  readonly number: Box;
+  /** The width of the text of the name, and of the number, as drawn. */
+  readonly nameText: number;
+  readonly numberText: number;
+  /** The note under the name: its text, its tooltip, and whether it is cut. */
+  readonly note: { readonly text: string; readonly title: string; readonly cut: boolean };
+  /** The height of one line of the name. */
+  readonly line: number;
+  readonly lines: number;
+}
+interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+async function legendBoxes(page: Page): Promise<EntryBoxes[]> {
+  return page.locator('#spent-time-spent li').evaluateAll((entries) =>
+    entries.map((entry) => {
+      const box = (element: Element | null): Box => {
+        const found = element?.getBoundingClientRect();
+        return {
+          x: found?.x ?? Number.NaN,
+          y: found?.y ?? Number.NaN,
+          width: found?.width ?? Number.NaN,
+          height: found?.height ?? Number.NaN,
+        };
+      };
+      const name = entry.querySelector('button');
+      const line = Number.parseFloat(name === null ? '' : getComputedStyle(name).lineHeight);
+      const textWidth = (element: Element | null): number => {
+        const range = document.createRange();
+        if (element !== null) {
+          range.selectNodeContents(element);
+        }
+        return range.getBoundingClientRect().width;
+      };
+      const note = entry.querySelector<HTMLElement>('span[title]');
+      return {
+        cell: box(entry),
+        dot: box(entry.querySelector('[aria-hidden="true"]')),
+        column: box(entry.children[1] ?? null),
+        name: box(name),
+        number: box(entry.lastElementChild),
+        nameText: textWidth(name),
+        numberText: textWidth(entry.lastElementChild),
+        note: {
+          text: note?.textContent ?? '',
+          title: note?.title ?? '',
+          cut: note === null ? false : note.scrollWidth > note.clientWidth,
+        },
+        line,
+        lines: Math.round(box(name).height / line),
+      };
+    }),
+  );
+}
+
+/** What a grid of legend entries must hold, at any width: the dot and the number at the first line, the same columns. */
+function expectLegendGrid(entries: readonly EntryBoxes[]): void {
+  expect(entries.length).toBeGreaterThan(3);
+  for (const entry of entries) {
+    // The dot stands level with the first line of the name, however many lines the name takes.
+    const middle = entry.name.y + entry.line / 2;
+    expect(Math.abs(entry.dot.y + entry.dot.height / 2 - middle), 'the dot').toBeLessThanOrEqual(2);
+    // The number stands at the first line too, and the name never goes under it.
+    expect(Math.abs(entry.number.y - entry.name.y), 'the number').toBeLessThanOrEqual(2);
+    expect(entry.name.x + entry.name.width, 'the name').toBeLessThanOrEqual(entry.number.x + 1);
+    // A long name wraps or is cut at two lines: it never takes the cell over.
+    expect(entry.lines, 'the lines of the name').toBeLessThanOrEqual(2);
+    // The number ends where the cell ends, and its column is as wide as the number: the name has
+    // the rest of the cell, none of it held back for a number that is longer than this one.
+    expect(
+      Math.abs(entry.number.x + entry.number.width - (entry.cell.x + entry.cell.width)),
+      'the number edge',
+    ).toBeLessThanOrEqual(1);
+    expect(entry.number.width - entry.numberText, 'the room of the number').toBeLessThanOrEqual(1);
+    expect(entry.number.x - (entry.column.x + entry.column.width), 'the gap').toBeLessThanOrEqual(
+      9,
+    );
+    // The name is as wide as its text, or as its column when it wraps: its click and its focus
+    // ring are its own, not the whole column's.
+    expect(entry.name.width, 'the width of the name').toBeLessThanOrEqual(
+      Math.max(entry.nameText + 1, entry.lines > 1 ? entry.column.width : 0),
+    );
+    // A note that is cut says in full what it is.
+    if (entry.note.cut) {
+      expect(entry.note.title, 'the tooltip of a cut note').toBe(entry.note.text);
+    }
+  }
+  // The cells of one column are as wide as each other and the same distance from its edges: the
+  // name and the number begin at the same x in every cell, so the entries read as a table.
+  const columns = new Map<number, EntryBoxes[]>();
+  for (const entry of entries) {
+    const key = Math.round(entry.cell.x);
+    columns.set(key, [...(columns.get(key) ?? []), entry]);
+  }
+  for (const [, column] of columns) {
+    for (const entry of column) {
+      expect(entry.cell.width).toBeCloseTo(column[0]?.cell.width ?? 0, 0);
+      expect(entry.name.x - entry.cell.x).toBeCloseTo(
+        (column[0]?.name.x ?? 0) - (column[0]?.cell.x ?? 0),
+        0,
+      );
+    }
+  }
+  // The cells of one row are as tall as each other.
+  const rows = new Map<number, EntryBoxes[]>();
+  for (const entry of entries) {
+    const key = Math.round(entry.cell.y);
+    rows.set(key, [...(rows.get(key) ?? []), entry]);
+  }
+  for (const [, row] of rows) {
+    for (const entry of row) {
+      expect(entry.cell.height).toBeCloseTo(row[0]?.cell.height ?? 0, 0);
+    }
+  }
+}
+
+test('the legend of Time spent keeps the dot, the name and the numbers on one grid, whatever a name is long', async ({
+  session,
+}) => {
+  const agent = newAgent({ matched: longNames });
+  await withAgent(session, agent, async (page, app) => {
+    await expect(page.locator('#value-time-spent')).toHaveText('20 h');
+    // The page has the room the window gives it, with the chat column shut, as a person reads it.
+    await closeChat(page);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(1400, 1000);
+    });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1400);
+    await page.locator('#spent-by-activity').click();
+    await expect(page.locator('#spent-by-activity')).toHaveAttribute('aria-pressed', 'true');
+    const entries = await legendBoxes(page);
+    expectLegendGrid(entries);
+    // The long names are in the legend, wrapped inside their cells.
+    await expect(page.locator('#spent-time-spent li').nth(1)).toContainText(
+      'Cross-team coordination and stakeholder alignment workshops',
+    );
+    expect(Math.max(...entries.map((entry) => entry.lines))).toBe(2);
+    await screenshotWindowBothThemes(app, page, 'time-tracker-legend');
+
+    await page.locator('#spent-by-project').click();
+    expectLegendGrid(await legendBoxes(page));
+    await page.locator('#spent-by-ticket').click();
+    expectLegendGrid(await legendBoxes(page));
+
+    // The half of a screen, the narrowest the window goes: one column of cells, the same rules.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(720, 1000);
+    });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(720);
+    for (const by of ['activity', 'project', 'ticket'] as const) {
+      await page.locator(`#spent-by-${by}`).click();
+      expectLegendGrid(await legendBoxes(page));
+    }
+    // Nothing of the page runs past its edge.
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+    await page.locator('#spent-by-activity').click();
+    await screenshotWindowBothThemes(app, page, 'time-tracker-legend-narrow');
+  });
+});
+
+test('the rows of the task list and the activities keep the same rhythm as the legend', async ({
+  session,
+}) => {
+  const agent = newAgent({ matched: longNames });
+  await withAgent(session, agent, async (page, app) => {
+    await expect(page.locator('#value-time-spent')).toHaveText('20 h');
+    await closeChat(page);
+    const rows = page.locator('#tasks-tasks li').filter({ hasNotText: 'Task' });
+    await expect(rows).toHaveCount(6);
+    const measure = async (selector: string) =>
+      page.locator(selector).evaluateAll((items) =>
+        items.map((item) => {
+          const style = getComputedStyle(item);
+          const last = item.lastElementChild?.getBoundingClientRect();
+          const first = item.firstElementChild?.getBoundingClientRect();
+          return {
+            above: style.paddingTop,
+            below: style.paddingBottom,
+            nameLeft: first?.x ?? Number.NaN,
+            timeRight: (last?.x ?? Number.NaN) + (last?.width ?? Number.NaN),
+            timeTop: last?.y ?? Number.NaN,
+            top: first?.y ?? Number.NaN,
+          };
+        }),
+      );
+    for (const width of [1400, 720]) {
+      await app.evaluate(({ BrowserWindow }, size) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(size, 1000);
+      }, width);
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+      const tasks = await measure('#tasks-tasks li');
+      const activities = await measure('section[aria-label="Activities"] li');
+      expect(tasks.length).toBeGreaterThan(3);
+      expect(activities.length).toBeGreaterThan(0);
+      for (const row of [...tasks, ...activities]) {
+        // The time stands at the first line of the row, flush to the same right edge.
+        expect(Math.abs(row.timeTop - row.top), 'the time').toBeLessThanOrEqual(2);
+        expect(row.timeRight).toBeCloseTo(tasks[0]?.timeRight ?? 0, 0);
+        expect(row.nameLeft).toBeCloseTo(tasks[0]?.nameLeft ?? 0, 0);
+        // Every row has the same space above and below it, and it is the legend's.
+        expect(row.above).toBe(tasks[0]?.above);
+        expect(row.below).toBe(tasks[0]?.below);
+      }
+      await screenshotWindowBothThemes(app, page, `time-tracker-tasks-${String(width)}`);
+    }
   });
 });
