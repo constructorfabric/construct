@@ -23,6 +23,7 @@ struct MemoryCard: View {
         Button { open(row.id) } label: { card.contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .opacity(abandoned ? MemoryCardText.abandonedOpacity : 1)
+            .accessibilityIdentifier("memory-card")
     }
 
     private var card: some View {

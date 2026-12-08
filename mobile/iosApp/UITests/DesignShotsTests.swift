@@ -130,7 +130,7 @@ final class DesignShotsTests: XCTestCase {
     }
 
     /// The Memory tab as the design shows it: every thing, one kind alone, a search that finds two things and one that
-    /// finds none.
+    /// finds none, then the pages of a project, a person and a company.
     private func memoryTour(_ theme: String) {
         app.tabBars.buttons["Memory"].tap()
         let search = app.textFields["memory-search"]
