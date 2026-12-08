@@ -59,6 +59,15 @@ private const val TOOL_MARK = 16
 private const val TOOL_GAP = 4
 private const val TOOL_LETTER = 0.56f
 
+/** A tool as the lead of a row: a larger round mark with its first letter. */
+@Composable
+internal fun ToolLead(tool: String) {
+    val chart = LocalDesignColors.current.chart
+    ToolMark(tool, chart[shadeOf(tool) % chart.size], size = TOOL_LEAD)
+}
+
+private const val TOOL_LEAD = 32
+
 /** The line under the list: where Construct learns what it knows, and a link to choose what it reads. */
 @Composable
 internal fun LearnsFromNote(

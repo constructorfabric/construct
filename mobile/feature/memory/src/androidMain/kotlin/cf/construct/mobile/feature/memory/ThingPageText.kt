@@ -11,16 +11,6 @@ internal fun commitmentMark(
         else -> dueMarkText(item.due, item.dueInDays ?: 0, item.tone, todayYear)
     }
 
-/** "2 overdue · 1 due soon", or null when nothing is overdue or soon. */
-internal fun dueCountsText(
-    overdue: Int,
-    dueSoon: Int,
-): String? =
-    listOfNotNull(
-        overdue.takeIf { it > 0 }?.let { "$it overdue" },
-        dueSoon.takeIf { it > 0 }?.let { "$it due soon" },
-    ).joinToString(" · ").ifEmpty { null }
-
 /** The kind as the title of a section's page: a person is a colleague at work. */
 internal fun kindLabel(
     kind: String,

@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -30,24 +31,30 @@ import cf.construct.mobile.core.designsystem.Tone
 
 /** The colour of the lead of a thing: the same thing has the same colour on every page. */
 @Composable
-internal fun leadColor(name: String): Color {
+internal fun leadColor(mark: ThingMark): Color {
     val chart = LocalDesignColors.current.chart
-    return chart[shadeOf(name) % chart.size]
+    return chart[mark.shade % chart.size]
 }
 
 /** The round avatar of a person, or the tile of another kind of thing. */
 @Composable
 internal fun ThingLead(
     kind: String,
-    name: String,
+    mark: ThingMark,
     small: Boolean = false,
 ) {
-    val color = leadColor(name)
+    val color = leadColor(mark)
     if (kind == "person") {
-        Avatar(initials(name), color, small = small)
+        Avatar(mark.initials, color, small = small)
     } else {
         Tile(kindIcon(kind), color, small = small)
     }
+}
+
+/** The quiet icon before the title of a card of a thing's page. */
+@Composable
+internal fun CardIcon(icon: ImageVector) {
+    Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** One entry of a card: [main] text (crossed out when done) and a quiet line of [meta] parts under it. */

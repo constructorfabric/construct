@@ -42,10 +42,11 @@ fun MemoryScreen(
     onOpen: (String) -> Unit = {},
     onBack: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onAsk: (String) -> Unit = {},
 ) {
     val page = state.page
     if (page != null) {
-        ThingPageScreen(page, onOpen, onBack, modifier)
+        ThingPageScreen(page, onOpen, onBack, modifier, onAsk)
         return
     }
     Column(modifier.fillMaxSize()) {

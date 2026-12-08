@@ -182,6 +182,10 @@ class MainActivity : ComponentActivity() {
                                     onKind = memory.holder::chooseKind,
                                     onSearch = memory.holder::search,
                                     onOpenSettings = { openPage(Page.Settings) },
+                                    onAsk = { name ->
+                                        chat.holder.ask(name)
+                                        openPage(Page.Chat)
+                                    },
                                 )
                             }
 

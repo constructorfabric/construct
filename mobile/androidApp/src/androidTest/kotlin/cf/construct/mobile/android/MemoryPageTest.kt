@@ -38,6 +38,7 @@ import org.junit.After
 import org.junit.Rule
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * The Memory page on the emulator over the large example profile of the fake: every kind, one kind alone, a search that
@@ -51,7 +52,7 @@ class MemoryPageTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val theme = InstrumentationRegistry.getArguments().getString("memoryTheme")
 
-    private fun show() {
+    private fun show(onAsk: (String) -> Unit = {}) {
         val construct = FakeConstruct(scope).apply { useExampleProfile() }
         lateinit var holder: MemoryHolder
         compose.runOnUiThread { holder = MemoryHolder(construct, scope, { SyncRecord() }) }
@@ -66,6 +67,7 @@ class MemoryPageTest {
                         holder::search,
                         onOpen = holder::openThing,
                         onBack = holder::back,
+                        onAsk = onAsk,
                     )
                 }
             }
@@ -109,28 +111,28 @@ class MemoryPageTest {
     @Test
     fun everyKindIsAGroupOfCardsAndAChipPicksOneKind() {
         show()
-        waitForText("Projects · 6")
+        waitForText("Projects · 9")
         compose.onNode(hasText("Products") and hasClickAction()).assertExists()
         compose.onNodeWithText("Construct Browser onboarding").assertExists()
         compose.onAllNodesWithText("Last worked on").onFirst().assertExists()
         shot("memory")
 
         compose.onNode(hasText("Projects") and hasClickAction()).performClick()
-        waitForText("Projects · 6")
+        waitForText("Projects · 9")
         shot("memory-kind")
 
         compose.onNode(hasText("Products") and hasClickAction()).performClick()
         waitForText("Products · 4")
-        waitForNoText("Projects · 6")
+        waitForNoText("Projects · 9")
 
         compose.onNode(hasText("Products") and hasClickAction()).performClick()
-        waitForText("Projects · 6")
+        waitForText("Projects · 9")
     }
 
     @Test
     fun aSearchKeepsTheThingsItFindsAndSaysSoWhenItFindsNone() {
         show()
-        waitForText("Projects · 6")
+        waitForText("Projects · 9")
 
         compose.onNode(hasSetTextAction()).performTextInput("roadmap")
         waitForText("Projects · 1")
@@ -166,6 +168,21 @@ class MemoryPageTest {
             compose.onNodeWithContentDescription("Back").performClick()
             compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         }
+    }
+
+    @Test
+    fun askConstructOnAThingsPageAsksAboutThatThing() {
+        val asked = mutableListOf<String>()
+        show { asked += it }
+        waitForText("Projects · 9")
+
+        compose.onNodeWithText("Construct Browser onboarding").performClick()
+        waitForText("Ask Construct")
+        shot("memory-thing")
+        compose.onNode(hasText("Ask Construct") and hasClickAction()).performClick()
+
+        compose.waitForIdle()
+        assertEquals(listOf("Construct Browser onboarding"), asked)
     }
 
     private companion object {
