@@ -401,6 +401,122 @@ test('a download is not saved, and the panel says so', async ({ app, page, provi
   rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * The site under a name that WebAuthn accepts: a page on an IP address cannot ask for a passkey
+ * (its relying party must be a domain), and the test certificate is trusted for any name.
+ */
+const signIn = (site: Site) => site.url.replace('127.0.0.1', 'localhost');
+
+test('a page that waits for a passkey says what the window cannot do, and offers the system browser', async ({
+  app,
+  page,
+  provider,
+  site,
+}) => {
+  const outside = await recordOpenedLinks(app);
+  const base = signIn(site);
+  await openFromChat(page, provider, [{ name: 'sign in', href: `${base}/passkey` }]);
+  const notice = page.locator('#link-panel-passkey');
+  await inPage(app, base, "document.getElementById('sign-in').click()");
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('USB security key');
+  await screenshotBothThemes(page, 'link-panel-passkey');
+
+  // The system browser gets the page that asked, through the same gate as the bar's button.
+  await notice.getByRole('button', { name: 'Open in system browser' }).click();
+  await expect.poll(outside).toEqual([`${base}/passkey`]);
+
+  // The page leaves, and so does the sentence about it.
+  await inPage(app, base, "location.href = '/second'");
+  await expect(address(page)).toHaveText(`${base}/second`);
+  await expect(notice).toBeHidden();
+});
+
+/** A security key plugged in by USB that holds a passkey of this site, made by the page itself. */
+async function pluggedKey(app: ElectronApplication, base: string): Promise<void> {
+  await inPage(app, base, '1');
+  await app.evaluate(async ({ webContents }, base) => {
+    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith(base));
+    if (contents === undefined) {
+      throw new Error(`no page at ${base}`);
+    }
+    // The page of the panel is not the window that has the focus, which WebAuthn wants.
+    await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await contents.debugger.sendCommand('WebAuthn.enable', { enableUI: false });
+    await contents.debugger.sendCommand('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2',
+        ctap2Version: 'ctap2_1',
+        transport: 'usb',
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+    await contents.executeJavaScript(
+      `navigator.credentials.create({ publicKey: {
+        challenge: new Uint8Array(32),
+        rp: { id: 'localhost', name: 'Test site' },
+        user: { id: new Uint8Array([1]), name: 'alice@example.com', displayName: 'Alice' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+      } })`,
+      true,
+    );
+  }, base);
+}
+
+/** What the next question of the panel's window about an account is answered with, and what it was. */
+async function answerAccountQuestion(app: ElectronApplication, button: number): Promise<void> {
+  await app.evaluate(({ dialog }, button) => {
+    const asked: unknown[] = [];
+    Object.assign(globalThis, { accountQuestions: asked });
+    dialog.showMessageBox = ((_window: unknown, options: unknown) => {
+      asked.push(options);
+      return Promise.resolve({ response: button, checkboxChecked: false });
+    }) as typeof dialog.showMessageBox;
+  }, button);
+}
+
+const accountQuestions = (app: ElectronApplication) =>
+  app.evaluate(() => Reflect.get(globalThis, 'accountQuestions') as unknown[]);
+
+test('a passkey on a security key signs in as the account the person chooses', async ({
+  app,
+  page,
+  provider,
+  site,
+}) => {
+  const base = signIn(site);
+  await openFromChat(page, provider, [{ name: 'sign in', href: `${base}/passkey` }]);
+  await pluggedKey(app, base);
+  await answerAccountQuestion(app, 0);
+  await inPage(app, base, "document.getElementById('sign-in').click()");
+  await expect.poll(() => inPage(app, base, 'window.outcome')).toBe('signed in');
+  expect(await accountQuestions(app)).toMatchObject([
+    { message: 'Sign in to localhost as', buttons: ['Alice (alice@example.com)', 'Cancel'] },
+  ]);
+  // The request is over, and so is the sentence about it.
+  await expect(page.locator('#link-panel-passkey')).toBeHidden();
+});
+
+test('a passkey on a security key is not used when the person cancels', async ({
+  app,
+  page,
+  provider,
+  site,
+}) => {
+  const base = signIn(site);
+  await openFromChat(page, provider, [{ name: 'sign in', href: `${base}/passkey` }]);
+  await pluggedKey(app, base);
+  // The second button is Cancel.
+  await answerAccountQuestion(app, 1);
+  await inPage(app, base, "document.getElementById('sign-in').click()");
+  await expect.poll(() => inPage(app, base, 'window.outcome')).toBe('NotAllowedError');
+  expect(await accountQuestions(app)).toHaveLength(1);
+});
+
 test('the panel stays while another page of the app is open', async ({ page, provider, site }) => {
   await openFromChat(page, provider, [{ name: 'second', href: `${site.url}/second` }]);
   await expect.poll(() => paths(site)).toContain('/second');

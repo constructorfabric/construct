@@ -103,6 +103,21 @@ export function LinkPanel({
           {t('LinkPanel.DownloadRefused')}
         </p>
       ) : null}
+      {state.passkeyWaiting ? (
+        <div id="link-panel-passkey" role="status" className={styles.notice}>
+          <p>{t('LinkPanel.Passkey.Notice')}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            // The same gate as the button of the bar: only a web address leaves for the system browser.
+            onClick={() => void window.constructAgent.openLink(state.address)}
+            icon={<ExternalLink />}
+          >
+            {t('LinkPanel.OpenOutside')}
+          </Button>
+        </div>
+      ) : null}
       {held === null ? null : (
         <div id="link-panel-page" className={styles.page} hidden={!own}>
           {page ?? <ConstructPlaceholder page={held} />}

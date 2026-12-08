@@ -11,6 +11,7 @@ import {
   panelUserAgent,
 } from './link-panel';
 import type { LinkPanelState } from './link-panel';
+import { chooseAccount, watchPasskeyRequests } from './passkey';
 
 /**
  * The web page of the link panel: the page a link of a chat answer opened, beside the chat. It is
@@ -22,6 +23,7 @@ export class LinkPanel {
   private readonly page: BrowserPage;
   private downloadRefused = false;
   private downloadTimer: NodeJS.Timeout | null = null;
+  private passkeyWaiting = false;
   private readonly watched = new WeakSet<BrowserWindow>();
 
   constructor(private readonly window: () => BrowserWindow | null) {
@@ -35,11 +37,32 @@ export class LinkPanel {
       onDownload: () => {
         this.refuseDownload();
       },
+      // A passkey on a security key signs in only with an account the person chose; Electron
+      // cancels the request when nothing answers it.
+      configureSession: (ses) => {
+        ses.on('select-webauthn-account', (_event, details, callback) => {
+          void chooseAccount(this.window(), details)
+            .catch(() => undefined)
+            .then(callback);
+        });
+      },
+      configurePage: (contents) => {
+        watchPasskeyRequests(contents, (waiting) => {
+          this.setPasskeyWaiting(waiting);
+        });
+        // A request lives as long as its document: a navigation that starts may still not commit (a
+        // download, a refused address, "Stay" on a page with something unsaved), so only a new
+        // document ends it.
+        contents.on('did-navigate', () => {
+          this.setPasskeyWaiting(false);
+        });
+      },
       onChange: () => {
         this.publish();
       },
       onClosed: () => {
         this.clearDownloadNotice();
+        this.passkeyWaiting = false;
         this.publish();
       },
     });
@@ -49,7 +72,12 @@ export class LinkPanel {
     if (!this.page.isOpen()) {
       return closedLinkPanel;
     }
-    return { open: true, ...this.page.navigation(), downloadRefused: this.downloadRefused };
+    return {
+      open: true,
+      ...this.page.navigation(),
+      downloadRefused: this.downloadRefused,
+      passkeyWaiting: this.passkeyWaiting,
+    };
   }
 
   /** Opens a web address in the panel, making its page if the panel was closed. */
@@ -90,7 +118,15 @@ export class LinkPanel {
     }
     this.page.close();
     this.clearDownloadNotice();
+    this.passkeyWaiting = false;
     this.publish();
+  }
+
+  private setPasskeyWaiting(waiting: boolean): void {
+    if (this.passkeyWaiting !== waiting) {
+      this.passkeyWaiting = waiting;
+      this.publish();
+    }
   }
 
   private refuseDownload(): void {

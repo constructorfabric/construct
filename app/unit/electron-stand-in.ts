@@ -74,6 +74,30 @@ export class StandInSession extends Emitter {
   }
 }
 
+/** The DevTools protocol of a page: the commands it was sent, and a way for the page to call a binding. */
+export class StandInDebugger extends Emitter {
+  attached = false;
+  /** `true`: another debugger is on the page already, and `attach` throws as Electron's does. */
+  busy = false;
+  readonly commands: { readonly method: string; readonly params: unknown }[] = [];
+
+  attach = () => {
+    if (this.busy) {
+      throw new Error('Another debugger is already attached to this WebContents.');
+    }
+    this.attached = true;
+  };
+  sendCommand = (method: string, params?: unknown) => {
+    this.commands.push({ method, params });
+    return Promise.resolve({});
+  };
+
+  /** The page calls the binding `name` with `payload`. */
+  callBinding(name: string, payload: string): void {
+    this.fire('message', standInEvent(), 'Runtime.bindingCalled', { name, payload });
+  }
+}
+
 /** The page of a view: what it was told to load, and the address it is on once it navigated. */
 export class StandInContents extends Emitter {
   readonly loaded: string[] = [];
@@ -82,6 +106,7 @@ export class StandInContents extends Emitter {
   loading = false;
   closed = false;
   windowOpen: ((details: { url: string }) => { action: string }) | null = null;
+  readonly debugger = new StandInDebugger();
 
   setUserAgent = () => undefined;
   setWindowOpenHandler = (handler: StandInContents['windowOpen']) => {
@@ -143,12 +168,17 @@ export const made = {
   /** The answer the next question about leaving a page gets: 0 leaves, 1 stays. */
   leaveAnswer: 0,
   questions: 0,
+  /** The button that the next question with several buttons gets, and the questions asked so far. */
+  button: 0,
+  asked: [] as { readonly window: unknown; readonly options: Record<string, unknown> }[],
   reset(): void {
     made.views.length = 0;
     made.sessions.clear();
     made.app.listeners.clear();
     made.leaveAnswer = 0;
     made.questions = 0;
+    made.button = 0;
+    made.asked.length = 0;
   },
 };
 
@@ -199,6 +229,10 @@ export const electron = {
     showMessageBoxSync: () => {
       made.questions += 1;
       return made.leaveAnswer;
+    },
+    showMessageBox: (window: unknown, options: Record<string, unknown>) => {
+      made.asked.push({ window, options });
+      return Promise.resolve({ response: made.button, checkboxChecked: false });
     },
   },
   clipboard: { read: () => Promise.resolve([]), clear: () => undefined },
