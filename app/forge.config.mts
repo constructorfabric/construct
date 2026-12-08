@@ -10,11 +10,18 @@ import {
   agentIdentifier,
   agentRequirement,
   appBundleName,
+  appExecutableName,
   appIdentifier,
   appRequirement,
   entitlementsFile,
   macInfoPlist,
 } from './mac-bundle.mjs';
+import {
+  isMainExecutable,
+  mainEntitlementsFile,
+  passkeySigningFromEnv,
+  PROFILE_VARIABLE,
+} from './mac-passkeys.mjs';
 import { agentName } from './src/agent-service';
 
 type OsxSignOptions = Exclude<NonNullable<NonNullable<ForgeConfig['packagerConfig']>['osxSign']>, boolean>;
@@ -25,18 +32,35 @@ type OsxSignOptions = Exclude<NonNullable<NonNullable<ForgeConfig['packagerConfi
 const identity = process.env.MAC_SIGN_IDENTITY;
 const keychain = process.env.MAC_SIGN_KEYCHAIN;
 
+// Native passkeys (docs/passkeys-on-macos.md): with a provisioning profile in the environment, the main program of a
+// Developer ID build is signed with the entitlements of the team, and the profile goes into the app. Without
+// one, the signature is what it always was. A profile cannot go into an ad hoc build, so it needs the identity.
+const passkeys = (() => {
+  if (process.platform !== 'darwin') return undefined;
+  const signing = passkeySigningFromEnv(process.env);
+  if (signing !== undefined && !identity) {
+    throw new Error(
+      `${PROFILE_VARIABLE} is set, and a profile can be embedded only in an app signed with MAC_SIGN_IDENTITY.`,
+    );
+  }
+  return signing;
+})();
+
 // Signed with the hardened runtime and a secure timestamp (the packager's defaults), as the notarization
 // requires. Electron and its helpers get the packager's default entitlements; the agent, which is a program of
-// its own inside the app, gets only the one that lets it send Apple Events.
+// its own inside the app, gets only the one that lets it send Apple Events. The main program gets the
+// entitlements of the team as well, for passkeys, and only when the environment asks for them.
 const developerIdSign: OsxSignOptions = {
   identity,
   keychain,
   // The packager's default is to go on after a failed signature with a warning that Forge does not show, which
   // hides the cause. Fail at the signature instead.
   continueOnError: false,
+  ...(passkeys ? { provisioningProfile: passkeys.profile } : {}),
   optionsForFile: (file) => ({
     hardenedRuntime: true,
     ...(path.basename(file) === agentName ? { entitlements: path.resolve(entitlementsFile) } : {}),
+    ...(passkeys && isMainExecutable(file) ? { entitlements: mainEntitlementsFile(passkeys) } : {}),
   }),
 };
 
@@ -86,7 +110,7 @@ const config: ForgeConfig = {
     icon: 'assets/icon',
     ...(process.platform === 'darwin' ? { osxSign: identity ? developerIdSign : adHocSign, osxNotarize } : {}),
     // The name of the program in the package: /usr/bin/construct-browser, not the product name with a space.
-    executableName: 'construct-browser',
+    executableName: appExecutableName,
     // Only macOS reads these keys; the other systems ignore them.
     extendInfo: macInfoPlist,
     // The agent is its own program: it goes next to the app, outside the asar archive,

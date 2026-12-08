@@ -169,7 +169,7 @@ jobs:
           path: ${{ matrix.path }}
           if-no-files-found: error
 
-  # Whether the `release` environment holds the macOS signing material: all five secrets set, none of them, or
+  # Whether the `release` environment holds the macOS signing material: all six secrets set, none of them, or
   # a partial set, which is a misconfiguration and fails the run. A job-level `if:` cannot read `secrets`, so
   # the decision is made here and read through `needs` by the signed build.
   signing:
@@ -194,12 +194,13 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MAC_PROVISIONING_PROFILE_BASE64: ${{ secrets.MAC_PROVISIONING_PROFILE_BASE64 }}
         run: |
           missing=()
-          for name in MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+          for name in MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID MAC_PROVISIONING_PROFILE_BASE64; do
             [ -n "${!name}" ] || missing+=("$name")
           done
-          if [ "${#missing[@]}" -eq 5 ]; then
+          if [ "${#missing[@]}" -eq 6 ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice::The release environment has no macOS signing secrets, so the release ships the ad hoc disk image."
           elif [ "${#missing[@]}" -gt 0 ]; then
@@ -209,10 +210,12 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
-  # The disk image signed with the Developer ID certificate and notarized. It runs for a release tag or a manual
-  # run whose `release` environment holds the certificate and the notarization login, and a pull request skips it.
-  # Without the secrets the job is skipped and `publish` ships the ad hoc image of `build`; when it fails,
-  # the run fails and `publish` still ships the ad hoc image.
+  # The disk image signed with the Developer ID certificate and notarized, with the provisioning profile that
+  # native passkeys need (docs/passkeys-on-macos.md). It runs for a release tag or a manual run whose `release`
+  # environment holds the certificate, the notarization login and the profile, and a pull request skips it.
+  # Without the secrets the job is skipped and `publish` ships the ad hoc image of `build`; when it fails (a
+  # profile that does not match the signature among the reasons), the run fails and `publish` still ships the
+  # ad hoc image.
   build-macos-signed:
     needs: [version, signing]
     if: >-
@@ -238,9 +241,10 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MAC_PROVISIONING_PROFILE_BASE64: ${{ secrets.MAC_PROVISIONING_PROFILE_BASE64 }}
         run: |
           missing=()
-          for name in MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+          for name in MAC_CERTIFICATE_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID MAC_PROVISIONING_PROFILE_BASE64; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -275,6 +279,20 @@ jobs:
             echo "MAC_SIGN_KEYCHAIN=$RUNNER_TEMP/signing/signing.keychain-db"
           } >> "$GITHUB_ENV"
           echo "Signing with the Developer ID identity $identity"
+      # The provisioning profile of the Developer ID certificate's team goes into the app, and with it the
+      # entitlements of the main program that Touch ID passkeys need (docs/passkeys-on-macos.md). It is written
+      # beside the keychain, which the last step of the job removes with it.
+      - &install-provisioning-profile
+        name: Install the provisioning profile
+        shell: bash
+        env:
+          MAC_PROVISIONING_PROFILE_BASE64: ${{ secrets.MAC_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          profile="$RUNNER_TEMP/signing/construct-browser.provisionprofile"
+          mkdir -p "${profile%/*}"
+          printf '%s' "$MAC_PROVISIONING_PROFILE_BASE64" | openssl base64 -d -A -out "$profile"
+          echo "MAC_PROVISIONING_PROFILE=$profile" >> "$GITHUB_ENV"
       - &package-sign-notarize
         name: Package, sign and notarize the app
         working-directory: app
@@ -282,7 +300,21 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Apple's browser entitlement, off until a `release` variable says 1; and a keychain group of its own.
+          MAC_BROWSER_PASSKEY_ENTITLEMENT: ${{ vars.MAC_BROWSER_PASSKEY_ENTITLEMENT }}
+          MAC_KEYCHAIN_ACCESS_GROUP: ${{ vars.MAC_KEYCHAIN_ACCESS_GROUP }}
         run: npm run make
+      # Fails the job when the app was made without the profile or the entitlements, or with a profile made for
+      # another certificate: the disk image would ship without Touch ID passkeys, or macOS would refuse to
+      # start the app, and only a person trying it would find out.
+      - &check-passkey-signing
+        name: Check the passkey entitlements and the provisioning profile
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MAC_BROWSER_PASSKEY_ENTITLEMENT: ${{ vars.MAC_BROWSER_PASSKEY_ENTITLEMENT }}
+          MAC_KEYCHAIN_ACCESS_GROUP: ${{ vars.MAC_KEYCHAIN_ACCESS_GROUP }}
+        run: scripts/macos-check-passkey-signing.sh 'app/out/Construct Browser-darwin-arm64/Construct Browser.app'
       - &sign-disk-image
         name: Sign, notarize and staple the disk image
         shell: bash
@@ -356,7 +388,9 @@ jobs:
       - *setup-node
       - *install-signed-app-dependencies
       - *import-certificate
+      - *install-provisioning-profile
       - *package-sign-notarize
+      - *check-passkey-signing
       - *sign-disk-image
       - name: Name the disk image as a demo
         shell: bash

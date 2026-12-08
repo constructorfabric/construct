@@ -1,6 +1,7 @@
 import { dialog } from 'electron';
 import type { BrowserWindow, WebAuthnAccount, WebContents } from 'electron';
 import { isRecord } from './agent-json';
+import { systemPasskeysActive } from './native-passkeys';
 import { t } from './translation';
 
 /**
@@ -15,6 +16,12 @@ import { t } from './translation';
  * lets the person choose the account of a passkey held on a security key (without an answer to
  * that, Electron cancels the request), and for as long as a request waits it says what this
  * window cannot do and offers the system browser, which can.
+ *
+ * A build signed for it does better (native-passkeys.ts): Touch ID passkeys work, and the system's
+ * passkeys too once Apple has granted the app the browser entitlement. Then macOS shows its own sheet
+ * for every request, and the notice stays silent. With Touch ID alone the notice stays: a request for a
+ * passkey that Touch ID has none of still waits with nothing on the screen. Every other build is as
+ * described above.
  */
 
 /** The name under which the page's script reports to the main process; the script takes it off the page. */
@@ -100,7 +107,10 @@ export function watchPasskeyRequests(
       return;
     }
     if (params.payload === PASSKEY_ASKED) {
-      onWaiting(true);
+      // Where the sheet of macOS takes every request, "this window cannot" would be untrue.
+      if (!systemPasskeysActive()) {
+        onWaiting(true);
+      }
     } else if (params.payload === PASSKEY_SETTLED) {
       onWaiting(false);
     }
