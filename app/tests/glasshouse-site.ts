@@ -83,6 +83,8 @@ const pages: Record<string, string> = {
   ),
   '/other': page('<h1>Other</h1>'),
   '/passkey': passkey,
+  // The sign-in page of an identity provider on another host (a name under `localhost`).
+  '/idp-sign-in': passkey,
 };
 
 const worker = `fetch('/from-worker').then(() => postMessage(navigator.userAgent));`;
@@ -153,6 +155,16 @@ export function startSite(): Promise<Site> {
       } else {
         response.writeHead(405, { 'content-type': 'text/plain' });
         response.end('The endpoint only accepts POST requests. Received a GET request.');
+      }
+    } else if (route === '/account') {
+      // A page behind a sign-in: a request with the session cookie gets in, any other is sent to the
+      // identity provider on its own host, which asks for a passkey.
+      if (request.headers.cookie?.includes('app-session=')) {
+        send('text/html', page('<h1>Signed in as Test Person</h1>'));
+      } else {
+        const port = request.headers.host?.split(':')[1] ?? '';
+        response.writeHead(302, { location: `https://idp.localhost:${port}/idp-sign-in` });
+        response.end();
       }
     } else if (route === '/cookie') {
       send('text/html', page('<h1>Cookie</h1>'), {

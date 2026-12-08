@@ -80,6 +80,8 @@ import {
 } from './glasshouse';
 import type { Bounds, GlasshouseState, GoResult } from './glasshouse';
 import {
+  LINK_PANEL_CHROME_CHANNEL,
+  LINK_PANEL_CHROME_DISMISS_CHANNEL,
   LINK_PANEL_CLOSE_CHANNEL,
   LINK_PANEL_GET_CHANNEL,
   LINK_PANEL_HIDE_CHANNEL,
@@ -262,6 +264,8 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(LINK_PANEL_SHOW_CHANNEL, bounds) as Promise<LinkPanelState>,
   hideLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_HIDE_CHANNEL) as Promise<void>,
   stepLinkPanel: (step) => ipcRenderer.invoke(LINK_PANEL_STEP_CHANNEL, step) as Promise<void>,
+  signInWithChrome: () => ipcRenderer.invoke(LINK_PANEL_CHROME_CHANNEL) as Promise<void>,
+  dismissChromeSignIn: () => ipcRenderer.invoke(LINK_PANEL_CHROME_DISMISS_CHANNEL) as Promise<void>,
   closeLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_CLOSE_CHANNEL) as Promise<void>,
   getLinkPanel: () => ipcRenderer.invoke(LINK_PANEL_GET_CHANNEL) as Promise<LinkPanelState>,
   onLinkPanelState: (listener) => {

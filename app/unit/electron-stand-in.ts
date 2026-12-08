@@ -45,11 +45,30 @@ export class StandInSession extends Emitter {
   permissionCheck: ((contents: unknown, permission: string) => boolean) | null = null;
   devicePermission: (() => boolean) | null = null;
   /** The listener of the page's own requests, as the panel set it. */
-  sendHeaders: ((details: { resourceType: string; method: string }) => void) | null = null;
+  sendHeaders: ((details: { resourceType: string; method: string; url: string }) => void) | null =
+    null;
   readonly webRequest = {
     onHeadersReceived: () => undefined,
     onSendHeaders: (_filter: unknown, listener: StandInSession['sendHeaders']) => {
       this.sendHeaders = listener;
+    },
+  };
+
+  /** The cookies the app set in this session, and the names it was told to refuse. */
+  readonly cookieSets: Record<string, unknown>[] = [];
+  readonly refusedCookies = new Set<string>();
+  flushed = 0;
+  readonly cookies = {
+    set: (details: Record<string, unknown>) => {
+      if (this.refusedCookies.has(String(details.name))) {
+        return Promise.reject(new Error('refused'));
+      }
+      this.cookieSets.push(details);
+      return Promise.resolve();
+    },
+    flushStore: () => {
+      this.flushed += 1;
+      return Promise.resolve();
     },
   };
 
@@ -72,8 +91,8 @@ export class StandInSession extends Emitter {
   };
 
   /** The page makes a request of its own, as Chromium reports it to the session. */
-  request(method: string, resourceType = 'mainFrame'): void {
-    this.sendHeaders?.({ resourceType, method });
+  request(method: string, resourceType = 'mainFrame', url = ''): void {
+    this.sendHeaders?.({ resourceType, method, url });
   }
 
   /** What the page is told when it asks for `permission`. */

@@ -23,6 +23,7 @@ import { readAgentStatus } from './agent-socket';
 import { readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import { applyChromiumFeatures } from './chromium-features';
+import { chromeReader } from './chrome-session';
 import { createChatHandlers } from './chat-calls';
 import type { ChatHandlers } from './chat-calls';
 import {
@@ -87,6 +88,8 @@ import {
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
 import {
+  LINK_PANEL_CHROME_CHANNEL,
+  LINK_PANEL_CHROME_DISMISS_CHANNEL,
   LINK_PANEL_CLOSE_CHANNEL,
   LINK_PANEL_GET_CHANNEL,
   LINK_PANEL_HIDE_CHANNEL,
@@ -453,7 +456,11 @@ function startApp(): void {
     });
     // A link of a chat answer opens beside the chat; the page is made by the first link, and goes
     // when the person closes the panel.
-    const linkPanel = new LinkPanel(() => mainWindow);
+    // Where Chrome's sign-in can be copied (macOS), the panel offers it; only a click of the person starts it.
+    const linkPanel = new LinkPanel(
+      () => mainWindow,
+      chromeReader({ platform: process.platform, packaged: app.isPackaged, env: process.env }),
+    );
     ipcMain.handle(LINK_PANEL_OPEN_CHANNEL, (_event, url: unknown) => linkPanel.open(url));
     ipcMain.handle(LINK_PANEL_SHOW_CHANNEL, (_event, bounds: unknown) => linkPanel.show(bounds));
     ipcMain.handle(LINK_PANEL_HIDE_CHANNEL, () => {
@@ -461,6 +468,10 @@ function startApp(): void {
     });
     ipcMain.handle(LINK_PANEL_STEP_CHANNEL, (_event, step: unknown) => {
       linkPanel.step(step);
+    });
+    ipcMain.handle(LINK_PANEL_CHROME_CHANNEL, () => linkPanel.signInWithChrome());
+    ipcMain.handle(LINK_PANEL_CHROME_DISMISS_CHANNEL, () => {
+      linkPanel.dismissChromeSignIn();
     });
     ipcMain.handle(LINK_PANEL_CLOSE_CHANNEL, () => {
       linkPanel.close();
