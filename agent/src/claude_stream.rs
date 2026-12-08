@@ -144,7 +144,9 @@ impl Reader {
                     // same names (`file_path`, `pattern`), so the line is the chat's. A Claude
                     // Code tool the chat does not have gets its line from the chat core's table.
                     let arguments = block["input"].to_string();
-                    let name = block["name"].as_str().unwrap_or("tool");
+                    // A call of the app's own tool is the chat's: stored and shown as the chat on
+                    // the model API has it, not by the name Claude Code gives the server's tool.
+                    let name = crate::mcp::chat_tool_of(block["name"].as_str().unwrap_or("tool"));
                     if !step(Step::Call {
                         id,
                         name,
@@ -296,6 +298,26 @@ mod tests {
             run(&[call, call, result]).0,
             ["call t1 Read", "result t1 x"]
         );
+    }
+
+    #[test]
+    fn a_call_of_the_apps_tool_is_told_by_the_name_the_chat_has_for_it() {
+        let call = |name: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"{name}","input":{{}}}}]}}}}"#
+            )
+        };
+        assert_eq!(
+            run(&[&call("mcp__construct__render_dashboard")]).0,
+            ["call t1 render_dashboard"]
+        );
+        // The memory tools of the person's own Claude Code and other servers keep their names.
+        for name in [
+            "mcp__construct__search_memory",
+            "mcp__other__render_dashboard",
+        ] {
+            assert_eq!(run(&[&call(name)]).0, [format!("call t1 {name}")]);
+        }
     }
 
     #[test]

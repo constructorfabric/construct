@@ -27,6 +27,9 @@ const SETUP_RULES: Rules = Rules {
         ("history", &["Edit", "Write"]),
         (crate::session_notes::DIR, &["Edit", "Write"]),
     ],
+    // The app checks its files after each turn: it has no tool of the app's server.
+    app_tools: &[],
+    prompt: "",
 };
 
 /// How many times what the check finds is told to the session.

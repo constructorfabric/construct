@@ -36,9 +36,10 @@ enum Shown {
 }
 
 /// Claude Code's own tools that the chat does not have, older names included. The chat on Claude
-/// Code runs with no MCP server, so its calls name these or the tools of the list; a tool a later
-/// Claude Code adds shows [`UNKNOWN_LINE`] until it is added here. A call of My model to one of
-/// these names shows the same line, though no such tool runs.
+/// Code runs with no MCP server but the app's own, whose one tool is stored under the chat's name
+/// for it, so its calls name these or the tools of the list; a tool a later Claude Code adds shows
+/// [`UNKNOWN_LINE`] until it is added here. A call of My model to one of these names shows the
+/// same line, though no such tool runs.
 const CLAUDE_CODE_TOOLS: &[(&str, Shown)] = &[
     ("Grep", Shown::Text("pattern")),
     ("LS", Shown::Path("path")),

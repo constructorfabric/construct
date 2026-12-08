@@ -225,10 +225,20 @@ impl Chat {
     }
 
     /// Answer the turns with Claude Code while the person has chosen it (the `chat.harness`
-    /// setting), in the workspace folder `workspace`. Call it before the chat is cloned.
+    /// setting), in the workspace folder `workspace`. With `app` the turns have the tool of the
+    /// Time tracker, which the chat on the model API has: the server of an agent that has a
+    /// dashboard (see `claude_chat`). Call it before the chat is cloned.
     #[must_use]
-    pub fn with_claude_code(self, workspace: std::path::PathBuf) -> Self {
+    pub fn with_claude_code(
+        self,
+        workspace: std::path::PathBuf,
+        app: Option<crate::claude_chat::AppServer>,
+    ) -> Self {
         let harness = crate::claude_chat::ClaudeChat::new(self.settings.clone(), workspace);
+        let harness = match app {
+            Some(app) => harness.with_app_server(app),
+            None => harness,
+        };
         self.with_claude_chat(harness)
     }
 

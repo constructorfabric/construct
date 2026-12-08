@@ -35,6 +35,10 @@
 //! `{"ok": true, "sessions": <how many>}` (see `activity::forgotten`).
 //! `dashboard-numbers <JSON object>` answers the numbers of a widget, or of a period, for the days
 //! the request lists (see `dashboard_numbers`); the answer is longer than a status.
+//! `dashboard-render [JSON object]` runs the chat's `render_dashboard` tool with the arguments the
+//! chat gives it (a period with a grouping, or none) and answers `{"text": ...}`, the tool's text,
+//! or an error that is the tool's own reason; it is how the chat on Claude Code has the tool (see
+//! `mcp`).
 //! `dashboard-sessions <JSON object>`, `dashboard-summary <JSON object>` and `dashboard-state` answer
 //! the sessions behind a group, the summary of a day and how far the data is (see
 //! `dashboard_details`).
@@ -159,15 +163,18 @@ pub fn absolute_env_path(var: &str) -> Option<PathBuf> {
 /// # Errors
 /// Fails when that variable is not set to an absolute path.
 pub fn runtime_dir() -> io::Result<PathBuf> {
-    let var = if cfg!(target_os = "macos") {
-        "TMPDIR"
-    } else {
-        "XDG_RUNTIME_DIR"
-    };
+    let var = RUNTIME_VAR;
     let dir = absolute_env_path(var)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{var} is not set")))?;
     Ok(dir.join("construct"))
 }
+
+/// The environment variable the runtime directory is read from.
+pub const RUNTIME_VAR: &str = if cfg!(target_os = "macos") {
+    "TMPDIR"
+} else {
+    "XDG_RUNTIME_DIR"
+};
 
 /// Socket path of the agent.
 ///
@@ -193,6 +200,7 @@ mod unix {
 
     use super::{MAX_REQUEST, error_response, status_response, unknown_command_response};
     use crate::activity::Feed;
+    use crate::chat::tool::{ChatTool, limited};
     use crate::chat::{self, Chat};
     use crate::claude_mcp::ClaudeMemory;
     use crate::dashboard_details::Details;
@@ -250,6 +258,7 @@ mod unix {
         activity: Option<Feed>,
         dashboard: Option<Dashboard>,
         numbers: Option<Numbers>,
+        render: Option<Arc<dyn ChatTool>>,
         details: Option<Details>,
         setup: Option<SetupJob>,
         screen: Option<Screen>,
@@ -296,6 +305,7 @@ mod unix {
                 activity: None,
                 dashboard: None,
                 numbers: None,
+                render: None,
                 details: None,
                 setup: None,
                 screen: None,
@@ -400,6 +410,14 @@ mod unix {
             self
         }
 
+        /// Serve `dashboard-render` by running `tool`, the chat's `render_dashboard`. Without it
+        /// the command answers an error.
+        #[must_use]
+        pub fn with_render(mut self, tool: Arc<dyn ChatTool>) -> Self {
+            self.render = Some(tool);
+            self
+        }
+
         /// Serve `dashboard-sessions`, `dashboard-summary` and `dashboard-state`. Without it
         /// they answer an error.
         #[must_use]
@@ -483,6 +501,7 @@ mod unix {
                         let activity = self.activity.clone();
                         let dashboard = self.dashboard.clone();
                         let numbers = self.numbers.clone();
+                        let render = self.render.clone();
                         let details = self.details.clone();
                         let setup = self.setup.clone();
                         let screen = self.screen.clone();
@@ -505,6 +524,7 @@ mod unix {
                                 activity: activity.as_ref(),
                                 dashboard: dashboard.as_ref(),
                                 numbers: numbers.as_ref(),
+                                render: render.as_deref(),
                                 details: details.as_ref(),
                                 setup: setup.as_ref(),
                                 screen: screen.as_ref(),
@@ -638,6 +658,7 @@ mod unix {
         activity: Option<&'a Feed>,
         dashboard: Option<&'a Dashboard>,
         numbers: Option<&'a Numbers>,
+        render: Option<&'a dyn ChatTool>,
         details: Option<&'a Details>,
         setup: Option<&'a SetupJob>,
         screen: Option<&'a Screen>,
@@ -647,6 +668,15 @@ mod unix {
         matcher: Option<&'a Matcher>,
         memory: Option<&'a Memory>,
         claude_memory: Option<&'a ClaudeMemory>,
+    }
+
+    /// The answer to `dashboard-render`: the text the chat's tool gives for `arguments`, cut as the
+    /// chat cuts a result, or the tool's own reason, which is a fixed text and never the arguments.
+    fn render_reply(tool: &dyn ChatTool, arguments: &str) -> String {
+        match tool.run(arguments) {
+            Ok(text) => serde_json::json!({ "text": limited(text) }).to_string(),
+            Err(reason) => error_response(&reason),
+        }
     }
 
     /// The `screen` row of `status`, with the state of the window text reads as its `text` part.
@@ -770,6 +800,10 @@ mod unix {
             ("dashboard-numbers", _) => shared.numbers.map_or_else(
                 || error_response("the dashboard numbers are not available"),
                 |numbers| numbers.answer(argument),
+            ),
+            ("dashboard-render", _) => shared.render.map_or_else(
+                || error_response("the dashboard is not available"),
+                |tool| render_reply(tool, argument),
             ),
             ("dashboard-sessions", _) => shared.details.map_or_else(
                 || error_response("the dashboard details are not available"),

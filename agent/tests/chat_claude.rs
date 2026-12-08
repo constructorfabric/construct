@@ -300,9 +300,16 @@ fn the_tools_are_confined_by_rules() {
     let root = fs::canonicalize(rig.base.join("data/workspace")).unwrap();
     let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
     let allowed = after(&args, "--allowedTools");
+    // The chat finds files by name too, and has no tool of the app's server where it has no
+    // dashboard: the rig has none.
     assert_eq!(
         allowed,
-        format!("Read({scope}),Edit({scope}),Write({scope})")
+        format!("Read({scope}),Glob({scope}),Edit({scope}),Write({scope})")
+    );
+    assert!(
+        !args
+            .iter()
+            .any(|a| a == "--mcp-config" || a == "--append-system-prompt")
     );
     let denied = after(&args, "--disallowedTools");
     for tool in ["Bash", "WebFetch", "WebSearch", "Task"] {
@@ -313,7 +320,9 @@ fn the_tools_are_confined_by_rules() {
         "//{}/.claude/**",
         root.to_string_lossy().trim_start_matches('/')
     );
-    assert!(denied.contains(&format!("Edit({own})")), "{denied}");
+    for kind in ["Read", "Glob", "Edit", "Write"] {
+        assert!(denied.contains(&format!("{kind}({own})")), "{denied}");
+    }
 }
 
 #[test]
