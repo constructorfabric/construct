@@ -78,28 +78,82 @@ const ERASE_WAIT: Duration = Duration::from_secs(30);
 /// A client that does not read for this long is gone.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The sentences of the system instruction that the chat says the same whoever answers it: the
+/// chat on the model API ([`INSTRUCTION`]) and the chat on Claude Code, which is told them in a
+/// note of its own. They are macros that expand to a literal, so that each text is put together
+/// from them at build time and none can drift from the other. Each ends with a space, except the
+/// last of the instruction.
+#[macro_export]
+macro_rules! instruction_lead_in {
+    () => {
+        "You are the chat of a person's Construct, the assistant that lives in their Construct Browser. "
+    };
+}
+
+/// What the chat does when a tool returns an error. See [`instruction_lead_in`].
+#[macro_export]
+macro_rules! instruction_errors {
+    () => {
+        "When a tool returns an error, say what the error says, \
+and never say that a change was made when it failed. "
+    };
+}
+
+/// What the chat answers to "what do you know about me". See [`instruction_lead_in`].
+#[macro_export]
+macro_rules! instruction_know_about {
+    () => {
+        "When the user asks what you know about them, give the overall picture of the person, put together from all the facts: \
+who they are, their role, the broad themes they work on, the key people around them and how they work. \
+Never list tickets, pull requests or other single items, unless the user asks for those. "
+    };
+}
+
+/// Where the numbers of the person's time come from, with the name the chat has for the tool that
+/// gives them (`render_dashboard` on the model API). See [`instruction_lead_in`].
+#[macro_export]
+macro_rules! instruction_time {
+    ($tool:literal) => {
+        concat!(
+            "When the user asks what they did, or where their time went, in a period (last week, today, this month), \
+the numbers come from the Time tracker through the `",
+            $tool,
+            "` tool, if you have it: never work out or guess the \
+time yourself, and never answer from the facts alone. Call it for that `period` once with each `group_by` of `project`, \
+`ticket`, `activity` and `task`, and answer only after all four. Answer with a breakdown by project, by ticket and by \
+activity, each with its time and its share of the total, and then say what was done in the biggest pieces, from the tasks; \
+never answer with a bare list of what was done. \
+If you have no `",
+            $tool,
+            "`, or it gives no numbers, say that the time is not known. "
+        )
+    };
+}
+
+/// The last sentence of the instruction. See [`instruction_lead_in`].
+#[macro_export]
+macro_rules! instruction_language {
+    () => {
+        "Answer in the language of the user."
+    };
+}
+
 /// The one system instruction. It never changes, because the provider's prompt cache needs the
 /// same start for every request.
-pub const INSTRUCTION: &str = "You are the chat of a person's Construct, the assistant that lives in their Construct Browser. \
-You cannot save anything yourself. Whatever the user tells you is remembered later by the system, on its own, \
+pub const INSTRUCTION: &str = concat!(
+    instruction_lead_in!(),
+    "You cannot save anything yourself. Whatever the user tells you is remembered later by the system, on its own, \
 unless the `recall_facts` tool returns the error that memory is off. So when the user tells you something worth \
 keeping, say that you will remember it, and never say that you have saved it. If `recall_facts` returns the error \
 that memory is off, say that nothing is remembered. \
 You have a workspace folder with the user's files, and the files are text. You work in it with `Glob`, `Read`, \
 `Write` and `Edit`. `Read` shows every line with its number and a tab: the numbers are not part of the file, so \
-never put them in the text you give to `Edit` or `Write`. When a tool returns an error, say what the error says, \
-and never say that a change was made when it failed. \
-When the user asks what you know about them, give the overall picture of the person, put together from all the facts: \
-who they are, their role, the broad themes they work on, the key people around them and how they work. \
-Never list tickets, pull requests or other single items, unless the user asks for those. \
-When the user asks what they did, or where their time went, in a period (last week, today, this month), \
-the numbers come from the Time tracker through the `render_dashboard` tool, if you have it: never work out or guess the \
-time yourself, and never answer from the facts alone. Call it for that `period` once with each `group_by` of `project`, \
-`ticket`, `activity` and `task`, and answer only after all four. Answer with a breakdown by project, by ticket and by \
-activity, each with its time and its share of the total, and then say what was done in the biggest pieces, from the tasks; \
-never answer with a bare list of what was done. \
-If you have no `render_dashboard`, or it gives no numbers, say that the time is not known. \
-Answer in the language of the user.";
+never put them in the text you give to `Edit` or `Write`. ",
+    instruction_errors!(),
+    instruction_know_about!(),
+    instruction_time!("render_dashboard"),
+    instruction_language!(),
+);
 
 /// What the client is told while an answer runs, besides how it ends.
 pub enum Piece<'a> {

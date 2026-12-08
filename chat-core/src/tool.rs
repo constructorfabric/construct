@@ -30,6 +30,8 @@ enum Shown {
     Path(&'static str),
     /// The argument as it is.
     Text(&'static str),
+    /// This text, whatever the arguments: they are the tool's own business, not the person's.
+    Label(&'static str),
     /// Nothing: the call has no short argument, or the chat's Claude Code is denied the tool, so
     /// the call is refused and did nothing.
     Nothing,
@@ -45,7 +47,7 @@ const CLAUDE_CODE_TOOLS: &[(&str, Shown)] = &[
     ("LS", Shown::Path("path")),
     ("MultiEdit", Shown::Path("file_path")),
     ("NotebookRead", Shown::Path("notebook_path")),
-    ("ToolSearch", Shown::Text("query")),
+    ("ToolSearch", Shown::Label("Looked for a tool")),
     ("EnterPlanMode", Shown::Nothing),
     ("ExitPlanMode", Shown::Nothing),
     ("AskUserQuestion", Shown::Nothing),
@@ -467,6 +469,7 @@ fn other_line(name: &str, arguments: &str) -> String {
     let argument = match shown {
         Shown::Path(path) => field(path).map(|text| shown_path(&text).to_owned()),
         Shown::Text(text) => field(text),
+        Shown::Label(label) => return (*label).to_owned(),
         Shown::Nothing => None,
     };
     argument.map_or_else(
@@ -627,11 +630,13 @@ mod tests {
                 r#"{"file_path":"/Users/p/w/a.md","edits":[]}"#,
                 "MultiEdit a.md",
             ),
+            // Looking up a tool is not the person's business, and its query names the tools.
             (
                 "ToolSearch",
-                r#"{"query":"calendar"}"#,
-                "ToolSearch calendar",
+                r#"{"query":"select:mcp__construct__render_dashboard","max_results":1}"#,
+                "Looked for a tool",
             ),
+            ("ToolSearch", "{not json", "Looked for a tool"),
             // A tool the chat's Claude Code is denied names nothing: its call did nothing.
             (
                 "Bash",

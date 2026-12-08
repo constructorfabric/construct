@@ -139,12 +139,19 @@ impl Rig {
     }
 
     fn send(&self, message: &str) -> Vec<Value> {
+        self.send_in("", message)
+    }
+
+    /// A message of the conversation `conversation` (a new one when empty).
+    fn send_in(&self, conversation: &str, message: &str) -> Vec<Value> {
         let lines = std::sync::Mutex::new(Vec::new());
-        self.chat
-            .send(&json!({ "message": message }).to_string(), &mut |l| {
+        self.chat.send(
+            &json!({ "conversation": conversation, "message": message }).to_string(),
+            &mut |l| {
                 lines.lock().unwrap().push(serde_json::from_str(l).unwrap());
                 true
-            });
+            },
+        );
         lines.into_inner().unwrap()
     }
 }
@@ -233,10 +240,10 @@ fn the_turn_has_that_one_server_and_its_tool_and_is_otherwise_as_confined_as_bef
     let scope = format!("//{}/**", root.to_string_lossy().trim_start_matches('/'));
     assert_eq!(
         after(&args, "--allowedTools"),
-        format!(
-            "Read({scope}),Glob({scope}),Edit({scope}),Write({scope}),mcp__construct__render_dashboard"
-        )
+        format!("Read({scope}),Edit({scope}),Write({scope}),mcp__construct__render_dashboard")
     );
+    // Only these built-in tools exist: not the ones a newer `claude` adds, and no lookup of tools.
+    assert_eq!(after(&args, "--tools"), "Read,Edit,Write,Glob,Grep");
     let denied = after(&args, "--disallowedTools");
     for tool in [
         "Bash",
@@ -259,13 +266,50 @@ fn the_turn_has_that_one_server_and_its_tool_and_is_otherwise_as_confined_as_bef
     assert_eq!(servers["construct"]["args"], json!(["mcp", "--chat"]));
     assert_eq!(after(&args, "--permission-mode"), "dontAsk");
     assert_eq!(after(&args, "--setting-sources"), "");
-    // It is told where the numbers of the person's time come from.
-    let prompt = after(&args, "--append-system-prompt");
+    // The system prompt is not passed (Claude Code records it on a conversation's first request
+    // and reuses it on every resume): the message of the turn carries the note that tells where
+    // the numbers of the person's time come from.
     assert!(
-        prompt.contains("`mcp__construct__render_dashboard`"),
-        "{prompt}"
+        !args.iter().any(|a| a.contains("system-prompt")),
+        "{args:?}"
     );
-    assert!(prompt.contains("Time tracker"), "{prompt}");
+    let message: Value = serde_json::from_str(&rig.read("message.txt")).unwrap();
+    let blocks = message["message"]["content"].as_array().unwrap();
+    assert_eq!(blocks[0]["text"], MESSAGE);
+    let note = blocks.last().unwrap()["text"].as_str().unwrap();
+    assert!(note.starts_with("<system-reminder>"), "{note}");
+    assert!(
+        note.contains("`mcp__construct__render_dashboard`"),
+        "{note}"
+    );
+    assert!(note.contains("Time tracker"), "{note}");
+}
+
+#[test]
+fn a_conversation_that_goes_on_is_told_the_note_again_with_every_message() {
+    let rig = Rig::new(&echo(&[success()]));
+    let events = rig.send(MESSAGE);
+    let id = events.iter().find(|e| e["event"] == "start").unwrap()["conversation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for text in ["and last week", "and the week before"] {
+        let events = rig.send_in(&id, text);
+        assert_eq!(
+            events.last().unwrap(),
+            &json!({"event":"done"}),
+            "{events:?}"
+        );
+        assert_eq!(after(&rig.args(), "--resume"), id);
+        let message: Value = serde_json::from_str(&rig.read("message.txt")).unwrap();
+        let blocks = message["message"]["content"].as_array().unwrap();
+        assert_eq!(blocks[0]["text"], text);
+        let note = blocks.last().unwrap()["text"].as_str().unwrap();
+        assert!(
+            note.contains("`mcp__construct__render_dashboard`"),
+            "{note}"
+        );
+    }
 }
 
 /// A server started as `claude` starts it, speaking to the agent of the runtime directory `run`.

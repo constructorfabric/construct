@@ -21,6 +21,7 @@ use crate::claude_code::Search;
 
 /// What the setup's Claude Code may do in the workspace folder.
 const SETUP_RULES: Rules = Rules {
+    tools: &["Read", "Glob", "Grep", "Edit", "Write"],
     allowed: &["Read", "Glob", "Grep", "Edit", "Write"],
     denied: &[
         (".claude", &["Read", "Glob", "Grep", "Edit", "Write"]),
