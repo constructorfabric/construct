@@ -57,8 +57,8 @@ async function readClipboard(): Promise<Saved> {
   return { items, fingerprint: parts.join('\n') };
 }
 
-/** The system clipboard, kept and put back with Electron's own `clipboard`. */
-const systemClipboard = {
+/** The system clipboard, kept and put back with Electron's own `clipboard`. Shared with Proctor's page. */
+export const systemClipboard = {
   save: readClipboard,
   async restore(saved: Saved): Promise<void> {
     // What it holds already (the page copied nothing) is left alone.
@@ -80,7 +80,7 @@ const systemClipboard = {
  * Sandboxes every document and frame the page loads, which keeps it from printing, and gives the
  * pages on trusted origins (and only them) the camera, the microphone and a share of the screen.
  */
-function configureSession(ses: Session, trusted: readonly string[]): void {
+export function configureSession(ses: Session, trusted: readonly string[]): void {
   ses.setPermissionRequestHandler((_contents, permission, callback, details) => {
     callback(allowsTrustedPermission(permission, details, trusted));
   });

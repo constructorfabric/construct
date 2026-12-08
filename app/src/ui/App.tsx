@@ -8,7 +8,15 @@ import {
   SidebarMenu,
   SidebarProvider,
 } from '@gears-frontx/ui-kit';
-import { Activity, Brain, ChartColumn, Globe, MessageSquare, Settings } from 'lucide-react';
+import {
+  Activity,
+  Brain,
+  ChartColumn,
+  Globe,
+  MessageSquare,
+  PanelRight,
+  Settings,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -23,6 +31,7 @@ import { PageFrame } from './components/PageFrame';
 import { ConversationList } from './ConversationList';
 import { DashboardPage } from './DashboardPage';
 import { GlasshousePage } from './GlasshousePage';
+import { ProctorPage } from './ProctorPage';
 import { LinkPanel } from './LinkPanel';
 import splitStyles from './link-panel.module.css';
 import { MemoryPage } from './MemoryPage';
@@ -34,13 +43,14 @@ import { useConsentQuestion } from './useConsentQuestion';
 import { useErasing } from './useErasing';
 import { useLinkPanel } from './useLinkPanel';
 
-type Page = 'chat' | 'dashboard' | 'memory' | 'glasshouse' | 'status' | 'settings';
+type Page = 'chat' | 'dashboard' | 'memory' | 'glasshouse' | 'proctor' | 'status' | 'settings';
 
 const pages = [
   { page: 'chat', icon: MessageSquare, label: 'App.Chat' },
   { page: 'dashboard', icon: ChartColumn, label: 'App.Dashboard' },
   { page: 'memory', icon: Brain, label: 'App.Memory' },
   { page: 'glasshouse', icon: Globe, label: 'App.Glasshouse' },
+  { page: 'proctor', icon: PanelRight, label: 'App.Proctor' },
   { page: 'status', icon: Activity, label: 'App.Status' },
   { page: 'settings', icon: Settings, label: 'App.Settings' },
 ] as const satisfies readonly { page: Page; icon: LucideIcon; label: string }[];
@@ -60,6 +70,8 @@ export function App(): ReactNode {
   const consent = useConsentQuestion(status?.state === 'running' ? status.pid : null);
   // A deep link asked for a page: show the Glasshouse page, which is where it opened.
   useEffect(() => window.constructAgent.onGlasshouseRequested(() => setPage('glasshouse')), []);
+  // A Proctor link opens the exam there: show that page.
+  useEffect(() => window.constructAgent.onProctorRequested(() => setPage('proctor')), []);
   // The model may have been set in Settings a moment ago; the chat page must not say otherwise.
   useEffect(() => {
     if (page === 'chat') {
@@ -118,7 +130,7 @@ export function App(): ReactNode {
         </SidebarFooter>
       </Sidebar>
       <PageFrame
-        layout={page === 'chat' || page === 'glasshouse' ? 'chat' : 'page'}
+        layout={page === 'chat' || page === 'glasshouse' || page === 'proctor' ? 'chat' : 'page'}
         spacing={page === 'settings' ? 'wide' : 'normal'}
         banner={
           needsMove || pairingCloseFailed ? (
@@ -157,6 +169,8 @@ export function App(): ReactNode {
           <DashboardPage status={status} onOpenSettings={() => setPage('settings')} />
         ) : page === 'glasshouse' ? (
           <GlasshousePage />
+        ) : page === 'proctor' ? (
+          <ProctorPage />
         ) : page === 'memory' ? (
           <MemoryPage onOpenSettings={() => setPage('settings')} />
         ) : (

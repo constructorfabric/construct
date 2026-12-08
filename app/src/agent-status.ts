@@ -5,6 +5,7 @@ import type { ChatApi } from './chat-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
 import type { LinkPanelApi } from './link-panel';
+import type { ProctorApi } from './proctor';
 import type { DashboardSetupApi } from './dashboard-setup-protocol';
 import type { ExternalApi } from './external';
 import type { MemoryApi } from './memory-protocol';
@@ -114,6 +115,7 @@ export type ConstructAgentApi = ModelSettingsApi &
   ExternalApi &
   GlasshouseApi &
   LinkPanelApi &
+  ProctorApi &
   MemoryApi &
   PhoneApi & {
     readonly getStatus: () => Promise<AgentStatus>;

@@ -34,6 +34,9 @@ export interface BrowserPageOptions {
   readonly permissions: ReadonlySet<string>;
   /** `true`: a site that asks for a TLS client certificate gets none, and goes on without it. */
   readonly refuseClientCertificates: boolean;
+  /** A preload for the page, and the command line arguments it reads; both none unless given. */
+  readonly preload?: string;
+  readonly additionalArguments?: readonly string[];
   /** Set-up of the session besides the permissions and the download refusal. */
   readonly configureSession?: (ses: Session) => void;
   /** Listeners of a new page besides the navigation's. */
@@ -49,8 +52,12 @@ export interface BrowserPageOptions {
 }
 
 /** What a view of this kind is told: no preload, no Node, a sandbox and a session of its own. */
-const pagePreferences = (ses: Session): Electron.WebPreferences => ({
+const pagePreferences = (ses: Session, options: BrowserPageOptions): Electron.WebPreferences => ({
   session: ses,
+  ...(options.preload === undefined ? {} : { preload: options.preload }),
+  ...(options.additionalArguments === undefined
+    ? {}
+    : { additionalArguments: [...options.additionalArguments] }),
   contextIsolation: true,
   nodeIntegration: false,
   sandbox: true,
@@ -140,6 +147,15 @@ export class BrowserPage {
     this.view?.setVisible(false);
   }
 
+  /** Posts a text to the page's own window, as `window.postMessage(text, '*')` would. */
+  post(message: string): void {
+    this.view?.webContents
+      .executeJavaScript(`window.postMessage(${JSON.stringify(message)}, '*')`)
+      .catch(() => {
+        // A page that is going away has nobody to tell.
+      });
+  }
+
   /** Loads a web address; a refused or failed load shows as the page's problem. */
   load(address: string): void {
     this.attempt = address;
@@ -226,7 +242,7 @@ export class BrowserPage {
 
   private create(): WebContentsView {
     const ses = this.session();
-    const view = new WebContentsView({ webPreferences: pagePreferences(ses) });
+    const view = new WebContentsView({ webPreferences: pagePreferences(ses, this.options) });
     const contents = view.webContents;
     contents.setUserAgent(ses.getUserAgent());
     // The events of a page that was closed say nothing about the one shown now.

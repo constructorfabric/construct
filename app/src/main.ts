@@ -62,6 +62,14 @@ import {
 } from './glasshouse';
 import { Glasshouse } from './glasshouse-view';
 import {
+  PROCTOR_GO_CHANNEL,
+  PROCTOR_HIDE_CHANNEL,
+  PROCTOR_SHOW_CHANNEL,
+  PROCTOR_STEP_CHANNEL,
+  PROCTOR_TAKE_REQUEST_CHANNEL,
+} from './proctor';
+import { ProctorView } from './proctor-view';
+import {
   LINK_PANEL_CLOSE_CHANNEL,
   LINK_PANEL_GET_CHANNEL,
   LINK_PANEL_HIDE_CHANNEL,
@@ -381,13 +389,36 @@ function startApp(): void {
       builtInTrustedOrigins,
     );
     ipcMain.handle(GLASSHOUSE_TAKE_REQUEST_CHANNEL, () => glasshouse.takeRequest());
+    // The Proctor page: a regular, trusted-origin page in its own entry of the side menu.
+    const proctor = new ProctorView(
+      () => mainWindow,
+      process.env,
+      process.platform,
+      process.platform === 'darwin' &&
+        systemPreferences.getUserDefault(CAPTURE_USER_DEFAULT, 'boolean'),
+      builtInTrustedOrigins,
+    );
+    ipcMain.handle(PROCTOR_TAKE_REQUEST_CHANNEL, () => proctor.takeRequest());
+    ipcMain.handle(PROCTOR_SHOW_CHANNEL, (_event, bounds: unknown) => proctor.show(bounds));
+    ipcMain.handle(PROCTOR_HIDE_CHANNEL, () => {
+      proctor.hide();
+    });
+    ipcMain.handle(PROCTOR_GO_CHANNEL, (_event, address: unknown) => proctor.go(address));
+    ipcMain.handle(PROCTOR_STEP_CHANNEL, (_event, step: unknown) => {
+      proctor.step(step);
+    });
     // A link may come while the window is closed (macOS keeps the app alive) or still loading.
     openDeepLink = (link) => {
       const fresh = mainWindow === null;
       if (fresh) {
         createWindow();
       }
-      if (glasshouse.openLink(link) === 'refused' || mainWindow === null) {
+      // `construct://proctor?…` opens the Proctor page; anything else is Glasshouse's.
+      const opened = proctor.openLink(link) === 'opened' ? proctor : glasshouse;
+      if (opened === glasshouse && glasshouse.openLink(link) === 'refused') {
+        return;
+      }
+      if (mainWindow === null) {
         return;
       }
       const window = mainWindow;
@@ -398,7 +429,7 @@ function startApp(): void {
       window.focus();
       // A window that is new, or still loading, has no listener yet: it asks for the request itself.
       if (!fresh && !window.webContents.isLoading()) {
-        glasshouse.announce();
+        opened.announce();
       }
     };
     ipcMain.handle(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => glasshouse.show(bounds));

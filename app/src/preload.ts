@@ -46,6 +46,16 @@ import {
 } from './glasshouse';
 import type { Bounds, GlasshouseState, GoResult } from './glasshouse';
 import {
+  PROCTOR_GO_CHANNEL,
+  PROCTOR_HIDE_CHANNEL,
+  PROCTOR_REQUESTED_CHANNEL,
+  PROCTOR_SHOW_CHANNEL,
+  PROCTOR_STATE_CHANNEL,
+  PROCTOR_STEP_CHANNEL,
+  PROCTOR_TAKE_REQUEST_CHANNEL,
+} from './proctor';
+import type { ProctorState } from './proctor';
+import {
   LINK_PANEL_CLOSE_CHANNEL,
   LINK_PANEL_GET_CHANNEL,
   LINK_PANEL_HIDE_CHANNEL,
@@ -189,6 +199,36 @@ const api: ConstructAgentApi = {
     );
     return () => {
       ipcRenderer.removeListener(GLASSHOUSE_REQUESTED_CHANNEL, handler);
+    };
+  },
+  showProctor: (bounds: Bounds) =>
+    ipcRenderer.invoke(PROCTOR_SHOW_CHANNEL, bounds) as Promise<ProctorState>,
+  hideProctor: () => ipcRenderer.invoke(PROCTOR_HIDE_CHANNEL) as Promise<void>,
+  goProctor: (address: string) =>
+    ipcRenderer.invoke(PROCTOR_GO_CHANNEL, address) as Promise<GoResult>,
+  stepProctor: (step) => ipcRenderer.invoke(PROCTOR_STEP_CHANNEL, step) as Promise<void>,
+  onProctorState: (listener) => {
+    const handler = (_event: IpcRendererEvent, state: ProctorState): void => {
+      listener(state);
+    };
+    ipcRenderer.on(PROCTOR_STATE_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(PROCTOR_STATE_CHANNEL, handler);
+    };
+  },
+  onProctorRequested: (listener) => {
+    const handler = (): void => {
+      listener();
+    };
+    ipcRenderer.on(PROCTOR_REQUESTED_CHANNEL, handler);
+    // A link that started the app came before this window could hear: ask once for it.
+    void (ipcRenderer.invoke(PROCTOR_TAKE_REQUEST_CHANNEL) as Promise<boolean>).then((pending) => {
+      if (pending) {
+        handler();
+      }
+    });
+    return () => {
+      ipcRenderer.removeListener(PROCTOR_REQUESTED_CHANNEL, handler);
     };
   },
   openInPanel: (url) => ipcRenderer.invoke(LINK_PANEL_OPEN_CHANNEL, url) as Promise<boolean>,

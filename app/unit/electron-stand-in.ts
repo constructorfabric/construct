@@ -141,6 +141,11 @@ export class StandInContents extends Emitter {
     return Promise.resolve();
   };
   reload = () => undefined;
+  readonly scripts: string[] = [];
+  executeJavaScript = (code: string) => {
+    this.scripts.push(code);
+    return Promise.resolve();
+  };
   close = () => {
     this.closed = true;
   };
