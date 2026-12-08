@@ -12,6 +12,11 @@ import {
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
 import type { ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import {
+  BROWSER_CHAT_GET_CHANNEL,
+  BROWSER_CHAT_NPX_CHANNEL,
+  BROWSER_CHAT_SET_CHANNEL,
+} from './browser-chat-protocol';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
 import {
   DASHBOARD_DOCUMENT_CHANNEL,
@@ -250,6 +255,10 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(CLAUDE_MEMORY_CONNECT_CHANNEL, target) as Promise<ClaudeMemoryResult>,
   disconnectClaudeMemory: (target) =>
     ipcRenderer.invoke(CLAUDE_MEMORY_DISCONNECT_CHANNEL, target) as Promise<ClaudeMemoryResult>,
+  getBrowserChat: () => ipcRenderer.invoke(BROWSER_CHAT_GET_CHANNEL) as Promise<boolean>,
+  setBrowserChat: (enabled) =>
+    ipcRenderer.invoke(BROWSER_CHAT_SET_CHANNEL, enabled) as Promise<boolean>,
+  hasNpx: () => ipcRenderer.invoke(BROWSER_CHAT_NPX_CHANNEL) as Promise<boolean>,
   openLink: (url) => ipcRenderer.invoke(OPEN_LINK_CHANNEL, url) as Promise<boolean>,
   openPane: (pane) => ipcRenderer.invoke(OPEN_PANE_CHANNEL, pane) as Promise<boolean>,
   copyText: (text) => ipcRenderer.invoke(COPY_TEXT_CHANNEL, text) as Promise<boolean>,

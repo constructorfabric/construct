@@ -128,7 +128,13 @@ export class StandInContents extends Emitter {
   windowOpen: ((details: { url: string }) => { action: string }) | null = null;
   readonly debugger = new StandInDebugger();
 
+  /** `false` once the page was told not to slow down in the background. */
+  throttling = true;
+
   setUserAgent = () => undefined;
+  setBackgroundThrottling = (on: boolean) => {
+    this.throttling = on;
+  };
   setWindowOpenHandler = (handler: StandInContents['windowOpen']) => {
     this.windowOpen = handler;
   };

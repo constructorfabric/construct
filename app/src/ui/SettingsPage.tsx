@@ -10,6 +10,7 @@ import styles from './app.module.css';
 import { CollectionSettingsForm } from './CollectionSettingsForm';
 import { DelayedLoader } from './components/DelayedLoader';
 import { DashboardSetupSection, goToModelEvent } from './DashboardSetupSection';
+import { BrowserChatSection, browserChatAvailable } from './BrowserChatSection';
 import { ChatHarnessSection } from './ChatHarnessSection';
 import { ClaudeMemorySection } from './ClaudeMemorySection';
 import { PhonePairingPage } from './PhonePairingPage';
@@ -90,16 +91,19 @@ export function SettingsPage({
             />
           ),
           model: (
-            <ChatHarnessSection
-              harness={loaded.harness}
-              settings={loaded.model}
-              onHarness={(harness) =>
-                setLoaded((current) => (current?.ok ? { ...current, harness } : current))
-              }
-              onSettings={(model) =>
-                setLoaded((current) => (current?.ok ? { ...current, model } : current))
-              }
-            />
+            <>
+              <ChatHarnessSection
+                harness={loaded.harness}
+                settings={loaded.model}
+                onHarness={(harness) =>
+                  setLoaded((current) => (current?.ok ? { ...current, harness } : current))
+                }
+                onSettings={(model) =>
+                  setLoaded((current) => (current?.ok ? { ...current, model } : current))
+                }
+              />
+              {browserChatAvailable() && <BrowserChatSection />}
+            </>
           ),
           dashboard: (
             <DashboardSetupSection
