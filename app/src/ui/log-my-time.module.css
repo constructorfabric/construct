@@ -35,3 +35,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* What a period that may be in the tracker already says is not cut to a line: it names the option
+   that goes on, and a person who cannot read it cannot use it. It is three lines at most. */
+.lineWrapped {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  white-space: normal;
+}

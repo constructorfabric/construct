@@ -695,7 +695,13 @@ describe('where the last run left its session', () => {
 });
 
 /** The suggestion Log my time as the agent keeps it: no quote, no session, a period it counts. */
-const logMyTime = (state: string, id = '00000000000000bb', run?: unknown, outcome?: string) => ({
+const logMyTime = (
+  state: string,
+  id = '00000000000000bb',
+  run?: unknown,
+  outcome?: string,
+  more: Record<string, unknown> = {},
+) => ({
   id,
   kind: 'request',
   from: '',
@@ -714,6 +720,7 @@ const logMyTime = (state: string, id = '00000000000000bb', run?: unknown, outcom
     since: '2026-12-05T09:15:00Z',
     until: '2026-12-08T09:00:00Z',
     ...(outcome === undefined ? {} : { outcome }),
+    ...more,
   },
   ...(run === undefined ? {} : { run }),
 });
@@ -740,6 +747,32 @@ describe('the suggestion Log my time', () => {
     // What the person looked at is no way a run ended: the card shows nothing of it.
     const [checked] = read(logMyTime('open', undefined, undefined, 'checked'));
     expect(checked && 'logged' in checked).toBe(false);
+  });
+
+  it('keeps the lines it would add and whether the period is unsure, and only when it says so', () => {
+    const pending = [
+      { ticket: 'PRJ-1', day: '2026-12-08', minutes: 40 },
+      { ticket: 'PRJ-2', day: '2026-12-08', minutes: 20 },
+    ];
+    const [card] = read(
+      logMyTime('open', undefined, undefined, 'unknown', { pending, unsure: true }),
+    );
+    expect(card?.pending).toEqual(pending);
+    expect(card?.unsure).toBe(true);
+    // A line that is not a ticket, a day and whole minutes is not kept; none at all is no list.
+    const [odd] = read(
+      logMyTime('open', undefined, undefined, undefined, {
+        pending: [{ ticket: 'PRJ-1', day: '2026-12-08', minutes: 0 }, { ticket: 3 }, 'PRJ-1'],
+        unsure: 'yes',
+      }),
+    );
+    expect(odd && 'pending' in odd).toBe(false);
+    expect(odd && 'unsure' in odd).toBe(false);
+    const [plain] = read(logMyTime('open'));
+    expect(plain && 'pending' in plain).toBe(false);
+    expect(plain && 'unsure' in plain).toBe(false);
+    const [other] = read(one('open'));
+    expect(other && 'pending' in other).toBe(false);
   });
 
   it('runs its option for a period the person looked at like the option Log it', () => {

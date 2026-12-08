@@ -385,10 +385,21 @@ test('a run that logged only part of it is marked on its row and on its page', a
 });
 
 const unsureText =
-  ' Some of this time may be in your tracker already: an earlier run for this period was cut off after it began, or did not say what it logged. Log it adds a line only when it can see in your tracker that it is missing. Look in your tracker: what you find there is not counted here. When it holds nothing you mind adding again, press "I checked the tracker, log what is left", and the run adds all that no run reported as added. Dismiss skips the period.';
-const checkedLabel = 'I checked the tracker, log what is left';
+  ' Some of this time may be in your tracker already: an earlier run for this period had called your tracker\'s tool when it was cut off (or the agent restarted while it ran), or did not say what it logged. Log it adds a line only when it can see in your tracker that it is missing. Look in your tracker first: what you find there is not counted here. "Log all not reported, even if the tracker has it" adds all the listed time that no run reported as added, and time that is in your tracker already is then in it twice. Dismiss skips the period.';
+const checkedLabel = 'Log all not reported, even if the tracker has it';
 const checkedText =
-  'Use it after you looked in your tracker: it adds all the time of the period that no run reported as added, as if no earlier run had been unclear. Time that is in your tracker already and in no report is added a second time.';
+  'Use it only after you looked in your tracker. It adds every line listed that no run reported as added, as if no earlier run had been unclear. A line that is in your tracker already and in no report is added a second time.';
+/** What a run would add, as the card keeps it: a ticket, a day, minutes. */
+const pending = [
+  { ticket: 'ATL-14', day: '2026-12-08', minutes: 95 },
+  { ticket: 'ATL-9', day: '2026-12-08', minutes: 40 },
+  { ticket: 'ATL-9', day: '2026-12-07', minutes: 120 },
+];
+const unsureChoices = [
+  { id: 'log_time', label: 'Log it', does: logItText },
+  { id: 'log_checked', label: checkedLabel, does: checkedText },
+  { id: 'dismiss', label: 'Dismiss', does: skipText },
+];
 
 test('a period that may be in the tracker already says so, and the person who looked can log what is left', async ({
   session,
@@ -396,11 +407,14 @@ test('a period that may be in the tracker already says so, and the person who lo
   const agent: Agent = {
     card: logMyTimeCard({
       line: `${lineText}${unsureText}`,
-      choices: [
-        { id: 'log_time', label: 'Log it', does: logItText },
-        { id: 'log_checked', label: checkedLabel, does: checkedText },
-        { id: 'dismiss', label: 'Dismiss', does: skipText },
-      ],
+      choices: unsureChoices,
+      time_log: {
+        since: '2026-12-08T00:00:00+01:00',
+        until: '2026-12-08T10:00:00+01:00',
+        outcome: 'unknown',
+        unsure: true,
+        pending,
+      },
     }),
     nothing: false,
     lines: [],
@@ -411,13 +425,28 @@ test('a period that may be in the tracker already says so, and the person who lo
     await expect(row.getByRole('button', { name: 'Log it', exact: true })).toBeEnabled();
     await expect(row.getByRole('button', { name: checkedLabel, exact: true })).toBeEnabled();
     await expect(row.getByRole('button', { name: 'Dismiss', exact: true })).toBeEnabled();
+    // The option says what it does under its button, on the row, where it is pressed.
+    const option = row.locator('[data-option="log_checked"]');
+    await expect(option.locator('[data-option-does]')).toHaveText(checkedText);
+    await expect(row.locator('[data-option-does]')).toHaveCount(1);
+    const button = option.getByRole('button', { name: checkedLabel, exact: true });
+    const does = option.locator('[data-option-does]');
+    const [buttonBox, doesBox] = [await button.boundingBox(), await does.boundingBox()];
+    expect(doesBox?.y ?? 0).toBeGreaterThan((buttonBox?.y ?? 0) + (buttonBox?.height ?? 0) - 1);
     await screenshotBothThemes(page, 'log-my-time-unsure');
 
     await row.locator('[data-suggestion-open]').click();
     const detail = page.locator(`article[data-suggestion="${cardId}"]`);
     await expect(detail.getByText(/may be in your tracker already/)).toHaveCount(1);
-    await expect(detail.getByText(/Look in your tracker/)).toBeVisible();
+    await expect(detail.getByText(/Look in your tracker first/)).toBeVisible();
     await expect(detail.getByText(checkedText)).toHaveCount(1);
+    // The card lists what each press adds: the tickets, the days and the minutes.
+    const lines = detail.locator('[data-planned-lines="new"] [data-planned-line]');
+    await expect(lines).toHaveText([
+      'ATL-14, 2026-12-08: 1 h 35 min',
+      'ATL-9, 2026-12-08: 40 min',
+      'ATL-9, 2026-12-07: 2 h',
+    ]);
     await screenshotBothThemes(page, 'log-my-time-unsure-detail');
 
     // The second option is pressed on purpose: it runs the same run, under its own name.
@@ -425,5 +454,97 @@ test('a period that may be in the tracker already says so, and the person who lo
     await expect
       .poll(() => agent.lines.filter((line) => line.startsWith('suggestion-run ')))
       .toEqual([`suggestion-run ${JSON.stringify({ id: cardId, option: 'log_checked' })}`]);
+  });
+});
+
+test('a card that is not unsure lists its lines too, and says nothing of a second option', async ({
+  session,
+}) => {
+  const agent: Agent = {
+    card: logMyTimeCard({
+      time_log: {
+        since: '2026-12-08T00:00:00+01:00',
+        until: '2026-12-08T10:00:00+01:00',
+        pending: pending.slice(0, 1),
+      },
+    }),
+    nothing: false,
+    lines: [],
+  };
+  await withStandIn(session, answer(agent), async (page, app) => {
+    await openPage(app, page, 'Suggestions', 'Suggestions');
+    const row = page.locator(`li[data-suggestion="${cardId}"]`);
+    await expect(row.locator('[data-option-does]')).toHaveCount(0);
+    await row.locator('[data-suggestion-open]').click();
+    const detail = page.locator(`article[data-suggestion="${cardId}"]`);
+    await expect(detail.locator('[data-planned-line]')).toHaveText([
+      'ATL-14, 2026-12-08: 1 h 35 min',
+    ]);
+    await expect(detail.getByRole('button', { name: checkedLabel })).toHaveCount(0);
+  });
+});
+
+test('the button for a period that may be in the tracker says so and points to the option, not to nothing logged', async ({
+  session,
+}) => {
+  const unsureCard = (fields: Fields = {}, log: Fields = {}): Fields =>
+    logMyTimeCard({
+      line: `${lineText}${unsureText}`,
+      choices: unsureChoices,
+      ...fields,
+      time_log: {
+        since: '2026-12-08T00:00:00+01:00',
+        until: '2026-12-08T10:00:00+01:00',
+        unsure: true,
+        pending,
+        ...log,
+      },
+    });
+  const doneUnsure = (outcome: string): Fields =>
+    unsureCard(
+      {
+        run: { option: 'log_time', status: 'done', message: 'I could not see my own work items.' },
+      },
+      { outcome },
+    );
+  const agent: Agent = { card: unsureCard({}), nothing: false, lines: [] };
+  await withTracker(session, agent, async (page) => {
+    // Ready: a press runs Log it, which adds only what it sees is missing, and that is said.
+    await expect(page.locator('[data-log-since][data-log-unsure]')).toContainText(
+      'May be in your tracker',
+    );
+    await expect(page.locator('[data-log-since]')).toContainText(`press "${checkedLabel}"`);
+    await screenshotBothThemes(page, 'log-my-time-unsure-ready');
+
+    // The run added nothing: the button does not end with "nothing logged" but with the way on.
+    agent.card = doneUnsure('nothing');
+    const done = page.locator('[data-log-done]');
+    await expect(done).toHaveAttribute('data-log-unsure', '', { timeout: 15_000 });
+    await expect(done).toContainText('Done, check your tracker');
+    await expect(done).toContainText(`press "${checkedLabel}" in Suggestions`);
+    await expect(done).not.toContainText('nothing logged');
+    await screenshotBothThemes(page, 'log-my-time-unsure-done');
+
+    // The same for a run that said it logged some.
+    agent.card = doneUnsure('partly');
+    await expect(done).toContainText('Done, check your tracker', { timeout: 15_000 });
+    await expect(done).not.toContainText('partly logged');
+
+    // A run that was cut off after it began shows its reason, and the way on.
+    agent.card = unsureCard(
+      { run: { option: 'log_time', status: 'failed', message: 'Stopped' } },
+      { outcome: 'unknown' },
+    );
+    const problem = page.locator('[data-log-problem]');
+    await expect(problem).toContainText('Stopped', { timeout: 15_000 });
+    await expect(problem).toHaveAttribute('data-log-unsure', '');
+    await expect(problem).toContainText(`press "${checkedLabel}"`);
+
+    // A period that is sure again says what it says: nothing logged.
+    agent.card = doneCard('nothing');
+    await expect(page.locator('[data-log-done]')).toContainText('Done, nothing logged', {
+      timeout: 15_000,
+    });
+    await expect(page.locator('[data-log-unsure]')).toHaveCount(0);
   });
 });
