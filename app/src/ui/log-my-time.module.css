@@ -1,9 +1,21 @@
-/* The Log my time button of the Time tracker, with where its run stands. */
+/* The Log my time row of the Time tracker: the button, and the line of where the suggestion stands.
+   The row is always there, so a line that comes or goes moves nothing. */
 .logMyTime {
   align-items: center;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-3);
+  min-height: 2rem;
+  min-width: 0;
+}
+
+.logMyTime > button {
+  flex: none;
+}
+
+.live {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -17,7 +29,8 @@
 
 /* The report of a run can be long: its first line stays one line, and the whole is its title. */
 .line {
-  max-width: 24rem;
+  color: var(--muted-foreground);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

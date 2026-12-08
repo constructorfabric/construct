@@ -694,8 +694,8 @@ describe('where the last run left its session', () => {
   });
 });
 
-/** The suggestion Log my time as the agent keeps it: no quote, no session, a date it counts from. */
-const logMyTime = (state: string, id = '00000000000000bb', run?: unknown) => ({
+/** The suggestion Log my time as the agent keeps it: no quote, no session, a period it counts. */
+const logMyTime = (state: string, id = '00000000000000bb', run?: unknown, outcome?: string) => ({
   id,
   kind: 'request',
   from: '',
@@ -710,23 +710,38 @@ const logMyTime = (state: string, id = '00000000000000bb', run?: unknown) => ({
     { id: 'log_time', label: 'Log it', does: 'Logs it.' },
   ],
   state,
-  time_log: { since: '2026-12-05T09:15:00Z' },
+  time_log: {
+    since: '2026-12-05T09:15:00Z',
+    until: '2026-12-08T09:00:00Z',
+    ...(outcome === undefined ? {} : { outcome }),
+  },
   ...(run === undefined ? {} : { run }),
 });
 
 describe('the suggestion Log my time', () => {
-  it('is read with no quote and no session to go on in, and keeps the date it counts from', () => {
+  it('is read with no quote and no session to go on in', () => {
     const [card] = read(logMyTime('open'));
     expect(card?.source).toBe(TIME_TRACKER_SOURCE);
     expect(card?.quote).toBe('');
-    expect(card?.since).toBe('2026-12-05T09:15:00Z');
     expect(card && hasSession(card)).toBe(false);
     expect(card?.choices.map((c) => c.id)).toContain(LOG_TIME_OPTION);
   });
 
-  it('leaves the date out of any other suggestion', () => {
+  it('keeps how the last report of its run said it went, and only when it said it', () => {
+    const outcomes = ['all', 'partly', 'nothing', 'unknown'];
+    for (const outcome of outcomes) {
+      const [card] = read(logMyTime('open', undefined, undefined, outcome));
+      expect(card?.logged).toBe(outcome);
+    }
+    const [none] = read(logMyTime('open'));
+    expect(none && 'logged' in none).toBe(false);
+    const [odd] = read(logMyTime('open', undefined, undefined, 'most'));
+    expect(odd && 'logged' in odd).toBe(false);
+  });
+
+  it('leaves the outcome out of any other suggestion', () => {
     const [card] = read(one('open'));
-    expect(card && 'since' in card).toBe(false);
+    expect(card && 'logged' in card).toBe(false);
   });
 
   it('stands in New, then In progress, then Done like any other card', () => {
@@ -743,7 +758,7 @@ describe('the suggestion Log my time', () => {
     expect(newCount(all)).toBe(2);
   });
 
-  it('is found by the button: the newest one that is still on the page', () => {
+  it('is found by the button: the first one that is still on the page and not closed', () => {
     const done = { status: 'done', message: 'Logged', session: '' };
     const all = read(
       one('open', '00000000000000a1'),
@@ -753,7 +768,13 @@ describe('the suggestion Log my time', () => {
     );
     expect(timeCardOf(all)?.suggestion.id).toBe('00000000000000b2');
     expect(timeCardOf(all)?.group).toBe('new');
-    expect(timeCardOf(all.slice(2))?.group).toBe('done');
+    // A closed one is out of the button's way: its report is not shown again.
+    expect(timeCardOf(all.slice(2))?.suggestion.id).toBe('00000000000000b4');
+    expect(timeCardOf(all.slice(2, 3))).toBeNull();
+    const running = { status: 'running', message: '', session: '' };
+    expect(timeCardOf(read(logMyTime('closed', '00000000000000b5', running)))?.group).toBe(
+      'running',
+    );
     expect(timeCardOf(read(one('open'), logMyTime('dismissed')))).toBeNull();
     expect(timeCardOf([])).toBeNull();
   });

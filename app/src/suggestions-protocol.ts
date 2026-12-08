@@ -78,11 +78,19 @@ export interface Suggestion {
   readonly state: SuggestionState;
   readonly run: SuggestionRun | null;
   /**
-   * Log my time only: the moment its period starts, as the agent froze it (RFC 3339). It is left
-   * out of a suggestion that is not one.
+   * Log my time only: how the last report of its run said it went, which the page shows beside
+   * Done. It is left out of a suggestion that is not one, and until a run has reported.
    */
-  readonly since?: string;
+  readonly logged?: LogOutcome;
 }
+
+/**
+ * How a run of Log my time ended: `all` of the list is in the tracker, `partly` or `nothing` of
+ * it is, or `unknown` when the report did not say.
+ */
+export type LogOutcome = 'all' | 'partly' | 'nothing' | 'unknown';
+
+const logOutcomes: readonly string[] = ['all', 'partly', 'nothing', 'unknown'];
 
 export type SuggestionsResult =
   | { readonly ok: true; readonly suggestions: readonly Suggestion[] }
@@ -392,7 +400,7 @@ function parseSuggestion(value: unknown): Suggestion {
   const choices = Array.isArray(value.choices) ? value.choices : [];
   const links = Array.isArray(value.links) ? value.links : [];
   const facts = Array.isArray(value.facts) ? value.facts : [];
-  const since = isRecord(value.time_log) ? text(value.time_log.since) : '';
+  const outcome = isRecord(value.time_log) ? text(value.time_log.outcome) : '';
   return {
     id: value.id,
     kind: value.kind,
@@ -408,7 +416,7 @@ function parseSuggestion(value: unknown): Suggestion {
     task: parseTask(value.task),
     state: value.state as SuggestionState,
     run: parseRun(value.run),
-    ...(since === '' ? {} : { since }),
+    ...(logOutcomes.includes(outcome) ? { logged: outcome as LogOutcome } : {}),
   };
 }
 
@@ -463,7 +471,10 @@ export function timeCardOf(
   suggestions: readonly Suggestion[],
 ): { readonly suggestion: Suggestion; readonly group: SuggestionGroup } | null {
   for (const suggestion of suggestions) {
-    const group = suggestion.source === TIME_TRACKER_SOURCE ? groupOf(suggestion) : null;
+    // A closed one is out of the way: it stays on the page, in Done, but the button has done with
+    // it, unless a reply to it is going.
+    const away = suggestion.state === 'closed' && suggestion.run?.status !== 'running';
+    const group = suggestion.source === TIME_TRACKER_SOURCE && !away ? groupOf(suggestion) : null;
     if (group !== null) {
       return { suggestion, group };
     }
