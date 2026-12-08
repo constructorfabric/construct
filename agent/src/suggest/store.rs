@@ -117,6 +117,10 @@ pub const INSTRUCT: &str = "instruct";
 /// tracker. The host makes the suggestion, so it is not among the names the finder may give
 /// ([`label_of`] does not know it).
 pub const LOG_TIME: &str = "log_time";
+/// The other option of a Log my time suggestion, offered only when an earlier run for its period
+/// may have added time that no report says: the person has looked in the tracker, and the run
+/// goes on from what the runs reported, as it would if none of them had been unclear.
+pub const LOG_CHECKED: &str = "log_checked";
 /// What the `source` of a Log my time suggestion is: it is made from the Time tracker's numbers,
 /// not found in a record, so it has no session and no quote.
 pub const TIME_TRACKER: &str = "time-tracker";
@@ -227,14 +231,104 @@ pub struct TimeLog {
     /// then.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub next: String,
-    /// What the last report said of the work: `all`, `partly`, `nothing`, or `unknown` when the
-    /// report did not say, or said `partly` and listed nothing. Empty until a run reports.
+    /// What the last report said of the work: `all`, `partly`, `nothing`, or `unknown` when what
+    /// the run did is not known: a tool was called and the report did not say how it went, or
+    /// the run was cut off after one. `unknown` stays until a report says `all`. Empty until a
+    /// run reports.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub outcome: String,
     /// What the runs and replies on this suggestion added in the tracker, by ticket and day. The
     /// next suggestion for the same period does not log it again, whatever the tracker offers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logged: Vec<Logged>,
+    /// What the last run was given to log and has not reported as added yet, by ticket and day:
+    /// the most the run and its replies may add. A report is kept only as far as this goes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<Logged>,
+}
+
+/// What a run or a reply of Log my time came back with, for [`Suggestions::time_reported`].
+#[derive(Clone, Copy, Debug)]
+pub struct TimeReport<'a> {
+    /// The word of the closing line: `all`, `partly`, `nothing` or `unknown`; `None` when the
+    /// report has no readable closing line.
+    pub says: Option<&'a str>,
+    /// The `Logged item:` lines of the closing block.
+    pub items: &'a [Logged],
+    /// Whether the agent called a tool in this run or reply (the search for tools does not
+    /// count): without one, nothing can have been added.
+    pub called: bool,
+    /// Whether the run or the reply failed or was cut off.
+    pub cut: bool,
+    /// Whether it is a reply to a finished run.
+    pub reply: bool,
+}
+
+/// A ticket as it is compared: without the punctuation around it, in capitals.
+fn same_ticket(a: &str, b: &str) -> bool {
+    let norm = |t: &str| {
+        t.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_uppercase()
+    };
+    norm(a) == norm(b)
+}
+
+/// Adds `minutes` to what `ledger` holds of a ticket and day.
+fn put_logged(ledger: &mut Vec<Logged>, ticket: &str, day: &str, minutes: u32) {
+    match ledger
+        .iter_mut()
+        .find(|l| l.ticket == ticket && l.day == day)
+    {
+        Some(have) => have.minutes = have.minutes.saturating_add(minutes),
+        None => ledger.push(Logged {
+            ticket: ticket.to_owned(),
+            day: day.to_owned(),
+            minutes,
+        }),
+    }
+}
+
+/// Keeps the items of a report that the plan allows: those for a planned ticket and day, up to the
+/// minutes planned for it, each of an exact line once. Returns whether anything else was in the
+/// report (an item that was not planned, or more than was planned): the run did something that
+/// it was not told to, and what it did is not known.
+fn keep_planned(log: &mut TimeLog, items: &[Logged]) -> bool {
+    let mut odd = false;
+    let mut seen: Vec<&Logged> = Vec::new();
+    for item in items {
+        if seen.iter().any(|s| {
+            s.day == item.day && s.minutes == item.minutes && same_ticket(&s.ticket, &item.ticket)
+        }) {
+            continue;
+        }
+        seen.push(item);
+        let Some(at) = log
+            .plan
+            .iter()
+            .position(|p| p.day == item.day && same_ticket(&p.ticket, &item.ticket))
+        else {
+            odd = true;
+            continue;
+        };
+        let (ticket, left) = (log.plan[at].ticket.clone(), log.plan[at].minutes);
+        let kept = log
+            .logged
+            .iter()
+            .find(|l| l.ticket == ticket && l.day == item.day)
+            .map_or(0, |l| l.minutes);
+        // A line that says again what was kept already (a reply that lists the whole block once
+        // more) is not more time.
+        if left == 0 && kept == item.minutes {
+            continue;
+        }
+        let give = item.minutes.min(left);
+        odd |= give < item.minutes;
+        log.plan[at].minutes -= give;
+        if give > 0 {
+            put_logged(&mut log.logged, &ticket, &item.day, give);
+        }
+    }
+    odd
 }
 
 /// A thing of the person's profile a suggestion is about, by its id there.
@@ -419,6 +513,15 @@ impl Suggestions {
         let mut list: Vec<Suggestion> = list;
         for s in &mut list {
             let closed = s.state == State::Closed;
+            // A run of Log my time that went with the process may have added time in the tracker
+            // before it did: what it did is not known.
+            if let Some(log) = s.time_log.as_mut()
+                && s.run
+                    .as_ref()
+                    .is_some_and(|r| r.status == RunStatus::Running)
+            {
+                "unknown".clone_into(&mut log.outcome);
+            }
             for run in s.run.iter_mut().filter(|r| r.status == RunStatus::Running) {
                 if closed {
                     // Only a reply runs on a closed suggestion, and it keeps the earlier message
@@ -830,19 +933,87 @@ impl Suggestions {
         .map(|_| ())
     }
 
-    /// Notes the moment a run of the Log my time suggestion `id` counted the time up to. Returns
-    /// whether it is one.
+    /// Notes the moment a run of the Log my time suggestion `id` counted the time up to, and what
+    /// it was given to log. What an earlier run of it reported is not what this one will:
+    /// `unknown` stays, as nothing this run says can make it known, and the rest is empty until
+    /// the run reports. Returns whether it is one.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn time_counted(&self, id: &str, until: &str) -> io::Result<bool> {
+    pub fn time_counted(&self, id: &str, until: &str, plan: &[Logged]) -> io::Result<bool> {
         let epoch = self.epoch();
-        self.change(epoch, id, |s| match s.time_log.as_mut() {
-            Some(log) => {
-                until.clone_into(&mut log.until);
-                true
+        self.change(epoch, id, |s| {
+            // A run before this one that began and has no outcome (the agent went down before it
+            // was kept) may have added time: that stays, like any other doubt.
+            let unreported = s.earlier.last().is_some_and(|r| r.began);
+            match s.time_log.as_mut() {
+                Some(log) => {
+                    until.clone_into(&mut log.until);
+                    log.plan = plan.to_vec();
+                    if log.outcome.is_empty() && unreported {
+                        "unknown".clone_into(&mut log.outcome);
+                    }
+                    if log.outcome != "unknown" {
+                        log.outcome.clear();
+                    }
+                    true
+                }
+                None => false,
             }
-            None => false,
+        })
+    }
+
+    /// Notes that the person looked in the tracker: every Log my time suggestion of the period
+    /// that starts at `since` whose run may have added time that no report says is `checked`
+    /// now, so that the next runs add the time that the reports did not. Time that is in the
+    /// tracker already and in no report is added again: the person said they looked.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn time_checked(&self, since: chrono::DateTime<chrono::FixedOffset>) -> io::Result<()> {
+        let epoch = self.epoch();
+        for card in self.time_chain(since) {
+            self.change_with(epoch, &card.id, true, |s| {
+                let ran = s.run.as_ref().is_some_and(|r| match r.status {
+                    RunStatus::Done => true,
+                    RunStatus::Failed => r.began,
+                    RunStatus::Running => false,
+                });
+                let Some(log) = s.time_log.as_mut() else {
+                    return false;
+                };
+                if log.outcome == "unknown" || (log.outcome.is_empty() && ran) {
+                    "checked".clone_into(&mut log.outcome);
+                    true
+                } else {
+                    false
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Adds `choice` to the options of the suggestion `id`, before Dismiss, when it has none of
+    /// that name, and `note` to its line. Returns whether it was added.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn offer(&self, id: &str, choice: &Choice, note: &str) -> io::Result<bool> {
+        let epoch = self.epoch();
+        self.change_with(epoch, id, true, |s| {
+            if s.choices.iter().any(|c| c.id == choice.id) {
+                return false;
+            }
+            if !s.line.contains(note) {
+                s.line.push_str(note);
+            }
+            let at = s
+                .choices
+                .iter()
+                .position(|c| c.id == DISMISS)
+                .unwrap_or(s.choices.len());
+            s.choices.insert(at, choice.clone());
+            true
         })
     }
 
@@ -865,36 +1036,44 @@ impl Suggestions {
         })
     }
 
-    /// Keeps what the last report of a run or a reply of the Log my time suggestion `id` said: how
-    /// it ended, and what it added in the tracker (added to what the earlier ones added). With
-    /// `all`, the next suggestion starts where the run counted up to. Returns whether it is one.
+    /// Keeps what a run or a reply of the Log my time suggestion `id` came back with: how it
+    /// ended, and what it added in the tracker, as far as its plan allows (added to what the
+    /// earlier ones added). Returns whether it is one.
+    ///
+    /// * A run that called no tool added nothing, whatever it says, and its items are dropped:
+    ///   the outcome is `nothing` (a reply of this kind leaves the outcome as it was).
+    /// * A run that called a tool and was cut off may have added something: `unknown`.
+    /// * Otherwise the closing line gives the outcome, but `unknown` when there is none, or the
+    ///   block was not as asked, or an item was not planned or was more than planned.
+    /// * `unknown` stays through `nothing` and `partly`; only `all` ends it. With `all`, the next
+    ///   suggestion starts where the run counted up to.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn time_reported(
-        &self,
-        id: &str,
-        outcome: &str,
-        items: &[Logged],
-        all: bool,
-    ) -> io::Result<bool> {
+    pub fn time_reported(&self, id: &str, report: &TimeReport<'_>) -> io::Result<bool> {
         let epoch = self.epoch();
         self.change_with(epoch, id, true, |s| {
             let Some(log) = s.time_log.as_mut() else {
                 return false;
             };
-            outcome.clone_into(&mut log.outcome);
-            for item in items {
-                match log
-                    .logged
-                    .iter_mut()
-                    .find(|l| l.ticket == item.ticket && l.day == item.day)
-                {
-                    Some(have) => have.minutes = have.minutes.saturating_add(item.minutes),
-                    None => log.logged.push(item.clone()),
-                }
+            let word: Option<String> = if !report.called {
+                (!report.reply).then(|| "nothing".to_owned())
+            } else if report.cut {
+                Some("unknown".to_owned())
+            } else {
+                let odd = keep_planned(log, report.items);
+                Some(match report.says {
+                    Some(word) if !odd => word.to_owned(),
+                    _ => "unknown".to_owned(),
+                })
+            };
+            let Some(word) = word else {
+                return false;
+            };
+            if log.outcome != "unknown" || word == "all" {
+                word.clone_into(&mut log.outcome);
             }
-            if all && !log.until.is_empty() {
+            if word == "all" && !log.until.is_empty() {
                 log.next.clone_from(&log.until);
             }
             true
@@ -1435,5 +1614,287 @@ mod tests {
         let issue = task("#9", "https://github.com/acme/atlas/issues/9");
         assert!(issue.is_same(&task("#9", "https://github.com/acme/atlas/issues/9?x=1")));
         assert!(!issue.is_same(&task("#9", "https://github.com/acme/other/issues/9")));
+    }
+
+    /// A Log my time suggestion of the period that starts at `since`, with a run that has ended and
+    /// a plan of what it may add.
+    fn time_card(id: &str, since: &str, plan: &[(&str, &str, u32)]) -> Suggestion {
+        let mut card = suggestion(id, State::Open, Some(RunStatus::Done));
+        card.source = TIME_TRACKER.into();
+        card.time_log = Some(TimeLog {
+            since: since.into(),
+            until: "2026-12-08T10:00:00+01:00".into(),
+            next: String::new(),
+            outcome: String::new(),
+            logged: Vec::new(),
+            plan: plan
+                .iter()
+                .map(|(ticket, day, minutes)| Logged {
+                    ticket: (*ticket).into(),
+                    day: (*day).into(),
+                    minutes: *minutes,
+                })
+                .collect(),
+        });
+        card
+    }
+
+    fn item(ticket: &str, day: &str, minutes: u32) -> Logged {
+        Logged {
+            ticket: ticket.into(),
+            day: day.into(),
+            minutes,
+        }
+    }
+
+    fn report<'a>(says: Option<&'a str>, items: &'a [Logged], called: bool) -> TimeReport<'a> {
+        TimeReport {
+            says,
+            items,
+            called,
+            cut: false,
+            reply: false,
+        }
+    }
+
+    fn log_of(store: &Suggestions, id: &str) -> TimeLog {
+        store.get(id).unwrap().time_log.unwrap()
+    }
+
+    const DAY: &str = "2026-12-08";
+    const SINCE: &str = "2026-12-08T00:00:00+01:00";
+
+    #[test]
+    fn a_run_that_called_no_tool_added_nothing_whatever_it_says() {
+        let store = kept(vec![time_card("a", SINCE, &[("PRJ-1", DAY, 40)])]);
+        let items = [item("PRJ-1", DAY, 40)];
+        store
+            .time_reported("a", &report(Some("all"), &items, false))
+            .unwrap();
+        let log = log_of(&store, "a");
+        assert_eq!(log.outcome, "nothing");
+        assert!(log.logged.is_empty() && log.next.is_empty());
+        // A reply that called none leaves what the run said as it was.
+        let mut quiet = report(None, &[], false);
+        quiet.reply = true;
+        assert!(!store.time_reported("a", &quiet).unwrap());
+        assert_eq!(log_of(&store, "a").outcome, "nothing");
+    }
+
+    #[test]
+    fn only_what_was_planned_is_kept_and_what_was_not_makes_the_report_unknown() {
+        let store = kept(vec![time_card(
+            "a",
+            SINCE,
+            &[("PRJ-1", DAY, 40), ("PRJ-2", DAY, 20)],
+        )]);
+        // More than planned, an unplanned ticket and a planned ticket on another day.
+        let items = [
+            item("PRJ-1", DAY, 1000),
+            item("PRJ-9", DAY, 5),
+            item("PRJ-2", "2026-12-07", 20),
+        ];
+        store
+            .time_reported("a", &report(Some("all"), &items, true))
+            .unwrap();
+        let log = log_of(&store, "a");
+        // `all` is not believed; the planned 40 minutes are kept; the date stays.
+        assert_eq!(log.outcome, "unknown");
+        assert_eq!(log.logged, [item("PRJ-1", DAY, 40)]);
+        assert_eq!(log.next, "");
+        assert_eq!(
+            log.plan,
+            [item("PRJ-1", DAY, 0), item("PRJ-2", DAY, 20)],
+            "what is added is no longer allowed again"
+        );
+    }
+
+    #[test]
+    fn a_ticket_is_matched_without_punctuation_or_case_and_a_line_said_twice_is_one() {
+        let store = kept(vec![time_card("a", SINCE, &[("PRJ-1", DAY, 40)])]);
+        let items = [item("`prj-1`,", DAY, 40), item("PRJ-1", DAY, 40)];
+        store
+            .time_reported("a", &report(Some("all"), &items, true))
+            .unwrap();
+        let log = log_of(&store, "a");
+        assert_eq!((log.outcome.as_str(), log.logged.len()), ("all", 1));
+        // It is kept under the ticket as the run was given it.
+        assert_eq!(log.logged, [item("PRJ-1", DAY, 40)]);
+        assert_eq!(log.next, "2026-12-08T10:00:00+01:00");
+    }
+
+    #[test]
+    fn a_reply_that_lists_the_block_again_is_not_more_time() {
+        let store = kept(vec![time_card("a", SINCE, &[("PRJ-1", DAY, 40)])]);
+        let items = [item("PRJ-1", DAY, 40)];
+        store
+            .time_reported("a", &report(Some("partly"), &items, true))
+            .unwrap();
+        let mut again = report(Some("partly"), &items, true);
+        again.reply = true;
+        store.time_reported("a", &again).unwrap();
+        let log = log_of(&store, "a");
+        assert_eq!(log.logged, [item("PRJ-1", DAY, 40)]);
+        assert_eq!(log.outcome, "partly");
+        // A different amount for the same ticket and day is more than the plan has left.
+        let more = [item("PRJ-1", DAY, 15)];
+        let mut extra = report(Some("partly"), &more, true);
+        extra.reply = true;
+        store.time_reported("a", &extra).unwrap();
+        let log = log_of(&store, "a");
+        assert_eq!(
+            (log.logged[0].minutes, log.outcome.as_str()),
+            (40, "unknown")
+        );
+    }
+
+    #[test]
+    fn a_run_cut_off_after_a_tool_call_is_unknown_and_only_all_ends_it() {
+        let store = kept(vec![time_card("a", SINCE, &[("PRJ-1", DAY, 40)])]);
+        let cut = TimeReport {
+            says: None,
+            items: &[],
+            called: true,
+            cut: true,
+            reply: false,
+        };
+        store.time_reported("a", &cut).unwrap();
+        assert_eq!(log_of(&store, "a").outcome, "unknown");
+        // A later run starts: what it will say cannot make the earlier one known.
+        store
+            .time_counted("a", "2026-12-08T11:00:00+01:00", &[item("PRJ-1", DAY, 40)])
+            .unwrap();
+        assert_eq!(log_of(&store, "a").outcome, "unknown");
+        let nothing = [];
+        store
+            .time_reported("a", &report(Some("nothing"), &nothing, true))
+            .unwrap();
+        assert_eq!(log_of(&store, "a").outcome, "unknown");
+        store
+            .time_reported("a", &report(Some("nothing"), &nothing, false))
+            .unwrap();
+        assert_eq!(log_of(&store, "a").outcome, "unknown");
+        let some = [item("PRJ-1", DAY, 40)];
+        store
+            .time_reported("a", &report(Some("partly"), &some, true))
+            .unwrap();
+        assert_eq!(log_of(&store, "a").outcome, "unknown");
+        // `all` is the run that saw the tracker: the period is known again and the date moves on.
+        store
+            .time_counted("a", "2026-12-08T12:00:00+01:00", &[item("PRJ-1", DAY, 40)])
+            .unwrap();
+        let log = log_of(&store, "a");
+        assert_eq!(log.outcome, "unknown");
+        store
+            .time_reported("a", &report(Some("all"), &[], true))
+            .unwrap();
+        let log = log_of(&store, "a");
+        assert_eq!(
+            (log.outcome.as_str(), log.next.as_str()),
+            ("all", "2026-12-08T12:00:00+01:00")
+        );
+    }
+
+    #[test]
+    fn a_run_before_this_one_that_began_with_no_outcome_is_unknown_when_the_next_starts() {
+        let mut card = time_card("a", SINCE, &[]);
+        card.run = None;
+        card.earlier = vec![Run {
+            option: LOG_TIME.into(),
+            tool: "claude-code".into(),
+            session: "r0".into(),
+            folder: "/w".into(),
+            status: RunStatus::Failed,
+            message: "Stopped".into(),
+            skills: Vec::new(),
+            began: true,
+        }];
+        let store = kept(vec![card]);
+        store
+            .time_counted("a", "2026-12-08T11:00:00+01:00", &[])
+            .unwrap();
+        assert_eq!(log_of(&store, "a").outcome, "unknown");
+    }
+
+    #[test]
+    fn a_log_run_left_going_by_a_restart_is_not_known_to_have_logged_nothing() {
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cb-store-log-restart-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut open = time_card("open", SINCE, &[]);
+        open.run.as_mut().unwrap().status = RunStatus::Running;
+        "partly".clone_into(&mut open.time_log.as_mut().unwrap().outcome);
+        let mut closed = time_card("closed", SINCE, &[]);
+        closed.state = State::Closed;
+        closed.run.as_mut().unwrap().status = RunStatus::Running;
+        "all".clone_into(&mut closed.time_log.as_mut().unwrap().outcome);
+        let done = time_card("done", SINCE, &[]);
+        fs::write(
+            dir.join(FILE),
+            serde_json::to_vec(&vec![open, closed, done]).unwrap(),
+        )
+        .unwrap();
+        let store = Suggestions::open(&dir);
+        assert_eq!(log_of(&store, "open").outcome, "unknown");
+        assert_eq!(log_of(&store, "closed").outcome, "unknown");
+        assert_eq!(log_of(&store, "done").outcome, "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_person_who_checked_clears_the_doubt_of_the_period_and_of_no_other() {
+        let mut other = time_card("other", "2026-12-01T00:00:00+01:00", &[]);
+        "unknown".clone_into(&mut other.time_log.as_mut().unwrap().outcome);
+        let mut cut = time_card("cut", SINCE, &[]);
+        "unknown".clone_into(&mut cut.time_log.as_mut().unwrap().outcome);
+        let mut unreported = time_card("unreported", SINCE, &[]);
+        unreported.run.as_mut().unwrap().began = true;
+        let mut clear = time_card("clear", SINCE, &[]);
+        "nothing".clone_into(&mut clear.time_log.as_mut().unwrap().outcome);
+        let store = kept(vec![other, cut, unreported, clear]);
+        store
+            .time_checked(chrono::DateTime::parse_from_rfc3339(SINCE).unwrap())
+            .unwrap();
+        assert_eq!(log_of(&store, "cut").outcome, "checked");
+        assert_eq!(log_of(&store, "unreported").outcome, "checked");
+        assert_eq!(log_of(&store, "clear").outcome, "nothing");
+        assert_eq!(log_of(&store, "other").outcome, "unknown");
+    }
+
+    #[test]
+    fn an_option_is_offered_once_before_dismiss() {
+        let mut card = time_card("a", SINCE, &[]);
+        card.choices = vec![
+            Choice {
+                id: LOG_TIME.into(),
+                label: "Log it".into(),
+                does: "x".into(),
+            },
+            Choice {
+                id: DISMISS.into(),
+                label: "Dismiss".into(),
+                does: "y".into(),
+            },
+        ];
+        let store = kept(vec![card]);
+        let more = Choice {
+            id: LOG_CHECKED.into(),
+            label: "Checked".into(),
+            does: "z".into(),
+        };
+        assert!(store.offer("a", &more, " Look.").unwrap());
+        assert!(!store.offer("a", &more, " Look.").unwrap());
+        assert_eq!(store.get("a").unwrap().line.matches("Look.").count(), 1);
+        let ids: Vec<String> = store
+            .get("a")
+            .unwrap()
+            .choices
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, [LOG_TIME, LOG_CHECKED, DISMISS]);
     }
 }

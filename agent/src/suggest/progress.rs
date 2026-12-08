@@ -68,6 +68,8 @@ struct State {
     entries: VecDeque<Entry>,
     bytes: usize,
     began: bool,
+    /// How many tool calls the stream has shown, but the search for tools.
+    calls: u32,
     /// The data was erased: nothing more is kept.
     wiped: bool,
 }
@@ -100,6 +102,7 @@ impl Progress {
                 entries: VecDeque::new(),
                 bytes: 0,
                 began: false,
+                calls: 0,
                 wiped: false,
             })),
             made: MADE.fetch_add(1, Ordering::Relaxed),
@@ -124,6 +127,14 @@ impl Progress {
         lock(&self.state).began
     }
 
+    /// How many tool calls the stream has shown so far. The search for tools does not count: it
+    /// only loads what a tool is, and does nothing in the world. A run that never called one has
+    /// changed nothing in the world, whatever else it did or did not say.
+    #[must_use]
+    pub fn called(&self) -> u32 {
+        lock(&self.state).calls
+    }
+
     /// Reads one line of the stream: what it says of the work becomes entries, `folder` is the
     /// folder the agent works in (a path inside it is shown without it). Anything else is let go.
     pub fn read(&self, line: &str, folder: &Path) {
@@ -131,8 +142,10 @@ impl Progress {
             return;
         }
         let steps = steps_of(line, folder);
+        let calls = calls_in(line);
         let mut state = lock(&self.state);
         state.began = true;
+        state.calls = state.calls.saturating_add(calls);
         for (kind, text) in steps {
             push(&mut state, kind, text);
         }
@@ -184,6 +197,33 @@ fn push(state: &mut State, kind: Kind, text: String) {
             state.bytes -= gone.text.len();
         }
     }
+}
+
+/// The name of the tool that only looks for other tools.
+const TOOL_SEARCH: &str = "ToolSearch";
+
+/// How many tool calls one line of the stream makes, but the search for tools: the `tool_use`
+/// blocks of an `assistant` message.
+fn calls_in(line: &str) -> u32 {
+    if !line.contains("\"tool_use\"") {
+        return 0;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return 0;
+    };
+    if value.get("type").and_then(Value::as_str) != Some("assistant") {
+        return 0;
+    }
+    let blocks = value
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let calls = blocks
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+        .filter(|b| b.get("name").and_then(Value::as_str) != Some(TOOL_SEARCH))
+        .count();
+    u32::try_from(calls).unwrap_or(u32::MAX)
 }
 
 /// What one line of the stream says of the work: the text blocks and the tool calls of an
@@ -690,6 +730,48 @@ mod tests {
         );
         reader.reply();
         assert!(progress.since(0).entries.is_empty());
+    }
+
+    #[test]
+    fn the_tool_calls_are_counted_but_not_the_search_for_tools_nor_the_lines_without_one() {
+        let progress = Progress::new("s");
+        let folder = Path::new(FOLDER);
+        // Starting, saying something, and looking for a tool change nothing in the world.
+        progress.read(r#"{"type":"system","subtype":"init"}"#, folder);
+        progress.read(
+            &assistant(&serde_json::json!([{ "type": "text", "text": "I will log it." }])),
+            folder,
+        );
+        progress.read(
+            &call("ToolSearch", &serde_json::json!({ "query": "log work" })),
+            folder,
+        );
+        // A user line that merely holds the text "tool_use" is no call.
+        progress.read(
+            r#"{"type":"user","message":{"content":"a \"tool_use\" block"}}"#,
+            folder,
+        );
+        assert!(progress.began());
+        assert_eq!(progress.called(), 0);
+        progress.read(
+            &call(
+                "mcp__tracker__log_work",
+                &serde_json::json!({ "issueId": "A-1" }),
+            ),
+            folder,
+        );
+        assert_eq!(progress.called(), 1);
+        progress.read(
+            &assistant(&serde_json::json!([
+                { "type": "tool_use", "id": "a", "name": "Read", "input": {} },
+                { "type": "tool_use", "id": "b", "name": "mcp__tracker__log_work", "input": {} },
+            ])),
+            folder,
+        );
+        assert_eq!(progress.called(), 3);
+        // Erasing the transcript does not make the calls unseen.
+        progress.wipe();
+        assert_eq!(progress.called(), 3);
     }
 
     #[test]

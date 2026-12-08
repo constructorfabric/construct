@@ -189,9 +189,18 @@ impl Rig {
         }
     }
 
-    /// A `claude` that answers the n-th call with the n-th of `results`, and keeps what it was
-    /// told.
+    /// A `claude` that answers the n-th call with the n-th of `results`, after a call of the tool
+    /// of a tracker, and keeps what it was told.
     fn claude(&self, results: &[&str]) -> ClaudeCode {
+        self.claude_that(results, true)
+    }
+
+    /// The same, but it never calls a tool: it starts, and says its result.
+    fn claude_without_tools(&self, results: &[&str]) -> ClaudeCode {
+        self.claude_that(results, false)
+    }
+
+    fn claude_that(&self, results: &[&str], calls_a_tool: bool) -> ClaudeCode {
         let bin = self.root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let script = bin.join("claude");
@@ -204,16 +213,57 @@ n=$(wc -l < "$d/calls" | tr -d ' ')
 cat > "$d/stdin.$n"
 if [ -f "$d/hang" ]; then sleep 30 & echo $! > "$d/child"; wait; fi
 echo '{"type":"system","subtype":"init"}'
+if [ -f "$d/pre.$n" ]; then cat "$d/pre.$n"; fi
+if [ -f "$d/hang_late" ]; then sleep 30 & echo $! > "$d/child"; wait; fi
 cat "$d/out.$n"
 "#,
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         for (n, result) in results.iter().enumerate() {
-            let line = json!({ "type": "result", "is_error": false, "result": result });
-            std::fs::write(self.root.join(format!("out.{}", n + 1)), line.to_string()).unwrap();
+            self.says(n + 1, calls_a_tool, result);
         }
         self.agent()
+    }
+
+    /// The assistant line of a call of the tool of a tracker.
+    fn call() -> String {
+        json!({ "type": "assistant", "message": { "content": [
+            { "type": "tool_use", "id": "t1", "name": "mcp__tracker__log_work", "input": {} }
+        ] } })
+        .to_string()
+    }
+
+    /// What the n-th run of the stand-in `claude` says: its result, after a call of a tool or not.
+    fn says(&self, n: usize, calls_a_tool: bool, result: &str) {
+        let line = json!({ "type": "result", "is_error": false, "result": result });
+        let out = if calls_a_tool {
+            format!("{}\n{line}", Self::call())
+        } else {
+            line.to_string()
+        };
+        std::fs::write(self.root.join(format!("out.{n}")), out).unwrap();
+    }
+
+    /// The n-th run of the stand-in `claude` ends with an error, after a call of a tool or not.
+    fn fails(&self, n: usize, calls_a_tool: bool) {
+        let line = json!({ "type": "result", "is_error": true, "result": "Overloaded" });
+        let out = if calls_a_tool {
+            format!("{}\n{line}", Self::call())
+        } else {
+            line.to_string()
+        };
+        std::fs::write(self.root.join(format!("out.{n}")), out).unwrap();
+    }
+
+    /// The ids of the options of the suggestion.
+    fn options(&self) -> Vec<String> {
+        self.card().choices.into_iter().map(|c| c.id).collect()
+    }
+
+    /// Starts the stand-in `claude` again from its first call: what it was told is kept apart.
+    fn forget_calls(&self) {
+        let _ = std::fs::remove_file(self.root.join("calls"));
     }
 
     /// The agent over the script of [`Self::claude`].
@@ -277,8 +327,17 @@ cat "$d/out.$n"
     }
 
     async fn run(&self, id: &str, claude: &ClaudeCode) -> Result<RunStatus, String> {
+        self.run_as(id, "log_time", claude).await
+    }
+
+    async fn run_as(
+        &self,
+        id: &str,
+        option: &str,
+        claude: &ClaudeCode,
+    ) -> Result<RunStatus, String> {
         self.suggest
-            .run_option(id, "log_time", &self.context(), claude)
+            .run_option(id, option, &self.context(), claude)
             .await
             .map(|run| run.status)
     }
@@ -702,24 +761,59 @@ async fn a_report_that_does_not_say_what_it_logged_makes_the_next_run_careful() 
 }
 
 #[tokio::test]
-async fn a_run_that_was_cut_off_after_it_started_is_not_known_to_have_logged_nothing() {
+async fn a_run_that_called_no_tool_logged_nothing_and_leaves_nothing_unsure() {
     let rig = Rig::new();
     rig.tracker
         .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
     let id = Rig::made(check(&rig.suggest, false).await.unwrap());
-    // The agent starts, and then answers with an error.
-    let claude = rig.claude(&[]);
-    std::fs::write(
-        rig.root.join("out.1"),
-        json!({ "type": "result", "is_error": true, "result": "Overloaded" }).to_string(),
-    )
-    .unwrap();
+    // The agent starts, and then answers with an error: it never called a tool.
+    let claude = rig.claude_without_tools(&[]);
+    rig.fails(1, false);
     assert_eq!(rig.run(&id, &claude).await.unwrap(), RunStatus::Failed);
-    assert_eq!(rig.card().time_log.unwrap().outcome, "");
+    assert_eq!(rig.card().time_log.unwrap().outcome, "nothing");
     assert!(rig.card().run.unwrap().began);
-    // Pressing Log it again on the same suggestion: the run is told that some may be in already.
+    assert_eq!(rig.options(), ["log_time", "dismiss"]);
+    // Pressing Log it again on the same suggestion: nothing may be in already, so nothing is said.
+    let again = rig.claude(&[&Rig::report(
+        "Added it.",
+        &[("PRJ-1", "2026-12-08", 40)],
+        "all",
+    )]);
+    rig.forget_calls();
+    assert_eq!(rig.run(&id, &again).await.unwrap(), RunStatus::Done);
+    let told = rig.told(1);
+    assert!(
+        !told.contains("An earlier report for this same period"),
+        "{told}"
+    );
+    assert_eq!(rig.card().time_log.unwrap().outcome, "all");
+}
+
+#[tokio::test]
+async fn a_run_that_called_a_tool_and_was_cut_off_may_have_logged_and_the_period_stays_unsure() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // It called the tool that logs time, and the run ended with an error before it said what.
+    let claude = rig.claude(&[]);
+    rig.fails(1, true);
+    assert_eq!(rig.run(&id, &claude).await.unwrap(), RunStatus::Failed);
+    let card = rig.card();
+    let log = card.time_log.clone().unwrap();
+    assert_eq!((log.outcome.as_str(), log.next.as_str()), ("unknown", ""));
+    assert!(log.logged.is_empty());
+    assert!(card.run.unwrap().began);
+    // The card says what may be in the tracker and what to look at, and offers the way out.
+    assert!(
+        card.line.contains("may be in your tracker already"),
+        "{}",
+        card.line
+    );
+    assert_eq!(rig.options(), ["log_time", "log_checked", "dismiss"]);
+    // Pressing Log it again: the run is told to add a line only when it can see it is missing.
     let again = rig.claude(&[&Rig::report("Nothing could be checked.", &[], "nothing")]);
-    std::fs::remove_file(rig.root.join("calls")).unwrap();
+    rig.forget_calls();
     rig.run(&id, &again).await.unwrap();
     assert!(
         rig.told(1)
@@ -729,6 +823,297 @@ async fn a_run_that_was_cut_off_after_it_started_is_not_known_to_have_logged_not
     );
 }
 
+#[tokio::test]
+async fn a_run_that_is_stopped_after_a_tool_call_is_unsure_and_before_one_is_not() {
+    for (calls, outcome) in [(true, "unknown"), (false, "nothing")] {
+        let rig = Rig::new();
+        rig.tracker
+            .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+        let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+        let claude = rig.claude(&[]);
+        if calls {
+            std::fs::write(rig.root.join("pre.1"), format!("{}\n", Rig::call())).unwrap();
+        }
+        std::fs::write(rig.root.join("hang_late"), "").unwrap();
+        let running = {
+            let (suggest, id, context) = (rig.suggest.clone(), id.clone(), rig.context());
+            tokio::spawn(async move {
+                let claude = claude;
+                suggest.run_option(&id, "log_time", &context, &claude).await
+            })
+        };
+        // The agent has started, and said what it said: then it is stopped.
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if rig.root.join("child").exists() {
+                break;
+            }
+        }
+        assert!(rig.root.join("child").exists());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rig.suggest.stop_run(&id));
+        let _ = running.await.unwrap();
+        let card = rig.card();
+        assert_eq!(card.run.unwrap().status, RunStatus::Failed);
+        assert_eq!(card.time_log.unwrap().outcome, outcome, "{calls}");
+        assert_eq!(rig.options().contains(&"log_checked".to_owned()), calls);
+    }
+}
+
+#[tokio::test]
+async fn an_unsure_period_stays_unsure_through_a_run_that_says_nothing_until_the_person_checks() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // The tool that logs time was called, and the run was cut off: the log may have been added.
+    let claude = rig.claude(&[]);
+    rig.fails(1, true);
+    rig.run(&id, &claude).await.unwrap();
+    // Pressing Log it again: this run can see nothing, and says it logged nothing.
+    let quiet = rig.claude_without_tools(&[&Rig::report("I added nothing.", &[], "nothing")]);
+    rig.forget_calls();
+    assert_eq!(rig.run(&id, &quiet).await.unwrap(), RunStatus::Done);
+    assert_eq!(rig.card().time_log.unwrap().outcome, "unknown");
+    let _ = rig.suggest.settle_line(&id, State::Closed);
+
+    // The next suggestion of the period is as unsure as the one before.
+    rig.set_now("2026-12-08T12:00:00+01:00");
+    rig.tracker
+        .add("2026-12-08T11:00:00+01:00", "PRJ-1", "Fix the export", 35.0);
+    let second = Rig::made(check(&rig.suggest, false).await.unwrap());
+    assert!(rig.card().line.contains("may be in your tracker already"));
+    assert_eq!(rig.options(), ["log_time", "log_checked", "dismiss"]);
+    let careful = rig.claude(&[&Rig::report(
+        "Nothing is missing that I can see.",
+        &[],
+        "nothing",
+    )]);
+    rig.forget_calls();
+    rig.run(&second, &careful).await.unwrap();
+    let told = rig.told(1);
+    assert!(
+        told.contains("Add a line only if you have a tool that lists my own work items"),
+        "{told}"
+    );
+    // Even a run that called a tool and said it added nothing is no word on the first run.
+    let _ = rig.suggest.settle_line(&second, State::Closed);
+    rig.set_now("2026-12-08T14:00:00+01:00");
+    rig.tracker
+        .add("2026-12-08T13:00:00+01:00", "PRJ-1", "Fix the export", 45.0);
+    let third = Rig::made(check(&rig.suggest, false).await.unwrap());
+    assert!(rig.card().line.contains("may be in your tracker already"));
+    assert_eq!(rig.options(), ["log_time", "log_checked", "dismiss"]);
+
+    // The person looked in the tracker, and presses the option for it: the time is logged.
+    let checked = rig.claude(&[&Rig::report(
+        "Added it.",
+        &[("PRJ-1", "2026-12-08", 120)],
+        "all",
+    )]);
+    rig.forget_calls();
+    assert_eq!(
+        rig.run_as(&third, "log_checked", &checked).await.unwrap(),
+        RunStatus::Done
+    );
+    let told = rig.told(1);
+    assert!(
+        !told.contains("An earlier report for this same period"),
+        "{told}"
+    );
+    assert!(told.contains("Logged: unknown"), "{told}");
+    let log = rig.card().time_log.unwrap();
+    assert_eq!(
+        (log.outcome.as_str(), log.next.as_str()),
+        ("all", "2026-12-08T14:00:00+01:00")
+    );
+    assert_eq!(log.logged.len(), 1);
+    // The period is clear: the next suggestion is plain, and starts where this one ended.
+    let _ = rig.suggest.settle_line(&third, State::Closed);
+    rig.set_now("2026-12-08T16:00:00+01:00");
+    rig.tracker
+        .add("2026-12-08T15:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    Rig::made(check(&rig.suggest, false).await.unwrap());
+    assert!(!rig.card().line.contains("may be in your tracker already"));
+    assert_eq!(rig.options(), ["log_time", "dismiss"]);
+}
+
+#[tokio::test]
+async fn the_option_only_runs_for_a_suggestion_that_offers_it_and_adds_the_ledger_away() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    rig.tracker.add(
+        "2026-12-08T08:50:00+01:00",
+        "PRJ-2",
+        "Review the notes",
+        20.0,
+    );
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // A run logged PRJ-1 and was then cut off with PRJ-2 not said.
+    let claude = rig.claude(&[&Rig::report(
+        "Added PRJ-1, then it stopped.",
+        &[("PRJ-1", "2026-12-08", 40)],
+        "partly",
+    )]);
+    rig.run(&id, &claude).await.unwrap();
+    // The reply was cut off after a call of the tool.
+    rig.fails(2, true);
+    let _ = rig.suggest.reply(&id, "Go on.", &claude).await;
+    let log = rig.card().time_log.unwrap();
+    assert_eq!(log.outcome, "unknown");
+    // What the run said it added is kept, and is not logged again by the option.
+    assert_eq!(log.logged.len(), 1);
+    let _ = rig.suggest.settle_line(&id, State::Closed);
+    rig.set_now("2026-12-08T11:00:00+01:00");
+    rig.tracker.add(
+        "2026-12-08T10:30:00+01:00",
+        "PRJ-3",
+        "Plan the release",
+        45.0,
+    );
+    let second = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let checked = rig.claude(&[&Rig::report(
+        "Added the rest.",
+        &[("PRJ-2", "2026-12-08", 20), ("PRJ-3", "2026-12-08", 45)],
+        "all",
+    )]);
+    rig.forget_calls();
+    rig.run_as(&second, "log_checked", &checked).await.unwrap();
+    let told = rig.told(1);
+    assert!(told.contains("PRJ-2"), "{told}");
+    assert!(told.contains("PRJ-3"), "{told}");
+    // PRJ-1's 40 minutes are in the ledger, so the run is not told to add them again.
+    assert!(!told.contains("PRJ-1 "), "{told}");
+    let log = rig.card().time_log.unwrap();
+    assert_eq!(log.outcome, "all");
+}
+
+#[tokio::test]
+async fn a_period_that_a_run_says_it_reconciled_or_that_is_dismissed_is_sure_again() {
+    // A run that has a list tool saw what was in the tracker and says all: the period is clear.
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let claude = rig.claude(&[]);
+    rig.fails(1, true);
+    rig.run(&id, &claude).await.unwrap();
+    let listing = rig.claude(&[&Rig::report(
+        "Found it listed, and added nothing twice.",
+        &[("PRJ-1", "2026-12-08", 40)],
+        "all",
+    )]);
+    rig.forget_calls();
+    rig.run(&id, &listing).await.unwrap();
+    assert_eq!(rig.card().time_log.unwrap().outcome, "all");
+    let _ = rig.suggest.settle_line(&id, State::Closed);
+    rig.set_now("2026-12-08T12:00:00+01:00");
+    rig.tracker
+        .add("2026-12-08T11:00:00+01:00", "PRJ-1", "Fix the export", 35.0);
+    Rig::made(check(&rig.suggest, false).await.unwrap());
+    assert_eq!(rig.options(), ["log_time", "dismiss"]);
+
+    // Dismissing the unsure suggestion skips the period.
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let claude = rig.claude(&[]);
+    rig.fails(1, true);
+    rig.run(&id, &claude).await.unwrap();
+    let _ = rig.suggest.settle_line(&id, State::Dismissed);
+    rig.set_now("2026-12-08T12:00:00+01:00");
+    rig.tracker.add(
+        "2026-12-08T11:00:00+01:00",
+        "PRJ-2",
+        "Review the notes",
+        45.0,
+    );
+    Rig::made(check(&rig.suggest, false).await.unwrap());
+    assert_eq!(rig.options(), ["log_time", "dismiss"]);
+}
+
+#[tokio::test]
+async fn only_what_was_planned_is_kept_and_a_report_that_asks_for_more_is_not_all() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    rig.tracker.add(
+        "2026-12-08T08:50:00+01:00",
+        "PRJ-2",
+        "Review the notes",
+        20.0,
+    );
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let claude = rig.claude(&[&Rig::report(
+        "Added it all.",
+        &[
+            ("PRJ-1", "2026-12-08", 1000),
+            ("PRJ-9", "2026-12-08", 5),
+            ("prj-2.", "2026-12-08", 20),
+            ("PRJ-2", "2026-12-08", 20),
+        ],
+        "all",
+    )]);
+    rig.run(&id, &claude).await.unwrap();
+    let log = rig.card().time_log.unwrap();
+    let kept: Vec<(String, u32)> = log
+        .logged
+        .iter()
+        .map(|l| (l.ticket.clone(), l.minutes))
+        .collect();
+    // The minutes are capped at the plan, the ticket that was not asked for is dropped, the name
+    // with a dot and a lower case is the same ticket, and its repeated line is one.
+    assert_eq!(kept, [("PRJ-1".to_owned(), 40), ("PRJ-2".to_owned(), 20)]);
+    assert_eq!((log.outcome.as_str(), log.next.as_str()), ("unknown", ""));
+}
+
+#[tokio::test]
+async fn only_the_closing_block_of_the_report_is_read_and_it_is_not_all_when_it_is_odd() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let text = |last: &str| format!("Done.\n\n{last}");
+    let claude = rig.claude(&[
+        // A line that is quoted in the text is not the closing block.
+        &Rig::report(
+            "> Logged item: PRJ-1 2026-12-08 40\n> Logged: all\n\nI added nothing.",
+            &[],
+            "nothing",
+        ),
+        // A closing line that is followed by more text is no closing block.
+        "Logged item: PRJ-1 2026-12-08 40\nLogged: all\nThat was it, thanks.",
+        // A line that cannot be read makes the block odd.
+        &text("Logged item: PRJ-1 tomorrow 40\nLogged: all"),
+        // The block is the whole report.
+        "Logged item: PRJ-1 2026-12-08 40\nLogged: all",
+    ]);
+    rig.run(&id, &claude).await.unwrap();
+    let log = rig.card().time_log.unwrap();
+    assert_eq!((log.outcome.as_str(), log.logged.len()), ("nothing", 0));
+    rig.run(&id, &claude).await.unwrap_err();
+    let _ = rig.suggest.reply(&id, "Go on.", &claude).await;
+    let log = rig.card().time_log.unwrap();
+    assert_eq!(
+        (log.outcome.as_str(), log.next.as_str(), log.logged.len()),
+        ("unknown", "", 0)
+    );
+    let _ = rig.suggest.reply(&id, "Go on.", &claude).await;
+    let log = rig.card().time_log.unwrap();
+    assert_eq!((log.outcome.as_str(), log.next.as_str()), ("unknown", ""));
+    let _ = rig.suggest.reply(&id, "Go on.", &claude).await;
+    let card = rig.card();
+    let log = card.time_log.unwrap();
+    // The planned line was kept, and a closing block that is whole and says all ends the doubt.
+    assert_eq!(log.logged.len(), 1);
+    assert_eq!(
+        (log.outcome.as_str(), log.next.as_str()),
+        ("all", "2026-12-08T10:00:00+01:00")
+    );
+    assert!(!card.run.unwrap().message.contains("Logged item"));
+}
 #[tokio::test]
 async fn a_reply_that_finishes_the_work_moves_the_date_on_and_adds_to_what_is_logged() {
     let rig = Rig::new();
@@ -1208,4 +1593,188 @@ fn the_host_counts_the_days_of_the_persons_zone_as_the_page_does() {
     assert!((minutes(&since_then, d8, "No ticket") - 10.0).abs() < 1.5);
     // A period that ends before it starts has nothing.
     assert!(host.lines(until, since).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_run_that_says_unknown_leaves_the_period_unsure() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // The tool answered with something that could not be read: the run cannot say what happened.
+    let claude = rig.claude(&[&Rig::report(
+        "The tool answered with a page, not a result.",
+        &[],
+        "unknown",
+    )]);
+    rig.run(&id, &claude).await.unwrap();
+    assert!(rig.told(1).contains("Logged: unknown"), "{}", rig.told(1));
+    let log = rig.card().time_log.unwrap();
+    assert_eq!((log.outcome.as_str(), log.next.as_str()), ("unknown", ""));
+    assert_eq!(rig.options(), ["log_time", "log_checked", "dismiss"]);
+}
+
+#[tokio::test]
+async fn a_period_older_than_a_month_keeps_its_date_and_what_it_is_unsure_of() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // A run that says it cannot tell what it logged: the card is finished, and so is closed.
+    let claude = rig.claude(&[&Rig::report("The tool gave no answer.", &[], "unknown")]);
+    rig.run(&id, &claude).await.unwrap();
+    let key = rig.card().time_log.unwrap().since;
+    assert_eq!(key, "2026-12-08T00:00:00+01:00");
+    let _ = rig.suggest.settle_line(&id, State::Closed);
+    // A card 33 days later counts only the last 31 days, and is still the same period.
+    rig.set_now("2027-01-10T09:00:00+01:00");
+    rig.tracker.add(
+        "2027-01-09T09:00:00+01:00",
+        "PRJ-2",
+        "Review the notes",
+        60.0,
+    );
+    let second = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let card = rig.card();
+    assert_eq!(card.time_log.unwrap().since, key);
+    assert_eq!(card.what, "Log your time since 10 Dec 2026 09:00");
+    assert!(card.line.contains("may be in your tracker already"));
+    let careful = rig.claude(&[&Rig::report("Nothing else could be seen.", &[], "nothing")]);
+    rig.forget_calls();
+    rig.run(&second, &careful).await.unwrap();
+    let told = rig.told(1);
+    assert!(
+        told.contains("An earlier report for this same period"),
+        "{told}"
+    );
+    // The time of 8 December is out of the window: it is not asked for again.
+    assert!(!told.contains("PRJ-1"), "{told}");
+    assert!(told.contains("PRJ-2"), "{told}");
+}
+
+#[tokio::test]
+async fn a_reply_waits_while_another_suggestion_of_the_period_runs_and_gives_way_to_a_newer_one() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let first = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let claude = rig.claude(&[
+        &Rig::report("Added PRJ-1.", &[("PRJ-1", "2026-12-08", 40)], "partly"),
+        &Rig::report("Added PRJ-2.", &[("PRJ-2", "2026-12-08", 60)], "partly"),
+        &Rig::report("Added more.", &[], "partly"),
+    ]);
+    rig.run(&first, &claude).await.unwrap();
+    let _ = rig.suggest.settle_line(&first, State::Closed);
+    rig.set_now("2026-12-08T12:00:00+01:00");
+    rig.tracker.add(
+        "2026-12-08T11:00:00+01:00",
+        "PRJ-2",
+        "Review the notes",
+        60.0,
+    );
+    let second = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // The new suggestion runs: a reply to the old one would add time as it does.
+    std::fs::write(rig.root.join("hang"), "").unwrap();
+    let running = {
+        let (suggest, id, context) = (rig.suggest.clone(), second.clone(), rig.context());
+        let claude = rig.agent();
+        tokio::spawn(async move { suggest.run_option(&id, "log_time", &context, &claude).await })
+    };
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if rig.card().is_running() {
+            break;
+        }
+    }
+    assert!(rig.card().is_running());
+    let refused = rig.suggest.reply(&first, "Go on.", &claude).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "another suggestion for this period is going on"
+    );
+    assert!(rig.suggest.stop_run(&second));
+    let _ = running.await.unwrap();
+    let _ = std::fs::remove_file(rig.root.join("hang"));
+    // It is over, but the newer suggestion is the one to reply on.
+    let refused = rig.suggest.reply(&first, "Go on.", &claude).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "a newer suggestion covers this period: reply there"
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_ends_with_no_closing_block_does_not_take_back_what_a_run_said() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let claude = rig.claude(&[
+        &Rig::report("Added it.", &[("PRJ-1", "2026-12-08", 40)], "all"),
+        "Thanks, glad it helped.",
+        "Here is the work item.",
+    ]);
+    rig.run(&id, &claude).await.unwrap();
+    // A reply that called no tool, and said no block: what the run said stands.
+    rig.says(2, false, "Thanks, glad it helped.");
+    let _ = rig.suggest.reply(&id, "Thanks.", &claude).await;
+    let log = rig.card().time_log.unwrap();
+    assert_eq!(
+        (log.outcome.as_str(), log.next.as_str()),
+        ("all", "2026-12-08T10:00:00+01:00")
+    );
+    assert_eq!(log.logged.len(), 1);
+    // A reply that called a tool, and said no block: it may have added more, and the period is
+    // unsure, but what was said stays in the ledger and the date stays.
+    let _ = rig
+        .suggest
+        .reply(&id, "Show me the work item.", &claude)
+        .await;
+    let log = rig.card().time_log.unwrap();
+    assert_eq!(
+        (log.outcome.as_str(), log.next.as_str()),
+        ("unknown", "2026-12-08T10:00:00+01:00")
+    );
+    assert_eq!(log.logged.len(), 1);
+}
+
+#[tokio::test]
+async fn a_card_left_unsure_by_a_restart_offers_the_option_when_the_agent_starts_again() {
+    let rig = Rig::new();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    // The agent goes down while a run is going: its card is left as it is on disk.
+    std::fs::write(rig.root.join("hang"), "").unwrap();
+    let claude = rig.claude(&[]);
+    let running = {
+        let (suggest, id, context) = (rig.suggest.clone(), id.clone(), rig.context());
+        tokio::spawn(async move {
+            let claude = claude;
+            suggest.run_option(&id, "log_time", &context, &claude).await
+        })
+    };
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if rig.card().is_running() {
+            break;
+        }
+    }
+    assert!(rig.card().is_running());
+    // A new agent opens the same files.
+    let again = Suggester::new(
+        Suggestions::open(&rig.root.join("data")),
+        Settings::open(&rig.root.join("config")).unwrap(),
+        rig.finder.clone(),
+        Config {
+            every: Duration::from_millis(40),
+        },
+    );
+    let card = again.store().get(&id).unwrap();
+    assert_eq!(card.time_log.as_ref().unwrap().outcome, "unknown");
+    let options: Vec<String> = card.choices.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(options, ["log_time", "log_checked", "dismiss"]);
+    assert!(card.line.contains("may be in your tracker already"));
+    assert!(rig.suggest.stop_run(&id));
+    let _ = running.await.unwrap();
 }

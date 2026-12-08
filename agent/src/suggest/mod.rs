@@ -79,8 +79,8 @@ use crate::settings::Settings;
 use crate::sync::lock;
 use profile::Profile;
 use store::{
-    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, INSTRUCT, Kind, LOG_TIME, Link,
-    Put, Seen, State, Suggestion, Suggestions, Task, label_of, with_task,
+    ADD_ITEM, CREATE_TASK, Choice, DISMISS, DO_IT, Fact, IMPLEMENT, INSTRUCT, Kind, LOG_CHECKED,
+    LOG_TIME, Link, Put, Seen, State, Suggestion, Suggestions, Task, label_of, with_task,
 };
 
 /// The most turns waiting for a pass; the oldest go first when more come.
@@ -340,9 +340,20 @@ struct Job<'a> {
     /// What the run is for: an option, the work of the task the suggestion has, or the words the
     /// person typed.
     work: run::Work<'a>,
-    /// For Log my time, the moment its numbers were counted up to: kept on the suggestion when the
-    /// run begins.
-    counted: Option<String>,
+    /// For Log my time, the moment its numbers were counted up to, and what the run may add by
+    /// ticket and day: kept on the suggestion when the run begins.
+    counted: Option<Counted>,
+}
+
+/// What the run of Log my time was counted from: kept on the suggestion when the run begins.
+struct Counted {
+    /// The moment the numbers were counted up to.
+    until: String,
+    /// What the run may add, by ticket and day.
+    plan: Vec<store::Logged>,
+    /// The key of the period, when the person looked in the tracker first: what its runs left
+    /// unclear is then clear.
+    checked: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 /// The argument of `suggestion-reply`.
@@ -386,7 +397,7 @@ pub struct Suggester {
 impl Suggester {
     #[must_use]
     pub fn new(store: Suggestions, settings: Settings, ask: Arc<dyn Ask>, config: Config) -> Self {
-        Self {
+        let suggester = Self {
             inner: Arc::new(Inner {
                 store,
                 settings,
@@ -409,7 +420,9 @@ impl Suggester {
                 time_gate: std::sync::Mutex::new(()),
                 time_checked: std::sync::Mutex::new(None),
             }),
-        }
+        };
+        suggester.time_log_offer_open();
+        suggester
     }
 
     /// Gives the suggester the person's profile: the finder then links what it finds to the
@@ -1199,8 +1212,10 @@ impl Suggester {
             .filter(|c| c.id != ADD_ITEM && c.id != DISMISS)
             .ok_or("this option does not run the agent")?;
         // The numbers of Log my time are counted when the run starts, not when it was offered.
-        if option == LOG_TIME {
-            return self.run_log_time(&suggestion, context, agent).await;
+        if option == LOG_TIME || option == LOG_CHECKED {
+            return self
+                .run_log_time(&suggestion, option == LOG_CHECKED, context, agent)
+                .await;
         }
         let folder =
             run::choose_folder(&suggestion, option, context).ok_or("no folder to work in")?;
@@ -1317,8 +1332,14 @@ impl Suggester {
         };
         match self.inner.store.begin_run(id, started.clone()) {
             Ok(store::Begin::Started) => {
-                if let Some(until) = &job.counted {
-                    let _ = self.inner.store.time_counted(id, until);
+                if let Some(counted) = &job.counted {
+                    let _ = self
+                        .inner
+                        .store
+                        .time_counted(id, &counted.until, &counted.plan);
+                    if let Some(period) = counted.checked {
+                        let _ = self.inner.store.time_checked(period);
+                    }
                 }
             }
             Ok(store::Begin::Busy) => return Err("a run is going on this suggestion".into()),
@@ -1342,7 +1363,12 @@ impl Suggester {
             .start(&session, &job.folder, &prompt, &stop, &progress)
             .await;
         guard.finish();
-        self.end(id, started, outcome, progress.began())
+        let ended = Ended {
+            began: progress.began(),
+            called: progress.called() > 0,
+            reply: false,
+        };
+        self.end(id, started, outcome, ended)
     }
 
     /// The person's `reply` goes to the same session of the last run of the suggestion `id`,
@@ -1365,12 +1391,16 @@ impl Suggester {
     ) -> Result<store::Run, String> {
         let id = id.trim();
         let reply = Self::words_of(reply, "a reply")?;
+        if let Some(why) = self.time_log_reply_blocked(id) {
+            return Err(why.into());
+        }
         let Ok(Some(run)) = self.inner.store.resume_run(id, |r| r.tool == agent.tool()) else {
             return Err("no finished run to reply to".into());
         };
         self.ignore(&run.tool, &run.session);
         let stop = self.token_for(id);
         let progress = self.continue_progress(id, &run.session);
+        let called_before = progress.called();
         // What the run was before: a reply that fails restores it.
         let before = run.status;
         let finished = before == store::RunStatus::Done;
@@ -1393,8 +1423,16 @@ impl Suggester {
             )
             .await;
         guard.finish();
+        let called = progress.called() > called_before;
         match outcome {
-            Ok(text) => self.end(id, run, Ok(text), true),
+            Ok(text) => {
+                let ended = Ended {
+                    began: true,
+                    called,
+                    reply: true,
+                };
+                self.end(id, run, Ok(text), ended)
+            }
             Err(reason) => {
                 let kept = if finished {
                     run.message.clone()
@@ -1402,6 +1440,21 @@ impl Suggester {
                     reason.clone()
                 };
                 self.settle_run(id, before, &kept, &[], None, true)?;
+                // A reply of Log my time that was cut off after it called a tool may have added
+                // time that no report says.
+                if run.option == LOG_TIME {
+                    let _ = self.inner.store.time_reported(
+                        id,
+                        &store::TimeReport {
+                            says: None,
+                            items: &[],
+                            called,
+                            cut: true,
+                            reply: true,
+                        },
+                    );
+                    self.time_log_offer_checked(id);
+                }
                 Err(reason)
             }
         }
@@ -1739,16 +1792,19 @@ impl Suggester {
         token
     }
 
-    /// Keeps how a run ended: its final message, or one line of why it has none. `began` is
-    /// whether the agent started, which a failed run keeps so it can still be replied to.
+    /// Keeps how a run ended: its final message, or one line of why it has none. `ended` says
+    /// whether the agent started, which a failed run keeps so it can still be replied to, whether
+    /// it called a tool, and whether it was a reply.
     fn end(
         &self,
         id: &str,
         mut run: store::Run,
         outcome: Result<run::Report, String>,
-        began: bool,
+        ended: Ended,
     ) -> Result<store::Run, String> {
-        // The last line of a report of Log my time says whether everything is in the tracker.
+        let began = ended.began;
+        // The closing block of a report of Log my time says what was added and whether everything
+        // is in the tracker.
         let logs_time = run.option == LOG_TIME;
         let mut report_of_time = None;
         // The last line of a report may name the task the run made; it goes on the suggestion.
@@ -1756,8 +1812,9 @@ impl Suggester {
             Ok(report) => {
                 let message = if logs_time {
                     let parsed = time_log::parse_report(&report.message);
-                    report_of_time = Some((parsed.outcome, parsed.items));
-                    parsed.rest
+                    let rest = parsed.rest.clone();
+                    report_of_time = Some(parsed);
+                    rest
                 } else {
                     report.message
                 };
@@ -1767,14 +1824,24 @@ impl Suggester {
             Err(reason) => (store::RunStatus::Failed, reason, Vec::new(), None),
         };
         self.settle_run(id, status, &message, &skills, task.as_ref(), began)?;
-        // What the run says it added is kept, and only a run that put everything in the tracker
-        // moves the next suggestion's date on.
-        if let Some((outcome, items)) = report_of_time {
-            let all = outcome == time_log::Outcome::All;
-            let _ = self
-                .inner
-                .store
-                .time_reported(id, outcome.word(), &items, all);
+        // What the run says it added is kept as far as it was told to add it, and only a run that
+        // put everything in the tracker moves the next suggestion's date on. A run that failed
+        // after it called a tool may have added time that no report says.
+        if logs_time {
+            let (says, items) = report_of_time.as_ref().map_or((None, Vec::new()), |r| {
+                (r.closed.then(|| r.outcome.word()), r.items.clone())
+            });
+            let _ = self.inner.store.time_reported(
+                id,
+                &store::TimeReport {
+                    says,
+                    items: &items,
+                    called: ended.called,
+                    cut: report_of_time.is_none(),
+                    reply: ended.reply,
+                },
+            );
+            self.time_log_offer_checked(id);
         }
         run.status = status;
         run.began |= began || status == store::RunStatus::Done;
@@ -1957,6 +2024,17 @@ fn suggestion_answer(done: &Suggestion) -> String {
         answer["suggestion"]["state"] = json!("dismissed");
     }
     answer.to_string()
+}
+
+/// What is known of how a run or a reply of the agent went, besides what it came back with.
+#[derive(Clone, Copy)]
+struct Ended {
+    /// Whether the agent started, so that its session exists.
+    began: bool,
+    /// Whether it called a tool, the search for tools aside.
+    called: bool,
+    /// Whether it was a reply to a finished or a failed run.
+    reply: bool,
 }
 
 /// Ends a run that was dropped before it finished (the command was cancelled): the suggestion
