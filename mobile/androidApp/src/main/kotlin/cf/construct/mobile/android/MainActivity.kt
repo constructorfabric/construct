@@ -76,6 +76,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val suggestions: SuggestionsViewModel by viewModels {
+        viewModelFactory { initializer { SuggestionsViewModel((application as ConstructApp).construct) } }
+    }
+
     // Made when the person first opens the page; the activity flushes its cookies and takes the page's text off the
     // clipboard only if it exists.
     private val glasshouseModel =
@@ -157,6 +161,7 @@ class MainActivity : ComponentActivity() {
                 Box(if (firstCopy != null) Modifier.clearAndSetSemantics {} else Modifier) {
                     ChatRoute(
                         chat,
+                        suggestions,
                         syncState,
                         onTryAgain = ::retryConnection,
                         computerContent = { page, open ->

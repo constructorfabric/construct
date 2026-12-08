@@ -26,10 +26,13 @@ import cf.construct.mobile.feature.chat.ChatListScreen
 import cf.construct.mobile.feature.chat.ChatThreadActions
 import cf.construct.mobile.feature.chat.ChatThreadScreen
 import cf.construct.mobile.feature.status.SyncState
+import cf.construct.mobile.feature.suggestions.SuggestionsButton
+import cf.construct.mobile.feature.suggestions.SuggestionsScreen
 
 @Composable
 internal fun ChatRoute(
     chat: ChatViewModel,
+    suggestions: SuggestionsViewModel,
     sync: SyncState,
     onTryAgain: () -> Unit,
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
@@ -57,9 +60,11 @@ internal fun ChatRoute(
         selected = Page.Chat
     }
     val onChat = selected == Page.Chat
-    // The list of chats is one step down from the chat: Back goes to the chat.
+    // The list of chats and the suggestions are one step down from the chat: Back goes to the chat. A card of a
+    // suggestion is one more step down: Back goes to the list.
     val inHistory = onChat && state.historyOpen
     BackHandler(enabled = inHistory, onBack = chat.holder::closeHistory)
+    val suggested = rememberSuggestionsPage(suggestions, onChat, inHistory)
 
     AppFrame(
         sync = sync,
@@ -70,20 +75,56 @@ internal fun ChatRoute(
             selected = it
         },
         hasActions = onChat,
-        onPageBack = chat.holder::closeHistory.takeIf { inHistory },
-        pageTitle = "History".takeIf { inHistory },
-        pageLeading = { if (onChat && !inHistory) ChatHistoryButton(chat.holder::openHistory) },
-        pageActions = { if (onChat) ChatBarActions(state, chat.holder::newChat, chat.holder::delete) },
+        onPageBack = if (inHistory) chat.holder::closeHistory else suggested.back.takeIf { suggested.open },
+        pageTitle = if (inHistory) "History" else "Suggestions".takeIf { suggested.open },
+        pageLeading = {
+            if (onChat && !inHistory && !suggested.open) {
+                ChatHistoryButton(chat.holder::openHistory)
+                SuggestionsButton(suggested.state.newCount, suggested.show)
+            }
+        },
+        pageActions = {
+            if (onChat && !suggested.open) ChatBarActions(state, chat.holder::newChat, chat.holder::delete)
+        },
         computerContent = computerContent,
     ) { page, openComputer ->
         if (page == Page.Chat) {
             // The tabs below already keep the page off the navigation bar: what it pads for the keyboard is only
             // the part of the keyboard that is over the page.
             Box(Modifier.fillMaxSize().consumeWindowInsets(WindowInsets.navigationBars)) {
-                if (state.historyOpen) ChatListScreen(state, chat.listActions) else ChatThreadScreen(state, actions)
+                ChatPage(chat, suggestions, suggested, actions)
             }
         } else {
             otherPage(page, openComputer)
+        }
+    }
+}
+
+/** What the Chat tab shows: the suggestions when open, else the list of chats or the chat itself. */
+@Composable
+private fun ChatPage(
+    chat: ChatViewModel,
+    suggestions: SuggestionsViewModel,
+    suggested: SuggestionsPage,
+    actions: ChatThreadActions,
+) {
+    val state by chat.holder.state.collectAsState()
+    when {
+        suggested.open -> {
+            SuggestionsScreen(
+                suggested.state,
+                onRefresh = suggestions.holder::refresh,
+                onGroup = suggestions.holder::showGroup,
+                onOpen = suggestions.holder::open,
+            )
+        }
+
+        state.historyOpen -> {
+            ChatListScreen(state, chat.listActions)
+        }
+
+        else -> {
+            ChatThreadScreen(state, actions)
         }
     }
 }
