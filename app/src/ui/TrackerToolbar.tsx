@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { addDays, startOfDay } from 'date-fns';
 import { t } from '../translation';
 import styles from './app.module.css';
+import { LogMyTime } from './LogMyTime';
 import { reachesToday, trackerLabel } from './time-tracker';
 import type { TrackerView } from './time-tracker';
 
@@ -64,23 +65,26 @@ export function TrackerToolbar({
             }}
           />
         </div>
-        <Tabs
-          value={view}
-          onValueChange={(next) => {
-            if (next === 'day' || next === 'week') {
-              onView(next);
-            }
-          }}
-        >
-          <TabsList className={styles.trackerTabs} aria-label={t('TimeTracker.View')}>
-            <TabsTrigger value="day" id="tracker-view-day">
-              {t('TimeTracker.View.day')}
-            </TabsTrigger>
-            <TabsTrigger value="week" id="tracker-view-week">
-              {t('TimeTracker.View.week')}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <div className={styles.toolbarGroup}>
+          <LogMyTime />
+          <Tabs
+            value={view}
+            onValueChange={(next) => {
+              if (next === 'day' || next === 'week') {
+                onView(next);
+              }
+            }}
+          >
+            <TabsList className={styles.trackerTabs} aria-label={t('TimeTracker.View')}>
+              <TabsTrigger value="day" id="tracker-view-day">
+                {t('TimeTracker.View.day')}
+              </TabsTrigger>
+              <TabsTrigger value="week" id="tracker-view-week">
+                {t('TimeTracker.View.week')}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
       </div>
     </>
   );

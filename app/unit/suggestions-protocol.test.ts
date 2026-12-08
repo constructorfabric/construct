@@ -22,9 +22,14 @@ import {
   parseProgressReply,
   parseSessionReply,
   parseSuggestionsReply,
+  parseTimeCardReply,
   progressLine,
   replyLine,
   sessionLine,
+  timeCardLine,
+  timeCardOf,
+  LOG_TIME_OPTION,
+  TIME_TRACKER_SOURCE,
   chooseLine,
   isOptionId,
   withReplying,
@@ -686,5 +691,92 @@ describe('where the last run left its session', () => {
     });
     expect(() => parseSessionReply('{"session":"s"}')).toThrow();
     expect(() => parseSessionReply('{"kept":true}')).toThrow();
+  });
+});
+
+/** The suggestion Log my time as the agent keeps it: no quote, no session, a date it counts from. */
+const logMyTime = (state: string, id = '00000000000000bb', run?: unknown) => ({
+  id,
+  kind: 'request',
+  from: '',
+  what: 'Log your time since 5 Dec 10:15',
+  line: 'Puts the tracked time in your tracker.',
+  source: 'time-tracker',
+  session: '',
+  time: '2026-12-08T09:00:00Z',
+  quote: '',
+  choices: [
+    { id: 'dismiss', label: 'Dismiss', does: 'Hides it.' },
+    { id: 'log_time', label: 'Log it', does: 'Logs it.' },
+  ],
+  state,
+  time_log: { since: '2026-12-05T09:15:00Z' },
+  ...(run === undefined ? {} : { run }),
+});
+
+describe('the suggestion Log my time', () => {
+  it('is read with no quote and no session to go on in, and keeps the date it counts from', () => {
+    const [card] = read(logMyTime('open'));
+    expect(card?.source).toBe(TIME_TRACKER_SOURCE);
+    expect(card?.quote).toBe('');
+    expect(card?.since).toBe('2026-12-05T09:15:00Z');
+    expect(card && hasSession(card)).toBe(false);
+    expect(card?.choices.map((c) => c.id)).toContain(LOG_TIME_OPTION);
+  });
+
+  it('leaves the date out of any other suggestion', () => {
+    const [card] = read(one('open'));
+    expect(card && 'since' in card).toBe(false);
+  });
+
+  it('stands in New, then In progress, then Done like any other card', () => {
+    const done = { status: 'done', message: 'Logged 2 h on PRJ-1', session: '' };
+    const running = { status: 'running', message: '', session: '' };
+    const failed = { status: 'failed', message: 'no connector', session: '' };
+    const all = read(
+      logMyTime('open', '00000000000000b1'),
+      logMyTime('open', '00000000000000b2', running),
+      logMyTime('open', '00000000000000b3', done),
+      logMyTime('open', '00000000000000b4', failed),
+    );
+    expect(all.map(groupOf)).toEqual(['new', 'running', 'done', 'new']);
+    expect(newCount(all)).toBe(2);
+  });
+
+  it('is found by the button: the newest one that is still on the page', () => {
+    const done = { status: 'done', message: 'Logged', session: '' };
+    const all = read(
+      one('open', '00000000000000a1'),
+      logMyTime('open', '00000000000000b2'),
+      logMyTime('closed', '00000000000000b3', done),
+      logMyTime('open', '00000000000000b4', done),
+    );
+    expect(timeCardOf(all)?.suggestion.id).toBe('00000000000000b2');
+    expect(timeCardOf(all)?.group).toBe('new');
+    expect(timeCardOf(all.slice(2))?.group).toBe('done');
+    expect(timeCardOf(read(one('open'), logMyTime('dismissed')))).toBeNull();
+    expect(timeCardOf([])).toBeNull();
+  });
+
+  it('is asked for with one fixed line', () => {
+    expect(timeCardLine).toBe('suggestion-time-card');
+  });
+
+  it('answers the button with its id and whether it already runs, or the line of why not', () => {
+    const running = { status: 'running', message: '', session: '' };
+    expect(parseTimeCardReply(JSON.stringify({ suggestion: logMyTime('open') }))).toEqual({
+      ok: true,
+      id: '00000000000000bb',
+      running: false,
+    });
+    expect(
+      parseTimeCardReply(JSON.stringify({ suggestion: logMyTime('open', undefined, running) })),
+    ).toEqual({ ok: true, id: '00000000000000bb', running: true });
+    expect(parseTimeCardReply('{"error":"Nothing to log since 5 Dec 10:15"}')).toEqual({
+      ok: false,
+      error: 'Nothing to log since 5 Dec 10:15',
+    });
+    expect(() => parseTimeCardReply('{"suggestion":{"id":"x y"}}')).toThrow();
+    expect(() => parseTimeCardReply('{"nothing":1}')).toThrow();
   });
 });

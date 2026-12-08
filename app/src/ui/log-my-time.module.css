@@ -1,0 +1,24 @@
+/* The Log my time button of the Time tracker, with where its run stands. */
+.logMyTime {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.status {
+  align-items: center;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The report of a run can be long: its first line stays one line, and the whole is its title. */
+.line {
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

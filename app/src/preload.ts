@@ -39,6 +39,7 @@ import {
   SUGGESTIONS_PREVIEW_CHANNEL,
   SUGGESTIONS_PROGRESS_CHANNEL,
   SUGGESTIONS_REPLY_CHANNEL,
+  SUGGESTIONS_TIME_CARD_CHANNEL,
 } from './suggestions-protocol';
 import type {
   SuggestionChooseResult,
@@ -51,6 +52,7 @@ import type {
   SuggestionProgressResult,
   SuggestionReplyResult,
   SuggestionsResult,
+  TimeCardResult,
 } from './suggestions-protocol';
 import {
   SETUP_CANCEL_CHANNEL,
@@ -186,6 +188,7 @@ const api: ConstructAgentApi = {
   eraseEverything: () => ipcRenderer.invoke(MEMORY_ERASE_CHANNEL) as Promise<EraseResult>,
   getErasing: () => ipcRenderer.invoke(MEMORY_ERASING_CHANNEL) as Promise<ErasingResult>,
   getSuggestions: () => ipcRenderer.invoke(SUGGESTIONS_LIST_CHANNEL) as Promise<SuggestionsResult>,
+  makeTimeCard: () => ipcRenderer.invoke(SUGGESTIONS_TIME_CARD_CHANNEL) as Promise<TimeCardResult>,
   dismissSuggestion: (id) =>
     ipcRenderer.invoke(SUGGESTIONS_DISMISS_CHANNEL, id) as Promise<SuggestionDismissResult>,
   closeSuggestion: (id) =>

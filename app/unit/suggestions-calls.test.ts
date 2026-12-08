@@ -64,6 +64,29 @@ describe('the suggestions handlers', () => {
     });
   });
 
+  it('ask for the time suggestion with one fixed command and read the id it makes', async () => {
+    await withFakeAgent(
+      '{"suggestion":{"id":"00000000000000bb","kind":"request","state":"open"}}',
+      async (handlers, lines) => {
+        expect(await handlers.timeCard()).toEqual({
+          ok: true,
+          id: '00000000000000bb',
+          running: false,
+        });
+        expect(lines).toEqual(['suggestion-time-card']);
+      },
+    );
+  });
+
+  it('pass on the line of why there is no time suggestion', async () => {
+    await withFakeAgent('{"error":"Nothing to log since 5 Dec 10:15"}', async (handlers) => {
+      expect(await handlers.timeCard()).toEqual({
+        ok: false,
+        error: 'Nothing to log since 5 Dec 10:15',
+      });
+    });
+  });
+
   it('dismiss by an id of the agent’s shape', async () => {
     await withFakeAgent(
       '{"suggestion":{"id":"00000000000000aa","kind":"idea","state":"dismissed"}}',

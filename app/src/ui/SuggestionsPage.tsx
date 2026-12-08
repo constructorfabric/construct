@@ -22,6 +22,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import {
   ADD_ITEM_OPTION,
   INSTRUCT_OPTION,
+  TIME_TRACKER_SOURCE,
   canClose,
   canInstruct,
   canReply,
@@ -55,6 +56,14 @@ import type { SuggestionsState } from './useSuggestions';
 function whenText(time: string): string {
   const at = new Date(time);
   return Number.isNaN(at.getTime()) ? time : agoText(at, new Date());
+}
+
+/** Where a suggestion came from, as a line: a record it was seen in, or the Time tracker's numbers. */
+function whereText(suggestion: Suggestion): string {
+  const time = whenText(suggestion.time);
+  return suggestion.source === TIME_TRACKER_SOURCE
+    ? t('SuggestionsPage.WhereTimeTracker', { time })
+    : t('SuggestionsPage.Where', { source: connectorName(suggestion.source), time });
 }
 
 /** The option that runs the agent first on a card; `null` when the card has none. */
@@ -655,9 +664,11 @@ function SuggestionDetail({
         id="suggestions-back"
         title={suggestion.what}
         description={
-          suggestion.kind === 'idea'
-            ? t('SuggestionsPage.Idea')
-            : t('SuggestionsPage.From', { name: suggestion.from })
+          suggestion.source === TIME_TRACKER_SOURCE
+            ? t('SuggestionsPage.FromTimeTracker')
+            : suggestion.kind === 'idea'
+              ? t('SuggestionsPage.Idea')
+              : t('SuggestionsPage.From', { name: suggestion.from })
         }
         onBack={onBack}
       />
@@ -666,10 +677,7 @@ function SuggestionDetail({
       )}
       {suggestion.line !== '' && <p className={styles.cardSummary}>{suggestion.line}</p>}
       <Text typography="meta" tone="muted">
-        {t('SuggestionsPage.Where', {
-          source: connectorName(suggestion.source),
-          time: whenText(suggestion.time),
-        })}
+        {whereText(suggestion)}
       </Text>
       {suggestion.quote !== '' && (
         <blockquote className={styles.suggestionQuote}>{suggestion.quote}</blockquote>
@@ -876,12 +884,7 @@ function SuggestionRow({
               {latest}
             </span>
           )}
-          <span className={styles.suggestionRowWhere}>
-            {t('SuggestionsPage.Where', {
-              source: connectorName(suggestion.source),
-              time: whenText(suggestion.time),
-            })}
-          </span>
+          <span className={styles.suggestionRowWhere}>{whereText(suggestion)}</span>
         </span>
       </button>
       {(running || problem || actions.length > 0) && (
