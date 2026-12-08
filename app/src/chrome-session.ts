@@ -60,8 +60,30 @@ export interface ChromeSource {
   readonly tempRoot?: string;
 }
 
-/** Reads the cookies Chrome would send to these hosts. */
-export type ChromeReader = (hosts: readonly string[]) => Promise<ChromeCookiesResult>;
+/**
+ * Reads the cookies Chrome would send to these hosts. `proceed` is asked once the read is about to
+ * begin, which may be later than the call (see `serialReader`); a read that is no longer wanted is
+ * not made, and the Keychain is not asked.
+ */
+export type ChromeReader = (
+  hosts: readonly string[],
+  proceed?: () => boolean,
+) => Promise<ChromeCookiesResult>;
+
+/**
+ * One read at a time, whoever asks: the link panel and the Browser page share a reader, and macOS
+ * must not be asking two questions at once. A read that waits its turn is made only if it is still wanted.
+ */
+export function serialReader(read: ChromeReader): ChromeReader {
+  let last: Promise<unknown> = Promise.resolve();
+  return (hosts, proceed) => {
+    const turn = (): Promise<ChromeCookiesResult> =>
+      proceed?.() === false ? Promise.resolve({ ok: false, problem: 'failed' }) : read(hosts);
+    const next = last.then(turn);
+    last = next.catch(() => undefined);
+    return next;
+  };
+}
 
 export const KEYCHAIN_TOOL = '/usr/bin/security';
 const KEYCHAIN_SERVICE = 'Chrome Safe Storage';
@@ -414,9 +436,10 @@ export function chromeReader(options: {
     return null;
   }
   const tool = options.packaged ? undefined : options.env.CONSTRUCT_CHROME_KEYCHAIN_TOOL;
-  return (hosts) =>
+  return serialReader((hosts) =>
     readChromeCookies(hosts, {
       dataDir: chromeDataDir(os.homedir()),
       password: () => keychainPassword(tool || KEYCHAIN_TOOL),
-    });
+    }),
+  );
 }

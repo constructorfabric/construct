@@ -117,10 +117,18 @@ export function LinkPanel({
           >
             {t('LinkPanel.OpenOutside')}
           </Button>
-          <ChromeSignInOffer state={state} />
+          <ChromeSignInOffer
+            state={state}
+            prefix="link-panel"
+            onSignIn={() => void window.constructAgent.signInWithChrome(state.signInSites)}
+          />
         </div>
       ) : null}
-      <ChromeSignInStatus state={state} />
+      <ChromeSignInStatus
+        state={state}
+        prefix="link-panel"
+        onDismiss={() => void window.constructAgent.dismissChromeSignIn()}
+      />
       {held === null ? null : (
         <div id="link-panel-page" className={styles.page} hidden={!own}>
           {page ?? <ConstructPlaceholder page={held} />}

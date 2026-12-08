@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import type { BrowserWindow, Session } from 'electron';
 import { BrowserPage } from './browser-view';
+import { copyChromeSignIn } from './chrome-copy';
 import type { ChromeReader } from './chrome-session';
 import { webAddress } from './external';
 import {
@@ -14,7 +15,9 @@ import {
   outsideAddress,
   panelUserAgent,
   sameOrigin,
+  sameSites,
   signInSites,
+  sitesOfSignIn,
 } from './link-panel';
 import type { ChromeSignInState, LinkPanelState } from './link-panel';
 import { chooseAccount, watchPasskeyRequests } from './passkey';
@@ -41,8 +44,6 @@ export class LinkPanel {
   private chromeSignIn: ChromeSignInState = idleChromeSignIn;
   // Counts the links and closings, so that a copy that outlives its page is dropped.
   private generation = 0;
-  // `true` while macOS or the reading is at work, even for a page that is gone: one question at a time.
-  private reading = false;
   private readonly watched = new WeakSet<BrowserWindow>();
 
   /**
@@ -136,8 +137,7 @@ export class LinkPanel {
 
   /** The hosts of the sign-in so far, the page's own last: it is always among them. */
   private sites(current: string): string[] {
-    const own = hostOf(current);
-    return signInSites([...this.visited.filter((host) => host !== own), own]);
+    return sitesOfSignIn(this.visited, current);
   }
 
   /** Notes the host of an address the page was at or went through. */
@@ -184,66 +184,44 @@ export class LinkPanel {
    * Copies the person's Chrome cookies for the sites the panel names into its session, and loads the
    * page again. Called by the person's click; reads nothing before it and for no other site.
    */
-  async signInWithChrome(): Promise<void> {
+  async signInWithChrome(shown: unknown): Promise<void> {
     const { chrome, session } = this;
     if (chrome === null || session === null || !this.page.isOpen()) {
       return;
     }
-    if (this.reading) {
+    if (this.chromeSignIn.status === 'working') {
       return;
     }
-    const sites = this.sites(this.page.navigation().address);
-    if (sites.length === 0) {
+    const address = this.page.navigation().address;
+    const sites = this.sites(address);
+    // Only the sites that the person was shown: a host that came into the chain since is not read.
+    if (sites.length === 0 || !sameSites(shown, sites)) {
       return;
     }
     const generation = this.generation;
     this.setChromeSignIn({ status: 'working', sites });
-    this.reading = true;
-    let result: Awaited<ReturnType<ChromeReader>>;
-    try {
-      result = await chrome(sites);
-    } catch {
-      result = { ok: false, problem: 'failed' };
-    } finally {
-      this.reading = false;
-    }
-    // The person went on to another link, or closed the panel, while macOS asked.
-    if (generation !== this.generation || !this.page.isOpen()) {
-      return;
-    }
-    if (!result.ok) {
-      this.setChromeSignIn({ status: 'failed', sites, problem: result.problem });
-      return;
-    }
-    let copied = 0;
-    for (const cookie of result.cookies) {
-      // The person went on to another link while the cookies were being set: the rest are not.
-      if (generation !== this.generation) {
-        return;
+    const outcome = await copyChromeSignIn(
+      chrome,
+      session,
+      sites,
+      // The person went on to another link or address, or closed the panel, while macOS asked.
+      () =>
+        generation === this.generation &&
+        this.page.isOpen() &&
+        this.page.navigation().address === address,
+    );
+    if (outcome === null) {
+      // The page was left by a step inside it; a new link or a closing has reset the state already.
+      if (generation === this.generation) {
+        this.setChromeSignIn(idleChromeSignIn);
       }
-      try {
-        await session.cookies.set(cookie);
-        copied += 1;
-      } catch {
-        // A cookie the session refuses (a name it does not allow) is left out; the rest go on.
-      }
-    }
-    if (generation !== this.generation || !this.page.isOpen()) {
       return;
     }
-    if (copied === 0) {
-      this.setChromeSignIn({ status: 'failed', sites, problem: 'failed' });
-      return;
+    this.setChromeSignIn(outcome);
+    if (outcome.status === 'done') {
+      // The address that starts the sign-in again, with the cookies now there.
+      this.page.load(this.state().outsideAddress);
     }
-    await session.cookies.flushStore().catch(() => undefined);
-    this.setChromeSignIn({
-      status: 'done',
-      sites: result.found,
-      missing: result.missing,
-      profile: result.profile,
-    });
-    // The address that starts the sign-in again, with the cookies now there.
-    this.page.load(this.state().outsideAddress);
   }
 
   dismissChromeSignIn(): void {

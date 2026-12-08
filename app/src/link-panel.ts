@@ -86,9 +86,10 @@ export interface LinkPanelApi {
   readonly stepLinkPanel: (step: 'back' | 'forward' | 'reload') => Promise<void>;
   /**
    * Copies the person's own Chrome cookies for `signInSites`, and for no other site, into the
-   * panel's session, and reloads the page. It names no site itself: the main process knows them.
+   * panel's session, and reloads the page. The window sends the sites it showed, and nothing is
+   * copied unless they are the ones the main process names now.
    */
-  readonly signInWithChrome: () => Promise<void>;
+  readonly signInWithChrome: (sites: readonly string[]) => Promise<void>;
   /** Takes the sentence about the last copy off the panel. */
   readonly dismissChromeSignIn: () => Promise<void>;
   /** Closes the panel: the page goes, with its history. */
@@ -178,6 +179,21 @@ export function signInSites(visited: readonly string[]): string[] {
   return hosts.length <= MAX_SIGN_IN_SITES
     ? hosts
     : [hosts[0] ?? '', ...hosts.slice(hosts.length - (MAX_SIGN_IN_SITES - 1))];
+}
+
+/** The hosts of a sign-in so far and the page's own, which is last: it is always among them. */
+export function sitesOfSignIn(visited: readonly string[], current: string): string[] {
+  const own = hostOf(current);
+  return signInSites([...visited.filter((host) => host !== own), own]);
+}
+
+/** Whether the sites a window says it showed are the ones the main process names now. */
+export function sameSites(shown: unknown, now: readonly string[]): boolean {
+  return (
+    Array.isArray(shown) &&
+    shown.length === now.length &&
+    shown.every((site, index) => site === now[index])
+  );
 }
 
 /** Whether two web addresses are on the same site (scheme, host and port). */

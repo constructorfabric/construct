@@ -96,11 +96,6 @@
   margin: 0;
 }
 
-/* What a notice says about its extra button, on a line of its own. */
-.notice .noticeNote {
-  flex-basis: 100%;
-}
-
 .notice button {
   flex: none;
 }
