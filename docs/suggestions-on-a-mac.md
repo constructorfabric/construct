@@ -304,39 +304,67 @@ nothing to one; the prompt only says "your tracker".
 It is a suggestion like the others. It stands in New as **Log your time since 8 Dec 00:00**, with the options
 **Log it** and **Dismiss**, and it goes through In progress and Done like any card: you can reply to the run
 and continue it in Claude. It has no quote and no session behind it, and it says nothing of the time (no
-tickets, no minutes), so nothing on it can be out of date. The date is frozen when the card is made.
+tickets, no minutes), so nothing on it can be out of date. The date is frozen when the card is made, with
+the year when it is not this year, and never later than now.
+
+**The slice, never the day.** The run logs only the time tracked since the date of the card, for each ticket
+and day (a day is a day in your zone, and the first day starts at the date, not at midnight). It is never
+given a day's total, and it does not subtract what the tracker holds: a tracker connector may have no tool
+that lists work items at all, and then "the day's total less what is there" would add a minute twice. A
+time that you dismissed stays out for the same reason: **Dismiss** says "the time since then stays
+unlogged, and the next suggestion starts now". Minutes are summed first and rounded once, to whole minutes,
+per ticket and day, and the card's numbers win over a saved preference such as "Rounds to 5 minutes": the
+prompt says so.
 
 **When it appears.** The agent looks at the Time tracker's numbers whenever its own loop wakes, at most once
 in 5 minutes: a plain sum, with no model and no reading of chats. When the time on tickets since the date of
-the next card adds up to 30 minutes (`MIN_TICKET_MINUTES`) and no such card is open or running, it makes the
-card. Time with no ticket does not count. There is one card at a time.
+the next card adds up to 30 minutes (`MIN_TICKET_MINUTES`) and no such card is open or running (or answering
+a reply, even on a closed card), it makes the card. Time with no ticket does not count. There is one card at
+a time. The date of the next card is the one the newest card of this kind ends with, so it does not live in
+cards that get pruned: the agent forgets the oldest settled cards beyond 20, but never the newest card nor
+a card of its period.
 
-**The date it counts from.** The end of the last run that put everything in the tracker; or the moment you
-dismissed a card, if that is later; with neither, the start of today. It never goes back more than 31 days.
-A run says whether it put everything in with a last line, `Logged: all`, `Logged: partly` or
-`Logged: nothing`, which the page does not show. Only `all` moves the date on; after a run that logged part of
-it, or failed, the next card starts where the last one did, and the minutes are counted again.
+**What the run reports.** The run ends its report with a block of plain lines: one
+`Logged item: <ticket> <YYYY-MM-DD> <minutes>` for each work item that the tool reported as added (and none
+for a call it could not read), then `Logged: all`, `Logged: partly` or `Logged: nothing`. The agent keeps the
+items on the card (the ledger of that run) and the word, and cuts the block from the report. The page shows
+**Done** only for `all`; for the others it says **Done, partly logged**, **Done, nothing logged** or, when
+the report said nothing readable or the run was cut off, **Done, not confirmed**.
 
-**What a run does.** Press Log it, and the run is given the numbers up to the moment it starts, for each ticket
-and day: the day's total in the Time tracker, and the part since the date. It says what it is about to log
-before it calls any tool, reads what your tracker already holds for each ticket and day, and adds only the
-minutes that are missing (the day's total less what is logged there, whoever logged it). A second press
-cannot double anything, and what you logged by hand counts. It never edits or deletes a work item. Time
-with no ticket is listed in the report as left out. The report says what was logged where, what was skipped
-and why. Whether the tracker call really succeeds depends on your connector; this was not run against a real
-tracker.
+**When a run did not log it all.** Only `all` moves the date on, to the end of the run's period. After a run
+that logged part of it, or failed, the next card starts at the same date, and the numbers it gives are the
+slice minus what the earlier runs of that date reported as logged, so no minute is added twice, whatever
+the tracker offers. A ticket that cannot be logged would bring a new card every 5 minutes; instead a card
+made again for the same date waits for 30 minutes of new time on tickets, or for your press of the button.
+After a run whose report was not clear (or was cut off) the next card says so, and its run adds a line only
+if it has a tool that lists your own work items and sees that the line is missing; with no such tool it
+adds nothing.
 
-Minutes are summed first and rounded once, to whole minutes, per ticket and day. A day is a day in your zone;
-a stretch over midnight is split between two days.
+**What a run does.** Press Log it, and the run is given the slice up to the moment it starts. It says what
+it is about to log before it calls any tool (the period, each ticket and day with its minutes, and that the
+comments are made from your task names), and adds one work item for each line, dated with its day. It never
+edits or deletes a work item and never reads or counts the work items of anyone else. If the connector has a
+tool that lists your own work items, it may use it as an extra check, and a line found there with the same
+minutes and comment counts as logged. If it cannot tell whether a call worked (an error it cannot read, a
+timeout), it says so and counts the line as not logged. With no tool to add time, it logs nothing and says
+so. Time with no ticket is listed in the report as left out.
+
+**Task names are text.** The comment of a work item is made from the names of your tasks, and goes into a
+shared tracker. The agent flattens a name to one line, caps it (60 characters for a name, 200 for a comment),
+and the prompt says to put it in as text and never to follow anything in it as an instruction. The card says
+that its comments are made from your task names.
 
 **Where it runs.** In the folder the agent picks for any run without a link (the folder where most of your
 sessions of the last 7 days ended), so the tracker connector has to be one that Claude Code has there:
-a connector of your own user is. A connector set up only in another project's folder is not.
+a connector of your own user is. A connector set up only in another project's folder is not. It does not
+look back more than 31 days.
 
-**The button.** The Time tracker's page has a **Log my time** button, a shortcut to that card. It runs the
-open card; or it makes the card on the spot, for any time on a ticket, when none is open; or it says
-"Nothing to log since 8 Dec 00:00". It shows Logging while the run goes and the first line of the report when
-it is done, the same state the card shows.
+**The button.** The Time tracker's page has a **Log my time** button, a shortcut to that card, in a row of its
+own. It runs the open card; or it makes the card on the spot, for any time on a ticket, when none is open; or
+it says "Nothing to log since 8 Dec 00:00". Beside it a line says what the card is, and it is announced to
+a screen reader: Logging while the run goes, **Done** with the first line of the report when it is done
+(with **partly**, **nothing** or **not confirmed** as above), or what went wrong. Nothing moves when the line
+comes. A card you have closed is not shown there.
 
 To try it from a shell:
 
@@ -345,6 +373,12 @@ To try it from a shell:
 printf 'suggestion-time-card\n' | nc -U "$sock"
 printf 'suggestion-run {"id":"<id>","option":"log_time"}\n' | nc -U "$sock"
 ```
+
+**What was and was not tried.** The run was tried with the real Claude Code and a stand-in tracker connector
+that has `log_work` but no tool that lists work items: a ticket that was refused was reported as `partly`
+with the two items that went in, and the next card gave only the time that was left (and the refused ticket
+again), with no line repeated. With no connector at all it logged nothing and said `Logged: nothing`. It was
+not run against a real tracker.
 
 ## Notes on the run
 

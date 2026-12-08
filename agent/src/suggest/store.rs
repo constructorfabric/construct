@@ -202,8 +202,19 @@ pub struct Seen {
     pub time: String,
 }
 
-/// What a Log my time suggestion is about: the moment its period starts, and where the next one
-/// starts. The time itself is not kept here: a run counts it from the Time tracker when it starts.
+/// The time of one ticket on one day that a run reported as added in the person's tracker: only
+/// what the tracker's own tool said it added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Logged {
+    pub ticket: String,
+    /// The day, `2026-12-08`.
+    pub day: String,
+    pub minutes: u32,
+}
+
+/// What a Log my time suggestion is about: the moment its period starts, where the next one
+/// starts, and what its runs reported as logged. The time itself is not kept here: a run counts it
+/// from the Time tracker when it starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeLog {
     /// Where the period starts (RFC 3339, in the person's zone), frozen when the suggestion is made.
@@ -216,6 +227,14 @@ pub struct TimeLog {
     /// then.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub next: String,
+    /// What the last report said of the work: `all`, `partly`, `nothing`, or `unknown` when the
+    /// report did not say, or said `partly` and listed nothing. Empty until a run reports.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+    /// What the runs and replies on this suggestion added in the tracker, by ticket and day. The
+    /// next suggestion for the same period does not log it again, whatever the tracker offers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logged: Vec<Logged>,
 }
 
 /// A thing of the person's profile a suggestion is about, by its id there.
@@ -827,20 +846,17 @@ impl Suggestions {
         })
     }
 
-    /// Notes that the next Log my time suggestion starts at `at` (RFC 3339), because of this one:
-    /// the person dismissed it, or a run put all of it in the tracker (then `at` is `None`, and
-    /// the moment the run counted up to is where the next one starts). Returns whether anything
-    /// changed.
+    /// Notes that the next Log my time suggestion starts at `at` (RFC 3339), because the person
+    /// dismissed this one. Returns whether anything changed.
     ///
     /// # Errors
     /// When the file cannot be written.
-    pub fn time_settled(&self, id: &str, at: Option<&str>) -> io::Result<bool> {
+    pub fn time_settled(&self, id: &str, at: &str) -> io::Result<bool> {
         let epoch = self.epoch();
         self.change_with(epoch, id, true, |s| {
             let Some(log) = s.time_log.as_mut() else {
                 return false;
             };
-            let at = at.unwrap_or(&log.until);
             if at.is_empty() || at == log.next {
                 return false;
             }
@@ -849,31 +865,93 @@ impl Suggestions {
         })
     }
 
-    /// The latest moment a Log my time suggestion says the next one starts at; `None` when none
-    /// does.
+    /// Keeps what the last report of a run or a reply of the Log my time suggestion `id` said: how
+    /// it ended, and what it added in the tracker (added to what the earlier ones added). With
+    /// `all`, the next suggestion starts where the run counted up to. Returns whether it is one.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn time_reported(
+        &self,
+        id: &str,
+        outcome: &str,
+        items: &[Logged],
+        all: bool,
+    ) -> io::Result<bool> {
+        let epoch = self.epoch();
+        self.change_with(epoch, id, true, |s| {
+            let Some(log) = s.time_log.as_mut() else {
+                return false;
+            };
+            outcome.clone_into(&mut log.outcome);
+            for item in items {
+                match log
+                    .logged
+                    .iter_mut()
+                    .find(|l| l.ticket == item.ticket && l.day == item.day)
+                {
+                    Some(have) => have.minutes = have.minutes.saturating_add(item.minutes),
+                    None => log.logged.push(item.clone()),
+                }
+            }
+            if all && !log.until.is_empty() {
+                log.next.clone_from(&log.until);
+            }
+            true
+        })
+    }
+
+    /// The newest Log my time suggestion: the one that says where the next starts. `None` when
+    /// none was made.
     #[must_use]
-    pub fn time_next(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    pub fn time_newest(&self) -> Option<Suggestion> {
         lock(&self.inner)
             .list
             .iter()
-            .filter_map(|s| s.time_log.as_ref())
-            .filter_map(|log| chrono::DateTime::parse_from_rfc3339(&log.next).ok())
-            .max()
+            .rev()
+            .find(|s| s.time_log.is_some())
+            .cloned()
+    }
+
+    /// The Log my time suggestions made for the period that starts at `since`: the ones whose
+    /// runs may have logged some of it.
+    #[must_use]
+    pub fn time_chain(&self, since: chrono::DateTime<chrono::FixedOffset>) -> Vec<Suggestion> {
+        lock(&self.inner)
+            .list
+            .iter()
+            .filter(|s| Self::time_since_of(s) == Some(since))
+            .cloned()
+            .collect()
+    }
+
+    fn time_since_of(s: &Suggestion) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        let log = s.time_log.as_ref()?;
+        chrono::DateTime::parse_from_rfc3339(&log.since).ok()
     }
 
     /// Forgets the Log my time suggestions that are out of sight or done, but the `keep` newest
     /// of them: one is made for each time the person logs, and the file holds a few hundred. The
-    /// newest hold where the next one starts.
+    /// newest one, which says where the next starts, and the ones made for its period, which say
+    /// what is logged of it, are never forgotten.
     ///
     /// # Errors
     /// When the file cannot be written.
     pub fn forget_old_time_logs(&self, keep: usize) -> io::Result<()> {
         let mut inner = lock(&self.inner);
-        let settled = |s: &Suggestion| s.time_log.is_some() && s.state != State::Open;
+        let newest = inner.list.iter().rposition(|s| s.time_log.is_some());
+        let period = newest.and_then(|n| Self::time_since_of(&inner.list[n]));
+        let settled = |n: usize, s: &Suggestion| {
+            s.time_log.is_some()
+                && s.state != State::Open
+                && Some(n) != newest
+                && (period.is_none() || Self::time_since_of(s) != period)
+        };
         let surplus = inner
             .list
             .iter()
-            .filter(|s| settled(s))
+            .enumerate()
+            .filter(|(n, s)| settled(*n, s))
             .count()
             .saturating_sub(keep);
         if surplus == 0 {
@@ -883,15 +961,16 @@ impl Suggestions {
         let next: Vec<Suggestion> = inner
             .list
             .iter()
-            .filter(|s| {
-                if gone > 0 && settled(s) {
+            .enumerate()
+            .filter(|(n, s)| {
+                if gone > 0 && settled(*n, s) {
                     gone -= 1;
                     false
                 } else {
                     true
                 }
             })
-            .cloned()
+            .map(|(_, s)| s.clone())
             .collect();
         self.write(&next)?;
         inner.list = next;

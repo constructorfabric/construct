@@ -1750,14 +1750,14 @@ impl Suggester {
     ) -> Result<store::Run, String> {
         // The last line of a report of Log my time says whether everything is in the tracker.
         let logs_time = run.option == LOG_TIME;
-        let mut logged_all = false;
+        let mut report_of_time = None;
         // The last line of a report may name the task the run made; it goes on the suggestion.
         let (status, message, skills, task) = match outcome {
             Ok(report) => {
                 let message = if logs_time {
-                    let (all, rest) = time_log::split_logged(&report.message);
-                    logged_all = all;
-                    rest
+                    let parsed = time_log::parse_report(&report.message);
+                    report_of_time = Some((parsed.outcome, parsed.items));
+                    parsed.rest
                 } else {
                     report.message
                 };
@@ -1767,9 +1767,14 @@ impl Suggester {
             Err(reason) => (store::RunStatus::Failed, reason, Vec::new(), None),
         };
         self.settle_run(id, status, &message, &skills, task.as_ref(), began)?;
-        // Only a run that put everything in the tracker moves the next suggestion's date on.
-        if logged_all {
-            let _ = self.inner.store.time_settled(id, None);
+        // What the run says it added is kept, and only a run that put everything in the tracker
+        // moves the next suggestion's date on.
+        if let Some((outcome, items)) = report_of_time {
+            let all = outcome == time_log::Outcome::All;
+            let _ = self
+                .inner
+                .store
+                .time_reported(id, outcome.word(), &items, all);
         }
         run.status = status;
         run.began |= began || status == store::RunStatus::Done;
@@ -1934,10 +1939,7 @@ impl Suggester {
                 // A Log my time that the person turned down is not offered again: the next one
                 // starts now.
                 if done.time_log.is_some() && done.state != State::Closed {
-                    let _ = self
-                        .inner
-                        .store
-                        .time_settled(id, Some(&self.now().to_rfc3339()));
+                    let _ = self.inner.store.time_settled(id, &self.now().to_rfc3339());
                 }
                 suggestion_answer(&done)
             }

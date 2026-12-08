@@ -246,6 +246,12 @@ pub trait Calendar: Send + Sync {
     /// The first minute (since the epoch, UTC) of a date in the zone. A date whose midnight does
     /// not exist (a clock change at midnight) starts at the first moment that does.
     fn start_of(&self, date: NaiveDate) -> Option<i64>;
+    /// The offset from UTC that the zone has at a minute (since the epoch, UTC), when it knows it:
+    /// the moment is then shown in the zone's own time, whatever the clocks did since.
+    fn offset_at(&self, minute: i64) -> Option<chrono::FixedOffset> {
+        let _ = minute;
+        None
+    }
 }
 
 /// A time zone of `chrono` with its name.
@@ -261,6 +267,14 @@ impl<Tz: TimeZone + Send + Sync> Calendar for Zone<Tz> {
             .timestamp_opt(minute.checked_mul(60)?, 0)
             .single()?;
         Some(utc.with_timezone(&self.0).date_naive())
+    }
+
+    fn offset_at(&self, minute: i64) -> Option<chrono::FixedOffset> {
+        use chrono::Offset as _;
+        let utc = chrono::Utc
+            .timestamp_opt(minute.checked_mul(60)?, 0)
+            .single()?;
+        Some(self.0.offset_from_utc_datetime(&utc.naive_utc()).fix())
     }
 
     fn start_of(&self, date: NaiveDate) -> Option<i64> {
