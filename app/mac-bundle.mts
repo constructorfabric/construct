@@ -15,6 +15,9 @@ export const appIdentifier = 'cf.construct.browser';
 /** The name of the app's bundle, which the packager makes from `productName`. */
 export const appBundleName = 'Construct Browser.app';
 
+/** The name of the app's main program in `Contents/MacOS`, which the packager takes from `executableName`. */
+export const appExecutableName = 'construct-browser';
+
 /**
  * How macOS recognises the app. An ad hoc signature without it holds the hash of that one build, and the keychain
  * entry "Construct Browser Safe Storage", which the app creates for its own data, then asks for the login
