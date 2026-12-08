@@ -386,6 +386,20 @@ class ThingPageTest {
         }
 
     @Test
+    fun aRelatedThingHasItsSummaryAsItsLineAndNoLineWhenItHasNoSummary() =
+        runTest {
+            val (holder, _) = holder()
+
+            holder.openThing("p2")
+            val fromTheRoadmap = assertNotNull(holder.state.value.page)
+            assertEquals(listOf("A browser for the web pages Construct reads."), fromTheRoadmap.related.map { it.line })
+
+            holder.openThing("p1")
+            val fromTheBeta = assertNotNull(holder.state.value.page)
+            assertEquals(listOf(""), fromTheBeta.related.map { it.line })
+        }
+
+    @Test
     fun aRowOpensTheThingItNames() =
         runTest {
             val (holder, _) = holder()

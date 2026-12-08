@@ -16,7 +16,7 @@ class MemorySampleTest {
 
     @Test
     fun listsTheThingsOfTheDesignInWorkAndInPersonalLife() {
-        val facts = MemorySample.profile(now).facts.filter { it.entityKind != "commitment" }
+        val facts = MemorySample.profile(now).facts.filter { it.owner == null }
 
         assertEquals(33, facts.count { it.space == "work" })
         assertEquals(9, facts.count { it.space == "personal" })
@@ -32,6 +32,20 @@ class MemorySampleTest {
         sample.links.forEach {
             assertTrue(it.from in ids)
             assertTrue(it.to in ids)
+        }
+    }
+
+    @Test
+    fun theProjectThePersonAndTheCompanyOfTheDesignHaveFullPages() {
+        val sample = MemorySample.profile(now)
+        val ids = sample.facts.map { it.factId }.toSet()
+        val owned = sample.facts.filter { it.owner == "p-q1-roadmap" }.map { it.entityKind }
+
+        assertTrue("commitment" in owned && "question" in owned)
+        sample.learned.forEach { assertTrue(it.factId in ids) }
+        listOf("p-q1-roadmap", "c-maria", "co-recallio").forEach { thing ->
+            assertTrue(sample.links.any { it.from == thing }, thing)
+            assertTrue(sample.learned.any { it.factId == thing }, thing)
         }
     }
 

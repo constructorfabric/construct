@@ -8,6 +8,10 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonObject
 import kotlin.time.Instant
 
+/** How many open items of a card of the page show before "Show full history" and how many done ones. */
+const val OPEN_SHOWN = 4
+const val DONE_SHOWN = 2
+
 /** What an open item is: an action the person does, a promise they made, or something to follow up. */
 enum class CommitmentKind { ACTION, PROMISE, FOLLOW_UP }
 
@@ -60,6 +64,8 @@ data class PageRelated(
     val kind: String,
     val space: MemorySpace,
     val name: String,
+    /** What the linked thing is, in its own words: its summary, or the empty text when it has none. */
+    val line: String,
 )
 
 data class PageRow(
@@ -125,7 +131,7 @@ private fun neighbours(
         } else if (other.isThing()) {
             val space = other.spaceOfThing()
             val name = other.displayText()
-            related[other.factId] = PageRelated(other.factId, other.entityKind, space, name)
+            related[other.factId] = PageRelated(other.factId, other.entityKind, space, name, other.summaryText())
         }
     }
     return working.sortedBy { it.name.lowercase() } to related.values.sortedBy { it.name.lowercase() }

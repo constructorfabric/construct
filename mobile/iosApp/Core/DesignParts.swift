@@ -54,6 +54,8 @@ struct TitledCard<Content: View, Action: View>: View {
     let title: String
     var tint: DesignColor?
     var icon = "checkmark"
+    /// A bare icon before the title, drawn when the card has no tint and so no tile.
+    var glyph: String?
     /// Whether a hairline sits between the head and the rows; the design's cards of numbers have none.
     var divided = true
     @ViewBuilder let action: Action
@@ -62,7 +64,14 @@ struct TitledCard<Content: View, Action: View>: View {
     var body: some View {
         DesignCard {
             HStack(spacing: ConstructTheme.Space.medium) {
-                if let tint { DesignTile(icon: icon, tint: tint) }
+                if let tint {
+                    DesignTile(icon: icon, tint: tint)
+                } else if let glyph {
+                    Image(systemName: glyph)
+                        .font(.system(size: ConstructTheme.TextSize.body))
+                        .foregroundColor(ConstructTheme.color(.mutedForeground))
+                        .accessibilityHidden(true)
+                }
                 Text(title)
                     .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
                     .foregroundColor(ConstructTheme.color(.foreground))
@@ -80,9 +89,12 @@ struct TitledCard<Content: View, Action: View>: View {
 }
 
 extension TitledCard where Action == EmptyView {
-    init(title: String, tint: DesignColor? = nil, icon: String = "checkmark", divided: Bool = true,
-         @ViewBuilder content: () -> Content) {
-        self.init(title: title, tint: tint, icon: icon, divided: divided, action: { EmptyView() }, content: content)
+    init(title: String, tint: DesignColor? = nil, icon: String = "checkmark", glyph: String? = nil,
+         divided: Bool = true, @ViewBuilder content: () -> Content) {
+        self.init(
+            title: title, tint: tint, icon: icon, glyph: glyph, divided: divided,
+            action: { EmptyView() }, content: content
+        )
     }
 }
 

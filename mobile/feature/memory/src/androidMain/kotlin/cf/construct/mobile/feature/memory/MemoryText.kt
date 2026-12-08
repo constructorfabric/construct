@@ -80,7 +80,7 @@ internal fun dayText(day: String): String =
     }.getOrDefault(day)
 
 /** A day as "23 Nov", with the year when it is not the year of [today]'s: "23 Nov 2025". */
-private fun shortDay(
+internal fun shortDay(
     day: String,
     todayYear: Int,
 ): String =
