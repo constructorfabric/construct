@@ -97,8 +97,12 @@ macro_rules! files {
 ticket or a link between a folder and a project: write down only what the files and the repositories \
 show, and say what you are unsure of. \
 Write these files in the workspace folder. `findings.json` is a JSON object with `trackers` (a list of \
-objects with `name`, `kind` (one of YouTrack, Jira, GitHub or GitLab when it is one of those), `evidence` and `url`, the web address of the tracker itself, such as `https://example.com/org/repo` or the address of a YouTrack, without an issue, a credential or `.git`, only when the files show it, such as an issue link in a message or a remote, else leave `url` out), `mappings` (a list of objects with `tracker`, `project`, \
+objects with `name`, `kind` (one of YouTrack, Jira, Linear, GitHub or GitLab when it is one of those), `evidence` and `url`, the web address of the tracker itself, such as `https://example.com/org/repo` or the address of a YouTrack, without an issue, a credential or `.git`, only when the files show it, such as an issue link in a message or a remote, else leave `url` out), `mappings` (a list of objects with `tracker`, `project`, \
 `repository`, `folders` and `important`) and `groupings` (a list of objects with `name` and `projects`). \
+For a YouTrack, Jira or Linear write one record for the whole instance, however many of its projects the person works on, with \
+`url` as its root, such as `https://example.youtrack.cloud`, `https://jira.example.com/jira` or `https://linear.app/team`, \
+never the address of a project, a board or an issue. For a GitHub or GitLab one record is one repository or project, with its own \
+address, and two repositories are two records. \
 ",
             labelling!(),
             "`setup-report.md` is a short plain text: what you found, and what you were unsure of. \
