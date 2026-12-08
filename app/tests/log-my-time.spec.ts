@@ -9,13 +9,13 @@ type Fields = Record<string, unknown>;
 
 const cardId = '00000000000000b1';
 const sinceText = '8 Dec 00:00';
-const whatText = `Log your time since ${sinceText}`;
+const whatText = `Submit spent time since ${sinceText}`;
 const lineText =
   'Adds the time tracked on your tickets since then to your own tracker: one work item per ticket and day, with a comment made from your task names. Only that time counts, and time with no ticket is left out.';
 const logItText =
   "Runs your own coding agent once, with the time tool of your tracker's connector. Nothing is added anywhere else.";
 const skipText =
-  'Skips it: the time since then stays unlogged, and the next suggestion starts now.';
+  'Skips it: the time since then stays unsubmitted, and the next suggestion starts now.';
 
 /** The suggestion Log my time, as the agent keeps it: no quote, no session, a frozen period. */
 function logMyTimeCard(fields: Fields = {}): Fields {
@@ -30,7 +30,7 @@ function logMyTimeCard(fields: Fields = {}): Fields {
     time: new Date(Date.now() - 20 * 60_000).toISOString(),
     quote: '',
     choices: [
-      { id: 'log_time', label: 'Log it', does: logItText },
+      { id: 'log_time', label: 'Submit it', does: logItText },
       { id: 'dismiss', label: 'Dismiss', does: skipText },
     ],
     state: 'open',
@@ -42,7 +42,7 @@ function logMyTimeCard(fields: Fields = {}): Fields {
 /** What the stand-in agent holds: the suggestion, if any, and every line it was asked. */
 interface Agent {
   card: Fields | null;
-  /** True while the person has no time on tickets to log: the agent says so and makes no card. */
+  /** True while the person has no time on tickets to submit: the agent says so and makes no card. */
   nothing: boolean;
   readonly lines: string[];
 }
@@ -115,7 +115,7 @@ function answer(agent: Agent): (line: string) => string {
         return JSON.stringify({ suggestion: agent.card });
       }
       if (agent.nothing) {
-        return JSON.stringify({ error: `Nothing to log since ${sinceText}` });
+        return JSON.stringify({ error: `Nothing to submit since ${sinceText}` });
       }
       agent.card = logMyTimeCard();
       return JSON.stringify({ suggestion: agent.card });
@@ -183,11 +183,11 @@ async function withTracker(
   });
 }
 
-const button = (page: Page) => page.getByRole('button', { name: /Log my time|Logging/ });
+const button = (page: Page) => page.getByRole('button', { name: /Submit spent time|Submitting/ });
 const state = (page: Page) => page.locator('[data-log-state]');
 
 const report =
-  '**Logged** 1 h 35 min on ATL-14 and 40 min on ATL-9 for 8 Dec.\n\nLeft out: 25 min with no ticket.';
+  '**Submitted** 1 h 35 min on ATL-14 and 40 min on ATL-9 for 8 Dec.\n\nLeft out: 25 min with no ticket.';
 
 /** The card after a run that ended with `outcome` in its last line. */
 function doneCard(outcome: string, state = 'open'): Fields {
@@ -211,7 +211,7 @@ async function placeOf(page: Page): Promise<{ button: string; row: string }> {
   return { button: await place(button(page)), row: await place(state(page)) };
 }
 
-test('the Time tracker presses Log my time: it says when there is nothing to log, then makes the suggestion and runs it', async ({
+test('the Time tracker presses Submit spent time: it says when there is nothing to submit, then makes the suggestion and runs it', async ({
   session,
 }) => {
   const agent: Agent = { card: null, nothing: true, lines: [] };
@@ -221,9 +221,9 @@ test('the Time tracker presses Log my time: it says when there is nothing to log
     const idle = await placeOf(page);
     await screenshotBothThemes(page, 'log-my-time-ready');
 
-    // No time on tickets to log: the line says since when, and nothing runs. Nothing moves.
+    // No time on tickets to submit: the line says since when, and nothing runs. Nothing moves.
     await button(page).click();
-    await expect(page.locator('[data-log-note]')).toHaveText(`Nothing to log since ${sinceText}`);
+    await expect(page.locator('[data-log-note]')).toHaveText(`Nothing to submit since ${sinceText}`);
     expect(agent.lines).toEqual(['suggestion-time-card']);
     await expect(button(page)).toBeEnabled();
     expect(await placeOf(page)).toEqual(idle);
@@ -234,7 +234,7 @@ test('the Time tracker presses Log my time: it says when there is nothing to log
     await button(page).click();
     await expect(state(page)).toHaveAttribute('data-log-state', 'running');
     await expect(button(page)).toBeDisabled();
-    await expect(button(page)).toHaveText('Logging…');
+    await expect(button(page)).toHaveText('Submitting…');
     await expect(page.locator('[data-log-note]')).toHaveCount(0);
     await expect(page.locator('[data-log-since]')).toHaveText(whatText);
     expect(agent.lines).toEqual([
@@ -248,7 +248,7 @@ test('the Time tracker presses Log my time: it says when there is nothing to log
     agent.card = doneCard('all');
     await expect(state(page)).toHaveAttribute('data-log-state', 'done', { timeout: 15_000 });
     await expect(page.locator('[data-log-done]')).toContainText(
-      'Logged 1 h 35 min on ATL-14 and 40 min on ATL-9 for 8 Dec.',
+      'Submitted 1 h 35 min on ATL-14 and 40 min on ATL-9 for 8 Dec.',
     );
     await expect(page.locator('[data-log-done]')).toContainText('Done');
     await expect(page.locator('[data-log-done]')).not.toContainText('partly');
@@ -292,18 +292,18 @@ test('the line of the button sits in a place of its own: nothing moves when it c
   });
 });
 
-test('a run that did not log all of it is not shown as plain done, and a closed card shows no report', async ({
+test('a run that did not submit all of it is not shown as plain done, and a closed card shows no report', async ({
   session,
 }) => {
   const agent: Agent = { card: doneCard('partly'), nothing: false, lines: [] };
   await withTracker(session, agent, async (page) => {
     await expect(state(page)).toHaveAttribute('data-log-state', 'done');
     await expect(page.locator('[data-log-done]')).toHaveAttribute('data-log-outcome', 'partly');
-    await expect(page.locator('[data-log-done]')).toContainText('Done, partly logged');
+    await expect(page.locator('[data-log-done]')).toContainText('Done, partly submitted');
     await screenshotBothThemes(page, 'log-my-time-partly');
 
     agent.card = doneCard('nothing');
-    await expect(page.locator('[data-log-done]')).toContainText('Done, nothing logged', {
+    await expect(page.locator('[data-log-done]')).toContainText('Done, nothing submitted', {
       timeout: 15_000,
     });
     agent.card = doneCard('unknown');
@@ -333,7 +333,7 @@ test('the button runs the open suggestion and does not make a second one', async
   });
 });
 
-test('the suggestion stands in New like any other, with no quote, and Log it runs it', async ({
+test('the suggestion stands in New like any other, with no quote, and Submit it runs it', async ({
   session,
 }) => {
   const agent: Agent = { card: logMyTimeCard(), nothing: false, lines: [] };
@@ -344,7 +344,7 @@ test('the suggestion stands in New like any other, with no quote, and Log it run
     await expect(row).toContainText(whatText);
     await expect(row).toContainText('From your Time tracker');
     await expect(row.locator('blockquote')).toHaveCount(0);
-    await expect(row.getByRole('button', { name: 'Log it', exact: true })).toBeEnabled();
+    await expect(row.getByRole('button', { name: 'Submit it', exact: true })).toBeEnabled();
     await expect(row.getByRole('button', { name: 'Dismiss', exact: true })).toBeEnabled();
     await screenshotBothThemes(page, 'log-my-time-suggestion');
 
@@ -352,22 +352,22 @@ test('the suggestion stands in New like any other, with no quote, and Log it run
     const detail = page.locator(`article[data-suggestion="${cardId}"]`);
     await expect(detail.getByRole('heading', { name: whatText })).toBeVisible();
     await expect(detail.locator('blockquote')).toHaveCount(0);
-    // Each sentence is there once, and Dismiss says that the time it skips stays unlogged.
+    // Each sentence is there once, and Dismiss says that the time it skips stays unsubmitted.
     await expect(detail.getByText('From your Time tracker')).toHaveCount(1);
     await expect(detail.getByText(lineText)).toHaveCount(1);
     await expect(detail.getByText(logItText)).toHaveCount(1);
     await expect(detail.getByText(skipText)).toHaveCount(1);
-    await expect(detail.getByText(/stays unlogged/)).toBeVisible();
+    await expect(detail.getByText(/stays unsubmitted/)).toBeVisible();
     await screenshotBothThemes(page, 'log-my-time-suggestion-detail');
 
-    await detail.getByRole('button', { name: 'Log it', exact: true }).click();
+    await detail.getByRole('button', { name: 'Submit it', exact: true }).click();
     await expect
       .poll(() => agent.lines.filter((line) => line.startsWith('suggestion-run ')))
       .toEqual([`suggestion-run ${JSON.stringify({ id: cardId, option: 'log_time' })}`]);
   });
 });
 
-test('a run that logged only part of it is marked on its row and on its page', async ({
+test('a run that submitted only part of it is marked on its row and on its page', async ({
   session,
 }) => {
   const agent: Agent = { card: doneCard('partly'), nothing: false, lines: [] };
@@ -375,18 +375,18 @@ test('a run that logged only part of it is marked on its row and on its page', a
     await openPage(app, page, 'Suggestions', 'Suggestions');
     await page.locator('[data-tab="done"]').click();
     const row = page.locator(`li[data-suggestion="${cardId}"]`);
-    await expect(row.locator('[data-row-logged="partly"]')).toHaveText('Partly logged');
+    await expect(row.locator('[data-row-logged="partly"]')).toHaveText('Partly submitted');
     await screenshotBothThemes(page, 'log-my-time-partly-row');
     await row.locator('[data-suggestion-open]').click();
     const detail = page.locator(`article[data-suggestion="${cardId}"]`);
-    await expect(detail.locator('[data-detail-logged="partly"]')).toContainText('Partly logged');
+    await expect(detail.locator('[data-detail-logged="partly"]')).toContainText('Partly submitted');
     await screenshotBothThemes(page, 'log-my-time-partly-detail');
   });
 });
 
 const unsureText =
-  ' Some of this time may be in your tracker already: an earlier run for this period had called your tracker\'s tool when it was cut off (or the agent restarted while it ran), or did not say what it logged. Log it adds a line only when it can see in your tracker that it is missing. Look in your tracker first: what you find there is not counted here. "Log all not reported, even if the tracker has it" adds all the listed time that no run reported as added, and time that is in your tracker already is then in it twice. Dismiss skips the period.';
-const checkedLabel = 'Log all not reported, even if the tracker has it';
+  ' Some of this time may be in your tracker already: an earlier run for this period had called your tracker\'s tool when it was cut off (or the agent restarted while it ran), or did not say what it submitted. Submit it adds a line only when it can see in your tracker that it is missing. Look in your tracker first: what you find there is not counted here. "Submit all not reported, even if the tracker has it" adds all the listed time that no run reported as added, and time that is in your tracker already is then in it twice. Dismiss skips the period.';
+const checkedLabel = 'Submit all not reported, even if the tracker has it';
 const checkedText =
   'Use it only after you looked in your tracker. It adds every line listed that no run reported as added, as if no earlier run had been unclear. A line that is in your tracker already and in no report is added a second time.';
 /** What a run would add, as the card keeps it: a ticket, a day, minutes. */
@@ -396,12 +396,12 @@ const pending = [
   { ticket: 'ATL-9', day: '2026-12-07', minutes: 120 },
 ];
 const unsureChoices = [
-  { id: 'log_time', label: 'Log it', does: logItText },
+  { id: 'log_time', label: 'Submit it', does: logItText },
   { id: 'log_checked', label: checkedLabel, does: checkedText },
   { id: 'dismiss', label: 'Dismiss', does: skipText },
 ];
 
-test('a period that may be in the tracker already says so, and the person who looked can log what is left', async ({
+test('a period that may be in the tracker already says so, and the person who looked can submit what is left', async ({
   session,
 }) => {
   const agent: Agent = {
@@ -422,7 +422,7 @@ test('a period that may be in the tracker already says so, and the person who lo
   await withStandIn(session, answer(agent), async (page, app) => {
     await openPage(app, page, 'Suggestions', 'Suggestions');
     const row = page.locator(`li[data-suggestion="${cardId}"]`);
-    await expect(row.getByRole('button', { name: 'Log it', exact: true })).toBeEnabled();
+    await expect(row.getByRole('button', { name: 'Submit it', exact: true })).toBeEnabled();
     await expect(row.getByRole('button', { name: checkedLabel, exact: true })).toBeEnabled();
     await expect(row.getByRole('button', { name: 'Dismiss', exact: true })).toBeEnabled();
     // The option says what it does under its button, on the row, where it is pressed.
@@ -484,7 +484,7 @@ test('a card that is not unsure lists its lines too, and says nothing of a secon
   });
 });
 
-test('the button for a period that may be in the tracker says so and points to the option, not to nothing logged', async ({
+test('the button for a period that may be in the tracker says so and points to the option, not to nothing submitted', async ({
   session,
 }) => {
   const unsureCard = (fields: Fields = {}, log: Fields = {}): Fields =>
@@ -509,26 +509,26 @@ test('the button for a period that may be in the tracker says so and points to t
     );
   const agent: Agent = { card: unsureCard({}), nothing: false, lines: [] };
   await withTracker(session, agent, async (page) => {
-    // Ready: a press runs Log it, which adds only what it sees is missing, and that is said.
+    // Ready: a press runs Submit it, which adds only what it sees is missing, and that is said.
     await expect(page.locator('[data-log-since][data-log-unsure]')).toContainText(
       'May be in your tracker',
     );
     await expect(page.locator('[data-log-since]')).toContainText(`press "${checkedLabel}"`);
     await screenshotBothThemes(page, 'log-my-time-unsure-ready');
 
-    // The run added nothing: the button does not end with "nothing logged" but with the way on.
+    // The run added nothing: the button does not end with "nothing submitted" but with the way on.
     agent.card = doneUnsure('nothing');
     const done = page.locator('[data-log-done]');
     await expect(done).toHaveAttribute('data-log-unsure', '', { timeout: 15_000 });
     await expect(done).toContainText('Done, check your tracker');
     await expect(done).toContainText(`press "${checkedLabel}" in Suggestions`);
-    await expect(done).not.toContainText('nothing logged');
+    await expect(done).not.toContainText('nothing submitted');
     await screenshotBothThemes(page, 'log-my-time-unsure-done');
 
-    // The same for a run that said it logged some.
+    // The same for a run that said it submitted some.
     agent.card = doneUnsure('partly');
     await expect(done).toContainText('Done, check your tracker', { timeout: 15_000 });
-    await expect(done).not.toContainText('partly logged');
+    await expect(done).not.toContainText('partly submitted');
 
     // A run that was cut off after it began shows its reason, and the way on.
     agent.card = unsureCard(
@@ -540,9 +540,9 @@ test('the button for a period that may be in the tracker says so and points to t
     await expect(problem).toHaveAttribute('data-log-unsure', '');
     await expect(problem).toContainText(`press "${checkedLabel}"`);
 
-    // A period that is sure again says what it says: nothing logged.
+    // A period that is sure again says what it says: nothing submitted.
     agent.card = doneCard('nothing');
-    await expect(page.locator('[data-log-done]')).toContainText('Done, nothing logged', {
+    await expect(page.locator('[data-log-done]')).toContainText('Done, nothing submitted', {
       timeout: 15_000,
     });
     await expect(page.locator('[data-log-unsure]')).toHaveCount(0);

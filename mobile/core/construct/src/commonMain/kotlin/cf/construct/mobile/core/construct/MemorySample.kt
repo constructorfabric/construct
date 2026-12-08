@@ -356,7 +356,7 @@ internal object MemorySample {
                 "YouTrack",
                 "Integration",
                 3.days,
-                "Used for" to "Tickets and time logging",
+                "Used for" to "Tickets and submitting spent time",
             ),
         )
 

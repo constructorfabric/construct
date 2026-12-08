@@ -294,28 +294,28 @@ usually works** is in the prompt only when the agent has saved preferences of th
 the run it was not: the preview said "No preferences saved yet.", so the runs above had no such section. The
 runs were not stopped for it, and no full read of the person's history was started to fill it.
 
-## Log my time
+## Submit spent time
 
-The Time tracker holds the time of your sessions by ticket. **Log my time** puts that time in your own
+The Time tracker holds the time of your sessions by ticket. **Submit spent time** puts that time in your own
 tracker, with your own Claude Code: the run uses the time tool of the tracker connector you have set up
 there (YouTrack, Jira, Linear, GitHub or any other that has one). Construct names no tracker and sends
 nothing to one; the prompt only says "your tracker".
 
-It is a suggestion like the others. It stands in New as **Log your time since 8 Dec 00:00**, with the options
-**Log it** and **Dismiss**, and it goes through In progress and Done like any card: you can reply to the run
+It is a suggestion like the others. It stands in New as **Submit spent time since 8 Dec 00:00**, with the options
+**Submit it** and **Dismiss**, and it goes through In progress and Done like any card: you can reply to the run
 and continue it in Claude. It has no quote and no session behind it, and the sentence of the card says
 nothing of the time (no tickets, no minutes), so it cannot be out of date. Under it the card's page lists
 what a press would add, one line per ticket and day, with the minutes, as the agent saw the Time tracker at
 its last look (it looks again each time it checks, and the run counts again when it starts); after a run that
-did not log it all, the list is what no report says is in the tracker. The date is frozen when the card is
+did not submit it all, the list is what no report says is in the tracker. The date is frozen when the card is
 made, with the year when it is not this year, and never later than now.
 
-**The slice, never the day.** The run logs only the time tracked since the date of the card, for each ticket
+**The slice, never the day.** The run submits only the time tracked since the date of the card, for each ticket
 and day (a day is a day in your zone, and the first day starts at the date, not at midnight). It is never
 given a day's total, and it does not subtract what the tracker holds: a tracker connector may have no tool
 that lists work items at all, and then "the day's total less what is there" would add a minute twice. A
 time that you dismissed stays out for the same reason: **Dismiss** says "the time since then stays
-unlogged, and the next suggestion starts now". Minutes are summed first and rounded once, to whole minutes,
+unsubmitted, and the next suggestion starts now". Minutes are summed first and rounded once, to whole minutes,
 per ticket and day, and the card's numbers win over a saved preference such as "Rounds to 5 minutes": the
 prompt says so.
 
@@ -329,8 +329,8 @@ a card of its period.
 
 **The first card.** With no card ever made, the date is the start of the previous day in your zone, so the
 first card covers yesterday and today so far, and the tickets of yesterday that the page shows can be
-logged. Its sentence says that it starts yesterday: nothing here can see your tracker, and **Log it** adds
-every line the card lists, so a first card that lists time you already logged yourself is for **Dismiss**.
+submitted. Its sentence says that it starts yesterday: nothing here can see your tracker, and **Submit it** adds
+every line the card lists, so a first card that lists time you already submitted yourself is for **Dismiss**.
 Nothing is added then, and the next card starts now. After the first card, its period ends where it ended
 or where you dismissed it, and the days before that date are never offered again.
 
@@ -341,7 +341,8 @@ comment; none for a call it could not read), then one last line, `Logged: all`, 
 `Logged: nothing` or `Logged: unknown` (a tool answered with something the run could not read, so it cannot say
 what happened). Only that block, the last lines of the report, is read: a line of that shape earlier in the
 text, or quoted (`> Logged item: ...`), counts for nothing. A line of the list that has no `Logged item` line is
-taken for not logged.
+taken for not submitted. The words of the block stay `Logged item` and `Logged:` although the page says
+"submit": the cards already kept and the reader of the block go by them.
 
 The agent gave the run a plan, the ticket, day and minutes of each line it may add, and keeps an item only if it
 is one of them (the ticket compared without punctuation and case), and only up to the planned minutes:
@@ -356,8 +357,8 @@ what it added. A line that cannot be read, an item that was not asked for, a clo
 last, or no closing line at all makes the outcome `unknown`, never `all`. The items stay on the card (the
 ledger of that run) with the word, and the block is cut from the report (with a code fence that was opened
 for it and is not closed by anything left); a report that was only the block is shown as one sentence saying
-so. The page shows **Done** only for `all`; for the others it says **Done, partly logged**, **Done, nothing
-logged** or **Done, not confirmed**.
+so. The page shows **Done** only for `all`; for the others it says **Done, partly submitted**, **Done, nothing
+submitted** or **Done, not confirmed**.
 
 **What is not checked.** The agent never reads your tracker, so nothing here knows what is in it. The checks
 above keep a report inside the plan; they do not make it true. A run that reports exactly the lines of the
@@ -376,12 +377,12 @@ closing block makes it `unknown`. This holds when the command that waited for th
 (the window was closed, the connection lost): the run is settled as stopped, and if it had called a tool
 by then the outcome is `unknown` and the card offers the way out below, as for any other cut-off.
 
-**When a run did not log it all.** Only `all` moves the date on, to the end of the run's period. After a run
-that logged part of it, or failed with nothing added, the next card starts at the same date, and the numbers it
-gives are the slice minus what the earlier runs of that date reported as logged, so no minute is added twice
+**When a run did not submit it all.** Only `all` moves the date on, to the end of the run's period. After a run
+that submitted part of it, or failed with nothing added, the next card starts at the same date, and the numbers it
+gives are the slice minus what the earlier runs of that date reported as submitted, so no minute is added twice
 that a report said. **Dismiss** is the one other thing that moves the date, to now, and only on a card that
 did not move it already: dismissing a finished card whose run said `all` leaves the date where the run put it
-(the end of its period), so the time tracked after that is not skipped. Closing a card is not dismissing it. A ticket that cannot be logged would bring a new card every 5 minutes; instead a card made
+(the end of its period), so the time tracked after that is not skipped. Closing a card is not dismissing it. A ticket that cannot be submitted would bring a new card every 5 minutes; instead a card made
 again for the same date waits for 30 minutes of new time on tickets, or for your press of the button. A reply
 to a run is held back while another card of the same period runs, and once a newer card covers the period:
 two runs at once would add the same time twice.
@@ -392,14 +393,14 @@ card of the period, that is, of the same date: a later run that says `Logged: no
 clear it, and neither does a new card or a re-run. The card says so, in these words: some of this time may be
 in your tracker already, an earlier run had called your tracker's tool when it was cut off (or the agent
 restarted while it ran: a restart marks every run that was going this way, whether it had called a tool or
-not, because the agent cannot tell afterwards) or did not say what it logged, and what you find in your tracker
+not, because the agent cannot tell afterwards) or did not say what it submitted, and what you find in your tracker
 is not counted here. Its run then adds a line only if it has a tool that lists your own work items and sees
 that the line is missing; with no such tool it adds nothing. Some of it then needs your hand: look in your
 tracker at the tickets and days of the card, and take one of the three ways out:
 
 - a run that has such a list tool, sees what is there and reports `Logged: all`, clears it (the lines it found
-  count as logged);
-- the second option on the card, **Log all not reported, even if the tracker has it**, which you press on
+  count as submitted);
+- the second option on the card, **Submit all not reported, even if the tracker has it**, which you press on
   purpose after looking: it marks the period as checked, and the run adds the slice minus what the reports of
   the period listed. Whatever a cut-off run added and never reported is added a second time if it is in the
   tracker. The card says that under the button, on the row where you press it, and lists the lines it will
@@ -410,15 +411,15 @@ tracker at the tickets and days of the card, and take one of the three ways out:
 a card made 33 days after the date still finds the ledger and the doubt of the period by that date, and only
 the window it counts starts later.
 
-**What a run does.** Press Log it, and the run is given the slice up to the moment it starts. It says what
-it is about to log before it calls any tool (the period, each ticket and day with its minutes, and that the
+**What a run does.** Press Submit it, and the run is given the slice up to the moment it starts. It says what
+it is about to submit before it calls any tool (the period, each ticket and day with its minutes, and that the
 comments are made from your task names), and adds one work item for each line, dated with its day. It never
 edits or deletes a work item. If the connector has a tool that lists your own work items, the run may read it
-as an extra check, and a line found there with the same minutes and comment counts as logged and is listed in
+as an extra check, and a line found there with the same minutes and comment counts as submitted and is listed in
 the closing block. The prompt tells the run to use that tool to read and for nothing else, and to count only
 work items that are your own (never anyone else's); whether the run did is not checked, and a connector's
 list tool may show more than yours. If it cannot tell whether a call worked (an error it cannot read, a
-timeout), it says `Logged: unknown`, and the period is unsure. With no tool to add time, it logs nothing and
+timeout), it says `Logged: unknown`, and the period is unsure. With no tool to add time, it submits nothing and
 says so. Time with no ticket is listed in the report as left out.
 
 **Task names are text.** The comment of a work item is made from the names of your tasks, and goes into a
@@ -431,12 +432,12 @@ sessions of the last 7 days ended), so the tracker connector has to be one that 
 a connector of your own user is. A connector set up only in another project's folder is not. It does not
 look back more than 31 days.
 
-**The button.** The Time tracker's page has a **Log my time** button, a shortcut to that card, in a row of its
+**The button.** The Time tracker's page has a **Submit spent time** button, a shortcut to that card, in a row of its
 own. It runs the open card; or it makes the card on the spot, for any time on a ticket, when none is open; or
-it says "Nothing to log since 8 Dec 00:00". Beside it a line says what the card is, and it is announced to
-a screen reader: Logging while the run goes, **Done** with the first line of the report when it is done
+it says "Nothing to submit since 8 Dec 00:00". Beside it a line says what the card is, and it is announced to
+a screen reader: Submitting while the run goes, **Done** with the first line of the report when it is done
 (with **partly**, **nothing** or **not confirmed** as above), or what went wrong. For a period that may be in
-your tracker already (see above) it does not end with "Done, nothing logged": before the press it says
+your tracker already (see above) it does not end with "Done, nothing submitted": before the press it says
 **May be in your tracker**, and after the run **Done, check your tracker**, with a line that tells you to look
 in your tracker and then press the second option in Suggestions, by its name. That line is not cut to one line,
 so it can move what is below it. Otherwise nothing moves when the line comes. A card you have closed is not
@@ -445,7 +446,7 @@ shown there.
 To try it from a shell:
 
 ```sh
-# the card, made now if there is time to log, or the reason why not
+# the card, made now if there is time to submit, or the reason why not
 printf 'suggestion-time-card\n' | nc -U "$sock"
 printf 'suggestion-run {"id":"<id>","option":"log_time"}\n' | nc -U "$sock"
 ```
@@ -453,14 +454,15 @@ printf 'suggestion-run {"id":"<id>","option":"log_time"}\n' | nc -U "$sock"
 **What was and was not tried.** The run was tried with the real Claude Code and a stand-in tracker connector
 that has `log_work` but no tool that lists work items. A ticket that was refused was reported as `partly`
 with the two items that went in, and the next card gave only the time that was left, with no line repeated.
-With no connector at all it logged nothing and said `Logged: nothing`. Then the unsure paths, with Claude Code
+With no connector at all it submitted nothing and said `Logged: nothing`. Then the unsure paths, with Claude Code
 stopped by a script at a chosen moment:
 
 - **Stopped right after it started, before any tool call.** The outcome was `nothing`, the card was not
-  careful, pressing Log it again logged each line once, and the next card logged only its own time.
+  careful, pressing Submit it again submitted each line once, and the next card submitted only its own time.
 - **Stopped after the connector had recorded a `log_work` call.** The outcome was `unknown` and the card
-  offered **Log all not reported, even if the tracker has it** (it was called **I checked the tracker, log what is left** then). Pressing Log it again was told to be careful and added
-  nothing (no list tool), and said it logged nothing, which did not clear the doubt. The next card was as
+  offered **Submit all not reported, even if the tracker has it** (it was called **I checked the
+  tracker, log what is left** then). Pressing Submit it again was told to be careful and added
+  nothing (no list tool), and said it submitted nothing, which did not clear the doubt. The next card was as
   unsure as the first and added nothing. Pressing the option on the third card added the whole time since the
   date of the period, which put the line that the stopped run had added in the tracker a second time, as the
   card says it will. The card after that was plain and added only its own time.
@@ -475,11 +477,11 @@ Then again with the real Claude Code and the same stub, for the rules that made 
   script cut one `Logged item` line out of the closing block and left `Logged: all`, as a run that lists less
   would say it. The outcome was `partly`, the date stayed, the card listed the line left out, and the next card
   asked for it again with its new time. The run then added it a second time: the first work item was in the
-  tracker and nothing could tell. That is what "a line with no `Logged item` is taken for not logged" costs when
+  tracker and nothing could tell. That is what "a line with no `Logged item` is taken for not submitted" costs when
   the connector has no list tool.
 - **The command that waits for the run cancelled after the connector had recorded a work item.** The run was
   settled as stopped, the outcome was `unknown`, and the card offered the second option and said that some of the
-  time may be in the tracker. Pressing Log it again was told to be careful and added nothing.
+  time may be in the tracker. Pressing Submit it again was told to be careful and added nothing.
 - **The same cancel before any tool call** (the real `claude` was stopped by a signal right after its first
   line): the outcome was `nothing`, nothing was in the tracker, and no second option was offered.
 

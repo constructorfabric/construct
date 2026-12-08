@@ -46,7 +46,7 @@ struct TicketScreen: View {
                     }
                 }
                 DesignAlert(text: "Construct tracked this ticket \(span == .week ? "this week" : "today"). "
-                    + "Logged from Construct: \(ticket.spent).")
+                    + "Submitted from Construct: \(ticket.spent).")
                 TitledCard(title: "Description") {
                     Text(ticket.description_.isEmpty ? "No description." : ticket.description_)
                         .font(.system(size: ConstructTheme.TextSize.body))

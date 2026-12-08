@@ -95,7 +95,7 @@ internal fun TicketScreen(
                 }
             }
             DesignAlert(
-                "Construct tracked this ticket $period. Logged from Construct: ${ticket.spent}.",
+                "Construct tracked this ticket $period. Submitted from Construct: ${ticket.spent}.",
             )
             TitledCard("Description") {
                 Text(
