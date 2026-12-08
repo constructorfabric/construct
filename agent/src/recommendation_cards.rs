@@ -8,7 +8,9 @@
 //! text names a number the candidate does not have, is dropped, and the card is written by the
 //! agent instead. So the numbers of a card are always the tracked ones, and the model being off
 //! or wrong costs the wording only. The "Why?" text always ends with the assumptions of the
-//! candidate, as the agent wrote them.
+//! candidate, as the agent wrote them. The words are kept for the work they are for, and every
+//! answer recounts the numbers from the time tracked now, so the model is asked again only when
+//! the work changes, not with each minute tracked.
 //!
 //! The model's text is not trusted: it is read as JSON, cut to a length, flattened to one line and
 //! refused when it holds markup or a link. The model is given activity names of the common list,
@@ -52,9 +54,28 @@ pub struct Card {
     pub high: u32,
     /// The reason, and how the saving was estimated.
     pub why: String,
+    /// The reason the model wrote, which `why` starts with; empty when the agent wrote the card.
+    pub reason: String,
 }
 
 impl Card {
+    /// This card with the numbers of `candidate`, which are the same work as of now: the words
+    /// stay, the saving and its assumptions are the tracked ones.
+    #[must_use]
+    fn counted(&self, candidate: &Candidate) -> Self {
+        let why = if self.reason.is_empty() {
+            candidate.assumption.clone()
+        } else {
+            format!("{} {}", self.reason, candidate.assumption)
+        };
+        Self {
+            low: candidate.low,
+            high: candidate.high,
+            why,
+            ..self.clone()
+        }
+    }
+
     #[must_use]
     pub fn to_json(&self) -> Value {
         json!({
@@ -195,6 +216,7 @@ fn plain_card(candidate: &Candidate) -> Card {
         low: candidate.low,
         high: candidate.high,
         why: candidate.assumption.clone(),
+        reason: String::new(),
     }
 }
 
@@ -221,6 +243,7 @@ pub async fn cards(ask: &dyn Ask, found: &[Candidate]) -> Vec<Card> {
                     title,
                     caption,
                     why: format!("{reason} {}", candidate.assumption),
+                    reason,
                     ..plain_card(candidate)
                 }
             }
@@ -251,7 +274,7 @@ pub async fn recommend(
 
 #[derive(Default)]
 struct State {
-    /// The cards by the key of the candidates they are for, the oldest first.
+    /// The cards by the key of the work they are for, the oldest first.
     answers: VecDeque<(u64, Vec<Card>)>,
     /// The key being asked for, when the model is asked.
     running: Option<u64>,
@@ -280,12 +303,30 @@ struct Request {
     days: Vec<RawDay>,
 }
 
+/// What the words of the cards are for: the work and what is done about it, not the minutes. The
+/// minutes change with every minute tracked, and a question to the model for each would keep the
+/// page waiting for as long as the person works.
 fn key_of(found: &[Candidate]) -> u64 {
+    let mut work: Vec<(&str, &str)> = found
+        .iter()
+        .map(|c| (c.category.name(), c.activity.as_str()))
+        .collect();
+    work.sort_unstable();
     let mut hasher = DefaultHasher::new();
-    for c in found {
-        (c.category.name(), &c.activity, c.low, c.high, &c.assumption).hash(&mut hasher);
-    }
+    work.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The words kept for the work of `found`, with the numbers of now, in the order of `found`.
+fn counted(kept: &[Card], found: &[Candidate]) -> Option<Vec<Card>> {
+    found
+        .iter()
+        .map(|candidate| {
+            kept.iter()
+                .find(|card| card.activity == candidate.activity)
+                .map(|card| card.counted(candidate))
+        })
+        .collect()
 }
 
 fn reply(state: &str, cards: &[Card]) -> String {
@@ -368,8 +409,13 @@ impl Recommender {
         }
         let key = key_of(&found);
         let mut state = self.state();
-        if let Some((_, cards)) = state.answers.iter().find(|(one, _)| *one == key) {
-            return reply("done", cards);
+        if let Some(cards) = state
+            .answers
+            .iter()
+            .find(|(one, _)| *one == key)
+            .and_then(|(_, kept)| counted(kept, &found))
+        {
+            return reply("done", &cards);
         }
         if state.running.is_some() {
             return reply("working", &[]);

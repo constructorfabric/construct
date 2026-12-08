@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 import { recommendationDays } from '../recommendations-protocol';
-import type { Recommendation } from '../recommendations-protocol';
+import type { Recommendation, RecommendationsResult } from '../recommendations-protocol';
 import { lastDays } from './dashboard-period';
 
 /** How long the page waits before it asks again while the agent asks the model or reads the history. */
 const retryMs = 2000;
+
+/**
+ * How long the page waits before it asks again when the agent could not answer: it is not running
+ * yet or restarts, the call ran out of time, or it is an older agent without the command. The
+ * answer of an older agent costs nothing, and the others pass, so the card is back soon.
+ */
+export const unavailableMs = 30_000;
 
 /**
  * How often the page asks again once it has the recommendations. The agent keeps its answer for
@@ -22,6 +29,25 @@ export type RecommendationsState =
   | { readonly kind: 'unavailable' };
 
 /**
+ * What the page shows after a look, and when it looks again. `null` is a call that threw.
+ */
+export function afterLook(reply: RecommendationsResult | null): {
+  readonly next: RecommendationsState;
+  readonly wait: number;
+} {
+  if (reply === null) {
+    return { next: { kind: 'unavailable' }, wait: unavailableMs };
+  }
+  if (reply.ok && reply.state === 'done') {
+    return { next: { kind: 'ready', recommendations: reply.recommendations }, wait: refreshMs };
+  }
+  if (reply.ok || reply.reading === true) {
+    return { next: { kind: 'working' }, wait: retryMs };
+  }
+  return { next: { kind: 'unavailable' }, wait: unavailableMs };
+}
+
+/**
  * The recommendations of the last 30 days. The agent answers at once, with `working` while the
  * model is asked, so the page asks again every few seconds until it has the cards. Recommendations
  * the page already shows stay on show while it asks again or the agent does not answer.
@@ -32,27 +58,18 @@ export function useRecommendations(): RecommendationsState {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = async (): Promise<void> => {
-      let wait = refreshMs;
-      let next: RecommendationsState | null = null;
+      let reply: RecommendationsResult | null = null;
       try {
-        const reply = await window.constructAgent.getRecommendations({
+        reply = await window.constructAgent.getRecommendations({
           days: lastDays(recommendationDays, new Date()),
         });
-        if (reply.ok && reply.state === 'done') {
-          next = { kind: 'ready', recommendations: reply.recommendations };
-        } else if (reply.ok || reply.reading === true) {
-          wait = retryMs;
-          next = { kind: 'working' };
-        } else {
-          next = { kind: 'unavailable' };
-        }
       } catch {
-        next = { kind: 'unavailable' };
+        reply = null;
       }
       if (cancelled) {
         return;
       }
-      const shown = next;
+      const { next: shown, wait } = afterLook(reply);
       // Cards that are on show give way to cards, not to a wait or a failure.
       setState((current) => (current.kind === 'ready' && shown.kind !== 'ready' ? current : shown));
       timer = setTimeout(() => {

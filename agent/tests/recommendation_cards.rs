@@ -227,7 +227,7 @@ mod on_the_socket {
     use construct_agent::recommendation_cards::Recommender;
     use serde_json::{Value, json};
 
-    use super::{AtomicUsize, Good, Ordering, busy};
+    use super::{AtomicUsize, Good, Ordering, busy, candidates, days, on};
 
     /// The days as the window sends them: the label, and the start and the end in UTC.
     fn days_argument() -> Value {
@@ -306,6 +306,50 @@ mod on_the_socket {
         assert_eq!(asked.0.load(Ordering::SeqCst), 1);
         let fixture = include_str!("fixtures/recommendations-reply.json");
         assert_eq!(reply, serde_json::from_str::<Value>(fixture).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_minute_tracked_changes_the_numbers_of_the_cards_and_not_the_question_to_the_model() {
+        let (server, root) = bind("minutes");
+        let asked = Arc::new(Good(AtomicUsize::new(0)));
+        let tracked = Arc::new(std::sync::Mutex::new(busy()));
+        let source = tracked.clone();
+        let recommender = Recommender::with_reader(
+            asked.clone(),
+            Arc::new(move || Ok(source.lock().unwrap().clone())),
+            tokio::runtime::Handle::current(),
+        );
+        let socket = serve(server.with_recommender(recommender));
+        let after = tokio::task::spawn_blocking(move || {
+            let before = done(&socket);
+            // The person goes on working: one more day of the work of the first card.
+            tracked.lock().unwrap().push(on("PM review", 7, 60));
+            let now = tracked.lock().unwrap().clone();
+            let found = candidates(&now, &days()).unwrap();
+            let after = ask(&socket, &days_argument());
+            (before, after, found)
+        })
+        .await
+        .unwrap();
+        let (before, after, found) = after;
+        // The page gets the cards at once, with the numbers of now and the words as they were.
+        assert_eq!(after["state"], "done");
+        let (old, new) = (&before["recommendations"][0], &after["recommendations"][0]);
+        assert_eq!(new["title"], old["title"]);
+        let card = found.iter().find(|c| c.activity == "PM review").unwrap();
+        assert_ne!(new["minutes_per_week"], old["minutes_per_week"]);
+        assert_eq!(
+            new["minutes_per_week"],
+            json!({ "low": card.low, "high": card.high })
+        );
+        let why = new["why"].as_str().unwrap();
+        assert!(
+            why.starts_with("It comes back again and again Tracked: "),
+            "{why}"
+        );
+        assert!(why.ends_with(&card.assumption), "{why}");
+        assert_eq!(asked.0.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
