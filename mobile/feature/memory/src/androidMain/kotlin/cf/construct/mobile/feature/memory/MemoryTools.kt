@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,13 +53,22 @@ internal fun ToolMark(
     size: Int = TOOL_MARK,
 ) {
     Box(Modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-        Text(toolLetter(tool), color = Color.White, fontSize = (size * TOOL_LETTER).sp, fontWeight = FontWeight.Bold)
+        val letter = (size * TOOL_LETTER).sp
+        // The line is as tall as the letter and centred, so a small mark does not push the letter down.
+        Text(
+            toolLetter(tool),
+            color = Color.White,
+            fontSize = letter,
+            fontWeight = FontWeight.Bold,
+            style = LocalTextStyle.current.copy(lineHeight = letter, lineHeightStyle = CenteredLine),
+        )
     }
 }
 
 private const val TOOL_MARK = 16
 private const val TOOL_GAP = 4
 private const val TOOL_LETTER = 0.56f
+private val CenteredLine = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
 
 /** A tool as the lead of a row: a larger round mark with its first letter. */
 @Composable
