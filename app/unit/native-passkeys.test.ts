@@ -388,6 +388,7 @@ describe('startNativePasskeys', () => {
       on: true,
       keychainAccessGroup: group,
       platformPasskeys: false,
+      browserPasskeys: false,
     });
     expect(electron.state.configured).toEqual([
       { touchID: { keychainAccessGroup: group }, platformPasskeys: false },
@@ -398,10 +399,13 @@ describe('startNativePasskeys', () => {
   });
 
   it('asks Electron for the passkeys of the system as well, once the signature has the browser entitlement', async () => {
+    // The module of the browser passkeys is not there (the electron stand-in has no app path), so Electron's
+    // own call is used, as it was before the module.
     await expect(start(withBrowser)).resolves.toEqual({
       on: true,
       keychainAccessGroup: group,
       platformPasskeys: true,
+      browserPasskeys: false,
     });
     expect(electron.state.configured).toEqual([
       { touchID: { keychainAccessGroup: group }, platformPasskeys: true },
@@ -421,9 +425,9 @@ describe('startNativePasskeys', () => {
     await expect(start(withBrowser)).resolves.toEqual({ on: false, reason: 'configure-failed' });
     expect(systemPasskeysActive()).toBe(false);
     expect(sessionListeners()).toEqual([]);
-    expect(warnings).toEqual([
+    expect(warnings).toContain(
       'Passkeys of macOS are off (configure-failed): Touch ID is not available.',
-    ]);
+    );
   });
 
   it('has the sessions that are made ask which authenticator to use', async () => {

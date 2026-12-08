@@ -2,6 +2,8 @@ import { dialog } from 'electron';
 import type { BrowserWindow, WebAuthnAccount, WebContents } from 'electron';
 import { isRecord } from './agent-json';
 import { systemPasskeysActive } from './native-passkeys';
+import { bridgePage } from './passkey-bridge';
+import type { PasskeyBridge } from './passkey-bridge';
 import { t } from './translation';
 
 /**
@@ -18,8 +20,10 @@ import { t } from './translation';
  * window cannot do and offers the system browser, which can.
  *
  * A build signed for it does better (native-passkeys.ts): Touch ID passkeys work, and the system's
- * passkeys too once Apple has granted the app the browser entitlement. Then macOS shows its own sheet
- * for every request, and the notice stays silent. With Touch ID alone the notice stays: a request for a
+ * passkeys too once Apple has granted the app the browser entitlement: then a request for a public key
+ * goes to macOS's own sheet through the bridge of passkey-bridge.ts, which wraps the calls below, so
+ * the notice never sees it. A request that the bridge hands back (a conditional one, say) reaches the
+ * page's own WebAuthn, and the notice, as before. With Touch ID alone the notice stays: a request for a
  * passkey that Touch ID has none of still waits with nothing on the screen. Every other build is as
  * described above.
  */
@@ -98,7 +102,13 @@ export function watchPasskeyRequests(
   } catch {
     return;
   }
+  // The bridge to the passkeys of the system lives on the same session; it is made once the commands below
+  // are sent, so that its script wraps the notice's.
+  let bridge: PasskeyBridge | null = null;
   session.on('message', (_event, method: string, params: unknown) => {
+    if (bridge?.handleMessage(method, params)) {
+      return;
+    }
     if (
       method !== 'Runtime.bindingCalled' ||
       !isRecord(params) ||
@@ -129,6 +139,10 @@ export function watchPasskeyRequests(
     }),
   ]).catch(() => {
     // A page that cannot be watched is shown as before, without the sentence about passkeys.
+  });
+  // The session ends with the page, or when another debugger takes the page over.
+  bridge = bridgePage(contents, session, (callback) => {
+    session.on('detach', callback);
   });
 }
 

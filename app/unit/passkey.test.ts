@@ -1,5 +1,5 @@
 import vm from 'node:vm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StandInDebugger, made } from './electron-stand-in';
 
 vi.mock('electron', async () => (await import('./electron-stand-in')).electron);
@@ -13,6 +13,7 @@ const {
   passkeyScript,
   watchPasskeyRequests,
 } = await import('../src/passkey');
+const { BRIDGE_BINDING, useBrowserPasskeys } = await import('../src/passkey-bridge');
 
 const accounts = [
   { credentialId: 'a', name: 'alice@example.com', displayName: 'Alice' },
@@ -73,7 +74,7 @@ describe('watchPasskeyRequests', () => {
     const contents = { debugger: new StandInDebugger() };
     const waiting: boolean[] = [];
     watchPasskeyRequests(contents as never, (on) => waiting.push(on));
-    return { debug: contents.debugger, waiting };
+    return { debug: contents.debugger, waiting, contents };
   };
 
   it('puts the binding and the script in place before the first document runs', () => {
@@ -104,6 +105,74 @@ describe('watchPasskeyRequests', () => {
     debug.fire('message', {}, 'Page.frameNavigated', { name: PASSKEY_BINDING, payload: 'asked' });
     debug.fire('message', {}, 'Runtime.bindingCalled', null);
     expect(waiting).toEqual([]);
+  });
+
+  describe('with the passkeys of the system on', () => {
+    const service = {
+      available: () => true,
+      serve: vi.fn(() => Promise.resolve({ kind: 'fallback', reason: 'test' })),
+      cancel: vi.fn(),
+      cancelAll: vi.fn(),
+    };
+    beforeEach(() => {
+      useBrowserPasskeys(null);
+      service.serve.mockClear();
+    });
+    afterEach(() => {
+      useBrowserPasskeys(null);
+    });
+
+    it('puts the bridge in place after the notice, so that it wraps the notice', () => {
+      useBrowserPasskeys(service as never);
+      const { debug } = watched();
+      expect(debug.commands.map((command) => command.method)).toEqual([
+        'Page.enable',
+        'Runtime.enable',
+        'Runtime.addBinding',
+        'Page.addScriptToEvaluateOnNewDocument',
+        'Runtime.addBinding',
+        'Page.addScriptToEvaluateOnNewDocument',
+      ]);
+      expect(debug.commands[4]?.params).toEqual({ name: BRIDGE_BINDING });
+    });
+
+    it('puts the bridge in place when the passkeys come on after the page was watched', () => {
+      const { debug } = watched();
+      expect(debug.commands).toHaveLength(4);
+      useBrowserPasskeys(service as never);
+      expect(debug.commands.map((command) => command.method).slice(4)).toEqual([
+        'Runtime.addBinding',
+        'Page.addScriptToEvaluateOnNewDocument',
+      ]);
+    });
+
+    it('takes the calls of the bridge for itself and leaves those of the notice to the notice', () => {
+      useBrowserPasskeys(service as never);
+      const { debug, waiting } = watched();
+      debug.fire('message', {}, 'Runtime.executionContextCreated', {
+        context: { id: 3, origin: 'https://example.com', auxData: { isDefault: true } },
+      });
+      debug.fire('message', {}, 'Runtime.bindingCalled', {
+        name: BRIDGE_BINDING,
+        executionContextId: 3,
+        payload: JSON.stringify({ op: 'get', id: 'r1', options: {} }),
+      });
+      // The bridge answers a request of the page without the notice hearing of it.
+      expect(waiting).toEqual([]);
+      debug.callBinding(PASSKEY_BINDING, PASSKEY_ASKED);
+      expect(waiting).toEqual([true]);
+    });
+
+    it('lets the bridge go with the session of the page', () => {
+      useBrowserPasskeys(service as never);
+      const { debug, contents } = watched();
+      debug.fire('detach', {}, 'target closed');
+      // What the page waited for is cancelled once, when the session ends, and not again when the passkeys go off.
+      expect(service.cancelAll).toHaveBeenCalledWith(contents);
+      service.cancelAll.mockClear();
+      useBrowserPasskeys(null);
+      expect(service.cancelAll).not.toHaveBeenCalledWith(contents);
+    });
   });
 
   it('says nothing where another debugger is on the page', () => {
