@@ -42,6 +42,21 @@ static ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?-u:\b)([A-Z]{2,10})-[0-9]{1,18}(?-u:\b)").unwrap()
 });
 
+/// The most characters of a ticket. A ticket is one word in the log of the time put into a
+/// tracker (see `suggest::time_log`), where a longer one is cut.
+pub const MAX_TICKET: usize = 40;
+
+/// An issue of a repository by its number: `#148`, or `owner/repo#148` (a GitLab group has
+/// subgroups: `group/subgroup/project#148`). The number has no leading zero.
+static ISSUE: LazyLock<Regex> = LazyLock::new(|| {
+    // The pattern is a constant, so it compiles or the first test fails.
+    #[allow(clippy::unwrap_used)]
+    Regex::new(
+        r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*){1,3})?#[1-9][0-9]{0,17}$",
+    )
+    .unwrap()
+});
+
 /// The folder with `\` read as `/`, without a trailing separator.
 fn normalized(folder: &str) -> String {
     folder.replace('\\', "/").trim_end_matches('/').to_owned()
@@ -192,6 +207,21 @@ pub fn ticket_id(text: &str) -> Option<String> {
     (found.len() == 1 && found[0] == text).then(|| found.remove(0))
 }
 
+/// The ticket of a task as a label gives it: what [`ticket_id`] reads (`ABC-123`), or the number of
+/// an issue of a repository (`#148`, `owner/repo#148`); `None` for anything else.
+///
+/// Only the form is checked. It says nothing of the tracker the ticket is in: an id of the second
+/// kind is not read from a text by rules, and has no address (see
+/// [`Findings::ticket_url`](super::findings::Findings::ticket_url)), since which tracker holds `#148`
+/// is for whoever names it to say, not for its shape to guess.
+#[must_use]
+pub fn task_ticket(text: &str) -> Option<String> {
+    ticket_id(text).or_else(|| {
+        let text = text.trim();
+        (text.len() <= MAX_TICKET && ISSUE.is_match(text)).then(|| text.to_owned())
+    })
+}
+
 /// Every id a name (of a worktree folder or a branch) holds, in order.
 #[must_use]
 pub fn tickets_in_name(name: &str) -> Vec<String> {
@@ -256,6 +286,64 @@ pub fn spans_a_day(first: &str, last: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_names_a_ticket_by_a_key_or_by_the_number_of_an_issue() {
+        for id in [
+            "ABC-123",
+            " ABC-123 ",
+            "#148",
+            "owner/repo#148",
+            "Owner-1/my_repo.rs#7",
+            "group/subgroup/project#12",
+            "a/b/c/d#1",
+        ] {
+            assert_eq!(task_ticket(id).as_deref(), Some(id.trim()), "{id}");
+        }
+        for text in [
+            "",
+            "#",
+            "#0",
+            "#012",
+            "# 148",
+            "#148 and more",
+            "fix #148",
+            "148",
+            "owner/repo",
+            "owner/repo#",
+            "owner/repo#1.5",
+            "owner//repo#1",
+            "/repo#1",
+            "owner/.hidden#1",
+            "../repo#1",
+            "a/b/c/d/e#1",
+            "owner/repo#1234567890123456789",
+            "https://github.com/owner/repo/issues/148",
+            "owner/repo/issues/148",
+            "abc-1",
+            "UTF-8",
+        ] {
+            assert_eq!(task_ticket(text), None, "{text:?}");
+        }
+        // A ticket is one word of a log of time, which cuts one past `MAX_TICKET`.
+        let fits = format!("{}/r#1", "o".repeat(MAX_TICKET - 4));
+        assert_eq!(fits.len(), MAX_TICKET);
+        assert_eq!(task_ticket(&fits), Some(fits.clone()));
+        assert_eq!(task_ticket(&format!("o{fits}")), None);
+    }
+
+    #[test]
+    fn no_rule_reads_the_number_of_an_issue_from_a_text() {
+        // The rules take the ids of a worktree, a branch and the person's words by their key
+        // only: a `#148` there may be a color, an anchor or a count.
+        assert_eq!(
+            tickets_in_text("fix #148 in owner/repo#12, color #fff"),
+            Vec::<String>::new()
+        );
+        assert_eq!(ticket_id("#148"), None);
+        assert_eq!(ticket_id("owner/repo#148"), None);
+        assert_eq!(tickets_in_name("fix-148-login"), Vec::<String>::new());
+    }
 
     #[test]
     fn a_repository_names_its_project_and_a_plain_or_shared_folder_does_not() {

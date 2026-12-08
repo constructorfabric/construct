@@ -49,8 +49,9 @@ pub struct Task {
     /// the labeller found none, and the session's folder stands for it.
     pub project: String,
     pub activity: String,
-    /// The ticket the work is for, when the person's messages about it name one: an id, or empty.
-    /// A task without one takes the ticket of its session.
+    /// The ticket the work is for, when the person's messages about it, or the branch of its
+    /// session, name one: an id (`ABC-123`) or the number of an issue of a repository (`#148`,
+    /// `owner/repo#148`), or empty. A task without one takes the ticket of its session.
     pub ticket: String,
     /// The address that opens [`Task::ticket`] in its tracker; set where the findings are known,
     /// never read from the labels, and empty when the task has no ticket of its own.
@@ -166,7 +167,7 @@ pub fn parse(root: &Value) -> Tasks {
             ticket: entry
                 .get("ticket")
                 .and_then(Value::as_str)
-                .and_then(super::assign::ticket_id)
+                .and_then(super::assign::task_ticket)
                 .unwrap_or_default(),
             ticket_url: String::new(),
             epic: text(entry, "epic"),
@@ -332,6 +333,11 @@ mod tests {
         assert_eq!(ticket("abc-1"), "");
         assert_eq!(ticket("UTF-8"), "");
         assert_eq!(ticket(""), "");
+        // The number of an issue of a repository is a ticket too, in the two forms.
+        assert_eq!(ticket("#148"), "#148");
+        assert_eq!(ticket(" owner/repo#148 "), "owner/repo#148");
+        assert_eq!(ticket("owner/repo#148 and more"), "");
+        assert_eq!(ticket("148"), "");
         let none = parse(&json!({ "tasks": [{ "tool": "t", "session": "s", "ticket": 5 }] }));
         assert_eq!(none[&("t".to_owned(), "s".to_owned())][0].ticket, "");
     }

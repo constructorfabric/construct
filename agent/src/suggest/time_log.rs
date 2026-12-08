@@ -37,7 +37,7 @@ use super::store::{
     TIME_TRACKER, TimeLog,
 };
 use super::{Counted, Job, Suggester, run};
-use crate::activity::assign::NO_TICKET;
+use crate::activity::assign::{self, MAX_TICKET};
 use crate::activity::rules::Day;
 use crate::activity::tasks::UNNAMED;
 use crate::dashboard_numbers::{self, TrackerInput};
@@ -60,8 +60,6 @@ const KEEP_SETTLED: usize = 20;
 const MAX_COMMENT: usize = 200;
 /// The most characters of the name of one task in a comment or in the list of what is left out.
 const MAX_NAME: usize = 60;
-/// The most characters of a ticket as the run is given it.
-const MAX_TICKET: usize = 40;
 /// The most characters of the link of a ticket.
 const MAX_LINK: usize = 200;
 /// The most task names of the time that has no ticket.
@@ -213,10 +211,16 @@ fn whole(minutes: f64) -> u32 {
     minutes.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
-/// Whether a line belongs to a ticket.
+/// Whether a line belongs to a ticket the run can log: one that starts with an id of the shape
+/// `KEY-12` (`PRJ-12 (alpha)` is read by its first word). The number of an issue of a repository
+/// (`#148`, `owner/repo#148`) is a ticket of the Time tracker, and names no work item of the
+/// tracker this run logs into, so its time is left out like the time with no ticket.
 fn has_ticket(line: &TrackedLine) -> bool {
-    let ticket = line.ticket.trim();
-    !ticket.is_empty() && ticket != NO_TICKET
+    line.ticket
+        .split_whitespace()
+        .next()
+        .and_then(assign::ticket_id)
+        .is_some()
 }
 
 /// The names of the tasks of `lines`, the one with the most time first, each once, on one line
@@ -1164,6 +1168,7 @@ impl Suggester {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::assign::NO_TICKET;
 
     fn line(name: &str, ticket: &str, minutes: f64) -> TrackedLine {
         TrackedLine {
@@ -1348,6 +1353,38 @@ mod tests {
         );
         assert_eq!(plan[0].tickets.len(), 1);
         assert_eq!(planned_minutes(&plan), 90);
+    }
+
+    #[test]
+    fn the_number_of_an_issue_is_left_out_as_time_with_no_ticket_is() {
+        let new = vec![(
+            day(7),
+            vec![
+                line("Fix the redirect", "owner/repo#148", 90.0),
+                line("Review the guide", "#7", 15.0),
+                line("Fix the export", "PRJ-12 (alpha)", 30.0),
+            ],
+        )];
+        let plan = plan(&new, &[]);
+        assert_eq!(plan[0].left_out, 105);
+        assert_eq!(
+            plan[0].left_out_tasks,
+            ["Fix the redirect", "Review the guide"]
+        );
+        assert_eq!(plan[0].tickets.len(), 1);
+        assert_eq!(plan[0].tickets[0].ticket, "PRJ-12_(alpha)");
+        assert_eq!(planned_minutes(&plan), 30);
+        let text = table(&plan);
+        assert!(
+            text.contains(
+                "- No ticket, not logged: 1 h 45 min (\"Fix the redirect\"; \"Review the guide\")"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("#148") && !text.contains("- #7"), "{text}");
+        // Alone, they leave nothing to log.
+        let alone = vec![(day(7), vec![line("Fix the redirect", "#148", 90.0)])];
+        assert_eq!(planned_minutes(&super::plan(&alone, &[])), 0);
     }
 
     #[test]

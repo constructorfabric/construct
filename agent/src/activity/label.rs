@@ -1691,7 +1691,11 @@ mod tests {
                 { "tool": "t", "session": "s", "name": "n", "activity": "Development",
                   "ticket": "ABC-12", "epic": "Growth", "story": "Sign-up" },
                 { "tool": "t", "session": "s", "name": "m", "activity": "Planning",
-                  "ticket": "not an id" }
+                  "ticket": "not an id" },
+                { "tool": "t", "session": "s", "name": "k", "activity": "Review",
+                  "ticket": "owner/repo#148" },
+                { "tool": "t", "session": "s", "name": "j", "activity": "Review",
+                  "ticket": "#7" }
             ] })
             .to_string(),
         );
@@ -1701,6 +1705,8 @@ mod tests {
         assert_eq!(list[0].epic, "Growth");
         assert_eq!(list[0].story, "Sign-up");
         assert_eq!(list[1].ticket, "");
+        assert_eq!(list[2].ticket, "owner/repo#148");
+        assert_eq!(list[3].ticket, "#7");
         assert_eq!(written.tasks, state.tasks);
     }
 }
