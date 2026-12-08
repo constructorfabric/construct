@@ -12,6 +12,7 @@ import cf.construct.mobile.core.model.DocumentState
 import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.CancellationException
@@ -40,6 +41,14 @@ class DatabaseConstruct(
     override val conversationChanges: Flow<Unit> = store.conversationChanges().conflate()
 
     override val dashboardChanges: Flow<Unit> = store.dashboardChanges().conflate()
+
+    /** The suggestions now, and again after each write that changes the list; a sync with nothing new is silent. */
+    override val suggestions: Flow<Outcome<List<Suggestion>>> =
+        store
+            .suggestionChanges()
+            .conflate()
+            .map { onDisk { Outcome.Ok(store.suggestions()) } }
+            .distinctUntilChanged()
 
     override suspend fun listConversations(): Outcome<List<ConversationSummary>> =
         onDisk { Outcome.Ok(store.conversations()) }

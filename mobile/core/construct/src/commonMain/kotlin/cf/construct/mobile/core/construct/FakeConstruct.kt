@@ -22,6 +22,7 @@ import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Position
+import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
@@ -63,6 +64,7 @@ class FakeConstruct(
 ) : Construct {
     private val threads = LinkedHashMap(seededConversations)
     private val stored = MutableStateFlow(MemoryFacts(seededFacts, FACTS_VERSION, seededLinks, seededLearned))
+    private val suggested = MutableStateFlow(SuggestionSample.all)
     private val events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = EVENT_BUFFER)
     private var answer: Job? = null
     private var erased = false
@@ -72,6 +74,8 @@ class FakeConstruct(
     override val chatEvents: Flow<ChatEvent> = events.asSharedFlow()
 
     override val memoryFacts: Flow<Outcome<MemoryFacts>> = stored.map { Outcome.Ok(it) }
+
+    override val suggestions: Flow<Outcome<List<Suggestion>>> = suggested.map { Outcome.Ok(it) }
 
     /** The fake has no sync: what changes its conversations is the page's own call, which reads again. */
     override val conversationChanges: Flow<Unit> = MutableStateFlow(Unit)
@@ -202,6 +206,7 @@ class FakeConstruct(
     override suspend fun eraseEverything(): Outcome<EraseStarted> {
         val already = erased
         stored.value = MemoryFacts(emptyList(), null)
+        suggested.value = emptyList()
         threads.clear()
         erased = true
         return Outcome.Ok(EraseStarted(running = already))

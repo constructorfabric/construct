@@ -1,6 +1,7 @@
 package cf.construct.mobile.core.database
 
 import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.construct.SuggestionSample
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationSummary
@@ -25,6 +26,7 @@ fun CopyStore.seedWithSampleData(): Boolean {
         ),
     )
     saveDocument(DocumentState(FakeConstruct.seededDocument, null))
+    saveSuggestions(SuggestionSample.all)
     return true
 }
 

@@ -214,4 +214,35 @@ class MigrationTest {
         assertNull(store.pendingChat("c1"))
         driver.close()
     }
+
+    /** A file as the seventh version made it: the sixth version's copy, brought up by its own migration. */
+    private fun versionSevenFile(): File {
+        val file = versionSixFile()
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${file.path}")
+        ConstructDatabase.Schema.migrate(driver, 6, 7)
+        listOf(
+            "UPDATE sync SET facts_token = 'facts-seven', chats_token = 'chats-seven'",
+            "UPDATE sync SET dashboard_token = 'dashboard-seven'",
+            "PRAGMA user_version = 7",
+        ).forEach { driver.execute(null, it, 0) }
+        driver.close()
+        return file
+    }
+
+    @Test
+    fun theEighthVersionAddsTheSuggestionsEmptyAndLeavesEveryTokenAndChatAsItWas() {
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${versionSevenFile().path}", Properties(), ConstructDatabase.Schema)
+        val store = CopyStore(driver)
+
+        // There are none yet and no token, so the next sync reads them whatever else it finds unchanged.
+        assertEquals(emptyList(), store.suggestions())
+        val record = store.syncRecord()
+        assertNull(record.suggestionsToken)
+        assertEquals("facts-seven", record.factsToken)
+        assertEquals("chats-seven", record.chatsToken)
+        assertEquals("dashboard-seven", record.dashboardToken)
+        assertEquals("A", record.computer)
+        assertEquals(listOf("p2", "p1", "c1"), store.conversations().map { it.id })
+        driver.close()
+    }
 }

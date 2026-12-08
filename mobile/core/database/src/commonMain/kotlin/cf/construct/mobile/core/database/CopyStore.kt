@@ -18,6 +18,7 @@ import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
 import kotlinx.coroutines.flow.Flow
@@ -312,8 +313,8 @@ class CopyStore(
     /** What the copy remembers about the computer it came from and how far it was brought up to date. */
     fun syncRecord(): SyncRecord =
         queries
-            .readSync { computer, marker, facts, chats, dashboard, zone, done, at ->
-                SyncRecord(computer, marker, facts, chats, dashboard, zone, done == 1L, at)
+            .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions ->
+                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, done == 1L, at)
             }.executeAsOneOrNull() ?: SyncRecord()
 
     /** The chats the copy holds, as the sync reads the computer's list against them. */
@@ -522,6 +523,7 @@ class CopyStore(
             update.facts?.let(::applyFacts)
             update.chats?.let(::applyChats)
             update.dashboard?.let(::applyDashboard)
+            update.suggestions?.let(::applySuggestions)
             update.resetMarker?.let(queries::saveResetMarker)
             queries.saveSyncedAt(update.syncedAt)
             queries.saveFirstCopyDone()
@@ -644,6 +646,33 @@ class CopyStore(
         queries.saveDashboardToken(update.token, update.zone)
     }
 
+    private fun applySuggestions(update: SuggestionsUpdate) {
+        saveSuggestions(update.suggestions)
+        queries.saveSuggestionsToken(update.token)
+    }
+
+    /** Replaces the suggestions when they differ from the ones held; the same list is not written again. */
+    internal fun saveSuggestions(suggestions: List<Suggestion>) {
+        if (suggestions() == suggestions) return
+        queries.transaction {
+            queries.deleteAllSuggestions()
+            suggestions.forEachIndexed { position, suggestion ->
+                queries.saveSuggestion(
+                    position.toLong(),
+                    suggestion.id,
+                    json.encodeToString(Suggestion.serializer(), suggestion),
+                )
+            }
+        }
+    }
+
+    /** The suggestions of the computer as the copy holds them, the newest first. */
+    fun suggestions(): List<Suggestion> =
+        queries.listSuggestions().executeAsList().map { json.decodeFromString(Suggestion.serializer(), it) }
+
+    /** A signal, not the suggestions: a change signal for the list, see [dashboardChanges]. */
+    internal fun suggestionChanges(): Flow<Unit> = queries.listSuggestions().asFlow().map { }
+
     /** Removes the computer's copy while preserving phone chats and their native records. */
     fun removeComputerCopy() = queries.transaction { removeCopyOfComputer() }
 
@@ -688,6 +717,7 @@ class CopyStore(
         queries.deleteDocument()
         queries.deleteAllNumbers()
         queries.deleteAllTracker()
+        queries.deleteAllSuggestions()
         queries.deleteSync()
     }
 
