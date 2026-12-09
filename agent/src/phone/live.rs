@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::act::Act;
 use super::sync::{ChatRead, Data, FactsRead, ProfileRead, Reason, chat_read};
 use crate::chat::from_phone::{Push, Taken};
 use crate::chat::{Chat, Link};
@@ -16,6 +17,7 @@ use crate::dashboard_document::Dashboard;
 use crate::dashboard_numbers::{Data as Activity, Numbers};
 use crate::host::loopback_agent;
 use crate::suggest::Suggester;
+use crate::suggest::store::State;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE: usize = 100;
@@ -257,6 +259,17 @@ impl Data for Live {
             .collect())
     }
 
+    fn act_on_suggestion(&self, id: &str, act: Act<'_>) -> Result<Option<Value>, Reason> {
+        let suggest = self.suggest.as_ref().ok_or("suggestions unavailable")?;
+        let done = match act {
+            Act::Close => suggest.settle(id, State::Closed),
+            Act::Dismiss => suggest.settle(id, State::Dismissed),
+            Act::Run(option) => suggest.begin_option(id, option),
+        }
+        .map_err(|line| reason_of(&line))?;
+        Ok(done.is_listed().then(|| super::suggestions::item(&done)))
+    }
+
     fn document(&self) -> Result<Option<Value>, Reason> {
         let Some(dashboard) = &self.dashboard else {
             return Ok(None);
@@ -270,5 +283,46 @@ impl Data for Live {
             .as_ref()
             .ok_or("the activity time could not be read")?
             .read_data(source)
+    }
+}
+
+/// The fixed reason (see [`super::act`]) for a line the suggester gave for why nothing was done.
+/// A line it does not know is `cannot act`: the failure of an agent is a text that may quote the
+/// person.
+fn reason_of(line: &str) -> Reason {
+    match line {
+        "no open suggestion has this id" => "no open suggestion",
+        "a run is going on this suggestion" => "busy",
+        "this suggestion has a finished run; reply to it" => "finished",
+        "this option does not run the agent" => "no run",
+        "no folder to work in" => "no folder",
+        "runs are not available" => "suggestions unavailable",
+        "the suggestions file could not be written" => "cannot write",
+        _ => "cannot act",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_the_suggester_is_a_fixed_reason_and_an_unknown_one_says_nothing_of_itself() {
+        for (line, reason) in [
+            ("no open suggestion has this id", "no open suggestion"),
+            ("a run is going on this suggestion", "busy"),
+            (
+                "this suggestion has a finished run; reply to it",
+                "finished",
+            ),
+            ("this option does not run the agent", "no run"),
+            ("no folder to work in", "no folder"),
+            ("runs are not available", "suggestions unavailable"),
+            ("the suggestions file could not be written", "cannot write"),
+            ("a suggestion id is needed", "cannot act"),
+            ("Not signed in to Anna's account", "cannot act"),
+        ] {
+            assert_eq!(reason_of(line), reason, "{line}");
+        }
     }
 }

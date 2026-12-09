@@ -5,7 +5,7 @@
 //! chat's id, a lower case, hyphenated UUID, and `time` is when the phone deleted it: RFC 3339, in
 //! UTC, with the `T` and the `Z`, the phone's own, as for the turns of a push (see [`super::push`]).
 //!
-//! **Answer.** `{"ok": true, "format": 3, "id", "deleted": true}`; `sync-chats` then gives the chat
+//! **Answer.** `{"ok": true, "format": 4, "id", "deleted": true}`; `sync-chats` then gives the chat
 //! as deleted, with `time`. The answer is the same when the chat was deleted already.
 //!
 //! **Errors**, each `{"error": "<reason>"}`, and nothing stored for any:

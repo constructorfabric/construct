@@ -284,7 +284,7 @@ fn a_chat_the_phone_started_is_in_the_list_and_in_the_chat_with_the_phones_id_an
     let answer = rig.push(PHONE_CHAT, None, &FIRST);
     assert_eq!(
         answer,
-        json!({ "ok": true, "format": 3, "id": PHONE_CHAT, "forked": false, "added": 3 })
+        json!({ "ok": true, "format": 4, "id": PHONE_CHAT, "forked": false, "added": 3 })
     );
     // `chat-list` and `chat-get` of the desktop.
     assert_eq!(rig.list(), [PHONE_CHAT]);
@@ -335,7 +335,7 @@ fn the_same_turns_sent_twice_add_nothing() {
     let again = rig.push(PHONE_CHAT, None, &FIRST);
     assert_eq!(
         again,
-        json!({ "ok": true, "format": 3, "id": PHONE_CHAT, "forked": false, "added": 0 })
+        json!({ "ok": true, "format": 4, "id": PHONE_CHAT, "forked": false, "added": 0 })
     );
     assert_eq!(rig.stored(PHONE_CHAT), before);
     assert_eq!(rig.list(), [PHONE_CHAT]);
@@ -943,7 +943,7 @@ fn a_chat_deleted_on_the_phone_does_the_same_and_the_first_time_stays() {
     let answer = rig.delete_from_the_phone(PHONE_CHAT, NOON);
     assert_eq!(
         answer,
-        json!({ "ok": true, "format": 3, "id": PHONE_CHAT, "deleted": true })
+        json!({ "ok": true, "format": 4, "id": PHONE_CHAT, "deleted": true })
     );
     assert_eq!(rig.list(), [computers.as_str()]);
     assert_eq!(
@@ -1013,7 +1013,7 @@ fn turns_sent_again_for_a_deleted_chat_do_not_bring_it_back() {
             let answer = rig.push(PHONE_CHAT, seen, turns);
             assert_eq!(
                 answer,
-                json!({ "ok": true, "format": 3, "id": PHONE_CHAT, "forked": false,
+                json!({ "ok": true, "format": 4, "id": PHONE_CHAT, "forked": false,
                     "added": 0, "deleted": true }),
                 "{deleted_on_the_phone}"
             );
@@ -1175,7 +1175,7 @@ fn delete_everything_leaves_no_chat_no_flag_and_no_record() {
     let answer = rig.push(PHONE_CHAT, None, &FIRST);
     assert_eq!(
         answer,
-        json!({ "ok": true, "format": 3, "id": PHONE_CHAT, "forked": false, "added": 3 })
+        json!({ "ok": true, "format": 4, "id": PHONE_CHAT, "forked": false, "added": 3 })
     );
     assert_eq!(rig.list(), [PHONE_CHAT]);
     assert!(rig.listed_chat(PHONE_CHAT).get("deleted").is_none());
