@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -64,7 +65,7 @@ class FakeConstruct(
 ) : Construct {
     private val threads = LinkedHashMap(seededConversations)
     private val stored = MutableStateFlow(MemoryFacts(seededFacts, FACTS_VERSION, seededLinks, seededLearned))
-    private val suggested = MutableStateFlow(SuggestionSample.all)
+    private val suggested = MutableStateFlow<Outcome<List<Suggestion>>?>(Outcome.Ok(SuggestionSample.all))
     private val events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = EVENT_BUFFER)
     private var answer: Job? = null
     private var erased = false
@@ -75,7 +76,7 @@ class FakeConstruct(
 
     override val memoryFacts: Flow<Outcome<MemoryFacts>> = stored.map { Outcome.Ok(it) }
 
-    override val suggestions: Flow<Outcome<List<Suggestion>>> = suggested.map { Outcome.Ok(it) }
+    override val suggestions: Flow<Outcome<List<Suggestion>>> = suggested.filterNotNull()
 
     /** The fake has no sync: what changes its conversations is the page's own call, which reads again. */
     override val conversationChanges: Flow<Unit> = MutableStateFlow(Unit)
@@ -183,6 +184,14 @@ class FakeConstruct(
         trackerSent = false
     }
 
+    /**
+     * Sets what the copy gives for the suggestions, for the screenshot tours of the debug builds: a list, a failed
+     * read, or `null` for a copy that is not read yet (the flow gives nothing).
+     */
+    fun useSuggestions(read: Outcome<List<Suggestion>>?) {
+        suggested.value = read
+    }
+
     override suspend fun getMemoryVersion(): Outcome<Long?> = Outcome.Ok(stored.value.version)
 
     override suspend fun deleteMemoryFact(factId: String): Outcome<Unit> {
@@ -206,7 +215,7 @@ class FakeConstruct(
     override suspend fun eraseEverything(): Outcome<EraseStarted> {
         val already = erased
         stored.value = MemoryFacts(emptyList(), null)
-        suggested.value = emptyList()
+        suggested.value = Outcome.Ok(emptyList())
         threads.clear()
         erased = true
         return Outcome.Ok(EraseStarted(running = already))

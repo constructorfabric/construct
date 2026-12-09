@@ -75,4 +75,8 @@ object SuggestionSample {
 
     /** The newest first, as the computer lists them. */
     val all: List<Suggestion> = listOf(newOne, inProgress, done)
+
+    /** [count] new suggestions, for the badge that says how many are new. */
+    fun manyNew(count: Int): List<Suggestion> =
+        List(count) { newOne.copy(id = "s-new-${it + 1}", what = "Send the pricing deck, copy ${it + 1}") }
 }

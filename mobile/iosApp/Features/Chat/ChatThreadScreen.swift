@@ -2,12 +2,14 @@ import ConstructShared
 import SwiftUI
 
 /// The chat itself, the first screen of the Chat page: a new chat with its greeting, or the chat that was opened.
-/// The bar has the history button at its start and New chat at its end, and for a saved chat a menu to delete it.
-struct ChatThreadScreen: View {
+/// The bar has the history button at its start, then what the app adds, and New chat at its end, and for a saved chat a
+/// menu to delete it.
+struct ChatThreadScreen<BarExtra: View>: View {
     let state: ChatState
     let thread: ChatThread
     let actions: ChatActions
     let openSettings: () -> Void
+    let barExtra: BarExtra
     @State private var confirmDelete = false
 
     var body: some View {
@@ -28,11 +30,12 @@ struct ChatThreadScreen: View {
         .safeAreaInset(edge: .bottom, spacing: ConstructTheme.Space.none) { footer }
         .background(ConstructTheme.color(.background))
         .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
+            ToolbarItemGroup(placement: .navigationBarLeading) {
                 Button(action: actions.openHistory) {
                     FeatureIcon("ChatHistory")
                 }
                 .accessibilityLabel("Chat history")
+                barExtra
             }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if !thread.id.isEmpty && !thread.loading && !thread.loadFailed {

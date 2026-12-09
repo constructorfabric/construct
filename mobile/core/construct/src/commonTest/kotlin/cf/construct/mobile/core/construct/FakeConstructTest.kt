@@ -7,6 +7,8 @@ import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionGroup
 import cf.construct.mobile.core.model.valueOrNull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -183,5 +185,43 @@ class FakeConstructTest {
             runCurrent()
             assertEquals(listOf("t1", "t2"), seen.last().factIds())
             assertEquals(2, seen.size)
+        }
+
+    private fun TestScope.collectSuggestions(construct: Construct): List<Outcome<List<Suggestion>>> {
+        val seen = mutableListOf<Outcome<List<Suggestion>>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { construct.suggestions.collect { seen += it } }
+        runCurrent()
+        return seen
+    }
+
+    @Test
+    fun holdsTheSampleSuggestionsUntilToldOtherwise() =
+        runTest {
+            val seen = collectSuggestions(fake())
+            assertEquals(listOf<Outcome<List<Suggestion>>>(Outcome.Ok(SuggestionSample.all)), seen)
+        }
+
+    @Test
+    fun giveNothingForACopyNotReadYetThenAFailedReadThenTheList() =
+        runTest {
+            val construct = fake()
+            construct.useSuggestions(null)
+            val seen = collectSuggestions(construct)
+            assertEquals(emptyList(), seen)
+            construct.useSuggestions(Outcome.Failed("The computer did not answer."))
+            runCurrent()
+            construct.useSuggestions(Outcome.Ok(SuggestionSample.manyNew(10)))
+            runCurrent()
+            assertEquals(Outcome.Failed("The computer did not answer."), seen[0])
+            assertEquals(10, seen[1].valueOrNull()?.count { it.group == SuggestionGroup.NEW })
+            assertEquals(2, seen.size)
+        }
+
+    @Test
+    fun erasingEverythingLeavesAReadAndEmptyListOfSuggestions() =
+        runTest {
+            val construct = fake()
+            construct.eraseEverything()
+            assertEquals(Outcome.Ok(emptyList()), construct.suggestions.first())
         }
 }
