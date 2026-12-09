@@ -407,17 +407,23 @@ mod tests {
 
     #[test]
     fn skills_that_are_too_many_bytes_leave_the_id_and_the_state_as_options_do() {
-        // The run code keeps up to 50 skills, and an item keeps each name to 200 characters: of
-        // four-byte characters that is some 40 000 bytes, and no text or list of the item can be
-        // cut to make room for them.
-        let mut used = suggestion();
-        let mut run = run(RunStatus::Done, "Done");
-        run.skills = (0..50).map(|_| "\u{1F600}".repeat(WORD_LIMIT)).collect();
-        used.run = Some(run);
-        let item = item(&used);
+        // An item keeps each skill name to 200 characters, of four bytes each. Just enough of them
+        // to pass the limit on their own are more than the item can hold, and no text or list of
+        // the item can be cut to make room for them. One skill fewer fits.
+        let fits = ITEM_MAX / (4 * WORD_LIMIT);
+        let with_skills = |count: usize| {
+            let mut used = suggestion();
+            let mut run = run(RunStatus::Done, "Done");
+            run.skills = (0..count).map(|_| "\u{1F600}".repeat(WORD_LIMIT)).collect();
+            used.run = Some(run);
+            item(&used)
+        };
         assert_eq!(
-            item,
+            with_skills(fits + 1),
             json!({"kind": "suggestion", "id": "s1", "state": "open", "cut": true})
         );
+        let fitting = with_skills(fits - 1);
+        assert_ne!(fitting["cut"], true, "{fitting}");
+        assert_eq!(fitting["run"]["skills"].as_array().unwrap().len(), fits - 1);
     }
 }

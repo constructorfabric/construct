@@ -8,8 +8,8 @@
 //! **Requests.** `{"cmd": "sync-suggestion-settle", "id": "<suggestion id>", "state": "closed"}`
 //! (or `"dismissed"`), and `{"cmd": "sync-suggestion-run", "id": "<suggestion id>", "option":
 //! "<option id>"}`. `id` is the `id` of a `suggestion` item, and `option` the `id` of one of its
-//! `choices`. Both are texts that are not empty; any other key, or any other type, is an invalid
-//! request.
+//! `choices`. Both are texts that are not empty, and the spaces around them are cut (the answer
+//! has the `id` cut); any other key, or any other type, is an invalid request.
 //!
 //! **Answer.** `{"ok": true, "format": 4, "id", "suggestion"}`. `suggestion` is the suggestion as
 //! the computer keeps it now, as the `suggestion` item `sync-suggestions` gives, so a phone shows
@@ -20,7 +20,10 @@
 //! Running does not wait for the agent. The answer comes when the run is going, and its item has
 //! `run` with the status `running`; the run ends on the computer, and the phone sees how in the
 //! item at a later `sync-suggestions`: the status `done` with its message, or `failed` with the
-//! reason. A run that fails before it is going, or is refused, is an error.
+//! reason. A run that is refused is an error, and nothing is changed. A run that began and failed
+//! at once is not: it is the item, with the status `running` or already `failed`, as the
+//! failure came before or after the computer looked. When the page or another phone changed the
+//! suggestion while the run was being started, the answer is the suggestion as it is now.
 //!
 //! **Errors**, each `{"error": "<reason>"}`, and nothing changed for any:
 //!
@@ -104,9 +107,9 @@ fn read(request: &Value) -> Option<(&str, Act<'_>)> {
     Some((id, act))
 }
 
-/// A text that has something in it.
+/// A text that has something in it, without the spaces around it.
 fn text(value: &Value) -> Option<&str> {
-    value.as_str().filter(|text| !text.trim().is_empty())
+    Some(value.as_str()?.trim()).filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]
@@ -121,6 +124,14 @@ mod tests {
         assert_eq!(read(&dismiss), Some(("s1", Act::Dismiss)));
         let run = json!({"cmd": "sync-suggestion-run", "id": "s1", "option": "do_it"});
         assert_eq!(read(&run), Some(("s1", Act::Run("do_it"))));
+    }
+
+    #[test]
+    fn the_spaces_around_the_texts_are_cut() {
+        let run = json!({"cmd": "sync-suggestion-run", "id": " s1 ", "option": " do_it\n"});
+        assert_eq!(read(&run), Some(("s1", Act::Run("do_it"))));
+        let close = json!({"cmd": "sync-suggestion-settle", "id": "\ts1", "state": "closed "});
+        assert_eq!(read(&close), Some(("s1", Act::Close)));
     }
 
     #[test]

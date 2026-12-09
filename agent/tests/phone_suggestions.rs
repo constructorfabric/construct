@@ -57,11 +57,27 @@ impl Ask for Finder {
     }
 }
 
-/// An agent that works until it is let end, or stopped.
+/// What the agent does when it starts.
+enum Works {
+    /// Works until it is let end, or stopped.
+    UntilReleased,
+    /// Fails as soon as it starts.
+    Fails,
+    /// Crashes as soon as it starts.
+    Panics,
+    /// Ends as soon as it starts, with the file of the suggestions made unwritable: the run is
+    /// kept as going, and its end cannot be kept.
+    BreaksTheFile,
+}
+
+/// An agent that works as `works` says.
 struct Gate {
     release: Notify,
     started: AtomicBool,
     stopped: AtomicBool,
+    works: Works,
+    /// Where the store of the suggestions writes before it renames: a folder here stops it.
+    tmp: PathBuf,
 }
 
 #[async_trait]
@@ -81,6 +97,15 @@ impl Agent for Gate {
         _: &Progress,
     ) -> Result<Report, String> {
         self.started.store(true, Ordering::SeqCst);
+        match &self.works {
+            Works::UntilReleased => {}
+            Works::Fails => return Err("The agent could not start".into()),
+            Works::Panics => panic!("the agent crashed"),
+            Works::BreaksTheFile => {
+                std::fs::create_dir(&self.tmp).unwrap();
+                return Ok("Fixed the export".into());
+            }
+        }
         tokio::select! {
             () = self.release.notified() => Ok("Fixed the export".into()),
             () = stop.cancelled() => {
@@ -122,6 +147,20 @@ impl Rig {
     /// A computer with one open request, and a phone's engine over it. `runs` says whether the
     /// suggester has a runner for the agent.
     async fn new(runs: bool) -> Self {
+        Self::build(runs, Works::UntilReleased, true).await
+    }
+
+    /// A computer whose agent does `works` as soon as it starts.
+    async fn working(works: Works) -> Self {
+        Self::build(true, works, true).await
+    }
+
+    /// A computer that knows no folder to run in.
+    async fn without_a_folder() -> Self {
+        Self::build(true, Works::UntilReleased, false).await
+    }
+
+    async fn build(runs: bool, works: Works, folder: bool) -> Self {
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "cb-phone-suggestions-{}-{}",
             std::process::id(),
@@ -162,6 +201,8 @@ impl Rig {
             release: Notify::new(),
             started: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            works,
+            tmp: root.join("data").join("suggestions.tmp"),
         });
         if runs {
             suggest.set_runner(Runner {
@@ -169,7 +210,7 @@ impl Rig {
                 agent: Arc::clone(&gate) as Arc<dyn Agent>,
                 data_dir: root.join("data"),
                 claude_dir: None,
-                generic_folder: Some(root.join("home")),
+                generic_folder: folder.then(|| root.join("home")),
             });
         }
         let chat = Chat::new(
@@ -407,6 +448,13 @@ async fn closing_after_a_run_is_done_leaves_the_suggestion_in_the_done_list() {
         rig.suggest.store().get(&rig.id).unwrap().state,
         State::Closed
     );
+    // The phone that did not hear the answer closes again: it is told the suggestion is not open,
+    // and the Done list is as it was.
+    assert_eq!(
+        rig.settle("closed").await,
+        json!({"error": "no open suggestion"})
+    );
+    assert_eq!(rig.listed().await, items);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -486,4 +534,106 @@ async fn while_everything_is_erased_nothing_is_done() {
     }
     assert_eq!(rig.suggest.store().open_ones().len(), 1);
     assert!(!rig.gate.started.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_fails_at_once_is_an_answer_with_its_failure_and_not_an_error() {
+    // The agent fails before the computer looks, or after: either way the run began, so the
+    // answer is the suggestion as it is kept, never an error. Each go is a new run on the
+    // suggestion that failed before.
+    let rig = Rig::working(Works::Fails).await;
+    for go in 0..10 {
+        let answer = rig.run("do_it").await;
+        assert_eq!(answer["ok"], true, "go {go}: {answer}");
+        assert_eq!(answer["id"], rig.id);
+        let status = answer["suggestion"]["run"]["status"].as_str().unwrap();
+        assert!(["running", "failed"].contains(&status), "go {go}: {answer}");
+        rig.run_is(RunStatus::Failed).await;
+        let stored = rig.suggest.store().get(&rig.id).unwrap();
+        assert_eq!(stored.state, State::Open);
+        assert!(rig.gate.started.load(Ordering::SeqCst));
+    }
+    // The list has the failure, with the reason the agent gave and nothing else of the run.
+    let items = rig.listed().await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["run"]["status"], "failed");
+    assert_eq!(items[0]["run"]["message"], "The agent could not start");
+    // The suggestion is open and takes the next run, or a close.
+    let again = rig.run("do_it").await;
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(rig.settle("dismissed").await["ok"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_that_knows_no_folder_refuses_the_run_and_changes_nothing() {
+    let rig = Rig::without_a_folder().await;
+    let before = rig.listed().await;
+    assert_eq!(rig.run("do_it").await, json!({"error": "no folder"}));
+    assert_eq!(rig.listed().await, before);
+    assert!(!rig.gate.started.load(Ordering::SeqCst));
+    // It still closes.
+    assert_eq!(rig.settle("dismissed").await["ok"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_that_cannot_be_written_is_an_error_and_changes_nothing() {
+    let rig = Rig::new(true).await;
+    let before = rig.listed().await;
+    // The store writes through `suggestions.tmp` and renames it; a folder there stops every write,
+    // whoever runs the test.
+    std::fs::create_dir(rig.root.join("data").join("suggestions.tmp")).unwrap();
+    for request in [
+        json!({"cmd": "sync-suggestion-run", "id": rig.id, "option": "do_it"}),
+        json!({"cmd": "sync-suggestion-settle", "id": rig.id, "state": "dismissed"}),
+        json!({"cmd": "sync-suggestion-settle", "id": rig.id, "state": "closed"}),
+    ] {
+        assert_eq!(
+            rig.ask(request.clone()).await,
+            json!({"error": "cannot write"}),
+            "{request}"
+        );
+    }
+    assert_eq!(rig.listed().await, before);
+    assert!(!rig.gate.started.load(Ordering::SeqCst));
+    // The file is writable again, and the same request goes through.
+    std::fs::remove_dir(rig.root.join("data").join("suggestions.tmp")).unwrap();
+    assert_eq!(rig.settle("dismissed").await["ok"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_crashes_at_once_is_an_answer_with_its_failure_and_not_an_error() {
+    // The run is over before the computer looks, as the task of the run ends in a panic: the guard
+    // of the run has kept it as failed, and that is what the phone is told.
+    let rig = Rig::working(Works::Panics).await;
+    let answer = rig.run("do_it").await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["id"], rig.id);
+    let status = answer["suggestion"]["run"]["status"].as_str().unwrap();
+    assert!(["running", "failed"].contains(&status), "{answer}");
+    rig.run_is(RunStatus::Failed).await;
+    let items = rig.listed().await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["run"]["status"], "failed");
+    assert_eq!(items[0]["run"]["message"], "Stopped");
+    if status == "failed" {
+        assert_eq!(items[0], answer["suggestion"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_whose_end_cannot_be_written_is_an_answer_with_the_suggestion_as_kept() {
+    // The run began, and the file then cannot take its end: the computer keeps the end in memory.
+    // The phone is told what is kept, not that nothing was done, whether the computer looked
+    // before or after the run ended.
+    let rig = Rig::working(Works::BreaksTheFile).await;
+    let answer = rig.run("do_it").await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["id"], rig.id);
+    let status = answer["suggestion"]["run"]["status"].as_str().unwrap();
+    assert!(["running", "done"].contains(&status), "{answer}");
+    rig.run_is(RunStatus::Done).await;
+    let items = rig.listed().await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["run"]["status"], "done");
+    assert_eq!(items[0]["run"]["message"], "Fixed the export");
 }

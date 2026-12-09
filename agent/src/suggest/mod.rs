@@ -1514,12 +1514,14 @@ impl Suggester {
     /// a thread that is not on the runtime, as `run_line` is.
     ///
     /// Returns the suggestion as it is kept then: with the run going, or, when the run was over
-    /// before this looked, with its end.
+    /// before this looked, with its end. A run that failed at once is `Failed` on the suggestion
+    /// and is not an error: whenever the suggestion is not as it was when this began, what comes
+    /// back is the suggestion as it is, so the answer does not depend on how fast the agent
+    /// failed.
     ///
     /// # Errors
     /// One line of why nothing ran, as for [`Suggester::run_option`], and `runs are not
-    /// available` when the host gave no runner. A run that fails at once, before this returns, is
-    /// the same error.
+    /// available` when the host gave no runner. The suggestion is as it was then.
     pub fn begin_option(&self, id: &str, option: &str) -> Result<Suggestion, String> {
         let runner = self.inner.runner.get().ok_or("runs are not available")?;
         let id = id.trim().to_owned();
@@ -1528,8 +1530,9 @@ impl Suggester {
             .store
             .get(&id)
             .ok_or("no open suggestion has this id")?;
-        // A suggestion that is running already is refused here, so that "it is running" below can
-        // only mean this run.
+        // A suggestion that is running already is refused here. A run that begins after this
+        // look, from another phone or from the page, is not told from this one below: what
+        // comes back is the suggestion as it is kept, and it shows that run.
         if suggestion.is_running() {
             return Err("a run is going on this suggestion".into());
         }
@@ -1546,11 +1549,17 @@ impl Suggester {
         });
         loop {
             if task.is_finished() {
-                match runner.handle.block_on(task) {
-                    Ok(Ok(_)) => break,
-                    Ok(Err(reason)) => return Err(reason),
-                    Err(_) => return Err("the run stopped".into()),
-                }
+                let refused = match runner.handle.block_on(task) {
+                    Ok(Ok(_)) => None,
+                    Ok(Err(reason)) => Some(reason),
+                    Err(_) => Some("the run stopped".to_owned()),
+                };
+                // An error is a refusal only while the suggestion is as it was: a run that began
+                // and failed at once is kept on it, and the phone is told what is kept.
+                return match self.inner.store.get(&id) {
+                    Some(now) if refused.is_none() || now != suggestion => Ok(now),
+                    _ => Err(refused.unwrap_or_else(|| "no open suggestion has this id".into())),
+                };
             }
             if self.inner.store.get(&id).is_some_and(|s| s.is_running()) {
                 break;
@@ -1560,7 +1569,7 @@ impl Suggester {
         self.inner
             .store
             .get(&id)
-            .ok_or_else(|| "no suggestion has this id".into())
+            .ok_or_else(|| "no open suggestion has this id".into())
     }
 
     /// The folders of the person's own sessions of the last days: not the unattended ones, not
