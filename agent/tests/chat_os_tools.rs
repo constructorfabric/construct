@@ -13,25 +13,22 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use construct_agent::ax_tools::{self, Job, NO_GRANT, Reach, Target};
-use construct_agent::ipc::{RUNTIME_VAR, Server, ToolAccess};
+use construct_agent::ipc::{Server, ToolAccess};
 use construct_agent::mcp::TOKEN_VAR;
 use serde_json::{Value, json};
 
 mod common;
 
+use common::mcp_server::McpServer;
 use common::stand::connect;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
-
-const AGENT: &str = env!("CARGO_BIN_EXE_construct-agent");
 
 /// A reader that has the front window grant refused, does a press and takes a text.
 #[derive(Default)]
@@ -102,56 +99,10 @@ impl Drop for Rig {
     }
 }
 
-/// A server started as `claude` starts it, speaking to the agent of the runtime directory `run`.
-struct McpServer {
-    child: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-}
-
-impl McpServer {
-    /// The server as `claude` starts it: the runtime directory and the token in its environment.
-    fn start(run: &Path, token: &str) -> Self {
-        let mut child = Command::new(AGENT)
-            .args(["mcp", "--chat"])
-            .env_clear()
-            .env(RUNTIME_VAR, run)
-            .env(TOKEN_VAR, token)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let input = child.stdin.take().unwrap();
-        let output = BufReader::new(child.stdout.take().unwrap());
-        Self {
-            child,
-            input,
-            output,
-        }
-    }
-
-    fn ask(&mut self, request: &Value) -> Value {
-        writeln!(self.input, "{request}").unwrap();
-        self.input.flush().unwrap();
-        let mut line = String::new();
-        self.output.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn call(&mut self, id: u32, name: &str, arguments: &Value) -> Value {
-        self.ask(&json!({
-            "jsonrpc": "2.0", "id": id, "method": "tools/call",
-            "params": { "name": name, "arguments": arguments },
-        }))
-    }
-}
-
-impl Drop for McpServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+/// The chat's server as `claude` starts it: the runtime directory and the token in its
+/// environment.
+fn chat_server(run: &Path, token: &str) -> McpServer {
+    McpServer::start(run, &["mcp", "--chat"], &[(TOKEN_VAR, token)])
 }
 
 fn text_of(answer: &Value) -> &str {
@@ -212,16 +163,25 @@ fn a_call_without_the_token_or_with_another_is_refused_and_nothing_is_listed_or_
     }
     assert!(rig.stand.0.lock().unwrap().is_empty());
     // The server started with a token that is not the agent's is refused the same way.
-    let mut server = McpServer::start(&rig.base.join("run"), "guess");
+    let mut server = chat_server(&rig.base.join("run"), "guess");
     let answer = server.call(1, "ax_press", &json!({ "ref": "e1.2" }));
     assert_eq!(answer["result"]["isError"], true);
     assert_eq!(text_of(&answer), refused);
     let listed = server.ask(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
     assert_eq!(listed["error"]["message"], refused);
     // So is one started with none.
-    let mut server = McpServer::start(&rig.base.join("run"), "");
+    let mut server = chat_server(&rig.base.join("run"), "");
     let answer = server.call(1, "ax_press", &json!({ "ref": "e1.2" }));
     assert_eq!(text_of(&answer), refused);
+    assert!(rig.stand.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_read_of_the_time_tracker_needs_no_token_and_runs_none_of_these_tools() {
+    let rig = Rig::new();
+    // `dashboard-render` is the person's own server's read; this agent has no Time tracker.
+    let reply = connect(&rig.socket(), r#"dashboard-render {"ref":"e1.2"}"#);
+    assert_eq!(reply[0]["error"], "the dashboard is not available");
     assert!(rig.stand.0.lock().unwrap().is_empty());
 }
 
@@ -270,7 +230,7 @@ fn a_long_text_to_type_is_taken_and_one_over_the_chat_limit_is_refused() {
 #[test]
 fn the_mcp_server_of_the_chat_lists_and_forwards_the_tools_by_name() {
     let rig = Rig::new();
-    let mut server = McpServer::start(&rig.base.join("run"), &rig.token);
+    let mut server = chat_server(&rig.base.join("run"), &rig.token);
     let init = server.ask(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
     }));

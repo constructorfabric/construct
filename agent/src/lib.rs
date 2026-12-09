@@ -62,7 +62,10 @@ pub mod mac_signals;
 pub mod mac_window_text;
 #[cfg(unix)]
 pub mod manage;
+#[cfg(unix)]
 pub mod mcp;
+#[cfg(unix)]
+pub mod mcp_app;
 #[cfg(unix)]
 pub mod memory_match;
 #[cfg(unix)]

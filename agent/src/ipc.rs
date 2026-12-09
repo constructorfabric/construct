@@ -40,6 +40,9 @@
 //! `{"ok": true, "sessions": <how many>}` (see `activity::forgotten`).
 //! `dashboard-numbers <JSON object>` answers the numbers of a widget, or of a period, for the days
 //! the request lists (see `dashboard_numbers`); the answer is longer than a status.
+//! `dashboard-render <JSON object>` runs the chat's `render_dashboard` with those arguments and
+//! answers as `chat-tool-call` does, with no token: it only reads, and it is how the person's own
+//! MCP server has the tool (see `mcp_app`).
 //! `chat-tools <JSON object>` (`{"token": <token>}`) answers `{"tools": [{"name", "description",
 //! "inputSchema"}, ...]}`: the tools of the chat that this agent runs (the Time tracker's
 //! `render_dashboard`, the tools for the other apps open on a Mac), as the chat on the model API has
@@ -197,12 +200,12 @@ pub fn socket_path() -> io::Result<PathBuf> {
 }
 
 #[cfg(unix)]
-pub use unix::{Server, ToolAccess, create_private_dir, query_status, request};
+pub use unix::{Server, ToolAccess, create_private_dir, query_status, request, request_all};
 
 #[cfg(unix)]
 mod unix {
     use std::fs;
-    use std::io::{self, BufRead, BufReader, Write};
+    use std::io::{self, BufRead, BufReader, Read, Write};
     use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
@@ -864,7 +867,26 @@ mod unix {
             serde_json::Value::Null => "{}".to_owned(),
             other => other.to_string(),
         };
-        match tool.run(&arguments) {
+        tool_text(tool.as_ref(), &arguments)
+    }
+
+    /// The answer to `dashboard-render`: the chat's `render_dashboard` for `arguments`, with no
+    /// token. It only reads the person's Time tracker, as `dashboard-sessions` does; the tools that
+    /// act in other apps stay behind the token of `chat-tool-call`.
+    fn render_reply(tools: &[Arc<dyn ChatTool>], arguments: &str) -> String {
+        tools
+            .iter()
+            .find(|tool| tool.name() == crate::chat::dashboard_view::NAME)
+            .map_or_else(
+                || error_response("the dashboard is not available"),
+                |tool| tool_text(tool.as_ref(), arguments),
+            )
+    }
+
+    /// The text `tool` gives for `arguments`, cut as the chat cuts a result, or the tool's own
+    /// reason, which is a fixed text and never the arguments.
+    fn tool_text(tool: &dyn ChatTool, arguments: &str) -> String {
+        match tool.run(arguments) {
             Ok(text) => serde_json::json!({ "text": limited(text) }).to_string(),
             Err(reason) => error_response(&reason),
         }
@@ -992,6 +1014,7 @@ mod unix {
                 || error_response("the dashboard numbers are not available"),
                 |numbers| numbers.answer(argument),
             ),
+            ("dashboard-render", _) => render_reply(shared.chat_tools, argument),
             ("chat-tools", _) => chat_tools_reply(shared.chat_tools, shared.tool_access, argument),
             ("chat-tool-call", _) => {
                 chat_tool_reply(shared.chat_tools, shared.tool_access, argument)
@@ -1342,16 +1365,52 @@ mod unix {
     /// Fails when nothing listens on `path`, the agent does not answer in time, or it
     /// sends an empty reply.
     pub fn request(path: &Path, line: &str, timeout: Duration) -> io::Result<String> {
+        let mut reply = String::new();
+        if BufReader::new(send(path, line, timeout)?).read_line(&mut reply)? == 0 {
+            return Err(no_reply());
+        }
+        Ok(reply.trim().to_string())
+    }
+
+    /// The connection to the agent on `path` once `line` is sent, with `timeout` for each read.
+    fn send(path: &Path, line: &str, timeout: Duration) -> io::Result<UnixStream> {
         let mut stream = UnixStream::connect(path)?;
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(QUERY_TIMEOUT))?;
         writeln!(stream, "{line}")?;
+        Ok(stream)
+    }
+
+    fn no_reply() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "the agent closed the connection without a reply",
+        )
+    }
+
+    /// The most bytes of an answer [`request_all`] reads.
+    const MAX_ANSWER_BYTES: u64 = 16 * 1024 * 1024;
+
+    /// Send one request line to the agent on `path` and return every line of its answer, up to
+    /// the end of the connection: `chat-get` answers with one line for each record. The agent gets
+    /// `timeout` for each read.
+    ///
+    /// # Errors
+    /// Fails when nothing listens on `path`, the agent does not answer in time, it sends an empty
+    /// reply, or a reply longer than [`MAX_ANSWER_BYTES`].
+    pub fn request_all(path: &Path, line: &str, timeout: Duration) -> io::Result<String> {
         let mut reply = String::new();
-        if BufReader::new(stream).read_line(&mut reply)? == 0 {
+        send(path, line, timeout)?
+            .take(MAX_ANSWER_BYTES + 1)
+            .read_to_string(&mut reply)?;
+        if reply.len() as u64 > MAX_ANSWER_BYTES {
             return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "the agent closed the connection without a reply",
+                io::ErrorKind::InvalidData,
+                "the answer of the agent is too long",
             ));
+        }
+        if reply.trim().is_empty() {
+            return Err(no_reply());
         }
         Ok(reply.trim().to_string())
     }

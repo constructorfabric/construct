@@ -735,6 +735,13 @@ impl Settings {
     }
 }
 
+/// Whether the `settings-get` answer `answer` says collection is on, as [`Settings::collection_on`]
+/// does: what a tool outside the agent asks before it reads the person's data.
+#[must_use]
+pub fn collection_on_in(answer: &serde_json::Value) -> bool {
+    answer["answered"] == true && answer["collection"]["enabled"] == true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -997,6 +1004,24 @@ mod tests {
             s.tools_off(),
             ["claude-code", "codex", "chatgpt", "claude-app"]
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_get_answer_says_collection_is_on_exactly_when_the_settings_do() {
+        let dir = scratch("collection-in-answer");
+        let s = Settings::open(&dir).unwrap();
+        let read = |s: &Settings| {
+            let answer = serde_json::from_str(&s.get_response()).unwrap();
+            (collection_on_in(&answer), s.collection_on())
+        };
+        // Not answered yet, answered and on, then switched off.
+        assert_eq!(read(&s), (false, false));
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
+        assert_eq!(read(&s), (true, true));
+        s.apply(update(r#"{"collection":{"enabled":false}}"#))
+            .unwrap();
+        assert_eq!(read(&s), (false, false));
         let _ = fs::remove_dir_all(dir);
     }
 

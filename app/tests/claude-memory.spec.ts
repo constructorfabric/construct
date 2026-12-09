@@ -9,7 +9,8 @@ const claudes = [
     command: 'claude-memory',
     card: 'Your memory in Claude Code',
     connect: 'Connect to Claude Code',
-    connected: 'Connected. A new Claude Code session can read your memory.',
+    connected:
+      'Connected. A new Claude Code session can read your memory, your Time tracker, your suggestions and your chats.',
     notInstalled: 'Claude Code is not installed on this computer.',
     failed: 'Claude Code could not be changed: ',
     refusal: 'Claude Code did not add Construct',
@@ -18,7 +19,8 @@ const claudes = [
     command: 'claude-app-memory',
     card: 'Your memory in the Claude app',
     connect: 'Connect to the Claude app',
-    connected: 'Connected. Once the Claude app is quit and opened again, its chats can read your memory.',
+    connected:
+      'Connected. Once the Claude app is quit and opened again, its chats can read your memory, your Time tracker, your suggestions and your chats.',
     notInstalled: 'The Claude app is not installed on this computer.',
     failed: 'The Claude app could not be changed: ',
     refusal: "the Claude app's settings are not a JSON object",

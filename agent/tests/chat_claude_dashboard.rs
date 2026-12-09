@@ -12,10 +12,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
@@ -33,6 +31,7 @@ use serde_json::{Value, json};
 mod common;
 
 use common::claude::{after, call, delta, echo, success};
+use common::mcp_server::McpServer;
 use common::sessions::render_tool;
 use common::stand::connect;
 
@@ -322,55 +321,9 @@ fn a_conversation_that_goes_on_is_told_the_note_again_with_every_message() {
     }
 }
 
-/// A server started as `claude` starts it, speaking to the agent of the runtime directory `run`.
-struct McpServer {
-    child: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-}
-
-impl McpServer {
-    fn start(run: &Path, token: &str) -> Self {
-        let mut child = Command::new(AGENT)
-            .args(["mcp", "--chat"])
-            .env_clear()
-            .env(RUNTIME_VAR, run)
-            .env(TOKEN_VAR, token)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let input = child.stdin.take().unwrap();
-        let output = BufReader::new(child.stdout.take().unwrap());
-        Self {
-            child,
-            input,
-            output,
-        }
-    }
-
-    fn ask(&mut self, request: &Value) -> Value {
-        writeln!(self.input, "{request}").unwrap();
-        self.input.flush().unwrap();
-        let mut line = String::new();
-        self.output.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn call(&mut self, id: u32, name: &str, arguments: &Value) -> Value {
-        self.ask(&json!({
-            "jsonrpc": "2.0", "id": id, "method": "tools/call",
-            "params": { "name": name, "arguments": arguments },
-        }))
-    }
-}
-
-impl Drop for McpServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+/// The chat's server, started as `claude` starts it, with the token the agent of `run` wants.
+fn chat_server(run: &Path, token: &str) -> McpServer {
+    McpServer::start(run, &["mcp", "--chat"], &[(TOKEN_VAR, token)])
 }
 
 fn text_of(answer: &Value) -> &str {
@@ -380,7 +333,7 @@ fn text_of(answer: &Value) -> &str {
 #[test]
 fn the_server_gives_the_numbers_by_period_and_grouping_and_checks_the_file_after_an_edit() {
     let rig = Rig::new(&echo(&[success()]));
-    let mut server = McpServer::start(&rig.base.join("run"), &rig.token);
+    let mut server = chat_server(&rig.base.join("run"), &rig.token);
     let init = server.ask(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
     }));
@@ -427,7 +380,7 @@ fn the_server_gives_the_numbers_by_period_and_grouping_and_checks_the_file_after
 #[test]
 fn the_reason_of_the_tool_reaches_the_model_and_the_server_serves_no_other_tool() {
     let rig = Rig::new(&echo(&[success()]));
-    let mut server = McpServer::start(&rig.base.join("run"), &rig.token);
+    let mut server = chat_server(&rig.base.join("run"), &rig.token);
     // A period with no grouping is the tool's own refusal, with its plain reason.
     let answer = server.call(1, "render_dashboard", &json!({ "period": "this_week" }));
     assert_eq!(answer["result"]["isError"], true);
@@ -511,6 +464,9 @@ fn the_socket_command_answers_the_tools_text_or_its_reason_and_the_tool_is_never
     );
     let reply = connect(&socket, "chat-tools");
     assert!(reply[0].get("tools").is_none(), "{reply:?}");
+    // The Time tracker's read needs no token: it is how the person's own server has the tool.
+    let reply = connect(&socket, &format!("dashboard-render {THIS_WEEK}"));
+    assert_eq!(reply[0]["text"], rig.tool.run(THIS_WEEK).unwrap().as_str());
     // An agent with no tool to run has none to list or call, token or not.
     let bare = rig.base.join("bare/construct/agent.sock");
     let server = Server::bind(&bare).unwrap();
@@ -524,7 +480,7 @@ fn the_socket_command_answers_the_tools_text_or_its_reason_and_the_tool_is_never
 #[test]
 fn with_no_agent_running_the_server_says_so_to_the_model() {
     let rig = Rig::new(&echo(&[success()]));
-    let mut server = McpServer::start(&rig.base.join("nobody-runs-here"), &rig.token);
+    let mut server = chat_server(&rig.base.join("nobody-runs-here"), &rig.token);
     let answer = server.call(1, "render_dashboard", &json!({}));
     assert_eq!(answer["result"]["isError"], true);
     assert_eq!(

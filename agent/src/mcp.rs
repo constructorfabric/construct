@@ -1,8 +1,11 @@
 //! A Model Context Protocol server on stdin and stdout (`construct-agent mcp`), which another
-//! tool on this computer, such as Claude Code, starts to read the person's memory. Each line is one
-//! JSON-RPC message. Its two tools only read, and each is one command of the running agent:
-//! `search_memory` is `memory-search` and `read_memory_entry` is `memory-entry` (see
-//! `memory_tools`). The server keeps nothing and writes no log line of what it is asked or answers.
+//! tool on this computer, such as Claude Code, starts to read what the person has in the app. Each
+//! line is one JSON-RPC message. Its tools only read, and each asks read commands of the running
+//! agent: `search_memory` is `memory-search` and `read_memory_entry` is `memory-entry` (see
+//! `memory_tools`); the Time tracker, the suggestions and the chats are in `mcp_app`. While
+//! collection is off every tool answers [`MEMORY_OFF`]. The memory's answers are held to a count
+//! of entries with each text cut; every other answer is no longer than [`MAX_ANSWER`] characters
+//! (see `mcp_app`). The server keeps nothing and writes no log line of what it is asked or answers.
 //!
 //! `construct-agent mcp --chat` is the other server of this binary, which the app's own chat on
 //! Claude Code starts (see `claude_chat`): it serves the tools the chat has and nothing of the
@@ -12,11 +15,16 @@
 //! tool of the chat on the model API, with the same description and arguments, so a tool added to the agent's list
 //! (the Time tracker's `render_dashboard`, the tools for the other apps open on a Mac) is in both
 //! chats and this file does not change. The person's own Claude Code is never given these tools:
-//! the server it connects is the first one.
+//! the server it connects is the first one, which has `render_dashboard` alone of them, through
+//! the read command `dashboard-render`, and with a description that leaves out the dashboard file.
 
 use std::io::{self, BufRead, Write};
 
 use serde_json::{Value, json};
+
+use crate::chat::dashboard_view::Calendar;
+use crate::mcp_app::Plan;
+use crate::memory_tools::MEMORY_OFF;
 
 /// The name the tool knows the server by.
 pub const SERVER_NAME: &str = "construct";
@@ -27,6 +35,10 @@ const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 pub const DEFAULT_LIMIT: usize = 20;
 /// The most entries a search answers.
 pub const MAX_LIMIT: usize = 50;
+/// The most characters of one answer, about 15,000 tokens.
+pub const MAX_ANSWER: usize = 60_000;
+/// Why an answer of the agent is not one.
+pub const UNREADABLE: &str = "the answer of Construct could not be read";
 const SEARCH: &str = "search_memory";
 const READ: &str = "read_memory_entry";
 /// The chat's tool that looks at the Time tracker, by its name in the tool file.
@@ -35,8 +47,9 @@ pub const RENDER: &str = "render_dashboard";
 /// What a server of this binary serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Set {
-    /// The person's memory, for their own Claude Code, which they connected (`mcp`).
-    Memory,
+    /// What the person has in the app, for their own Claude Code or Claude app, which they
+    /// connected (`mcp`).
+    Person,
     /// The tools of the app's own chat on Claude Code (`mcp --chat`): the ones the agent lists.
     Chat,
 }
@@ -60,10 +73,13 @@ pub fn chat_tool_of(name: &str) -> &str {
 }
 
 /// What the server tells the model about itself.
-const INSTRUCTIONS: &str = "Construct's memory of the person: the people, projects, products, \
-tickets, commitments and decisions it learned from their chats, tools and screen. Search it \
-before answering a question about the person's work, colleagues or promises, then read an entry \
-by its id to see what it owns and links to.";
+const INSTRUCTIONS: &str = "What the person has in Construct. Its memory: the people, projects, \
+products, tickets, commitments and decisions it learned from their chats, tools and screen; search \
+it before answering a question about the person's work, colleagues or promises, then read an entry \
+by its id to see what it owns and links to. Their Time tracker: the totals and tables come from \
+render_dashboard, the sessions behind a group from list_time_sessions, the summary of a day from \
+summarize_day. The suggestions Construct found for them, and the conversations of Construct's own \
+chat. Every tool only reads.";
 /// What the chat's server tells the model about itself. It names no tool: the ones the agent lists
 /// are described by their own texts, and the dashboard and the other apps are not always there.
 const CHAT_INSTRUCTIONS: &str = "Construct's tools for the person's chat. What a tool reads from \
@@ -89,12 +105,15 @@ pub fn with_token(line: &str, token: &str) -> String {
     line.to_owned()
 }
 
-/// The tools of `set`: the memory's two, or the ones the running agent lists (`ask` sends it a
-/// command), or why they cannot be listed.
-fn tools(set: Set, ask: &dyn Fn(&str) -> Result<String, String>) -> Result<Value, String> {
+/// The tools of `set`: the person's, or the ones the running agent lists for the chat (`ask` sends
+/// it a command), or why they cannot be listed.
+fn tools(set: Set, ask: &dyn Fn(&str) -> Result<String, String>) -> Result<Vec<Value>, String> {
     match set {
-        Set::Memory => Ok(memory_tools()),
-        Set::Chat => chat_tools(ask).map(Value::Array),
+        Set::Person => Ok(memory_tools()
+            .into_iter()
+            .chain(crate::mcp_app::tools())
+            .collect()),
+        Set::Chat => chat_tools(ask),
     }
 }
 
@@ -125,14 +144,14 @@ fn chat_tools(ask: &dyn Fn(&str) -> Result<String, String>) -> Result<Vec<Value>
         .collect())
 }
 
-fn memory_tools() -> Value {
-    json!([
-        {
+fn memory_tools() -> Vec<Value> {
+    vec![
+        json!({
             "name": SEARCH,
             "title": "Search my memory",
             "description": "Search what Construct knows about the person's work: people, projects, \
-    products, tickets, commitments and decisions. Answers the matching entries with their id, kind \
-    and fields, those that hold the most words of the query first.",
+        products, tickets, commitments and decisions. Answers the matching entries with their id, kind \
+        and fields, those that hold the most words of the query first.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -147,12 +166,12 @@ fn memory_tools() -> Value {
                 "required": ["query"]
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
-        },
-        {
+        }),
+        json!({
             "name": READ,
             "title": "Read a memory entry",
             "description": "Read one entry of Construct's memory by its id (from search_memory), \
-    with the entries it owns, such as a person's commitments, and the entries it links to.",
+        with the entries it owns, such as a person's commitments, and the entries it links to.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -161,8 +180,8 @@ fn memory_tools() -> Value {
                 "required": ["id"]
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
-        }
-    ])
+        }),
+    ]
 }
 
 fn result(id: &Value, result: &Value) -> String {
@@ -173,72 +192,99 @@ fn failure(id: &Value, code: i64, message: &str) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string()
 }
 
-/// A tool's answer: the agent's reply as its text (for the chat's tool, the `text` of the reply,
-/// which is the tool's own plain text), or the reason as an error the model reads.
-fn tool_answer(set: Set, reply: Result<String, String>) -> Value {
-    let text = |text: &str, error: bool| json!({ "content": [ { "type": "text", "text": text } ], "isError": error });
-    match reply {
-        Ok(line) => match serde_json::from_str::<Value>(&line) {
-            Ok(value) => match (value["error"].as_str(), set, value["text"].as_str()) {
-                (Some(reason), _, _) => text(reason, true),
-                (None, Set::Chat, Some(plain)) => text(plain, false),
-                (None, Set::Chat, None) => text("the answer of Construct could not be read", true),
-                (None, Set::Memory, _) => text(&line, false),
-            },
-            Err(_) => text("the answer of Construct could not be read", true),
+/// A tool's answer: its text, or the reason as an error the model reads.
+fn tool_answer(answer: Result<String, String>) -> Value {
+    let (text, error) = match answer {
+        Ok(text) => (text, false),
+        Err(reason) => (reason, true),
+    };
+    json!({ "content": [ { "type": "text", "text": text } ], "isError": error })
+}
+
+/// The plan of a call of the memory's own tools, or `None` when `name` is not one of them.
+fn memory_plan(name: &str, arguments: &Value) -> Option<Result<Plan, String>> {
+    let line = match name {
+        SEARCH => match (arguments.as_object(), arguments["query"].as_str()) {
+            (Some(a), Some(query)) => crate::mcp_app::limit(a, MAX_LIMIT).map(|limit| {
+                format!(
+                    "memory-search {}",
+                    json!({ "query": query, "limit": limit })
+                )
+            }),
+            _ => Err("search_memory needs a query".to_owned()),
         },
-        Err(reason) => text(&reason, true),
+        READ => arguments["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("read_memory_entry needs an id".to_owned())
+            .map(|id| format!("memory-entry {}", json!({ "id": id }))),
+        _ => return None,
+    };
+    Some(line.map(Plan::Memory))
+}
+
+/// The plan of a call of the chat's server: `chat-tool-call` of the tool by its name, whose text
+/// is the answer. The agent finds the tool, and the tool reads the arguments and refuses what it
+/// does not take. The memory is the person's own Claude Code's, never the chat's.
+fn chat_plan(name: &str, arguments: &Value) -> Option<Result<Plan, String>> {
+    if name.is_empty() || [SEARCH, READ].contains(&name) {
+        return None;
+    }
+    let arguments = match arguments {
+        Value::Null => json!({}),
+        Value::Object(_) => arguments.clone(),
+        _ => return Some(Err(format!("{name} takes its arguments as an object"))),
+    };
+    let call = json!({ "name": name, "arguments": arguments });
+    Some(Ok(Plan::Text(format!("chat-tool-call {call}"))))
+}
+
+/// Whether the person lets their data be read now: [`MEMORY_OFF`] while collection is off.
+fn collection_on(ask: &dyn Fn(&str) -> Result<String, String>) -> Result<(), String> {
+    let settings: Value =
+        serde_json::from_str(&ask("settings-get")?).map_err(|_| UNREADABLE.to_owned())?;
+    if let Some(reason) = settings["error"].as_str() {
+        return Err(reason.to_owned());
+    }
+    if crate::settings::collection_on_in(&settings) {
+        Ok(())
+    } else {
+        Err(MEMORY_OFF.to_owned())
     }
 }
 
-/// The agent command of a tool call, or why the call is not one.
-fn command(set: Set, params: &Value) -> Result<String, String> {
+/// The answer of a tool call of the server `set`, or why the call is not one. A call that is not
+/// valid is refused before the agent is asked anything.
+fn call(
+    set: Set,
+    params: &Value,
+    ask: &dyn Fn(&str) -> Result<String, String>,
+    calendar: &Calendar,
+) -> Result<Value, String> {
+    let name = params["name"].as_str().unwrap_or_default();
     let arguments = &params["arguments"];
-    match (set, params["name"].as_str()) {
-        // The memory is the person's own Claude Code's, never the chat's.
-        (Set::Chat, Some(SEARCH | READ)) => Err("there is no such tool".to_owned()),
-        (Set::Chat, Some(name)) if !name.is_empty() => {
-            // The agent finds the tool by its name, and the tool reads the arguments and refuses
-            // what it does not take.
-            match arguments {
-                Value::Null => Ok(format!(
-                    "chat-tool-call {}",
-                    json!({ "name": name, "arguments": {} })
-                )),
-                Value::Object(_) => Ok(format!(
-                    "chat-tool-call {}",
-                    json!({ "name": name, "arguments": arguments })
-                )),
-                _ => Err(format!("{name} takes its arguments as an object")),
-            }
+    let plan = match set {
+        Set::Person => {
+            memory_plan(name, arguments).or_else(|| crate::mcp_app::plan(name, arguments, calendar))
         }
-        (Set::Memory, Some(SEARCH)) => {
-            let query = arguments["query"]
-                .as_str()
-                .ok_or("search_memory needs a query")?;
-            let mut request = json!({ "query": query });
-            if let Some(limit) = arguments["limit"].as_u64() {
-                request["limit"] = limit.into();
-            }
-            Ok(format!("memory-search {request}"))
-        }
-        (Set::Memory, Some(READ)) => {
-            let id = arguments["id"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or("read_memory_entry needs an id")?;
-            Ok(format!("memory-entry {}", json!({ "id": id })))
-        }
-        _ => Err("there is no such tool".to_owned()),
+        Set::Chat => chat_plan(name, arguments),
     }
+    .ok_or("there is no such tool")??;
+    let answer = match set {
+        Set::Person => collection_on(ask).and_then(|()| crate::mcp_app::run(plan, ask)),
+        Set::Chat => crate::mcp_app::run(plan, ask),
+    };
+    Ok(tool_answer(answer))
 }
 
 /// The answer to one line from the client of the server `set`, or `None` for a notification, which
-/// has none. `ask` sends a command to the running agent and answers its reply line.
+/// has none. `ask` sends a command to the running agent and answers its reply; `calendar` gives
+/// the days of the Time tracker's periods.
 pub fn answer(
     line: &str,
     set: Set,
     ask: &dyn Fn(&str) -> Result<String, String>,
+    calendar: &Calendar,
 ) -> Option<String> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
         return Some(failure(&Value::Null, -32700, "the line is not JSON"));
@@ -263,7 +309,7 @@ pub fn answer(
                     "capabilities": { "tools": {} },
                     "serverInfo": { "name": SERVER_NAME, "title": "Construct", "version": env!("CARGO_PKG_VERSION") },
                     "instructions": match set {
-                        Set::Memory => INSTRUCTIONS,
+                        Set::Person => INSTRUCTIONS,
                         Set::Chat => CHAT_INSTRUCTIONS,
                     },
                 }),
@@ -274,8 +320,8 @@ pub fn answer(
             Ok(tools) => result(id, &json!({ "tools": tools })),
             Err(reason) => failure(id, -32603, &reason),
         },
-        Some("tools/call") => match command(set, params) {
-            Ok(line) => result(id, &tool_answer(set, ask(&line))),
+        Some("tools/call") => match call(set, params, ask, calendar) {
+            Ok(answer) => result(id, &answer),
             Err(reason) => failure(id, -32602, &reason),
         },
         _ => failure(id, -32601, "the server has no such method"),
@@ -291,13 +337,14 @@ pub fn serve(
     mut output: impl Write,
     set: Set,
     ask: &dyn Fn(&str) -> Result<String, String>,
+    calendar: &Calendar,
 ) -> io::Result<()> {
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(reply) = answer(&line, set, ask) {
+        if let Some(reply) = answer(&line, set, ask, calendar) {
             writeln!(output, "{reply}")?;
             output.flush()?;
         }
@@ -309,18 +356,38 @@ pub fn serve(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::memory_tools::VALUE_CUT;
     use std::sync::Mutex;
 
+    const ON: &str = r#"{"answered":true,"collection":{"enabled":true}}"#;
+
+    fn raw_reply(line: &str, ask: &dyn Fn(&str) -> Result<String, String>) -> Value {
+        serde_json::from_str(&answer(line, Set::Person, ask, &Calendar::default()).unwrap())
+            .unwrap()
+    }
+
+    /// The person's server's answer, with `ask` behind an agent whose collection is on.
     fn reply(line: &str, ask: &dyn Fn(&str) -> Result<String, String>) -> Value {
-        serde_json::from_str(&answer(line, Set::Memory, ask).unwrap()).unwrap()
+        let collecting = |command: &str| {
+            if command == "settings-get" {
+                Ok(ON.to_owned())
+            } else {
+                ask(command)
+            }
+        };
+        raw_reply(line, &collecting)
     }
 
     fn chat_reply(line: &str, ask: &dyn Fn(&str) -> Result<String, String>) -> Value {
-        serde_json::from_str(&answer(line, Set::Chat, ask).unwrap()).unwrap()
+        serde_json::from_str(&answer(line, Set::Chat, ask, &Calendar::default()).unwrap()).unwrap()
     }
 
     fn never(_: &str) -> Result<String, String> {
         panic!("the agent is asked nothing here")
+    }
+
+    fn call_line(name: &str, arguments: &Value) -> String {
+        json!({ "jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": { "name": name, "arguments": arguments } }).to_string()
     }
 
     #[test]
@@ -349,23 +416,42 @@ mod tests {
         assert_eq!(
             answer(
                 r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-                Set::Memory,
-                &never
+                Set::Person,
+                &never,
+                &Calendar::default()
             ),
             None
         );
     }
 
     #[test]
-    fn the_tools_are_the_two_reads() {
-        let got = reply(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, &never);
-        let names: Vec<&str> = got["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, [SEARCH, READ]);
+    fn the_memory_server_lists_the_reads_of_the_memory_and_of_the_app_and_nothing_else() {
+        let got = raw_reply(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, &never);
+        let tools = got["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            [
+                SEARCH,
+                READ,
+                RENDER,
+                "list_time_sessions",
+                "summarize_day",
+                "time_recommendations",
+                "list_suggestions",
+                "read_suggestion",
+                "list_chats",
+                "read_chat"
+            ]
+        );
+        assert!(
+            tools
+                .iter()
+                .all(|t| t["annotations"]["readOnlyHint"] == true)
+        );
+        // The person's own tool is not told of the dashboard file of the app's workspace.
+        let render = tools[2]["description"].as_str().unwrap();
+        assert!(!render.contains("dashboard.md"), "{render}");
     }
 
     #[test]
@@ -428,16 +514,125 @@ mod tests {
 
     #[test]
     fn a_call_without_its_argument_or_of_another_tool_is_refused_without_asking() {
-        let no_query = reply(
+        let no_query = raw_reply(
             r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_memory","arguments":{}}}"#,
             &never,
         );
         assert_eq!(no_query["error"]["code"], -32602);
-        let other = reply(
-            r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"forget","arguments":{}}}"#,
-            &never,
+        // A limit is refused out of the range the schema gives, as the other tools refuse it.
+        for limit in [json!(0), json!(MAX_LIMIT + 1), json!("ten")] {
+            let refused = raw_reply(
+                &call_line(SEARCH, &json!({ "query": "x", "limit": limit })),
+                &never,
+            );
+            assert_eq!(refused["error"]["code"], -32602, "{limit}");
+        }
+        // The commands of the agent that change something are no tools of the server.
+        for name in [
+            "forget",
+            "chat-send",
+            "memory-erase",
+            "suggestion-dismiss",
+            "dashboard-hide",
+        ] {
+            let other = raw_reply(&call_line(name, &json!({})), &never);
+            assert_eq!(other["error"]["code"], -32602, "{name}");
+        }
+    }
+
+    /// A call of each tool of the person's server that it would answer while collection is on.
+    fn every_call() -> Vec<String> {
+        [
+            (SEARCH, json!({ "query": "x" })),
+            (READ, json!({ "id": "p1" })),
+            (RENDER, json!({})),
+            (
+                "list_time_sessions",
+                json!({ "period": "today", "group_by": "project", "group": "x" }),
+            ),
+            ("summarize_day", json!({ "day": "today" })),
+            ("time_recommendations", json!({})),
+            ("list_suggestions", json!({})),
+            ("read_suggestion", json!({ "id": "s1" })),
+            ("list_chats", json!({})),
+            ("read_chat", json!({ "conversation": "c1" })),
+        ]
+        .iter()
+        .map(|(name, arguments)| call_line(name, arguments))
+        .collect()
+    }
+
+    #[test]
+    fn while_collection_is_off_every_tool_answers_that_memory_is_off_and_reads_nothing() {
+        for settings in [
+            r#"{"answered":true,"collection":{"enabled":false}}"#,
+            r#"{"answered":false,"collection":{"enabled":true}}"#,
+        ] {
+            let asked = Mutex::new(Vec::new());
+            let ask = |line: &str| {
+                asked.lock().unwrap().push(line.to_owned());
+                Ok(settings.to_owned())
+            };
+            for call in every_call() {
+                let got = raw_reply(&call, &ask);
+                assert_eq!(got["result"]["isError"], true, "{call}");
+                assert_eq!(got["result"]["content"][0]["text"], MEMORY_OFF, "{call}");
+            }
+            assert!(
+                asked.lock().unwrap().iter().all(|l| l == "settings-get"),
+                "{settings}"
+            );
+        }
+        // An agent that is not running says so, and is asked nothing more.
+        let stopped = raw_reply(&every_call()[0], &|line: &str| {
+            assert_eq!(line, "settings-get");
+            Err("Construct is not running".to_owned())
+        });
+        assert_eq!(
+            stopped["result"]["content"][0]["text"],
+            "Construct is not running"
         );
-        assert_eq!(other["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn a_plain_text_is_cut_to_the_limit_and_a_json_answer_over_it_is_refused() {
+        let long = "t".repeat(MAX_ANSWER + 100);
+        let got = reply(&call_line(RENDER, &json!({})), &|_: &str| {
+            Ok(json!({ "text": long }).to_string())
+        });
+        let text = got["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text.chars().count(), MAX_ANSWER);
+        assert!(text.ends_with(VALUE_CUT));
+        // 100 sessions of 1,000 characters each: no text is cut, the whole is over the limit.
+        let rows: Vec<Value> = (0..100)
+            .map(|i| json!({ "session": i, "project": "p".repeat(1000) }))
+            .collect();
+        let sessions = json!({ "sessions": rows }).to_string();
+        let refused = reply(
+            &call_line(
+                "list_time_sessions",
+                &json!({ "period": "today", "group_by": "project", "group": "p" }),
+            ),
+            &|_: &str| Ok(sessions.clone()),
+        );
+        assert_eq!(refused["result"]["isError"], true);
+        let reason = refused["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(reason.starts_with("the answer is longer"), "{reason}");
+    }
+
+    #[test]
+    fn a_memory_answer_over_the_limit_is_given_whole_as_the_memory_holds_its_own() {
+        // A person with 50 owned entries of 1,500 characters: each text is under the memory's cut.
+        let owned: Vec<Value> = (0..50)
+            .map(|i| json!({ "id": format!("c{i}"), "fields": { "text": "o".repeat(1500) } }))
+            .collect();
+        let entry = json!({ "entry": { "id": "p1" }, "owned": owned }).to_string();
+        assert!(entry.chars().count() > MAX_ANSWER);
+        let got = reply(&call_line(READ, &json!({ "id": "p1" })), &|_: &str| {
+            Ok(entry.clone())
+        });
+        assert_eq!(got["result"]["isError"], false);
+        assert_eq!(got["result"]["content"][0]["text"], entry.as_str());
     }
 
     #[test]
@@ -583,8 +778,21 @@ mod tests {
             &never,
         );
         assert_eq!(chat_asks_memory["error"]["code"], -32602);
-        let memory_asks_render = reply(RENDER_CALL, &never);
-        assert_eq!(memory_asks_render["error"]["code"], -32602);
+        // The person's server serves the chat's render_dashboard by its own read command, once
+        // collection is on, without the token of the chat's commands.
+        let asked = Mutex::new(Vec::new());
+        let memory_asks_render = reply(RENDER_CALL, &|line: &str| {
+            asked.lock().unwrap().push(line.to_owned());
+            Ok(r#"{"text":"Total: 1 h"}"#.to_owned())
+        });
+        assert_eq!(
+            memory_asks_render["result"]["content"][0]["text"],
+            "Total: 1 h"
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [r#"dashboard-render {"group_by":"project","period":"last_week"}"#]
+        );
         // Arguments that are not an object are refused here, before the agent is asked.
         let odd = chat_reply(
             r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"render_dashboard","arguments":"last week"}}"#,
@@ -623,7 +831,14 @@ mod tests {
             "\n"
         );
         let mut out = Vec::new();
-        serve(input.as_bytes(), &mut out, Set::Memory, &never).unwrap();
+        serve(
+            input.as_bytes(),
+            &mut out,
+            Set::Person,
+            &never,
+            &Calendar::default(),
+        )
+        .unwrap();
         let lines: Vec<Value> = String::from_utf8(out)
             .unwrap()
             .lines()

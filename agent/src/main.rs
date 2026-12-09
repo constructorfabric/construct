@@ -12,8 +12,9 @@ commands:
   backfill           send the prompts already collected to Construct (costs a model call each):
                      backfill [--days N] [--limit N] [--dry-run]
   run                run the agent in the foreground (the service runs this)
-  mcp                serve the person's memory to a tool such as Claude Code, as an MCP server
-                     on stdin and stdout; the agent must be running
+  mcp                serve the person's memory, Time tracker, suggestions and chats, read-only, to
+                     a tool such as Claude Code, as an MCP server on stdin and stdout; the agent
+                     must be running
   mcp --chat         serve the Time tracker's tool to the app's own chat on Claude Code, the same
                      way; the app starts it, and a person has no use for it";
 
@@ -1322,13 +1323,14 @@ fn backfill(args: &[String]) -> ExitCode {
     }
 }
 
-/// `mcp`: the MCP server of the person's memory on stdin and stdout, each tool call one command
-/// of the running agent. `mcp --chat` is the server of the app's own chat on Claude Code.
+/// `mcp`: the MCP server of what the person has in the app on stdin and stdout, each tool call
+/// read commands of the running agent. `mcp --chat` is the server of the app's own chat on Claude
+/// Code.
 #[cfg(unix)]
 fn mcp(args: &[String]) -> ExitCode {
     use construct_agent::mcp::Set;
     let set = match args {
-        [] => Set::Memory,
+        [] => Set::Person,
         [flag] if flag == "--chat" => Set::Chat,
         _ => {
             eprintln!("{USAGE}");
@@ -1345,7 +1347,7 @@ fn mcp(args: &[String]) -> ExitCode {
         };
         construct_agent::ipc::socket_path()
             .and_then(|path| {
-                construct_agent::ipc::request(&path, &line, std::time::Duration::from_secs(30))
+                construct_agent::ipc::request_all(&path, &line, std::time::Duration::from_secs(30))
             })
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
@@ -1354,8 +1356,13 @@ fn mcp(args: &[String]) -> ExitCode {
                 _ => format!("Construct did not answer: {e}"),
             })
     };
-    match construct_agent::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), set, &ask)
-    {
+    match construct_agent::mcp::serve(
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+        set,
+        &ask,
+        &construct_agent::chat::dashboard_view::Calendar::default(),
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
