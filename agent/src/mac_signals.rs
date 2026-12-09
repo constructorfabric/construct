@@ -483,6 +483,17 @@ fn this_program_trust() -> Trust {
     trust_from(app.attribute(&AXAttribute::title()).err().as_ref())
 }
 
+/// Whether this program has the Accessibility grant, probed on Finder without asking
+/// the person: `None` when the probe gives no clear answer.
+#[must_use]
+pub fn accessibility_granted() -> Option<bool> {
+    match this_program_trust() {
+        Trust::Trusted => Some(true),
+        Trust::NotTrusted => Some(false),
+        Trust::Unknown => None,
+    }
+}
+
 impl Trust {
     fn from_u8(n: u8) -> Self {
         match n {

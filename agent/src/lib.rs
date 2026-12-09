@@ -5,6 +5,8 @@
 pub mod activity;
 pub mod autostart;
 #[cfg(unix)]
+pub mod ax_tools;
+#[cfg(unix)]
 pub mod browser_endpoint;
 #[cfg(unix)]
 pub mod browser_tabs;
@@ -50,6 +52,8 @@ pub mod host;
 pub mod ipc;
 #[cfg(unix)]
 pub mod looks;
+#[cfg(target_os = "macos")]
+pub mod mac_ax;
 #[cfg(target_os = "macos")]
 pub mod mac_screenshot;
 #[cfg(target_os = "macos")]

@@ -268,6 +268,36 @@ defaults delete cf.construct.browser GlasshouseAllowsCapture; osascript -e 'quit
 
 The app reads the setting once, when it starts, so it is restarted after each line.
 
+## Chat with your other apps (macOS)
+
+On a Mac the chat can read and use the other apps you have open, with no browser extension. It has five
+tools, the same in the chat on your model API and in the chat on Claude Code: `ax_apps` lists the running
+apps and their windows, `ax_read` reads the accessibility tree of a window (one element per line, with a ref,
+its text and what it can do), and `ax_press`, `ax_type` and `ax_scroll` press an element, set the text of a
+field and scroll to an element. They act only through the actions an app offers to accessibility tools: the
+agent sends no key or mouse event. Browsers and Electron apps build their tree when they are asked to, so the
+first read of one takes about a second.
+
+The on and off switch is the Accessibility grant of macOS, the one the window text of the Apps and websites
+collection uses (see [Install from source](#macos-apple-silicon)). With it the chat can read and act in any
+app you have open, and there is no question per action and no list of allowed apps. Without it every tool
+answers that Construct has no Accessibility access and where to give it: the Accessibility row under
+**Settings > Collection > Apps and websites**, or **System Settings > Privacy & Security > Accessibility**.
+What a tool reads from an app reaches the model between marker lines, as data and not as instructions; the
+value of a password field is never read; and a tree that is too long for the model is cut, with a note that
+says where and how to read the rest. Only what the two reading tools return is marked: the web tools of the
+chat and the Browser page's tools are not, and they can steer `ax_press` and `ax_type`, with no question per
+action. `ax_type` sets the whole text of a field, refuses to replace a text longer than a read shows (it can
+add to the end of it instead), and says plainly when it cannot check a write, as in a password field. A ref
+whose element has changed since the read is refused, and so is a job that waited too long: it is not done
+afterwards. Windows (UI Automation) and Linux (AT-SPI) are follow-ups: the tools are not listed there.
+
+On Claude Code the tools reach the model through the agent's socket, which every program of yours can open.
+So the socket serves them to the app's own server of the chat alone: a command has to carry a random token
+that only that server is started with (it is made when the agent starts), and the tools are served only while
+the chat runs on Claude Code. A program that can read the command line or the environment of another one of
+yours can read the token too.
+
 ## Size and memory
 
 Measured on Linux x86_64 with the release build (`make build`): the agent is one 118 MB file, with the
@@ -292,6 +322,7 @@ on if the computer can be lost or shared.
 | Log readers (Claude Code, Codex), settings, model test, chat | yes                  | yes (no database needed) | no: the agent does not start                                           |
 | Embedded PostgreSQL with pgvector                            | yes                  | yes                      | no                                                                     |
 | Construct gear                                               | yes                  | yes                      | no                                                                     |
+| Chat tools for your other apps (Accessibility)               | no                   | yes                      | no                                                                     |
 
 `make smoke` installs the Linux package in a clean Ubuntu 24.04 container and starts it there. Tested on Linux x86_64 (Ubuntu 24.04).
 

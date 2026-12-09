@@ -236,7 +236,6 @@ fn run() -> std::io::Result<()> {
                 construct_agent::chat::dashboard_view::Calendar::default(),
             );
             let server = server
-                .with_render(tool.clone())
                 .with_numbers(numbers)
                 .with_details(construct_agent::dashboard_details::Details::new(
                     activity.clone(),
@@ -253,6 +252,23 @@ fn run() -> std::io::Result<()> {
         Some(suggest) => server.with_suggest(suggest.clone()),
         None => server,
     };
+    // The tools for the other apps open on this computer, where the system has a reader for them:
+    // the chat on the model API has them in its list, and the chat on Claude Code reaches the same
+    // tools, and the Time tracker's, through the agent's socket (`chat-tools`, `chat-tool-call`).
+    let os_tools = construct_agent::ax_tools::host_tools();
+    // The socket is open to every program of the person, and these tools act in their other apps:
+    // the socket serves them to the app's own server of the chat on Claude Code alone (a token that
+    // only it is started with), and only while the chat runs on Claude Code.
+    let on_claude_code = settings.clone();
+    let access = construct_agent::ipc::ToolAccess::random(move || {
+        on_claude_code
+            .as_ref()
+            .is_some_and(|s| s.harness() == construct_agent::settings::Harness::ClaudeCode)
+    });
+    let server = server.with_chat_tools(
+        render_tool.iter().chain(&os_tools).cloned().collect(),
+        access.clone(),
+    );
     let (server, chat, setup) = with_chat(
         with_settings(server, settings.as_ref()),
         settings.as_ref(),
@@ -262,6 +278,8 @@ fn run() -> std::io::Result<()> {
         observer.clone(),
         &activity,
         render_tool,
+        os_tools,
+        &access,
         &model_state,
     );
     if let (Some(phones), Some(chat)) = (&phones, &chat) {
@@ -670,6 +688,8 @@ fn with_chat(
     observer: Option<construct_agent::follow::Observer>,
     activity: &construct_agent::activity::Feed,
     render_tool: Option<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
+    os_tools: Vec<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
+    access: &construct_agent::ipc::ToolAccess,
     model_state: &construct_agent::model::ModelState,
 ) -> (
     construct_agent::ipc::Server,
@@ -680,12 +700,21 @@ fn with_chat(
     let Some(settings) = settings else {
         return (server, None, None);
     };
-    // The chat on Claude Code looks at the Time tracker through this binary as an MCP server, which
-    // asks the agent: it has the tool where there is a dashboard to look at.
-    let claude_app = render_tool
-        .as_ref()
-        .and_then(|_| agent_exe().ok())
-        .map(construct_agent::claude_chat::AppServer::of_this_agent);
+    // The chat on Claude Code has the agent's tools (the Time tracker, the other apps) through this
+    // binary as an MCP server, which asks the agent: it has the server where there is a tool.
+    let listed: Vec<String> = render_tool
+        .iter()
+        .chain(&os_tools)
+        .map(|tool| tool.name().to_owned())
+        .collect();
+    let claude_app = (!listed.is_empty())
+        .then(|| agent_exe().ok())
+        .flatten()
+        .map(|exe| {
+            construct_agent::claude_chat::AppServer::of_this_agent(exe)
+                .with_token(access.token())
+                .with_listed(listed)
+        });
     let chat = construct_agent::records::data_dir()
         .map_err(|e| e.to_string())
         .and_then(|dir| {
@@ -714,7 +743,12 @@ fn with_chat(
                             construct_agent::chat::pm::sessions_of(activity, handle),
                         )
                     });
-                    with_file_tools(chat, &dir, render_tool, pm)
+                    with_file_tools(
+                        chat,
+                        &dir,
+                        render_tool,
+                        pm.into_iter().chain(os_tools).collect(),
+                    )
                 })
                 .map(|chat| match observer {
                     Some(observer) => chat.with_observer(observer),
@@ -794,7 +828,7 @@ fn with_file_tools(
     chat: construct_agent::chat::Chat,
     dir: &std::path::Path,
     render_tool: Option<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
-    pm_tools: Vec<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
+    more_tools: Vec<std::sync::Arc<dyn construct_agent::chat::tool::ChatTool>>,
 ) -> construct_agent::chat::Chat {
     use construct_agent::chat::tool::{chat_list, setup_list};
     let workspace = match construct_agent::workspace::Workspace::open(dir) {
@@ -805,7 +839,7 @@ fn with_file_tools(
         }
     };
     // The names, texts and order of the tools are in the tool file, read here once; the PM's tools
-    // (`chat::pm`) carry their own and follow them.
+    // (`chat::pm`) and the tools for the other apps (`ax_tools`) carry their own and follow them.
     let render = render_tool.is_some();
     let setup = setup_list(
         construct_agent::chat::tool::setup_tools(&workspace, render_tool.clone()),
@@ -819,7 +853,7 @@ fn with_file_tools(
         construct_agent::chat::tool::standard_tools(&workspace, render_tool),
         render,
     )
-    .and_then(|tools| tools.extended(pm_tools).map_err(|e| e.to_string()))
+    .and_then(|tools| tools.extended(more_tools).map_err(|e| e.to_string()))
     {
         Ok(tools) => chat.with_tools(tools),
         Err(e) => tool_file_refused(&e),
@@ -1301,10 +1335,17 @@ fn mcp(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // The server of the chat is started with the token the agent wants in each of its commands.
+    let token = (set == Set::Chat)
+        .then(|| std::env::var(construct_agent::mcp::TOKEN_VAR).unwrap_or_default());
     let ask = |line: &str| {
+        let line = match &token {
+            Some(token) => construct_agent::mcp::with_token(line, token),
+            None => line.to_owned(),
+        };
         construct_agent::ipc::socket_path()
             .and_then(|path| {
-                construct_agent::ipc::request(&path, line, std::time::Duration::from_secs(30))
+                construct_agent::ipc::request(&path, &line, std::time::Duration::from_secs(30))
             })
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {

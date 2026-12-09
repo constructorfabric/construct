@@ -48,7 +48,7 @@ use crate::window_walk::{Bounds, CutNotice, Frame, MAX_ELEMENTS, Node, walk};
 const WALK_BUDGET: Duration = Duration::from_millis(1_500);
 
 /// How long a process is given to build its tree after it was asked to.
-const TREE_WAIT: Duration = Duration::from_millis(1_000);
+pub(crate) const TREE_WAIT: Duration = Duration::from_millis(1_000);
 /// How many processes are remembered as asked: a process that is gone is asked again if its number
 /// comes back, which only costs the wait once more.
 const MAX_ASKED: usize = 512;
@@ -86,7 +86,7 @@ impl MacWindowText {
 
 /// Asks an application to build its accessibility tree: the two attributes that web engines take
 /// for that. A refusal (an application that has no such attribute) is no failure.
-fn ask_for_the_tree(app: &AXUIElement) {
+pub(crate) fn ask_for_the_tree(app: &AXUIElement) {
     for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
         let attribute = AXAttribute::new(&CFString::from_static_string(name));
         let _ = app.set_attribute(&attribute, CFBoolean::true_value().as_CFType());

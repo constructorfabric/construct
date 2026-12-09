@@ -77,6 +77,17 @@ call `mcp__construct__render_dashboard` with no arguments after the change, and 
 that the change is made. ",
     chat_core::instruction_language!(),
 );
+/// [`CHAT_PROMPT`] for a session whose server lists no `render_dashboard` (the agent has no dashboard):
+/// no sentence about the Time tracker's tool, which is not there to be called.
+const CHAT_PROMPT_NO_DASHBOARD: &str = concat!(
+    chat_core::instruction_lead_in!(),
+    "Your working folder is the person's workspace folder, and the files in it are text: you work in it with `Glob`, `Read`, \
+`Write` and `Edit`. ",
+    chat_core::instruction_errors!(),
+    chat_core::instruction_know_about!(),
+    "You have no tool for the person's time, so when they ask where it went, say that the time is not known. ",
+    chat_core::instruction_language!(),
+);
 
 /// What `claude` may do in the folder of a session: the tools it has, the ones of them it may use
 /// there, and the tools it may not use in some of its subfolders. [`DENIED_TOOLS`] stay denied
@@ -98,6 +109,8 @@ pub(crate) struct Rules {
     /// What every message of the session carries in a note of the app (see [`content`]). It names
     /// the tools above, so it is given only with the server.
     pub(crate) prompt: &'static str,
+    /// What `prompt` is for a session whose server lists no `render_dashboard`, which the prompt names.
+    pub(crate) prompt_no_dashboard: &'static str,
     /// Tools besides the files' that are allowed as they are named (a bare name, or an MCP server
     /// by its name), and that the deny list does not name.
     pub(crate) also_allowed: &'static [&'static str],
@@ -112,8 +125,10 @@ pub(crate) struct Rules {
 }
 
 /// The chat's rules: it finds, reads and writes the files of the workspace folder, never touches
-/// its own settings folder there, and looks at the Time tracker through the app's server. It has
-/// no tool to search for tools: the app's tool is there from the start.
+/// its own settings folder there, and looks at the Time tracker and the other apps of the computer
+/// through the app's server. It has no tool to search for tools: the app's tools are there from the
+/// start. The tools for the other apps are named here although the server lists them only where the
+/// system has a reader for them (a Mac, with the Accessibility grant to use them).
 pub(crate) const CHAT_RULES: Rules = Rules {
     // The web tools are Claude Code's own, kept for the chat.
     tools: &[
@@ -127,8 +142,16 @@ pub(crate) const CHAT_RULES: Rules = Rules {
     ],
     allowed: &["Read", "Edit", "Write"],
     denied: &[(".claude", &["Read", "Edit", "Write"])],
-    app_tools: &[crate::mcp::RENDER],
+    app_tools: &[
+        crate::mcp::RENDER,
+        crate::ax_tools::APPS,
+        crate::ax_tools::READ,
+        crate::ax_tools::PRESS,
+        crate::ax_tools::TYPE,
+        crate::ax_tools::SCROLL,
+    ],
     prompt: CHAT_PROMPT,
+    prompt_no_dashboard: CHAT_PROMPT_NO_DASHBOARD,
     // The Chrome integration of Claude Code, which drives the person's own Chrome when they ask.
     also_allowed: &["WebSearch", "WebFetch", CLAUDE_IN_CHROME],
     keeps_the_persons_setup: true,
@@ -142,6 +165,17 @@ const CLAUDE_IN_CHROME: &str = "mcp__claude-in-chrome";
 /// that is slow or gone does not hold up every message of the chat.
 const MCP_WAIT_MS: &str = "8000";
 
+/// The token the app's server of a session is started with (see `ipc::ToolAccess`). It is never
+/// shown in a log: the type has no text of it to print.
+#[derive(Clone)]
+struct Token(String);
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Token(..)")
+    }
+}
+
 /// The app's own MCP server of a session: this program, started by `claude` as `mcp --chat`.
 #[derive(Clone, Debug)]
 pub struct AppServer {
@@ -149,9 +183,23 @@ pub struct AppServer {
     /// Where the runtime directory of the agent's socket is, which the server needs to find the
     /// agent: `claude` may start it with none of this process's environment.
     runtime_dir: Option<PathBuf>,
+    /// What the server shows the agent with every call: the agent serves no tool without it.
+    token: Token,
+    /// The names of the tools the agent lists (see `chat-tools`), when it is known which: the
+    /// session is allowed, and told of, only these. `None` is every tool the rules name.
+    listed: Option<Vec<String>>,
 }
 
 impl AppServer {
+    /// A token of this server alone, as long as its guess is hopeless.
+    fn fresh_token() -> Token {
+        Token(format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        ))
+    }
+
     /// The server of the agent whose binary is `exe`, which finds the agent where this process
     /// has its socket.
     #[must_use]
@@ -159,6 +207,8 @@ impl AppServer {
         Self {
             exe,
             runtime_dir: crate::ipc::absolute_env_path(crate::ipc::RUNTIME_VAR),
+            token: Self::fresh_token(),
+            listed: None,
         }
     }
 
@@ -169,20 +219,53 @@ impl AppServer {
         Self {
             exe,
             runtime_dir: Some(runtime_dir),
+            token: Self::fresh_token(),
+            listed: None,
         }
+    }
+
+    /// The server that shows `token`, the one the agent's `ToolAccess` has, to the agent.
+    #[must_use]
+    pub fn with_token(mut self, token: &str) -> Self {
+        self.token = Token(token.to_owned());
+        self
+    }
+
+    /// The server of an agent that lists the tools `names` and no other: the session is allowed
+    /// and told of those of the rules' tools that are among them.
+    #[must_use]
+    pub fn with_listed(mut self, names: Vec<String>) -> Self {
+        self.listed = Some(names);
+        self
+    }
+
+    /// Whether the session may have the tool `name` of the server: the agent lists it, or it is
+    /// not known what the agent lists.
+    fn lists(&self, name: &str) -> bool {
+        self.listed
+            .as_ref()
+            .is_none_or(|listed| listed.iter().any(|listed| listed == name))
     }
 
     /// The entry of the app's server in `--mcp-config`.
     fn entry(&self) -> serde_json::Value {
-        let mut server = json!({
+        let mut env = serde_json::Map::new();
+        env.insert(
+            crate::mcp::TOKEN_VAR.to_owned(),
+            self.token.0.clone().into(),
+        );
+        if let Some(dir) = &self.runtime_dir {
+            env.insert(
+                crate::ipc::RUNTIME_VAR.to_owned(),
+                dir.to_string_lossy().into_owned().into(),
+            );
+        }
+        json!({
             "type": "stdio",
             "command": self.exe.to_string_lossy(),
             "args": ["mcp", "--chat"],
-        });
-        if let Some(dir) = &self.runtime_dir {
-            server["env"] = json!({ crate::ipc::RUNTIME_VAR: dir.to_string_lossy() });
-        }
-        server
+            "env": env,
+        })
     }
 }
 
@@ -274,10 +357,15 @@ impl ClaudeSession {
     /// The note every message of a turn carries: the rules' prompt, when the session has the
     /// server whose tools it names, and none otherwise.
     fn standing(&self) -> &'static str {
-        if self.app.is_some() && !self.rules.app_tools.is_empty() {
-            self.rules.prompt
-        } else {
-            ""
+        match &self.app {
+            Some(app) if !self.rules.app_tools.is_empty() => {
+                if app.lists(crate::mcp::RENDER) {
+                    self.rules.prompt
+                } else {
+                    self.rules.prompt_no_dashboard
+                }
+            }
+            _ => "",
         }
     }
 
@@ -764,8 +852,8 @@ fn arguments(
     // The tools of the app's server are allowed by name, and only with the server.
     let app = app.filter(|_| !rules.app_tools.is_empty());
     let mut allowed = list(rules.allowed, &format!("//{base}/**"));
-    if app.is_some() {
-        for tool in rules.app_tools {
+    if let Some(app) = app {
+        for tool in rules.app_tools.iter().filter(|tool| app.lists(tool)) {
             allowed.push(',');
             allowed.push_str(&crate::mcp::claude_name(tool));
         }
@@ -1144,7 +1232,8 @@ mod tests {
         let app = AppServer::with_runtime_dir(
             PathBuf::from("/Apps/Construct Browser.app/agent"),
             PathBuf::from("/run/u"),
-        );
+        )
+        .with_token("t0k3n");
         let browser = Live {
             server: json!({ "type": "stdio", "command": "/opt/homebrew/bin/npx", "args": ["-y"] }),
             active: None,
@@ -1157,7 +1246,9 @@ mod tests {
         assert_eq!(
             value("--allowedTools"),
             "Read(//w/space/**),Edit(//w/space/**),Write(//w/space/**),\
-             mcp__construct__render_dashboard,WebSearch,WebFetch,mcp__claude-in-chrome,mcp__construct_browser"
+             mcp__construct__render_dashboard,mcp__construct__ax_apps,mcp__construct__ax_read,\
+             mcp__construct__ax_press,mcp__construct__ax_type,mcp__construct__ax_scroll,\
+             WebSearch,WebFetch,mcp__claude-in-chrome,mcp__construct_browser"
         );
         assert_eq!(
             value("--tools"),
@@ -1184,7 +1275,10 @@ mod tests {
                     "type": "stdio",
                     "command": "/Apps/Construct Browser.app/agent",
                     "args": ["mcp", "--chat"],
-                    "env": { crate::ipc::RUNTIME_VAR: "/run/u" },
+                    "env": {
+                        crate::ipc::RUNTIME_VAR: "/run/u",
+                        crate::mcp::TOKEN_VAR: "t0k3n",
+                    },
                 },
                 "construct_browser": browser.server,
             } })
@@ -1214,6 +1308,43 @@ mod tests {
             arguments(root, &setup, None, Some(&browser), false, "s-1"),
             arguments(root, &setup, None, None, false, "s-1")
         );
+    }
+
+    /// The tokens of two servers differ, and neither is shown by the text of the server (a log of
+    /// the arguments or of the server must not carry it).
+    #[test]
+    fn each_server_has_a_token_of_its_own_that_no_text_of_it_shows() {
+        let one = AppServer::with_runtime_dir(PathBuf::from("/a"), PathBuf::from("/r"));
+        let other = AppServer::with_runtime_dir(PathBuf::from("/a"), PathBuf::from("/r"));
+        let token = |app: &AppServer| app.entry()["env"][crate::mcp::TOKEN_VAR].clone();
+        assert!(token(&one).as_str().unwrap().len() >= 64);
+        assert_ne!(token(&one), token(&other));
+        assert!(!format!("{one:?}").contains(token(&one).as_str().unwrap()));
+    }
+
+    /// The tools the session is allowed and told of are those the agent lists: with no dashboard
+    /// the Time tracker's tool is not allowed, and the note does not name it.
+    #[test]
+    fn a_session_is_allowed_and_told_of_the_tools_the_agent_lists_only() {
+        let root = Path::new("/w/space");
+        let only_apps = AppServer::with_runtime_dir(PathBuf::from("/a"), PathBuf::from("/r"))
+            .with_listed(vec!["ax_apps".to_owned(), "ax_read".to_owned()]);
+        let args = arguments(root, &CHAT_RULES, Some(&only_apps), None, false, "s");
+        let allowed = &args[args.iter().position(|a| a == "--allowedTools").unwrap() + 1];
+        assert!(allowed.contains("mcp__construct__ax_apps"), "{allowed}");
+        assert!(allowed.contains("mcp__construct__ax_read"), "{allowed}");
+        assert!(!allowed.contains("render_dashboard"), "{allowed}");
+        assert!(!allowed.contains("ax_press"), "{allowed}");
+        let session =
+            ClaudeSession::new(PathBuf::from("/w"), CHAT_RULES).with_app_server(only_apps);
+        assert_eq!(session.standing(), CHAT_PROMPT_NO_DASHBOARD);
+        assert!(!CHAT_PROMPT_NO_DASHBOARD.contains("render_dashboard"));
+        assert!(!CHAT_PROMPT_NO_DASHBOARD.contains("activity.json"));
+        let with_dashboard = AppServer::with_runtime_dir(PathBuf::from("/a"), PathBuf::from("/r"))
+            .with_listed(vec!["render_dashboard".to_owned()]);
+        let session =
+            ClaudeSession::new(PathBuf::from("/w"), CHAT_RULES).with_app_server(with_dashboard);
+        assert_eq!(session.standing(), CHAT_PROMPT);
     }
 
     /// The tools the chat has are the few it needs: not a tool of a Claude Code that is newer
@@ -1269,6 +1400,7 @@ mod tests {
         let rules = Rules {
             app_tools: &[],
             prompt: "",
+            prompt_no_dashboard: "",
             ..CHAT_RULES
         };
         let app = AppServer::with_runtime_dir(PathBuf::from("/a"), PathBuf::from("/r"));
@@ -1408,6 +1540,7 @@ mod tests {
         let none = Rules {
             app_tools: &[],
             prompt: "",
+            prompt_no_dashboard: "",
             ..CHAT_RULES
         };
         let setup = ClaudeSession::new(PathBuf::from("/w"), none).with_app_server(app);

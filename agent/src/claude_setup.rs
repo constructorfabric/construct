@@ -31,6 +31,7 @@ const SETUP_RULES: Rules = Rules {
     // The app checks its files after each turn: it has no tool of the app's server.
     app_tools: &[],
     prompt: "",
+    prompt_no_dashboard: "",
     also_allowed: &[],
     keeps_the_persons_setup: false,
     browser: false,
