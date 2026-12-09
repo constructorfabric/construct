@@ -154,11 +154,14 @@ fn run() -> std::io::Result<()> {
         )),
         None => server,
     };
-    // Claude Code and the Claude app start this binary as the server of the person's memory.
+    // Claude Code, the Claude app and Codex start this binary as the server of the person's memory.
     let server = match agent_exe() {
         Ok(exe) => {
             // `agent_exe` answers only a path that is valid UTF-8.
             let exe = exe.to_string_lossy().into_owned();
+            let server = server.with_codex_memory(
+                construct_agent::codex_mcp::CodexMemory::of_this_agent(exe.clone()),
+            );
             let server = match std::env::home_dir() {
                 Some(home) => server.with_claude_app_memory(
                     construct_agent::claude_app_mcp::ClaudeAppMemory::of_this_agent(

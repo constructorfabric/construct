@@ -2,44 +2,53 @@ import { Alert, Button } from '@gears-frontx/ui-kit';
 import { Plug, Unplug } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { ClaudeMemoryResult, ClaudeTarget } from '../claude-memory-protocol';
+import type { MemoryClientResult, MemoryClient } from '../memory-client-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
 
 const texts = {
-  code: {
+  'claude-code': {
     id: 'claude-memory',
-    title: 'ClaudeMemory.Code.Title',
-    description: 'ClaudeMemory.Code.Description',
-    connect: 'ClaudeMemory.Code.Connect',
-    connected: 'ClaudeMemory.Code.Connected',
-    notInstalled: 'ClaudeMemory.Code.NotInstalled',
-    failed: 'ClaudeMemory.Code.Failed',
+    title: 'MemoryClient.ClaudeCode.Title',
+    description: 'MemoryClient.ClaudeCode.Description',
+    connect: 'MemoryClient.ClaudeCode.Connect',
+    connected: 'MemoryClient.ClaudeCode.Connected',
+    notInstalled: 'MemoryClient.ClaudeCode.NotInstalled',
+    failed: 'MemoryClient.ClaudeCode.Failed',
   },
-  app: {
+  'claude-app': {
     id: 'claude-app-memory',
-    title: 'ClaudeMemory.App.Title',
-    description: 'ClaudeMemory.App.Description',
-    connect: 'ClaudeMemory.App.Connect',
-    connected: 'ClaudeMemory.App.Connected',
-    notInstalled: 'ClaudeMemory.App.NotInstalled',
-    failed: 'ClaudeMemory.App.Failed',
+    title: 'MemoryClient.ClaudeApp.Title',
+    description: 'MemoryClient.ClaudeApp.Description',
+    connect: 'MemoryClient.ClaudeApp.Connect',
+    connected: 'MemoryClient.ClaudeApp.Connected',
+    notInstalled: 'MemoryClient.ClaudeApp.NotInstalled',
+    failed: 'MemoryClient.ClaudeApp.Failed',
+  },
+  codex: {
+    id: 'codex-memory',
+    title: 'MemoryClient.Codex.Title',
+    description: 'MemoryClient.Codex.Description',
+    connect: 'MemoryClient.Codex.Connect',
+    connected: 'MemoryClient.Codex.Connected',
+    notInstalled: 'MemoryClient.Codex.NotInstalled',
+    failed: 'MemoryClient.Codex.Failed',
   },
 } as const;
 
 /**
- * Construct's memory in the person's own Claude Code or Claude app: one button makes Construct one
- * of its MCP servers, and the same place takes it out.
+ * Construct's memory in the person's own Claude Code, Claude app or Codex: one button makes
+ * Construct one of its MCP servers, and the same place takes it out.
  */
-export function ClaudeMemorySection({ target }: { readonly target: ClaudeTarget }): ReactNode {
-  const [result, setResult] = useState<ClaudeMemoryResult | null>(null);
+export function MemoryClientSection({ target }: { readonly target: MemoryClient }): ReactNode {
+  const [result, setResult] = useState<MemoryClientResult | null>(null);
   const [pending, setPending] = useState<'connect' | 'disconnect' | null>(null);
   const text = texts[target];
 
   useEffect(() => {
     let cancelled = false;
-    void window.constructAgent.getClaudeMemory(target).then((read) => {
+    void window.constructAgent.getMemoryClient(target).then((read) => {
       if (!cancelled) {
         setResult(read);
       }
@@ -53,8 +62,8 @@ export function ClaudeMemorySection({ target }: { readonly target: ClaudeTarget 
     setPending(kind);
     const call =
       kind === 'connect'
-        ? window.constructAgent.connectClaudeMemory(target)
-        : window.constructAgent.disconnectClaudeMemory(target);
+        ? window.constructAgent.connectMemoryClient(target)
+        : window.constructAgent.disconnectMemoryClient(target);
     void call.then((answer) => {
       setResult(answer);
       setPending(null);
@@ -89,7 +98,7 @@ export function ClaudeMemorySection({ target }: { readonly target: ClaudeTarget 
               act('disconnect');
             }}
           >
-            {t('ClaudeMemory.Disconnect')}
+            {t('MemoryClient.Disconnect')}
           </Button>
         ) : (
           <Button

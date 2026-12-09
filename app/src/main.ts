@@ -69,12 +69,12 @@ import {
   SUGGESTIONS_REPLY_CHANNEL,
   SUGGESTIONS_TIME_CARD_CHANNEL,
 } from './suggestions-protocol';
-import { createClaudeMemoryHandlers } from './claude-memory-calls';
+import { createMemoryClientHandlers } from './memory-client-calls';
 import {
-  CLAUDE_MEMORY_CONNECT_CHANNEL,
-  CLAUDE_MEMORY_DISCONNECT_CHANNEL,
-  CLAUDE_MEMORY_GET_CHANNEL,
-} from './claude-memory-protocol';
+  MEMORY_CLIENT_CONNECT_CHANNEL,
+  MEMORY_CLIENT_DISCONNECT_CHANNEL,
+  MEMORY_CLIENT_GET_CHANNEL,
+} from './memory-client-protocol';
 import { createDashboardSetupHandlers } from './dashboard-setup-calls';
 import {
   SETUP_CANCEL_CHANNEL,
@@ -404,18 +404,18 @@ function startApp(): void {
     ipcMain.handle(MEMORY_ERASING_CHANNEL, () => memory.erasing());
     ipcMain.handle(MEMORY_MATCH_CHANNEL, (_event, request: unknown) => memory.match(request));
     const setup = createDashboardSetupHandlers({ env: process.env, platform: process.platform });
-    const claudeMemory = createClaudeMemoryHandlers({
+    const memoryClients = createMemoryClientHandlers({
       env: process.env,
       platform: process.platform,
     });
-    ipcMain.handle(CLAUDE_MEMORY_GET_CHANNEL, (_event, target: unknown) =>
-      claudeMemory.get(target),
+    ipcMain.handle(MEMORY_CLIENT_GET_CHANNEL, (_event, target: unknown) =>
+      memoryClients.get(target),
     );
-    ipcMain.handle(CLAUDE_MEMORY_CONNECT_CHANNEL, (_event, target: unknown) =>
-      claudeMemory.connect(target),
+    ipcMain.handle(MEMORY_CLIENT_CONNECT_CHANNEL, (_event, target: unknown) =>
+      memoryClients.connect(target),
     );
-    ipcMain.handle(CLAUDE_MEMORY_DISCONNECT_CHANNEL, (_event, target: unknown) =>
-      claudeMemory.disconnect(target),
+    ipcMain.handle(MEMORY_CLIENT_DISCONNECT_CHANNEL, (_event, target: unknown) =>
+      memoryClients.disconnect(target),
     );
     const suggestions = createSuggestionsHandlers(
       { env: process.env, platform: process.platform },

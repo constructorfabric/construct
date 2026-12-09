@@ -3,7 +3,7 @@ import { isHarness } from './agent-settings';
 import type { Harness, ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
 import type { BrowserChatApi } from './browser-chat-protocol';
-import type { ClaudeMemoryApi } from './claude-memory-protocol';
+import type { MemoryClientApi } from './memory-client-protocol';
 import type { DashboardApi } from './dashboard-protocol';
 import type { GlasshouseApi } from './glasshouse';
 import type { LinkPanelApi } from './link-panel';
@@ -115,7 +115,7 @@ export type AgentStatus =
 export type ConstructAgentApi = ModelSettingsApi &
   BrowserChatApi &
   ChatApi &
-  ClaudeMemoryApi &
+  MemoryClientApi &
   DashboardApi &
   DashboardSetupApi &
   ExternalApi &

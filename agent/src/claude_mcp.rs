@@ -19,7 +19,7 @@ use crate::mcp::SERVER_NAME;
 /// The limit for one call of `claude mcp`: `get` starts the server to see that it answers.
 const CALL_LIMIT: Duration = Duration::from_secs(15);
 
-/// Where the agent is in the person's Claude Code or Claude app.
+/// Where the agent is in the person's Claude Code, Claude app or Codex.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Connected,
