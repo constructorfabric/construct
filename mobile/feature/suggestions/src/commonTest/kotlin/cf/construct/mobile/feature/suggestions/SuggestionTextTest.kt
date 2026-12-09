@@ -168,4 +168,23 @@ class SuggestionTextTest {
         assertEquals(emptyList(), cardOf(all, now, zone).timeLines)
         assertEquals("", cardOf(all, now, zone).timeNote)
     }
+
+    @Test
+    fun namesTheThreeListsAndSaysWhatEachOneIsWhenItIsEmpty() {
+        assertEquals(listOf("New", "In progress", "Done"), SuggestionGroup.entries.map(::groupLabel))
+        assertEquals(
+            listOf("Nothing new", "Nothing in progress", "Nothing done yet"),
+            SuggestionGroup.entries.map(::emptyText),
+        )
+    }
+
+    @Test
+    fun aCardTheComputerShortenedSaysSoAndOneItSentWholeDoesNot() {
+        assertEquals(false, cardOf(suggestion(), now, zone).cut)
+        assertEquals(true, cardOf(suggestion().copy(cut = true), now, zone).cut)
+        assertEquals(
+            "The computer shortened this card to send it, so some of it is missing.",
+            CUT_NOTE,
+        )
+    }
 }

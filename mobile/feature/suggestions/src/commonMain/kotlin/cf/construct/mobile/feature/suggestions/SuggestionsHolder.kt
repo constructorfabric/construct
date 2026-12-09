@@ -23,8 +23,10 @@ import kotlin.time.Instant
  * computer, so it works with the computer off. It is plain common Kotlin with no Android type.
  *
  * The copy is watched, so a sync shows by itself: a suggestion the computer closed moves to Done, one it dismissed
- * leaves the lists, and a card open on a suggestion that left closes by itself. Call [refresh] and run [scope] on one
- * thread, the main one, as the other holders: a refresh starts the watch again and drops the one before it.
+ * leaves the lists, and a card open on a suggestion that left closes by itself. A read that fails keeps the last lists
+ * on screen, and they go on answering the person's choices. Call [refresh] and run [scope] on one thread, the main
+ * one, as the other holders: a refresh starts the watch again, which words the times again for the time now, and
+ * drops the one before it.
  *
  * @param now the time, for "2 h ago".
  * @param zone the time zone of the phone, for "Yesterday".
@@ -75,8 +77,15 @@ class SuggestionsHolder(
                             show(read.value, chosen)
                         }
 
+                        // What the copy gave last stays on screen and follows what the person chooses, with the
+                        // reason beside it. A first read that failed has nothing to show but its reason.
                         is Outcome.Failed -> {
-                            mutableState.update { it.copy(loading = false, failure = read.error) }
+                            val last = held
+                            if (last != null) {
+                                show(last, chosen, read.error)
+                            } else {
+                                mutableState.update { it.copy(loading = false, failure = read.error) }
+                            }
                         }
                     }
                 }
@@ -99,6 +108,7 @@ class SuggestionsHolder(
     private fun show(
         suggestions: List<Suggestion>,
         chosen: Choice,
+        failure: String? = null,
     ) {
         val at = now()
         val where = zone()
@@ -108,7 +118,7 @@ class SuggestionsHolder(
         mutableState.value =
             SuggestionsState(
                 loading = false,
-                failure = null,
+                failure = failure,
                 read = true,
                 group = chosen.group,
                 rows = suggestions.inGroup(chosen.group).map { rowOf(it, at, where) },

@@ -65,11 +65,7 @@ fun SuggestionsScreen(
 
             // A first read that failed has nothing to show but its reason, above.
             state.read && state.total == 0 -> {
-                EmptyState(
-                    "No suggestions",
-                    "When someone asks you for something, or you say you will do it, Construct shows it here " +
-                        "with what it can do about it.",
-                )
+                EmptyState(NO_SUGGESTIONS_TITLE, NO_SUGGESTIONS_TEXT)
             }
 
             state.read -> {
@@ -146,20 +142,6 @@ private fun SuggestionsState.countOf(group: SuggestionGroup): Int =
         SuggestionGroup.NEW -> newCount
         SuggestionGroup.IN_PROGRESS -> inProgressCount
         SuggestionGroup.DONE -> doneCount
-    }
-
-internal fun groupLabel(group: SuggestionGroup): String =
-    when (group) {
-        SuggestionGroup.NEW -> "New"
-        SuggestionGroup.IN_PROGRESS -> "In progress"
-        SuggestionGroup.DONE -> "Done"
-    }
-
-private fun emptyText(group: SuggestionGroup): String =
-    when (group) {
-        SuggestionGroup.NEW -> "Nothing new"
-        SuggestionGroup.IN_PROGRESS -> "Nothing in progress"
-        SuggestionGroup.DONE -> "Nothing done yet"
     }
 
 /** The tone of the badge of a note: a run in progress is information, a run that did not log it all is a warning. */

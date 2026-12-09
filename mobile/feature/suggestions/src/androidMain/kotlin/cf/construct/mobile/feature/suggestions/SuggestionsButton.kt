@@ -6,9 +6,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.designsystem.Badge
 import cf.construct.mobile.core.designsystem.DesignIconButton
+import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.designsystem.Tone
 
 /**
@@ -27,7 +29,8 @@ fun SuggestionsButton(
         if (newCount > 0) {
             Badge(
                 text = if (newCount > MAX_SHOWN) "$MAX_SHOWN+" else newCount.toString(),
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp),
+                // The number is in the name of the button, so the badge is not read a second time.
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = Spacing.XS.dp).clearAndSetSemantics {},
                 tone = Tone.Primary,
                 compact = true,
             )

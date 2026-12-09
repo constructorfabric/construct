@@ -33,7 +33,7 @@ class SuggestionsHolderTest {
         override val suggestions: Flow<Outcome<List<Suggestion>>> = list
     }
 
-    private val now = Instant.parse("2026-01-03T10:40:00Z")
+    private var now = Instant.parse("2026-01-03T10:40:00Z")
 
     private fun TestScope.copy() = Copy(FakeConstruct(backgroundScope))
 
@@ -223,6 +223,100 @@ class SuggestionsHolderTest {
             copy.list.value = Outcome.Ok(SuggestionSample.all)
             runCurrent()
             assertNull(holder.state.value.failure)
+        }
+
+    @Test
+    fun afterAFailedReadTheListsStillAnswerTheChoicesOfThePerson() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+            copy.list.value = Outcome.Failed("the copy could not be read")
+            runCurrent()
+
+            holder.showGroup(SuggestionGroup.IN_PROGRESS)
+            runCurrent()
+            assertEquals("the copy could not be read", holder.state.value.failure)
+            assertEquals(SuggestionGroup.IN_PROGRESS, holder.state.value.group)
+            val working = holder.state.value.rows
+            assertEquals("s-invoice", working.single().id)
+
+            holder.open("s-invoice")
+            runCurrent()
+            assertEquals("the copy could not be read", holder.state.value.failure)
+            assertEquals("s-invoice", assertNotNull(holder.state.value.card).id)
+
+            holder.closeCard()
+            runCurrent()
+            assertNull(holder.state.value.card)
+            assertEquals("the copy could not be read", holder.state.value.failure)
+        }
+
+    @Test
+    fun aCardThatIsOpenWhenAReadFailsStaysOpenBesideTheReason() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+
+            copy.list.value = Outcome.Failed("the copy could not be read")
+            runCurrent()
+
+            val state = holder.state.value
+            assertEquals("the copy could not be read", state.failure)
+            assertEquals("s-pricing", assertNotNull(state.card).id)
+            assertEquals(listOf(1, 1, 1), listOf(state.newCount, state.inProgressCount, state.doneCount))
+        }
+
+    @Test
+    fun aFirstReadThatFailsShowsItsReasonAndNothingElseUntilTheNextReadWorks() =
+        runTest {
+            val copy = copy()
+            copy.list.value = Outcome.Failed("the copy could not be read")
+            val holder = holder(copy)
+            runCurrent()
+
+            val failed = holder.state.value
+            assertEquals("the copy could not be read", failed.failure)
+            assertFalse(failed.loading)
+            assertFalse(failed.read)
+            assertEquals(0, failed.total)
+            assertTrue(failed.rows.isEmpty())
+
+            // A card cannot be opened on a copy that was never read.
+            holder.open("s-pricing")
+            runCurrent()
+            assertNull(holder.state.value.card)
+
+            copy.list.value = Outcome.Ok(SuggestionSample.all)
+            runCurrent()
+            val read = holder.state.value
+            assertNull(read.failure)
+            assertTrue(read.read)
+            assertEquals(3, read.total)
+        }
+
+    @Test
+    fun refreshAfterAFailureClearsItAndWordsTheTimesAgainForTheClockNow() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+            copy.list.value = Outcome.Failed("the copy could not be read")
+            runCurrent()
+            val before = holder.state.value.rows
+            assertEquals("Seen in Slack, 2 h ago", before.single().where)
+
+            now = Instant.parse("2026-01-03T12:40:00Z")
+            copy.list.value = Outcome.Ok(SuggestionSample.all)
+            holder.refresh()
+            runCurrent()
+
+            val state = holder.state.value
+            assertNull(state.failure)
+            assertEquals("Seen in Slack, 4 h ago", state.rows.single().where)
         }
 
     @Test

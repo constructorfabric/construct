@@ -40,6 +40,10 @@ internal fun rememberSuggestionsPage(
         state = state,
         open = open,
         back = { if (inCard) suggestions.holder.closeCard() else chosen = false },
-        show = { chosen = true },
+        // Opening the page reads again, so it starts from what the copy holds now and not from an old failure.
+        show = {
+            chosen = true
+            suggestions.holder.refresh()
+        },
     )
 }

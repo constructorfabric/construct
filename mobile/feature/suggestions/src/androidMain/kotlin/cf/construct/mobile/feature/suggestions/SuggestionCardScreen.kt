@@ -27,7 +27,8 @@ import cf.construct.mobile.core.designsystem.Spacing
 /**
  * The card of one suggestion, read only: what it is and who it is from, where it was seen and the words it was made
  * from, what Construct knows about the work, and what Construct can do. A suggestion in progress says that Construct
- * is working on it; a done one shows what the run ended with. A part the suggestion does not have is left off.
+ * is working on it; a done one shows what the run ended with. A part the suggestion does not have is left off, and a
+ * card the computer had to shorten says so at the top.
  */
 @Composable
 fun SuggestionCardScreen(
@@ -42,6 +43,7 @@ fun SuggestionCardScreen(
         verticalArrangement = Arrangement.spacedBy(Spacing.M.dp),
     ) {
         Head(card)
+        if (card.cut) DesignAlert(CUT_NOTE, tone = AlertTone.Warning)
         if (card.working.isNotEmpty() || card.note == RowNote.WORKING) Working(card)
         if (card.summary.isNotEmpty()) Text(card.summary, color = MaterialTheme.colorScheme.onBackground)
         TimeLines(card)
