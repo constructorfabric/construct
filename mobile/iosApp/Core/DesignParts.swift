@@ -149,6 +149,8 @@ struct DesignRow<Lead: View, Trail: View>: View {
     let title: String
     var sub: String?
     var titleInk = ColorRole.foreground
+    /// How many lines the line under the title may take; nil lets it take as many as it needs.
+    var subLines: Int?
     @ViewBuilder let lead: Lead
     @ViewBuilder let trail: Trail
 
@@ -165,6 +167,7 @@ struct DesignRow<Lead: View, Trail: View>: View {
                         .font(.system(size: ConstructTheme.TextSize.caption))
                         .foregroundColor(ConstructTheme.color(.mutedForeground))
                         .multilineTextAlignment(.leading)
+                        .lineLimit(subLines)
                 }
             }
             Spacer(minLength: ConstructTheme.Space.small)
@@ -330,18 +333,26 @@ struct SectionNote: View {
     }
 }
 
-/// A coloured note with a line of text.
+/// A coloured note with a line of text, and under it a line that says more.
 struct DesignAlert: View {
     let text: String
     var tone = DesignTone.info
+    var detail: String?
 
     var body: some View {
-        Text(text)
-            .font(.system(size: ConstructTheme.TextSize.secondary))
-            .foregroundColor(tone.ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(ConstructTheme.Space.medium)
-            .background(tone.fill, in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium))
+        VStack(alignment: .leading, spacing: ConstructTheme.ControlSize.rowGap) {
+            Text(text)
+                .font(.system(size: ConstructTheme.TextSize.secondary))
+                .foregroundColor(tone.ink)
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: ConstructTheme.TextSize.caption))
+                    .foregroundColor(ConstructTheme.color(.mutedForeground))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ConstructTheme.Space.medium)
+        .background(tone.fill, in: RoundedRectangle(cornerRadius: ConstructTheme.Radius.medium))
     }
 }
 

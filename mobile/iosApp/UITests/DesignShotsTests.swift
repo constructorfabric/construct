@@ -84,6 +84,42 @@ final class DesignShotsTests: XCTestCase {
         }
     }
 
+    /// The Suggestions page over the three example suggestions, in both themes: the bar with the lightbulb and its
+    /// count, each list, and the card of one suggestion of each list.
+    func testSuggestionsForTheScreenshots() throws {
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
+        app.launchArguments = ["--design-shots"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        open("open-appearance")
+        for theme in ["light", "dark"] {
+            open("appearance-\(theme)")
+            app.tabBars.buttons["Chat"].tap()
+            let lightbulb = app.buttons["suggestions-button"]
+            XCTAssertTrue(lightbulb.waitForExistence(timeout: 20))
+            shot(theme, "6-suggestions-bar")
+            lightbulb.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["suggestions-rows"].waitForExistence(timeout: 20))
+            for (group, name) in [("New", "new"), ("In progress", "in-progress"), ("Done", "done")] {
+                let chip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", group)).firstMatch
+                XCTAssertTrue(chip.waitForExistence(timeout: 10), group)
+                chip.tap()
+                shot(theme, "6-suggestions-\(name)")
+                app.descendants(matching: .any).matching(identifier: "suggestions-rows").buttons.firstMatch.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["suggestion-card"].waitForExistence(timeout: 10))
+                shot(theme, "6-suggestion-card-\(name)")
+                app.swipeUp()
+                shot(theme, "6-suggestion-card-\(name)-more")
+                back()
+            }
+            back()
+            app.tabBars.buttons["Settings"].tap()
+        }
+    }
+
     private func shot(_ theme: String, _ name: String) {
         Thread.sleep(forTimeInterval: 1.5)
         let data = XCUIScreen.main.screenshot().pngRepresentation

@@ -11,6 +11,8 @@ struct RootView: View {
     @StateObject private var connection: ConnectionModel
     @StateObject private var sync: SyncModel
     @StateObject private var glasshouse: GlasshouseModel
+    @StateObject private var suggestions: SuggestionsModel
+    @State private var suggestionsOpen = false
 
     init(composition: Composition) {
         self.composition = composition
@@ -21,6 +23,8 @@ struct RootView: View {
             startAddress: GlasshouseStartAddress.configured(),
             version: GlasshouseStartAddress.appVersion()
         ))
+        // The shell keeps the Suggestions page, so the count on the lightbulb is there before the page is opened.
+        _suggestions = StateObject(wrappedValue: SuggestionsModel(construct: composition.construct))
         ConstructTheme.styleNavigationBar()
     }
 
@@ -79,7 +83,17 @@ struct RootView: View {
                     settings: composition.modelSettings,
                     settingsChanges: composition.modelSettingsDidCommit.eraseToAnyPublisher(),
                     active: selected == .chat,
-                    openSettings: { selected = .settings }
+                    openSettings: { selected = .settings },
+                    pageExtraOpen: $suggestionsOpen,
+                    barExtra: {
+                        SuggestionsButton(state: suggestions.state) {
+                            // Opening the page reads again, so it starts from what the copy holds now and not from
+                            // an old failure.
+                            suggestions.actions.refresh()
+                            suggestionsOpen = true
+                        }
+                    },
+                    pageExtra: { SuggestionsPage(state: suggestions.state, actions: suggestions.actions) }
                 )
             case .memory: MemoryPage(construct: composition.construct, copy: composition.copy)
             case .tracker:
