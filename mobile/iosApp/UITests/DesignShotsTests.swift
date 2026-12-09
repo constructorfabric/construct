@@ -102,13 +102,16 @@ final class DesignShotsTests: XCTestCase {
             XCTAssertTrue(lightbulb.waitForExistence(timeout: 20))
             shot(theme, "6-suggestions-bar")
             lightbulb.tap()
-            XCTAssertTrue(app.descendants(matching: .any)["suggestions-rows"].waitForExistence(timeout: 20))
+            let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'suggestion-row-'"))
+            let firstRow = rows.firstMatch
+            XCTAssertTrue(firstRow.waitForExistence(timeout: 20))
             for (group, name) in [("New", "new"), ("In progress", "in-progress"), ("Done", "done")] {
                 let chip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", group)).firstMatch
                 XCTAssertTrue(chip.waitForExistence(timeout: 10), group)
                 chip.tap()
                 shot(theme, "6-suggestions-\(name)")
-                app.descendants(matching: .any).matching(identifier: "suggestions-rows").buttons.firstMatch.tap()
+                XCTAssertTrue(firstRow.waitForExistence(timeout: 10), group)
+                firstRow.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["suggestion-card"].waitForExistence(timeout: 10))
                 shot(theme, "6-suggestion-card-\(name)")
                 app.swipeUp()

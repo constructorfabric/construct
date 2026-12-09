@@ -103,7 +103,6 @@ struct SuggestionsContent: View {
             }
         }
         .padding(.horizontal, ConstructTheme.Space.large)
-        .accessibilityIdentifier("suggestions-rows")
     }
 
     private func count(of group: SuggestionGroup) -> Int {
