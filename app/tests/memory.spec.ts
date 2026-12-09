@@ -810,10 +810,10 @@ test('the token and the port of the host never reach the window', async ({ sessi
       Object.keys(Reflect.get(window, 'constructAgent') as object),
     );
     expect(names.filter((name) => /memory/i.test(name)).sort()).toEqual([
-      'connectClaudeMemory',
+      'connectMemoryClient',
       'deleteMemoryFact',
-      'disconnectClaudeMemory',
-      'getClaudeMemory',
+      'disconnectMemoryClient',
+      'getMemoryClient',
       'getMemoryNode',
       'getMemoryProfile',
       'getMemoryVersion',

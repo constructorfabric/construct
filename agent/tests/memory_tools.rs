@@ -1,6 +1,6 @@
 //! The memory reads for the tools outside the app, through the agent's socket: a server with the
-//! memory of a fake host, Claude Code commands with no Claude Code on the computer, and the Claude
-//! app commands on a home of its own.
+//! memory of a fake host, Claude Code and Codex commands with neither on the computer, and the
+//! Claude app commands on a home of its own.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
@@ -12,6 +12,7 @@ use construct_agent::chat::Link;
 use construct_agent::claude_app_mcp::ClaudeAppMemory;
 use construct_agent::claude_code::Search;
 use construct_agent::claude_mcp::ClaudeMemory;
+use construct_agent::codex_mcp::CodexMemory;
 use construct_agent::ipc::Server;
 use construct_agent::memory_tools::Memory;
 use construct_agent::settings::Settings;
@@ -52,7 +53,7 @@ impl Stand {
         let host = FakeHost::start();
         let link = Link::default();
         link.set(host.connection());
-        // No `claude` anywhere: an empty folder is the whole search.
+        // No `claude` and no `codex` anywhere: an empty folder is the whole search.
         let nowhere = base.join("no-claude");
         std::fs::create_dir_all(&nowhere).unwrap();
         let search = Search {
@@ -67,7 +68,8 @@ impl Stand {
         let server = Server::bind(&socket)
             .unwrap()
             .with_memory(Memory::new(link, settings.clone()))
-            .with_claude_memory(ClaudeMemory::new(search, "/Apps/C/agent".into()))
+            .with_claude_memory(ClaudeMemory::new(search.clone(), "/Apps/C/agent".into()))
+            .with_codex_memory(CodexMemory::new(search, "/Apps/C/agent".into(), None))
             .with_claude_app_memory(ClaudeAppMemory::new(
                 connectors::claude_app_dir(&home),
                 "/Apps/C/agent".into(),
@@ -166,12 +168,15 @@ fn nothing_is_read_while_collection_is_off() {
 }
 
 #[test]
-fn the_claude_code_commands_answer_their_state_and_take_no_argument() {
+fn the_claude_code_and_codex_commands_answer_their_state_and_take_no_argument() {
     let stand = Stand::new();
     for command in [
         "claude-memory-get",
         "claude-memory-connect",
         "claude-memory-disconnect",
+        "codex-memory-get",
+        "codex-memory-connect",
+        "codex-memory-disconnect",
     ] {
         assert_eq!(
             stand.ask(command),

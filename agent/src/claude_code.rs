@@ -2,7 +2,8 @@
 //! whether it is signed in and with what. The chat can run on it (the `claude-code` harness).
 //!
 //! Two calls are made here, both without tokens: `claude --version` and `claude auth status`
-//! (JSON, exit 0 when signed in, 1 when not); `claude_mcp` runs `claude mcp` through [`run`] too.
+//! (JSON, exit 0 when signed in, 1 when not); `claude_mcp` runs `claude mcp` through [`run`] too,
+//! and `codex_mcp` runs `codex mcp`.
 //! Claude Code's credential files and the keychain are
 //! never opened. The program starts without any key (`ANTHROPIC_*`), so the answer is the
 //! person's own sign-in and not the key of this process's environment, and without the variables
@@ -59,7 +60,7 @@ fn places(home: Option<&Path>, system: bool) -> Vec<(&'static str, PathBuf)> {
     list
 }
 
-fn is_program(path: &Path) -> bool {
+pub(crate) fn is_program(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -386,7 +387,12 @@ pub(crate) mod tests {
 
     /// A fake `claude` in `dir`, the shell `body` as its program.
     pub(crate) fn fake(dir: &Path, body: &str) {
-        let path = dir.join("claude");
+        fake_program(dir, "claude", body);
+    }
+
+    /// A fake program `name` in `dir`, the shell `body` as its program.
+    pub(crate) fn fake_program(dir: &Path, name: &str, body: &str) {
+        let path = dir.join(name);
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }

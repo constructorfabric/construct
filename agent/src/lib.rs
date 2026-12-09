@@ -29,6 +29,8 @@ pub mod claude_setup;
 #[cfg(unix)]
 pub mod claude_stream;
 #[cfg(unix)]
+pub mod codex_mcp;
+#[cfg(unix)]
 pub mod dashboard;
 #[cfg(unix)]
 pub mod dashboard_details;

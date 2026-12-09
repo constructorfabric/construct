@@ -12,7 +12,7 @@ import { DelayedLoader } from './components/DelayedLoader';
 import { DashboardSetupSection, goToModelEvent } from './DashboardSetupSection';
 import { BrowserChatSection, browserChatAvailable } from './BrowserChatSection';
 import { ChatHarnessSection } from './ChatHarnessSection';
-import { ClaudeMemorySection } from './ClaudeMemorySection';
+import { MemoryClientSection } from './MemoryClientSection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
 import { YourDataSection } from './YourDataSection';
@@ -129,8 +129,9 @@ export function SettingsPage({
                   </Button>
                 }
               />
-              <ClaudeMemorySection target="code" />
-              <ClaudeMemorySection target="app" />
+              <MemoryClientSection target="claude-code" />
+              <MemoryClientSection target="claude-app" />
+              <MemoryClientSection target="codex" />
               <YourDataSection chat={chat} erasure={erasing} />
             </>
           ),

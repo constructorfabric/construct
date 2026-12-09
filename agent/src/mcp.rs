@@ -14,9 +14,10 @@
 //! ([`TOKEN_VAR`]), which the agent wants before it lists or runs anything. The agent runs the very
 //! tool of the chat on the model API, with the same description and arguments, so a tool added to the agent's list
 //! (the Time tracker's `render_dashboard`, the tools for the other apps open on a Mac) is in both
-//! chats and this file does not change. The person's own Claude Code is never given these tools:
-//! the server it connects is the first one, which has `render_dashboard` alone of them, through
-//! the read command `dashboard-render`, and with a description that leaves out the dashboard file.
+//! chats and this file does not change. The person's own Claude Code, Claude app or Codex is never
+//! given these tools: the server they connect is the first one, which has `render_dashboard` alone
+//! of them, through the read command `dashboard-render`, and with a description that leaves out the
+//! dashboard file.
 
 use std::io::{self, BufRead, Write};
 
@@ -47,7 +48,7 @@ pub const RENDER: &str = "render_dashboard";
 /// What a server of this binary serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Set {
-    /// What the person has in the app, for their own Claude Code or Claude app, which they
+    /// What the person has in the app, for their own Claude Code, Claude app or Codex, which they
     /// connected (`mcp`).
     Person,
     /// The tools of the app's own chat on Claude Code (`mcp --chat`): the ones the agent lists.
@@ -225,7 +226,8 @@ fn memory_plan(name: &str, arguments: &Value) -> Option<Result<Plan, String>> {
 
 /// The plan of a call of the chat's server: `chat-tool-call` of the tool by its name, whose text
 /// is the answer. The agent finds the tool, and the tool reads the arguments and refuses what it
-/// does not take. The memory is the person's own Claude Code's, never the chat's.
+/// does not take. The memory is for the person's own Claude Code, Claude app or Codex, never the
+/// chat's.
 fn chat_plan(name: &str, arguments: &Value) -> Option<Result<Plan, String>> {
     if name.is_empty() || [SEARCH, READ].contains(&name) {
         return None;

@@ -25,7 +25,8 @@
 //! tools outside the app (see `memory_tools`); `claude-memory-get`, `claude-memory-connect` and
 //! `claude-memory-disconnect` add this agent to the person's Claude Code as the server of those
 //! reads, or take it out (see `claude_mcp`); the `claude-app-memory-*` commands do the same for the
-//! Claude desktop app (see `claude_app_mcp`).
+//! Claude desktop app (see `claude_app_mcp`), and the `codex-memory-*` commands for Codex (see
+//! `codex_mcp`).
 //! `recommendations <JSON object>` (`{"days": [...]}`, the last 30 days, as `dashboard-numbers`
 //! takes them) answers up to three recommendations to save time, at least one of them to build a
 //! skill or an agent when recurring work allows it, or an empty list (see `recommendation_cards`):
@@ -219,6 +220,7 @@ mod unix {
     use crate::chat::{self, Chat};
     use crate::claude_app_mcp::ClaudeAppMemory;
     use crate::claude_mcp::ClaudeMemory;
+    use crate::codex_mcp::CodexMemory;
     use crate::dashboard_details::Details;
     use crate::dashboard_document::Dashboard;
     use crate::dashboard_numbers::Numbers;
@@ -342,6 +344,7 @@ mod unix {
         memory: Option<Memory>,
         claude_memory: Option<ClaudeMemory>,
         claude_app_memory: Option<ClaudeAppMemory>,
+        codex_memory: Option<CodexMemory>,
         recommender: Option<Recommender>,
     }
 
@@ -392,6 +395,7 @@ mod unix {
                 memory: None,
                 claude_memory: None,
                 claude_app_memory: None,
+                codex_memory: None,
                 recommender: None,
             })
         }
@@ -555,6 +559,13 @@ mod unix {
             self
         }
 
+        /// Serve the `codex-memory-*` commands. Without it they answer an error.
+        #[must_use]
+        pub fn with_codex_memory(mut self, codex_memory: CodexMemory) -> Self {
+            self.codex_memory = Some(codex_memory);
+            self
+        }
+
         /// Show the screen samples as the `screen` row of `status`.
         #[must_use]
         pub fn with_screen(mut self, screen: Screen) -> Self {
@@ -612,6 +623,7 @@ mod unix {
                         let memory = self.memory.clone();
                         let claude_memory = self.claude_memory.clone();
                         let claude_app_memory = self.claude_app_memory.clone();
+                        let codex_memory = self.codex_memory.clone();
                         let recommender = self.recommender.clone();
                         thread::spawn(move || {
                             let shared = Shared {
@@ -638,6 +650,7 @@ mod unix {
                                 memory: memory.as_ref(),
                                 claude_memory: claude_memory.as_ref(),
                                 claude_app_memory: claude_app_memory.as_ref(),
+                                codex_memory: codex_memory.as_ref(),
                                 recommender: recommender.as_ref(),
                             };
                             if let Err(e) = handle(stream, &shared) {
@@ -794,6 +807,7 @@ mod unix {
         memory: Option<&'a Memory>,
         claude_memory: Option<&'a ClaudeMemory>,
         claude_app_memory: Option<&'a ClaudeAppMemory>,
+        codex_memory: Option<&'a CodexMemory>,
         recommender: Option<&'a Recommender>,
     }
 
@@ -1107,6 +1121,20 @@ mod unix {
                 shared.claude_app_memory.map_or_else(
                     || error_response("the Claude app is not available"),
                     ClaudeAppMemory::disconnect,
+                )
+            }
+            ("codex-memory-get", _) if argument.is_empty() => shared.codex_memory.map_or_else(
+                || error_response("Codex is not available"),
+                CodexMemory::get,
+            ),
+            ("codex-memory-connect", _) if argument.is_empty() => shared.codex_memory.map_or_else(
+                || error_response("Codex is not available"),
+                CodexMemory::connect,
+            ),
+            ("codex-memory-disconnect", _) if argument.is_empty() => {
+                shared.codex_memory.map_or_else(
+                    || error_response("Codex is not available"),
+                    CodexMemory::disconnect,
                 )
             }
             ("suggestions-list", _) if argument.is_empty() => shared.suggest.map_or_else(
