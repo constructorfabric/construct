@@ -310,8 +310,13 @@ class SuggestionsHolderTest {
             assertEquals("Seen in Slack, 2 h ago", before.single().where)
 
             now = Instant.parse("2026-01-03T12:40:00Z")
-            copy.list.value = Outcome.Ok(SuggestionSample.all)
             holder.refresh()
+            // The reason goes at once, while the copy is read again, and what was on screen stays.
+            assertNull(holder.state.value.failure)
+            assertTrue(holder.state.value.loading)
+            assertEquals(1, holder.state.value.rows.size)
+
+            copy.list.value = Outcome.Ok(SuggestionSample.all)
             runCurrent()
 
             val state = holder.state.value

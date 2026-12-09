@@ -32,8 +32,8 @@ import cf.construct.mobile.core.model.SuggestionGroup
 /**
  * Shows [state] and loads nothing: the three lists (New, In progress, Done) as chips with their counts, and the
  * suggestions of the chosen list as rows; the card of one is [SuggestionCardScreen]. A failed read shows its reason
- * above what is already on screen, with a button that calls [onRefresh]. The time of the last sync and the computer
- * being off are told by the frame of the page.
+ * above what is already on screen, the lists or an open card, with a button that calls [onRefresh]. The time of the
+ * last sync and the computer being off are told by the frame of the page.
  */
 @Composable
 fun SuggestionsScreen(
@@ -44,21 +44,13 @@ fun SuggestionsScreen(
     modifier: Modifier = Modifier,
 ) {
     val card = state.card
-    if (card != null) {
-        SuggestionCardScreen(card, modifier)
-        return
-    }
     Column(modifier.fillMaxSize()) {
-        if (state.failure != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Spacing.L.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(state.failure, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                DesignButton("Try again", onRefresh, tone = ButtonTone.Ghost, small = true)
-            }
-        }
+        if (state.failure != null) FailureRow(state.failure, onRefresh)
         when {
+            card != null -> {
+                SuggestionCardScreen(card, Modifier.weight(1f))
+            }
+
             !state.read && state.failure == null -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
@@ -72,6 +64,21 @@ fun SuggestionsScreen(
                 Lists(state, onGroup, onOpen)
             }
         }
+    }
+}
+
+/** The reason a read failed, with the button that reads again. What was on screen stays below it. */
+@Composable
+private fun FailureRow(
+    failure: String,
+    onRefresh: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.L.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(failure, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        DesignButton("Try again", onRefresh, tone = ButtonTone.Ghost, small = true)
     }
 }
 

@@ -149,7 +149,8 @@ class SuggestionsPageTest {
         throw checkNotNull(last)
     }
 
-    private fun chip(label: String) = compose.onNode(hasText(label, substring = true) and hasClickAction())
+    /** The chip of a list by its whole label: "New" is not found in "Nothing new" or in the title of a row. */
+    private fun chip(label: String) = compose.onNode(hasText(label) and hasClickAction())
 
     /**
      * Presses Back as the system does: the activity's dispatcher is asked, and what the page registered with it
@@ -287,9 +288,37 @@ class SuggestionsPageTest {
         chip("In progress").performClick()
         waitForText("Reply to the invoice question from Finance")
         compose.onNodeWithText(REASON).assertExists()
+    }
+
+    @Test
+    fun aFailedReadWithACardOpenShowsTheReasonAboveTheCardAndTryAgainReadsAgain() {
+        val copy = copy()
+        show(copy)
+        waitForText("Send the updated pricing deck")
+        chip("In progress").performClick()
+        waitForText("Reply to the invoice question from Finance")
         compose.onNode(hasText("Reply to the invoice question from Finance") and hasClickAction()).performClick()
         waitForText("Construct is working on it.")
+        compose.onAllNodesWithText(REASON).assertCountEquals(0)
+
+        copy.hold(Outcome.Failed(REASON))
+        waitForText(REASON)
+        compose.onNodeWithText("Try again").assertExists()
+        compose.onNodeWithText("Construct is working on it.").assertExists()
         shot("failed-with-card")
+
+        // Try again reads again: while the copy still fails the reason stays, and the card stays open under it.
+        val before = reads.get()
+        compose.onNodeWithText("Try again").performClick()
+        compose.waitUntil(WAIT_MS) { reads.get() > before }
+        waitForText(REASON)
+        compose.onNodeWithText("Construct is working on it.").assertExists()
+
+        // When the copy can be read, the reason and the button go, and the card is still the one that was open.
+        copy.hold(Outcome.Ok(SuggestionSample.all))
+        waitForNoText(REASON)
+        compose.onAllNodesWithText("Try again").assertCountEquals(0)
+        compose.onNodeWithText("Construct is working on it.").assertExists()
     }
 
     @Test
@@ -298,7 +327,7 @@ class SuggestionsPageTest {
             ConstructTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column {
-                        for (count in listOf(NONE_NEW, NEW_ONES, MANY_NEW)) {
+                        for (count in listOf(NONE_NEW, NEW_ONES, NINE_NEW, MANY_NEW)) {
                             DesignTopBar(
                                 title = "Chat",
                                 leading = {
@@ -312,15 +341,18 @@ class SuggestionsPageTest {
                 }
             }
         }
-        // No number when none is new; the number is in the name of the button; over nine it reads "9+".
+        // No number when none is new; the number is in the name of the button; nine shows "9" and over nine "9+".
         compose.onNode(hasContentDescription("Suggestions") and hasClickAction()).assertExists()
         compose.onNodeWithContentDescription("Suggestions, $NEW_ONES new").assertExists()
+        compose.onNodeWithContentDescription("Suggestions, $NINE_NEW new").assertExists()
         compose.onNodeWithContentDescription("Suggestions, $MANY_NEW new").assertExists()
         compose.onNodeWithContentDescription("Back").assertExists()
-        compose.onNodeWithText("9+", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("$NEW_ONES", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("$NINE_NEW", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("$NINE_NEW+", useUnmergedTree = true).assertExists()
         // The badge is drawn but not read a second time, so no text node of it is in what a screen reader walks.
-        compose.onAllNodesWithText("9+").assertCountEquals(0)
+        compose.onAllNodesWithText("$NINE_NEW+").assertCountEquals(0)
+        compose.onAllNodesWithText("$NINE_NEW").assertCountEquals(0)
         compose.onAllNodesWithText("$NEW_ONES").assertCountEquals(0)
         shot("bars")
     }
@@ -387,6 +419,7 @@ class SuggestionsPageTest {
     private companion object {
         const val NONE_NEW = 0
         const val NEW_ONES = 3
+        const val NINE_NEW = 9
         const val MANY_NEW = 12
         const val REASON = "The copy on the phone could not be read."
         const val NOW = "2026-01-03T10:40:00Z"
