@@ -56,11 +56,12 @@ impl Default for Calendar {
     }
 }
 
-/// The days the periods are made of, and which of them is today.
+/// The days the periods are made of, which of them is today, and the offset of the clock from UTC.
 #[derive(Clone)]
 pub struct Window {
     today: Date,
     days: Vec<Day>,
+    offset_minutes: i32,
 }
 
 impl Calendar {
@@ -91,6 +92,58 @@ impl Calendar {
         }
         Ok(days)
     }
+
+    /// The days of `period` as the requests of the dashboard's commands give them.
+    ///
+    /// # Errors
+    /// When the days cannot be worked out from the clock and the time zone.
+    pub fn request_days(&self, period: Period) -> Result<Vec<Value>, String> {
+        self.days_of(period)?.iter().map(request_day).collect()
+    }
+
+    /// The day `label` (`2026-11-18`, or `today`) as a request gives it, when it is a day the
+    /// periods are made of.
+    ///
+    /// # Errors
+    /// When it is not one, or the days cannot be worked out.
+    pub fn request_day(&self, label: &str) -> Result<Value, String> {
+        let window = (self.0)().ok_or_else(|| NO_CALENDAR.to_owned())?;
+        let label = if label == "today" {
+            window.today.to_string()
+        } else {
+            label.to_owned()
+        };
+        let day = window
+            .days
+            .iter()
+            .find(|d| d.label == label)
+            .ok_or_else(|| NO_SUCH_DAY.to_owned())?;
+        request_day(day)
+    }
+
+    /// The offset of the clock from UTC, in minutes.
+    ///
+    /// # Errors
+    /// When it cannot be worked out.
+    pub fn utc_offset_minutes(&self) -> Result<i32, String> {
+        (self.0)()
+            .map(|w| w.offset_minutes)
+            .ok_or_else(|| NO_CALENDAR.to_owned())
+    }
+}
+
+const NO_SUCH_DAY: &str = "the day is not one the Time tracker counts: give today or a date \
+such as 2026-11-18, from the first of last month (or 30 days ago, when that is earlier) to the end \
+of this month or of this week, when that is later";
+
+/// A day as a request gives it: its label and its start and end in UTC.
+fn request_day(day: &Day) -> Result<Value, String> {
+    let utc = |minute: i64| {
+        chrono::DateTime::from_timestamp(minute.saturating_mul(60), 0)
+            .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+            .ok_or_else(|| NO_CALENDAR.to_owned())
+    };
+    Ok(serde_json::json!({ "label": day.label, "start": utc(day.start)?, "end": utc(day.end)? }))
 }
 
 /// The first and the last day of `period`. Weeks start on Monday, and a week or a month is the
@@ -164,7 +217,12 @@ fn window_in<Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>) -> Option<Window>
         });
         date = next;
     }
-    Some(Window { today, days })
+    let offset_minutes = chrono::Offset::fix(now.offset()).local_minus_utc() / 60;
+    Some(Window {
+        today,
+        days,
+        offset_minutes,
+    })
 }
 
 const fn period_name(period: Period) -> &'static str {

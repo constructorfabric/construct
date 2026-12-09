@@ -14,20 +14,27 @@ use crate::mcp::{DEFAULT_LIMIT, MAX_LIMIT};
 use crate::settings::Settings;
 
 /// Most characters of one text in an entry's fields, as the chat cuts a fact.
-const VALUE_LIMIT: usize = 2048;
-/// The end of a text that was cut at [`VALUE_LIMIT`].
-const VALUE_CUT: &str = " [cut]";
+pub const VALUE_LIMIT: usize = 2048;
+/// The end of a text that was cut.
+pub const VALUE_CUT: &str = " [cut]";
+/// The answer of every read of the person's data while collection is off.
+pub const MEMORY_OFF: &str = "memory is off: collection is turned off in Construct";
 /// The wait for one answer of the host.
 const HOST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Every text of `value` cut at [`VALUE_LIMIT`] characters.
 fn cut(value: &mut Value) {
+    cut_at(value, VALUE_LIMIT);
+}
+
+/// Every text of `value` cut at `limit` characters, and marked with [`VALUE_CUT`].
+pub fn cut_at(value: &mut Value, limit: usize) {
     match value {
-        Value::String(s) if s.chars().count() > VALUE_LIMIT => {
-            *s = s.chars().take(VALUE_LIMIT).collect::<String>() + VALUE_CUT;
+        Value::String(s) if s.chars().count() > limit => {
+            *s = s.chars().take(limit).collect::<String>() + VALUE_CUT;
         }
-        Value::Array(items) => items.iter_mut().for_each(cut),
-        Value::Object(map) => map.values_mut().for_each(cut),
+        Value::Array(items) => items.iter_mut().for_each(|item| cut_at(item, limit)),
+        Value::Object(map) => map.values_mut().for_each(|item| cut_at(item, limit)),
         _ => {}
     }
 }
@@ -175,7 +182,7 @@ impl Memory {
 
     fn read(&self, segments: &[&str]) -> Read {
         if !self.settings.collection_on() {
-            return Read::Failed("memory is off: collection is turned off in Construct");
+            return Read::Failed(MEMORY_OFF);
         }
         let Some(connection) = self.link.get() else {
             return Read::Failed("Construct is not running yet");

@@ -23,6 +23,8 @@ pub mod fake_host;
 #[cfg(unix)]
 pub mod hold;
 #[cfg(unix)]
+pub mod mcp_server;
+#[cfg(unix)]
 pub mod pg_stand;
 #[cfg(unix)]
 pub mod scripted;

@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 mod common;
 
+use common::mcp_server::McpServer;
 use common::stand::deadlines as short;
 use common::{chunk, done, head, hold, raw_chunk, read_request, status};
 
@@ -302,6 +303,50 @@ fn replying(words: &'static [&'static str]) -> Script {
         }
         done(s);
     })
+}
+
+#[test]
+fn the_persons_mcp_server_reads_the_chats_and_nothing_once_collection_is_off() {
+    let fake = Fake::start(replying(&["Five ", "hours"]));
+    let env = Env::new("mcp", &fake.url(), short());
+    let (conversation, _, _) = summary(&env.send("", MESSAGE).rest());
+    let run = env.socket.parent().unwrap().parent().unwrap();
+    let mut server = McpServer::start(run, &["mcp"], &[]);
+    let answers = |server: &mut McpServer| {
+        [
+            server.call(1, "list_chats", &json!({})),
+            server.call(2, "read_chat", &json!({ "conversation": conversation })),
+        ]
+    };
+
+    let text = |answer: &Value| -> Value {
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        serde_json::from_str(answer["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let [list, chat] = answers(&mut server);
+    let list = text(&list);
+    assert_eq!(
+        list["conversations"][0]["conversation"],
+        conversation.as_str()
+    );
+    // `chat-get` answers with a line for each record: both messages arrive.
+    let chat = text(&chat);
+    let messages: Vec<(&str, &str)> = chat["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["role"].as_str().unwrap(), m["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(messages, [("user", MESSAGE), ("assistant", "Five hours")]);
+
+    common::stand::set_collection(&env.settings, r#"{"enabled":false}"#);
+    for answer in answers(&mut server) {
+        assert_eq!(answer["result"]["isError"], true, "{answer}");
+        assert_eq!(
+            answer["result"]["content"][0]["text"],
+            construct_agent::memory_tools::MEMORY_OFF
+        );
+    }
 }
 
 #[test]
