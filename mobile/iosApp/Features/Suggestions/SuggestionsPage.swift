@@ -24,7 +24,7 @@ struct SuggestionsPage: View {
     }
 }
 
-/// The lightbulb in the bar over a chat that opens the suggestions. A count of the new ones sits on it; VoiceOver
+/// The lightbulb in the bar over a chat that opens the suggestions. A count of the new ones sits beside it; VoiceOver
 /// hears it in the name of the button.
 struct SuggestionsButton: View {
     @ObservedObject var state: FlowState<SuggestionsState>
@@ -36,14 +36,14 @@ struct SuggestionsButton: View {
     var body: some View {
         let newCount = Int(state.value.newCount)
         Button(action: action) {
-            FeatureIcon("ChatSuggestions")
-                .overlay(alignment: .topTrailing) {
-                    if newCount > 0 {
-                        DesignBadge(text: Self.shown(newCount), tone: .primary, compact: true)
-                            .offset(x: ConstructTheme.Space.small, y: -ConstructTheme.Space.small)
-                            .accessibilityHidden(true)
-                    }
+            // The count sits beside the lightbulb: the bar is a capsule that cuts off what is drawn over its edge.
+            HStack(spacing: ConstructTheme.Space.extraSmall) {
+                FeatureIcon("ChatSuggestions")
+                if newCount > 0 {
+                    DesignBadge(text: Self.shown(newCount), tone: .primary, compact: true)
+                        .accessibilityHidden(true)
                 }
+            }
         }
         .accessibilityLabel(newCount > 0 ? "Suggestions, \(newCount) new" : "Suggestions")
         .accessibilityIdentifier("suggestions-button")

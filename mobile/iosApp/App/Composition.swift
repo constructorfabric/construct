@@ -97,11 +97,45 @@ final class Composition: ObservableObject {
             if arguments.contains("--design-shots-memory") {
                 fake.useExampleProfile()
             }
+            if let scenario = arguments.first(where: { $0.hasPrefix(suggestionsScenarioPrefix) }) {
+                seedSuggestions(fake, scenario: String(scenario.dropFirst(suggestionsScenarioPrefix.count)))
+            }
             return fake
         }
         #endif
         return PhoneConstruct(store: store, settings: settings, dispatcher: BackgroundKt.backgroundDispatcher())
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// The launch argument that picks what the suggestions of `FakeConstruct` are, for the pictures of the states the
+    /// sample does not have: `--design-shots-suggestions=waiting`.
+    private static let suggestionsScenarioPrefix = "--design-shots-suggestions="
+
+    /// What the copy gives for the suggestions in a screenshot run: `waiting` (not read yet), `first-read-failed`,
+    /// `nothing` (read, and none), `many-new` (twelve new, which the badge cuts to "9+"), `only-done` (one, done: no
+    /// badge and an empty New list) and `failed-after-read` (the sample, and a moment later a failed read).
+    private static func seedSuggestions(_ fake: FakeConstruct, scenario: String) {
+        let failed = OutcomeFailed(error: "The computer did not answer.")
+        let samples = SuggestionSample.shared
+        func read(_ list: [Suggestion]) -> OutcomeOk<NSArray> { OutcomeOk(value: list as NSArray) }
+        switch scenario {
+        case "waiting":
+            fake.useSuggestions(read: nil)
+        case "first-read-failed":
+            fake.useSuggestions(read: failed)
+        case "nothing":
+            fake.useSuggestions(read: read([]))
+        case "many-new":
+            fake.useSuggestions(read: read(samples.manyNew(count: 12) + [samples.inProgress, samples.done]))
+        case "only-done":
+            fake.useSuggestions(read: read([samples.done]))
+        case "failed-after-read":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { fake.useSuggestions(read: failed) }
+        default:
+            break
+        }
+    }
+    #endif
 
     /// The copy's record, or in the screenshot run a record of a computer that has sent its Time tracker (with
     /// `--design-shots-nothing`, the copy's own, which has none).

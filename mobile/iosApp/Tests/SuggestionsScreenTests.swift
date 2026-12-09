@@ -51,4 +51,11 @@ final class SuggestionsScreenTests: XCTestCase {
     func testTheLightbulbIsInTheAssetCatalog() {
         XCTAssertNotNil(UIImage(named: "ChatSuggestions"))
     }
+
+    func testTheBadgeShowsTheCountUpToNineAndThenNineAndAPlus() {
+        XCTAssertEqual(SuggestionsButton.shown(1), "1")
+        XCTAssertEqual(SuggestionsButton.shown(9), "9")
+        XCTAssertEqual(SuggestionsButton.shown(10), "9+")
+        XCTAssertEqual(SuggestionsButton.shown(12), "9+")
+    }
 }

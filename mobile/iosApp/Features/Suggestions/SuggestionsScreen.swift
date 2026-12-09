@@ -92,7 +92,6 @@ struct SuggestionsContent: View {
             }
             .padding(.horizontal, ConstructTheme.Space.large)
         }
-        .accessibilityIdentifier("suggestions-groups")
     }
 
     private var rows: some View {
@@ -126,6 +125,7 @@ struct SuggestionsFailureRow: View {
                     .font(.system(size: ConstructTheme.TextSize.secondary))
                     .foregroundColor(ConstructTheme.color(.destructive))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("suggestions-failure")
                 Button("Try again", action: tryAgain)
                     .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
                     .foregroundColor(ConstructTheme.color(.linkForeground))
@@ -133,7 +133,6 @@ struct SuggestionsFailureRow: View {
                     .accessibilityIdentifier("suggestions-try-again")
             }
             .padding(.horizontal, ConstructTheme.Space.large)
-            .accessibilityIdentifier("suggestions-failure")
         }
     }
 }

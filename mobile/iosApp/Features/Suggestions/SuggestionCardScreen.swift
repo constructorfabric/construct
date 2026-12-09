@@ -46,7 +46,6 @@ struct SuggestionCardScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ConstructTheme.color(.background))
-        .accessibilityIdentifier("suggestion-card")
     }
 
     private var head: some View {
@@ -55,6 +54,8 @@ struct SuggestionCardScreen: View {
                 .font(.system(size: ConstructTheme.TextSize.heading, weight: .semibold))
                 .foregroundColor(ConstructTheme.color(.foreground))
                 .accessibilityAddTraits(.isHeader)
+                // On the title and not on the page: an id on a container can hide the ids of the buttons inside it.
+                .accessibilityIdentifier("suggestion-card")
             Text(card.byline)
                 .font(.system(size: ConstructTheme.TextSize.body))
                 .foregroundColor(ConstructTheme.color(.mutedForeground))
