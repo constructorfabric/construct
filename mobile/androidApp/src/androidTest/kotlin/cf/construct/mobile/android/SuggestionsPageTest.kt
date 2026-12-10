@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -29,10 +31,15 @@ import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.construct.NoSuggestionActs
+import cf.construct.mobile.core.construct.Settle
+import cf.construct.mobile.core.construct.SuggestionActs
 import cf.construct.mobile.core.construct.SuggestionSample
 import cf.construct.mobile.core.designsystem.DesignTopBar
 import cf.construct.mobile.core.model.Outcome
+import cf.construct.mobile.core.model.STATE_OPEN
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionChoice
 import cf.construct.mobile.feature.chat.ChatHistoryButton
 import cf.construct.mobile.feature.suggestions.CUT_NOTE
 import cf.construct.mobile.feature.suggestions.NO_SUGGESTIONS_TEXT
@@ -40,6 +47,7 @@ import cf.construct.mobile.feature.suggestions.NO_SUGGESTIONS_TITLE
 import cf.construct.mobile.feature.suggestions.SuggestionsButton
 import cf.construct.mobile.feature.suggestions.SuggestionsHolder
 import cf.construct.mobile.feature.suggestions.SuggestionsScreen
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +63,8 @@ import org.junit.Rule
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -86,6 +96,36 @@ class SuggestionsPageTest {
         }
     }
 
+    /** What the buttons ask the computer: each call is noted, and it answers with [outcome] once [gate] (if set) opens. */
+    private class Acts(
+        offered: Boolean = true,
+    ) : SuggestionActs {
+        override val available: Flow<Boolean> = MutableStateFlow(offered)
+        val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        @Volatile
+        var outcome: Outcome<Unit> = Outcome.Ok(Unit)
+
+        @Volatile
+        var gate: CompletableDeferred<Unit>? = null
+
+        override suspend fun settle(
+            id: String,
+            how: Settle,
+        ): Outcome<Unit> = call("settle $id $how")
+
+        override suspend fun run(
+            id: String,
+            option: String,
+        ): Outcome<Unit> = call("run $id $option")
+
+        private suspend fun call(text: String): Outcome<Unit> {
+            calls += text
+            gate?.await()
+            return outcome
+        }
+    }
+
     private val reads = AtomicInteger()
 
     /** A copy that holds [first] (the example suggestions when none); with [never] it is never read at all. */
@@ -94,16 +134,22 @@ class SuggestionsPageTest {
         never: Boolean = false,
     ) = Copy(FakeConstruct(scope), MutableStateFlow(first), reads, never)
 
-    private fun holderOf(copy: Copy): SuggestionsHolder {
+    private fun holderOf(
+        copy: Copy,
+        acts: SuggestionActs = NoSuggestionActs,
+    ): SuggestionsHolder {
         lateinit var holder: SuggestionsHolder
         compose.runOnUiThread {
-            holder = SuggestionsHolder(copy, scope, { Instant.parse(NOW) }, { TimeZone.UTC })
+            holder = SuggestionsHolder(copy, scope, { Instant.parse(NOW) }, { TimeZone.UTC }, acts)
         }
         return holder
     }
 
-    private fun show(copy: Copy = copy()) {
-        val holder = holderOf(copy)
+    private fun show(
+        copy: Copy = copy(),
+        acts: SuggestionActs = NoSuggestionActs,
+    ) {
+        val holder = holderOf(copy, acts)
         compose.setContent {
             ConstructTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -113,6 +159,8 @@ class SuggestionsPageTest {
                         onRefresh = holder::refresh,
                         onGroup = holder::showGroup,
                         onOpen = holder::open,
+                        onChoose = holder::choose,
+                        onClose = holder::close,
                     )
                 }
             }
@@ -305,6 +353,10 @@ class SuggestionsPageTest {
         waitForText(REASON)
         compose.onNodeWithText("Try again").assertExists()
         compose.onNodeWithText("Construct is working on it.").assertExists()
+        // The reason is above the card, not under it or over it.
+        val reasonTop = compose.onNodeWithText(REASON).fetchSemanticsNode().boundsInRoot.top
+        val cardTop = compose.onNodeWithText("Construct is working on it.").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(reasonTop < cardTop, "the reason ($reasonTop) is above the card ($cardTop)")
         shot("failed-with-card")
 
         // Try again reads again: while the copy still fails the reason stays, and the card stays open under it.
@@ -319,6 +371,117 @@ class SuggestionsPageTest {
         waitForNoText(REASON)
         compose.onAllNodesWithText("Try again").assertCountEquals(0)
         compose.onNodeWithText("Construct is working on it.").assertExists()
+    }
+
+    /** A new suggestion that also has the computer's "Add as my item", and a finished one that is still open. */
+    private val withAddItem =
+        SuggestionSample.newOne.copy(
+            choices = SuggestionSample.newOne.choices + SuggestionChoice("add_item", "Add as my item", "Makes it yours."),
+        )
+    private val finishedOpen = SuggestionSample.done.copy(state = STATE_OPEN)
+
+    @Test
+    fun whenTheComputerTakesTheCallsEachOptionIsAButtonAndAddAsMyItemIsNotOffered() {
+        show(copy(Outcome.Ok(listOf(withAddItem, SuggestionSample.inProgress, SuggestionSample.done))), Acts())
+        waitForText("Send the updated pricing deck")
+        compose.onNode(hasText("Send the updated pricing deck") and hasClickAction()).performClick()
+        waitForText("What Construct can do")
+
+        compose.onNode(hasText("Do it") and hasClickAction()).assertIsEnabled()
+        compose.onNode(hasText("Create task") and hasClickAction()).assertIsEnabled()
+        compose.onNode(hasText("Dismiss") and hasClickAction()).assertIsEnabled()
+        compose.onNodeWithText("Puts the suggestion away.").assertExists()
+        compose.onAllNodesWithText("Add as my item").assertCountEquals(0)
+        compose.onAllNodesWithText("Close").assertCountEquals(0)
+        shot("card-new-buttons")
+    }
+
+    @Test
+    fun withoutTheCallsTheOptionsAreOnlyReadAsBefore() {
+        show(copy(), Acts(offered = false))
+        waitForText("Send the updated pricing deck")
+        compose.onNode(hasText("Send the updated pricing deck") and hasClickAction()).performClick()
+        waitForText("What Construct can do")
+
+        compose.onNodeWithText("Do it").assertExists()
+        compose.onAllNodes(hasText("Do it") and hasClickAction()).assertCountEquals(0)
+        compose.onAllNodes(hasText("Dismiss") and hasClickAction()).assertCountEquals(0)
+    }
+
+    @Test
+    fun pressingAnOptionAsksTheComputerAndTheButtonsWaitForTheAnswer() {
+        val acts = Acts().apply { gate = CompletableDeferred() }
+        show(copy(), acts)
+        waitForText("Send the updated pricing deck")
+        compose.onNode(hasText("Send the updated pricing deck") and hasClickAction()).performClick()
+        waitForText("What Construct can do")
+
+        compose.onNode(hasText("Create task") and hasClickAction()).performClick()
+        compose.waitUntil(WAIT_MS) { acts.calls.isNotEmpty() }
+        compose.onNode(hasText("Do it") and hasClickAction()).assertIsNotEnabled()
+        compose.onNode(hasText("Dismiss") and hasClickAction()).assertIsNotEnabled()
+
+        acts.gate?.complete(Unit)
+        compose.waitUntil(WAIT_MS) { runCatching { compose.onNode(hasText("Do it") and hasClickAction()).assertIsEnabled() }.isSuccess }
+        assertEquals(listOf("run s-pricing create_task"), acts.calls)
+    }
+
+    @Test
+    fun dismissingAsksTheComputerToDismiss() {
+        val acts = Acts()
+        show(copy(), acts)
+        waitForText("Send the updated pricing deck")
+        compose.onNode(hasText("Send the updated pricing deck") and hasClickAction()).performClick()
+        waitForText("What Construct can do")
+
+        compose.onNode(hasText("Dismiss") and hasClickAction()).performClick()
+
+        compose.waitUntil(WAIT_MS) { acts.calls.isNotEmpty() }
+        assertEquals(listOf("settle s-pricing DISMISS"), acts.calls)
+    }
+
+    @Test
+    fun aRefusalIsToldUnderTheButtonsAndTheCardStays() {
+        val acts = Acts().apply { outcome = Outcome.Failed("a run is going on it") }
+        show(copy(), acts)
+        waitForText("Send the updated pricing deck")
+        compose.onNode(hasText("Send the updated pricing deck") and hasClickAction()).performClick()
+        waitForText("What Construct can do")
+
+        compose.onNode(hasText("Do it") and hasClickAction()).performClick()
+
+        waitForText("That did not work: a run is going on it")
+        compose.onNode(hasText("Do it") and hasClickAction()).assertIsEnabled()
+        shot("card-new-refused")
+    }
+
+    @Test
+    fun aFinishedSuggestionThatIsStillOpenHasCloseAndAClosedOneHasNot() {
+        val acts = Acts()
+        show(copy(Outcome.Ok(listOf(finishedOpen, SuggestionSample.newOne))), acts)
+        waitForText("Send the updated pricing deck")
+        chip("Done").performClick()
+        waitForText("Review the release notes")
+        compose.onNode(hasText("Review the release notes") and hasClickAction()).performClick()
+        waitForText("Construct’s final message")
+        shot("card-done-close")
+
+        compose.onNode(hasText("Close") and hasClickAction()).performClick()
+
+        compose.waitUntil(WAIT_MS) { acts.calls.isNotEmpty() }
+        assertEquals(listOf("settle s-review CLOSE"), acts.calls)
+    }
+
+    @Test
+    fun aClosedSuggestionHasNoCloseButton() {
+        show(copy(), Acts())
+        waitForText("Send the updated pricing deck")
+        chip("Done").performClick()
+        waitForText("Review the release notes")
+        compose.onNode(hasText("Review the release notes") and hasClickAction()).performClick()
+        waitForText("Construct’s final message")
+
+        compose.onAllNodes(hasText("Close") and hasClickAction()).assertCountEquals(0)
     }
 
     @Test
@@ -408,6 +571,8 @@ class SuggestionsPageTest {
                     onRefresh = holder::refresh,
                     onGroup = holder::showGroup,
                     onOpen = holder::open,
+                    onChoose = holder::choose,
+                    onClose = holder::close,
                 )
             } else {
                 DesignTopBar(title = "Chat", leading = { SuggestionsButton(page.state.newCount, page.show) })
