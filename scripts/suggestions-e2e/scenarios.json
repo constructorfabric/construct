@@ -1,0 +1,11 @@
+[
+  {
+    "name": "colleague-request-in-window",
+    "way": "window",
+    "expect": "suggestion",
+    "title": "Message from {colleague}",
+    "text": "Hi {person}, for my report {run}, could you look through your Claude Code sessions of the last three days and tell me on which day you had the most of them, and how many? Just the day and the count in your answer, with the report number, please. Nothing needs to be changed: please write no file and send nothing to anyone. Thanks, {colleague}",
+    "option": "do_it",
+    "skills": ["history"]
+  }
+]
