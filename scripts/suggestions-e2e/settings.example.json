@@ -7,11 +7,24 @@
   },
   "away_app": "Finder",
   "work_dir": "~/suggestions-e2e",
+  "judge": [
+    "claude",
+    "-p",
+    "--model",
+    "sonnet",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--no-session-persistence"
+  ],
+  "runs": 3,
+  "passes": 2,
   "waits": {
     "read_s": 120,
     "away_s": 15,
     "suggestion_s": 240,
     "run_s": 900,
+    "judge_s": 300,
     "poll_s": 2
   }
 }
