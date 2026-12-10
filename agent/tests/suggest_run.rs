@@ -1847,6 +1847,16 @@ async fn the_prompt_carries_the_list_the_preview_shows() {
         assert!(prompt.contains(&format!("- {item}\n")), "{item}\n{prompt}");
     }
     assert!(!prompt.contains("- notes\n"), "{prompt}");
+    // The skills come with the rule to do a step they cover with them.
+    assert!(
+        prompt.contains(
+            "\n## The person's skills for this request\n\n\
+             These skills of the person bear on the request. When one of them covers a step of \
+             the work, use it for that step instead of doing the step another way.\n\n\
+             - atlas-export\n"
+        ),
+        "{prompt}"
+    );
 }
 
 #[tokio::test]
@@ -1863,7 +1873,7 @@ async fn a_run_without_skills_or_preferences_has_neither_section() {
         .await
         .unwrap();
     let prompt = rig.stdin();
-    assert!(!prompt.contains("Skills to use"), "{prompt}");
+    assert!(!prompt.contains("skills for this request"), "{prompt}");
     assert!(!prompt.contains("How the person usually works"), "{prompt}");
 }
 

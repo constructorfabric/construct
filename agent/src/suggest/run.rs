@@ -1050,12 +1050,7 @@ pub fn prompt(
             let _ = writeln!(out, "- {preference}");
         }
     }
-    if !uses.skills.is_empty() {
-        out.push_str("\n## Skills to use when they fit\n\n");
-        for skill in &uses.skills {
-            let _ = writeln!(out, "- {skill}");
-        }
-    }
+    skills_section(&mut out, &uses.skills);
     ticket_skills(&mut out, uses);
     out.push_str(
         "\n## How to work\n\n\
@@ -1078,6 +1073,22 @@ pub fn prompt(
     out
 }
 
+/// The person's skills that bear on the request of Do it, and the rule that a step one of them
+/// covers is done with it. Nothing when no skill bears on the request.
+fn skills_section(out: &mut String, skills: &[String]) {
+    if skills.is_empty() {
+        return;
+    }
+    out.push_str(
+        "\n## The person's skills for this request\n\n\
+         These skills of the person bear on the request. When one of them covers a step of the \
+         work, use it for that step instead of doing the step another way.\n\n",
+    );
+    for skill in skills {
+        let _ = writeln!(out, "- {skill}");
+    }
+}
+
 /// The rest of the prompt of Log my time, after the instruction: how the person usually works, the
 /// skills, and how to work. No repository is involved, and no task is made, so none of that is told.
 fn log_time_rest(out: &mut String, suggestion: &Suggestion, uses: &Uses) {
@@ -1087,6 +1098,8 @@ fn log_time_rest(out: &mut String, suggestion: &Suggestion, uses: &Uses) {
             let _ = writeln!(out, "- {preference}");
         }
     }
+    // Only listed: a skill must not take the place of the tracker's own tool, which the
+    // instruction requires for the time.
     if !uses.skills.is_empty() {
         out.push_str("\n## Skills to use when they fit\n\n");
         for skill in &uses.skills {
