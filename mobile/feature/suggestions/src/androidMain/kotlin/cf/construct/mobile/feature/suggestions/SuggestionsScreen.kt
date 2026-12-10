@@ -33,7 +33,8 @@ import cf.construct.mobile.core.model.SuggestionGroup
  * Shows [state] and loads nothing: the three lists (New, In progress, Done) as chips with their counts, and the
  * suggestions of the chosen list as rows; the card of one is [SuggestionCardScreen]. A failed read shows its reason
  * above what is already on screen, the lists or an open card, with a button that calls [onRefresh]. The time of the
- * last sync and the computer being off are told by the frame of the page.
+ * last sync and the computer being off are told by the frame of the page. The buttons of a card call [onChoose] (an
+ * option, by its id) and [onClose].
  */
 @Composable
 fun SuggestionsScreen(
@@ -42,14 +43,22 @@ fun SuggestionsScreen(
     onGroup: (SuggestionGroup) -> Unit,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onChoose: (String) -> Unit = {},
+    onClose: () -> Unit = {},
 ) {
     val card = state.card
     Column(modifier.fillMaxSize()) {
         if (state.failure != null) FailureRow(state.failure, onRefresh)
         when {
-            card != null -> {
-                SuggestionCardScreen(card, Modifier.weight(1f))
-            }
+            card != null -> SuggestionCardScreen(
+                card,
+                Modifier.weight(1f),
+                canAct = state.canAct,
+                acting = state.acting,
+                failure = state.actionFailure,
+                onChoose = onChoose,
+                onClose = onClose,
+            )
 
             !state.read && state.failure == null -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

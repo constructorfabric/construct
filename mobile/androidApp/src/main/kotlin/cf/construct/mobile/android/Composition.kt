@@ -52,11 +52,17 @@ internal fun createPhoneConnection(
     adoptComputer = copy::adoptComputer,
 )
 
-/** The sync copies from the paired computer into [copy]. A debug build lets a test pace it (see [SyncTesting]). */
-internal fun createSyncer(
+/**
+ * The sync copies from the paired computer into [copy], and the calls a person makes on a suggestion go to the same
+ * computer through it, one at a time with the sync.
+ */
+internal fun createSyncEngine(
     connection: PhoneConnection,
     copy: CopyStore,
-): Syncer = SyncTesting.wrap(SyncEngine(connection, copy))
+) = SyncEngine(connection, copy)
+
+/** The engine as the app's sync. A debug build lets a test pace it (see [SyncTesting]). */
+internal fun createSyncer(engine: SyncEngine): Syncer = SyncTesting.wrap(engine)
 
 internal fun Context.hasLocalNetworkPermission() =
     Build.VERSION.SDK_INT < LOCAL_NETWORK_PERMISSION_API ||

@@ -2,6 +2,7 @@ package cf.construct.mobile.feature.suggestions
 
 import cf.construct.mobile.core.model.LOGGED_ALL
 import cf.construct.mobile.core.model.RunStatus
+import cf.construct.mobile.core.model.STATE_OPEN
 import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.SuggestionGroup
 import kotlinx.datetime.TimeZone
@@ -62,6 +63,7 @@ internal fun cardOf(
                 emptyList()
             },
         cut = suggestion.cut,
+        closable = suggestion.state == STATE_OPEN && run?.status == RunStatus.DONE,
     )
 }
 

@@ -77,7 +77,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private val suggestions: SuggestionsViewModel by viewModels {
-        viewModelFactory { initializer { SuggestionsViewModel((application as ConstructApp).construct) } }
+        viewModelFactory {
+            initializer {
+                val app = application as ConstructApp
+                SuggestionsViewModel(app.construct, app.suggestionActs)
+            }
+        }
     }
 
     // Made when the person first opens the page; the activity flushes its cookies and takes the page's text off the

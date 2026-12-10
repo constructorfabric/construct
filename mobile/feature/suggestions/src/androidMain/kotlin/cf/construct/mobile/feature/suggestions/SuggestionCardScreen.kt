@@ -3,6 +3,7 @@ package cf.construct.mobile.feature.suggestions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -10,14 +11,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cf.construct.mobile.core.designsystem.AlertTone
 import cf.construct.mobile.core.designsystem.Badge
+import cf.construct.mobile.core.designsystem.ButtonTone
 import cf.construct.mobile.core.designsystem.DesignAlert
+import cf.construct.mobile.core.designsystem.DesignButton
 import cf.construct.mobile.core.designsystem.DesignCard
 import cf.construct.mobile.core.designsystem.DesignRow
 import cf.construct.mobile.core.designsystem.RowDivider
@@ -25,15 +30,24 @@ import cf.construct.mobile.core.designsystem.SectionLabel
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
- * The card of one suggestion, read only: what it is and who it is from, where it was seen and the words it was made
- * from, what Construct knows about the work, and what Construct can do. A suggestion in progress says that Construct
- * is working on it; a done one shows what the run ended with. A part the suggestion does not have is left off, and a
- * card the computer had to shorten says so at the top.
+ * The card of one suggestion: what it is and who it is from, where it was seen and the words it was made from, what
+ * Construct knows about the work, and what Construct can do. A suggestion in progress says that Construct is working
+ * on it; a done one shows what the run ended with. A part the suggestion does not have is left off, and a card the
+ * computer had to shorten says so at the top.
+ *
+ * With [canAct] (the computer takes it) each option is a button that calls [onChoose] with its id, and a finished
+ * suggestion that is still open has a Close button that calls [onClose]; the buttons wait while [acting], and
+ * [failure] says why the last press did not work. Without it the options are only read, as before.
  */
 @Composable
 fun SuggestionCardScreen(
     card: SuggestionCard,
     modifier: Modifier = Modifier,
+    canAct: Boolean = false,
+    acting: Boolean = false,
+    failure: String = "",
+    onChoose: (String) -> Unit = {},
+    onClose: () -> Unit = {},
 ) {
     Column(
         modifier
@@ -63,7 +77,12 @@ fun SuggestionCardScreen(
         }
         if (card.answer.isNotEmpty()) Answer(card.answer)
         if (card.skills.isNotEmpty()) Skills(card.skills)
-        Options(card.options)
+        if (canAct) {
+            Buttons(card, acting, onChoose, onClose)
+        } else {
+            Options(card.options)
+        }
+        if (failure.isNotEmpty()) Failure(failure)
     }
 }
 
@@ -175,6 +194,55 @@ private fun Options(options: List<SuggestionOption>) {
             DesignRow(title = option.label, sub = option.does.ifEmpty { null }, subMaxLines = OPTION_LINES)
         }
     }
+}
+
+/**
+ * What the person can press on a card the computer takes calls for: each option of a new suggestion (the computer's
+ * "Add as my item" is not offered on the phone), and Close for a finished one that is still open. A card with none of
+ * them has no part here.
+ */
+@Composable
+private fun Buttons(
+    card: SuggestionCard,
+    acting: Boolean,
+    onChoose: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val options = card.options.filter { it.id != ADD_ITEM_OPTION }
+    if (options.isNotEmpty()) {
+        SectionLabel("What Construct can do")
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
+            for (option in options) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.XS.dp)) {
+                    DesignButton(
+                        option.label,
+                        { onChoose(option.id) },
+                        Modifier.fillMaxWidth(),
+                        tone = if (option.id == DISMISS_OPTION) ButtonTone.Outline else ButtonTone.Filled,
+                        enabled = !acting,
+                    )
+                    if (option.does.isNotEmpty()) {
+                        Text(
+                            option.does,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (card.closable) DesignButton("Close", onClose, Modifier.fillMaxWidth(), tone = ButtonTone.Tonal, enabled = !acting)
+}
+
+/** Why the last press did not work; a screen reader says it when it comes. */
+@Composable
+private fun Failure(text: String) {
+    Text(
+        text,
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.error,
+    )
 }
 
 /** How many lines the description of an option may take. */

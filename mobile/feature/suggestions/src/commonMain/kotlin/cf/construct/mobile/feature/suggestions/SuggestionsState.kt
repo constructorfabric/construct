@@ -62,6 +62,8 @@ data class SuggestionCard(
     val options: List<SuggestionOption>,
     /** True when the computer shortened the text to send it. */
     val cut: Boolean,
+    /** True when the person can close the card: its run is done and the suggestion is still open. */
+    val closable: Boolean = false,
 )
 
 /** What the page shows: the three lists with their counts, the chosen list, and the open card when there is one. */
@@ -77,6 +79,12 @@ data class SuggestionsState(
     val inProgressCount: Int = 0,
     val doneCount: Int = 0,
     val card: SuggestionCard? = null,
+    /** True when the computer takes what the buttons of a card do (run an option, close, dismiss). */
+    val canAct: Boolean = false,
+    /** True while a call to the computer from a button is going; the buttons wait for its answer. */
+    val acting: Boolean = false,
+    /** Why the last call from a button of the open card failed; empty when it did not. */
+    val actionFailure: String = "",
 ) {
     val total: Int get() = newCount + inProgressCount + doneCount
 }

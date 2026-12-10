@@ -116,6 +116,8 @@ private fun ChatPage(
                 onRefresh = suggestions.holder::refresh,
                 onGroup = suggestions.holder::showGroup,
                 onOpen = suggestions.holder::open,
+                onChoose = suggestions.holder::choose,
+                onClose = suggestions.holder::close,
             )
         }
 

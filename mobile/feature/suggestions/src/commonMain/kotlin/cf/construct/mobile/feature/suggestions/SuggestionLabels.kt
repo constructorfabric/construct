@@ -28,3 +28,11 @@ const val NO_SUGGESTIONS_TEXT =
 
 /** The line on a card the computer had to shorten to send it, so a person knows some of it is missing. */
 const val CUT_NOTE = "The computer shortened this card to send it, so some of it is missing."
+
+/** The options of a card that do not run the agent: Dismiss settles the suggestion, and Add as my item is the computer's. */
+const val DISMISS_OPTION = "dismiss"
+const val ADD_ITEM_OPTION = "add_item"
+
+/** What the page says when a button of a card did not work; the reason follows. */
+const val DISMISS_FAILED = "The suggestion could not be dismissed: "
+const val ACTION_FAILED = "That did not work: "
