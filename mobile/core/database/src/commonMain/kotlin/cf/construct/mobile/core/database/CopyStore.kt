@@ -313,8 +313,8 @@ class CopyStore(
     /** What the copy remembers about the computer it came from and how far it was brought up to date. */
     fun syncRecord(): SyncRecord =
         queries
-            .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions ->
-                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, done == 1L, at)
+            .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions, format ->
+                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, done == 1L, at, format?.toInt())
             }.executeAsOneOrNull() ?: SyncRecord()
 
     /** The chats the copy holds, as the sync reads the computer's list against them. */
@@ -525,6 +525,7 @@ class CopyStore(
             update.dashboard?.let(::applyDashboard)
             update.suggestions?.let(::applySuggestions)
             update.resetMarker?.let(queries::saveResetMarker)
+            update.computerFormat?.let { queries.saveComputerFormat(it.toLong()) }
             queries.saveSyncedAt(update.syncedAt)
             queries.saveFirstCopyDone()
         }
@@ -666,12 +667,47 @@ class CopyStore(
         }
     }
 
+    /**
+     * Puts the computer's answer to something the person did to the suggestion [id] into the copy at once: the
+     * suggestion as the computer keeps it now takes the place of the one held, and a null [suggestion] (it is in no list
+     * any more) takes it out. A suggestion the copy does not hold is left out: the next sync brings it. The token of
+     * the list stays as it was, so that sync reads the list again.
+     *
+     * @throws CopyChanged when the copy belongs to another computer than [computer].
+     */
+    fun applySuggestionAnswer(
+        computer: String,
+        id: String,
+        suggestion: Suggestion?,
+    ) = queries.transaction {
+        if (syncRecord().computer != computer) throw CopyChanged()
+        val held = suggestions()
+        if (held.any { it.id == id }) saveSuggestions(held.mapNotNull { if (it.id == id) suggestion else it })
+    }
+
+    /**
+     * Puts the computer's list of suggestions, read on its own, into the copy with its token, as a sync would. The
+     * time of the last sync stays: the other parts were not read.
+     *
+     * @throws CopyChanged when the copy belongs to another computer than [computer].
+     */
+    fun applySuggestionsRead(
+        computer: String,
+        update: SuggestionsUpdate,
+    ) = queries.transaction {
+        if (syncRecord().computer != computer) throw CopyChanged()
+        applySuggestions(update)
+    }
+
     /** The suggestions of the computer as the copy holds them, the newest first. */
     fun suggestions(): List<Suggestion> =
         queries.listSuggestions().executeAsList().map { json.decodeFromString(Suggestion.serializer(), it) }
 
     /** A signal, not the suggestions: a change signal for the list, see [dashboardChanges]. */
     internal fun suggestionChanges(): Flow<Unit> = queries.listSuggestions().asFlow().map { }
+
+    /** A signal, not the record: it comes when it is collected and after each write to the record of the sync. */
+    fun syncChanges(): Flow<Unit> = queries.readSync().asFlow().map { }
 
     /** Removes the computer's copy while preserving phone chats and their native records. */
     fun removeComputerCopy() = queries.transaction { removeCopyOfComputer() }

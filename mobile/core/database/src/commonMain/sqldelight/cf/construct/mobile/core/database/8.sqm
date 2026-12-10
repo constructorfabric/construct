@@ -1,0 +1,4 @@
+-- The version of the computer's sync format, as the last sync saw it. The phone offers only what a computer of that
+-- version takes (closing, dismissing and running a suggestion need version 4), so a copy made before this offers
+-- nothing of it until its next sync has said.
+ALTER TABLE sync ADD COLUMN computer_format INTEGER;

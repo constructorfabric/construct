@@ -4,6 +4,7 @@ import cf.construct.mobile.core.connection.ComputerAccess
 import cf.construct.mobile.core.connection.ComputerChannel
 import cf.construct.mobile.core.connection.ComputerLink
 import cf.construct.mobile.core.connection.ComputerReach
+import cf.construct.mobile.core.construct.SuggestionActs
 import cf.construct.mobile.core.database.COMPUTER_ORIGIN
 import cf.construct.mobile.core.database.ChatOnCopy
 import cf.construct.mobile.core.database.ChatUpdate
@@ -91,6 +92,12 @@ class SyncEngine(
 ) : Syncer {
     private val running = Mutex()
 
+    /**
+     * What the person does to a suggestion on the phone. A call takes its turn with the syncs, so a sync never writes
+     * the list it read before the call over what the call answered.
+     */
+    val suggestionActs: SuggestionActs = PhoneSuggestionActs(computer, copy, running, dispatcher)
+
     override fun record(): SyncRecord = copy.syncRecord()
 
     override suspend fun sync(progress: (StepProgress) -> Unit): SyncResult =
@@ -138,6 +145,7 @@ class SyncEngine(
                     chats = changed(check.chats, record.chatsToken) { chats(channel, progress) },
                     dashboard = changed(check.dashboard, record.dashboardToken) { dashboard(channel, progress) },
                     suggestions = changed(check.suggestions, record.suggestionsToken) { channel.suggestions() },
+                    computerFormat = check.format,
                 ),
             )
         } catch (_: Cut) {
