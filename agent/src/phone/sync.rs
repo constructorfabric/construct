@@ -1,8 +1,8 @@
 //! What a paired phone copies from the computer: the facts, the chats and the dashboard numbers,
 //! and a cheap check whether any of them changed.
 //!
-//! **Format.** Every answer to a command that lists (every one but the check, the document, the
-//! push and the delete) is `{"ok": true, "format": 3, "token": "...", "items": [...], "next": n}`.
+//! **Format.** Every answer to a command that lists (every one but the check, the document, and the
+//! commands that write) is `{"ok": true, "format": 4, "token": "...", "items": [...], "next": n}`.
 //! Each item is an object with a `kind`. A reader keeps the kinds it knows and
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
@@ -14,14 +14,16 @@
 //! Format 3 adds the deleted chat (`deleted` and `deleted_at` on a `chat` item) and the command
 //! `sync-delete-chat`: a phone that sees a `format` below 3 does not send deletes, and reads a
 //! deleted chat as an empty one.
+//! Format 4 adds the commands `sync-suggestion-settle` and `sync-suggestion-run` (see [`act`]): a
+//! phone that sees a `format` below 4 does not offer to close, dismiss or run a suggestion.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
-//! * `sync-check` answers `{"ok": true, "format": 3, "tokens": {"facts", "chats", "dashboard",
-//!   "suggestions"}, "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the same text until
-//!   everything about the person is erased on the computer, and then it is another. A phone that
-//!   sees a `reset` other than the one it saw last empties itself and keeps the new one; a phone
-//!   that has none yet keeps this one and empties nothing.
+//! * `sync-check` answers `{"ok": true, "format": 4, "tokens": {"facts", "chats", "dashboard",
+//!   "suggestions"}, "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the
+//!   same text until everything about the person is erased on the computer, and then it is
+//!   another. A phone that sees a `reset` other than the one it saw last empties itself and keeps
+//!   the new one; a phone that has none yet keeps this one and empties nothing.
 //!   A token is an opaque text that changes when its part changes; a part that cannot be read now
 //!   has `null`. Nothing is copied by a check, and the numbers are not counted.
 //! * `sync-facts`: the facts, as `fact` items with `id`, `entity_kind`, `property`, `value`,
@@ -55,14 +57,18 @@
 //!   of 0, and has no items: the phone drops it.
 //! * `sync-suggestions`: one `suggestion` item per suggestion the computer's Suggestions page
 //!   lists, newest first (see [`super::suggestions`] for the fields). It is read only: what a phone
-//!   does with a suggestion is not in this format yet. A computer that has no suggestions to give
+//!   does with a suggestion is `sync-suggestion-settle` and `sync-suggestion-run`. A computer that
+//!   has no suggestions to give
 //!   (the suggester is off) has `null` for the `suggestions` token and fails the command, so a
 //!   phone shows no list; a phone that does not know the command or the token ignores them.
-//! * `sync-push-chat`, one of the two commands that write: the phone sends the turns it wrote in a
+//! * `sync-push-chat`, one of the commands that write: the phone sends the turns it wrote in a
 //!   chat (see [`push`], and [`crate::chat::from_phone`] for what the agent stores). It does not
 //!   answer a page.
-//! * `sync-delete-chat`, the other: the phone deleted a chat (see [`delete`]). It does not answer a
+//! * `sync-delete-chat`, another: the phone deleted a chat (see [`delete`]). It does not answer a
 //!   page either.
+//! * `sync-suggestion-settle` and `sync-suggestion-run`, the last two: the phone closed or
+//!   dismissed a suggestion, or runs one of its options (see [`act`]). They answer the suggestion
+//!   as it is now, not a page.
 //! * `sync-document`: the dashboard `document` and the `zone` (the name of the computer's time
 //!   zone), on one line of their own.
 //! * `sync-dashboard`: each `numbers` item is the answer of `dashboard-numbers` to its `input` (a
@@ -111,7 +117,8 @@
 //! newest days come first.
 //!
 //! While everything about the person is being erased on the computer, every command answers the
-//! error `erasing`: a half-erased state is not given out as the truth, and a push is not stored.
+//! error `erasing`: a half-erased state is not given out as the truth, and a push is not stored,
+//! nor a delete, nor an action on a suggestion.
 //! The phone asks again later.
 //!
 //! No fact, text of a chat or number is in a log or in an error: failures are fixed words.
@@ -125,7 +132,7 @@ use connectors::{Record, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{delete, push};
+use super::{act, delete, push};
 use crate::activity::rules::{REACH, SessionMinutes};
 use crate::activity::screen_time;
 use crate::chat::from_phone::{self, Push, Taken};
@@ -133,7 +140,7 @@ use crate::dashboard::Source;
 use crate::dashboard_numbers::{self, Data as Activity};
 
 /// The version of the format of the items.
-pub const FORMAT: u64 = 3;
+pub const FORMAT: u64 = 4;
 /// About how many bytes of items one answer holds.
 pub const BUDGET: usize = 12 * 1024;
 /// The most characters of one text of a message or of a fact's value kept whole.
@@ -238,6 +245,16 @@ pub trait Data: Send + Sync {
         Err("suggestions unavailable")
     }
 
+    /// Does what a phone asked to the suggestion `id` (see [`act`]): the suggestion as the
+    /// computer keeps it now, as the `suggestion` item [`Data::suggestions`] gives, or `None` when
+    /// it is in no list any more.
+    ///
+    /// # Errors
+    /// With a fixed reason when nothing was done: the ones [`act`] lists.
+    fn act_on_suggestion(&self, _id: &str, _act: act::Act<'_>) -> Result<Option<Value>, Reason> {
+        Err("suggestions unavailable")
+    }
+
     /// The dashboard document; `None` when there is none.
     ///
     /// # Errors
@@ -329,6 +346,8 @@ pub fn handles(command: &str) -> bool {
             | "sync-suggestions"
             | "sync-push-chat"
             | "sync-delete-chat"
+            | "sync-suggestion-settle"
+            | "sync-suggestion-run"
             | "sync-document"
             | "sync-dashboard"
     )
@@ -1048,6 +1067,14 @@ impl Engine {
         }
         if command == "sync-delete-chat" {
             return delete::answer(
+                self.data.as_ref(),
+                &|| self.is_erasing(),
+                &|| self.erasure_count(),
+                request,
+            );
+        }
+        if matches!(command, "sync-suggestion-settle" | "sync-suggestion-run") {
+            return act::answer(
                 self.data.as_ref(),
                 &|| self.is_erasing(),
                 &|| self.erasure_count(),

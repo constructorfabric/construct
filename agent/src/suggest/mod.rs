@@ -122,6 +122,8 @@ const MAX_FACT_NAME: usize = 120;
 /// How far back the folders of the person's own sessions are looked for, in days. Whether a turn
 /// is new is a question of the person's day, not of this.
 const MAX_AGE_DAYS: i64 = 7;
+/// How often [`Suggester::begin_option`] looks whether the run it started is going.
+const BEGIN_POLL: Duration = Duration::from_millis(20);
 
 /// How the suggester is set.
 #[derive(Clone, Copy, Debug)]
@@ -1506,6 +1508,70 @@ impl Suggester {
         self.run_answer(id, outcome)
     }
 
+    /// Starts the run of `option` for the open suggestion `id` as `run_line` does, but returns as
+    /// soon as the run is going, not when it ends: a phone does not wait for an agent. The run
+    /// goes on on the runner's runtime, and its end is kept on the suggestion as for any run. For
+    /// a thread that is not on the runtime, as `run_line` is.
+    ///
+    /// Returns the suggestion as it is kept then: with the run going, or, when the run was over
+    /// before this looked, with its end. A run that failed at once is `Failed` on the suggestion
+    /// and is not an error: whenever the suggestion is not as it was when this began, what comes
+    /// back is the suggestion as it is, so the answer does not depend on how fast the agent
+    /// failed.
+    ///
+    /// # Errors
+    /// One line of why nothing ran, as for [`Suggester::run_option`], and `runs are not
+    /// available` when the host gave no runner. The suggestion is as it was then.
+    pub fn begin_option(&self, id: &str, option: &str) -> Result<Suggestion, String> {
+        let runner = self.inner.runner.get().ok_or("runs are not available")?;
+        let id = id.trim().to_owned();
+        let suggestion = self
+            .inner
+            .store
+            .get(&id)
+            .ok_or("no open suggestion has this id")?;
+        // A suggestion that is running already is refused here. A run that begins after this
+        // look, from another phone or from the page, is not told from this one below: what
+        // comes back is the suggestion as it is kept, and it shows that run.
+        if suggestion.is_running() {
+            return Err("a run is going on this suggestion".into());
+        }
+        let context = self.run_context(runner, &suggestion);
+        let (suggester, agent, option) =
+            (self.clone(), Arc::clone(&runner.agent), option.to_owned());
+        let task = runner.handle.spawn({
+            let id = id.clone();
+            async move {
+                suggester
+                    .run_option(&id, &option, &context, agent.as_ref())
+                    .await
+            }
+        });
+        loop {
+            if task.is_finished() {
+                let refused = match runner.handle.block_on(task) {
+                    Ok(Ok(_)) => None,
+                    Ok(Err(reason)) => Some(reason),
+                    Err(_) => Some("the run stopped".to_owned()),
+                };
+                // An error is a refusal only while the suggestion is as it was: a run that began
+                // and failed at once is kept on it, and the phone is told what is kept.
+                return match self.inner.store.get(&id) {
+                    Some(now) if refused.is_none() || now != suggestion => Ok(now),
+                    _ => Err(refused.unwrap_or_else(|| "no open suggestion has this id".into())),
+                };
+            }
+            if self.inner.store.get(&id).is_some_and(|s| s.is_running()) {
+                break;
+            }
+            std::thread::sleep(BEGIN_POLL);
+        }
+        self.inner
+            .store
+            .get(&id)
+            .ok_or_else(|| "no open suggestion has this id".into())
+    }
+
     /// The folders of the person's own sessions of the last days: not the unattended ones, not
     /// the agent's own runs (those this process started and those the store holds).
     fn work_folders_of(&self, runner: &Runner) -> Vec<run::FolderInfo> {
@@ -1997,9 +2063,22 @@ impl Suggester {
     /// is the changed suggestion as one JSON line.
     #[must_use]
     pub fn settle_line(&self, id: &str, state: State) -> String {
+        match self.settle(id, state) {
+            Ok(done) => suggestion_answer(&done),
+            Err(reason) => error_response(&reason),
+        }
+    }
+
+    /// Settles the open suggestion `id` as `state` (dismissed or closed) and stops its run: the
+    /// suggestion as it is kept now.
+    ///
+    /// # Errors
+    /// One line of why nothing was settled: no id, no open suggestion with it, or a file that
+    /// cannot be written.
+    pub fn settle(&self, id: &str, state: State) -> Result<Suggestion, String> {
         let id = id.trim();
         if id.is_empty() {
-            return error_response("a suggestion id is needed");
+            return Err("a suggestion id is needed".into());
         }
         match self.inner.store.settle(id, state) {
             Ok(Some(done)) => {
@@ -2014,10 +2093,10 @@ impl Suggester {
                 if done.time_log.is_some() && state == State::Dismissed {
                     let _ = self.inner.store.time_settled(id, &self.now().to_rfc3339());
                 }
-                suggestion_answer(&done)
+                Ok(done)
             }
-            Ok(None) => error_response("no open suggestion has this id"),
-            Err(_) => error_response("the suggestions file could not be written"),
+            Ok(None) => Err("no open suggestion has this id".into()),
+            Err(_) => Err("the suggestions file could not be written".into()),
         }
     }
 }

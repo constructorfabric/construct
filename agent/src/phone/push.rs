@@ -26,7 +26,7 @@
 //! each a millisecond after the one before: nothing is cut or left out, and the computer's chat
 //! holds the parts one after the other.
 //!
-//! **Answer.** `{"ok": true, "format": 3, "id", "forked", "added"}`: `id` is the chat the turns are
+//! **Answer.** `{"ok": true, "format": 4, "id", "forked", "added"}`: `id` is the chat the turns are
 //! in (the phone's own, or the fork's), `forked` says it is a fork, and `added` is how many turns
 //! were stored now.
 //!
