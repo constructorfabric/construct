@@ -3173,6 +3173,7 @@ mod tests {
     #[test]
     fn the_place_of_a_window_is_one_line_and_says_when_it_is_private() {
         let read = |application: &str, title: &str, address: Option<&str>, private| ScreenText {
+            bundle_id: String::new(),
             time: "2026-11-11T10:00:00Z".into(),
             application: application.into(),
             title: title.into(),

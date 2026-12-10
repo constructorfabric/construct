@@ -1147,6 +1147,7 @@ fn the_status_of_the_agent_carries_the_suggestions_part() {
 
 fn window(application: &str, title: &str, minutes_ago: i64, text: &str) -> ScreenText {
     ScreenText {
+        bundle_id: String::new(),
         time: ago(minutes_ago),
         application: application.into(),
         title: title.into(),

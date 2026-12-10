@@ -105,6 +105,8 @@ pub enum Outcome {
     Waiting,
     /// The window changed while it was being read: the text is let go.
     Changed,
+    /// The person has not allowed this window to be read: only its application is told.
+    NotAllowed,
     /// The screen is locked or the person is away.
     Absent,
     /// Nothing is read: the switch is off, or this computer cannot.
@@ -368,6 +370,11 @@ impl ScreenReads {
     /// Reads the window and keeps the text; `reading` is what the signals said of it.
     fn read(&self, identity: &Identity, reading: &Reading) -> Outcome {
         let inner = &self.0;
+        // A window that is not allowed is not read at all, but the person is in it: the
+        // application is told, with no title, address or text, or held requests are never released.
+        if !inner.settings.permits(reading) {
+            return self.not_allowed(reading);
+        }
         let text = match bounded_call(
             &inner.text,
             &inner.reads_out,
@@ -389,6 +396,10 @@ impl ScreenReads {
         if !self.collecting() {
             return Outcome::Off;
         }
+        // The switches may have changed during the read.
+        if !inner.settings.permits(reading) {
+            return self.not_allowed(reading);
+        }
         let Some(time) = rfc3339(inner.clock.now()) else {
             return Outcome::Failed("the time of the read");
         };
@@ -398,6 +409,11 @@ impl ScreenReads {
                 .app
                 .as_ref()
                 .map(|app| app.name.clone())
+                .unwrap_or_default(),
+            bundle_id: reading
+                .app
+                .as_ref()
+                .map(|app| app.bundle_id.clone())
                 .unwrap_or_default(),
             title: reading
                 .window_title
@@ -442,6 +458,29 @@ impl ScreenReads {
         Outcome::Stored
     }
 
+    /// Tells that the person is in a window that is not allowed: the application only.
+    fn not_allowed(&self, reading: &Reading) -> Outcome {
+        let inner = &self.0;
+        let Some(time) = rfc3339(inner.clock.now()) else {
+            return Outcome::Failed("the time of the read");
+        };
+        let (application, bundle_id) = reading
+            .app
+            .as_ref()
+            .map(|app| (app.name.clone(), app.bundle_id.clone()))
+            .unwrap_or_default();
+        inner.store.present(ScreenText {
+            time,
+            application,
+            bundle_id,
+            title: String::new(),
+            address: None,
+            private: false,
+            text: String::new(),
+        });
+        Outcome::NotAllowed
+    }
+
     /// Notes how the step went, for the status row, and says on stderr once why nothing is read.
     fn show(&self, outcome: Outcome) {
         let mut status = lock(&self.0.status);
@@ -464,7 +503,11 @@ impl ScreenReads {
                     status.told = Some(Shown::Failed(reason));
                 }
             }
-            Outcome::Waiting | Outcome::Changed | Outcome::Absent | Outcome::Off => {}
+            Outcome::Waiting
+            | Outcome::Changed
+            | Outcome::NotAllowed
+            | Outcome::Absent
+            | Outcome::Off => {}
         }
     }
 
