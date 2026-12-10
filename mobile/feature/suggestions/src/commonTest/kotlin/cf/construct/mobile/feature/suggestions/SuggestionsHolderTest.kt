@@ -2,11 +2,15 @@ package cf.construct.mobile.feature.suggestions
 
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
+import cf.construct.mobile.core.construct.Settle
+import cf.construct.mobile.core.construct.SuggestionActs
 import cf.construct.mobile.core.construct.SuggestionSample
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.STATE_CLOSED
+import cf.construct.mobile.core.model.STATE_OPEN
 import cf.construct.mobile.core.model.Suggestion
 import cf.construct.mobile.core.model.SuggestionGroup
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,11 +37,41 @@ class SuggestionsHolderTest {
         override val suggestions: Flow<Outcome<List<Suggestion>>> = list
     }
 
+    /** What the buttons ask the computer: it notes each call, and answers with [outcome] once [gate] (if set) opens. */
+    private class Acts : SuggestionActs {
+        val offered = MutableStateFlow(true)
+        override val available: Flow<Boolean> = offered
+        val calls = mutableListOf<String>()
+        var outcome: Outcome<Unit> = Outcome.Ok(Unit)
+        var gate: CompletableDeferred<Unit>? = null
+
+        override suspend fun settle(
+            id: String,
+            how: Settle,
+        ): Outcome<Unit> = call("settle $id $how")
+
+        override suspend fun run(
+            id: String,
+            option: String,
+        ): Outcome<Unit> = call("run $id $option")
+
+        private suspend fun call(text: String): Outcome<Unit> {
+            calls += text
+            gate?.await()
+            return outcome
+        }
+    }
+
     private var now = Instant.parse("2026-01-03T10:40:00Z")
 
     private fun TestScope.copy() = Copy(FakeConstruct(backgroundScope))
 
     private fun TestScope.holder(copy: Copy) = SuggestionsHolder(copy, backgroundScope, { now }, { TimeZone.UTC })
+
+    private fun TestScope.holder(
+        copy: Copy,
+        acts: Acts,
+    ) = SuggestionsHolder(copy, backgroundScope, { now }, { TimeZone.UTC }, acts)
 
     @Test
     fun showsTheThreeListsWithTheirCountsAndTheNewOneFirst() =
@@ -337,5 +371,181 @@ class SuggestionsHolderTest {
 
             assertFalse(holder.state.value.loading)
             assertEquals(1, holder.state.value.rows.size)
+        }
+
+    @Test
+    fun aPhoneWithNoActsOffersNoButtons() =
+        runTest {
+            val holder = holder(copy())
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+
+            assertFalse(holder.state.value.canAct)
+            holder.choose("do_it")
+            runCurrent()
+            assertFalse(holder.state.value.acting)
+        }
+
+    @Test
+    fun theButtonsFollowWhetherTheComputerTakesTheCalls() =
+        runTest {
+            val acts = Acts().apply { offered.value = false }
+            val holder = holder(copy(), acts)
+            runCurrent()
+            assertFalse(holder.state.value.canAct)
+
+            acts.offered.value = true
+            runCurrent()
+            assertTrue(holder.state.value.canAct)
+        }
+
+    @Test
+    fun chooseRunsAnOptionAndDismissSettlesTheSuggestion() =
+        runTest {
+            val acts = Acts()
+            val holder = holder(copy(), acts)
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+
+            holder.choose("create_task")
+            runCurrent()
+            holder.choose("dismiss")
+            runCurrent()
+
+            assertEquals(listOf("run s-pricing create_task", "settle s-pricing DISMISS"), acts.calls)
+            assertFalse(holder.state.value.acting)
+            assertEquals("", holder.state.value.actionFailure)
+        }
+
+    @Test
+    fun theButtonsWaitWhileACallGoesAndAPressMeanwhileDoesNothing() =
+        runTest {
+            val acts = Acts().apply { gate = CompletableDeferred() }
+            val holder = holder(copy(), acts)
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+
+            holder.choose("do_it")
+            runCurrent()
+            assertTrue(holder.state.value.acting)
+            holder.choose("create_task")
+            holder.close()
+            runCurrent()
+            assertEquals(listOf("run s-pricing do_it"), acts.calls)
+
+            acts.gate?.complete(Unit)
+            runCurrent()
+            assertFalse(holder.state.value.acting)
+        }
+
+    @Test
+    fun aRefusalShowsOnTheCardWithTheWordsOfTheComputerPageAndGoesWhenThePersonMovesOn() =
+        runTest {
+            val acts = Acts().apply { outcome = Outcome.Failed("a run is going on it") }
+            val holder = holder(copy(), acts)
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+
+            holder.choose("do_it")
+            runCurrent()
+            assertEquals("That did not work: a run is going on it", holder.state.value.actionFailure)
+            assertFalse(holder.state.value.acting)
+
+            holder.choose("dismiss")
+            runCurrent()
+            assertEquals("The suggestion could not be dismissed: a run is going on it", holder.state.value.actionFailure)
+
+            holder.closeCard()
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+            assertEquals("", holder.state.value.actionFailure)
+        }
+
+    @Test
+    fun aRefusalThatComesAfterThePersonLeftTheCardIsNotShownOnAnotherCard() =
+        runTest {
+            val acts = Acts().apply { gate = CompletableDeferred() }
+            val holder = holder(copy(), acts)
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+            holder.choose("do_it")
+            runCurrent()
+
+            holder.closeCard()
+            holder.showGroup(SuggestionGroup.IN_PROGRESS)
+            runCurrent()
+            holder.open("s-invoice")
+            runCurrent()
+            acts.outcome = Outcome.Failed("busy")
+            acts.gate?.complete(Unit)
+            runCurrent()
+
+            assertFalse(holder.state.value.acting)
+            assertEquals("", holder.state.value.actionFailure)
+        }
+
+    @Test
+    fun aFinishedSuggestionThatIsStillOpenCanBeClosedAndAClosedOneCannot() =
+        runTest {
+            val acts = Acts()
+            val copy = copy()
+            copy.list.value = Outcome.Ok(SuggestionSample.all + SuggestionSample.done.copy(id = "s-open", state = STATE_OPEN))
+            val holder = holder(copy, acts)
+            runCurrent()
+            holder.showGroup(SuggestionGroup.DONE)
+            runCurrent()
+
+            holder.open("s-review")
+            runCurrent()
+            assertFalse(assertNotNull(holder.state.value.card).closable)
+
+            holder.open("s-open")
+            runCurrent()
+            assertTrue(assertNotNull(holder.state.value.card).closable)
+            holder.close()
+            runCurrent()
+            assertEquals(listOf("settle s-open CLOSE"), acts.calls)
+
+            holder.open("s-pricing")
+            runCurrent()
+            assertFalse(assertNotNull(holder.state.value.card).closable)
+        }
+
+    @Test
+    fun aSuggestionTheComputerDismissedLeavesTheListAndClosesItsCard() =
+        runTest {
+            val acts = Acts()
+            val copy = copy()
+            val holder = holder(copy, acts)
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+
+            // What the answer of the computer does to the copy: the suggestion is in no list any more.
+            copy.list.value = Outcome.Ok(SuggestionSample.all - SuggestionSample.newOne)
+            runCurrent()
+
+            assertNull(holder.state.value.card)
+            assertEquals(0, holder.state.value.newCount)
+        }
+
+    @Test
+    fun noCardOpenMeansNoCall() =
+        runTest {
+            val acts = Acts()
+            val holder = holder(copy(), acts)
+            runCurrent()
+
+            holder.choose("do_it")
+            holder.close()
+            runCurrent()
+
+            assertTrue(acts.calls.isEmpty())
         }
 }

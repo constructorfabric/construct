@@ -431,6 +431,13 @@ class SyncPushTest {
             assertEquals(SyncResult.Done, engine.sync())
             assertEquals(1, computer.asked("sync-delete-chat").size)
             assertEquals(emptyList(), copy.pendingDeletes())
+
+            // Format 4 adds the calls on suggestions, and takes the chats and the deletes of 2 and 3 as before.
+            computer.format = 4
+            user("p2", "Again", 3)
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(listOf("Again"), onComputer("p2"))
+            assertEquals(1, computer.asked("sync-delete-chat").size)
         }
 
     @Test

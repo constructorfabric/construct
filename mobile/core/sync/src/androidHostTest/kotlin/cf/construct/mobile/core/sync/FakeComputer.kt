@@ -37,7 +37,10 @@ class FakeComputer(
     var erasing = false
     var pageSize = 2
 
-    /** The version of the sync format the computer says it has: 2 takes pushes, 3 takes deletes too. */
+    /**
+     * The version of the sync format the computer says it has: 2 takes pushes, 3 takes deletes too, 4 takes closing,
+     * dismissing and running a suggestion.
+     */
     var format = 3
 
     /** Set to make the computer unreachable for the reason; nothing is run then. */
@@ -60,6 +63,9 @@ class FakeComputer(
 
     /** The error the computer answers to a delete, for a test of a delete that is refused; null takes it. */
     var refuseDelete: (JsonObject) -> String? = { null }
+
+    /** The error the computer answers to closing, dismissing or running a suggestion; null does it. */
+    var refuseAct: (JsonObject) -> String? = { null }
 
     /** The computer does what a request asks, and then the channel is lost before the phone has the answer. */
     var dropAnswer: (JsonObject) -> Boolean = { false }
@@ -162,12 +168,53 @@ class FakeComputer(
                 part(request, suggestionsToken(), suggestions.orEmpty())
             }
 
+            "sync-suggestion-settle" -> {
+                act(request) { item ->
+                    if (request["state"] == JsonPrimitive("dismissed")) null else item.with("state" to JsonPrimitive("closed"))
+                }
+            }
+
+            "sync-suggestion-run" -> {
+                act(request) { item -> item.with("run" to startedRun(request["option"]!!.jsonPrimitive.content)) }
+            }
+
             else -> {
                 failure("unknown command")
             }
         }
 
     private fun failure(text: String): JsonObject = buildJsonObject { put("error", text) }
+
+    private fun JsonObject.with(entry: Pair<String, JsonElement>) = JsonObject(this + entry)
+
+    private fun startedRun(option: String) =
+        buildJsonObject {
+            put("status", "running")
+            put("option", option)
+            put("message", "")
+            put("skills", JsonArray(emptyList()))
+            put("began", "2026-12-08T12:00:00Z")
+        }
+
+    /** What the agent does for a call on one suggestion: [change] makes the new item, or null for one that is gone. */
+    private fun act(
+        request: JsonObject,
+        change: (JsonObject) -> JsonObject?,
+    ): JsonObject {
+        val refusal = if (format < 4) "unknown command" else refuseAct(request)
+        if (refusal != null) return failure(refusal)
+        val id = request["id"]!!.jsonPrimitive.content
+        val held = suggestions.orEmpty()
+        val item = held.firstOrNull { it["id"] == JsonPrimitive(id) } ?: return failure("no open suggestion")
+        val changed = change(item)
+        suggestions = held.mapNotNull { if (it === item) changed else it }
+        return buildJsonObject {
+            put("ok", true)
+            put("format", format)
+            put("id", id)
+            put("suggestion", changed ?: JsonNull)
+        }
+    }
 
     private fun checkAnswer(): JsonObject =
         buildJsonObject {
