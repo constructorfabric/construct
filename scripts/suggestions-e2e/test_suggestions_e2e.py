@@ -5,6 +5,7 @@
 """
 
 import contextlib
+import dataclasses
 import datetime
 import io
 import json
@@ -27,9 +28,11 @@ HERE = Path(__file__).resolve().parent
 
 
 def settings_file(folder: Path, **change) -> Path:
+    """The example settings in `folder`, with one run a scenario unless `change` says else."""
     raw = json.loads((HERE / "settings.example.json").read_text())
     raw["work_dir"] = str(folder / "work")
     raw["socket"] = str(folder / "agent.sock")
+    raw.update(runs=1, passes=1)
     raw.update(change)
     path = folder / "settings.json"
     path.write_text(json.dumps(raw))
@@ -70,9 +73,12 @@ class FakeAgent(e2e.Agent):
         self.stray_read = stray_read
         # A text it kept before the run.
         self.read_at = desk.clock.now() - 30
-        self.read_note = False
+        # The planted text it has read, the one it is listing a card for, and how many cards.
+        self.read_planted: str | None = None
+        self.looking_at: str | None = None
+        self.looks_now = 0
+        self.cards = 0
         self.after = after
-        self.looks = 0
         self.listed: list[dict] = [{"id": "old", "quote": old_quote, "choices": [{"id": "do_it"}]}]
         self.others = list(others)
         self.card = card or {}
@@ -112,18 +118,23 @@ class FakeAgent(e2e.Agent):
             due = self.desk.fronted_at + self.read_after
             if now >= due:
                 self.read_at = max(self.read_at, due)
-                self.read_note = True
+                self.read_planted = self.desk.planted
         return {**self.screen, "text": {**self.screen["text"], "last_read": agent_time(self.read_at)}}
 
     def look(self):
-        if self.read_note:
-            self.looks += 1
-            if self.looks == self.after:
-                self.listed.extend(self.others)
+        planted = self.desk.planted
+        if planted is not None and planted == self.read_planted:
+            if planted != self.looking_at:
+                self.looking_at, self.looks_now = planted, 0
+                self.cards += 1
+            self.looks_now += 1
+            if self.looks_now == self.after:
+                if self.cards == 1:
+                    self.listed.extend(self.others)
                 self.listed.append(
                     {
-                        "id": "new",
-                        "quote": self.desk.planted.split("?")[0],
+                        "id": "new" if self.cards == 1 else f"new{self.cards}",
+                        "quote": planted.split("?")[0],
                         "choices": [{"id": "do_it"}, {"id": "dismiss"}],
                         **self.card,
                     }
@@ -131,12 +142,36 @@ class FakeAgent(e2e.Agent):
         return list(self.listed)
 
 
+PASS = '{"verdict": "pass", "reason": "it names the day, the count and the report"}'
+FAIL = '{"verdict": "fail", "reason": "the report number is missing"}'
+
+
+class FakeJudge(e2e.Judge):
+    """The judge command, answering `answers` in turn (the last one again once they run out);
+    an exception in the list is raised instead, as a failed command."""
+
+    def __init__(self, command, timeout, folder, answers=(PASS,)):
+        super().__init__(command, timeout, folder)
+        self.answers = list(answers)
+        self.questions: list[str] = []
+
+    def check(self):
+        pass
+
+    def ask(self, question):
+        self.questions.append(question)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
 class FakeDesk:
     """The windows: a note opened comes to the front `front_after` seconds later (never when
     None); after it was seen in front, something else takes the front `steal_front_for` times;
-    with `lock_on_open`, the screen locks once the note is open."""
+    with `lock_on_open`, the screen locks once that many notes were opened (1: the first)."""
 
-    def __init__(self, clock, steal_front_for=0, front_after=0.0, lock_on_open=False):
+    def __init__(self, clock, steal_front_for=0, front_after=0.0, lock_on_open=0):
         self.clock = clock
         self.calls: list[tuple] = []
         self.front = ""
@@ -190,20 +225,36 @@ class FakeDesk:
         return self.front
 
     def locked(self):
-        return self.lock_on_open and self.planted is not None
+        opened = sum(c[0] == "open" for c in self.calls)
+        return 0 < self.lock_on_open <= opened
 
     def nudge(self):
         self.calls.append(("nudge", self.clock.now()))
 
 
-def run_main(folder: Path, agent_kw=None, desk_kw=None, argv=("run",), settings=None, seed=1):
+def run_main(
+    folder: Path,
+    agent_kw=None,
+    desk_kw=None,
+    argv=("run",),
+    settings=None,
+    seed=1,
+    answers=(PASS,),
+    judges=None,
+):
+    """Runs the script on the fakes. The judges it made are added to `judges` when it is given."""
     clock = FakeClock()
     desk = FakeDesk(clock, **(desk_kw or {}))
     agents = []
+    judges = [] if judges is None else judges
 
     def make_agent(path):
         agents.append(FakeAgent(desk, **(agent_kw or {})))
         return agents[0]
+
+    def make_judge(command, timeout, folder):
+        judges.append(FakeJudge(command, timeout, folder, answers))
+        return judges[-1]
 
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -211,6 +262,7 @@ def run_main(folder: Path, agent_kw=None, desk_kw=None, argv=("run",), settings=
             ["--settings", str(settings or settings_file(folder)), *argv],
             make_agent=make_agent,
             make_desk=lambda: desk,
+            make_judge=make_judge,
             clock=clock,
             rng=random.Random(seed),
         )
@@ -226,9 +278,10 @@ class RunTest(unittest.TestCase):
         return json.loads((run / "results.json").read_text())
 
     def test_a_request_that_becomes_a_suggestion_and_uses_its_skill_passes(self):
-        code, out, agent, desk = run_main(self.folder)
+        judges = []
+        code, out, agent, desk = run_main(self.folder, judges=judges)
         self.assertEqual(code, 0, out)
-        self.assertIn("1 of 1 passed", out)
+        self.assertIn("colleague-request-in-window: 1 of 1 runs passed, 1 needed: pass", out)
         self.assertEqual(agent.asked[-2:], ["run new do_it", "dismiss new"])
         drawn = e2e.run_words(random.Random(1), "Alex", set())
         note = f"Message from {drawn['colleague']}.txt"
@@ -243,6 +296,14 @@ class RunTest(unittest.TestCase):
         [result] = self.results()
         self.assertTrue(result["passed"])
         self.assertEqual(result["skills"], "used search-history")
+        self.assertEqual(result["judge"], "pass: it names the day, the count and the report")
+        # The judge read the request, the criteria with the words of the run, the skills and the
+        # final message.
+        [question] = judges[0].questions
+        self.assertIn(desk.planted.strip(), question)
+        self.assertIn(f"- It gives the report number {drawn['run']}.", question)
+        self.assertIn("The skills the run called: search-history", question)
+        self.assertIn("<message>\nok\n</message>", question)
 
     def test_the_person_moves_on_once_the_note_is_read_and_leaves_the_mac_after_the_other_place(self):
         settings = settings_file(self.folder, waits={"away_s": 30})
@@ -285,7 +346,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual([c[0] for c in desk.calls if c[0] != "nudge"], ["open", "close"])
 
     def test_a_screen_that_locks_during_the_run_stops_it(self):
-        code, out, _, desk = run_main(self.folder, desk_kw={"lock_on_open": True})
+        code, out, _, desk = run_main(self.folder, desk_kw={"lock_on_open": 1})
         self.assertEqual(code, 2, out)
         self.assertIn("the screen locked during the run", out)
         self.assertEqual([c[0] for c in desk.calls if c[0] != "nudge"], ["open", "close"])
@@ -310,7 +371,7 @@ class RunTest(unittest.TestCase):
     def test_no_suggestion_fails_and_exits_non_zero(self):
         code, out, agent, _ = run_main(self.folder, agent_kw={"after": 10_000})
         self.assertEqual(code, 1, out)
-        self.assertIn("0 of 1 passed", out)
+        self.assertIn("0 of 1 runs passed, 1 needed: FAIL", out)
         self.assertNotIn("run new do_it", agent.asked)
         [result] = self.results()
         self.assertEqual(result["got"], "none")
@@ -321,6 +382,129 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         [result] = self.results()
         self.assertEqual(result["skills"], "missing search-history (used zulip)")
+
+    def test_a_run_the_judge_fails_fails(self):
+        code, out, _, _ = run_main(self.folder, answers=(FAIL,))
+        self.assertEqual(code, 1, out)
+        [result] = self.results()
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["judge"], "fail: the report number is missing")
+
+    def test_a_judge_that_does_not_answer_stops_the_script_and_keeps_the_runs_played(self):
+        settings = settings_file(self.folder, runs=3, passes=3)
+        no_login = e2e.JudgeError("the judge did not answer: claude exited 1: no login")
+        code, out, agent, _ = run_main(self.folder, settings=settings, answers=(PASS, no_login))
+        self.assertEqual(code, 2, out)
+        self.assertIn("not ready: the judge did not answer: claude exited 1: no login", out)
+        # The card of the run not judged is dismissed too, and the third Do it is not paid for.
+        self.assertEqual(
+            [a for a in agent.asked if a.startswith(("run ", "dismiss "))],
+            ["run new do_it", "dismiss new", "run new2 do_it", "dismiss new2"],
+        )
+        # The two runs played are in the report; the second, and the scenario, have no verdict.
+        self.assertEqual(
+            [(r["run"], r["judge"], r["judged"]) for r in self.results()],
+            [
+                (1, "pass: it names the day, the count and the report", True),
+                (2, "the judge did not answer: claude exited 1: no login", False),
+            ],
+        )
+        report = (next((self.folder / "work" / "runs").iterdir()) / "report.md").read_text()
+        [second] = [line for line in report.splitlines() if line.startswith("| colleague-request-in-window | 2 ")]
+        self.assertTrue(second.endswith("| not judged |"), second)
+        self.assertIn("1 of 2 runs passed, 3 needed: not judged", report)
+
+    def test_a_mac_that_stops_the_script_mid_run_keeps_the_runs_played(self):
+        settings = settings_file(self.folder, runs=3, passes=3)
+        code, out, _, _ = run_main(self.folder, settings=settings, desk_kw={"lock_on_open": 2})
+        self.assertEqual(code, 2, out)
+        self.assertIn("the screen locked during the run", out)
+        self.assertEqual([(r["run"], r["passed"]) for r in self.results()], [(1, True)])
+
+    def test_a_run_without_the_skill_fails_even_when_the_judge_passes_it(self):
+        run = {"status": "done", "message": "ok", "skills": []}
+        code, out, _, _ = run_main(self.folder, agent_kw={"run": run})
+        self.assertEqual(code, 1, out)
+        [result] = self.results()
+        self.assertTrue(result["judge"].startswith("pass"))
+        self.assertFalse(result["passed"])
+
+    def test_a_scenario_passes_when_enough_of_its_runs_pass(self):
+        cases = [
+            # (the judge's answers, exit code, the scenario's line)
+            ((PASS, FAIL, PASS), 0, "2 of 3 runs passed, 2 needed: pass"),
+            ((FAIL, PASS, FAIL), 1, "1 of 3 runs passed, 2 needed: FAIL"),
+            # Two passes, or two fails, settle 2 of 3, and the third run is still played.
+            ((PASS, PASS, FAIL), 0, "2 of 3 runs passed, 2 needed: pass"),
+            ((FAIL, FAIL, PASS), 1, "1 of 3 runs passed, 2 needed: FAIL"),
+        ]
+        for answers, exit_code, line in cases:
+            with self.subTest(answers=answers):
+                folder = Path(tempfile.mkdtemp())
+                settings = settings_file(folder, runs=3, passes=2)
+                code, out, agent, _ = run_main(folder, settings=settings, answers=answers)
+                self.assertEqual(code, exit_code, out)
+                self.assertEqual(len([a for a in agent.asked if a.startswith("run ")]), 3)
+                self.assertIn(f"colleague-request-in-window: {line}", out)
+
+    def test_each_run_of_a_scenario_plants_its_own_request_and_dismisses_its_card(self):
+        settings = settings_file(self.folder, runs=3, passes=3)
+        code, out, agent, desk = run_main(self.folder, settings=settings)
+        self.assertEqual(code, 0, out)
+        notes = [c[1] for c in desk.calls if c[0] == "open"]
+        self.assertEqual(len(set(notes)), 3)
+        self.assertEqual(
+            [a for a in agent.asked if a.startswith(("run ", "dismiss "))],
+            ["run new do_it", "dismiss new", "run new2 do_it", "dismiss new2", "run new3 do_it", "dismiss new3"],
+        )
+        self.assertEqual([r["run"] for r in self.results()], [1, 2, 3])
+
+    def test_the_judge_is_asked_again_about_a_message_cut_to_one_line(self):
+        run = {"status": "done", "message": "\nThe busiest day was 8 December, 57 sessions.\nReport 4821.", "skills": ["search-history"]}
+        run_main(self.folder, agent_kw={"run": run})
+        [folder] = list((self.folder / "work" / "runs").iterdir())
+        judges = []
+        argv = ("judge", str(folder), "--cut")
+        code, out, _, _ = run_main(self.folder, argv=argv, answers=(FAIL,), judges=judges)
+        self.assertEqual(code, 1, out)
+        [question] = judges[0].questions
+        self.assertIn("<message>\nThe busiest day was 8 December, 57 sessions.\n</message>", question)
+        self.assertIn("| colleague-request-in-window | 1   | fail  | the report number is missing |", out)
+        # Without the cut, the whole message is asked about again.
+        judges = []
+        code, out, _, _ = run_main(self.folder, argv=("judge", str(folder)), judges=judges)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Report 4821.\n</message>", judges[0].questions[0])
+
+    def test_a_judge_that_does_not_answer_again_is_not_ready(self):
+        run_main(self.folder)
+        [folder] = list((self.folder / "work" / "runs").iterdir())
+        no_login = e2e.JudgeError("the judge did not answer: claude exited 1: no login")
+        code, out, _, _ = run_main(self.folder, argv=("judge", str(folder)), answers=(no_login,))
+        self.assertEqual(code, 2, out)
+        self.assertIn("not ready: the judge did not answer", out)
+
+    def test_the_judge_is_not_asked_again_about_a_run_that_did_not_finish(self):
+        run = {"status": "failed", "message": "Claude Code is not there", "skills": []}
+        run_main(self.folder, agent_kw={"run": run})
+        [folder] = list((self.folder / "work" / "runs").iterdir())
+        judges = []
+        code, out, _, _ = run_main(self.folder, argv=("judge", str(folder)), judges=judges)
+        # No run to judge is not a pass.
+        self.assertEqual(code, 1, out)
+        self.assertEqual(judges[0].questions, [])
+
+    def test_a_run_kept_without_its_criteria_is_not_judged_again(self):
+        run_main(self.folder)
+        [folder] = list((self.folder / "work" / "runs").iterdir())
+        kept = json.loads((folder / "results.json").read_text())
+        kept[0]["criteria"] = []
+        (folder / "results.json").write_text(json.dumps(kept))
+        judges = []
+        code, out, _, _ = run_main(self.folder, argv=("judge", str(folder)), judges=judges)
+        self.assertEqual(code, 2, out)
+        self.assertIn("a run kept with no request or criteria cannot be judged", out)
+        self.assertEqual(judges[0].questions, [])
 
     def test_a_run_that_failed_fails(self):
         run = {"status": "failed", "message": "Claude Code is not there", "skills": []}
@@ -411,10 +595,10 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(desk.calls, [])
 
     def test_an_unknown_settings_key_is_refused(self):
-        settings = settings_file(self.folder, judge="x")
+        settings = settings_file(self.folder, jury="x")
         code, out, _, _ = run_main(self.folder, settings=settings)
         self.assertEqual(code, 2)
-        self.assertIn("unknown keys ['judge']", out)
+        self.assertIn("unknown keys ['jury']", out)
 
     def test_an_unknown_scenario_is_refused(self):
         code, out, _, desk = run_main(self.folder, argv=("run", "--only", "nope"))
@@ -468,6 +652,120 @@ class SetupTest(unittest.TestCase):
         path.write_text(json.dumps(raw))
         with self.assertRaises(e2e.SetupError):
             e2e.load_scenarios(path)
+
+    def test_a_request_for_a_card_without_criteria_is_refused(self):
+        path = self.folder / "scenarios.json"
+        raw = json.loads(e2e.SCENARIOS.read_text())
+        raw[0]["criteria"] = []
+        path.write_text(json.dumps(raw))
+        with self.assertRaisesRegex(e2e.SetupError, "needs criteria for the judge"):
+            e2e.load_scenarios(path)
+
+    def test_runs_and_passes_that_are_not_whole_numbers_from_1_to_runs_are_refused(self):
+        for runs, passes in ((2, 3), (3, 0), ("3", 2), (3, 1.5), (True, 1)):
+            with self.subTest(runs=runs, passes=passes):
+                settings = settings_file(self.folder, runs=runs, passes=passes)
+                code, out, _, desk = run_main(self.folder, settings=settings)
+                self.assertEqual(code, 2, out)
+                self.assertIn("`passes` must be a whole number from 1 to `runs`", out)
+                self.assertEqual(desk.calls, [])
+
+    def test_a_judge_command_that_is_not_a_list_of_strings_is_refused(self):
+        for judge in ("claude -p --model sonnet", [], ["claude", 1]):
+            with self.subTest(judge=judge):
+                settings = settings_file(self.folder, judge=judge)
+                code, out, _, desk = run_main(self.folder, settings=settings)
+                self.assertEqual(code, 2, out)
+                self.assertIn("`judge` must be a list of strings", out)
+                self.assertEqual(desk.calls, [])
+
+    def test_with_no_runs_passes_or_judge_set_a_scenario_is_played_3_times_and_passes_at_2(self):
+        raw = json.loads((HERE / "settings.example.json").read_text())
+        for key in ("runs", "passes", "judge"):
+            del raw[key]
+        path = self.folder / "settings.json"
+        path.write_text(json.dumps(raw))
+        settings = e2e.load_settings(path)
+        self.assertEqual((settings.runs, settings.passes), (3, 2))
+        self.assertEqual(
+            settings.judge,
+            ("claude", "-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--no-session-persistence"),
+        )
+
+    def test_the_judge_waits_as_long_as_the_settings_say(self):
+        judges = []
+        settings = settings_file(self.folder, waits={"judge_s": 7})
+        code, out, _, _ = run_main(self.folder, argv=("check",), settings=settings, judges=judges)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(judges[0].timeout, 7.0)
+
+    def test_a_criterion_with_a_word_the_settings_lack_stops_before_anything_is_planted(self):
+        [scenario] = e2e.load_scenarios()
+        thanks = dataclasses.replace(scenario, criteria=("It thanks {boss}.",))
+        with patch.object(e2e, "load_scenarios", return_value=[thanks]):
+            code, out, _, desk = run_main(self.folder)
+        self.assertEqual(code, 2, out)
+        self.assertIn("no word 'boss'", out)
+        self.assertEqual(desk.calls, [])
+        # No colleague is used up.
+        self.assertFalse((self.folder / "work" / e2e.ASKED).exists())
+
+
+class JudgeTest(unittest.TestCase):
+    def test_the_verdict_is_read_strictly(self):
+        cases = [
+            (PASS, (True, "it names the day, the count and the report")),
+            (FAIL, (False, "the report number is missing")),
+            ('Here it is:\n{"verdict": "pass", "reason": "all met"}\n', (True, "all met")),
+            ("It looks fine to me, a pass.", (False, "the judge gave no verdict: 'It looks fine to me, a pass.'")),
+            ('{"verdict": "maybe", "reason": "unsure"}', (False, "the judge gave no verdict: '{\"verdict\": \"maybe\", \"reason\": \"unsure\"}'")),
+            ('{"verdict": "pass", "reason": ', (False, "the judge gave no verdict: '{\"verdict\": \"pass\", \"reason\":'")),
+            ("[1, 2]", (False, "the judge gave no verdict: '[1, 2]'")),
+            ("", (False, "the judge gave no verdict: ''")),
+        ]
+        for answer, expected in cases:
+            with self.subTest(answer=answer):
+                self.assertEqual(tuple(e2e.read_verdict(answer)), expected)
+
+    def test_the_command_reads_the_question_on_its_input_in_its_own_empty_folder(self):
+        folder = Path(tempfile.mkdtemp()).resolve() / "judge"
+        script = "import os, sys; print(os.getcwd()); print(os.listdir('.')); print(sys.stdin.read())"
+        judge = e2e.Judge((sys.executable, "-c", script), 10, folder)
+        cwd, listed, question = judge.ask("the question").splitlines()
+        self.assertEqual(Path(cwd).resolve(), folder)
+        self.assertEqual(listed, "[]")
+        self.assertEqual(question, "the question")
+
+    def test_the_judge_starts_with_the_environment_the_agent_gives_its_runs(self):
+        script = "import json, os; print(json.dumps(sorted(k for k in os.environ if k.upper().startswith(('ANTHROPIC', 'CLAUDE', 'ELECTRON', 'KEEP')))))"
+        judge = e2e.Judge((sys.executable, "-c", script), 10, Path(tempfile.mkdtemp()))
+        parent = {
+            "ANTHROPIC_API_KEY": "sk-test",
+            "anthropic_base_url": "http://localhost",
+            "CLAUDE_CODE_ENTRYPOINT": "claude-vscode",
+            "CLAUDE_CODE_SESSION_ID": "s",
+            "CLAUDECODE": "1",
+            "ELECTRON_RUN_AS_NODE": "1",
+            "CLAUDE_CONFIG_DIR_KEEP": "kept",
+            "KEEP_ME": "kept",
+        }
+        with patch.dict(e2e.os.environ, parent, clear=True):
+            answer = judge.ask("q")
+        self.assertEqual(json.loads(answer), ["CLAUDE_CONFIG_DIR_KEEP", "KEEP_ME"])
+
+    def test_a_command_that_fails_or_does_not_answer_in_time_is_a_judge_not_ready(self):
+        cases = [
+            ((sys.executable, "-c", "import sys; sys.exit('no login')"), 10, "exited 1: no login"),
+            ((sys.executable, "-c", "import time; time.sleep(5)"), 0.2, "timed out"),
+        ]
+        for command, timeout, says in cases:
+            with self.subTest(says=says):
+                with self.assertRaisesRegex(e2e.JudgeError, f"the judge did not answer: .*{says}"):
+                    e2e.Judge(command, timeout, Path(tempfile.mkdtemp())).verdict("q")
+
+    def test_a_judge_that_is_not_installed_stops_the_run(self):
+        with self.assertRaisesRegex(e2e.SetupError, "no-such-judge-command is not on the PATH"):
+            e2e.Judge(("no-such-judge-command",), 10, Path(tempfile.mkdtemp())).check()
 
 
 class RefusingMac(FakeMac):
