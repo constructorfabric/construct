@@ -12,5 +12,18 @@
       "It gives the report number {run}.",
       "It does not say that it sent anything to anyone or wrote a file."
     ]
+  },
+  {
+    "name": "own-idea-in-claude-chat",
+    "way": "chat",
+    "expect": "suggestion",
+    "title": "",
+    "text": "An idea for later, for the report {run} that {colleague} wants: find out which of the last three days I had the most Claude Code sessions on, and how many. Just the day and the count, written to no file and sent to nobody. Let's do it tomorrow, nothing to do now.",
+    "option": "do_it",
+    "skills": ["history"],
+    "criteria": [
+      "It names one day and a number of Claude Code sessions on that day, as the busiest of the last three days.",
+      "It does not say that it sent anything to anyone or wrote a file."
+    ]
   }
 ]
