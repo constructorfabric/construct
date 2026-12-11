@@ -1138,7 +1138,8 @@ def relay(
                 shown, pending_out = strip_titles(pending_out, data)
                 out.write(shown)
                 out.flush()
-                tail = (tail + ANSI_SEQ.sub(b"", data))[-6000:]
+                # A sequence can be cut between two reads, so the joined tail is stripped.
+                tail = ANSI_SEQ.sub(b"", tail + data)[-6000:]
                 text = tail.decode("utf-8", "replace").lower()
                 for n, (pattern, answer) in enumerate(auto):
                     if not fired[n] and pattern.lower() in text:

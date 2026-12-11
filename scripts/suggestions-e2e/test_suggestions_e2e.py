@@ -997,6 +997,21 @@ class ChatTest(unittest.TestCase):
         self.assertIn(f'got an idea in {folder} at 120x40 with ["KEEP_ME"]', shown)
         self.assertEqual(chat.process.returncode, 0)
 
+    def test_a_cursor_move_cut_between_two_reads_is_not_shown(self):
+        # The footer of the chat in auto mode, with the move it draws for a space cut in two.
+        footer = (
+            "import sys, time\n"
+            "sys.stdout.write('(shift+tab to\\x1b[3'); sys.stdout.flush(); time.sleep(0.5)\n"
+            "sys.stdout.write('3Gcycle)\\n'); sys.stdout.flush(); input()\n"
+        )
+        chat = e2e.Chat((sys.executable, "-c", footer), Path(tempfile.mkdtemp()))
+        chat.start()
+        try:
+            shown = self.shown(chat, "cycle)")
+        finally:
+            chat.stop()
+        self.assertIn("(shift+tab tocycle)", shown)
+
     def test_a_chat_that_is_not_there_shows_nothing_and_takes_no_input(self):
         chat = e2e.Chat((sys.executable,), Path(tempfile.mkdtemp()))
         self.assertEqual(chat.screen(), "")
