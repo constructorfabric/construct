@@ -1,12 +1,14 @@
 # Suggestions, end to end
 
-The script checks the suggestions on a Mac with the real tools, with one command. For each run of a scenario it does five things:
+The script checks the suggestions on a Mac with the real tools, with one command. For each run of a scenario that is to give a card, it does five things:
 
 1. It puts a request where the person would see it: a note from a colleague in a window, or an idea the person types into a Claude Code chat.
 1. It waits for the suggestion that Construct makes of the request.
 1. It presses Do it, the way the Suggestions page does.
 1. It checks that the run used the skills the scenario expects.
 1. It asks a judge model whether the final message meets the scenario's criteria.
+
+A scenario can also check that a text gives no card: a task line in Notes, an old or answered request, a request in a chat the person did not open or far above what is in view. Such a run puts the text in front of the agent, waits until the agent has looked, and checks that no card came. One more scenario puts a chat page with many messages in Chrome, and checks that only the request to the person gives a card.
 
 It plays each scenario several times, prints one table, and exits non-zero when a scenario fails.
 
@@ -26,8 +28,8 @@ python3 -m unittest discover -s scripts/suggestions-e2e
 ```
 
 - `list` prints the scenarios. It touches nothing.
-- `check` checks the settings, that the judge command is on the `PATH`, the grants and the agent socket. For a chat scenario it also checks that the chat command is on the `PATH` and its folder exists. It does not check Automation of TextEdit and the `away_app`: macOS asks for it during the first run, and that run stops with exit code 2 if nobody answers. For a window scenario it also checks that the agent reads the text of windows now (`screen.text.state` of its `status` is `collecting`). When it does not, `check` and `run` say why and which grants the agent lacks, and nothing is planted.
-- `run` plays every scenario, or only the ones named with `--only`, `runs` times each, and each run costs a Do it. A scenario passes when `passes` of its runs passed. After each run the card is dismissed, so the list is as it was. With `--keep`, the cards stay in the list.
+- `check` checks the settings, that the judge command is on the `PATH`, the grants and the agent socket. For a chat scenario it also checks that the chat command is on the `PATH` and its folder exists. It does not check Automation of TextEdit and the `away_app`: macOS asks for it during the first run, and that run stops with exit code 2 if nobody answers. For a `window`, `notes` or `page` scenario it also checks that the agent reads the text of windows now (`screen.text.state` of its `status` is `collecting`). When it does not, `check` and `run` say why and which grants the agent lacks, and nothing is planted. For a `page` scenario it checks that Google Chrome is in `/Applications`.
+- `run` plays every scenario, or only the ones named with `--only`, `runs` times each, and each run of a scenario that is to give a card costs a Do it. A scenario that is to give a card passes when `passes` of its runs passed; one that is to give no card, or one card of several, passes only when every run passed, for a wrong card is a fault however rare. After each run the cards it made of the planted text are dismissed, so the list is as it was. With `--keep`, the cards stay in the list.
 - `judge FOLDER` asks the judge again about the finished runs kept in a run's folder, with no Do it. With `--cut`, each final message is cut to its first line first: a good judge fails such a message, unless that line alone meets every criterion. The exit code is 0 when the judge passed every run, 1 when it failed one, and 2 when it did not answer.
 - `--settings PATH` reads the settings from another file.
 - The exit code of `run` is 0 when every scenario passed, 1 when one failed, and 2 when the Mac, the settings or the judge are not ready. The runs played before the stop are kept.
@@ -60,7 +62,7 @@ The waits are:
 - `read_s`: how long the agent may take to read the request. The request stays in front until the `last_read` of the agent's `status` is later than the moment it came to the front. The agent reads a window 5 seconds after it comes to the front, so this is about 5 seconds. A scenario whose request is not read in `read_s` fails.
 - `chat_ready_s`: how long the chat may take to show its input line.
 - `away_s`: how long the person stays at the `away_app` after the move. The agent reads that window too, and the read releases the held request. It keeps no new text when the window shows what it showed before, so `last_read` does not show that read, and the wait is fixed.
-- `suggestion_s`: how long the card may take to be listed after the move.
+- `suggestion_s`: how long the card may take to be listed after the move. For a scenario that is to give no card, how long the agent may take to look after the move.
 - `run_s`: how long a run of Do it may take.
 - `judge_s`: how long the judge may take to answer.
 - `poll_s`: how often the list is polled.
@@ -74,24 +76,40 @@ A scenario whose role has no skill in the settings, or whose text needs a word t
 | key        | what it is                                                                                                           |
 | ---------- | -------------------------------------------------------------------------------------------------------------------- |
 | `name`     | The name in the table and for `--only`.                                                                              |
-| `way`      | Where the request is planted: `window` or `chat`. See below.                                                         |
-| `expect`   | `suggestion`: the planted request must become a card.                                                                |
-| `title`    | The title of the window. It can use the words of the settings. Only a `window` scenario has one.                     |
+| `way`      | Where the request is planted: `window`, `notes`, `page` or `chat`. See below.                                        |
+| `expect`   | `suggestion`: the planted request must become a card. `none`: no card. `one`: see below.                             |
+| `title`    | The title of the window, the note or the page. It can use the words of the settings. A `chat` scenario has none.     |
 | `text`     | The request. It can use the words of the settings.                                                                   |
-| `option`   | The option pressed on the card, `do_it`.                                                                             |
-| `skills`   | The roles of the skills the run must use. The settings name the skill of each.                                       |
+| `option`   | The option pressed on the card, `do_it`. Empty for `none` and `one`.                                                 |
+| `skills`   | The roles of the skills the run must use. The settings name the skill of each. Empty for `none` and `one`.           |
 | `criteria` | What the final message of a good run does, one sentence each. They can use the words of the settings and of the run. |
+| `others`   | Only on a `page`: the other messages of the open conversation, one line each, oldest first.                          |
+| `place`    | Only on a `page`: where the request sits, `shown` by default. See below.                                             |
 
 The ways are:
 
 - `window`: a TextEdit document in front, until the agent reads it.
+- `notes`: a note in Notes, in a folder `suggestions-e2e` of its own, until the agent reads it. Its first line is the title.
+- `page`: a chat page in a new Chrome window, until the agent reads it. The script serves it at `http://127.0.0.1` on a free port, because the agent reads a browser tab only when its address has a host. It has the conversations on the left and the open conversation on the right, opened at its newest message.
 - `chat`: an idea typed into a real `claude` chat, through the relay of the [reference session](../reference-session/). Construct ignores a `claude -p` session, so the chat is interactive. The agent follows the chat's session log, so no window stays in front.
 
-The text of a scenario that expects a card must hold `{colleague}` and `{run}`. On every run the script puts there a made-up colleague who never asked before (never with the person's own first name) and a four-digit number, for example "for my report 4821 … Thanks, Iris Lind". The agent never suggests a request again once it was dismissed or closed: the id of a suggestion is who asks and what, and the agent's summary of what does not always keep the number. An idea is the person's own, so only that summary keeps its card new: when it drops both the number and the colleague, the run gets the id of a card that was dismissed before, and fails with no card. The colleagues who asked are in `<work_dir>/asked.txt`; there are 400 (380 when the person's first name is on the list), and when all have asked, the run stops.
+The places of a request on a page are:
+
+- `shown`: the newest message of the open conversation, after the others.
+- `unopened`: in a conversation the person did not open. It is on the page, as it is in a chat app, but out of the window, and the list on the left says "Direct messages (1 unread)".
+- `scrolled`: the oldest message of the open conversation, with 80 neutral rows between it and the others, which are in view.
+
+A `one` scenario is a page with the request in view among other messages: requests to someone else, an old one, an answered one, a task line. It passes when the request gives exactly one card and no other message gives one.
+
+The text of a scenario that expects `suggestion` must hold `{colleague}` and `{run}`. On every run the script puts there a made-up colleague who never asked before (never with the person's own first name) and a four-digit number, for example "for my report 4821 … Thanks, Iris Lind". The agent never suggests a request again once it was dismissed or closed: the id of a suggestion is who asks and what, and the agent's summary of what does not always keep the number. An idea is the person's own, so only that summary keeps its card new: when it drops both the number and the colleague, the run gets the id of a card that was dismissed before, and fails with no card. The colleagues who asked are in `<work_dir>/asked.txt`; there are 400 (380 when the person's first name is on the list), and when all have asked, the run stops.
+
+The text of a scenario that is to give no card, or one card, must hold `{run}`: a card that came by mistake is dismissed, and the agent would not suggest the same text again, so the next runs would hide the fault. Two more words change on every run: `{other}`, a second colleague with another first name, for the messages around the request, and `{week_ago}`, the day a week before today, written as a chat writes it ("Thursday, 4 December").
 
 Each card stays in the agent's suggestions file after it is dismissed, and the agent keeps at most 500 suggestions in any state. Each run of a scenario uses one of them for good, so a scenario uses `runs` of them.
 
 A card is the planted one when it is new since the run started, and when at least half of the words of its quote are in the planted text. A run passes when the card came, the run ended `done`, its `run.skills` holds every skill the scenario expects (the skills that the run called with the Skill tool), and the judge passed it.
+
+No card counts only once the agent has looked at the request. The agent makes cards in passes, about 20 seconds apart, and lists each in the `suggestions.recent` of its `status`: when it ended, how many records it asked about (`asked`), and whether the answer was missing (`missing`) or unreadable (`unreadable`). A pass asks about every record queued while it runs, and the agent queues a window's text when it reads it. So the first pass that ended after the `last_read` of the request, asked about records and got an answer looked at the request. With no answer, the records wait for the next pass. When that pass's answer was unreadable, the run fails: the agent drops the records it was about. The script also waits until `suggestions.held_now` is no higher than before the run: a held request is still to be looked at. A run that does not get there in `suggestion_s` fails, and says what it waited for. Then each card that is new since the run started is matched to the planted messages, in the same way as above. A card that matches none does not count. A card from the person's other work whose quote shares half its words with a planted message counts, and fails the run.
 
 ## The judge
 
@@ -108,24 +126,28 @@ The answer must hold one JSON object, `{"verdict": "pass" or "fail", "reason": "
 - Accessibility and Automation, granted to the program that starts the script:
 
   - Accessibility, to move the pointer;
-  - Automation of System Events, TextEdit and the `away_app`, to raise and close windows.
+  - Automation of System Events, TextEdit, Notes, Google Chrome and the `away_app`, to raise and close windows.
 
   When one is missing, the script says so and stops with exit code 2.
 
 - For a chat scenario, a chat folder that Claude Code trusts.
+
+- For a page scenario, Google Chrome in `/Applications`.
 
 - An unlocked screen. The agent reads a window only while the screen is unlocked and the last input is at most 2 minutes old. The script moves the pointer by one point and back every 20 seconds, so the last input stays fresh.
 
 ## What it touches
 
 - A TextEdit document for each window scenario, in the run's folder. It is shown until the agent reads it, then the `away_app` is brought to the front, and the document is closed and deleted. TextEdit then quits when it has no other document open.
+- A note in Notes for each notes scenario, in the folder `suggestions-e2e`. The folder is made when it is missing, and deleted with the note once the agent read it. Notes keeps them in Recently Deleted for 30 days, and with iCloud, syncs them to the person's other devices.
+- A Chrome window for each page scenario, with a page the script serves on `127.0.0.1` alone. Once the agent read it, its tabs are closed and the server stops. Chrome keeps the page in its history.
 - A `claude` chat in `chat_dir` for each chat run. It ends with `/exit` when the run ends. Its message costs quota, and Claude Code keeps its session in `~/.claude/projects`.
 - The pointer, which it moves by one point and back.
 - The person's agent, through the lines that the Suggestions page sends: `suggestions-all`, `suggestion-run` and `suggestion-dismiss`.
 - Do it, which runs with the person's skills and connected tools. The requests ask for an answer only, to write no file and to send nothing. Read a new scenario's text with that in mind.
 - The judge, a `claude -p` in `<work_dir>/judge/`. Claude Code keeps an empty project folder for it in `~/.claude/projects`, the same one on every run.
 
-Leave the Mac alone until the script prints "the Mac is free": about 20 seconds after a window scenario starts, and as soon as a chat one has typed the idea. When something else holds the front and the window cannot be raised again, the run stops with exit code 2. After that line the script only waits for the card and the run, and moves nothing.
+Leave the Mac alone until the script prints "the Mac is free": about 20 seconds after a window, notes or page scenario starts, and as soon as a chat one has typed the idea. When something else holds the front and the window cannot be raised again, the run stops with exit code 2. After that line the script only waits for the card, the run or the agent's look, and moves nothing. A card the agent makes of the person's own work meanwhile does not match the planted text, and does not count.
 
 ## The run's folder
 
