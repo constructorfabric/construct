@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -25,13 +26,19 @@ import suggestions_e2e as e2e  # noqa: E402
 from reference_session import FakeClock, FakeMac  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
+WINDOW = "colleague-request-in-window"
+IDEA = "own-idea-in-claude-chat"
 
 
 def settings_file(folder: Path, **change) -> Path:
-    """The example settings in `folder`, with one run a scenario unless `change` says else."""
+    """The example settings in `folder`, with one run a scenario unless `change` says else. The
+    chat is any command on the PATH, in a folder that exists."""
     raw = json.loads((HERE / "settings.example.json").read_text())
     raw["work_dir"] = str(folder / "work")
     raw["socket"] = str(folder / "agent.sock")
+    raw["chat"] = [sys.executable]
+    raw["chat_dir"] = str(folder / "chat")
+    (folder / "chat").mkdir(exist_ok=True)
     raw.update(runs=1, passes=1)
     raw.update(change)
     path = folder / "settings.json"
@@ -47,11 +54,12 @@ def agent_time(at: float) -> str:
 
 class FakeAgent(e2e.Agent):
     """An agent behind the real client: it answers the socket lines with the JSON the agent sends.
-    It keeps the text of the note `read_after` seconds after the note comes to the front (never
-    when None), and nothing from the other place, whose text it has seen before; with
+    It keeps the text of the note `read_after` seconds after it comes to the front (never when
+    `read_after` is None), and nothing from the other place, whose text it has seen before; with
     `stray_read`, it keeps the text of the window before that many seconds after the note was
-    opened. It lists the planted request `after` looks after it read the note, and ends a run
-    with `run`, or refuses it with `run_error`. `card` changes the suggestion it lists."""
+    opened. It lists the planted request `after` looks after it read it, or after it was typed
+    into a chat, and ends a run with `run`, or refuses it with `run_error`. `card` changes the
+    suggestion it lists."""
 
     def __init__(
         self,
@@ -123,7 +131,7 @@ class FakeAgent(e2e.Agent):
 
     def look(self):
         planted = self.desk.planted
-        if planted is not None and planted == self.read_planted:
+        if planted is not None and planted in (self.read_planted, self.desk.typed):
             if planted != self.looking_at:
                 self.looking_at, self.looks_now = planted, 0
                 self.cards += 1
@@ -169,7 +177,8 @@ class FakeJudge(e2e.Judge):
 class FakeDesk:
     """The windows: a note opened comes to the front `front_after` seconds later (never when
     None); after it was seen in front, something else takes the front `steal_front_for` times;
-    with `lock_on_open`, the screen locks once that many notes were opened (1: the first)."""
+    with `lock_on_open`, the screen locks once that many were opened (1: the first). A chat's input
+    is in `typed`."""
 
     def __init__(self, clock, steal_front_for=0, front_after=0.0, lock_on_open=0):
         self.clock = clock
@@ -177,6 +186,7 @@ class FakeDesk:
         self.front = ""
         self.fronted_at = clock.now()
         self.planted: str | None = None
+        self.typed: str | None = None
         self.steal_front_for = steal_front_for
         self.front_after = front_after
         self.lock_on_open = lock_on_open
@@ -232,15 +242,43 @@ class FakeDesk:
         self.calls.append(("nudge", self.clock.now()))
 
 
+class FakeChat(e2e.Chat):
+    """A chat that shows `shows` and passes what it is typed to the desk; with `ends`, it has
+    ended at once."""
+
+    def __init__(self, command, folder, desk, shows="? for shortcuts", ends=False):
+        super().__init__(command, folder)
+        self.desk = desk
+        self.shows = shows
+        self.ends = ends
+
+    def ended(self):
+        return self.ends
+
+    def start(self):
+        self.desk.calls.append(("chat", tuple(self.command), self.folder))
+
+    def screen(self):
+        return self.shows
+
+    def type(self, text):
+        self.desk.calls.append(("type",))
+        self.desk.planted = self.desk.typed = text
+
+    def stop(self):
+        self.desk.calls.append(("end chat",))
+
+
 def run_main(
     folder: Path,
     agent_kw=None,
     desk_kw=None,
-    argv=("run",),
+    argv=("run", "--only", WINDOW),
     settings=None,
     seed=1,
     answers=(PASS,),
     judges=None,
+    chat_kw=None,
 ):
     """Runs the script on the fakes. The judges it made are added to `judges` when it is given."""
     clock = FakeClock()
@@ -263,6 +301,7 @@ def run_main(
             make_agent=make_agent,
             make_desk=lambda: desk,
             make_judge=make_judge,
+            make_chat=lambda command, chat_dir: FakeChat(command, chat_dir, desk, **(chat_kw or {})),
             clock=clock,
             rng=random.Random(seed),
         )
@@ -546,7 +585,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(drawn), len(e2e.COLLEAGUES) - 1)
 
     def test_keep_leaves_the_card(self):
-        code, out, agent, _ = run_main(self.folder, argv=("run", "--keep"))
+        code, out, agent, _ = run_main(self.folder, argv=("run", "--only", WINDOW, "--keep"))
         self.assertEqual(code, 0, out)
         self.assertNotIn("dismiss new", agent.asked)
 
@@ -560,6 +599,43 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("something else holds the front", out)
         self.assertEqual([c[0] for c in desk.calls if c[0] in ("open", "close")], ["open", "close"])
+
+    def test_an_idea_typed_into_the_chat_becomes_a_suggestion(self):
+        footers = [
+            "? for shortcuts",
+            # What the relay keeps of the footer in auto mode: the chat draws its spaces as moves.
+            "❯ Try\"fixlinterrors\"\n────\n⏵⏵automodeon(shift+tabtocycle)·←foragents",
+        ]
+        for shows in footers:
+            with self.subTest(shows=shows):
+                folder = Path(tempfile.mkdtemp())
+                code, out, agent, desk = run_main(folder, argv=("run", "--only", IDEA), chat_kw={"shows": shows})
+                self.assertEqual(code, 0, out)
+                self.assertEqual(
+                    [c for c in desk.calls if c[0] != "nudge"],
+                    [("chat", (sys.executable,), folder / "chat"), ("type",), ("end chat",)],
+                )
+                self.assertIn("Let's do it tomorrow", desk.typed)
+                self.assertIn("the Mac is free", out)
+                self.assertEqual(agent.asked[-2:], ["run new do_it", "dismiss new"])
+                [run] = list((folder / "work" / "runs").iterdir())
+                [result] = json.loads((run / "results.json").read_text())
+                self.assertTrue(result["passed"])
+
+    def test_a_chat_that_does_not_take_input_stops_before_anything_is_typed(self):
+        cases = [
+            # What the relay keeps of the trust question: the chat draws its spaces as cursor moves.
+            ({"shows": "Accessingworkspace:\n\n❯No,exit\nYes,Itrustthisfolder\n\nEntertoconfirm"}, "asks to trust"),
+            ({"shows": "Welcome to Claude Code"}, "the chat did not take input in 60 s: 'Welcome to Claude Code'"),
+            ({"shows": "", "ends": True}, f"the chat ended before it took input: run `{sys.executable}` in"),
+        ]
+        for chat_kw, says in cases:
+            with self.subTest(says=says):
+                folder = Path(tempfile.mkdtemp())
+                code, out, _, desk = run_main(folder, argv=("run", "--only", IDEA), chat_kw=chat_kw)
+                self.assertEqual(code, 2, out)
+                self.assertIn(says, out)
+                self.assertEqual([c[0] for c in desk.calls], ["chat", "end chat"])
 
 
 class SetupTest(unittest.TestCase):
@@ -670,19 +746,21 @@ class SetupTest(unittest.TestCase):
                 self.assertIn("`passes` must be a whole number from 1 to `runs`", out)
                 self.assertEqual(desk.calls, [])
 
-    def test_a_judge_command_that_is_not_a_list_of_strings_is_refused(self):
-        for judge in ("claude -p --model sonnet", [], ["claude", 1]):
-            with self.subTest(judge=judge):
-                settings = settings_file(self.folder, judge=judge)
-                code, out, _, desk = run_main(self.folder, settings=settings)
-                self.assertEqual(code, 2, out)
-                self.assertIn("`judge` must be a list of strings", out)
-                self.assertEqual(desk.calls, [])
+    def test_a_judge_or_chat_command_that_is_not_a_list_of_strings_is_refused(self):
+        for key in ("judge", "chat"):
+            for command in ("claude -p --model sonnet", [], ["claude", 1]):
+                with self.subTest(key=key, command=command):
+                    settings = settings_file(self.folder, **{key: command})
+                    code, out, _, desk = run_main(self.folder, settings=settings)
+                    self.assertEqual(code, 2, out)
+                    self.assertIn(f"`{key}` must be a list of strings", out)
+                    self.assertEqual(desk.calls, [])
 
-    def test_with_no_runs_passes_or_judge_set_a_scenario_is_played_3_times_and_passes_at_2(self):
+    def test_with_no_runs_passes_judge_or_chat_set_the_defaults_hold(self):
         raw = json.loads((HERE / "settings.example.json").read_text())
-        for key in ("runs", "passes", "judge"):
+        for key in ("runs", "passes", "judge", "chat", "chat_dir"):
             del raw[key]
+        raw["work_dir"] = str(self.folder / "work")
         path = self.folder / "settings.json"
         path.write_text(json.dumps(raw))
         settings = e2e.load_settings(path)
@@ -691,6 +769,41 @@ class SetupTest(unittest.TestCase):
             settings.judge,
             ("claude", "-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--no-session-persistence"),
         )
+        self.assertEqual(settings.chat, ("claude", "--model", "haiku", "--tools", "", "--strict-mcp-config"))
+        self.assertEqual(settings.chat_dir, self.folder / "work" / "chat")
+
+    def test_a_chat_that_cannot_start_stops_a_chat_run_before_anything_and_not_a_window_run(self):
+        cases = [
+            ({"chat": ["no-such-chat-command"]}, "the chat command no-such-chat-command is not on the PATH"),
+            ({"chat_dir": "/nonexistent/chat"}, "no chat folder /nonexistent/chat: make it, run `claude` there once"),
+        ]
+        for change, says in cases:
+            with self.subTest(says=says):
+                settings = settings_file(self.folder, **change)
+                code, out, agent, desk = run_main(self.folder, argv=("run", "--only", IDEA), settings=settings)
+                self.assertEqual(code, 2, out)
+                self.assertIn(says, out)
+                self.assertIsNone(agent)
+                self.assertEqual(desk.calls, [])
+                code, out, _, _ = run_main(self.folder, settings=settings)
+                self.assertEqual(code, 0, out)
+
+    def test_an_agent_that_reads_no_window_does_not_stop_a_chat_run(self):
+        screen = {"text": {"state": "off", "reason": "switched off"}}
+        code, out, _, _ = run_main(self.folder, argv=("run", "--only", IDEA), agent_kw={"screen": screen})
+        self.assertEqual(code, 0, out)
+
+    def test_a_note_needs_a_title_and_an_idea_has_none(self):
+        raw = json.loads(e2e.SCENARIOS.read_text())
+        ways = {s["way"]: n for n, s in enumerate(raw)}
+        for way, title in (("window", ""), ("chat", "An idea")):
+            with self.subTest(way=way):
+                changed = json.loads(e2e.SCENARIOS.read_text())
+                changed[ways[way]]["title"] = title
+                path = self.folder / "scenarios.json"
+                path.write_text(json.dumps(changed))
+                with self.assertRaisesRegex(e2e.SetupError, "a note needs a title, an idea has none"):
+                    e2e.load_scenarios(path)
 
     def test_the_judge_waits_as_long_as_the_settings_say(self):
         judges = []
@@ -700,7 +813,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(judges[0].timeout, 7.0)
 
     def test_a_criterion_with_a_word_the_settings_lack_stops_before_anything_is_planted(self):
-        [scenario] = e2e.load_scenarios()
+        scenario = e2e.load_scenarios()[0]
         thanks = dataclasses.replace(scenario, criteria=("It thanks {boss}.",))
         with patch.object(e2e, "load_scenarios", return_value=[thanks]):
             code, out, _, desk = run_main(self.folder)
@@ -837,6 +950,59 @@ class AgentSocketTest(unittest.TestCase):
     def test_no_agent_is_an_agent_error(self):
         with self.assertRaisesRegex(e2e.AgentError, "status: "):
             e2e.Agent(Path(tempfile.mkdtemp()) / "none.sock").status()
+
+
+# The chat stand-in: it shows the prompt line of Claude Code, then answers the line typed with
+# what it was started with, and ends on /exit.
+CHAT = """
+import json, os
+print("? for shortcuts", flush=True)
+line = input()
+keys = sorted(k for k in os.environ if k.upper().startswith(("ANTHROPIC", "CLAUDE", "KEEP")))
+size = os.get_terminal_size()
+print(f"got {line} in {os.getcwd()} at {size.columns}x{size.lines} with {json.dumps(keys)}", flush=True)
+input()
+"""
+
+
+class ChatTest(unittest.TestCase):
+    """The chat through the real relay of the reference session, in a real pseudo-terminal."""
+
+    def shown(self, chat, text, seconds=10.0):
+        end = time.monotonic() + seconds
+        while text not in chat.screen():
+            if time.monotonic() > end:
+                self.fail(f"{text!r} not shown: {chat.screen()!r}")
+            time.sleep(0.1)
+        return chat.screen()
+
+    def test_the_text_is_typed_in_the_chat_folder_without_a_parent_session(self):
+        folder = Path(tempfile.mkdtemp()).resolve()
+        chat = e2e.Chat((sys.executable, "-c", CHAT), folder)
+        parent = {
+            "PATH": e2e.os.environ["PATH"],
+            "CLAUDECODE": "1",
+            "CLAUDE_CODE_ENTRYPOINT": "claude-vscode",
+            "ANTHROPIC_API_KEY": "sk-test",
+            "KEEP_ME": "kept",
+        }
+        with patch.dict(e2e.os.environ, parent, clear=True):
+            chat.start()
+        try:
+            self.shown(chat, "for shortcuts")
+            chat.type("an idea")
+            shown = self.shown(chat, "got an idea")
+        finally:
+            chat.stop()
+        self.assertIn(f'got an idea in {folder} at 120x40 with ["KEEP_ME"]', shown)
+        self.assertEqual(chat.process.returncode, 0)
+
+    def test_a_chat_that_is_not_there_shows_nothing_and_takes_no_input(self):
+        chat = e2e.Chat((sys.executable,), Path(tempfile.mkdtemp()))
+        self.assertEqual(chat.screen(), "")
+        with self.assertRaisesRegex(e2e.SetupError, "the chat took no input"):
+            chat.type("an idea")
+        chat.stop()
 
 
 class MatchTest(unittest.TestCase):

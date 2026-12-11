@@ -1093,9 +1093,12 @@ def relay(
     def sync_size() -> None:
         try:
             size = fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 8)
-            fcntl.ioctl(master, termios.TIOCSWINSZ, size)
         except OSError:
-            pass
+            # Started by another script, with no terminal: the size of a usual window, so that the
+            # chat draws its screen.
+            size = struct.pack("HHHH", 40, 120, 0, 0)
+        with contextlib.suppress(OSError):
+            fcntl.ioctl(master, termios.TIOCSWINSZ, size)
 
     saved = termios.tcgetattr(0) if os.isatty(0) else None
     if saved:

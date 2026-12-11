@@ -7,6 +7,15 @@
   },
   "away_app": "Finder",
   "work_dir": "~/suggestions-e2e",
+  "chat": [
+    "claude",
+    "--model",
+    "haiku",
+    "--tools",
+    "",
+    "--strict-mcp-config"
+  ],
+  "chat_dir": "~/suggestions-e2e/chat",
   "judge": [
     "claude",
     "-p",
@@ -25,6 +34,7 @@
     "suggestion_s": 240,
     "run_s": 900,
     "judge_s": 300,
+    "chat_ready_s": 60,
     "poll_s": 2
   }
 }
