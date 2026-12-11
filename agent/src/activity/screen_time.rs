@@ -79,7 +79,7 @@ pub(crate) fn epoch(time: &str) -> Option<i64> {
 }
 
 /// The host of an address without `www.`, for the addresses of web pages only.
-fn site_of(address: &str) -> String {
+pub(crate) fn site_of(address: &str) -> String {
     let Ok(url) = Url::parse(address) else {
         return String::new();
     };

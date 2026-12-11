@@ -166,7 +166,8 @@ impl Random for Half {
 }
 
 struct Rig {
-    _dirs: Dirs,
+    #[allow(dead_code)] // kept so the folder lives as long as the rig
+    dirs: Dirs,
     settings: Settings,
     signals: Arc<FakeSignals>,
     window: Arc<FakeWindow>,
@@ -190,6 +191,10 @@ fn rig_with_file(file: &str) -> Rig {
     let settings = Settings::open(&config).unwrap();
     set(&settings, r#"{"answered":true}"#);
     set(&settings, r#"{"collection":{"screen":true}}"#);
+    set(
+        &settings,
+        r#"{"reads":{"apps":[{"bundle_id":"test.Notes","name":"Notes","on":true},{"bundle_id":"test.Mail","name":"Mail","on":true}]}}"#,
+    );
     let signals = FakeSignals::new(true);
     let window = FakeWindow::showing(WORDS);
     let store = ScreenTexts::new(&dirs.0.join("data"));
@@ -207,7 +212,7 @@ fn rig_with_file(file: &str) -> Rig {
         },
     );
     Rig {
-        _dirs: dirs,
+        dirs,
         settings,
         signals,
         window,
@@ -674,4 +679,245 @@ fn a_message_that_arrives_in_a_held_topic_is_in_the_text_the_walk_returns_and_is
     assert_eq!(kept.len(), 2);
     assert!(!kept[0].text.contains("the new message"));
     assert!(kept[1].text.contains("the new message"));
+}
+
+fn chrome(rig: &Rig, url: &str, title: &str, private: bool) {
+    rig.signals.front("Chrome", "Window");
+    rig.signals.edit(|reading| {
+        reading.app = Some(App {
+            name: "Chrome".into(),
+            bundle_id: "com.google.Chrome".into(),
+        });
+        reading.tab = Some(Tab {
+            title: title.into(),
+            url: url.into(),
+            private,
+        });
+    });
+}
+
+/// Steps until the window has stayed for the hold; the outcome of the read.
+fn read_after_hold(rig: &Rig) -> Outcome {
+    rig.step(0);
+    rig.step(5)
+}
+
+/// What the store was told, mark or text.
+fn told(rig: &Rig) -> Arc<Mutex<Vec<connectors::ScreenText>>> {
+    let told: Arc<Mutex<Vec<connectors::ScreenText>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = told.clone();
+    rig.store
+        .set_observer(Arc::new(move |read: &connectors::ScreenText| {
+            seen.lock().unwrap().push(read.clone());
+        }));
+    told
+}
+
+#[test]
+fn an_application_that_is_off_or_new_is_not_read_but_tells_its_presence() {
+    let rig = rig();
+    let told = told(&rig);
+    rig.signals.front("Zulip", "Chat");
+    assert_eq!(read_after_hold(&rig), Outcome::NotAllowed);
+    assert!(rig.window.reads() == 0 && rig.kept().is_empty());
+    {
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            (told[0].application.as_str(), told[0].bundle_id.as_str()),
+            ("Zulip", "test.Zulip")
+        );
+        assert!(told[0].title.is_empty() && told[0].text.is_empty() && told[0].address.is_none());
+    }
+    set(
+        &rig.settings,
+        r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","name":"Zulip","on":true}]}}"#,
+    );
+    assert_eq!(rig.step(10), Outcome::Waiting);
+    rig.signals.front("Zulip", "Chat 2");
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
+    assert_eq!(rig.kept().len(), 1);
+    // Switched off again, it is not read.
+    set(
+        &rig.settings,
+        r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","on":false}]}}"#,
+    );
+    rig.signals.front("Zulip", "Chat 3");
+    assert_eq!(rig.step(100), Outcome::Waiting);
+    assert_eq!(rig.step(105), Outcome::NotAllowed);
+}
+
+#[test]
+fn chrome_is_read_by_the_host_of_its_tab_alone() {
+    let rig = rig();
+    // The application switch of the browser does nothing.
+    set(
+        &rig.settings,
+        r#"{"reads":{"apps":[{"bundle_id":"com.google.Chrome","name":"Chrome","on":true}]}}"#,
+    );
+    chrome(&rig, "https://google.com/search", "Search", false);
+    assert_eq!(read_after_hold(&rig), Outcome::NotAllowed);
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"youtrack.example.org","on":true},{"host":"google.com","on":false}]}}"#,
+    );
+    chrome(&rig, "https://google.com/other", "Search", false);
+    assert_eq!(rig.step(20), Outcome::Waiting);
+    assert_eq!(rig.step(25), Outcome::NotAllowed);
+    chrome(&rig, "https://youtrack.example.org/issue/1", "Issue", false);
+    assert_eq!(rig.step(30), Outcome::Waiting);
+    assert_eq!(rig.step(35), Outcome::Stored);
+    assert_eq!(rig.kept()[0].bundle_id, "com.google.Chrome");
+}
+
+#[test]
+fn a_private_tab_and_a_window_with_no_address_are_not_read() {
+    let rig = rig();
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"youtrack.example.org","on":true}]}}"#,
+    );
+    chrome(&rig, "https://youtrack.example.org/issue/1", "Issue", true);
+    assert_eq!(read_after_hold(&rig), Outcome::NotAllowed);
+    rig.signals.edit(|reading| reading.tab = None);
+    assert_eq!(rig.step(10), Outcome::Waiting);
+    assert_eq!(rig.step(15), Outcome::NotAllowed);
+    assert!(rig.kept().is_empty());
+}
+
+#[test]
+fn a_title_must_hold_a_typed_chat_when_there_is_one() {
+    let rig = rig();
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"chat.example.org","on":true,"chats":["Yehor Komarov"]}]}}"#,
+    );
+    chrome(
+        &rig,
+        "https://chat.example.org/#dm",
+        "yehor KOMAROV - Chat",
+        false,
+    );
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
+    chrome(
+        &rig,
+        "https://chat.example.org/#stream",
+        "general > topic - Chat",
+        false,
+    );
+    assert_eq!(rig.step(10), Outcome::Waiting);
+    assert_eq!(rig.step(15), Outcome::NotAllowed);
+    // With no chat typed, every window is read.
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"chat.example.org","chats":[]}]}}"#,
+    );
+    chrome(
+        &rig,
+        "https://chat.example.org/#other",
+        "another - Chat",
+        false,
+    );
+    assert_eq!(rig.step(20), Outcome::Waiting);
+    assert_eq!(rig.step(25), Outcome::Stored);
+}
+
+#[test]
+fn the_answer_lists_what_was_in_front_lately_off_and_keeps_what_was_set() {
+    let rig = rig();
+    let dir = rig.dirs.0.join("data").join("records").join("screen");
+    fs::create_dir_all(&dir).unwrap();
+    rig.settings.set_screen_dir(&dir);
+    let now = SystemTime::now();
+    let at = |ago: Duration| {
+        time::OffsetDateTime::from(now - ago)
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
+    };
+    let line = |ago: Duration, reading: Reading| construct_agent::screen::Line {
+        time: at(ago),
+        until: at(ago),
+        samples: 1,
+        reading,
+    };
+    let app = |name: &str, id: &str| {
+        Some(App {
+            name: name.into(),
+            bundle_id: id.into(),
+        })
+    };
+    let tab = |url: &str, private| {
+        Some(Tab {
+            title: String::new(),
+            url: url.into(),
+            private,
+        })
+    };
+    let lines = [
+        line(
+            Duration::from_hours(1),
+            Reading {
+                app: app("Zulip", "chat.zulip"),
+                ..Reading::default()
+            },
+        ),
+        line(
+            Duration::from_hours(2),
+            Reading {
+                app: app("Chrome", "com.google.Chrome"),
+                tab: tab("https://www.example.org/a", false),
+                ..Reading::default()
+            },
+        ),
+        line(
+            Duration::from_hours(3),
+            Reading {
+                app: app("Chrome", "com.google.Chrome"),
+                tab: tab("https://secret.example/", true),
+                ..Reading::default()
+            },
+        ),
+        line(
+            Duration::from_hours(24 * 9),
+            Reading {
+                app: app("Old", "old.app"),
+                ..Reading::default()
+            },
+        ),
+    ];
+    let body: Vec<String> = lines
+        .iter()
+        .map(|l| serde_json::to_string(l).unwrap())
+        .collect();
+    fs::write(dir.join("2026-01-01.jsonl"), body.join("\n")).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(&rig.settings.get_response()).unwrap();
+    let apps = answer["reads"]["apps"].as_array().unwrap();
+    let ids: Vec<_> = apps
+        .iter()
+        .map(|a| a["bundle_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    let zulip = apps
+        .iter()
+        .find(|a| a["bundle_id"] == "chat.zulip")
+        .unwrap();
+    assert_eq!(
+        (zulip["on"].as_bool(), zulip["name"].as_str()),
+        (Some(false), Some("Zulip"))
+    );
+    assert!(!ids.contains(&"old.app") && !ids.contains(&"com.google.Chrome"));
+    assert!(
+        apps.iter()
+            .find(|a| a["bundle_id"] == "test.Notes")
+            .unwrap()["on"]
+            .as_bool()
+            .unwrap()
+    );
+    let hosts: Vec<_> = answer["reads"]["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (h["host"].as_str().unwrap(), h["on"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(hosts, [("example.org", false)]);
 }

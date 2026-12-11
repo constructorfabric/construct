@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use crate::allowed::{Allowed, AllowedUpdate};
 use crate::ipc::absolute_env_path;
 
 /// Settings file name inside the `construct` config directory.
@@ -246,6 +247,10 @@ struct Data {
     collection: Collection,
     screenshots: Screenshots,
     screen_text: ScreenTextTimes,
+    /// The applications, websites and chats the person allows to be read. Its own field, not in
+    /// [`Collection`], which is `Copy` and whose fields the switches and the first-start question
+    /// list.
+    reads: Allowed,
     /// Set when the file was unreadable and the agent started with collection off; cleared when
     /// the user sets `collection.enabled`. The app shows an information badge while it is set.
     #[serde(skip_serializing_if = "is_false")]
@@ -271,6 +276,7 @@ impl Default for Data {
             collection: Collection::default(),
             screenshots: Screenshots::default(),
             screen_text: ScreenTextTimes::default(),
+            reads: Allowed::default(),
             recovered: false,
             answered: false,
             answered_at: None,
@@ -355,6 +361,8 @@ pub struct Update {
     model: Option<ModelUpdate>,
     chat: Option<ChatUpdate>,
     collection: Option<CollectionUpdate>,
+    /// The applications, websites and chats allowed to be read.
+    reads: Option<AllowedUpdate>,
     /// `true` records the person's answer to the first-start question, in the same step as the
     /// switches it came with. An answer cannot be taken back, so `false` is refused.
     answered: Option<bool>,
@@ -499,6 +507,9 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
     if let Some(harness) = update.chat.and_then(|c| c.harness) {
         next.chat.harness = harness;
     }
+    if let Some(reads) = &update.reads {
+        next.reads = data.reads.changed(reads)?;
+    }
     if let Some(c) = update.collection {
         // Setting the switch, either way, is the user's answer to the notice.
         if c.enabled.is_some() {
@@ -523,6 +534,8 @@ pub struct Settings {
     data: Arc<Mutex<Data>>,
     /// Whether this computer can give the screen signals; set by the sampler, which knows.
     screen_supported: Arc<AtomicBool>,
+    /// The folder of the screen samples, where the answer finds what was in front lately.
+    screen_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl Settings {
@@ -561,6 +574,7 @@ impl Settings {
             path: Arc::new(path),
             data: Arc::new(Mutex::new(data.clone())),
             screen_supported: Arc::new(AtomicBool::new(false)),
+            screen_dir: Arc::new(Mutex::new(None)),
         };
         if unreadable {
             settings.save(&data)?;
@@ -571,6 +585,18 @@ impl Settings {
     /// Tells whether this computer can give the screen signals, as the settings answer says.
     pub fn set_screen_supported(&self, supported: bool) {
         self.screen_supported.store(supported, Ordering::SeqCst);
+    }
+
+    /// Tells where the screen samples are, so that the settings answer can list what was in front.
+    pub fn set_screen_dir(&self, dir: &Path) {
+        *crate::sync::lock(&self.screen_dir) = Some(dir.to_owned());
+    }
+
+    /// Whether the window `reading` describes may be read: its application, or for Chrome and
+    /// Safari its website, is allowed, and so is its chat when chats are typed.
+    #[must_use]
+    pub fn permits(&self, reading: &crate::screen::Reading) -> bool {
+        self.lock().reads.permits(reading)
     }
 
     fn lock(&self) -> MutexGuard<'_, Data> {
@@ -707,9 +733,15 @@ impl Settings {
     /// The `settings-get` answer: no key, only whether one is set.
     #[must_use]
     pub fn get_response(&self) -> String {
+        let reads = self.lock().reads.clone();
+        let seen = crate::sync::lock(&self.screen_dir)
+            .as_deref()
+            .map(|dir| crate::allowed::seen(dir, std::time::SystemTime::now()))
+            .unwrap_or_default();
         let data = self.lock();
         let screen = self.screen_supported.load(Ordering::SeqCst);
         serde_json::json!({
+            "reads": reads.answer(&seen),
             "model": {
                 "base_url": data.model.base_url,
                 "model": data.model.model,
@@ -1573,5 +1605,53 @@ mod tests {
             ))
         );
         assert_eq!(config_dir_from(None, None, false), None);
+    }
+
+    #[test]
+    fn the_allowed_lists_are_kept_in_the_file_and_everything_new_is_off() {
+        let dir = scratch("reads");
+        let s = Settings::open(&dir).unwrap();
+        let first: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+        assert_eq!(
+            first["reads"],
+            serde_json::json!({ "apps": [], "hosts": [] })
+        );
+        s.apply(update(
+            r#"{"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","on":true,"chats":["Ann"," ann","Bob"]}],
+                "hosts":[{"host":"WWW.Example.org","on":true}]}}"#,
+        ))
+        .unwrap();
+        s.apply(update(
+            r#"{"reads":{"apps":[{"bundle_id":"com.example.Zulip","on":false}]}}"#,
+        ))
+        .unwrap();
+        let again = Settings::open(&dir).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&again.get_response()).unwrap();
+        assert_eq!(
+            v["reads"]["apps"][0],
+            serde_json::json!({"bundle_id": "com.example.Zulip", "name": "Zulip", "on": false, "chats": ["Ann", "Bob"]})
+        );
+        assert_eq!(
+            v["reads"]["hosts"][0],
+            serde_json::json!({"host": "example.org", "on": true, "chats": []})
+        );
+        // The lists are no part of the switches.
+        assert!(v["collection"].get("reads").is_none());
+    }
+
+    #[test]
+    fn an_odd_entry_is_refused_and_changes_nothing() {
+        let dir = scratch("reads-odd");
+        let s = Settings::open(&dir).unwrap();
+        for body in [
+            r#"{"reads":{"apps":[{"bundle_id":" ","on":true}]}}"#,
+            r#"{"reads":{"hosts":[{"host":"a/b","on":true}]}}"#,
+            r#"{"reads":{"apps":[{"bundle_id":"x y"}]}}"#,
+            r#"{"reads":{"apps":[{"bundle_id":"ok","on":true},{"bundle_id":""}]}}"#,
+        ] {
+            assert_eq!(s.apply(update(body)), Err(Error::InvalidRequest), "{body}");
+        }
+        let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+        assert_eq!(v["reads"]["apps"], serde_json::json!([]));
     }
 }
