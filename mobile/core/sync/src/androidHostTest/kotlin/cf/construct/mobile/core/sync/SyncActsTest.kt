@@ -1,0 +1,177 @@
+package cf.construct.mobile.core.sync
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import cf.construct.mobile.core.database.CopyStore
+import cf.construct.mobile.core.database.sql.ConstructDatabase
+import cf.construct.mobile.core.model.ActKind
+import cf.construct.mobile.core.model.RunStatus
+import cf.construct.mobile.core.model.SuggestionAct
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** A press on a suggestion waits on the phone, goes to the computer once, and comes back as state. */
+class SyncActsTest {
+    private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ConstructDatabase.Schema.create(it) }
+    private val copy = CopyStore(driver)
+    private val computer = FakeComputer().also { it.format = 4 }
+    private val engine = SyncEngine(computer, copy, now = { "2026-12-12T12:00:00Z" })
+
+    private fun item(id: String) =
+        buildJsonObject {
+            put("kind", "suggestion")
+            put("id", id)
+            put("what", "Send the deck $id")
+            put("state", "open")
+            put(
+                "choices",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("id", "do_it")
+                            put("label", "Do it")
+                        },
+                    )
+                },
+            )
+        }
+
+    private fun commands() = computer.requests.map { it["cmd"].toString().trim('"') }
+
+    private suspend fun synced(vararg ids: String) {
+        computer.suggestions = ids.map(::item)
+        assertEquals(SyncResult.Done, engine.sync())
+    }
+
+    @Test
+    fun aRunPressedOnThePhoneIsSentAndTheComputersAnswerComesBackInTheList() =
+        runTest {
+            synced("a", "b")
+            assertTrue(copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "do_it"), "t1"))
+            // Nothing is sent until a sync.
+            assertEquals(1, copy.suggestionActs().size)
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals(1, commands().count { it == "sync-suggestion-run" })
+            assertTrue(copy.suggestionActs().isEmpty())
+            assertEquals(
+                RunStatus.RUNNING,
+                copy
+                    .suggestions()
+                    .first { it.id == "a" }
+                    .run
+                    ?.status,
+            )
+            assertNull(copy.suggestions().first { it.id == "b" }.run)
+        }
+
+    @Test
+    fun aCloseAndADismissAreSentAndTheDismissedOneLeavesTheList() =
+        runTest {
+            synced("a", "b")
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.CLOSE), "t1")
+            copy.requestSuggestionAct("b", SuggestionAct(ActKind.DISMISS), "t2")
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals(2, commands().count { it == "sync-suggestion-settle" })
+            assertEquals(listOf("a"), copy.suggestions().map { it.id })
+            assertEquals("closed", copy.suggestions().single().state)
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
+
+    @Test
+    fun aPressWaitsWhileTheComputerIsOffAndGoesOnceAtTheNextSync() =
+        runTest {
+            synced("a")
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "do_it"), "t1")
+            computer.lostAfter = computer.requests.size
+
+            assertTrue(engine.sync() is SyncResult.Missed)
+            assertEquals(1, copy.suggestionActs().size)
+
+            computer.lostAfter = null
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals(1, commands().count { it == "sync-suggestion-run" })
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
+
+    @Test
+    fun aComputerThatCannotTakeItKeepsThePressWaitingAndSendsNoneOfItsFormatBefore4() =
+        runTest {
+            computer.format = 3
+            synced("a")
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.CLOSE), "t1")
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals(0, commands().count { it == "sync-suggestion-settle" })
+            assertEquals(1, copy.suggestionActs().size)
+        }
+
+    @Test
+    fun aRefusalStaysOnThePhoneWithItsReasonAndIsNotSentAgain() =
+        runTest {
+            synced("a")
+            computer.actError = "no folder"
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "do_it"), "t1")
+
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals("no folder", copy.suggestionActs().single().refused)
+            assertEquals(1, commands().count { it == "sync-suggestion-run" })
+
+            // A new press clears the refusal and is sent.
+            computer.actError = null
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "do_it"), "t2")
+            assertNull(copy.suggestionActs().single().refused)
+            assertEquals(SyncResult.Done, engine.sync())
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
+
+    @Test
+    fun aBusyComputerKeepsThePressForALaterSyncAndAnErasingOneCutsTheSync() =
+        runTest {
+            synced("a")
+            computer.actError = "cannot write"
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.CLOSE), "t1")
+            assertEquals(SyncResult.Done, engine.sync())
+            assertEquals(1, copy.suggestionActs().size)
+            assertNull(copy.suggestionActs().single().refused)
+
+            computer.actError = "erasing"
+            assertEquals(SyncResult.Cut, engine.sync())
+            assertEquals(1, copy.suggestionActs().size)
+        }
+
+    @Test
+    fun aPressOnASuggestionTheCopyDoesNotHoldIsNotWritten() =
+        runTest {
+            synced("a")
+            assertEquals(false, copy.requestSuggestionAct("zzz", SuggestionAct(ActKind.CLOSE), "t1"))
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
+
+    @Test
+    fun aPressOnASuggestionTheComputerNoLongerListsGoesWithIt() =
+        runTest {
+            synced("a", "b")
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.CLOSE), "t1")
+            computer.suggestions = listOf(item("b"))
+            computer.lostAfter = null
+            computer.actError = "cannot write"
+
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
+}

@@ -1,0 +1,8 @@
+-- What the person pressed on a suggestion on the phone and the computer has not taken yet: one row for each suggestion.
+CREATE TABLE suggestion_act (
+    suggestion_id TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    option_id TEXT NOT NULL,
+    made_at TEXT NOT NULL,
+    refused TEXT
+);

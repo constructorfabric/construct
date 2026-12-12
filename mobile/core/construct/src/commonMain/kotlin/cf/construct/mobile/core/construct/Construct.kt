@@ -11,8 +11,10 @@ import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.coroutines.flow.Flow
 
 /** Why `getConversation` fails for an id the copy does not hold. */
@@ -100,6 +102,22 @@ interface SuggestionApi {
      * that fails is an [Outcome.Failed] item and the stream goes on.
      */
     val suggestions: Flow<Outcome<List<Suggestion>>>
+
+    /**
+     * What the person pressed on a suggestion that the computer has not taken yet, the oldest first: what the copy
+     * holds now, and again after each change. It never ends and never throws, as [suggestions].
+     */
+    val waitingActs: Flow<Outcome<List<WaitingAct>>>
+
+    /**
+     * Writes down a press on a suggestion. It is a new object in the copy and goes to the computer at the next sync, at
+     * once when the computer is connected, and waits there when it is not; nothing is sent twice. Failed when the copy
+     * holds no such suggestion or cannot be written.
+     */
+    suspend fun actOnSuggestion(
+        id: String,
+        act: SuggestionAct,
+    ): Outcome<Unit>
 }
 
 /** The one interface the screens use for chats, memory, the dashboard and the suggestions. */
