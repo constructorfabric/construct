@@ -355,7 +355,7 @@ async fn dismissing_takes_a_suggestion_out_of_every_list() {
     let answer = rig.settle("dismissed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 4, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 5, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
     assert!(rig.suggest.store().open_ones().is_empty());
@@ -374,7 +374,7 @@ async fn closing_a_suggestion_that_did_nothing_takes_it_out_of_every_list() {
     let answer = rig.settle("closed").await;
     assert_eq!(
         answer,
-        json!({"ok": true, "format": 4, "id": rig.id, "suggestion": null})
+        json!({"ok": true, "format": 5, "id": rig.id, "suggestion": null})
     );
     assert!(rig.listed().await.is_empty());
 }
@@ -384,7 +384,7 @@ async fn a_run_goes_on_after_the_answer_and_its_end_is_in_the_list() {
     let rig = Rig::new(true).await;
     let answer = rig.run("do_it").await;
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["format"], 4);
+    assert_eq!(answer["format"], 5);
     assert_eq!(answer["id"], rig.id);
     // The answer came while the agent works, with the run going and none of the computer's own
     // bookkeeping of it.
@@ -636,4 +636,44 @@ async fn a_run_whose_end_cannot_be_written_is_an_answer_with_the_suggestion_as_k
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["run"]["status"], "done");
     assert_eq!(items[0]["run"]["message"], "Fixed the export");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_goes_to_a_run_that_ended_and_not_before() {
+    let rig = Rig::new(true).await;
+    let reply = json!({"cmd": "sync-suggestion-reply", "id": rig.id, "reply": QUOTE});
+    // No run yet: nothing to go on with.
+    assert_eq!(
+        rig.ask(reply.clone()).await,
+        json!({"error": "no run to reply to"})
+    );
+    let started = rig.run("do_it").await;
+    assert_eq!(started["ok"], true, "{started}");
+    // While the run is going, a reply waits for its end.
+    assert_eq!(rig.ask(reply.clone()).await, json!({"error": "busy"}));
+    rig.gate.release.notify_one();
+    rig.run_is(RunStatus::Done).await;
+    let answer = rig.ask(reply).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["format"], 5);
+    rig.run_is(RunStatus::Done).await;
+    let items = rig.listed().await;
+    assert_eq!(items[0]["run"]["message"], "again");
+    // The words of the person are in no error.
+    let refused = rig
+        .ask(json!({"cmd": "sync-suggestion-reply", "id": "nobody", "reply": QUOTE}))
+        .await;
+    assert!(!refused.to_string().contains(QUOTE), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_for_a_suggestion_that_has_an_option_are_refused_and_change_nothing() {
+    let rig = Rig::new(true).await;
+    let before = rig.listed().await;
+    let answer = rig
+        .ask(json!({"cmd": "sync-suggestion-instruct", "id": rig.id, "instruction": QUOTE}))
+        .await;
+    assert_eq!(answer, json!({"error": "has option"}));
+    assert_eq!(rig.listed().await, before);
+    assert!(!rig.gate.started.load(Ordering::SeqCst));
 }
