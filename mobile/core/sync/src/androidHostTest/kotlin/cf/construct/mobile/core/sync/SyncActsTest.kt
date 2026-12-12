@@ -174,4 +174,53 @@ class SyncActsTest {
 
             assertTrue(copy.suggestionActs().isEmpty())
         }
+
+    @Test
+    fun aComputerThatDidItAndLostTheAnswerIsAskedAgainAndTheAnswerCountsAsTaken() =
+        runTest {
+            synced("a")
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.CLOSE), "t1")
+            computer.dropAnswer = { it["cmd"].toString().contains("sync-suggestion-settle") }
+
+            assertTrue(engine.sync() is SyncResult.Missed)
+            // The computer closed it; the phone does not know, so the press waits.
+            assertEquals(1, copy.suggestionActs().size)
+
+            computer.dropAnswer = { false }
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertEquals(2, commands().count { it == "sync-suggestion-settle" })
+            assertTrue(copy.suggestionActs().isEmpty())
+            assertEquals("closed", copy.suggestions().single().state)
+        }
+
+    @Test
+    fun aRunTheComputerStartedBeforeLosingTheAnswerIsNotRefusedWhenAskedAgain() =
+        runTest {
+            synced("a")
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.RUN, "do_it"), "t1")
+            computer.dropAnswer = { it["cmd"].toString().contains("sync-suggestion-run") }
+            assertTrue(engine.sync() is SyncResult.Missed)
+
+            computer.dropAnswer = { false }
+            computer.actError = "busy"
+            assertEquals(SyncResult.Done, engine.sync())
+
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
+
+    @Test
+    fun noOpenSuggestionAndBusyCountAsTakenAndShowNoRefusal() =
+        runTest {
+            synced("a", "b")
+            computer.actError = "no open suggestion"
+            copy.requestSuggestionAct("a", SuggestionAct(ActKind.DISMISS), "t1")
+            assertEquals(SyncResult.Done, engine.sync())
+            assertTrue(copy.suggestionActs().isEmpty())
+
+            computer.actError = "busy"
+            copy.requestSuggestionAct("b", SuggestionAct(ActKind.RUN, "do_it"), "t2")
+            assertEquals(SyncResult.Done, engine.sync())
+            assertTrue(copy.suggestionActs().isEmpty())
+        }
 }
