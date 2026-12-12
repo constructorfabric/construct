@@ -110,6 +110,16 @@ CREATE TABLE suggestion (
     suggestion_json TEXT NOT NULL
 );
 
+-- What the person pressed on a suggestion and the computer has not taken yet; `refused` is the computer's reason when it
+-- will not do it.
+CREATE TABLE suggestion_act (
+    suggestion_id TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    option_id TEXT NOT NULL,
+    made_at TEXT NOT NULL,
+    refused TEXT
+);
+
 listConversations:
 SELECT id, title, time, origin,
     COALESCE((SELECT text FROM message WHERE conversation_id = conversation.id AND role != 'TOOL'
@@ -333,6 +343,21 @@ INSERT INTO suggestion(position, id, suggestion_json) VALUES (?, ?, ?);
 
 deleteAllSuggestions:
 DELETE FROM suggestion;
+
+listSuggestionActs:
+SELECT suggestion_id, kind, option_id, made_at, refused FROM suggestion_act ORDER BY made_at, suggestion_id;
+
+saveSuggestionAct:
+INSERT OR REPLACE INTO suggestion_act(suggestion_id, kind, option_id, made_at, refused) VALUES (?, ?, ?, ?, NULL);
+
+refuseSuggestionAct:
+UPDATE suggestion_act SET refused = ? WHERE suggestion_id = ?;
+
+deleteSuggestionAct:
+DELETE FROM suggestion_act WHERE suggestion_id = ?;
+
+deleteAllSuggestionActs:
+DELETE FROM suggestion_act;
 
 saveFirstCopyDone:
 UPDATE sync SET first_copy_done = 1 WHERE id = 1;

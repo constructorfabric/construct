@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // A press on a suggestion is written down in the copy; a sync sends it now when the computer is there.
+        suggestions.holder.onActed = { sync.holder.syncNow() }
         val appearance = Appearance(this)
         setContent {
             var theme by remember { mutableStateOf(appearance.load()) }

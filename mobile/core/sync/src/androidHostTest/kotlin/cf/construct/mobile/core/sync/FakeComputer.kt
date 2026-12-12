@@ -66,6 +66,9 @@ class FakeComputer(
 
     val requests = mutableListOf<JsonObject>()
 
+    /** The reason the computer gives for every press on a suggestion; none: it does what it is asked. */
+    var actError: String? = null
+
     class FakeChat(
         var title: String,
         val started: String,
@@ -148,6 +151,10 @@ class FakeComputer(
 
             "sync-delete-chat" -> {
                 delete(request)
+            }
+
+            "sync-suggestion-settle", "sync-suggestion-run" -> {
+                act(command, request)
             }
 
             "sync-document" -> {
@@ -346,6 +353,58 @@ class FakeComputer(
             put("format", format)
             put("id", id)
             put("deleted", true)
+        }
+    }
+
+    /** A close, a dismiss or a run of a suggestion, done to the list the computer gives. */
+    @Suppress("ReturnCount")
+    private fun act(
+        command: String,
+        request: JsonObject,
+    ): JsonObject {
+        if (format < 4) return failure("unknown command")
+        actError?.let { return failure(it) }
+        val id = request["id"]!!.jsonPrimitive.content
+        val list = suggestions.orEmpty()
+        val item =
+            list.firstOrNull {
+                it["id"]?.jsonPrimitive?.content == id &&
+                    it["state"]?.jsonPrimitive?.content == "open"
+            }
+        if (item == null) return failure("no open suggestion")
+        suggestions =
+            when {
+                command == "sync-suggestion-run" -> {
+                    list.map {
+                        if (it === item) {
+                            JsonObject(
+                                it + (
+                                    "run" to
+                                        buildJsonObject {
+                                            put("status", "running")
+                                            put("option", "do_it")
+                                        }
+                                ),
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+
+                request["state"]!!.jsonPrimitive.content == "dismissed" -> {
+                    list - item
+                }
+
+                else -> {
+                    list.map { if (it === item) JsonObject(it + ("state" to JsonPrimitive("closed"))) else it }
+                }
+            }
+        return buildJsonObject {
+            put("ok", true)
+            put("format", format)
+            put("id", id)
+            put("suggestion", suggestions.orEmpty().firstOrNull { it["id"]?.jsonPrimitive?.content == id } ?: JsonNull)
         }
     }
 

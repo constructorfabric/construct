@@ -42,13 +42,14 @@ fun SuggestionsScreen(
     onGroup: (SuggestionGroup) -> Unit,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    actions: SuggestionActions = SuggestionActions(),
 ) {
     val card = state.card
     Column(modifier.fillMaxSize()) {
         if (state.failure != null) FailureRow(state.failure, onRefresh)
         when {
             card != null -> {
-                SuggestionCardScreen(card, Modifier.weight(1f))
+                SuggestionCardScreen(card, Modifier.weight(1f), actions)
             }
 
             !state.read && state.failure == null -> {

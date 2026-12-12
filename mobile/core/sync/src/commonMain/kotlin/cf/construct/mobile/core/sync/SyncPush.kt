@@ -23,12 +23,13 @@ internal class SyncPush(
     private var stopped = false
 
     /**
-     * Sends everything the computer of this [format] takes. True when the computer took something, so what it holds
-     * (and the tokens it gives) changed.
+     * Sends everything the computer of this [format] takes (deletes, presses on suggestions, chats). True when the
+     * computer took something, so what it holds (and the tokens it gives) changed.
      */
     fun run(format: Int): Boolean {
         if (format < FORMAT_PUSH) return false
         if (format >= FORMAT_DELETE) sendDeletes()
+        if (format >= FORMAT_ACT) sendActs()
         for (id in stored { copy.chatsToSend() }) {
             if (stopped) break
             sendChat(id)
@@ -41,6 +42,27 @@ internal class SyncPush(
             if (channel.delete(delete.id, delete.time)) {
                 stored { copy.deleteTaken(delete.id) }
                 took = true
+            }
+        }
+    }
+
+    /** The presses on suggestions, the oldest first. One the computer cannot take now stops the rest. */
+    private fun sendActs() {
+        for (waiting in stored { copy.suggestionActs() }) {
+            if (waiting.refused != null) continue
+            when (val answer = channel.act(waiting.suggestionId, waiting.act)) {
+                ActAnswer.Taken -> {
+                    stored { copy.suggestionActTaken(waiting.suggestionId) }
+                    took = true
+                }
+
+                is ActAnswer.Refused -> {
+                    stored { copy.suggestionActRefused(waiting.suggestionId, answer.reason) }
+                }
+
+                ActAnswer.Unavailable -> {
+                    return
+                }
             }
         }
     }

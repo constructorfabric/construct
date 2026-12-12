@@ -1,9 +1,13 @@
 package cf.construct.mobile.feature.suggestions
 
+import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.LOGGED_ALL
 import cf.construct.mobile.core.model.RunStatus
+import cf.construct.mobile.core.model.STATE_OPEN
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.SuggestionGroup
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.datetime.TimeZone
 import kotlin.time.Instant
 
@@ -12,6 +16,7 @@ internal fun rowOf(
     suggestion: Suggestion,
     now: Instant,
     zone: TimeZone,
+    act: WaitingAct? = null,
 ): SuggestionRow {
     val working = suggestion.group == SuggestionGroup.IN_PROGRESS
     return SuggestionRow(
@@ -20,6 +25,7 @@ internal fun rowOf(
         where = whereText(suggestion, now, zone, onCard = false),
         note = if (working) RowNote.WORKING else loggedNote(suggestion),
         latest = if (working) suggestion.run?.message.orEmpty() else "",
+        waiting = act != null && act.refused == null,
     )
 }
 
@@ -28,6 +34,7 @@ internal fun cardOf(
     suggestion: Suggestion,
     now: Instant,
     zone: TimeZone,
+    act: WaitingAct? = null,
 ): SuggestionCard {
     val group = suggestion.group
     val run = suggestion.run
@@ -57,13 +64,47 @@ internal fun cardOf(
         skills = if (run?.status == RunStatus.DONE) run.skills else emptyList(),
         options =
             if (group == SuggestionGroup.NEW) {
-                suggestion.choices.map { SuggestionOption(it.id, it.label, it.does) }
+                suggestion.choices.filter { it.id !in NOT_RUN_ON_PHONE }.map {
+                    SuggestionOption(
+                        it.id,
+                        it.label,
+                        it.does,
+                    )
+                }
             } else {
                 emptyList()
             },
         cut = suggestion.cut,
+        canSettle = suggestion.state == STATE_OPEN && group != SuggestionGroup.IN_PROGRESS,
+        waiting = act != null && act.refused == null,
+        waitingFor = if (act != null && act.refused == null) waitingText(act.act, suggestion) else "",
+        refused = act?.refused?.let(::refusalText).orEmpty(),
     )
 }
+
+/** The options the phone does not run: the others are run by the computer as its own page runs them. */
+private val NOT_RUN_ON_PHONE = setOf("add_item", "dismiss", "instruct")
+
+/** What the person's press waits for, in words. */
+internal fun waitingText(
+    act: SuggestionAct,
+    suggestion: Suggestion,
+): String =
+    when (act.kind) {
+        ActKind.CLOSE -> "Close"
+        ActKind.DISMISS -> "Dismiss"
+        ActKind.RUN -> suggestion.choices.firstOrNull { it.id == act.option }?.label ?: "Run"
+    }
+
+/** The computer's refusal in plain words. A reason the phone has no word for is not shown as it came. */
+internal fun refusalText(reason: String): String =
+    when (reason) {
+        "suggestions unavailable" -> "Construct cannot run suggestions on the computer now."
+        "finished" -> "This suggestion has a final message already."
+        "no run" -> "The computer cannot run that option."
+        "no folder" -> "The computer has no folder to run it in."
+        else -> "The computer did not take it."
+    }
 
 /**
  * The lines Log my time would add: for a new card what a run would be asked now, for a done one that did not log all

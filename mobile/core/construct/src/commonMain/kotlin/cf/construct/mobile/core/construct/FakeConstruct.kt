@@ -23,9 +23,11 @@ import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Period
 import cf.construct.mobile.core.model.Position
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.TrackerTask
+import cf.construct.mobile.core.model.WaitingAct
 import cf.construct.mobile.core.model.Whose
 import cf.construct.mobile.core.model.Widget
 import cf.construct.mobile.core.model.WidgetKind
@@ -77,6 +79,21 @@ class FakeConstruct(
     override val memoryFacts: Flow<Outcome<MemoryFacts>> = stored.map { Outcome.Ok(it) }
 
     override val suggestions: Flow<Outcome<List<Suggestion>>> = suggested.filterNotNull()
+
+    private val waiting = MutableStateFlow<List<WaitingAct>>(emptyList())
+
+    override val waitingActs: Flow<Outcome<List<WaitingAct>>> = waiting.map { Outcome.Ok(it) }
+
+    /** The fake has no computer to take a press: it waits. */
+    override suspend fun actOnSuggestion(
+        id: String,
+        act: SuggestionAct,
+    ): Outcome<Unit> {
+        val known = (suggested.value as? Outcome.Ok)?.value?.any { it.id == id } == true
+        if (!known) return Outcome.Failed("no such suggestion")
+        waiting.value = waiting.value.filter { it.suggestionId != id } + WaitingAct(id, act)
+        return Outcome.Ok(Unit)
+    }
 
     /** The fake has no sync: what changes its conversations is the page's own call, which reads again. */
     override val conversationChanges: Flow<Unit> = MutableStateFlow(Unit)
