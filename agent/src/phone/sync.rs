@@ -2,7 +2,7 @@
 //! and a cheap check whether any of them changed.
 //!
 //! **Format.** Every answer to a command that lists (every one but the check, the document, and the
-//! commands that write) is `{"ok": true, "format": 4, "token": "...", "items": [...], "next": n}`.
+//! commands that write) is `{"ok": true, "format": 5, "token": "...", "items": [...], "next": n}`.
 //! Each item is an object with a `kind`. A reader keeps the kinds it knows and
 //! skips any other kind, so a later version can add kinds without breaking an older phone.
 //! `format` is the version of this format. It is not the protocol number of the channel, which
@@ -16,10 +16,12 @@
 //! deleted chat as an empty one.
 //! Format 4 adds the commands `sync-suggestion-settle` and `sync-suggestion-run` (see [`act`]): a
 //! phone that sees a `format` below 4 does not offer to close, dismiss or run a suggestion.
+//! Format 5 adds the commands `sync-suggestion-instruct` and `sync-suggestion-reply` (see [`act`]):
+//! a phone that sees a `format` below 5 does not offer the field or the reply.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
-//! * `sync-check` answers `{"ok": true, "format": 4, "tokens": {"facts", "chats", "dashboard",
+//! * `sync-check` answers `{"ok": true, "format": 5, "tokens": {"facts", "chats", "dashboard",
 //!   "suggestions"}, "reset": "..."}`. `reset` is added by the endpoint (see `paired`): it is the
 //!   same text until everything about the person is erased on the computer, and then it is
 //!   another. A phone that sees a `reset` other than the one it saw last empties itself and keeps
@@ -140,7 +142,7 @@ use crate::dashboard::Source;
 use crate::dashboard_numbers::{self, Data as Activity};
 
 /// The version of the format of the items.
-pub const FORMAT: u64 = 4;
+pub const FORMAT: u64 = 5;
 /// About how many bytes of items one answer holds.
 pub const BUDGET: usize = 12 * 1024;
 /// The most characters of one text of a message or of a fact's value kept whole.
@@ -348,6 +350,8 @@ pub fn handles(command: &str) -> bool {
             | "sync-delete-chat"
             | "sync-suggestion-settle"
             | "sync-suggestion-run"
+            | "sync-suggestion-instruct"
+            | "sync-suggestion-reply"
             | "sync-document"
             | "sync-dashboard"
     )
@@ -1073,7 +1077,13 @@ impl Engine {
                 request,
             );
         }
-        if matches!(command, "sync-suggestion-settle" | "sync-suggestion-run") {
+        if matches!(
+            command,
+            "sync-suggestion-settle"
+                | "sync-suggestion-run"
+                | "sync-suggestion-instruct"
+                | "sync-suggestion-reply"
+        ) {
             return act::answer(
                 self.data.as_ref(),
                 &|| self.is_erasing(),
