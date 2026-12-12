@@ -36,21 +36,29 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 const QUOTE: &str = "please fix the export";
 
 /// The scripted answerer of the finder: one request that offers a run and Add as my item.
-struct Finder;
+struct Finder {
+    /// Whether the suggestion offers a run and Add as my item.
+    options: bool,
+}
 
 #[async_trait]
 impl Ask for Finder {
     async fn ask(&self, _system: &str, _user: &str) -> Answer {
+        let options = if self.options {
+            json!([
+                { "id": "do_it", "does": "Fixes the export." },
+                { "id": "add_item", "does": "Adds it to your list." },
+            ])
+        } else {
+            json!([])
+        };
         Answer::Text(
             json!({ "suggestions": [{
                 "record": 0, "kind": "request", "from": "Anna", "to": NAME,
                 "what": "Fix the export, the CSV is empty",
                 "quote": QUOTE,
                 "line": "I would fix the export.",
-                "options": [
-                    { "id": "do_it", "does": "Fixes the export." },
-                    { "id": "add_item", "does": "Adds it to your list." },
-                ],
+                "options": options,
             }] })
             .to_string(),
         )
@@ -76,6 +84,8 @@ struct Gate {
     started: AtomicBool,
     stopped: AtomicBool,
     works: Works,
+    /// The prompts of the replies the agent got.
+    resumed: std::sync::Mutex<Vec<String>>,
     /// Where the store of the suggestions writes before it renames: a folder here stops it.
     tmp: PathBuf,
 }
@@ -118,10 +128,11 @@ impl Agent for Gate {
         &self,
         _: &str,
         _: &Path,
-        _: &str,
+        prompt: &str,
         _: &CancellationToken,
         _: &Progress,
     ) -> Result<Report, String> {
+        self.resumed.lock().unwrap().push(prompt.to_owned());
         Ok("again".into())
     }
 }
@@ -161,6 +172,15 @@ impl Rig {
     }
 
     async fn build(runs: bool, works: Works, folder: bool) -> Self {
+        Self::build_with(runs, works, folder, true).await
+    }
+
+    /// A computer whose one suggestion offers nothing to run: the phone sends words for it.
+    async fn without_options() -> Self {
+        Self::build_with(true, Works::UntilReleased, true, false).await
+    }
+
+    async fn build_with(runs: bool, works: Works, folder: bool, options: bool) -> Self {
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "cb-phone-suggestions-{}-{}",
             std::process::id(),
@@ -175,7 +195,7 @@ impl Rig {
         let suggest = Suggester::new(
             Suggestions::open(&root.join("data")),
             settings.clone(),
-            Arc::new(Finder),
+            Arc::new(Finder { options }),
             Config::default(),
         );
         name_the_person(&suggest);
@@ -202,6 +222,7 @@ impl Rig {
             started: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             works,
+            resumed: std::sync::Mutex::default(),
             tmp: root.join("data").join("suggestions.tmp"),
         });
         if runs {
@@ -659,6 +680,12 @@ async fn a_reply_goes_to_a_run_that_ended_and_not_before() {
     rig.run_is(RunStatus::Done).await;
     let items = rig.listed().await;
     assert_eq!(items[0]["run"]["message"], "again");
+    // The words the person sent are what the agent got.
+    {
+        let resumed = rig.gate.resumed.lock().unwrap();
+        assert_eq!(resumed.len(), 1);
+        assert!(resumed[0].contains(QUOTE), "{resumed:?}");
+    }
     // The words of the person are in no error.
     let refused = rig
         .ask(json!({"cmd": "sync-suggestion-reply", "id": "nobody", "reply": QUOTE}))
@@ -676,4 +703,36 @@ async fn words_for_a_suggestion_that_has_an_option_are_refused_and_change_nothin
     assert_eq!(answer, json!({"error": "has option"}));
     assert_eq!(rig.listed().await, before);
     assert!(!rig.gate.started.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_for_a_suggestion_with_nothing_to_run_start_the_agent_and_end_as_finished() {
+    let rig = Rig::without_options().await;
+    let instruct = |words: &str| json!({"cmd": "sync-suggestion-instruct", "id": rig.id, "instruction": words});
+    // Empty and too long words are an invalid request, and nothing starts.
+    for words in ["  ".to_owned(), "x".repeat(10_000)] {
+        assert_eq!(
+            rig.ask(instruct(&words)).await,
+            json!({"error": "invalid sync request"})
+        );
+    }
+    assert!(!rig.gate.started.load(Ordering::SeqCst));
+    let answer = rig.ask(instruct(QUOTE)).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["format"], 5);
+    assert_eq!(answer["id"], rig.id);
+    assert_eq!(answer["suggestion"]["run"]["status"], "running", "{answer}");
+    assert_eq!(
+        answer["suggestion"]["run"]["option"], "instruct",
+        "{answer}"
+    );
+    // A second go while it runs is refused, and the words are in no error.
+    let busy = rig.ask(instruct(QUOTE)).await;
+    assert_eq!(busy, json!({"error": "busy"}));
+    rig.gate.release.notify_one();
+    rig.run_is(RunStatus::Done).await;
+    let items = rig.listed().await;
+    assert_eq!(items[0]["run"]["status"], "done");
+    assert_eq!(items[0]["run"]["option"], "instruct");
+    assert_eq!(items[0]["run"]["message"], "Fixed the export");
 }

@@ -14,10 +14,10 @@
 //! Format 3 adds the deleted chat (`deleted` and `deleted_at` on a `chat` item) and the command
 //! `sync-delete-chat`: a phone that sees a `format` below 3 does not send deletes, and reads a
 //! deleted chat as an empty one.
-//! Format 5 adds the commands `sync-suggestion-instruct` and `sync-suggestion-reply` (see [`act`]):
-//! a phone that sees a `format` below 5 does not offer the field or the reply.
 //! Format 4 adds the commands `sync-suggestion-settle` and `sync-suggestion-run` (see [`act`]): a
 //! phone that sees a `format` below 4 does not offer to close, dismiss or run a suggestion.
+//! Format 5 adds the commands `sync-suggestion-instruct` and `sync-suggestion-reply` (see [`act`]):
+//! a phone that sees a `format` below 5 does not offer the field or the reply.
 //!
 //! **Commands**, each one JSON line, after the phone's token (see the module above):
 //!
