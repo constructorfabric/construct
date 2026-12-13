@@ -615,7 +615,7 @@ impl Settings {
     }
 
     /// Whether the window `reading` describes may be read: its application, or for Chrome and
-    /// Safari its website, is allowed, and so is its chat when chats are typed.
+    /// Safari its website, is not switched off, and so is its chat when chats are typed.
     #[must_use]
     pub fn permits(&self, reading: &crate::screen::Reading) -> bool {
         self.lock().reads.permits(reading)
@@ -631,6 +631,12 @@ impl Settings {
     #[must_use]
     pub fn permits_place(&self, place: &str) -> bool {
         self.lock().reads.permits_place(place)
+    }
+
+    /// Whether the chat's tools may use the application `bundle_id`: it is not switched off.
+    #[must_use]
+    pub fn permits_app(&self, bundle_id: &str) -> bool {
+        self.lock().reads.permits_app(bundle_id)
     }
 
     fn lock(&self) -> MutexGuard<'_, Data> {
@@ -1647,7 +1653,7 @@ mod tests {
     }
 
     #[test]
-    fn the_allowed_lists_are_kept_in_the_file_and_everything_new_is_off() {
+    fn the_allowed_lists_are_kept_in_the_file_and_a_new_entry_is_on() {
         let dir = scratch("reads");
         let s = Settings::open(&dir).unwrap();
         let first: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
@@ -1676,6 +1682,14 @@ mod tests {
         );
         // The lists are no part of the switches.
         assert!(v["collection"].get("reads").is_none());
+        again
+            .apply(update(
+                r#"{"reads":{"apps":[{"bundle_id":"com.example.Mail"}]}}"#,
+            ))
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&again.get_response()).unwrap();
+        assert_eq!(v["reads"]["apps"][0]["bundle_id"], "com.example.Mail");
+        assert_eq!(v["reads"]["apps"][0]["on"], true);
     }
 
     #[test]

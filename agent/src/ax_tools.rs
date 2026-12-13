@@ -21,6 +21,9 @@
 //!   the rest.
 //! - Who may use the tools is the system's own grant: with no Accessibility access every tool
 //!   answers with the plain reason and where the person gives it ([`NO_GRANT`]).
+//! - An app the person switched off under Settings, Collection, Apps and websites is left out of
+//!   the listing, and a read or an action on it answers with a plain refusal ([`Permit`]). The
+//!   tools have no tab address, so the switch of a website applies to the window reads alone.
 //!
 //! A ref is `e<generation>.<number>`. Each listing and each read opens a new generation and hands
 //! out refs of it; the last [`KEEP_GENERATIONS`] are kept, so the refs of one window stay good
@@ -55,9 +58,8 @@ pub const TYPE: &str = "ax_type";
 /// The name of the tool that scrolls to an element.
 pub const SCROLL: &str = "ax_scroll";
 
-/// What a tool says when the program has no Accessibility access. The grant is the on and off
-/// switch of these tools: the row of the Settings page is the one that opens the pane of System
-/// Settings where the person gives it.
+/// What a tool says when the program has no Accessibility access. The row of the Settings page is
+/// the one that opens the pane of System Settings where the person gives it.
 pub const NO_GRANT: &str = "Construct has no Accessibility access on this Mac, so it cannot see or use other apps. \
 The person gives it in System Settings, Privacy & Security, Accessibility. The Accessibility row under \
 Settings, Collection, Apps and websites in Construct has an Open System Settings button for it. \
@@ -78,7 +80,17 @@ const LATE: &str =
     "the reader of other apps did not answer in time. Try again, or read a smaller part with a ref";
 /// [`LATE`] for a call that does something: it may have been done after all.
 const LATE_ACTION: &str = "the reader of other apps did not answer in time. The action may still have happened: read the window to see before you try again";
+const SWITCHED_OFF: &str = "is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
+
+/// Whether the person lets the tools use an app: the settings' check of the lists of what is
+/// switched off.
+pub type Permit = Arc<dyn Fn(&AppInfo) -> bool + Send + Sync>;
+
+/// What a tool says of an app that is switched off.
+fn refusal(app: &AppInfo) -> String {
+    format!("{} {SWITCHED_OFF}", app.name)
+}
 
 /// How many reads and listings keep their refs.
 pub const KEEP_GENERATIONS: usize = 8;
@@ -432,6 +444,8 @@ pub struct Reader<B: Backend> {
     registry: Registry<B::Element>,
     /// Makes the word of the marker lines.
     nonce: fn() -> String,
+    /// Which apps the tools may use; with none, every app.
+    permit: Option<Permit>,
 }
 
 impl<B: Backend> Reader<B> {
@@ -442,6 +456,28 @@ impl<B: Backend> Reader<B> {
             backend,
             registry: Registry::starting_at(first),
             nonce: fresh_word,
+            permit: None,
+        }
+    }
+
+    /// This reader, using only the apps `permit` says yes to.
+    #[must_use]
+    pub fn permitting(mut self, permit: Permit) -> Self {
+        self.permit = Some(permit);
+        self
+    }
+
+    fn permitted(&self, app: &AppInfo) -> bool {
+        self.permit.as_ref().is_none_or(|permit| permit(app))
+    }
+
+    /// The refusal for the app `pid` when it is switched off. An app that is not listed (it quit)
+    /// has no name to refuse by; the action on it fails as gone.
+    fn refused(&self, pid: i32) -> Result<(), String> {
+        let apps = self.backend.apps();
+        match apps.iter().find(|app| app.pid == pid) {
+            Some(app) if !self.permitted(app) => Err(refusal(app)),
+            _ => Ok(()),
         }
     }
 
@@ -469,11 +505,17 @@ impl<B: Backend> Reader<B> {
 
     fn apps(&mut self, filter: Option<&str>) -> Result<String, String> {
         let all = self.backend.apps();
-        let mut shown: Vec<&AppInfo> = all
+        let (mut shown, off): (Vec<&AppInfo>, Vec<&AppInfo>) = all
             .iter()
             .filter(|app| filter.is_none_or(|wanted| names(app, wanted)))
-            .collect();
+            .partition(|app| self.permitted(app));
         if shown.is_empty() {
+            if let Some(app) = off.first() {
+                return Err(match filter {
+                    Some(_) => refusal(app),
+                    None => "every open app is switched off in Settings, Collection, Apps and websites: switch one on there to let Construct read or use it".to_owned(),
+                });
+            }
             return Err(match filter {
                 Some(_) => "no open app has that name: call ax_apps with no arguments to list them"
                     .to_owned(),
@@ -562,6 +604,7 @@ impl<B: Backend> Reader<B> {
         let (pid, root) = match target {
             Target::Ref(reference) => {
                 let (pid, element, _) = self.lookup(reference)?;
+                self.refused(pid)?;
                 (pid, element)
             }
             Target::Front => {
@@ -571,6 +614,9 @@ impl<B: Backend> Reader<B> {
                     .into_iter()
                     .find(|app| app.front)
                     .ok_or("no app is in front right now")?;
+                if !self.permitted(&front) {
+                    return Err(refusal(&front));
+                }
                 self.window_of(front.pid)?
             }
             Target::App(wanted) => {
@@ -579,6 +625,9 @@ impl<B: Backend> Reader<B> {
                     .iter()
                     .find(|app| names(app, wanted))
                     .ok_or("no open app has that name: call ax_apps to list them")?;
+                if !self.permitted(app) {
+                    return Err(refusal(app));
+                }
                 self.window_of(app.pid)?
             }
         };
@@ -635,7 +684,8 @@ impl<B: Backend> Reader<B> {
     /// The element a ref names and what it says of itself now, for an action: a ref whose element
     /// is not what was read (its role or its title is another) is stale as well, never acted on.
     fn element_to_act_on(&self, reference: &str) -> Result<(B::Element, Node), String> {
-        let (_, element, seen) = self.lookup(reference)?;
+        let (pid, element, seen) = self.lookup(reference)?;
+        self.refused(pid)?;
         let node = self.backend.node(&element).map_err(describe_fault)?;
         if seen.is_still(&node) {
             Ok((element, node))
@@ -1232,13 +1282,26 @@ impl Worker {
         make: impl FnOnce() -> B + Send + 'static,
         first: u64,
     ) -> io::Result<Self> {
-        Self::start_waiting(make, first, CALL_LIMIT)
+        Self::start_waiting(make, first, None, CALL_LIMIT)
+    }
+
+    /// [`Worker::start`] with a reader that uses only the apps `permit` says yes to.
+    ///
+    /// # Errors
+    /// When the thread cannot be started.
+    pub fn start_permitting<B: Backend + 'static>(
+        make: impl FnOnce() -> B + Send + 'static,
+        first: u64,
+        permit: Permit,
+    ) -> io::Result<Self> {
+        Self::start_waiting(make, first, Some(permit), CALL_LIMIT)
     }
 
     /// [`Worker::start`] with a caller that waits `limit` for its answer.
     fn start_waiting<B: Backend + 'static>(
         make: impl FnOnce() -> B + Send + 'static,
         first: u64,
+        permit: Option<Permit>,
         limit: Duration,
     ) -> io::Result<Self> {
         let (queue, jobs) = mpsc::sync_channel::<Queued>(QUEUE);
@@ -1246,6 +1309,7 @@ impl Worker {
             .name("accessibility".to_owned())
             .spawn(move || {
                 let mut reader = Reader::new(make(), first);
+                reader.permit = permit;
                 for Queued {
                     job,
                     reply,
@@ -1423,12 +1487,15 @@ pub fn tools(reach: &Arc<dyn Reach>) -> Vec<Arc<dyn ChatTool>> {
 }
 
 /// The tools of this computer: those of a Mac, started on a thread of their own, and none on a
-/// system that has no reader. A start that fails is logged and leaves the chat without them.
+/// system that has no reader. They use the apps `permit` says yes to; with none, every app. A
+/// start that fails is logged and leaves the chat without them.
 #[must_use]
-pub fn host_tools() -> Vec<Arc<dyn ChatTool>> {
+pub fn host_tools(permit: Option<Permit>) -> Vec<Arc<dyn ChatTool>> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = permit;
     #[cfg(target_os = "macos")]
     {
-        match crate::mac_ax::start() {
+        match crate::mac_ax::start(permit) {
             Ok(worker) => {
                 let reach: Arc<dyn Reach> = Arc::new(worker);
                 return tools(&reach);
@@ -1640,6 +1707,95 @@ mod tests {
             between(&text),
             "- \"Finder\" (com.apple.finder) pid 10 [front]\n  [e1.1] window \"Documents\"\n\
              - \"Notes\" (com.apple.Notes) pid 11\n  [e1.2] window \"Shopping list\""
+        );
+    }
+
+    fn without_notes(fake: Fake) -> Reader<Fake> {
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(
+                    r#"{"apps":[{"bundle_id":"com.apple.Notes","on":false},{"bundle_id":"com.apple.finder","on":true}]}"#,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        reader(fake).permitting(Arc::new(move |app| allowed.permits_app(&app.bundle_id)))
+    }
+
+    #[test]
+    fn an_app_switched_off_is_left_out_of_the_listing_and_refused_by_name() {
+        let mut reader = without_notes(finder());
+        let text = reader.run(Job::Apps { app: None }).unwrap();
+        assert_eq!(
+            between(&text),
+            "- \"Finder\" (com.apple.finder) pid 10 [front]\n  [e1.1] window \"Documents\""
+        );
+        let named = reader.run(Job::Apps {
+            app: Some("Notes".to_owned()),
+        });
+        assert_eq!(
+            named.unwrap_err(),
+            "Notes is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it"
+        );
+    }
+
+    #[test]
+    fn a_read_of_an_app_switched_off_is_refused_by_name_or_when_it_is_in_front() {
+        let mut fake = finder();
+        fake.apps = vec![
+            app(10, "Finder", "com.apple.finder", false),
+            app(11, "Notes", "com.apple.Notes", true),
+        ];
+        let mut reader = without_notes(fake);
+        for target in [Target::Front, Target::App("notes".to_owned())] {
+            let refused = reader.run(Job::Read { target, depth: 8 }).unwrap_err();
+            assert!(refused.starts_with("Notes is switched off"), "{refused}");
+        }
+        let open = reader
+            .run(Job::Read {
+                target: Target::App("finder".to_owned()),
+                depth: 8,
+            })
+            .unwrap();
+        assert!(open.contains("Documents"));
+    }
+
+    #[test]
+    fn an_action_on_an_element_of_an_app_switched_off_since_the_listing_is_refused_and_not_done() {
+        let mut reader = reader(finder());
+        let listed = reader.run(Job::Apps { app: None }).unwrap();
+        assert!(listed.contains("[e1.2] window \"Shopping list\""));
+        let switched_off = without_notes(Fake::new()).permit;
+        reader.permit = switched_off;
+        for job in [
+            Job::Press {
+                element: "e1.2".to_owned(),
+                action: None,
+            },
+            Job::Type {
+                element: "e1.2".to_owned(),
+                text: "x".to_owned(),
+                append: false,
+            },
+            Job::Scroll {
+                element: "e1.2".to_owned(),
+                direction: None,
+            },
+            Job::Read {
+                target: Target::Ref("e1.2".to_owned()),
+                depth: 8,
+            },
+        ] {
+            let refused = reader.run(job).unwrap_err();
+            assert!(refused.starts_with("Notes is switched off"), "{refused}");
+        }
+        assert!(
+            !reader
+                .backend
+                .done
+                .borrow()
+                .iter()
+                .any(|done| done.starts_with("act") || done.starts_with("type"))
         );
     }
 
@@ -2414,6 +2570,7 @@ mod tests {
             Worker::start_waiting(
                 move || Slow { acts: counted },
                 1,
+                None,
                 Duration::from_millis(150),
             )
             .unwrap(),
