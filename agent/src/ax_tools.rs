@@ -22,8 +22,9 @@
 //! - Who may use the tools is the system's own grant: with no Accessibility access every tool
 //!   answers with the plain reason and where the person gives it ([`NO_GRANT`]).
 //! - An app the person switched off under Settings, Collection, Apps and websites is left out of
-//!   the listing, and a read or an action on it answers with a plain refusal ([`Permit`]). The
-//!   tools have no tab address, so the switch of a website applies to the window reads alone.
+//!   the listing, and a read or an action on it answers with a plain refusal ([`Permit`]). Chrome
+//!   and Safari are judged by the website of the open tab of their front window, by the rule the
+//!   window reads use; a tab that cannot be read is not read ([`permit`]).
 //!
 //! A ref is `e<generation>.<number>`. Each listing and each read opens a new generation and hands
 //! out refs of it; the last [`KEEP_GENERATIONS`] are kept, so the refs of one window stay good
@@ -45,7 +46,11 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::activity::screen_time::site_of;
+use crate::allowed::Reads;
+use crate::browser_tabs::{Browser, TabRead};
 use crate::chat::tool::ChatTool;
+use crate::screen::{App, Reading};
 
 /// The name of the tool that lists the apps and their windows.
 pub const APPS: &str = "ax_apps";
@@ -83,13 +88,64 @@ const LATE_ACTION: &str = "the reader of other apps did not answer in time. The 
 const SWITCHED_OFF: &str = "is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
 
-/// Whether the person lets the tools use an app: the settings' check of the lists of what is
-/// switched off.
-pub type Permit = Arc<dyn Fn(&AppInfo) -> bool + Send + Sync>;
+/// Whether the person lets the tools use an app: nothing, or the plain refusal the model relays.
+pub type Permit = Arc<dyn Fn(&AppInfo) -> Result<(), String> + Send + Sync>;
 
-/// What a tool says of an app that is switched off.
-fn refusal(app: &AppInfo) -> String {
-    format!("{} {SWITCHED_OFF}", app.name)
+/// What a tool says of something that is switched off.
+fn switched_off(what: &str) -> String {
+    format!("{what} {SWITCHED_OFF}")
+}
+
+/// The [`Permit`] of the settings' lists `reads`. Chrome and Safari are judged by the tab that
+/// `open_tab` gives for the front window of the browser, with the rule of the window reads; any
+/// other app by its own switch.
+pub fn permit<R, T>(reads: R, open_tab: T) -> Permit
+where
+    R: Reads + Send + Sync + 'static,
+    T: Fn(Browser) -> TabRead + Send + Sync + 'static,
+{
+    Arc::new(move |app| {
+        let Some(browser) = Browser::from_bundle_id(&app.bundle_id) else {
+            return if reads.permits_app(&app.bundle_id) {
+                Ok(())
+            } else {
+                Err(switched_off(&app.name))
+            };
+        };
+        let label = browser.label();
+        match open_tab(browser) {
+            TabRead::Tab(tab) => {
+                let (private, host) = (tab.private, site_of(&tab.url));
+                let reading = Reading {
+                    app: Some(App {
+                        name: app.name.clone(),
+                        bundle_id: app.bundle_id.clone(),
+                    }),
+                    tab: Some(tab),
+                    ..Reading::default()
+                };
+                if reads.permits(&reading) {
+                    return Ok(());
+                }
+                Err(if private {
+                    format!("{label} shows a private window, so Construct does not read it")
+                } else if host.is_empty() {
+                    format!(
+                        "{label} shows a page with no website address, so Construct does not read it"
+                    )
+                } else {
+                    switched_off(&host)
+                })
+            }
+            TabRead::NoTab => Err(format!(
+                "{label} shows no website address, so Construct does not read it"
+            )),
+            TabRead::NotRunning => Err(format!("{label} is not running")),
+            TabRead::NotAllowed | TabRead::Unavailable => Err(format!(
+                "Construct cannot tell which website {label} shows, so it does not read it: allow Construct to control {label} in System Settings, Privacy & Security, Automation."
+            )),
+        }
+    })
 }
 
 /// How many reads and listings keep their refs.
@@ -467,8 +523,9 @@ impl<B: Backend> Reader<B> {
         self
     }
 
-    fn permitted(&self, app: &AppInfo) -> bool {
-        self.permit.as_ref().is_none_or(|permit| permit(app))
+    /// The refusal for `app`, when the person does not let the tools use it.
+    fn refusal(&self, app: &AppInfo) -> Option<String> {
+        self.permit.as_ref().and_then(|permit| permit(app).err())
     }
 
     /// The refusal for the app `pid` when it is switched off. An app that is not listed (it quit)
@@ -476,8 +533,8 @@ impl<B: Backend> Reader<B> {
     fn refused(&self, pid: i32) -> Result<(), String> {
         let apps = self.backend.apps();
         match apps.iter().find(|app| app.pid == pid) {
-            Some(app) if !self.permitted(app) => Err(refusal(app)),
-            _ => Ok(()),
+            Some(app) => self.refusal(app).map_or(Ok(()), Err),
+            None => Ok(()),
         }
     }
 
@@ -505,14 +562,22 @@ impl<B: Backend> Reader<B> {
 
     fn apps(&mut self, filter: Option<&str>) -> Result<String, String> {
         let all = self.backend.apps();
-        let (mut shown, off): (Vec<&AppInfo>, Vec<&AppInfo>) = all
+        let mut shown: Vec<&AppInfo> = Vec::new();
+        let mut off: Vec<String> = Vec::new();
+        for app in all
             .iter()
             .filter(|app| filter.is_none_or(|wanted| names(app, wanted)))
-            .partition(|app| self.permitted(app));
+        {
+            match self.refusal(app) {
+                Some(refusal) => off.push(refusal),
+                None => shown.push(app),
+            }
+        }
         if shown.is_empty() {
-            if let Some(app) = off.first() {
+            if let Some(refusal) = off.first().cloned() {
                 return Err(match filter {
-                    Some(_) => refusal(app),
+                    Some(_) => refusal,
+                    None if off.len() == 1 => refusal,
                     None => "every open app is switched off in Settings, Collection, Apps and websites: switch one on there to let Construct read or use it".to_owned(),
                 });
             }
@@ -614,8 +679,8 @@ impl<B: Backend> Reader<B> {
                     .into_iter()
                     .find(|app| app.front)
                     .ok_or("no app is in front right now")?;
-                if !self.permitted(&front) {
-                    return Err(refusal(&front));
+                if let Some(refusal) = self.refusal(&front) {
+                    return Err(refusal);
                 }
                 self.window_of(front.pid)?
             }
@@ -625,8 +690,8 @@ impl<B: Backend> Reader<B> {
                     .iter()
                     .find(|app| names(app, wanted))
                     .ok_or("no open app has that name: call ax_apps to list them")?;
-                if !self.permitted(app) {
-                    return Err(refusal(app));
+                if let Some(refusal) = self.refusal(app) {
+                    return Err(refusal);
                 }
                 self.window_of(app.pid)?
             }
@@ -1719,7 +1784,94 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        reader(fake).permitting(Arc::new(move |app| allowed.permits_app(&app.bundle_id)))
+        reader(fake).permitting(permit(allowed, |_| TabRead::Unavailable))
+    }
+
+    fn chrome() -> Fake {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let window = fake.add("AXWindow", "Docs", vec![page]);
+        fake.windows.insert(20, vec![window]);
+        fake
+    }
+
+    fn chrome_showing(open_tab: fn() -> TabRead) -> Reader<Fake> {
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        reader(chrome()).permitting(permit(allowed, move |_| open_tab()))
+    }
+
+    type Case = (fn() -> TabRead, &'static str);
+
+    fn tab(url: &str, private: bool) -> TabRead {
+        TabRead::Tab(crate::screen::Tab {
+            title: "Docs".to_owned(),
+            url: url.to_owned(),
+            private,
+        })
+    }
+
+    #[test]
+    fn a_browser_is_read_when_the_website_of_its_open_tab_is_switched_on() {
+        let mut reader = chrome_showing(|| tab("https://on.example/page", false));
+        let listed = reader.run(Job::Apps { app: None }).unwrap();
+        assert!(listed.contains("Google Chrome"));
+        let text = reader
+            .run(Job::Read {
+                target: Target::App("chrome".to_owned()),
+                depth: 8,
+            })
+            .unwrap();
+        assert!(text.contains("Quarterly numbers"));
+    }
+
+    #[test]
+    fn a_browser_is_refused_for_a_website_switched_off_a_private_window_or_a_tab_that_is_unknown() {
+        let cases: [Case; 6] = [
+            (
+                || tab("https://www.off.example/page", false),
+                "off.example is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it",
+            ),
+            (
+                || tab("https://on.example/page", true),
+                "Chrome shows a private window, so Construct does not read it",
+            ),
+            (
+                || tab("about:blank", false),
+                "Chrome shows a page with no website address, so Construct does not read it",
+            ),
+            (
+                || TabRead::NoTab,
+                "Chrome shows no website address, so Construct does not read it",
+            ),
+            (
+                || TabRead::NotAllowed,
+                "Construct cannot tell which website Chrome shows, so it does not read it: allow Construct to control Chrome in System Settings, Privacy & Security, Automation.",
+            ),
+            (
+                || TabRead::Unavailable,
+                "Construct cannot tell which website Chrome shows, so it does not read it: allow Construct to control Chrome in System Settings, Privacy & Security, Automation.",
+            ),
+        ];
+        for (open_tab, refusal) in cases {
+            let mut reader = chrome_showing(open_tab);
+            let by_name = reader.run(Job::Read {
+                target: Target::App("chrome".to_owned()),
+                depth: 8,
+            });
+            assert_eq!(by_name.unwrap_err(), refusal);
+            let in_front = reader.run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            });
+            assert_eq!(in_front.unwrap_err(), refusal);
+            let listed = reader.run(Job::Apps { app: None });
+            assert_eq!(listed.unwrap_err(), refusal);
+        }
     }
 
     #[test]

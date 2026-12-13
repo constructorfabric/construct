@@ -267,9 +267,9 @@ impl Allowed {
         })
     }
 
-    /// Whether the chat's tools may use the application `bundle_id`: it is not switched off. The
-    /// tools have no tab address, so Chrome and Safari count as on here; their host switch
-    /// applies to the window reads. Chats do not narrow the tools.
+    /// Whether the chat's tools may use the application `bundle_id`: it is not switched off.
+    /// Chrome and Safari count as on here: the tools judge them by the tab, with [`Self::permits`].
+    /// Chats do not narrow the tools.
     #[must_use]
     pub fn permits_app(&self, bundle_id: &str) -> bool {
         Browser::from_bundle_id(bundle_id).is_some() || self.app(bundle_id).is_none_or(|e| e.on)
@@ -362,6 +362,24 @@ impl<'a> Place<'a> {
             address,
             private,
         }
+    }
+}
+
+/// What the chat's tools ask of the lists.
+pub trait Reads {
+    /// See [`Allowed::permits`].
+    fn permits(&self, reading: &Reading) -> bool;
+    /// See [`Allowed::permits_app`].
+    fn permits_app(&self, bundle_id: &str) -> bool;
+}
+
+impl Reads for Allowed {
+    fn permits(&self, reading: &Reading) -> bool {
+        Allowed::permits(self, reading)
+    }
+
+    fn permits_app(&self, bundle_id: &str) -> bool {
+        Allowed::permits_app(self, bundle_id)
     }
 }
 

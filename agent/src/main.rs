@@ -260,10 +260,13 @@ fn run() -> std::io::Result<()> {
     // the chat on the model API has them in its list, and the chat on Claude Code reaches the same
     // tools, and the Time tracker's, through the agent's socket (`chat-tools`, `chat-tool-call`).
     let permit = settings.as_ref().map(|settings| {
-        let settings = settings.clone();
-        let permit: construct_agent::ax_tools::Permit =
-            std::sync::Arc::new(move |app| settings.permits_app(&app.bundle_id));
-        permit
+        construct_agent::ax_tools::permit(settings.clone(), |browser| {
+            construct_agent::browser_tabs::read_tab(
+                &construct_agent::browser_tabs::Osascript,
+                browser,
+                std::time::Instant::now() + construct_agent::browser_tabs::CALL_LIMIT,
+            )
+        })
     });
     let os_tools = construct_agent::ax_tools::host_tools(permit);
     // The socket is open to every program of the person, and these tools act in their other apps:
