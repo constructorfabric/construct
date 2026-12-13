@@ -120,3 +120,19 @@ fun List<Suggestion>.inGroup(group: SuggestionGroup): List<Suggestion> = filter 
 
 /** How many suggestions are new: the number the phone shows next to the entry to the page. */
 fun List<Suggestion>.newCount(): Int = count { it.group == SuggestionGroup.NEW }
+
+/** What the person can press on a suggestion: close it, dismiss it, or run one of its options. */
+enum class ActKind { CLOSE, DISMISS, RUN }
+
+/** A press on a suggestion. [option] is the id of the option to run, and empty for a close or a dismiss. */
+data class SuggestionAct(
+    val kind: ActKind,
+    val option: String = "",
+)
+
+/** A press the computer has not taken yet; [refused] is the computer's reason when it will not do it. */
+data class WaitingAct(
+    val suggestionId: String,
+    val act: SuggestionAct,
+    val refused: String? = null,
+)

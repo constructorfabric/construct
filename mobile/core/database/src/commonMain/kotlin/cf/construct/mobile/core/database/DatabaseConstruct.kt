@@ -13,8 +13,10 @@ import cf.construct.mobile.core.model.EraseStarted
 import cf.construct.mobile.core.model.MemoryFacts
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlin.time.Clock
 
 /**
  * A [Construct] that answers the reads and the deletes from the phone's copy. It starts no answer:
@@ -49,6 +52,26 @@ class DatabaseConstruct(
             .conflate()
             .map { onDisk { Outcome.Ok(store.suggestions()) } }
             .distinctUntilChanged()
+
+    /** The presses that wait for the computer now, and again after each write to them. */
+    override val waitingActs: Flow<Outcome<List<WaitingAct>>> =
+        store
+            .suggestionActChanges()
+            .conflate()
+            .map { onDisk { Outcome.Ok(store.suggestionActs()) } }
+            .distinctUntilChanged()
+
+    override suspend fun actOnSuggestion(
+        id: String,
+        act: SuggestionAct,
+    ): Outcome<Unit> =
+        onDisk {
+            if (store.requestSuggestionAct(id, act, Clock.System.now().toString())) {
+                Outcome.Ok(Unit)
+            } else {
+                Outcome.Failed(NO_SUCH_SUGGESTION)
+            }
+        }
 
     override suspend fun listConversations(): Outcome<List<ConversationSummary>> =
         onDisk { Outcome.Ok(store.conversations()) }
@@ -121,6 +144,7 @@ class DatabaseConstruct(
         const val UNREADABLE = "the copy could not be read"
         const val NOT_AVAILABLE_YET = "not available yet"
         const val FACTS_READ_ONLY = "the facts belong to the computer and cannot be deleted on the phone"
+        const val NO_SUCH_SUGGESTION = "the copy holds no such suggestion"
         const val NOT_SENT = "the computer has not sent this period"
         const val NO_NUMBERS = "no numbers for these days"
     }

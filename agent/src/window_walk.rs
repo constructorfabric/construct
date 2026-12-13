@@ -10,10 +10,12 @@
 //! view are in it too, and so is anything outside the frame of the window. Only what is on the
 //! screen is read. The visible area of an element is the frame of the window cut by the frame of
 //! every clipping element above it (a scroll area, the page of a web view); an element that lies
-//! wholly outside that area is left out with everything under it. An element that does not say
-//! where it is, and a window that does not say where anything is, are read as before: the walk
-//! never gives an empty text for a tree that reports no frames. An element that is partly in view
-//! is kept, and what is under it is judged element by element.
+//! wholly outside that area is left out with everything under it, and so is one that shares no
+//! more than a strip one point thick with it: Chrome reports an element out of view as such a
+//! strip on an edge of the page. An element that does not say where it is, and a window that does
+//! not say where anything is, are read as before: the walk never gives an empty text for a tree
+//! that reports no frames. An element that is partly in view is kept, and what is under it is
+//! judged element by element.
 //!
 //! The walk is bounded three ways: by the elements it visits, by the characters it keeps and by a
 //! deadline. Each bound is checked between elements, before the next one is visited, so a window
@@ -67,7 +69,20 @@ impl Frame {
         let bottom = (self.y + self.height).min(other.y + other.height);
         Self::new(left, top, right - left, bottom - top)
     }
+
+    /// Whether the person sees any of the element at `self` in `area`: what the two frames share
+    /// is more than [`EDGE_STRIP`] thick. Chrome does not say where an element out of view is: it
+    /// puts it on the nearest edge of the page or of the element that scrolls it, as a strip that
+    /// thick, which holds nothing a person can read.
+    #[must_use]
+    pub fn seen_in(self, area: Self) -> bool {
+        area.cut(self)
+            .is_some_and(|shared| shared.width > EDGE_STRIP && shared.height > EDGE_STRIP)
+    }
 }
+
+/// How thick, in points, Chrome makes an element out of view.
+const EDGE_STRIP: f64 = 1.0;
 
 /// One element of the tree of a window.
 pub trait Node: Sized {
@@ -155,8 +170,8 @@ pub struct Walk {
     pub text: String,
     /// How many elements were visited.
     pub visited: usize,
-    /// How many elements were left out because they lie wholly outside what the person sees. What
-    /// is under such an element is left out with it and is not counted.
+    /// How many elements were left out because the person sees none of them (see
+    /// [`Frame::seen_in`]). What is under such an element is left out with it and is not counted.
     pub skipped: usize,
     /// Why the walk ended.
     pub stop: Stop,
@@ -225,7 +240,7 @@ pub fn walk<N: Node>(root: N, bounds: Bounds) -> Walk {
         }
         let frame = node.frame();
         if let (Some(area), Some(frame)) = (area, frame)
-            && area.cut(frame).is_none()
+            && !frame.seen_in(area)
         {
             skipped += 1;
             continue;
@@ -748,6 +763,58 @@ mod tests {
             walk(tree, roomy()).text,
             "Window\nMessages\nrow\nbelow the edge\n"
         );
+    }
+
+    #[test]
+    fn what_chrome_puts_on_an_edge_out_of_view_is_not_in_the_text() {
+        // The page shows x 0 to 1000 and y 100 to 700. Chrome gives a row above the view, a pane
+        // off its left side, and what is below and to the right, as strips a point thick on the
+        // edge of the page; a row in view by a few points is on screen.
+        let page = group(
+            &["Page"],
+            vec![
+                leaf("above").at(10.0, 100.0, 400.0, 1.0),
+                leaf("left").at(0.0, 150.0, 1.0, 17.0),
+                leaf("below").at(10.0, 699.0, 400.0, 1.0),
+                leaf("right").at(999.0, 150.0, 1.0, 17.0),
+                leaf("in view").at(10.0, 300.0, 400.0, 17.0),
+                leaf("barely in view").at(10.0, 97.0, 400.0, 6.0),
+                leaf("narrow in view").at(500.0, 300.0, 2.0, 17.0),
+            ],
+        )
+        .at(0.0, 100.0, 1000.0, 600.0)
+        .clipping();
+        let tree = group(&["Window"], vec![page]).at(0.0, 0.0, 1000.0, 800.0);
+        let walk = walk(tree, roomy());
+        assert_eq!(
+            walk.text,
+            "Window\nPage\nin view\nbarely in view\nnarrow in view\n"
+        );
+        assert_eq!(walk.skipped, 4);
+    }
+
+    #[test]
+    fn what_chrome_puts_on_the_edge_of_a_scrolling_element_in_the_page_is_not_in_the_text() {
+        // As a probe of Chrome measured it: a chat whose messages scroll in an element of the
+        // page, which Chrome reports as a plain group, not a scroll area. The messages scrolled
+        // far out are strips a point high on the top edge of that element, in the middle of the
+        // page; the newest is in view.
+        let messages = group(
+            &[],
+            vec![
+                leaf("oldest").at(9.0, 265.0, 324.0, 1.0),
+                leaf("old").at(9.0, 265.0, 41.0, 1.0),
+                leaf("newest").at(9.0, 543.0, 334.0, 17.0),
+            ],
+        )
+        .at(8.0, 265.0, 1904.0, 302.0);
+        let page = group(&["Chat"], vec![messages])
+            .at(0.0, 151.0, 1920.0, 866.0)
+            .clipping();
+        let tree = group(&["Window"], vec![page]).at(0.0, 30.0, 1920.0, 987.0);
+        let walk = walk(tree, roomy());
+        assert_eq!(walk.text, "Window\nChat\nnewest\n");
+        assert_eq!(walk.skipped, 2);
     }
 
     #[test]

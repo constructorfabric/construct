@@ -1523,6 +1523,47 @@ impl Suggester {
     /// One line of why nothing ran, as for [`Suggester::run_option`], and `runs are not
     /// available` when the host gave no runner. The suggestion is as it was then.
     pub fn begin_option(&self, id: &str, option: &str) -> Result<Suggestion, String> {
+        let option = option.to_owned();
+        self.begin(id, move |suggester, id, context, agent| async move {
+            suggester
+                .run_option(&id, &option, &context, agent.as_ref())
+                .await
+        })
+    }
+
+    /// Starts the run of what the person typed for the open suggestion `id`, as
+    /// [`Suggester::run_instruction`] does, and returns as [`Suggester::begin_option`] does.
+    ///
+    /// # Errors
+    /// One line of why nothing ran, as for [`Suggester::run_instruction`].
+    pub fn begin_instruction(&self, id: &str, instruction: &str) -> Result<Suggestion, String> {
+        let instruction = instruction.to_owned();
+        self.begin(id, move |suggester, id, context, agent| async move {
+            suggester
+                .run_instruction(&id, &instruction, &context, agent.as_ref())
+                .await
+        })
+    }
+
+    /// Sends the person's reply to the run of the suggestion `id`, as [`Suggester::reply`] does,
+    /// and returns as [`Suggester::begin_option`] does.
+    ///
+    /// # Errors
+    /// One line of why nothing was sent, as for [`Suggester::reply`].
+    pub fn begin_reply(&self, id: &str, reply: &str) -> Result<Suggestion, String> {
+        let reply = reply.to_owned();
+        self.begin(id, move |suggester, id, _context, agent| async move {
+            suggester.reply(&id, &reply, agent.as_ref()).await
+        })
+    }
+
+    /// Spawns `work` on the runner's runtime for the suggestion `id` and waits until it is going
+    /// or over (see [`Suggester::begin_option`]).
+    fn begin<F, Fut>(&self, id: &str, work: F) -> Result<Suggestion, String>
+    where
+        F: FnOnce(Self, String, run::Context, Arc<dyn run::Agent>) -> Fut,
+        Fut: std::future::Future<Output = Result<store::Run, String>> + Send + 'static,
+    {
         let runner = self.inner.runner.get().ok_or("runs are not available")?;
         let id = id.trim().to_owned();
         let suggestion = self
@@ -1537,16 +1578,12 @@ impl Suggester {
             return Err("a run is going on this suggestion".into());
         }
         let context = self.run_context(runner, &suggestion);
-        let (suggester, agent, option) =
-            (self.clone(), Arc::clone(&runner.agent), option.to_owned());
-        let task = runner.handle.spawn({
-            let id = id.clone();
-            async move {
-                suggester
-                    .run_option(&id, &option, &context, agent.as_ref())
-                    .await
-            }
-        });
+        let task = runner.handle.spawn(work(
+            self.clone(),
+            id.clone(),
+            context,
+            Arc::clone(&runner.agent),
+        ));
         loop {
             if task.is_finished() {
                 let refused = match runner.handle.block_on(task) {

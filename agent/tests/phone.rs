@@ -1762,7 +1762,7 @@ mod sync {
         let answer = phone.recv().await.unwrap();
         assert_eq!(
             answer,
-            json!({"ok": true, "format": 4, "id": "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10",
+            json!({"ok": true, "format": 5, "id": "7b1f3c52-0d0e-4f3e-9a52-3e0c6f4a1b10",
                 "forked": false, "added": 2})
         );
         let pushes = rig.fake.pushes.lock().unwrap().clone();
@@ -1789,7 +1789,7 @@ mod sync {
         let mut phone = rig.phone().await;
 
         let (facts, page) = pull(&mut phone, json!({"cmd": "sync-facts"})).await;
-        assert_eq!(page["format"], 4);
+        assert_eq!(page["format"], 5);
         assert_eq!(
             facts,
             vec![json!({
@@ -1850,7 +1850,7 @@ mod sync {
         let mut phone = rig.phone().await;
         let (items, first) = pull(&mut phone, json!({"cmd": "sync-suggestions"})).await;
         assert_eq!(items, sent);
-        assert_eq!(first["format"], 4);
+        assert_eq!(first["format"], 5);
         assert_eq!(first["token"], rig.tokens().await["suggestions"]);
         // The kind is one an old phone does not know, so it skips the item.
         assert!(items.iter().all(|i| known_kind(i).is_none()));
@@ -2091,7 +2091,7 @@ mod sync {
         });
         let mut phone = rig.phone().await;
         let (items, page) = pull(&mut phone, json!({"cmd": "sync-chat", "id": "c1"})).await;
-        assert_eq!(page["format"], 4);
+        assert_eq!(page["format"], 5);
         assert_eq!(items.len(), 3);
         assert_eq!(items[1]["kind"], "sticker");
         // What a reader of format 1 does: keep the kinds it knows.

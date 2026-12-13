@@ -693,6 +693,33 @@ async fn the_previous_day_is_found_over_a_change_of_the_clocks() {
 }
 
 #[tokio::test]
+async fn the_skills_are_only_listed_so_the_time_goes_in_through_the_trackers_tool() {
+    let rig = Rig::new();
+    let skill = rig.work.join(".claude/skills/submit-time");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "# skill\n").unwrap();
+    rig.tracker
+        .add("2026-12-08T08:00:00+01:00", "PRJ-1", "Fix the export", 40.0);
+    let id = Rig::made(check(&rig.suggest, false).await.unwrap());
+    let claude = rig.claude(&[&Rig::report(
+        "Added 40 min to PRJ-1.",
+        &[("PRJ-1", "2026-12-08", 40)],
+        "all",
+    )]);
+    assert_eq!(rig.run(&id, &claude).await.unwrap(), RunStatus::Done);
+    let told = rig.told(1);
+    assert!(
+        told.contains("\n## Skills to use when they fit\n\n- submit-time\n"),
+        "{told}"
+    );
+    assert!(!told.contains("instead of doing the step"), "{told}");
+    assert!(
+        told.contains("Do not reach the tracker any other way"),
+        "{told}"
+    );
+}
+
+#[tokio::test]
 async fn the_run_is_told_the_slice_of_each_ticket_and_day_and_what_to_say_first() {
     let rig = Rig::new();
     rig.tracker

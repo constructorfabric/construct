@@ -3,6 +3,7 @@ package cf.construct.mobile.core.database
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.db.SqlDriver
 import cf.construct.mobile.core.database.sql.ConstructDatabase
+import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.ChatMessage
 import cf.construct.mobile.core.model.ChatRole
 import cf.construct.mobile.core.model.ConversationOrigin
@@ -19,8 +20,10 @@ import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
@@ -648,6 +651,9 @@ class CopyStore(
 
     private fun applySuggestions(update: SuggestionsUpdate) {
         saveSuggestions(update.suggestions)
+        // A press on a suggestion the computer no longer lists has nothing to act on.
+        val listed = update.suggestions.map { it.id }.toSet()
+        for (act in suggestionActs()) if (act.suggestionId !in listed) queries.deleteSuggestionAct(act.suggestionId)
         queries.saveSuggestionsToken(update.token)
     }
 
@@ -669,6 +675,41 @@ class CopyStore(
     /** The suggestions of the computer as the copy holds them, the newest first. */
     fun suggestions(): List<Suggestion> =
         queries.listSuggestions().executeAsList().map { json.decodeFromString(Suggestion.serializer(), it) }
+
+    /**
+     * The person pressed [act] on the suggestion [id]: it waits in the copy until the computer takes it. A press on a
+     * suggestion that already has one waiting replaces it, and so does a new press after a refusal. False when the copy
+     * holds no such suggestion.
+     */
+    fun requestSuggestionAct(
+        id: String,
+        act: SuggestionAct,
+        at: String,
+    ): Boolean =
+        queries.transactionWithResult {
+            val known = suggestions().any { it.id == id }
+            if (known) queries.saveSuggestionAct(id, act.kind.name, act.option, at)
+            known
+        }
+
+    /** What waits for the computer, the oldest first. */
+    fun suggestionActs(): List<WaitingAct> =
+        queries
+            .listSuggestionActs { id, kind, option, _, refused ->
+                WaitingAct(id, SuggestionAct(ActKind.valueOf(kind), option), refused)
+            }.executeAsList()
+
+    /** The computer took the press on this suggestion (or it is done there already): it does not wait any more. */
+    fun suggestionActTaken(id: String) = queries.deleteSuggestionAct(id)
+
+    /** The computer will not do the press on this suggestion, for [reason]: it stays, shown as refused. */
+    fun suggestionActRefused(
+        id: String,
+        reason: String,
+    ) = queries.refuseSuggestionAct(reason, id)
+
+    /** The waiting presses as a change signal, see [dashboardChanges]. */
+    internal fun suggestionActChanges(): Flow<Unit> = queries.listSuggestionActs { _, _, _, _, _ -> }.asFlow().map { }
 
     /** A signal, not the suggestions: a change signal for the list, see [dashboardChanges]. */
     internal fun suggestionChanges(): Flow<Unit> = queries.listSuggestions().asFlow().map { }
@@ -718,6 +759,7 @@ class CopyStore(
         queries.deleteAllNumbers()
         queries.deleteAllTracker()
         queries.deleteAllSuggestions()
+        queries.deleteAllSuggestionActs()
         queries.deleteSync()
     }
 

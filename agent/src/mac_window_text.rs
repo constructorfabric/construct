@@ -11,10 +11,13 @@
 //! Only what the person sees is read. The tree of a window holds the rows of a chat or a feed that
 //! are scrolled out of view as well, so each element is asked where it is (`AXPosition` and
 //! `AXSize`) and the walk leaves out what lies outside the window and outside the scroll areas and
-//! web pages it is in. The system hands the two over as `AXValue`s, which the safe bindings cannot
-//! open (the workspace forbids unsafe code), so they are read from the description the system
-//! prints for them ([`point_of`], [`size_of`]). A value that does not read that way gives no frame,
-//! and an element with no frame is read wherever it is, as before.
+//! web pages it is in, and what Chrome reports as a strip a point thick, which is how it reports
+//! an element out of view. A row scrolled out of an element of the page that scrolls on its own,
+//! which Chrome reports as a plain group and not as a scroll area, is still read while Chrome gives
+//! its true frame inside the page. The system hands the two over as `AXValue`s, which the safe
+//! bindings cannot open (the workspace forbids unsafe code), so they are read from the description
+//! the system prints for them ([`point_of`], [`size_of`]). A value that does not read that way
+//! gives no frame, and an element with no frame is read wherever it is, as before.
 //!
 //! Applications built on a web engine (browsers, the Claude app and other Electron programs) build
 //! no accessibility tree until they are asked to. The first time the window of a process is read,

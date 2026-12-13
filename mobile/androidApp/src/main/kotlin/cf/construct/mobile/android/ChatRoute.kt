@@ -26,6 +26,7 @@ import cf.construct.mobile.feature.chat.ChatListScreen
 import cf.construct.mobile.feature.chat.ChatThreadActions
 import cf.construct.mobile.feature.chat.ChatThreadScreen
 import cf.construct.mobile.feature.status.SyncState
+import cf.construct.mobile.feature.suggestions.SuggestionActions
 import cf.construct.mobile.feature.suggestions.SuggestionsButton
 import cf.construct.mobile.feature.suggestions.SuggestionsScreen
 
@@ -116,6 +117,12 @@ private fun ChatPage(
                 onRefresh = suggestions.holder::refresh,
                 onGroup = suggestions.holder::showGroup,
                 onOpen = suggestions.holder::open,
+                actions =
+                    SuggestionActions(
+                        onRun = suggestions.holder::run,
+                        onClose = suggestions.holder::close,
+                        onDismiss = suggestions.holder::dismiss,
+                    ),
             )
         }
 

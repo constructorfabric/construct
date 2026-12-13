@@ -3,13 +3,17 @@ package cf.construct.mobile.feature.suggestions
 import cf.construct.mobile.core.construct.Construct
 import cf.construct.mobile.core.construct.FakeConstruct
 import cf.construct.mobile.core.construct.SuggestionSample
+import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.STATE_CLOSED
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.SuggestionGroup
+import cf.construct.mobile.core.model.WaitingAct
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -31,6 +35,20 @@ class SuggestionsHolderTest {
         val list = MutableStateFlow<Outcome<List<Suggestion>>>(Outcome.Ok(SuggestionSample.all))
 
         override val suggestions: Flow<Outcome<List<Suggestion>>> = list
+
+        val acts = MutableStateFlow<List<WaitingAct>>(emptyList())
+        val pressed = mutableListOf<Pair<String, SuggestionAct>>()
+
+        override val waitingActs: Flow<Outcome<List<WaitingAct>>> = acts.map { Outcome.Ok(it) }
+
+        override suspend fun actOnSuggestion(
+            id: String,
+            act: SuggestionAct,
+        ): Outcome<Unit> {
+            pressed += id to act
+            acts.value = acts.value.filter { it.suggestionId != id } + WaitingAct(id, act)
+            return Outcome.Ok(Unit)
+        }
     }
 
     private var now = Instant.parse("2026-01-03T10:40:00Z")
@@ -99,7 +117,7 @@ class SuggestionsHolderTest {
             assertEquals("Seen in Slack, 2 h ago", card.where)
             assertEquals(SuggestionSample.newOne.quote, card.quote)
             assertEquals(listOf(SuggestionKnown("Project", "Atlas")), card.known)
-            assertEquals(listOf("do_it", "create_task", "dismiss"), card.options.map { it.id })
+            assertEquals(listOf("do_it", "create_task"), card.options.map { it.id })
             assertEquals("Do it", card.options.first().label)
             assertEquals("", card.answer)
 
@@ -337,5 +355,53 @@ class SuggestionsHolderTest {
 
             assertFalse(holder.state.value.loading)
             assertEquals(1, holder.state.value.rows.size)
+        }
+
+    @Test
+    fun aPressWaitsOnTheCardAsksForASyncAndIsNotMadeTwice() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            var asked = 0
+            holder.onActed = { asked++ }
+            runCurrent()
+            holder.open("s-pricing")
+            runCurrent()
+            assertTrue(
+                holder.state.value.card!!
+                    .canSettle,
+            )
+
+            holder.run("do_it")
+            runCurrent()
+            holder.run("do_it")
+            holder.close()
+            runCurrent()
+
+            assertEquals(listOf("s-pricing" to SuggestionAct(ActKind.RUN, "do_it")), copy.pressed)
+            assertEquals(1, asked)
+            assertTrue(
+                holder.state.value.card!!
+                    .waiting,
+            )
+        }
+
+    @Test
+    fun aRefusalShowsOnTheCardAndAPressAgainIsAllowed() =
+        runTest {
+            val copy = copy()
+            val holder = holder(copy)
+            runCurrent()
+            holder.open("s-pricing")
+            copy.acts.value = listOf(WaitingAct("s-pricing", SuggestionAct(ActKind.CLOSE), refused = "no folder"))
+            runCurrent()
+
+            val card = holder.state.value.card!!
+            assertFalse(card.waiting)
+            assertTrue(card.refused.isNotEmpty())
+
+            holder.dismiss()
+            runCurrent()
+            assertEquals(1, copy.pressed.size)
         }
 }

@@ -14,6 +14,8 @@ data class SuggestionRow(
     val note: RowNote,
     /** What the run is doing now (its last message), for a row in progress; empty when it has said nothing. */
     val latest: String,
+    /** True while the person's press on it waits for the computer. */
+    val waiting: Boolean = false,
 )
 
 /** What Construct can do about a suggestion: the label of the option and what it does. */
@@ -62,6 +64,14 @@ data class SuggestionCard(
     val options: List<SuggestionOption>,
     /** True when the computer shortened the text to send it. */
     val cut: Boolean,
+    /** True when the person may close or dismiss it here: it is open and no run goes on it. */
+    val canSettle: Boolean = false,
+    /** True while the person's press on the card waits for the computer: the buttons are off. */
+    val waiting: Boolean = false,
+    /** What the person pressed and the computer has not taken yet, in words; empty when nothing waits. */
+    val waitingFor: String = "",
+    /** Why the computer refused the last press, in words; empty when it did not. */
+    val refused: String = "",
 )
 
 /** What the page shows: the three lists with their counts, the chosen list, and the open card when there is one. */

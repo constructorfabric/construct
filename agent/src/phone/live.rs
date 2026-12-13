@@ -265,6 +265,8 @@ impl Data for Live {
             Act::Close => suggest.settle(id, State::Closed),
             Act::Dismiss => suggest.settle(id, State::Dismissed),
             Act::Run(option) => suggest.begin_option(id, option),
+            Act::Instruct(words) => suggest.begin_instruction(id, words),
+            Act::Reply(words) => suggest.begin_reply(id, words),
         }
         .map_err(|line| reason_of(&line))?;
         Ok(done.is_listed().then(|| super::suggestions::item(&done)))
@@ -296,6 +298,12 @@ fn reason_of(line: &str) -> Reason {
         "this suggestion has a finished run; reply to it" => "finished",
         "this option does not run the agent" => "no run",
         "no folder to work in" => "no folder",
+        "this suggestion has an option to run" => "has option",
+        "no finished run to reply to" => "no run to reply to",
+        "a reply is needed" | "an instruction is needed" => "invalid sync request",
+        words if words.contains(" is of up to ") && words.ends_with(" characters") => {
+            "invalid sync request"
+        }
         "runs are not available" => "suggestions unavailable",
         "the suggestions file could not be written" => "cannot write",
         _ => "cannot act",

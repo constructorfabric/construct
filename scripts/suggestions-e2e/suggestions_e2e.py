@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """The suggestions, end to end, on a Mac, with one command.
 
-Each scenario puts a request where the person would see it, waits for the suggestion Construct
-makes of it, presses Do it the way the Suggestions page does, and checks that the run used the
-skills the scenario expects. The script prints one table and exits non-zero when a scenario fails.
+Each run of a scenario puts a request where the person would see it (a note in a window, or an
+idea typed into a Claude Code chat), waits for the suggestion Construct makes of it, presses Do it
+the way the Suggestions page does, checks that the run used the skills the scenario expects, and
+asks a judge model whether the final message meets the scenario's criteria. Each scenario is
+played several times. The script prints one table and exits non-zero when a scenario fails.
 
     suggestions_e2e.py list                     the scenarios, touch nothing
     suggestions_e2e.py check                    the settings, the grants and the agent, touch nothing
     suggestions_e2e.py run                      every scenario, on this Mac
     suggestions_e2e.py run --only NAME          one scenario
+    suggestions_e2e.py judge FOLDER [--cut]     ask the judge again about a run's folder
 
 What a run needs and what it touches is in the README next to this file. The settings file holds
 everything that belongs to one Mac and one person; the script holds no personal path or name.
@@ -18,25 +21,39 @@ Only the standard library is used.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import datetime
 import json
+import os
 import random
 import re
+import shlex
+import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Callable
+import typing
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "reference-session"))
+REFERENCE_SESSION = Path(__file__).resolve().parent.parent / "reference-session" / "reference_session.py"
+sys.path.insert(0, str(REFERENCE_SESSION.parent))
 
-from reference_session import NUDGE_EVERY_S, Clock, Mac, NeedsGrant, table  # noqa: E402
+from reference_session import (  # noqa: E402
+    NUDGE_EVERY_S,
+    Clock,
+    Mac,
+    NeedsGrant,
+    ask_relay,
+    table,
+)
 
 SCENARIOS = Path(__file__).with_name("scenarios.json")
 DEFAULT_SETTINGS = "~/.config/construct/suggestions-e2e.json"
 TEXTEDIT_BUNDLE = "com.apple.TextEdit"
-WAYS = ("window",)
+# Where the request is put: a note in a TextEdit window, or an idea typed into a Claude Code chat.
+WAYS = ("window", "chat")
 EXPECTS = ("suggestion",)
 # The colleagues a request comes from: a first name and a surname, made up, drawn for each run.
 COLLEAGUES = (
@@ -55,6 +72,10 @@ QUOTE_MATCH = 0.5
 FOCUS_RETRIES = 3
 # How long a window that was just opened may take to come to the front.
 FRONT_WAIT_S = 10.0
+# What a Claude Code chat shows under its input line once it takes input, in the default mode or
+# in another permission mode, and what it shows when it first asks to trust its folder.
+CHAT_READY = ("? for shortcuts", "shift+tab to cycle")
+CHAT_TRUST = "trust this folder"
 
 
 class SetupError(Exception):
@@ -63,6 +84,10 @@ class SetupError(Exception):
 
 class AgentError(Exception):
     """The agent answered with an error, or did not answer."""
+
+
+class JudgeError(Exception):
+    """The judge command failed or did not answer in time."""
 
 
 # --------------------------------------------------------------------------------------------
@@ -82,6 +107,10 @@ class Waits:
     suggestion_s: float = 240.0
     # How long a run of Do it may take.
     run_s: float = 900.0
+    # How long the judge may take to answer.
+    judge_s: float = 300.0
+    # How long a Claude Code chat may take to start and take input.
+    chat_ready_s: float = 60.0
     poll_s: float = 2.0
 
 
@@ -93,6 +122,19 @@ class Settings:
     away_app: str
     work_dir: Path
     waits: Waits
+    # The chat the person types an idea into: a real `claude` with no tool and no MCP server, so
+    # that it cannot do the idea itself. It runs in `chat_dir`, which the person trusted once.
+    chat: tuple[str, ...] = ("claude", "--model", "haiku", "--tools", "", "--strict-mcp-config")
+    chat_dir: Path = Path()
+    # The judge: a command that reads the question on its input and prints the answer. By default
+    # it has no tool and no MCP server, and keeps no session.
+    judge: tuple[str, ...] = (
+        "claude", "-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config",
+        "--no-session-persistence",
+    )  # fmt: skip
+    # How many times each scenario is played, and how many of them must pass.
+    runs: int = 3
+    passes: int = 2
 
 
 def agent_socket() -> Path:
@@ -108,7 +150,10 @@ def load_settings(path: Path) -> Settings:
             f"no settings at {path}: copy settings.example.json there and fill it in"
         )
     raw = json.loads(path.read_text())
-    known = {"words", "skills", "socket", "away_app", "work_dir", "waits"}
+    known = {
+        "words", "skills", "socket", "away_app", "work_dir", "waits", "judge", "runs", "passes",
+        "chat", "chat_dir",
+    }  # fmt: skip
     unknown = set(raw) - known
     if unknown:
         raise SetupError(f"{path}: unknown keys {sorted(unknown)}")
@@ -119,13 +164,26 @@ def load_settings(path: Path) -> Settings:
     unknown = set(waits) - {f.name for f in dataclasses.fields(Waits)}
     if unknown:
         raise SetupError(f"{path}: unknown waits {sorted(unknown)}")
+    runs, passes = raw.get("runs", Settings.runs), raw.get("passes", Settings.passes)
+    if type(runs) is not int or type(passes) is not int or not 1 <= passes <= runs:
+        raise SetupError(f"{path}: `passes` must be a whole number from 1 to `runs`, got {passes} of {runs}")
+    commands = {key: raw.get(key, list(getattr(Settings, key))) for key in ("judge", "chat")}
+    for key, command in commands.items():
+        if type(command) is not list or not command or not all(type(p) is str for p in command):
+            raise SetupError(f"{path}: `{key}` must be a list of strings, the command and its arguments")
+    work_dir = Path(raw["work_dir"]).expanduser()
     return Settings(
         words={str(k): str(v) for k, v in raw["words"].items()},
         skills={str(k): str(v) for k, v in raw["skills"].items()},
         socket=Path(raw["socket"]).expanduser() if raw.get("socket") else agent_socket(),
         away_app=raw.get("away_app", "Finder"),
-        work_dir=Path(raw["work_dir"]).expanduser(),
+        work_dir=work_dir,
         waits=Waits(**{k: float(v) for k, v in waits.items()}),
+        chat=tuple(commands["chat"]),
+        chat_dir=Path(raw["chat_dir"]).expanduser() if raw.get("chat_dir") else work_dir / "chat",
+        judge=tuple(commands["judge"]),
+        runs=runs,
+        passes=passes,
     )
 
 
@@ -139,6 +197,8 @@ class Scenario:
     option: str
     # The roles of the skills the run must use; the settings name the skill of each role.
     skills: tuple[str, ...]
+    # What the final message of a good run does, each a sentence the judge checks.
+    criteria: tuple[str, ...]
 
 
 def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
@@ -148,9 +208,15 @@ def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
         fields = {f.name for f in dataclasses.fields(Scenario)}
         if set(raw) != fields:
             raise SetupError(f"{path}: a scenario needs exactly {sorted(fields)}, got {sorted(raw)}")
-        scenario = Scenario(**{**raw, "skills": tuple(raw["skills"])})
+        scenario = Scenario(
+            **{**raw, "skills": tuple(raw["skills"]), "criteria": tuple(raw["criteria"])}
+        )
+        if scenario.expect == "suggestion" and not scenario.criteria:
+            raise SetupError(f"{path}: {scenario.name}: a run needs criteria for the judge")
         if scenario.way not in WAYS or scenario.expect not in EXPECTS:
             raise SetupError(f"{path}: {scenario.name}: way {scenario.way}, expect {scenario.expect}")
+        if bool(scenario.title) != (scenario.way == "window"):
+            raise SetupError(f"{path}: {scenario.name}: a note needs a title, an idea has none")
         if scenario.expect == "suggestion" and not all(
             w in scenario.text for w in ("{run}", "{colleague}")
         ):
@@ -213,6 +279,117 @@ def wanted_skills(scenario: Scenario, settings: Settings) -> list[str]:
 
 
 # --------------------------------------------------------------------------------------------
+# The judge: a new model call that reads the request, the criteria and the final message
+# --------------------------------------------------------------------------------------------
+
+JUDGE_QUESTION = """\
+You check the result of an assistant's run for a person. Judge only by the text below: read no \
+file, run no tool and ask nothing.
+
+The request the person got:
+<request>
+{request}
+</request>
+
+The criteria. A good result meets every one:
+{criteria}
+
+The skills the run called: {skills}
+
+The final message of the run. It is written to the person, not to the one who asked, and may \
+give the answer as a draft reply for the person to send:
+<message>
+{message}
+</message>
+
+Check the criteria and nothing else. A criterion met inside a draft reply is met. The language, \
+the length, the layout and anything the message adds do not matter.
+
+Answer with one JSON object and nothing else, in this form:
+{{"verdict": "pass", "reason": "one sentence of at most 25 words"}}
+The verdict is "pass" only when the final message meets every criterion, else "fail".
+"""
+
+
+def is_scrubbed(name: str) -> bool:
+    """Whether the judge and the chat go without the variable `name`: the agent's rule for the
+    `claude` it starts. A key, or what a parent Claude Code session set."""
+    upper = name.upper()
+    return (
+        upper.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))
+        or upper == "CLAUDECODE"
+        or upper == "ELECTRON_RUN_AS_NODE"
+    )
+
+
+class Verdict(typing.NamedTuple):
+    passed: bool
+    reason: str
+
+
+def judge_question(request: str, criteria: list[str], skills: list[str], message: str) -> str:
+    return JUDGE_QUESTION.format(
+        request=request,
+        criteria="\n".join(f"- {c}" for c in criteria),
+        skills=", ".join(skills) or "none",
+        message=message,
+    )
+
+
+def read_verdict(answer: str) -> Verdict:
+    """The judge's verdict, read strictly: an answer with no JSON object, or with a verdict that is
+    not "pass" or "fail", is a fail."""
+    start, end = answer.find("{"), answer.rfind("}")
+    try:
+        found = json.loads(answer[start : end + 1]) if 0 <= start < end else None
+    except json.JSONDecodeError:
+        found = None
+    if not isinstance(found, dict) or found.get("verdict") not in ("pass", "fail"):
+        return Verdict(False, f"the judge gave no verdict: {answer.strip()[:120]!r}")
+    return Verdict(found["verdict"] == "pass", str(found.get("reason", "")).strip())
+
+
+class Judge:
+    def __init__(self, command: tuple[str, ...], timeout: float, folder: Path) -> None:
+        self.command = command
+        self.timeout = timeout
+        # An empty folder the judge starts in, the same on every call: not the run's folder,
+        # which holds the whole final message.
+        self.folder = folder
+
+    def check(self) -> None:
+        if shutil.which(self.command[0]) is None:
+            raise SetupError(f"the judge command {self.command[0]} is not on the PATH")
+
+    def ask(self, question: str) -> str:
+        """The judge's answer to `question`, given on its input."""
+        env = {k: v for k, v in os.environ.items() if not is_scrubbed(k)}
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            done = subprocess.run(
+                list(self.command),
+                input=question,
+                cwd=self.folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            raise JudgeError(f"the judge did not answer: {e}") from e
+        if done.returncode != 0:
+            raise JudgeError(
+                f"the judge did not answer: {self.command[0]} exited {done.returncode}: "
+                f"{done.stderr.strip()[:200]}"
+            )
+        return done.stdout
+
+    def verdict(self, question: str) -> Verdict:
+        return read_verdict(self.ask(question))
+
+
+# --------------------------------------------------------------------------------------------
 # The agent, over its socket: the lines the Suggestions page sends
 # --------------------------------------------------------------------------------------------
 
@@ -258,6 +435,70 @@ class Agent:
 
     def dismiss(self, sid: str) -> None:
         self.ask(f"suggestion-dismiss {sid}")
+
+
+# --------------------------------------------------------------------------------------------
+# The chat: a real `claude` that the person types into, through the reference session's relay
+# --------------------------------------------------------------------------------------------
+
+
+def squeezed(text: str) -> str:
+    """`text` in lower case without its spaces: the chat moves the cursor for a space, and the
+    relay drops the move."""
+    return "".join(text.split()).lower()
+
+
+class Chat:
+    """The relay runs the chat in a pseudo-terminal and types what it is sent, as a person at the
+    keyboard would: Construct ignores a session nobody typed in, such as a script's `claude -p`."""
+
+    def __init__(self, command: tuple[str, ...], folder: Path) -> None:
+        self.command = command
+        self.folder = folder
+        self.sock = f"/tmp/suggestions-e2e-{os.getpid()}.sock"
+        self.process: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        # The chat is the person's own: it goes without what a parent Claude Code session set.
+        env = {k: v for k, v in os.environ.items() if not is_scrubbed(k)}
+        self.process = subprocess.Popen(
+            [
+                sys.executable, str(REFERENCE_SESSION), "relay", "--sock", self.sock,
+                "--title", "suggestions-e2e", "--cwd", str(self.folder), "--", *self.command,
+            ],  # fmt: skip
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
+
+    def screen(self) -> str:
+        """The last text the chat printed; nothing while the relay is not listening yet."""
+        try:
+            return ask_relay(self.sock, {"tail": True})
+        except OSError:
+            return ""
+
+    def ended(self) -> bool:
+        """Whether the relay has ended: it ends with the chat."""
+        return self.process is not None and self.process.poll() is not None
+
+    def type(self, text: str) -> None:
+        try:
+            ask_relay(self.sock, {"send": text, "enter": True})
+        except OSError as e:
+            raise SetupError(f"the chat took no input: {e}") from e
+
+    def stop(self) -> None:
+        if self.process is None:
+            return
+        with contextlib.suppress(OSError):
+            ask_relay(self.sock, {"send": "/exit", "enter": True})
+        try:
+            self.process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            self.process.terminate()
+            self.process.wait(timeout=10)
 
 
 # --------------------------------------------------------------------------------------------
@@ -336,15 +577,22 @@ class Desk:
 class Result:
     scenario: str
     expected: str
+    # Which play of the scenario this is, from 1.
+    run: int = 1
     got: str = ""
     skills: str = ""
     judge: str = "-"
     time: str = ""
     passed: bool = False
+    # False when the judge did not answer: `passed` then says nothing about the run.
+    judged: bool = True
     # The id of the planted card, once it was listed.
     card: str = ""
     # The suggestion and its run, as the agent gave them; kept in the run's folder only.
     suggestion: dict | None = None
+    # The planted request and the criteria, with the words of the run: what the judge read.
+    request: str = ""
+    criteria: list[str] = dataclasses.field(default_factory=list)
 
 
 def words_of(text: str) -> set[str]:
@@ -364,15 +612,31 @@ def check_skills(wanted: list[str], used: list[str]) -> tuple[bool, str]:
     return True, f"used {used_text}"
 
 
+class Placed(typing.NamedTuple):
+    # When the person moved on from the request: the wait for the card starts here.
+    moved: float
+    # Why no card can come, or nothing.
+    problem: str = ""
+
+
 class Runner:
     def __init__(
-        self, settings: Settings, agent: Agent, desk: Desk, clock: Clock, rng: random.Random
+        self,
+        settings: Settings,
+        agent: Agent,
+        desk: Desk,
+        judge: Judge,
+        clock: Clock,
+        rng: random.Random,
+        make_chat: Callable[[], Chat] | None = None,
     ) -> None:
         self.rng = rng
         self.settings = settings
         self.agent = agent
         self.desk = desk
+        self.judge = judge
         self.clock = clock
+        self.make_chat = make_chat
         # No nudge yet: the first wait at the Mac nudges at once.
         self.last_nudge = 0.0
 
@@ -432,17 +696,9 @@ class Runner:
                 return None
             self.clock.sleep(self.settings.waits.poll_s)
 
-    def run(self, scenario: Scenario, folder: Path) -> Result:
-        result = Result(scenario.name, scenario.expect)
-        wanted = wanted_skills(scenario, self.settings)
-        asked_file = self.settings.work_dir / ASKED
-        asked = set(asked_file.read_text().splitlines()) if asked_file.is_file() else set()
-        per_run = run_words(self.rng, self.settings.words.get("person", ""), asked)
-        with asked_file.open("a") as f:
-            f.write(per_run["colleague"] + "\n")
-        planted = fill(scenario.text, self.settings.words, per_run)
+    @contextlib.contextmanager
+    def plant_note(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
         note = folder / f"{fill(scenario.title, self.settings.words, per_run)}.txt"
-        before = {s["id"] for s in self.agent.suggestions()}
         note.write_text(planted + "\n")
         try:
             self.desk.open_note(note)
@@ -462,18 +718,84 @@ class Runner:
             finally:
                 note.unlink(missing_ok=True)
         if not read:
-            result.got = "none"
-            result.time = f"the agent did not read the note in {self.settings.waits.read_s:.0f} s"
-            return result
+            yield Placed(moved, f"the agent did not read the note in {self.settings.waits.read_s:.0f} s")
+            return
         # That read keeps no text when the other place shows what it showed before, so the status
         # does not show it: the person stays there for a fixed time.
         self.stay(self.settings.waits.away_s)
         print(f"{scenario.name}: the Mac is free", flush=True)
+        yield Placed(moved)
+
+    @contextlib.contextmanager
+    def plant_idea(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
+        """The idea, typed into a chat: the agent follows the chat's session log, so no window is
+        kept in front. The chat ends once the run is over."""
+        if self.make_chat is None:
+            raise SetupError(f"{scenario.name}: no chat to type into")
+        chat = self.make_chat()
+        chat.start()
+        try:
+            self.wait_for_chat(chat)
+            chat.type(planted)
+            moved = self.clock.now()
+            print(f"{scenario.name}: the Mac is free", flush=True)
+            yield Placed(moved)
+        finally:
+            chat.stop()
+
+    def wait_for_chat(self, chat: Chat) -> None:
+        end = self.clock.now() + self.settings.waits.chat_ready_s
+        while True:
+            shown = chat.screen()
+            if squeezed(CHAT_TRUST) in squeezed(shown):
+                raise SetupError(
+                    f"Claude Code asks to trust {self.settings.chat_dir}: run `claude` there once, "
+                    "answer Yes, and /exit"
+                )
+            if any(squeezed(m) in squeezed(shown) for m in CHAT_READY):
+                return
+            if chat.ended():
+                raise SetupError(
+                    f"the chat ended before it took input: run `{shlex.join(chat.command)}` in "
+                    f"{chat.folder} to see why"
+                )
+            if self.clock.now() >= end:
+                raise SetupError(
+                    f"the chat did not take input in {self.settings.waits.chat_ready_s:.0f} s: "
+                    f"{shown.strip()[-200:]!r}"
+                )
+            self.clock.sleep(1.0)
+
+    def run(self, scenario: Scenario, folder: Path, n: int = 1) -> Result:
+        result = Result(scenario.name, scenario.expect, run=n)
+        wanted = wanted_skills(scenario, self.settings)
+        asked_file = self.settings.work_dir / ASKED
+        asked = set(asked_file.read_text().splitlines()) if asked_file.is_file() else set()
+        per_run = run_words(self.rng, self.settings.words.get("person", ""), asked)
+        with asked_file.open("a") as f:
+            f.write(per_run["colleague"] + "\n")
+        planted = fill(scenario.text, self.settings.words, per_run)
+        result.request = planted
+        result.criteria = [fill(c, self.settings.words, per_run) for c in scenario.criteria]
+        before = {s["id"] for s in self.agent.suggestions()}
+        plant = {"window": self.plant_note, "chat": self.plant_idea}
+        with plant[scenario.way](scenario, planted, per_run, folder) as placed:
+            if placed.problem:
+                result.got = "none"
+                result.time = placed.problem
+                return result
+            self.carry_out(result, scenario, wanted, before, planted, placed.moved)
+        return result
+
+    def carry_out(
+        self, result: Result, scenario: Scenario, wanted: list[str], before: set[str], planted: str, moved: float
+    ) -> None:
+        """Waits for the planted card, runs its option, checks the skills and asks the judge."""
         found = self.wait_for_planted(before, planted)
         if found is None:
             result.got = "none"
             result.time = f"none in {self.clock.now() - moved:.0f} s after the move"
-            return result
+            return
         result.got = "suggestion"
         listed = self.clock.now() - moved
         result.suggestion = found
@@ -482,38 +804,73 @@ class Runner:
         if scenario.option not in choices:
             result.skills = f"no {scenario.option} on the card ({', '.join(choices) or 'none'})"
             result.time = f"card {listed:.0f} s"
-            return result
+            return
         run_start = self.clock.now()
         try:
             done = self.agent.run(found["id"], scenario.option, self.settings.waits.run_s)
         except AgentError as e:
             result.skills = f"the run failed: {e}"
             result.time = f"card {listed:.0f} s"
-            return result
+            return
         result.suggestion = done
         result.time = f"card {listed:.0f} s, run {self.clock.now() - run_start:.0f} s"
         run = done.get("run") or {}
         if run.get("status") != "done":
             result.skills = f"the run ended {run.get('status')}: {run.get('message', '')[:80]}"
-            return result
-        result.passed, result.skills = check_skills(wanted, run.get("skills", []))
-        return result
+            return
+        skills_ok, result.skills = check_skills(wanted, run.get("skills", []))
+        question = judge_question(
+            planted, result.criteria, run.get("skills", []), run.get("message", "")
+        )
+        try:
+            verdict = self.judge.verdict(question)
+        except JudgeError as e:
+            result.judge, result.judged = str(e), False
+            return
+        result.judge = f"{'pass' if verdict.passed else 'fail'}: {verdict.reason}"
+        result.passed = skills_ok and verdict.passed
 
 
 # --------------------------------------------------------------------------------------------
 # The report
 # --------------------------------------------------------------------------------------------
 
-HEADER = ["scenario", "expected", "got", "skills", "judge", "time", "result"]
+HEADER = ["scenario", "run", "expected", "got", "skills", "judge", "time", "result"]
+NOT_JUDGED = "not judged"
 
 
-def render(results: list[Result]) -> str:
+def scenarios_passed(results: list[Result], passes: int) -> dict[str, bool]:
+    """Each scenario, in the order played, and whether `passes` of its runs passed."""
+    return {
+        name: sum(r.passed for r in results if r.scenario == name) >= passes
+        for name in dict.fromkeys(r.scenario for r in results)
+    }
+
+
+def render(results: list[Result], passes: int) -> str:
     rows = [
-        [r.scenario, r.expected, r.got, r.skills, r.judge, r.time, "pass" if r.passed else "FAIL"]
+        [
+            r.scenario,
+            str(r.run),
+            r.expected,
+            r.got,
+            r.skills,
+            r.judge,
+            r.time,
+            NOT_JUDGED if not r.judged else "pass" if r.passed else "FAIL",
+        ]
         for r in results
     ]
-    passed = sum(r.passed for r in results)
-    return f"{table(HEADER, rows)}\n\n{passed} of {len(results)} passed"
+    lines = []
+    for name, ok in scenarios_passed(results, passes).items():
+        played = [r for r in results if r.scenario == name]
+        # A scenario stopped by a judge that did not answer has no verdict, unless it passed.
+        verdict = "pass" if ok else NOT_JUDGED if not all(r.judged for r in played) else "FAIL"
+        lines.append(
+            f"{name}: {sum(r.passed for r in played)} of {len(played)} runs passed, "
+            f"{passes} needed: {verdict}"
+        )
+    return table(HEADER, rows) + "\n\n" + "\n".join(lines)
 
 
 def private_dir(path: Path) -> Path:
@@ -522,10 +879,10 @@ def private_dir(path: Path) -> Path:
     return path
 
 
-def keep(results: list[Result], folder: Path) -> None:
+def keep(results: list[Result], folder: Path, passes: int) -> None:
     """The table and the suggestions with their runs, in the run's own folder only: a final
     message can hold anything the run read."""
-    (folder / "report.md").write_text(render(results) + "\n")
+    (folder / "report.md").write_text(render(results, passes) + "\n")
     (folder / "results.json").write_text(
         json.dumps([dataclasses.asdict(r) for r in results], indent=2, ensure_ascii=False) + "\n"
     )
@@ -534,24 +891,61 @@ def keep(results: list[Result], folder: Path) -> None:
 def run_all(
     scenarios: list[Scenario], settings: Settings, runner: Runner, keep_cards: bool, stamp: str
 ) -> list[Result]:
+    """Plays each scenario `runs` times. The runs played are kept even when the Mac or the judge
+    stops the script."""
     folder = private_dir(settings.work_dir / "runs" / stamp)
-    results = []
-    for scenario in scenarios:
-        print(f"{scenario.name}: planting", flush=True)
-        try:
-            result = runner.run(scenario, folder)
-        except AgentError as e:
-            result = Result(scenario.name, scenario.expect, got=f"agent: {e}")
-        results.append(result)
-        print(f"{scenario.name}: {'pass' if result.passed else 'FAIL'}", flush=True)
-        if result.card and not keep_cards:
-            try:
-                runner.agent.dismiss(result.card)
-            except AgentError as e:
-                print(f"{scenario.name}: the card is left in the list ({e})", flush=True)
-    keep(results, folder)
-    print(f"\n{render(results)}\n\nThe report and the final messages: {folder}")
+    results: list[Result] = []
+    try:
+        for scenario in scenarios:
+            for n in range(1, settings.runs + 1):
+                print(f"{scenario.name} {n}: planting", flush=True)
+                try:
+                    result = runner.run(scenario, folder, n)
+                except AgentError as e:
+                    result = Result(scenario.name, scenario.expect, run=n, got=f"agent: {e}")
+                results.append(result)
+                said = NOT_JUDGED if not result.judged else "pass" if result.passed else "FAIL"
+                print(f"{scenario.name} {n}: {said}", flush=True)
+                if result.card and not keep_cards:
+                    try:
+                        runner.agent.dismiss(result.card)
+                    except AgentError as e:
+                        print(f"{scenario.name} {n}: the card is left in the list ({e})", flush=True)
+                # The next run would pay for a Do it that no judge can check.
+                if not result.judged:
+                    raise JudgeError(result.judge)
+    finally:
+        keep(results, folder, settings.passes)
+        print(f"\n{render(results, settings.passes)}\n\nThe report and the final messages: {folder}")
     return results
+
+
+def first_line(message: str) -> str:
+    return next((line for line in message.splitlines() if line.strip()), "")
+
+
+def judge_again(folder: Path, judge: Judge, cut: bool) -> list[Verdict]:
+    """Asks the judge again about each finished run of a run's folder; with `cut`, about the
+    final message cut to its first line, which a good judge fails unless that line alone meets
+    every criterion."""
+    results = json.loads((folder / "results.json").read_text())
+    verdicts = []
+    rows = []
+    for r in results:
+        run = (r.get("suggestion") or {}).get("run") or {}
+        if run.get("status") != "done":
+            continue
+        if not r.get("request") or not r.get("criteria"):
+            raise SetupError(f"{folder}: a run kept with no request or criteria cannot be judged")
+        message = first_line(run.get("message", "")) if cut else run.get("message", "")
+        question = judge_question(r["request"], r["criteria"], run.get("skills", []), message)
+        verdict = judge.verdict(question)
+        verdicts.append(verdict)
+        rows.append(
+            [r["scenario"], str(r["run"]), "pass" if verdict.passed else "fail", verdict.reason]
+        )
+    print(table(["scenario", "run", "judge", "reason"], rows))
+    return verdicts
 
 
 # --------------------------------------------------------------------------------------------
@@ -568,6 +962,11 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="run the scenarios on this Mac")
     run.add_argument("--only", action="append", default=[], help="a scenario to run; repeat")
     run.add_argument("--keep", action="store_true", help="leave the cards in the list")
+    again = sub.add_parser("judge", help="ask the judge again about the runs of a run's folder")
+    again.add_argument("folder", help="a run's folder, <work_dir>/runs/<time>")
+    again.add_argument(
+        "--cut", action="store_true", help="cut each final message to its first line first"
+    )
     return parser
 
 
@@ -575,6 +974,8 @@ def main(
     argv: list[str] | None = None,
     make_agent=Agent,
     make_desk=lambda: Desk(Mac()),
+    make_judge=Judge,
+    make_chat=Chat,
     clock: Clock | None = None,
     rng: random.Random | None = None,
 ) -> int:
@@ -591,18 +992,37 @@ def main(
                 print(f"{s.name}: {s.way}, expects {s.expect}, skills {', '.join(s.skills) or 'none'}")
             return 0
         settings = load_settings(Path(args.settings).expanduser())
+        judge = make_judge(settings.judge, settings.waits.judge_s, settings.work_dir / "judge")
+        judge.check()
+        if args.command == "judge":
+            folder = Path(args.folder).expanduser()
+            if not (folder / "results.json").is_file():
+                raise SetupError(f"no results.json in {folder}")
+            verdicts = judge_again(folder, judge, args.cut)
+            return 0 if verdicts and all(v.passed for v in verdicts) else 1
         for s in scenarios:
             wanted_skills(s, settings)
             fill(s.text, settings.words)
             fill(s.title, settings.words)
+            for c in s.criteria:
+                fill(c, settings.words)
         if getattr(args, "only", None):
             unknown = set(args.only) - {s.name for s in scenarios}
             if unknown:
                 raise SetupError(f"no scenario {sorted(unknown)}")
             scenarios = [s for s in scenarios if s.name in args.only]
+        ways = {s.way for s in scenarios}
+        if "chat" in ways:
+            if shutil.which(settings.chat[0]) is None:
+                raise SetupError(f"the chat command {settings.chat[0]} is not on the PATH")
+            if not settings.chat_dir.is_dir():
+                raise SetupError(
+                    f"no chat folder {settings.chat_dir}: make it, run `claude` there once, answer "
+                    "Yes to trust it, and /exit"
+                )
         agent = make_agent(settings.socket)
         agent.suggestions()
-        if any(s.way == "window" for s in scenarios):
+        if "window" in ways:
             check_window_reads(agent.status())
         desk = make_desk()
         desk.check()
@@ -610,12 +1030,20 @@ def main(
             print("ready")
             return 0
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        runner = Runner(settings, agent, desk, clock or Clock(), rng or random.Random())
+        runner = Runner(
+            settings,
+            agent,
+            desk,
+            judge,
+            clock or Clock(),
+            rng or random.Random(),
+            lambda: make_chat(settings.chat, settings.chat_dir),
+        )
         results = run_all(scenarios, settings, runner, args.keep, stamp)
-    except (SetupError, NeedsGrant, AgentError) as e:
+    except (SetupError, NeedsGrant, AgentError, JudgeError) as e:
         print(f"not ready: {e}", file=sys.stderr)
         return 2
-    return 0 if all(r.passed for r in results) else 1
+    return 0 if all(scenarios_passed(results, settings.passes).values()) else 1
 
 
 if __name__ == "__main__":

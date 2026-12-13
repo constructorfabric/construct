@@ -1,9 +1,12 @@
 package cf.construct.mobile.feature.suggestions
 
 import cf.construct.mobile.core.construct.Construct
+import cf.construct.mobile.core.model.ActKind
 import cf.construct.mobile.core.model.Outcome
 import cf.construct.mobile.core.model.Suggestion
+import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.SuggestionGroup
+import cf.construct.mobile.core.model.WaitingAct
 import cf.construct.mobile.core.model.inGroup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -55,6 +58,10 @@ class SuggestionsHolder(
 
     /** The suggestions as the copy last gave them, so a choice can be shown without reading again. */
     private var held: List<Suggestion>? = null
+    private var acts: List<WaitingAct> = emptyList()
+
+    /** Called after a press is written down, so a sync can send it at once. The app sets it; it may be left alone. */
+    var onActed: () -> Unit = {}
     private var watching: Job? = null
 
     init {
@@ -70,7 +77,13 @@ class SuggestionsHolder(
         mutableState.update { it.copy(loading = true, failure = null) }
         watching =
             scope.launch {
-                combine(construct.suggestions, choice) { read, chosen -> read to chosen }.collect { (read, chosen) ->
+                combine(
+                    construct.suggestions,
+                    construct.waitingActs,
+                    choice,
+                ) { read, waiting, chosen -> Triple(read, waiting, chosen) }.collect { (read, waiting, chosen) ->
+                    // A failed read of the waiting presses leaves the last ones: they are only a note on the cards.
+                    if (waiting is Outcome.Ok) acts = waiting.value
                     when (read) {
                         is Outcome.Ok -> {
                             held = read.value
@@ -90,6 +103,30 @@ class SuggestionsHolder(
                     }
                 }
             }
+    }
+
+    /** Closes the suggestion of the open card: it is put away, done if a run finished. */
+    fun close() = press(SuggestionAct(ActKind.CLOSE))
+
+    /** Dismisses the suggestion of the open card. */
+    fun dismiss() = press(SuggestionAct(ActKind.DISMISS))
+
+    /** Runs the option with this id on the suggestion of the open card ("Do it"). */
+    fun run(option: String) = press(SuggestionAct(ActKind.RUN, option))
+
+    /**
+     * Writes the press down in the copy, where it waits for the computer; the card shows it as waiting at once. A
+     * card that already waits takes no second press. A failed write shows its reason and nothing waits.
+     */
+    private fun press(act: SuggestionAct) {
+        val card = mutableState.value.card ?: return
+        if (card.waiting) return
+        scope.launch {
+            when (val written = construct.actOnSuggestion(card.id, act)) {
+                is Outcome.Ok -> onActed()
+                is Outcome.Failed -> mutableState.update { it.copy(failure = written.error) }
+            }
+        }
     }
 
     /** Shows one of the three lists, and closes the card. */
@@ -112,6 +149,7 @@ class SuggestionsHolder(
     ) {
         val at = now()
         val where = zone()
+        val actOf = acts.associateBy { it.suggestionId }
         val opened = chosen.open?.let { id -> suggestions.firstOrNull { it.id == id } }
         // A card whose suggestion has left the copy is not kept open: the list shows again.
         if (chosen.open != null && opened == null) dropOpen(chosen.open)
@@ -121,11 +159,11 @@ class SuggestionsHolder(
                 failure = failure,
                 read = true,
                 group = chosen.group,
-                rows = suggestions.inGroup(chosen.group).map { rowOf(it, at, where) },
+                rows = suggestions.inGroup(chosen.group).map { rowOf(it, at, where, actOf[it.id]) },
                 newCount = suggestions.count { it.group == SuggestionGroup.NEW },
                 inProgressCount = suggestions.count { it.group == SuggestionGroup.IN_PROGRESS },
                 doneCount = suggestions.count { it.group == SuggestionGroup.DONE },
-                card = opened?.let { cardOf(it, at, where) },
+                card = opened?.let { cardOf(it, at, where, actOf[it.id]) },
             )
     }
 }
