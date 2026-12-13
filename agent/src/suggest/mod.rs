@@ -633,6 +633,41 @@ impl Suggester {
         })
     }
 
+    /// Forgets what was read from a window that `allowed` no longer lets be read: the reads of
+    /// such windows that wait in the queue are dropped, and the open and held suggestions seen in
+    /// one are dismissed. A window is told by its place (see [`place_of`]), which holds the
+    /// application's name, not its bundle id, so an application is found by its name. Returns how
+    /// many suggestions were dismissed.
+    #[must_use]
+    pub fn forget_unallowed(&self, allowed: &crate::allowed::Allowed) -> usize {
+        let inner = &self.inner;
+        let out = |session: &str| !kept_place(allowed, session);
+        lock(&inner.queue).retain(|r| !(r.turn.tool == SCREEN_TEXT && out(&r.turn.session)));
+        lock(&inner.presence).retain(|(place, _)| !out(place));
+        let seen_out = |s: &Suggestion| {
+            (s.source == SCREEN_TEXT && out(&s.session))
+                || s.also
+                    .iter()
+                    .any(|a| a.source == SCREEN_TEXT && out(&a.session))
+        };
+        let mut dismissed = 0;
+        for open in inner.store.open_ones().iter().filter(|s| seen_out(s)) {
+            if self.settle(&open.id, State::Dismissed).is_ok() {
+                dismissed += 1;
+            }
+        }
+        for held in inner.store.held_ones().iter().filter(|s| seen_out(s)) {
+            if inner
+                .store
+                .close_held(inner.store.epoch(), &held.id)
+                .unwrap_or(false)
+            {
+                dismissed += 1;
+            }
+        }
+        dismissed
+    }
+
     /// The observer to give the store of the window texts.
     #[must_use]
     pub fn screen_text_observer(&self) -> crate::screen_text::Observer {
@@ -2994,6 +3029,40 @@ fn place_of(read: &ScreenText) -> String {
     } else {
         place.trim().to_owned()
     }
+}
+
+/// Whether the window a place (see [`place_of`]) names may still be read, by what the place tells:
+/// the application's name, the title, the address and a private window.
+fn kept_place(allowed: &crate::allowed::Allowed, place: &str) -> bool {
+    let (rest, private) = match place.strip_suffix(" (private window)") {
+        Some(rest) => (rest, true),
+        None => (place, false),
+    };
+    let (rest, address) = match rest.rfind(" <").filter(|_| rest.ends_with('>')) {
+        Some(at) => (&rest[..at], Some(&rest[at + 2..rest.len() - 1])),
+        None => (rest, None),
+    };
+    let (application, title) = match rest
+        .find(", \"")
+        .or_else(|| rest.starts_with('"').then_some(0))
+    {
+        Some(at) => {
+            let quoted = rest[at..].trim_start_matches(", ").trim();
+            let title = quoted
+                .strip_prefix('"')
+                .and_then(|t| t.strip_suffix('"'))
+                .unwrap_or(quoted);
+            (&rest[..at], title)
+        }
+        None => (rest, ""),
+    };
+    allowed.keeps(&crate::allowed::Place {
+        application,
+        bundle_id: "",
+        title,
+        address,
+        private,
+    })
 }
 
 /// `text` in parts of at most `room` bytes, each cut after a line break when there is one in its

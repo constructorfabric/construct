@@ -536,6 +536,21 @@ pub struct Settings {
     screen_supported: Arc<AtomicBool>,
     /// The folder of the screen samples, where the answer finds what was in front lately.
     screen_dir: Arc<Mutex<Option<PathBuf>>>,
+    /// Told of the lists whenever a change of the settings has changed them.
+    on_reads: Arc<Told>,
+}
+
+/// What is told of the allowed lists once a change of them is saved. It runs on the thread that
+/// made the change, with the settings unlocked.
+pub type ReadsObserver = Arc<dyn Fn(&Allowed) + Send + Sync>;
+
+#[derive(Default)]
+struct Told(std::sync::OnceLock<ReadsObserver>);
+
+impl std::fmt::Debug for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Told")
+    }
 }
 
 impl Settings {
@@ -575,6 +590,7 @@ impl Settings {
             data: Arc::new(Mutex::new(data.clone())),
             screen_supported: Arc::new(AtomicBool::new(false)),
             screen_dir: Arc::new(Mutex::new(None)),
+            on_reads: Arc::new(Told::default()),
         };
         if unreadable {
             settings.save(&data)?;
@@ -718,8 +734,26 @@ impl Settings {
             eprintln!("could not save the settings: {}", e.kind());
             Error::Storage
         })?;
+        let changed = next.reads != data.reads;
+        let reads = next.reads.clone();
         *data = next;
+        drop(data);
+        if changed && let Some(observer) = self.on_reads.0.get() {
+            observer(&reads);
+        }
         Ok(())
+    }
+
+    /// Tells `observer` of the lists after every change of them, once saved. Set once; a second
+    /// call does nothing.
+    pub fn set_reads_observer(&self, observer: ReadsObserver) {
+        let _ = self.on_reads.0.set(observer);
+    }
+
+    /// The lists of what the person allows to be read.
+    #[must_use]
+    pub fn reads(&self) -> Allowed {
+        self.lock().reads.clone()
     }
 
     fn save(&self, data: &Data) -> io::Result<()> {

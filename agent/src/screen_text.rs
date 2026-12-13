@@ -98,6 +98,26 @@ impl ScreenTexts {
     }
 }
 
+impl ScreenTexts {
+    /// Deletes every kept text for which `forgotten` is true, from the day files, with the store
+    /// locked so that a text being kept is either in the file before or kept after. The other
+    /// texts stay as they are. Returns how many were deleted.
+    ///
+    /// # Errors
+    /// Fails when a day file cannot be rewritten. The error holds no text.
+    #[cfg(unix)]
+    pub fn forget(&self, forgotten: impl Fn(&ScreenText) -> bool) -> io::Result<usize> {
+        let removed = lock(&self.sink).retain(SCREEN_TEXT, |record| match record {
+            Record::ScreenText(read) => !forgotten(read),
+            _ => true,
+        })?;
+        if removed > 0 {
+            self.erased.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(removed)
+    }
+}
+
 impl OwnStore for ScreenTexts {
     fn name(&self) -> &'static str {
         "the texts read from the windows"

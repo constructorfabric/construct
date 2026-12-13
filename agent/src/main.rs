@@ -371,6 +371,10 @@ fn run() -> std::io::Result<()> {
     if let (Some(texts), Some(suggest)) = (&screen_texts, &suggest) {
         texts.set_observer(suggest.screen_text_observer());
     }
+    // What is not allowed is forgotten at the start and whenever the lists change.
+    if let Some(settings) = &settings {
+        construct_agent::forget::keep_forgetting(settings, screen_texts.as_ref(), suggest.as_ref());
+    }
     let server = match (&settings, &screen_texts) {
         (Some(settings), Some(store)) => {
             let reads = construct_agent::screen_reads::ScreenReads::new(

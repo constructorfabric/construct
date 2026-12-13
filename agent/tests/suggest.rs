@@ -2636,3 +2636,98 @@ async fn erasing_the_memory_forgets_the_places_the_person_was_in() {
     assert_eq!(outcome.released, 0);
     assert_eq!(rig.suggest.store().held_ones().len(), 1);
 }
+
+/// A window of an application that is no browser: no tab, so no address.
+fn app_window(application: &str, title: &str, minutes_ago: i64, text: &str) -> ScreenText {
+    ScreenText {
+        address: None,
+        ..window(application, title, minutes_ago, text)
+    }
+}
+
+fn allowing(ids: &[(&str, bool)]) -> construct_agent::allowed::Allowed {
+    construct_agent::allowed::Allowed {
+        apps: ids
+            .iter()
+            .map(|(name, on)| construct_agent::allowed::Entry {
+                id: format!("com.example.{name}"),
+                name: (*name).into(),
+                on: *on,
+                chats: Vec::new(),
+            })
+            .collect(),
+        hosts: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn what_was_read_where_reading_is_off_is_dropped_from_the_queue_and_its_suggestions_dismissed()
+ {
+    let rig = Rig::new();
+    rig.windows_on();
+    let ask = |what: &str| request(0, "Anna", what, "send me the Q3 numbers");
+    // One request seen in Slack that the person has in front of them, one held, and one in Notes.
+    rig.suggest
+        .offer_window(&app_window("Slack", "Anna", 9, ASK));
+    rig.fake
+        .says(&json!({ "suggestions": [ask("Send the Q3 numbers")] }));
+    rig.suggest.pass().await;
+    show_held(&rig.suggest);
+    rig.suggest.offer_window(&app_window(
+        "Slack",
+        "Bob",
+        8,
+        "Bob: please review the Q4 plan today",
+    ));
+    rig.fake.says(&json!({ "suggestions": [request(
+        0, "Bob", "Review the Q4 plan", "review the Q4 plan"
+    )] }));
+    rig.suggest.pass().await;
+    rig.suggest.offer_window(&app_window(
+        "Notes",
+        "Plans",
+        7,
+        "Anna: reply about the offsite",
+    ));
+    rig.fake.says(&json!({ "suggestions": [request(
+        0, "Anna", "Reply about the offsite", "reply about the offsite"
+    )] }));
+    rig.suggest.pass().await;
+    assert_eq!(rig.suggest.store().open_ones().len(), 1);
+    assert_eq!(rig.suggest.store().held_ones().len(), 2);
+    // Reads that wait: two of Slack, one of Notes.
+    rig.suggest.offer_window(&app_window(
+        "Slack",
+        "Anna",
+        3,
+        "Anna: and the Q1 numbers too",
+    ));
+    rig.suggest
+        .offer_window(&app_window("Slack", "Carl", 2, "Carl: lunch at noon?"));
+    rig.suggest
+        .offer_window(&app_window("Notes", "Plans", 1, "Plans for next week"));
+
+    let dismissed = rig
+        .suggest
+        .forget_unallowed(&allowing(&[("Slack", false), ("Notes", true)]));
+    assert_eq!(dismissed, 2);
+    let by_what = |what: &str| {
+        rig.suggest
+            .store()
+            .all()
+            .into_iter()
+            .find(|s| s.what == what)
+            .unwrap()
+            .state
+    };
+    assert_eq!(by_what("Send the Q3 numbers"), State::Dismissed);
+    assert_eq!(by_what("Review the Q4 plan"), State::Irrelevant);
+    assert_eq!(by_what("Reply about the offsite"), State::Held);
+    // Only the read of Notes is still asked about.
+    rig.fake.says(&json!({}));
+    assert_eq!(rig.suggest.pass().await.asked, 1);
+    let asked = rig.fake.asked.lock().unwrap().last().unwrap().clone();
+    assert!(asked.contains("Plans for next week"), "{asked}");
+    assert!(!asked.contains("lunch"), "{asked}");
+    assert!(!asked.contains("Q1 numbers"), "{asked}");
+}

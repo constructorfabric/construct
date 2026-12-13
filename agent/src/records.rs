@@ -455,6 +455,41 @@ impl FileSink {
         }
     }
 
+    /// Rewrites the day files of a source without the records `keep` refuses: a file left with
+    /// none is removed, one that loses nothing is not touched. Returns how many records went.
+    ///
+    /// # Errors
+    /// Fails when a file cannot be read, rewritten or removed.
+    #[cfg(unix)]
+    pub fn retain(&mut self, tool: &str, keep: impl Fn(&Record) -> bool) -> io::Result<usize> {
+        let dir = self.source_dir(tool);
+        let mut removed = 0;
+        for path in jsonl_files(&dir)? {
+            let records = read_records(&path)?;
+            let kept: Vec<&Record> = records.iter().filter(|r| keep(r)).collect();
+            if kept.len() == records.len() {
+                continue;
+            }
+            removed += records.len() - kept.len();
+            self.sessions.remove(&path);
+            self.unsynced.remove(&path);
+            if kept.is_empty() {
+                fs::remove_file(&path)?;
+            } else {
+                let mut data = Vec::new();
+                for record in kept {
+                    serde_json::to_writer(&mut data, record).map_err(io::Error::other)?;
+                    data.push(b'\n');
+                }
+                crate::host::write_private(&path, &data)?;
+            }
+        }
+        if removed > 0 {
+            sync_dir(&dir)?;
+        }
+        Ok(removed)
+    }
+
     /// Removes the record files of the sources `tools` name, and the saved progress of the
     /// readers. A source that is not named is left alone, so each store clears only its own.
     /// Only files under the data directory of the agent are touched; the session files of the

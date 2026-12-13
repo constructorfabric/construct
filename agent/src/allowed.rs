@@ -201,6 +201,50 @@ impl Allowed {
             })
     }
 
+    /// Whether a text that was read from a window may stay: what [`Self::permits`] says of the
+    /// window it was read from, by what the record kept of it. A record from before the bundle id
+    /// was kept has none: its application is found by its name, and one with an address is a
+    /// browser's.
+    #[must_use]
+    pub fn keeps(&self, window: &Place<'_>) -> bool {
+        let browser = Browser::from_bundle_id(window.bundle_id).is_some()
+            || (window.bundle_id.is_empty() && window.address.is_some());
+        let (entry, title) = if browser {
+            if window.private {
+                return false;
+            }
+            let host = window.address.map(site_of).unwrap_or_default();
+            (
+                self.hosts.iter().find(|e| !host.is_empty() && e.id == host),
+                window.title,
+            )
+        } else if window.bundle_id.is_empty() {
+            let name = window.application.trim();
+            (
+                self.apps
+                    .iter()
+                    .find(|e| !name.is_empty() && e.name.trim().eq_ignore_ascii_case(name)),
+                window.title,
+            )
+        } else {
+            (
+                self.apps
+                    .iter()
+                    .find(|e| e.id.eq_ignore_ascii_case(window.bundle_id)),
+                window.title,
+            )
+        };
+        let Some(entry) = entry.filter(|e| e.on) else {
+            return false;
+        };
+        let title = title.to_lowercase();
+        entry.chats.is_empty()
+            || entry
+                .chats
+                .iter()
+                .any(|chat| title.contains(&chat.to_lowercase()))
+    }
+
     /// The `reads` part of the settings answer: every entry of the lists, and every application
     /// and host in `seen` that they lack, off.
     #[must_use]
@@ -236,6 +280,17 @@ impl Allowed {
             })).collect::<Vec<_>>(),
         })
     }
+}
+
+/// A window a text was read from, as far as the record of the text tells it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Place<'a> {
+    pub application: &'a str,
+    /// Empty in a record from before it was kept.
+    pub bundle_id: &'a str,
+    pub title: &'a str,
+    pub address: Option<&'a str>,
+    pub private: bool,
 }
 
 /// The applications (bundle id and name) and the hosts that were in front lately.
