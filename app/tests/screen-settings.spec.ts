@@ -333,23 +333,33 @@ test('a pane call that is rejected says so instead of leaving an unhandled error
 const seenReads: StandInReads = {
   apps: [
     { bundle_id: 'com.example.Zulip', name: 'Zulip', on: true, chats: [] },
-    { bundle_id: 'com.example.Mail', name: 'Mail', on: false, chats: [] },
+    { bundle_id: 'com.example.Mail', name: 'Mail', on: true, chats: [] },
     { bundle_id: 'com.example.Notes', name: 'Notes', on: false, chats: [] },
     { bundle_id: 'com.example.Slack', name: 'Slack', on: true, chats: [] },
   ],
   hosts: [
     { host: 'chat.example.com', on: true, chats: [] },
-    { host: 'docs.example.org', on: false, chats: [] },
+    { host: 'docs.example.org', on: true, chats: [] },
     { host: 'news.example.net', on: false, chats: [] },
   ],
 };
 
+/** Closes the chat beside the page, so the page has the whole width of the window. */
+async function closeChat(page: Page): Promise<void> {
+  const close = page.getByRole('button', { name: 'Close the chat' }).first();
+  if (await close.isVisible()) {
+    await close.click();
+    await expect(close).toBeHidden();
+  }
+}
+
 /**
  * The section of the lists at the top of the window, so a screenshot shows it and not the form
  * above it. The groups of tools open with an animation that moves the section, so the scroll waits
- * until the section stands still.
+ * until the section stands still. The chat is closed first: beside it the page is too narrow.
  */
 async function scrollToReads(page: Page, target = '#screen-reads'): Promise<void> {
+  await closeChat(page);
   await page.locator(target).evaluate(async (section) => {
     let last = Number.NaN;
     for (let still = 0; still < 3; ) {
@@ -368,6 +378,9 @@ test('the lists show nothing of the screen while its switch is off', async ({ se
   await withAgent(session, newAgent({ reads: structuredClone(seenReads) }), async (page) => {
     await expect(screen(page)).not.toBeChecked();
     await expect(page.locator('#screen-reads')).toHaveCount(0);
+    await closeChat(page);
+    await screen(page).scrollIntoViewIfNeeded();
+    await screenshotBothThemes(page, 'screen-reads-off');
   });
 });
 
@@ -388,17 +401,32 @@ test('the applications and the websites each have a switch, and a browser has no
   reads.apps.push({ bundle_id: 'com.google.Chrome', name: 'Google Chrome', on: true, chats: [] });
   await withAgent(session, newAgent({ screen: true, reads }), async (page) => {
     await expect(readSwitch(page, 'Zulip')).toBeChecked();
-    await expect(readSwitch(page, 'Mail')).not.toBeChecked();
+    await expect(readSwitch(page, 'Mail')).toBeChecked();
     await expect(readSwitch(page, 'Notes')).not.toBeChecked();
     await expect(readSwitch(page, 'Slack')).toBeChecked();
     await expect(readSwitch(page, 'chat.example.com')).toBeChecked();
-    await expect(readSwitch(page, 'docs.example.org')).not.toBeChecked();
+    await expect(readSwitch(page, 'docs.example.org')).toBeChecked();
     await expect(readSwitch(page, 'news.example.net')).not.toBeChecked();
     await expect(page.getByRole('switch', { name: 'Google Chrome' })).toHaveCount(0);
     await expect(page.locator('#screen-reads')).toContainText('Websites in Chrome and Safari');
-    await scrollToReads(page);
-    await screenshotBothThemes(page, 'screen-reads-lists');
+    await scrollToReads(page, '#screen-reads-apps-title');
+    await screenshotBothThemes(page, 'screen-reads-apps');
   });
+});
+
+test('the websites of Chrome and Safari are listed by host, each with its switch', async ({
+  session,
+}) => {
+  await withAgent(
+    session,
+    newAgent({ screen: true, reads: structuredClone(seenReads) }),
+    async (page) => {
+      await expect(page.locator('#screen-reads-hosts')).toContainText('news.example.net');
+      await expect(readSwitch(page, 'news.example.net')).not.toBeChecked();
+      await scrollToReads(page, '#screen-reads-hosts-title');
+      await screenshotBothThemes(page, 'screen-reads-hosts');
+    },
+  );
 });
 
 test('a switch of an application or a website sends its own update and shows the answer', async ({
@@ -406,10 +434,10 @@ test('a switch of an application or a website sends its own update and shows the
 }) => {
   const agent = newAgent({ screen: true, reads: structuredClone(seenReads) });
   await withAgent(session, agent, async (page) => {
-    await readSwitch(page, 'Mail').click();
-    await expect(readSwitch(page, 'Mail')).toBeChecked();
+    await readSwitch(page, 'Notes').click();
+    await expect(readSwitch(page, 'Notes')).toBeChecked();
     expect(agent.lines).toContain(
-      'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Mail","name":"Mail","on":true}]}}',
+      'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Notes","name":"Notes","on":true}]}}',
     );
 
     await readSwitch(page, 'Zulip').click();
@@ -418,10 +446,10 @@ test('a switch of an application or a website sends its own update and shows the
       'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","on":false}]}}',
     );
 
-    await readSwitch(page, 'docs.example.org').click();
-    await expect(readSwitch(page, 'docs.example.org')).toBeChecked();
+    await readSwitch(page, 'news.example.net').click();
+    await expect(readSwitch(page, 'news.example.net')).toBeChecked();
     expect(agent.lines).toContain(
-      'settings-set {"reads":{"hosts":[{"host":"docs.example.org","on":true}]}}',
+      'settings-set {"reads":{"hosts":[{"host":"news.example.net","on":true}]}}',
     );
   });
 });
@@ -440,7 +468,7 @@ test('the chats of an application are typed and removed one by one', async ({ se
     await chats.locator('summary').click();
     await expect(chats.getByText('Ann', { exact: true })).toBeVisible();
     await expect(chats.getByText('Bob', { exact: true })).toBeVisible();
-    await scrollToReads(page, '#screen-reads-apps');
+    await scrollToReads(page, '#screen-reads-apps-title');
     await screenshotBothThemes(page, 'screen-reads-chats');
 
     const input = chats.getByRole('textbox', { name: 'Chat name' });
