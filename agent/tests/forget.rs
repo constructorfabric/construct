@@ -154,14 +154,31 @@ fn typing_the_chats_of_an_application_removes_the_texts_of_the_other_chats() {
 #[test]
 fn a_record_without_a_bundle_id_is_matched_by_its_application_name() {
     let rig = Rig::new();
-    rig.reads(NOTES_AND_MAIL);
+    rig.reads(r#"{"reads":{"apps":[{"bundle_id":"test.Mail","name":"Mail","on":false}]}}"#);
     keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
     rig.keep(DAY_ONE, "notes", "", "Shopping", "");
-    rig.keep(DAY_ONE, "Mail", "", "Inbox", "");
+    rig.keep(DAY_ONE, "MAIL", "", "Inbox", "");
     rig.keep(DAY_ONE, "Chess", "", "Game", "");
-    rig.reads(r#"{"reads":{"apps":[{"bundle_id":"test.Notes","on":false}]}}"#);
-    // The one of a name nobody allowed was kept before the lists existed, and goes with them.
-    assert_eq!(rig.kept("2026-12-05"), ["Mail Inbox"]);
+    rig.reads(r#"{"reads":{"apps":[{"bundle_id":"test.Notes","name":"Notes","on":false}]}}"#);
+    // The one of a name that has no entry stays.
+    assert_eq!(rig.kept("2026-12-05"), ["Chess Game"]);
+}
+
+#[test]
+fn a_record_of_an_application_or_host_with_no_entry_is_never_forgotten() {
+    let rig = Rig::new();
+    rig.reads(r#"{"reads":{"apps":[{"bundle_id":"test.Mail","on":false}]}}"#);
+    keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
+    rig.keep(DAY_ONE, "Chess", "test.Chess", "Game", "");
+    rig.keep(
+        DAY_ONE,
+        "Safari",
+        "com.apple.Safari",
+        "D",
+        "https://d.example/x",
+    );
+    rig.reads(r#"{"reads":{"hosts":[{"host":"b.example","on":false}]}}"#);
+    assert_eq!(rig.kept("2026-12-05"), ["Chess Game", "Safari D"]);
 }
 
 #[test]
@@ -202,7 +219,11 @@ fn the_start_removes_the_records_of_what_is_off_and_the_rewritten_file_stays_pri
         .unwrap();
     rig.keep(DAY_TWO, "Mail", "test.Mail", "Inbox", "");
     keep_forgetting(&rig.settings, Some(rig.texts.clone()), None);
-    assert_eq!(rig.kept("2026-12-05"), ["Notes Shopping", "Safari A"]);
+    // What has no entry (the other host) stays; a private tab and a tab with no address go.
+    assert_eq!(
+        rig.kept("2026-12-05"),
+        ["Notes Shopping", "Safari A", "Safari Other"]
+    );
     // A day with nothing left has no file.
     assert!(rig.kept("2026-12-06").is_empty());
     assert!(!rig.day_file("2026-12-06").exists());
