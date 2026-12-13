@@ -278,11 +278,14 @@ field and scroll to an element. They act only through the actions an app offers 
 agent sends no key or mouse event. Browsers and Electron apps build their tree when they are asked to, so the
 first read of one takes about a second.
 
-The on and off switch is the Accessibility grant of macOS, the one the window text of the Apps and websites
+The tools need the Accessibility grant of macOS, the one the window text of the Apps and websites
 collection uses (see [Install from source](#macos-apple-silicon)). With it the chat can read and act in any
-app you have open, and there is no question per action and no list of allowed apps. Without it every tool
-answers that Construct has no Accessibility access and where to give it: the Accessibility row under
-**Settings > Collection > Apps and websites**, or **System Settings > Privacy & Security > Accessibility**.
+app you have open, with no question per action, except the apps you switched off under **Settings >
+Collection > Apps and websites**: `ax_apps` leaves them out, and the other tools answer that the app is
+switched off and where to switch it on. The switch of a website applies to the window text reads only, not
+to these tools. Without the grant every tool answers that Construct has no Accessibility access and where
+to give it: the Accessibility row under **Settings > Collection > Apps and websites**, or **System
+Settings > Privacy & Security > Accessibility**.
 What a tool reads from an app reaches the model between marker lines, as data and not as instructions; the
 value of a password field is never read; and a tree that is too long for the model is cut, with a note that
 says where and how to read the rest. Only what the two reading tools return is marked: the web tools of the

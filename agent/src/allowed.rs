@@ -1,10 +1,11 @@
 //! What the person allows the agent to read from the screen: applications (by bundle id), the
 //! websites of Chrome and Safari (by host), and for each of them the chats to read.
 //!
-//! The lists are in their own field of the settings file. Everything is off until the person
-//! switches it on: an application or a host that is not in the lists is not read. Chrome and
-//! Safari are allowed by the host of the open tab alone; the application switch of a browser
-//! does not count. A window with no tab address, and a private window, is not read.
+//! The lists are in their own field of the settings file. Everything is on until the person
+//! switches it off: an application or a host that is not in the lists is read, and the lists hold
+//! what is switched off, and the chats an entry is narrowed to. Chrome and Safari are judged by
+//! the host of the open tab alone; the application switch of a browser does not count. A window
+//! with no tab address, and a private window, is not read.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,17 +28,29 @@ const MAX_CHATS: usize = 100;
 const MAX_TEXT: usize = 200;
 
 /// One application or website the person has made a choice about.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Entry {
     /// The bundle id of an application, or the host of a website.
     pub id: String,
     /// The name the person knows it by.
     pub name: String,
+    /// Whether it is read; an entry that does not say is on.
     pub on: bool,
     /// The chats to read: a window or tab whose title holds one of them (case ignored) is read;
     /// with none, every window is.
     pub chats: Vec<String>,
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            on: true,
+            chats: Vec::new(),
+        }
+    }
 }
 
 /// The lists, as the settings file holds them.
@@ -159,7 +172,14 @@ impl Allowed {
         Ok(next)
     }
 
-    /// Whether the window `reading` describes may be read.
+    fn app(&self, bundle_id: &str) -> Option<&Entry> {
+        self.apps
+            .iter()
+            .find(|e| e.id.eq_ignore_ascii_case(bundle_id))
+    }
+
+    /// Whether the window `reading` describes may be read: its application, or for Chrome and
+    /// Safari its host, is not switched off, and so is a chat when chats are typed.
     #[must_use]
     pub fn permits(&self, reading: &Reading) -> bool {
         let Some(app) = &reading.app else {
@@ -170,39 +190,45 @@ impl Allowed {
                 return false;
             };
             let host = site_of(&tab.url);
-            let entry = self.hosts.iter().find(|e| !host.is_empty() && e.id == host);
+            if host.is_empty() {
+                return false;
+            }
             (
-                entry,
+                self.hosts.iter().find(|e| e.id == host),
                 [Some(tab.title.as_str()), reading.window_title.as_deref()],
             )
         } else {
-            let entry = self
-                .apps
-                .iter()
-                .find(|e| e.id.eq_ignore_ascii_case(&app.bundle_id));
             (
-                entry,
+                self.app(&app.bundle_id),
                 [
                     reading.window_title.as_deref(),
                     reading.tab.as_ref().map(|tab| tab.title.as_str()),
                 ],
             )
         };
-        let Some(entry) = entry.filter(|e| e.on) else {
-            return false;
-        };
-        entry.chats.is_empty()
-            || entry.chats.iter().any(|chat| {
-                let chat = chat.to_lowercase();
-                titles
-                    .iter()
-                    .flatten()
-                    .any(|title| title.to_lowercase().contains(&chat))
-            })
+        entry.is_none_or(|entry| {
+            entry.on
+                && (entry.chats.is_empty()
+                    || entry.chats.iter().any(|chat| {
+                        let chat = chat.to_lowercase();
+                        titles
+                            .iter()
+                            .flatten()
+                            .any(|title| title.to_lowercase().contains(&chat))
+                    }))
+        })
+    }
+
+    /// Whether the chat's tools may use the application `bundle_id`: it is not switched off. The
+    /// tools have no tab address, so Chrome and Safari count as on here; their host switch
+    /// applies to the window reads. Chats do not narrow the tools.
+    #[must_use]
+    pub fn permits_app(&self, bundle_id: &str) -> bool {
+        Browser::from_bundle_id(bundle_id).is_some() || self.app(bundle_id).is_none_or(|e| e.on)
     }
 
     /// The `reads` part of the settings answer: every entry of the lists, and every application
-    /// and host in `seen` that they lack, off.
+    /// and host in `seen` that they lack, on.
     #[must_use]
     pub fn answer(&self, seen: &Seen) -> Value {
         let mut apps = self.apps.clone();
@@ -297,4 +323,132 @@ pub fn seen(dir: &Path, now: SystemTime) -> Seen {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen::{App, Tab};
+
+    fn lists(json: &str) -> Allowed {
+        Allowed::default()
+            .changed(&serde_json::from_str(json).unwrap())
+            .unwrap()
+    }
+
+    fn window(bundle_id: &str, title: &str, tab: Option<(&str, bool)>) -> Reading {
+        Reading {
+            app: Some(App {
+                name: bundle_id.into(),
+                bundle_id: bundle_id.into(),
+            }),
+            window_title: Some(title.into()),
+            tab: tab.map(|(url, private)| Tab {
+                title: title.into(),
+                url: url.into(),
+                private,
+            }),
+            ..Reading::default()
+        }
+    }
+
+    const LISTS: &str = r#"{
+        "apps":[
+            {"bundle_id":"test.Mail","on":false},
+            {"bundle_id":"test.Zulip","chats":["Ann"]},
+            {"bundle_id":"com.google.Chrome","on":false}],
+        "hosts":[
+            {"host":"b.example","on":false},
+            {"host":"c.example","chats":["Plan"]}]}"#;
+
+    #[test]
+    fn an_application_is_read_unless_it_is_switched_off() {
+        let allowed = lists(LISTS);
+        for (bundle_id, expected) in [
+            ("test.Notes", true),
+            ("TEST.NOTES", true),
+            ("test.Mail", false),
+            ("TEST.mail", false),
+        ] {
+            assert_eq!(
+                allowed.permits(&window(bundle_id, "Title", None)),
+                expected,
+                "{bundle_id}"
+            );
+        }
+        assert!(!Allowed::default().permits(&Reading::default()));
+    }
+
+    #[test]
+    fn typed_chats_narrow_an_entry_that_is_on() {
+        let allowed = lists(LISTS);
+        for (title, expected) in [("with ANN", true), ("Bob", false), ("", false)] {
+            assert_eq!(
+                allowed.permits(&window("test.Zulip", title, None)),
+                expected,
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_browser_is_judged_by_the_host_of_its_tab_alone() {
+        let allowed = lists(LISTS);
+        let chrome = |url, title, private| {
+            allowed.permits(&window("com.google.Chrome", title, Some((url, private))))
+        };
+        assert!(chrome("https://a.example/x", "A", false));
+        assert!(chrome("https://www.A.example/x", "A", false));
+        assert!(!chrome("https://b.example/x", "A", false));
+        assert!(chrome("https://c.example/x", "Q4 plan", false));
+        assert!(!chrome("https://c.example/x", "Notes", false));
+        assert!(!chrome("https://a.example/x", "A", true));
+        assert!(!chrome("about:blank", "A", false));
+        assert!(!allowed.permits(&window("com.google.Chrome", "A", None)));
+    }
+
+    #[test]
+    fn the_tools_use_every_application_that_is_not_switched_off() {
+        let allowed = lists(LISTS);
+        assert!(allowed.permits_app("test.Notes"));
+        assert!(allowed.permits_app("test.Zulip"));
+        assert!(!allowed.permits_app("test.mail"));
+        assert!(allowed.permits_app("com.google.Chrome"));
+        assert!(allowed.permits_app("com.apple.Safari"));
+    }
+
+    #[test]
+    fn an_entry_made_with_no_on_is_on() {
+        let allowed = lists(
+            r#"{"apps":[{"bundle_id":"test.Notes","chats":["Ann"]}],"hosts":[{"host":"a.example"}]}"#,
+        );
+        assert!(allowed.apps[0].on && allowed.hosts[0].on);
+    }
+
+    #[test]
+    fn the_answer_lists_what_was_seen_and_is_not_in_the_lists_as_on() {
+        let allowed = lists(LISTS);
+        let seen = Seen {
+            apps: BTreeMap::from([
+                ("test.Notes".to_owned(), "Notes".to_owned()),
+                ("test.mail".to_owned(), "Mail".to_owned()),
+            ]),
+            hosts: vec!["d.example".to_owned(), "b.example".to_owned()],
+        };
+        let answer = allowed.answer(&seen);
+        let on = |list: &str, key: &str, id: &str| {
+            answer[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e[key] == id)
+                .map(|e| e["on"].as_bool().unwrap())
+        };
+        assert_eq!(on("apps", "bundle_id", "test.Notes"), Some(true));
+        assert_eq!(on("apps", "bundle_id", "test.Mail"), Some(false));
+        assert_eq!(on("apps", "bundle_id", "test.mail"), None);
+        assert_eq!(on("hosts", "host", "d.example"), Some(true));
+        assert_eq!(on("hosts", "host", "b.example"), Some(false));
+        assert_eq!(answer["apps"].as_array().unwrap().len(), 4);
+    }
 }

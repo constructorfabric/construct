@@ -26,7 +26,7 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 
-use crate::ax_tools::{AppInfo, Backend, Fault, Node, Worker};
+use crate::ax_tools::{AppInfo, Backend, Fault, Node, Permit, Worker};
 use crate::mac_signals::{AX_TIMEOUT_SECONDS, accessibility_granted};
 use crate::mac_window_text::{TREE_WAIT, ask_for_the_tree};
 
@@ -38,15 +38,19 @@ const MAX_ASKED: usize = 512;
 /// The role and the subrole of a field that holds a password.
 const SECURE: &str = "AXSecureTextField";
 
-/// Start the reader on a thread of its own.
+/// Start the reader on a thread of its own, over the apps `permit` says yes to (every app with
+/// none).
 ///
 /// # Errors
 /// When the thread cannot be started.
-pub fn start() -> io::Result<Worker> {
+pub fn start(permit: Option<Permit>) -> io::Result<Worker> {
     // The first generation of the refs is a random 64-bit number, so a ref kept from an agent that
     // was started before this one does not name another element.
     let first = uuid::Uuid::new_v4().as_u64_pair().0;
-    Worker::start(MacAx::new, first)
+    match permit {
+        Some(permit) => Worker::start_permitting(MacAx::new, first, permit),
+        None => Worker::start(MacAx::new, first),
+    }
 }
 
 /// The reader of this Mac.

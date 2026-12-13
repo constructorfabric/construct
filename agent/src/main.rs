@@ -259,7 +259,13 @@ fn run() -> std::io::Result<()> {
     // The tools for the other apps open on this computer, where the system has a reader for them:
     // the chat on the model API has them in its list, and the chat on Claude Code reaches the same
     // tools, and the Time tracker's, through the agent's socket (`chat-tools`, `chat-tool-call`).
-    let os_tools = construct_agent::ax_tools::host_tools();
+    let permit = settings.as_ref().map(|settings| {
+        let settings = settings.clone();
+        let permit: construct_agent::ax_tools::Permit =
+            std::sync::Arc::new(move |app| settings.permits_app(&app.bundle_id));
+        permit
+    });
+    let os_tools = construct_agent::ax_tools::host_tools(permit);
     // The socket is open to every program of the person, and these tools act in their other apps:
     // the socket serves them to the app's own server of the chat on Claude Code alone (a token that
     // only it is started with), and only while the chat runs on Claude Code.
