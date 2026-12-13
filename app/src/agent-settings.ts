@@ -42,6 +42,54 @@ export interface CollectionSettings {
 /** The switches a call changes; a switch left out keeps its value. */
 export type CollectionInput = Partial<CollectionSettings>;
 
+/** An application the person may let Construct read, by its bundle id, with the chats to read. */
+export interface AllowedApp {
+  readonly bundleId: string;
+  readonly name: string;
+  readonly on: boolean;
+  /** The chats to read; with none, every chat is read. */
+  readonly chats: readonly string[];
+}
+
+/** A website, by its host, the person may let Construct read, with the chats to read. */
+export interface AllowedHost {
+  readonly host: string;
+  readonly on: boolean;
+  readonly chats: readonly string[];
+}
+
+/** What Construct may read from the screen: the applications and the websites seen lately, off until switched on. */
+export interface AllowedReads {
+  readonly apps: readonly AllowedApp[];
+  readonly hosts: readonly AllowedHost[];
+}
+
+/** The change of one application; what is left out stays, and `chats` replaces the list. */
+export interface AppUpdate {
+  readonly bundleId: string;
+  readonly name?: string;
+  readonly on?: boolean;
+  readonly chats?: readonly string[];
+}
+
+/** The change of one website; what is left out stays, and `chats` replaces the list. */
+export interface HostUpdate {
+  readonly host: string;
+  readonly on?: boolean;
+  readonly chats?: readonly string[];
+}
+
+/** The entries a call changes, at least one. */
+export interface ReadsInput {
+  readonly apps?: readonly AppUpdate[];
+  readonly hosts?: readonly HostUpdate[];
+}
+
+/** The most chats one entry holds, and the longest one, as the agent accepts them. */
+export const MAX_CHATS = 100;
+export const MAX_CHAT_CHARS = 200;
+const MAX_ENTRIES_PER_CALL = 50;
+
 /**
  * The person's answer to the first-start question: `allow` with the sources they chose, by the
  * agent's name of each (`claude_code`, `screen`, ...), or not (`allow: false`), which leaves every
@@ -62,6 +110,8 @@ export type SettingsResult =
       readonly collection: CollectionSettings;
       /** Whether this computer can collect the time in apps and websites. */
       readonly supportsScreen: boolean;
+      /** The applications and websites Construct may read from the screen. */
+      readonly reads: AllowedReads;
       /** Why collection is off without the user's say, when the agent says so. */
       readonly notice: string | null;
       /** Whether the person has answered the first-start question; until then nothing is collected. */
@@ -126,6 +176,8 @@ export interface ModelSettingsApi {
   /** Asks the agent about Claude Code, with it chosen. It spends no tokens. */
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly saveCollection: (input: CollectionInput) => Promise<SettingsResult>;
+  /** Changes the applications and websites Construct may read, and the chats of each. */
+  readonly saveReads: (input: ReadsInput) => Promise<SettingsResult>;
   /** Saves the answer to the first-start question and the chosen switches, in one step. */
   readonly answerCollection: (answer: CollectionAnswer) => Promise<SettingsResult>;
 }
@@ -136,6 +188,7 @@ export const SETTINGS_TEST_CHANNEL = 'settings:test-model';
 export const SETTINGS_TEST_PROGRESS_CHANNEL = 'settings:test-progress';
 export const SETTINGS_REMOVE_KEY_CHANNEL = 'settings:remove-key';
 export const SETTINGS_COLLECTION_CHANNEL = 'settings:save-collection';
+export const SETTINGS_READS_CHANNEL = 'settings:save-reads';
 export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
 export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
@@ -143,12 +196,18 @@ export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';
 
-/** The settings of a page after a collection reply: only its collection and notice are taken. */
+/** The settings of a page after a collection reply: only its collection, reads and notice are taken. */
 export function withCollectionReply(
   current: SettingsResult | null,
-  reply: { readonly collection: CollectionSettings; readonly notice: string | null },
+  reply: {
+    readonly collection: CollectionSettings;
+    readonly reads: AllowedReads;
+    readonly notice: string | null;
+  },
 ): SettingsResult | null {
-  return current?.ok ? { ...current, collection: reply.collection, notice: reply.notice } : current;
+  return current?.ok
+    ? { ...current, collection: reply.collection, reads: reply.reads, notice: reply.notice }
+    : current;
 }
 
 /** The input of a bridge call, which comes from the window and so is checked. */
@@ -207,6 +266,90 @@ export function parseCollectionInput(value: unknown): CollectionInput | null {
   };
 }
 
+function isChatList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_CHATS &&
+    value.every(
+      (chat) =>
+        typeof chat === 'string' &&
+        chat.trim() !== '' &&
+        chat.length <= MAX_CHAT_CHARS &&
+        // eslint-disable-next-line no-control-regex
+        !/[\u0000-\u001f\u007f-\u009f]/.test(chat),
+    )
+  );
+}
+
+/** The fields an app and a host update share, checked; `null` when one is of the wrong kind. */
+function parseSharedFields(
+  value: Record<string, unknown>,
+): { readonly on?: boolean; readonly chats?: readonly string[] } | null {
+  const { on, chats } = value;
+  if (
+    (on !== undefined && typeof on !== 'boolean') ||
+    (chats !== undefined && !isChatList(chats))
+  ) {
+    return null;
+  }
+  return { ...(on !== undefined && { on }), ...(chats !== undefined && { chats }) };
+}
+
+function parseAppUpdate(value: unknown): AppUpdate | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { bundleId, name } = value;
+  const shared = parseSharedFields(value);
+  if (
+    typeof bundleId !== 'string' ||
+    bundleId.trim() === '' ||
+    (name !== undefined && (typeof name !== 'string' || name.trim() === '')) ||
+    shared === null
+  ) {
+    return null;
+  }
+  return { bundleId, ...(name !== undefined && { name }), ...shared };
+}
+
+function parseHostUpdate(value: unknown): HostUpdate | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { host } = value;
+  const shared = parseSharedFields(value);
+  if (typeof host !== 'string' || host.trim() === '' || shared === null) {
+    return null;
+  }
+  return { host, ...shared };
+}
+
+/** The input of a reads call: the entries it changes, each checked, at least one. */
+export function parseReadsInput(value: unknown): ReadsInput | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { apps = [], hosts = [] } = value;
+  if (
+    !Array.isArray(apps) ||
+    !Array.isArray(hosts) ||
+    apps.length + hosts.length === 0 ||
+    apps.length > MAX_ENTRIES_PER_CALL ||
+    hosts.length > MAX_ENTRIES_PER_CALL
+  ) {
+    return null;
+  }
+  const parsedApps = apps.map(parseAppUpdate);
+  const parsedHosts = hosts.map(parseHostUpdate);
+  if (!parsedApps.every((app) => app !== null) || !parsedHosts.every((host) => host !== null)) {
+    return null;
+  }
+  return {
+    ...(parsedApps.length > 0 && { apps: parsedApps }),
+    ...(parsedHosts.length > 0 && { hosts: parsedHosts }),
+  };
+}
+
 /** A source's name as the agent gives it: lower-case words joined by `_`. */
 const sourceName = /^[a-z]+(?:_[a-z]+)*$/;
 
@@ -252,6 +395,24 @@ export function collectionSetLine(input: CollectionInput): string {
   return `settings-set ${JSON.stringify({ collection })}`;
 }
 
+/** `settings-set {"reads":{...}}`: the agent's names, and only the fields given. */
+export function readsSetLine(input: ReadsInput): string {
+  const reads = {
+    ...(input.apps !== undefined && {
+      apps: input.apps.map((app) => ({
+        bundle_id: app.bundleId,
+        name: app.name,
+        on: app.on,
+        chats: app.chats,
+      })),
+    }),
+    ...(input.hosts !== undefined && {
+      hosts: input.hosts.map((host) => ({ host: host.host, on: host.on, chats: host.chats })),
+    }),
+  };
+  return `settings-set ${JSON.stringify({ reads })}`;
+}
+
 /** `{"model":{...}}` for `settings-set`; the key is sent only when there is one. */
 export function settingsSetLine(input: ModelInput): string {
   const model: Record<string, string> = { base_url: input.baseUrl, model: input.model };
@@ -287,6 +448,41 @@ export function settingsTestLine(input: ModelInput): string {
   }
   body.progress = true;
   return `settings-test ${JSON.stringify(body)}`;
+}
+
+function parseChats(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || !value.every((chat) => typeof chat === 'string')) {
+    throw new Error('the agent reply has chats that are not text');
+  }
+  return value as string[];
+}
+
+/** The `reads` of a reply; an agent that does not send them has none to show. */
+function parseReads(value: unknown): AllowedReads {
+  if (value === undefined) {
+    return { apps: [], hosts: [] };
+  }
+  if (!isRecord(value) || !Array.isArray(value.apps) || !Array.isArray(value.hosts)) {
+    throw new Error('the agent reply has no list of what it may read');
+  }
+  const apps = value.apps.map((app: unknown): AllowedApp => {
+    if (
+      !isRecord(app) ||
+      typeof app.bundle_id !== 'string' ||
+      typeof app.name !== 'string' ||
+      typeof app.on !== 'boolean'
+    ) {
+      throw new Error('the agent reply has an application that is not readable');
+    }
+    return { bundleId: app.bundle_id, name: app.name, on: app.on, chats: parseChats(app.chats) };
+  });
+  const hosts = value.hosts.map((host: unknown): AllowedHost => {
+    if (!isRecord(host) || typeof host.host !== 'string' || typeof host.on !== 'boolean') {
+      throw new Error('the agent reply has a website that is not readable');
+    }
+    return { host: host.host, on: host.on, chats: parseChats(host.chats) };
+  });
+  return { apps, hosts };
 }
 
 /** Turns a `settings-get` or `settings-set` reply into a result. */
@@ -351,6 +547,7 @@ export function parseSettingsReply(line: string): SettingsResult {
       screen: collection.screen,
     },
     supportsScreen: supports.screen,
+    reads: parseReads(reply.reads),
     notice: typeof notice === 'string' ? notice : null,
     answered,
     sources: sources as string[],

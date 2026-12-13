@@ -7,14 +7,16 @@ import {
   parseCollectionInput,
   parseHarness,
   parseModelInput,
+  parseReadsInput,
   parseSettingsReply,
+  readsSetLine,
   parseTestLine,
   removeKeyLine,
   withCollectionReply,
   settingsSetLine,
   settingsTestLine,
 } from '../src/agent-settings';
-import type { CollectionAnswer } from '../src/agent-settings';
+import type { AllowedReads, CollectionAnswer } from '../src/agent-settings';
 
 describe('the command lines', () => {
   it('sends the key only when one was typed', () => {
@@ -120,6 +122,7 @@ describe('parseSettingsReply', () => {
         screen: false,
       },
       supportsScreen: false,
+      reads: { apps: [], hosts: [] },
       notice: 'unreadable',
       answered: true,
       sources: ['claude_code', 'codex', 'chatgpt', 'claude_app'],
@@ -178,6 +181,7 @@ describe('parseSettingsReply', () => {
         screen: false,
       },
       supportsScreen: false,
+      reads: { apps: [], hosts: [] },
       notice: null,
       answered: true,
       sources: ['claude_code', 'codex', 'chatgpt', 'claude_app'],
@@ -288,6 +292,101 @@ describe('parseCollectionInput', () => {
   });
 });
 
+const readsReply = (reads: string): string =>
+  '{"model":{"base_url":"u","model":"m","api_key_set":true},' +
+  '"collection":{"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":true},' +
+  `"supports":{"screen":true},"notice":null,${question},"reads":${reads}}`;
+
+describe('what the agent may read, in a settings reply', () => {
+  it('reads the applications and the websites with their chats', () => {
+    const result = parseSettingsReply(
+      readsReply(
+        '{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","on":true,"chats":["Ann","Bob"]}],' +
+          '"hosts":[{"host":"example.com","on":false,"chats":[]}]}',
+      ),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      reads: {
+        apps: [{ bundleId: 'com.example.Zulip', name: 'Zulip', on: true, chats: ['Ann', 'Bob'] }],
+        hosts: [{ host: 'example.com', on: false, chats: [] }],
+      },
+    });
+  });
+
+  it('reads an agent that sends no lists as having none', () => {
+    const line = readsReply('{"apps":[],"hosts":[]}').replace(/,"reads":.*\}$/, '}');
+    expect(parseSettingsReply(line)).toMatchObject({ ok: true, reads: { apps: [], hosts: [] } });
+  });
+
+  it.each([
+    ['lists that are not lists', '{"apps":{},"hosts":[]}'],
+    ['an application with no bundle id', '{"apps":[{"name":"x","on":true,"chats":[]}],"hosts":[]}'],
+    [
+      'an application with no switch',
+      '{"apps":[{"bundle_id":"a","name":"x","chats":[]}],"hosts":[]}',
+    ],
+    ['a website with no host', '{"apps":[],"hosts":[{"on":true,"chats":[]}]}'],
+    ['chats that are not text', '{"apps":[],"hosts":[{"host":"a.com","on":true,"chats":[1]}]}'],
+  ])('refuses a reply with %s', (_name, reads) => {
+    expect(() => parseSettingsReply(readsReply(reads))).toThrow();
+  });
+});
+
+describe('readsSetLine', () => {
+  it('names the application and the website the way the agent does', () => {
+    expect(
+      readsSetLine({
+        apps: [{ bundleId: 'com.example.Zulip', name: 'Zulip', on: true }],
+        hosts: [{ host: 'example.com', chats: ['Ann'] }],
+      }),
+    ).toBe(
+      'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","on":true}],' +
+        '"hosts":[{"host":"example.com","chats":["Ann"]}]}}',
+    );
+  });
+
+  it('leaves out a list that is not given', () => {
+    expect(readsSetLine({ hosts: [{ host: 'example.com', on: false }] })).toBe(
+      'settings-set {"reads":{"hosts":[{"host":"example.com","on":false}]}}',
+    );
+  });
+});
+
+describe('parseReadsInput', () => {
+  it('keeps what it knows of each entry and drops the rest', () => {
+    expect(
+      parseReadsInput({
+        apps: [{ bundleId: 'a.b', name: 'A', on: true, chats: ['x'], extra: 1 }],
+        hosts: [{ host: 'example.com', on: false }],
+      }),
+    ).toEqual({
+      apps: [{ bundleId: 'a.b', name: 'A', on: true, chats: ['x'] }],
+      hosts: [{ host: 'example.com', on: false }],
+    });
+  });
+
+  it.each([
+    ['null', null],
+    ['no entry', {}],
+    ['empty lists', { apps: [], hosts: [] }],
+    ['an application that is not an object', { apps: ['a.b'] }],
+    ['an empty bundle id', { apps: [{ bundleId: ' ', on: true }] }],
+    ['a switch that is not a boolean', { hosts: [{ host: 'a.com', on: 'yes' }] }],
+    ['chats that are not a list', { apps: [{ bundleId: 'a.b', chats: 'x' }] }],
+    ['an empty chat', { apps: [{ bundleId: 'a.b', chats: [' '] }] }],
+    ['a chat of 201 characters', { apps: [{ bundleId: 'a.b', chats: ['x'.repeat(201)] }] }],
+    ['a chat with a control character', { apps: [{ bundleId: 'a.b', chats: ['a\nb'] }] }],
+    [
+      '101 chats',
+      { apps: [{ bundleId: 'a.b', chats: Array.from({ length: 101 }, (_, i) => `c${i}`) }] },
+    ],
+    ['a valid entry beside an invalid one', { apps: [{ bundleId: 'a.b' }, { bundleId: '' }] }],
+  ])('refuses %s', (_name, value) => {
+    expect(parseReadsInput(value)).toBeNull();
+  });
+});
+
 describe('collectionSetLine', () => {
   it('names the screen switch the way the agent does', () => {
     expect(collectionSetLine({ screen: true })).toBe('settings-set {"collection":{"screen":true}}');
@@ -326,11 +425,17 @@ describe('withCollectionReply', () => {
       screen: false,
     },
     supportsScreen: true,
+    reads: { apps: [], hosts: [] },
     notice: 'old notice',
     answered: true,
     sources: ['claude_code'],
   } as const;
+  const reads: AllowedReads = {
+    apps: [{ bundleId: 'com.example.Zulip', name: 'Zulip', on: true, chats: ['Ann'] }],
+    hosts: [{ host: 'example.com', on: false, chats: [] }],
+  };
   const reply = {
+    reads,
     collection: {
       enabled: true,
       claudeCode: true,
@@ -342,7 +447,7 @@ describe('withCollectionReply', () => {
     notice: null,
   };
 
-  it('takes the collection and the notice and keeps the model the page holds now', () => {
+  it('takes the collection, the reads and the notice and keeps the model the page holds now', () => {
     expect(withCollectionReply(current, reply)).toEqual({
       ok: true,
       supportsScreen: true,

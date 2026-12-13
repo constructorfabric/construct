@@ -6,6 +6,8 @@ import {
   parseCollectionAnswer,
   parseCollectionInput,
   parseModelInput,
+  parseReadsInput,
+  readsSetLine,
   parseSettingsReply,
   parseTestLine,
   removeKeyLine,
@@ -124,6 +126,7 @@ export interface SettingsHandlers {
   readonly test: (value: unknown) => Promise<ModelTestResult>;
   readonly removeKey: () => Promise<SettingsResult>;
   readonly saveCollection: (value: unknown) => Promise<SettingsResult>;
+  readonly saveReads: (value: unknown) => Promise<SettingsResult>;
   readonly saveHarness: (value: unknown) => Promise<SettingsResult>;
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly answerCollection: (value: unknown) => Promise<SettingsResult>;
@@ -193,6 +196,13 @@ export function createSettingsHandlers(
         return { ok: false, error: invalidInput };
       }
       return settingsCall(where, collectionSetLine(input));
+    },
+    saveReads: async (value) => {
+      const input = parseReadsInput(value);
+      if (input === null) {
+        return { ok: false, error: invalidInput };
+      }
+      return settingsCall(where, readsSetLine(input));
     },
     answerCollection: async (value) => {
       const answer = parseCollectionAnswer(value);

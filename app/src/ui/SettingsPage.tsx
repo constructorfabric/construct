@@ -84,6 +84,7 @@ export function SettingsPage({
           collection: (
             <CollectionSettingsForm
               settings={loaded.collection}
+              reads={loaded.reads}
               supportsScreen={loaded.supportsScreen}
               status={status}
               notice={loaded.notice}

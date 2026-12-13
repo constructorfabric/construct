@@ -12,6 +12,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
+  SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
   SETTINGS_REMOVE_KEY_CHANNEL,
@@ -473,6 +474,7 @@ function startApp(): void {
     ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
       settings.saveCollection(input),
     );
+    ipcMain.handle(SETTINGS_READS_CHANNEL, (_event, input: unknown) => settings.saveReads(input));
     ipcMain.handle(SETTINGS_ANSWER_CHANNEL, (_event, answer: unknown) =>
       settings.answerCollection(answer),
     );

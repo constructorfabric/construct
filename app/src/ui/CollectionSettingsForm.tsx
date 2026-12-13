@@ -23,7 +23,13 @@ import { Code, Monitor, Search, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
-import type { CollectionInput, CollectionSettings } from '../agent-settings';
+import type {
+  AllowedReads,
+  CollectionInput,
+  CollectionSettings,
+  ReadsInput,
+  SettingsResult,
+} from '../agent-settings';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
@@ -31,6 +37,7 @@ import { SwitchRow } from './components/SwitchRow';
 import { OutcomeMessage } from './ModelSettingsForm';
 import { sampleDataOn } from './sample-data';
 import { ScreenGrants } from './ScreenGrants';
+import { ScreenReads } from './ScreenReads';
 
 function notInstalled(status: AgentStatus | null, source: string): boolean {
   return (
@@ -87,34 +94,71 @@ const toolLabel = {
   'claude-app': 'ClaudeApp',
 } as const;
 
+/** The permissions and the lists of what is read, under the screen switch; nothing while it is off. */
+export function ScreenDetails({
+  settings,
+  status,
+  reads,
+  drafts,
+  onDraft,
+  onReads,
+}: {
+  readonly settings: CollectionSettings;
+  readonly status: AgentStatus | null;
+  readonly reads: AllowedReads;
+  readonly drafts: Readonly<Record<string, string>>;
+  readonly onDraft: (key: string, text: string) => void;
+  readonly onReads: (input: ReadsInput) => void;
+}): ReactNode {
+  if (!settings.enabled || !settings.screen) {
+    return null;
+  }
+  return (
+    <>
+      <ScreenGrants status={status} />
+      <ScreenReads reads={reads} drafts={drafts} onDraft={onDraft} onChange={onReads} />
+    </>
+  );
+}
+
 export function CollectionSettingsForm({
   settings,
+  reads,
   supportsScreen,
   status,
   notice,
   onSettings,
 }: {
   readonly settings: CollectionSettings;
+  /** The applications and websites Construct may read from the screen. */
+  readonly reads: AllowedReads;
   /** Whether this computer can collect the time in apps and websites; when not, nothing of it shows. */
   readonly supportsScreen: boolean;
   readonly status: AgentStatus | null;
   readonly notice: string | null;
   readonly onSettings: (reply: {
     readonly collection: CollectionSettings;
+    readonly reads: AllowedReads;
     readonly notice: string | null;
   }) => void;
 }): ReactNode {
   const [error, setError] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
 
   // A switch is saved the moment it is toggled, and shows what the agent answers, not what was asked.
-  const save = async (input: CollectionInput): Promise<void> => {
-    const result = await window.constructAgent.saveCollection(input);
+  const settle = (result: SettingsResult): void => {
     if (result.ok) {
       setError(null);
       onSettings(result);
     } else {
       setError(result.error);
     }
+  };
+  const save = async (input: CollectionInput): Promise<void> => {
+    settle(await window.constructAgent.saveCollection(input));
+  };
+  const saveReads = async (input: ReadsInput): Promise<void> => {
+    settle(await window.constructAgent.saveReads(input));
   };
 
   const [query, setQuery] = useState('');
@@ -233,7 +277,18 @@ export function CollectionSettingsForm({
             </dl>
           </ItemFooter>
         </Item>
-        {tool === 'screen' && settings.enabled && settings.screen && <ScreenGrants status={status} />}
+        {tool === 'screen' && (
+          <ScreenDetails
+            settings={settings}
+            status={status}
+            reads={reads}
+            drafts={drafts}
+            onDraft={(key, text) => {
+              setDrafts((current) => ({ ...current, [key]: text }));
+            }}
+            onReads={(input) => void saveReads(input)}
+          />
+        )}
       </div>
     );
   };

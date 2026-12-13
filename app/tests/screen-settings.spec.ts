@@ -1,5 +1,6 @@
 import type { ElectronApplication, Page } from '@playwright/test';
 import { settingsReply as sharedSettingsReply } from './dashboard-shared';
+import type { StandInReads } from './dashboard-shared';
 import { expect, openSettings, recordOpenedLinks, test, withStandIn } from './fixtures';
 import type { Session } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
@@ -14,6 +15,7 @@ interface Agent {
   enabled: boolean;
   screen: boolean;
   grants: { name: string; state: GrantState }[];
+  reads: StandInReads;
   readonly lines: string[];
 }
 
@@ -28,13 +30,20 @@ function newAgent(overrides: Partial<Agent> = {}): Agent {
       { name: 'automation', state: 'browser_not_running' },
       { name: 'input_monitoring', state: 'granted' },
     ],
+    reads: { apps: [], hosts: [] },
     lines: [],
     ...overrides,
   };
 }
 
 function settingsReply(agent: Agent): string {
-  return sharedSettingsReply(agent.enabled, { supported: agent.supported, on: agent.screen });
+  return sharedSettingsReply(
+    agent.enabled,
+    { supported: agent.supported, on: agent.screen },
+    false,
+    undefined,
+    agent.reads,
+  );
 }
 
 function reply(agent: Agent, line: string): string {
@@ -45,9 +54,25 @@ function reply(agent: Agent, line: string): string {
   if (line.startsWith('settings-set ')) {
     const change = JSON.parse(line.slice('settings-set '.length)) as {
       collection?: { enabled?: boolean; screen?: boolean };
+      reads?: {
+        apps?: { bundle_id: string; name?: string; on?: boolean; chats?: string[] }[];
+        hosts?: { host: string; on?: boolean; chats?: string[] }[];
+      };
     };
     agent.enabled = change.collection?.enabled ?? agent.enabled;
     agent.screen = change.collection?.screen ?? agent.screen;
+    for (const update of change.reads?.apps ?? []) {
+      const app = agent.reads.apps.find((a) => a.bundle_id === update.bundle_id);
+      if (app !== undefined) {
+        Object.assign(app, { on: update.on ?? app.on, chats: update.chats ?? app.chats });
+      }
+    }
+    for (const update of change.reads?.hosts ?? []) {
+      const host = agent.reads.hosts.find((h) => h.host === update.host);
+      if (host !== undefined) {
+        Object.assign(host, { on: update.on ?? host.on, chats: update.chats ?? host.chats });
+      }
+    }
     return settingsReply(agent);
   }
   if (line === 'dashboard-setup-status') {
@@ -303,4 +328,149 @@ test('a pane call that is rejected says so instead of leaving an unhandled error
     await expect(page.locator('#screen-grants-open-failed')).toBeVisible();
     expect(unhandled).toEqual([]);
   });
+});
+
+const seenReads: StandInReads = {
+  apps: [
+    { bundle_id: 'com.example.Zulip', name: 'Zulip', on: true, chats: [] },
+    { bundle_id: 'com.example.Mail', name: 'Mail', on: false, chats: [] },
+    { bundle_id: 'com.example.Notes', name: 'Notes', on: false, chats: [] },
+    { bundle_id: 'com.example.Slack', name: 'Slack', on: true, chats: [] },
+  ],
+  hosts: [
+    { host: 'chat.example.com', on: true, chats: [] },
+    { host: 'docs.example.org', on: false, chats: [] },
+    { host: 'news.example.net', on: false, chats: [] },
+  ],
+};
+
+/**
+ * The section of the lists at the top of the window, so a screenshot shows it and not the form
+ * above it. The groups of tools open with an animation that moves the section, so the scroll waits
+ * until the section stands still.
+ */
+async function scrollToReads(page: Page, target = '#screen-reads'): Promise<void> {
+  await page.locator(target).evaluate(async (section) => {
+    let last = Number.NaN;
+    for (let still = 0; still < 3; ) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const top = section.getBoundingClientRect().top;
+      still = top === last ? still + 1 : 0;
+      last = top;
+    }
+    section.scrollIntoView({ block: 'start' });
+  });
+}
+
+const readSwitch = (page: Page, name: string) => page.getByRole('switch', { name, exact: true });
+
+test('the lists show nothing of the screen while its switch is off', async ({ session }) => {
+  await withAgent(session, newAgent({ reads: structuredClone(seenReads) }), async (page) => {
+    await expect(screen(page)).not.toBeChecked();
+    await expect(page.locator('#screen-reads')).toHaveCount(0);
+  });
+});
+
+test('nothing seen yet reads as an empty list', async ({ session }) => {
+  await withAgent(session, newAgent({ screen: true }), async (page) => {
+    await expect(page.locator('#screen-reads-empty')).toContainText('Nothing seen yet.');
+    await expect(page.locator('#screen-reads-apps')).toHaveCount(0);
+    await expect(page.locator('#screen-reads-hosts')).toHaveCount(0);
+    await scrollToReads(page);
+    await screenshotBothThemes(page, 'screen-reads-empty');
+  });
+});
+
+test('the applications and the websites each have a switch, and a browser has none of its own', async ({
+  session,
+}) => {
+  const reads = structuredClone(seenReads);
+  reads.apps.push({ bundle_id: 'com.google.Chrome', name: 'Google Chrome', on: true, chats: [] });
+  await withAgent(session, newAgent({ screen: true, reads }), async (page) => {
+    await expect(readSwitch(page, 'Zulip')).toBeChecked();
+    await expect(readSwitch(page, 'Mail')).not.toBeChecked();
+    await expect(readSwitch(page, 'Notes')).not.toBeChecked();
+    await expect(readSwitch(page, 'Slack')).toBeChecked();
+    await expect(readSwitch(page, 'chat.example.com')).toBeChecked();
+    await expect(readSwitch(page, 'docs.example.org')).not.toBeChecked();
+    await expect(readSwitch(page, 'news.example.net')).not.toBeChecked();
+    await expect(page.getByRole('switch', { name: 'Google Chrome' })).toHaveCount(0);
+    await expect(page.locator('#screen-reads')).toContainText('Websites in Chrome and Safari');
+    await scrollToReads(page);
+    await screenshotBothThemes(page, 'screen-reads-lists');
+  });
+});
+
+test('a switch of an application or a website sends its own update and shows the answer', async ({
+  session,
+}) => {
+  const agent = newAgent({ screen: true, reads: structuredClone(seenReads) });
+  await withAgent(session, agent, async (page) => {
+    await readSwitch(page, 'Mail').click();
+    await expect(readSwitch(page, 'Mail')).toBeChecked();
+    expect(agent.lines).toContain(
+      'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Mail","name":"Mail","on":true}]}}',
+    );
+
+    await readSwitch(page, 'Zulip').click();
+    await expect(readSwitch(page, 'Zulip')).not.toBeChecked();
+    expect(agent.lines).toContain(
+      'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","on":false}]}}',
+    );
+
+    await readSwitch(page, 'docs.example.org').click();
+    await expect(readSwitch(page, 'docs.example.org')).toBeChecked();
+    expect(agent.lines).toContain(
+      'settings-set {"reads":{"hosts":[{"host":"docs.example.org","on":true}]}}',
+    );
+  });
+});
+
+test('the chats of an application are typed and removed one by one', async ({ session }) => {
+  const reads = structuredClone(seenReads);
+  const zulip = reads.apps[0];
+  if (zulip === undefined) {
+    throw new Error('the stand-in has no first application');
+  }
+  zulip.chats = ['Ann', 'Bob'];
+  const agent = newAgent({ screen: true, reads });
+  await withAgent(session, agent, async (page) => {
+    const chats = page.locator('#screen-read-app-com\\.example\\.Zulip-chats');
+    await expect(chats.locator('summary')).toHaveText('Chats: 2');
+    await chats.locator('summary').click();
+    await expect(chats.getByText('Ann', { exact: true })).toBeVisible();
+    await expect(chats.getByText('Bob', { exact: true })).toBeVisible();
+    await scrollToReads(page, '#screen-reads-apps');
+    await screenshotBothThemes(page, 'screen-reads-chats');
+
+    const input = chats.getByRole('textbox', { name: 'Chat name' });
+    const add = chats.getByRole('button', { name: 'Add', exact: true });
+    await expect(add).toBeDisabled();
+    await input.fill('Carl');
+    await add.click();
+    await expect(chats.locator('summary')).toHaveText('Chats: 3');
+    await expect(input).toHaveValue('');
+    expect(agent.lines).toContain(
+      'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","chats":["Ann","Bob","Carl"]}]}}',
+    );
+
+    await chats.getByRole('button', { name: 'Remove Ann' }).click();
+    await expect(chats.locator('summary')).toHaveText('Chats: 2');
+    expect(agent.lines).toContain(
+      'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","chats":["Bob","Carl"]}]}}',
+    );
+  });
+});
+
+test('an application with no chats says every chat is read', async ({ session }) => {
+  await withAgent(
+    session,
+    newAgent({ screen: true, reads: structuredClone(seenReads) }),
+    async (page) => {
+      const chats = page.locator('#screen-read-host-chat\\.example\\.com-chats');
+      await expect(chats.locator('summary')).toHaveText('Chats: all');
+      await chats.locator('summary').click();
+      await expect(chats).toContainText('every chat is read');
+    },
+  );
 });
