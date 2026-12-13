@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::allowed::{Allowed, AllowedUpdate};
+use crate::allowed::{Allowed, AllowedUpdate, Reads};
 use crate::ipc::absolute_env_path;
 
 /// Settings file name inside the `construct` config directory.
@@ -770,6 +770,16 @@ impl Settings {
             "notice": data.recovered.then_some("settings file was unreadable; collection is off"),
         })
         .to_string()
+    }
+}
+
+impl Reads for Settings {
+    fn permits(&self, reading: &crate::screen::Reading) -> bool {
+        Settings::permits(self, reading)
+    }
+
+    fn permits_app(&self, bundle_id: &str) -> bool {
+        Settings::permits_app(self, bundle_id)
     }
 }
 
