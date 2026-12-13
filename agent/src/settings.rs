@@ -14,11 +14,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 pub use chat_core::model::Model;
 use chat_core::model::{check_base_url, check_key, key_header_name};
+use connectors::ScreenText;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -526,6 +527,19 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
     Ok(next)
 }
 
+/// Called after a change of the allowed reads is saved, with no lock held.
+pub type ReadsObserver = Arc<dyn Fn() + Send + Sync>;
+
+/// The observer of the reads, which prints as nothing: a closure has no debug form.
+#[derive(Default)]
+struct ReadsHook(OnceLock<ReadsObserver>);
+
+impl fmt::Debug for ReadsHook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReadsHook")
+    }
+}
+
 /// The settings, shared. Clones see the same values, so a change made over the socket is
 /// visible to every reader at once.
 #[derive(Clone, Debug)]
@@ -536,6 +550,7 @@ pub struct Settings {
     screen_supported: Arc<AtomicBool>,
     /// The folder of the screen samples, where the answer finds what was in front lately.
     screen_dir: Arc<Mutex<Option<PathBuf>>>,
+    reads_observer: Arc<ReadsHook>,
 }
 
 impl Settings {
@@ -575,6 +590,7 @@ impl Settings {
             data: Arc::new(Mutex::new(data.clone())),
             screen_supported: Arc::new(AtomicBool::new(false)),
             screen_dir: Arc::new(Mutex::new(None)),
+            reads_observer: Arc::new(ReadsHook::default()),
         };
         if unreadable {
             settings.save(&data)?;
@@ -592,11 +608,29 @@ impl Settings {
         *crate::sync::lock(&self.screen_dir) = Some(dir.to_owned());
     }
 
+    /// Tells `observer` after every change of the allowed reads is saved, once the settings are
+    /// unlocked. Set once, for all clones; a second call does nothing.
+    pub fn set_reads_observer(&self, observer: ReadsObserver) {
+        let _ = self.reads_observer.0.set(observer);
+    }
+
     /// Whether the window `reading` describes may be read: its application, or for Chrome and
     /// Safari its website, is allowed, and so is its chat when chats are typed.
     #[must_use]
     pub fn permits(&self, reading: &crate::screen::Reading) -> bool {
         self.lock().reads.permits(reading)
+    }
+
+    /// Whether the window a kept text was read from may be read, as [`Self::permits`] says.
+    #[must_use]
+    pub fn permits_text(&self, read: &ScreenText) -> bool {
+        self.lock().reads.permits_text(read)
+    }
+
+    /// Whether the place of a window, as the suggestions name it, may be read.
+    #[must_use]
+    pub fn permits_place(&self, place: &str) -> bool {
+        self.lock().reads.permits_place(place)
     }
 
     fn lock(&self) -> MutexGuard<'_, Data> {
@@ -718,7 +752,12 @@ impl Settings {
             eprintln!("could not save the settings: {}", e.kind());
             Error::Storage
         })?;
+        let reads_changed = next.reads != data.reads;
         *data = next;
+        drop(data);
+        if reads_changed && let Some(observer) = self.reads_observer.0.get() {
+            observer();
+        }
         Ok(())
     }
 

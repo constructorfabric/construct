@@ -52,6 +52,8 @@ pub mod database;
 pub mod erase;
 pub mod follow;
 #[cfg(unix)]
+pub mod forget;
+#[cfg(unix)]
 pub mod host;
 pub mod ipc;
 #[cfg(unix)]

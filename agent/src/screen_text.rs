@@ -81,6 +81,19 @@ impl ScreenTexts {
         Ok(())
     }
 
+    /// Deletes the kept texts `allowed` refuses, from every day's file, and returns how many went.
+    /// The store is locked meanwhile, so a text that is being kept is either in the file before
+    /// it is rewritten or kept after, never lost half way.
+    ///
+    /// # Errors
+    /// Fails when a file cannot be read or replaced.
+    pub fn forget(&self, allowed: impl Fn(&ScreenText) -> bool) -> io::Result<usize> {
+        lock(&self.sink).retain_records(SCREEN_TEXT, |record| match record {
+            Record::ScreenText(read) => allowed(read),
+            _ => true,
+        })
+    }
+
     /// The texts of `day` (`YYYY-MM-DD`, UTC) in the order they were kept; none when the day has
     /// none. A torn line is skipped.
     ///

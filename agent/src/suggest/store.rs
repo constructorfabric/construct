@@ -770,6 +770,21 @@ impl Suggestions {
         })
     }
 
+    /// Dismisses the held request `id`, which was never shown: it stays in the file, so the same
+    /// request does not come back. Returns whether one was held.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn dismiss_held(&self, epoch: u64, id: &str) -> io::Result<bool> {
+        self.change(epoch, id, |s| {
+            if s.state != State::Held {
+                return false;
+            }
+            s.state = State::Dismissed;
+            true
+        })
+    }
+
     /// Closes the held request `id` before it was ever shown: the person answered or did it, or it
     /// is not relevant any more. It is in no list, and stays in the file so the same request does
     /// not come back. Returns whether one was held.

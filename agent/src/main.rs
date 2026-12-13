@@ -371,6 +371,11 @@ fn run() -> std::io::Result<()> {
     if let (Some(texts), Some(suggest)) = (&screen_texts, &suggest) {
         texts.set_observer(suggest.screen_text_observer());
     }
+    // What the person no longer allows to be read is forgotten: now, for what was kept before the
+    // lists existed, and at every change of them.
+    if let Some(settings) = &settings {
+        construct_agent::forget::keep_forgetting(settings, screen_texts.clone(), suggest.clone());
+    }
     let server = match (&settings, &screen_texts) {
         (Some(settings), Some(store)) => {
             let reads = construct_agent::screen_reads::ScreenReads::new(
