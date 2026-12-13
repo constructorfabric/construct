@@ -561,6 +561,7 @@
 
 .readsChats {
   grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .readsChats summary {
@@ -595,6 +596,17 @@
   align-items: center;
   display: flex;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.readsChatForm > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+.readsChatForm > :last-child {
+  flex: none;
 }
 
 .toolbar {
@@ -2660,4 +2672,10 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+/* The panel of an open group keeps what overflows it out of view, and a focused field never
+   scrolls it sideways. */
+.groupsBody [role='region'] {
+  overflow: clip;
 }
