@@ -308,7 +308,7 @@ impl Allowed {
     /// The `reads` part of the settings answer: every entry of the lists, and every application
     /// and host in `seen` that they lack, on.
     #[must_use]
-    pub fn answer(&self, seen: &Seen) -> Value {
+    pub fn answer(&self, seen: &Seen, names: impl Fn(&str) -> Option<String>) -> Value {
         let mut apps = self.apps.clone();
         for (id, name) in &seen.apps {
             if !apps.iter().any(|e| e.id.eq_ignore_ascii_case(id)) {
@@ -317,6 +317,11 @@ impl Allowed {
                     name: name.clone(),
                     ..Entry::default()
                 });
+            }
+        }
+        for entry in &mut apps {
+            if let Some(name) = names(&entry.id) {
+                entry.name = name;
             }
         }
         let mut hosts = self.hosts.clone();
@@ -799,7 +804,7 @@ mod tests {
             ]),
             hosts: vec!["d.example".to_owned(), "b.example".to_owned()],
         };
-        let answer = allowed.answer(&seen);
+        let answer = allowed.answer(&seen, |_| None);
         let on = |list: &str, key: &str, id: &str| {
             answer[list]
                 .as_array()
@@ -814,5 +819,30 @@ mod tests {
         assert_eq!(on("hosts", "host", "d.example"), Some(true));
         assert_eq!(on("hosts", "host", "b.example"), Some(false));
         assert_eq!(answer["apps"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn an_application_is_listed_by_the_name_the_system_shows() {
+        let allowed = lists(LISTS);
+        let seen = Seen {
+            apps: BTreeMap::from([("test.code".to_owned(), "Code".to_owned())]),
+            hosts: Vec::new(),
+        };
+        let answer = allowed.answer(&seen, |id| match id {
+            "test.code" => Some("Visual Studio Code".to_owned()),
+            "test.Mail" => Some("Mail Client".to_owned()),
+            _ => None,
+        });
+        let name = |id: &str| {
+            answer["apps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["bundle_id"] == id)
+                .map(|e| e["name"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(name("test.code").as_deref(), Some("Visual Studio Code"));
+        assert_eq!(name("test.Mail").as_deref(), Some("Mail Client"));
+        assert_eq!(name("test.Notes").as_deref(), Some("Notes"));
     }
 }

@@ -52,7 +52,7 @@ use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayIsAsleep, CGEventSource, CGEventSourceStateID, CGEventType,
     CGMainDisplayID, CGSessionCopyCurrentDictionary,
 };
-use objc2_foundation::{NSDate, NSRunLoop, NSString};
+use objc2_foundation::{NSDate, NSFileManager, NSRunLoop, NSString};
 
 use crate::activity::screen_time::CALL_APPS;
 use crate::browser_tabs::{self, Browser, Osascript, Reach, ScriptRunner, TabRead};
@@ -324,6 +324,18 @@ pub fn front_app() -> Option<(App, i32)> {
         return None;
     }
     Some((App { name, bundle_id }, pid))
+}
+
+#[must_use]
+pub fn app_display_name(bundle_id: &str) -> Option<String> {
+    let url = NSWorkspace::sharedWorkspace()
+        .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
+    let path = url.path()?;
+    let shown = NSFileManager::defaultManager()
+        .displayNameAtPath(&path)
+        .to_string();
+    let name = shown.strip_suffix(".app").unwrap_or(&shown);
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Whether the screen is locked or the main display is off.
@@ -633,6 +645,15 @@ mod tests {
                 Trust::Trusted
             );
         }
+    }
+
+    #[test]
+    fn an_application_is_named_as_the_system_shows_it() {
+        assert_eq!(
+            app_display_name("com.apple.finder").as_deref(),
+            Some("Finder")
+        );
+        assert_eq!(app_display_name("test.no.such.application"), None);
     }
 
     #[test]

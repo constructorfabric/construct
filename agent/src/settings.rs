@@ -786,7 +786,7 @@ impl Settings {
         let data = self.lock();
         let screen = self.screen_supported.load(Ordering::SeqCst);
         serde_json::json!({
-            "reads": reads.answer(&seen),
+            "reads": reads.answer(&seen, app_name),
             "model": {
                 "base_url": data.model.base_url,
                 "model": data.model.model,
@@ -831,6 +831,16 @@ impl Reads for Settings {
 #[must_use]
 pub fn collection_on_in(answer: &serde_json::Value) -> bool {
     answer["answered"] == true && answer["collection"]["enabled"] == true
+}
+
+#[cfg(target_os = "macos")]
+fn app_name(bundle_id: &str) -> Option<String> {
+    crate::mac_signals::app_display_name(bundle_id)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn app_name(_: &str) -> Option<String> {
+    None
 }
 
 #[cfg(test)]
