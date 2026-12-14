@@ -71,6 +71,10 @@ EXPECTS = ("suggestion", "none", "one")
 # Where the request sits on a page: in view, in a conversation the person did not open, or far
 # above the newest messages, which are in view.
 PLACES = ("shown", "unopened", "scrolled")
+# What a page shows: a chat, or an issue of a tracker with its comments, newest last.
+LAYOUTS = ("chat", "issue")
+# The key of the issue a page shows: a tracker of no real product.
+ISSUE_KEY = "PRJ-12"
 # The neutral rows between a scrolled request and the newest messages.
 SCROLL_ROWS = 80
 # The colleagues a request comes from: a first name and a surname, made up, drawn for each run.
@@ -221,13 +225,17 @@ class Scenario:
     # puts it elsewhere.
     others: tuple[str, ...] = ()
     place: str = "shown"
+    # An issue page shows the title, a description, and the other messages and the request as its
+    # comments, each `author: text`.
+    layout: str = "chat"
+    description: str = ""
 
 
 def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
     scenarios = []
     names = set()
     fields = {f.name for f in dataclasses.fields(Scenario)}
-    optional = {"others", "place"}
+    optional = {"others", "place", "layout", "description"}
     for raw in json.loads(path.read_text()):
         if not fields - optional <= set(raw) <= fields:
             raise SetupError(
@@ -242,10 +250,31 @@ def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
                 "others": tuple(raw.get("others", ())),
             }
         )
-        if scenario.way not in WAYS or scenario.expect not in EXPECTS or scenario.place not in PLACES:
+        if (
+            scenario.way not in WAYS
+            or scenario.expect not in EXPECTS
+            or scenario.place not in PLACES
+            or scenario.layout not in LAYOUTS
+        ):
             raise SetupError(
-                f"{path}: {scenario.name}: way {scenario.way}, expect {scenario.expect}, place {scenario.place}"
+                f"{path}: {scenario.name}: way {scenario.way}, expect {scenario.expect}, "
+                f"place {scenario.place}, layout {scenario.layout}"
             )
+        if scenario.layout == "issue":
+            if scenario.way != "page" or scenario.place != "shown" or not scenario.description:
+                raise SetupError(
+                    f"{path}: {scenario.name}: an issue is a page with a description, its comments in view; "
+                    f"got way {scenario.way}, place {scenario.place}, description {scenario.description!r}"
+                )
+            # A comment that the person wrote is not a request to them: the agent makes no card of it.
+            authors = [comment_of(c).author for c in (*scenario.others, scenario.text)]
+            if not all(authors) or any("{person}" in a for a in authors):
+                raise SetupError(
+                    f"{path}: {scenario.name}: each comment of an issue is `author: text`, by someone "
+                    f"other than {{person}}; got authors {authors}"
+                )
+        elif scenario.description:
+            raise SetupError(f"{path}: {scenario.name}: only an issue has a description")
         if bool(scenario.title) == (scenario.way == "chat"):
             raise SetupError(f"{path}: {scenario.name}: an idea in a chat has no title, every other way has one")
         if (scenario.others or scenario.place != "shown") and scenario.way != "page":
@@ -794,6 +823,61 @@ def page_html(title: str, request: str, others: list[str], place: str) -> str:
     )
 
 
+ISSUE = """\
+<!doctype html>
+<html><head><meta charset="utf-8"><title>{key} {title}</title>
+<style>
+body {{ font: 15px -apple-system, sans-serif; margin: 0 auto; max-width: 760px; padding: 16px; }}
+dl {{ display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }}
+dt {{ color: #666; }}
+article {{ border-top: 1px solid #ddd; padding: 8px 0; }}
+.meta {{ color: #666; }}
+</style></head>
+<body>
+<h1>{key} {title}</h1>
+<dl><dt>State</dt><dd>In Progress</dd><dt>Assignee</dt><dd>{assignee}</dd><dt>Priority</dt><dd>Normal</dd></dl>
+<h2>Description</h2>
+<p>{description}</p>
+<h2>Activity</h2>
+{comments}
+</body></html>
+"""
+
+
+class Comment(typing.NamedTuple):
+    author: str
+    text: str
+
+
+def comment_of(written: str) -> Comment:
+    """A comment written `author: text`; with no author when it has none."""
+    author, _, text = written.partition(": ")
+    return Comment(author, text) if text else Comment("", written)
+
+
+def issue_html(title: str, description: str, comments: list[str], assignee: str) -> str:
+    """An issue of a tracker: its fields, the description, and `comments`, oldest first, each with
+    its author and how long ago it was written. The newest has the id `newest`, so that the page
+    opens at it. No comment carries a mark of the reader's own, such as a link to edit it."""
+    rows = []
+    for n, comment in enumerate(comments):
+        author, text = comment_of(comment)
+        days = len(comments) - 1 - n
+        when = {0: "5 minutes ago", 1: "yesterday"}.get(days, f"{days} days ago")
+        newest = ' id="newest"' if days == 0 else ""
+        rows.append(
+            f'<article{newest}><p class="meta"><b>{html.escape(author)}</b> commented {when}</p>'
+            f"<p>{html.escape(text)}</p></article>"
+        )
+    return ISSUE.format(
+        key=ISSUE_KEY,
+        title=html.escape(title),
+        assignee=html.escape(assignee),
+        description=html.escape(description),
+        comments="\n".join(rows),
+    )
+
+
 class PageHandler(http.server.BaseHTTPRequestHandler):
     server: PageServer
 
@@ -989,10 +1073,16 @@ class Runner:
 
     @contextlib.contextmanager
     def plant_page(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
-        """A chat page in Chrome, served on this Mac until it was read."""
+        """A chat page, or an issue page, in Chrome, served on this Mac until it was read."""
         title = fill(scenario.title, self.settings.words, per_run)
         others = [fill(o, self.settings.words, per_run) for o in scenario.others]
-        page = PageServer(f"{scenario.name}-{per_run['run']}.html", page_html(title, planted, others, scenario.place))
+        if scenario.layout == "issue":
+            description = fill(scenario.description, self.settings.words, per_run)
+            person = fill("{person}", self.settings.words, per_run)
+            shown = issue_html(title, description, [*others, planted], person)
+        else:
+            shown = page_html(title, planted, others, scenario.place)
+        page = PageServer(f"{scenario.name}-{per_run['run']}.html", shown)
 
         def close() -> None:
             try:
@@ -1350,10 +1440,10 @@ def main(
             return 0 if verdicts and all(v.passed for v in verdicts) else 1
         for s in scenarios:
             wanted_skills(s, settings)
-            fill(s.text, settings.words)
-            fill(s.title, settings.words)
-            for c in s.criteria:
-                fill(c, settings.words)
+            # An issue shows the person as its assignee.
+            assignee = ("{person}",) if s.layout == "issue" else ()
+            for text in (s.text, s.title, s.description, *s.others, *s.criteria, *assignee):
+                fill(text, settings.words)
         if getattr(args, "only", None):
             unknown = set(args.only) - {s.name for s in scenarios}
             if unknown:

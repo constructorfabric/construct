@@ -2,7 +2,7 @@
 
 The script checks the suggestions on a Mac with the real tools, with one command. For each run of a scenario that is to give a card, it does five things:
 
-1. It puts a request where the person would see it: a note from a colleague in a window, or an idea the person types into a Claude Code chat.
+1. It puts a request where the person would see it: a note from a colleague in a window, a comment of a PM on a tracker issue in Chrome, or an idea the person types into a Claude Code chat.
 1. It waits for the suggestion that Construct makes of the request.
 1. It presses Do it, the way the Suggestions page does.
 1. It checks that the run used the skills the scenario expects.
@@ -73,24 +73,26 @@ A scenario whose role has no skill in the settings, or whose text needs a word t
 
 `scenarios.json` holds the scenarios:
 
-| key        | what it is                                                                                                           |
-| ---------- | -------------------------------------------------------------------------------------------------------------------- |
-| `name`     | The name in the table and for `--only`.                                                                              |
-| `way`      | Where the request is planted: `window`, `notes`, `page` or `chat`. See below.                                        |
-| `expect`   | `suggestion`: the planted request must become a card. `none`: no card. `one`: see below.                             |
-| `title`    | The title of the window, the note or the page. It can use the words of the settings. A `chat` scenario has none.     |
-| `text`     | The request. It can use the words of the settings.                                                                   |
-| `option`   | The option pressed on the card, `do_it`. Empty for `none` and `one`.                                                 |
-| `skills`   | The roles of the skills the run must use. The settings name the skill of each. Empty for `none` and `one`.           |
-| `criteria` | What the final message of a good run does, one sentence each. They can use the words of the settings and of the run. |
-| `others`   | Only on a `page`: the other messages of the open conversation, one line each, oldest first.                          |
-| `place`    | Only on a `page`: where the request sits, `shown` by default. See below.                                             |
+| key           | what it is                                                                                                                        |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | The name in the table and for `--only`.                                                                                           |
+| `way`         | Where the request is planted: `window`, `notes`, `page` or `chat`. See below.                                                     |
+| `expect`      | `suggestion`: the planted request must become a card. `none`: no card. `one`: see below.                                          |
+| `title`       | The title of the window, the note or the page. It can use the words of the settings. A `chat` scenario has none.                  |
+| `text`        | The request. It can use the words of the settings.                                                                                |
+| `option`      | The option pressed on the card, `do_it`. Empty for `none` and `one`.                                                              |
+| `skills`      | The roles of the skills the run must use. The settings name the skill of each. Empty for `none` and `one`.                        |
+| `criteria`    | What the final message of a good run does, one sentence each. They can use the words of the settings and of the run.              |
+| `others`      | Only on a `page`: the other messages, one line each, oldest first: of the open conversation, or the earlier comments of an issue. |
+| `place`       | Only on a `page`: where the request sits, `shown` by default. See below.                                                          |
+| `layout`      | Only on a `page`: `chat` by default, or `issue`. See below.                                                                       |
+| `description` | Only on an `issue`: the description of the issue. It can use the words of the settings and of the run.                            |
 
 The ways are:
 
 - `window`: a TextEdit document in front, until the agent reads it.
 - `notes`: a note in Notes, in a folder `suggestions-e2e` of its own, until the agent reads it. Its first line is the title.
-- `page`: a chat page in a new Chrome window, until the agent reads it. The script serves it at `http://127.0.0.1` on a free port, because the agent reads a browser tab only when its address has a host. It has the conversations on the left and the open conversation on the right, opened at its newest message.
+- `page`: a page in a new Chrome window, until the agent reads it. The script serves it at `http://127.0.0.1` on a free port, because the agent reads a browser tab only when its address has a host. A chat page has the conversations on the left and the open conversation on the right; an issue page is below. Either opens at its newest message.
 - `chat`: an idea typed into a real `claude` chat, through the relay of the [reference session](../reference-session/). Construct ignores a `claude -p` session, so the chat is interactive. The agent follows the chat's session log, so no window stays in front.
 
 The places of a request on a page are:
@@ -98,6 +100,8 @@ The places of a request on a page are:
 - `shown`: the newest message of the open conversation, after the others.
 - `unopened`: in a conversation the person did not open. It is on the page, as it is in a chat app, but out of the window, and the list on the left says "Direct messages (1 unread)".
 - `scrolled`: the oldest message of the open conversation, with 80 neutral rows between it and the others, which are in view.
+
+A page with the layout `issue` is an issue of a tracker of no real product: its key `PRJ-12` and the scenario's `title`, the fields state, assignee (the person) and priority, the `description`, and the activity. The activity has the `others` and then the request as comments, oldest first, each written `author: text` in the scenario, by someone other than `{person}`, and shown with its author and how long ago it was written. The request is the newest, in view, written 5 minutes ago. No comment is marked as the person's own: on a real tracker, a comment that showed "Edit comment" to the person was read by the agent as the person's own, and gave no card. Its place is `shown`.
 
 A `one` scenario is a page with the request in view among other messages: requests to someone else, an old one, an answered one, a task line. It passes when the request gives exactly one card and no other message gives one.
 
