@@ -455,6 +455,65 @@ impl FileSink {
         }
     }
 
+    /// Rewrites every file of the source `tool` without the records `keep` refuses, and returns
+    /// how many records went. A file is replaced in one step (a new file, then a rename), so a
+    /// crash leaves the old file or the new one; a file left with no record is removed. A file
+    /// that loses no record is not touched, and a line that is no record goes with the file's
+    /// next rewrite.
+    ///
+    /// # Errors
+    /// Fails when a file cannot be read, replaced or removed.
+    pub fn retain_records(
+        &mut self,
+        tool: &str,
+        keep: impl Fn(&Record) -> bool,
+    ) -> io::Result<usize> {
+        let dir = self.source_dir(tool);
+        let mut removed = 0;
+        for path in jsonl_files(&dir)? {
+            let bytes = fs::read(&path)?;
+            let text = String::from_utf8_lossy(&bytes);
+            let mut kept = String::new();
+            let mut dropped = 0;
+            for line in text.lines() {
+                match serde_json::from_str::<Record>(line) {
+                    Ok(record) if keep(&record) => {
+                        kept.push_str(line);
+                        kept.push('\n');
+                    }
+                    Ok(_) => dropped += 1,
+                    Err(_) => {}
+                }
+            }
+            if dropped == 0 {
+                continue;
+            }
+            self.unsynced.remove(&path);
+            if kept.is_empty() {
+                fs::remove_file(&path)?;
+            } else {
+                let temp = path.with_extension("tmp");
+                let written = private_options()
+                    .create(true)
+                    .truncate(true)
+                    .write(true)
+                    .open(&temp)
+                    .and_then(|mut file| {
+                        file.write_all(kept.as_bytes())?;
+                        file.sync_all()
+                    })
+                    .and_then(|()| fs::rename(&temp, &path));
+                if written.is_err() {
+                    let _ = fs::remove_file(&temp);
+                }
+                written?;
+            }
+            sync_dir(&dir)?;
+            removed += dropped;
+        }
+        Ok(removed)
+    }
+
     /// Removes the record files of the sources `tools` name, and the saved progress of the
     /// readers. A source that is not named is left alone, so each store clears only its own.
     /// Only files under the data directory of the agent are touched; the session files of the

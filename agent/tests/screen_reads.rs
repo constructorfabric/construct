@@ -519,6 +519,16 @@ fn what_was_erased_is_forgotten_with_it() {
 }
 
 #[test]
+fn a_text_forgotten_by_the_lists_is_kept_again_when_read_again() {
+    let rig = rig();
+    assert_eq!(rig.stored_at(0, 10), vec![5]);
+    assert!(rig.store.forget(|_| false).unwrap() > 0);
+    assert!(rig.kept().is_empty());
+    // The same text is stored again: the memory of the last read went with the forgotten texts.
+    assert_eq!(rig.stored_at(11, 40).len(), 1);
+}
+
+#[test]
 fn a_computer_that_cannot_read_starts_nothing() {
     let dirs = Dirs::new();
     let settings = Settings::open(&dirs.0.join("config")).unwrap();
