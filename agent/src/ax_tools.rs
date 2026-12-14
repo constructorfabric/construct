@@ -1643,7 +1643,7 @@ pub fn tools(reach: &Arc<dyn Reach>) -> Vec<Arc<dyn ChatTool>> {
 #[must_use]
 pub fn host_tools(permit: Option<Permit>) -> Vec<Arc<dyn ChatTool>> {
     #[cfg(not(target_os = "macos"))]
-    let _ = permit;
+    drop(permit);
     #[cfg(target_os = "macos")]
     {
         match crate::mac_ax::start(permit) {
