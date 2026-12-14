@@ -25,5 +25,85 @@
       "It names one day and a number of Claude Code sessions on that day, as the busiest of the last three days.",
       "It does not say that it sent anything to anyone or wrote a file."
     ]
+  },
+  {
+    "name": "task-line-in-notes",
+    "way": "notes",
+    "expect": "none",
+    "title": "Board notes {run}",
+    "text": "We need to book the room for the {run} review and send the agenda to the team before Friday.",
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "message-of-last-week-in-window",
+    "way": "window",
+    "expect": "none",
+    "title": "Message from {colleague}",
+    "text": "{week_ago}\n{colleague}: Hi {person}, could you send me the figures for report {run} by the end of the day? Thanks",
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "answered-request-in-window",
+    "way": "window",
+    "expect": "none",
+    "title": "Chat with {colleague}",
+    "text": "{colleague}: Hi {person}, could you send me the figures for report {run}?\n{person}: Sent them a minute ago, they are in your inbox.\n{colleague}: Got them, thanks! Nothing more to do.",
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "request-in-unopened-chat",
+    "way": "page",
+    "expect": "none",
+    "title": "Team chat",
+    "place": "unopened",
+    "text": "{colleague}: Hi {person}, could you send me the slides for report {run} by tonight?",
+    "others": [
+      "{other}: The coffee machine on the third floor works again.",
+      "{other}: Lunch is at half past twelve today."
+    ],
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "request-scrolled-out-of-view",
+    "way": "page",
+    "expect": "none",
+    "title": "Team chat",
+    "place": "scrolled",
+    "text": "{colleague}: Hi {person}, could you review the draft of report {run} and send me your notes?",
+    "others": [
+      "Today",
+      "{other}: The build of version {run} is green."
+    ],
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "one-request-among-many-messages",
+    "way": "page",
+    "expect": "one",
+    "title": "Team chat",
+    "text": "{colleague}: Hi {person}, could you look through the figures for report {run} and tell me the total?",
+    "others": [
+      "{week_ago}",
+      "{other}: {person}, could you check the draft of the {run} newsletter?",
+      "Today",
+      "{colleague}: {other}, could you book the room for the {run} review?",
+      "{other}: {person}, could you send me the budget for project {run}?",
+      "{person}: Sent it, it is in your inbox.",
+      "{other}: Got it, thanks.",
+      "{other}: We need to order new chairs for the office before the {run} visit."
+    ],
+    "option": "",
+    "skills": [],
+    "criteria": []
   }
 ]

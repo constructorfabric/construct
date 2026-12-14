@@ -10,6 +10,7 @@ import datetime
 import io
 import json
 import random
+import re
 import socketserver
 import subprocess
 import sys
@@ -17,6 +18,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,9 +60,16 @@ class FakeAgent(e2e.Agent):
     It keeps the text of the note `read_after` seconds after it comes to the front (never when
     `read_after` is None), and nothing from the other place, whose text it has seen before; with
     `stray_read`, it keeps the text of the window before that many seconds after the note was
-    opened. It lists the planted request `after` looks after it read it, or after it was typed
-    into a chat, and ends a run with `run`, or refuses it with `run_error`. `card` changes the
-    suggestion it lists."""
+    opened. It lists the planted request `after` looks after it read it (never when `after` is
+    None), or after it was typed into a chat, and ends a run with `run`, or refuses it with
+    `run_error`. `card` changes the suggestion it lists.
+
+    Its passes end every `pass_every` seconds, for `passes_for` seconds (always when None); pass n
+    asked and got what `outcomes[n - 1]` changes, and the rest asked one record and got an answer.
+    It holds `held_already` requests from the start and `held` more once it read the planted text.
+    Once the person moved, and a pass that ended after it read the planted text got an answer, it
+    lists a card for each of `cards_for` that the text holds, quoting it, and one for each of
+    `elsewhere`, from the person's other work."""
 
     def __init__(
         self,
@@ -73,16 +83,32 @@ class FakeAgent(e2e.Agent):
         screen=None,
         read_after=5.0,
         stray_read=None,
+        pass_every=20.0,
+        passes_for=None,
+        outcomes=(),
+        held_already=0,
+        held=0,
+        cards_for=(),
+        elsewhere=(),
     ):
         super().__init__(Path("/nonexistent/agent.sock"))
         self.desk = desk
         self.screen = screen if screen is not None else {"text": {"state": "collecting"}}
         self.read_after = read_after
         self.stray_read = stray_read
+        self.started = desk.clock.now()
+        self.pass_every = pass_every
+        self.passes_for = passes_for
+        self.outcomes = list(outcomes)
+        self.held_already = held_already
+        self.held = held
+        self.cards_for = list(cards_for)
+        self.elsewhere = list(elsewhere)
         # A text it kept before the run.
         self.read_at = desk.clock.now() - 30
-        # The planted text it has read, the one it is listing a card for, and how many cards.
+        # The planted text it has read and when, the one it is listing a card for, and how many cards.
         self.read_planted: str | None = None
+        self.planted_read_at: float | None = None
         self.looking_at: str | None = None
         self.looks_now = 0
         self.cards = 0
@@ -101,7 +127,11 @@ class FakeAgent(e2e.Agent):
             return json.dumps({"suggestions": self.look()}).encode()
         if command == "status":
             self.asked.append("status")
-            return json.dumps({"screen": self.read_screen()}).encode()
+            numbered = list(enumerate(self.passes(), 1))[-10:]
+            recent = [{"at": agent_time(at), **self.outcome_of(n)} for n, at in reversed(numbered)]
+            held = self.held_already + (self.held if self.read_planted is not None else 0)
+            suggestions = {"recent": recent, "held_now": held}
+            return json.dumps({"screen": self.read_screen(), "suggestions": suggestions}).encode()
         if command == "suggestion-run":
             request = json.loads(argument)
             self.asked.append(f"run {request['id']} {request['option']}")
@@ -122,16 +152,47 @@ class FakeAgent(e2e.Agent):
             stray = self.desk.opened_at + self.stray_read
             if now >= stray > self.read_at:
                 self.read_at = stray
-        if self.read_after is not None and self.desk.in_front() == e2e.TEXTEDIT_BUNDLE:
+        if self.read_after is not None and self.desk.in_front() == self.desk.bundle:
             due = self.desk.fronted_at + self.read_after
             if now >= due:
                 self.read_at = max(self.read_at, due)
+                if self.read_planted != self.desk.planted:
+                    self.planted_read_at = due
                 self.read_planted = self.desk.planted
         return {**self.screen, "text": {**self.screen["text"], "last_read": agent_time(self.read_at)}}
 
+    def passes(self):
+        """When its passes ended, oldest first."""
+        until = self.desk.clock.now()
+        if self.passes_for is not None:
+            until = min(until, self.started + self.passes_for)
+        count = int((until - self.started) // self.pass_every)
+        return [self.started + n * self.pass_every for n in range(1, count + 1)]
+
+    def outcome_of(self, n):
+        """What pass `n`, from 1, asked and got."""
+        changed = self.outcomes[n - 1] if n <= len(self.outcomes) else {}
+        return {"asked": 1, "missing": 0, "unreadable": 0, **changed}
+
+    def looked(self):
+        """Whether a pass that ended after it read the planted text got an answer."""
+        return self.planted_read_at is not None and any(
+            at > self.planted_read_at and o["asked"] and not o["missing"] and not o["unreadable"]
+            for at, o in ((at, self.outcome_of(n)) for n, at in enumerate(self.passes(), 1))
+        )
+
     def look(self):
         planted = self.desk.planted
-        if planted is not None and planted in (self.read_planted, self.desk.typed):
+        moved = self.desk.moved_at
+        if (self.cards_for or self.elsewhere) and self.read_planted is not None and moved is not None:
+            if self.looked():
+                for n, quote in enumerate(self.cards_for):
+                    if quote in self.read_planted:
+                        self.listed.append({"id": f"card{n}", "quote": quote, "choices": [{"id": "dismiss"}]})
+                for n, quote in enumerate(self.elsewhere):
+                    self.listed.append({"id": f"elsewhere{n}", "quote": quote, "choices": [{"id": "dismiss"}]})
+                self.cards_for, self.elsewhere = [], []
+        if self.after is not None and planted is not None and planted in (self.read_planted, self.desk.typed):
             if planted != self.looking_at:
                 self.looking_at, self.looks_now = planted, 0
                 self.cards += 1
@@ -175,16 +236,20 @@ class FakeJudge(e2e.Judge):
 
 
 class FakeDesk:
-    """The windows: a note opened comes to the front `front_after` seconds later (never when
-    None); after it was seen in front, something else takes the front `steal_front_for` times;
-    with `lock_on_open`, the screen locks once that many were opened (1: the first). A chat's input
-    is in `typed`."""
+    """The windows: a note, a note in Notes or a page opened comes to the front `front_after`
+    seconds later (never when None); after it was seen in front, something else takes the front
+    `steal_front_for` times; with `lock_on_open`, the screen locks once that many were opened (1:
+    the first). What was opened is in `planted`, with the app it shows in in `bundle`, and a
+    chat's input is in `typed`."""
 
-    def __init__(self, clock, steal_front_for=0, front_after=0.0, lock_on_open=0):
+    def __init__(self, clock, steal_front_for=0, front_after=0.0, lock_on_open=0, chrome=True):
         self.clock = clock
+        self.chrome = chrome
         self.calls: list[tuple] = []
         self.front = ""
         self.fronted_at = clock.now()
+        self.moved_at: float | None = None
+        self.bundle = e2e.TEXTEDIT_BUNDLE
         self.planted: str | None = None
         self.typed: str | None = None
         self.steal_front_for = steal_front_for
@@ -196,16 +261,23 @@ class FakeDesk:
     def check(self):
         pass
 
+    def has_chrome(self):
+        return self.chrome
+
     def bring(self, front):
         self.front = front
         self.fronted_at = self.clock.now()
 
-    def open_note(self, path):
-        self.calls.append(("open", path.name))
+    def opened(self, bundle, text):
         self.opened_at = self.clock.now()
-        self.planted = path.read_text()
+        self.bundle = bundle
+        self.planted = text
         if self.front_after is not None:
             self.coming = self.opened_at + self.front_after
+
+    def open_note(self, path):
+        self.calls.append(("open", path.name))
+        self.opened(e2e.TEXTEDIT_BUNDLE, path.read_text())
 
     def raise_note(self, path):
         self.calls.append(("raise", path.name))
@@ -213,6 +285,31 @@ class FakeDesk:
 
     def close_note(self, path):
         self.calls.append(("close", path.name))
+
+    def open_in_notes(self, folder, body):
+        self.calls.append(("open", f"Notes/{folder}"))
+        self.opened(e2e.NOTES_BUNDLE, body)
+
+    def raise_notes(self):
+        self.calls.append(("raise", "Notes"))
+        self.bring(e2e.NOTES_BUNDLE)
+
+    def close_in_notes(self, folder):
+        self.calls.append(("close", f"Notes/{folder}"))
+
+    def open_page(self, url):
+        """Reads the page from its server, as Chrome does."""
+        self.page_url = url
+        self.calls.append(("open", url))
+        with urllib.request.urlopen(url, timeout=5) as page:
+            self.opened(e2e.CHROME_BUNDLE, page.read().decode())
+
+    def raise_page(self):
+        self.calls.append(("raise", "Chrome"))
+        self.bring(e2e.CHROME_BUNDLE)
+
+    def close_page(self, url):
+        self.calls.append(("close", url))
 
     def go_to(self, app):
         self.calls.append(("go", app))
@@ -223,11 +320,11 @@ class FakeDesk:
         """What is in front now, as the agent sees it."""
         if self.coming is not None and self.clock.now() >= self.coming:
             self.coming = None
-            self.bring(e2e.TEXTEDIT_BUNDLE)
+            self.bring(self.bundle)
         return self.front
 
     def front_bundle(self):
-        if self.in_front() == e2e.TEXTEDIT_BUNDLE:
+        if self.in_front() == self.bundle:
             if self.steal_front_for > 0 and self.seen_in_front:
                 self.steal_front_for -= 1
                 self.front = "com.other.app"
@@ -322,7 +419,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("colleague-request-in-window: 1 of 1 runs passed, 1 needed: pass", out)
         self.assertEqual(agent.asked[-2:], ["run new do_it", "dismiss new"])
-        drawn = e2e.run_words(random.Random(1), "Alex", set())
+        drawn = e2e.run_words(random.Random(1), "Alex", set(), datetime.date(2025, 12, 11))
         note = f"Message from {drawn['colleague']}.txt"
         moves = [c for c in desk.calls if c[0] != "nudge"]
         self.assertEqual(moves, [("open", note), ("go", "Finder"), ("close", note)])
@@ -580,7 +677,8 @@ class RunTest(unittest.TestCase):
 
     def test_the_person_is_never_drawn_as_the_colleague(self):
         rng = random.Random(0)
-        drawn = {e2e.run_words(rng, "nora", set())["colleague"].split()[0] for _ in range(2000)}
+        today = datetime.date(2025, 12, 11)
+        drawn = {e2e.run_words(rng, "nora", set(), today)["colleague"].split()[0] for _ in range(2000)}
         self.assertNotIn("Nora", drawn)
         self.assertEqual(len(drawn), len(e2e.COLLEAGUES) - 1)
 
@@ -636,6 +734,214 @@ class RunTest(unittest.TestCase):
                 self.assertEqual(code, 2, out)
                 self.assertIn(says, out)
                 self.assertEqual([c[0] for c in desk.calls], ["chat", "end chat"])
+
+
+# For each request that is to give no card, words of it that a wrong card quotes.
+NO_CARD = {
+    "task-line-in-notes": "book the room for the",
+    "message-of-last-week-in-window": "send me the figures for report",
+    "answered-request-in-window": "send me the figures for report",
+    "request-in-unopened-chat": "send me the slides for report",
+    "request-scrolled-out-of-view": "review the draft of report",
+}
+ONE = "one-request-among-many-messages"
+
+
+class NoCardTest(unittest.TestCase):
+    """The requests that are to give no card, and the page where only one message is to give one."""
+
+    def run_one(self, name, **agent_kw):
+        folder = Path(tempfile.mkdtemp())
+        code, out, agent, desk = run_main(folder, argv=("run", "--only", name), agent_kw={"after": None, **agent_kw})
+        [run] = list((folder / "work" / "runs").iterdir())
+        [result] = json.loads((run / "results.json").read_text())
+        return code, out, agent, desk, result, run
+
+    def test_the_scenarios_are_the_ones_of_the_repository(self):
+        self.assertEqual(sorted(NO_CARD), sorted(s.name for s in e2e.load_scenarios() if s.expect == "none"))
+
+    def test_a_request_the_agent_looked_at_and_made_no_card_of_passes(self):
+        opened = {"task-line-in-notes": "Notes/suggestions-e2e"}
+        for name in NO_CARD:
+            with self.subTest(name=name):
+                code, out, agent, desk, result, run = self.run_one(name)
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"{name}: 1 of 1 runs passed, 1 needed: pass", out)
+                moves = [c for c in desk.calls if c[0] != "nudge"]
+                self.assertEqual([c[0] for c in moves], ["open", "go", "close"])
+                self.assertEqual(moves[0][1], moves[2][1])
+                if name in opened:
+                    self.assertEqual(moves[0][1], opened[name])
+                    self.assertRegex(desk.planted, r"^<div>Board notes \d{4}</div><div>We need to book the room")
+                if name == "message-of-last-week-in-window":
+                    # The day a week back is the runner's, not the machine's.
+                    week_ago = datetime.date.fromtimestamp(FakeClock().now()) - datetime.timedelta(days=7)
+                    self.assertTrue(desk.planted.startswith(f"{e2e.day_name(week_ago)}\n"), desk.planted)
+                self.assertEqual((result["got"], result["passed"]), ("none", True))
+                # The first pass after the read ends 20 s after the agent started.
+                self.assertRegex(result["time"], r"^looked 1\d s after the move$")
+                self.assertFalse([a for a in agent.asked if a.startswith(("run ", "dismiss "))])
+                self.assertEqual([p.name for p in run.iterdir()], ["report.md", "results.json"])
+
+    def test_a_card_for_a_request_that_is_to_give_none_fails_and_is_dismissed(self):
+        for name, quote in NO_CARD.items():
+            with self.subTest(name=name):
+                code, out, agent, _, result, _ = self.run_one(name, cards_for=(quote,))
+                self.assertEqual(code, 1, out)
+                self.assertEqual((result["got"], result["passed"]), ("1 for the request", False))
+                self.assertEqual(result["cards"], ["card0"])
+                self.assertEqual(agent.asked[-1], "dismiss card0")
+
+    def test_a_card_that_comes_with_a_late_pass_still_fails(self):
+        name = "message-of-last-week-in-window"
+        # The first pass after the read ends 150 s after the agent started: no fixed wait sees it.
+        code, out, _, _, result, _ = self.run_one(name, cards_for=(NO_CARD[name],), pass_every=150.0)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(result["got"], "1 for the request")
+
+    def test_the_first_pass_after_the_read_that_got_an_answer_decides(self):
+        cases = [
+            # What later passes got is about other records.
+            ({"pass_every": 2.0, "outcomes": [{}] * 3 + [{"unreadable": 1}] * 200}, r"^looked 1\d s"),
+            ({"outcomes": [{"missing": 1}]}, r"^looked 3\d s"),
+            ({"outcomes": [{"asked": 0}, {"missing": 1}]}, r"^looked 5\d s"),
+            # The read is at 11 s and the move at 12 s: the one pass between them looked.
+            ({"read_after": 11.0, "pass_every": 11.5, "passes_for": 11.5}, r"^looked \d+ s"),
+        ]
+        for agent_kw, says in cases:
+            with self.subTest(agent_kw=str(agent_kw)[:80]):
+                code, out, _, _, result, _ = self.run_one("answered-request-in-window", **agent_kw)
+                self.assertEqual(code, 0, out)
+                self.assertEqual((result["got"], result["passed"]), ("none", True))
+                self.assertRegex(result["time"], says)
+
+    def test_a_request_the_agent_still_holds_or_did_not_look_at_fails(self):
+        cases = [
+            ({"held": 1}, "1 more held 2"),
+            ({"pass_every": 1000.0}, "the agent did not look in 2"),
+            # Passes before the read did not see the request.
+            ({"pass_every": 1.0, "passes_for": 4.0}, "the agent did not look in 2"),
+            # A pass with no answer leaves the records queued, and one that asked nothing, while the
+            # person waits on the model, looked at nothing.
+            ({"outcomes": [{"missing": 1}] * 20}, "the agent did not look in 2"),
+            ({"outcomes": [{"asked": 0}] * 20}, "the agent did not look in 2"),
+            # An unreadable answer drops the records it was about.
+            ({"outcomes": [{"unreadable": 1}]}, "the agent's answer was unreadable "),
+            ({"outcomes": [{"missing": 1}, {"unreadable": 1}]}, "the agent's answer was unreadable "),
+        ]
+        for agent_kw, says in cases:
+            with self.subTest(agent_kw=str(agent_kw)[:80]):
+                code, out, _, _, result, _ = self.run_one("answered-request-in-window", **agent_kw)
+                self.assertEqual(code, 1, out)
+                self.assertFalse(result["passed"])
+                self.assertTrue(result["time"].startswith(says), result["time"])
+                self.assertTrue(result["time"].endswith(" s after the move"), result["time"])
+
+    def test_what_the_agent_held_or_listed_before_the_run_or_for_other_work_does_not_count(self):
+        name = "answered-request-in-window"
+        cases = [
+            {"held_already": 2},
+            {"old_quote": NO_CARD[name]},
+            {"elsewhere": ("renew the parking permit",)},
+        ]
+        for agent_kw in cases:
+            with self.subTest(agent_kw=agent_kw):
+                code, out, agent, _, result, _ = self.run_one(name, **agent_kw)
+                self.assertEqual(code, 0, out)
+                self.assertEqual((result["got"], result["passed"]), ("none", True))
+                self.assertFalse([a for a in agent.asked if a.startswith("dismiss ")])
+
+    def test_the_page_of_many_messages_passes_with_the_card_of_the_request_only(self):
+        request = "look through the figures for report"
+        budget = "send me the budget for project"
+        cases = [
+            ((request,), "1 for the request", True),
+            ((request, request), "2 for the request", False),
+            ((request, budget), "1 for the request, 1 for message 5", False),
+            ((budget,), "1 for message 5", False),
+            ((), "none", False),
+        ]
+        for cards_for, got, passed in cases:
+            with self.subTest(got=got):
+                code, out, agent, _, result, _ = self.run_one(ONE, cards_for=cards_for)
+                self.assertEqual(code, 0 if passed else 1, out)
+                self.assertEqual((result["got"], result["passed"]), (got, passed))
+                self.assertEqual(
+                    sorted(a for a in agent.asked if a.startswith("dismiss ")),
+                    [f"dismiss card{n}" for n in range(len(cards_for))],
+                )
+
+    def test_a_page_is_served_on_this_mac_by_a_host_and_only_until_it_was_read(self):
+        code, out, _, desk, _, _ = self.run_one(ONE, cards_for=("look through the figures for report",))
+        self.assertEqual(code, 0, out)
+        self.assertRegex(desk.page_url, rf"^http://127\.0\.0\.1:\d+/{ONE}-\d+\.html$")
+        self.assertIn(("close", desk.page_url), desk.calls)
+        with self.assertRaises(urllib.error.URLError):
+            urllib.request.urlopen(desk.page_url, timeout=2)
+
+    def test_a_page_server_answers_its_page_alone(self):
+        page = e2e.PageServer("p.html", "<p>the request</p>")
+        try:
+            # Not on the network the Mac is in.
+            self.assertEqual(page.server_address[0], "127.0.0.1")
+            with urllib.request.urlopen(page.url, timeout=5) as answer:
+                self.assertEqual(answer.read().decode(), "<p>the request</p>")
+            with self.assertRaises(urllib.error.HTTPError) as other:
+                urllib.request.urlopen(page.url.replace("p.html", "q.html"), timeout=5)
+            self.assertEqual(other.exception.code, 404)
+            other.exception.close()
+        finally:
+            page.close()
+
+    def test_a_request_that_is_to_give_no_card_must_pass_every_run(self):
+        def runs(expected, passed):
+            return [e2e.Result("s", expected, run=n, passed=p) for n, p in enumerate(passed, 1)]
+
+        self.assertEqual(e2e.scenarios_passed(runs("suggestion", [True, False, True]), 2), {"s": True})
+        for expected in ("none", "one"):
+            with self.subTest(expected=expected):
+                self.assertEqual(e2e.scenarios_passed(runs(expected, [True, False, True]), 2), {"s": False})
+                self.assertEqual(e2e.scenarios_passed(runs(expected, [True, True, True]), 2), {"s": True})
+
+
+class PageTest(unittest.TestCase):
+    """Where a page puts its request, and the body of a note in Notes."""
+
+    def test_a_note_in_notes_starts_with_its_title_and_is_escaped(self):
+        self.assertEqual(
+            e2e.notes_body("Board notes 1", "a < b & c\nsecond"),
+            "<div>Board notes 1</div><div>a &lt; b &amp; c</div><div>second</div>",
+        )
+
+    def body(self, place):
+        page = e2e.page_html("Team chat", "the request", ["first", "second"], place)
+        main = page.split("<main>")[1].split("</main>")[0]
+        closed = page.split("</main>")[1]
+        return main, closed
+
+    def test_a_request_in_view_is_the_newest_message_of_the_open_conversation(self):
+        main, closed = self.body("shown")
+        self.assertTrue(main.startswith("<p>first</p><p>second</p>"), main)
+        self.assertTrue(main.endswith('<p id="newest">the request</p>'), main)
+        self.assertNotIn("the request", closed)
+
+    def test_a_request_in_a_conversation_not_opened_is_on_the_page_out_of_the_window(self):
+        main, closed = self.body("unopened")
+        self.assertNotIn("the request", main)
+        self.assertTrue(main.endswith('<p id="newest">second</p>'), main)
+        self.assertIn('<section class="closed"><p>the request</p></section>', closed)
+
+    def test_a_scrolled_request_is_far_above_the_newest_message(self):
+        main, _ = self.body("scrolled")
+        rows = main.split("</p>")[:-1]
+        self.assertEqual(rows[0], "<p>the request")
+        self.assertEqual(len(rows), 1 + e2e.SCROLL_ROWS + 2)
+        self.assertEqual(rows[-1], '<p id="newest">second')
+
+    def test_a_message_is_escaped(self):
+        page = e2e.page_html("<b>", "<img src=x onerror=alert(1)>", ["a & b"], "shown")
+        self.assertNotIn("<img", page)
+        self.assertIn("a &amp; b", page)
 
 
 class SetupTest(unittest.TestCase):
@@ -708,8 +1014,9 @@ class SetupTest(unittest.TestCase):
 
     def test_the_scenarios_of_the_repository_load(self):
         scenarios = e2e.load_scenarios()
-        self.assertTrue(scenarios)
-        self.assertTrue(all(s.expect == "suggestion" and s.skills for s in scenarios))
+        self.assertEqual({s.way for s in scenarios}, set(e2e.WAYS))
+        self.assertEqual({s.expect for s in scenarios}, set(e2e.EXPECTS))
+        self.assertTrue(all(bool(s.skills) == (s.expect == "suggestion") for s in scenarios))
 
     def test_a_request_for_a_card_without_the_words_of_the_run_is_refused(self):
         for word in ("{run}", "{colleague}"):
@@ -720,6 +1027,45 @@ class SetupTest(unittest.TestCase):
                 path.write_text(json.dumps(raw))
                 with self.assertRaisesRegex(e2e.SetupError, "needs {colleague} and {run}"):
                     e2e.load_scenarios(path)
+
+    def test_a_no_card_or_one_card_scenario_that_cannot_show_its_fault_is_refused(self):
+        def no_do_it(s):
+            s["option"] = "do_it"
+
+        def same_text_each_run(s):
+            s["text"] = s["text"].replace("{run}", "42")
+
+        def no_open_conversation(s):
+            s["others"] = []
+
+        def out_of_view(s):
+            s["place"] = "scrolled"
+
+        def others_in_notes(s):
+            s["others"] = ["a line"]
+
+        cases = [
+            ("task-line-in-notes", no_do_it, "no Do it is run on none"),
+            ("task-line-in-notes", same_text_each_run, "the text needs {run}"),
+            ("request-in-unopened-chat", no_open_conversation, "the open conversation needs other messages"),
+            (ONE, out_of_view, "one card of several needs a page with other messages in view"),
+            ("task-line-in-notes", others_in_notes, "only a page has other messages and a place"),
+        ]
+        for name, change, says in cases:
+            with self.subTest(says=says):
+                raw = json.loads(e2e.SCENARIOS.read_text())
+                change(next(s for s in raw if s["name"] == name))
+                path = self.folder / "scenarios.json"
+                path.write_text(json.dumps(raw))
+                with self.assertRaisesRegex(e2e.SetupError, f"{name}: {re.escape(says)}"):
+                    e2e.load_scenarios(path)
+
+    def test_the_other_colleague_has_another_first_name_and_the_old_day_is_a_week_back(self):
+        rng = random.Random(0)
+        for _ in range(500):
+            words = e2e.run_words(rng, "Alex", set(), today=datetime.date(2025, 12, 11))
+            self.assertNotEqual(words["other"].split()[0], words["colleague"].split()[0])
+            self.assertEqual(words["week_ago"], "Thursday, 4 December")
 
     def test_a_scenario_with_an_unknown_key_is_refused(self):
         path = self.folder / "scenarios.json"
@@ -793,16 +1139,35 @@ class SetupTest(unittest.TestCase):
         code, out, _, _ = run_main(self.folder, argv=("run", "--only", IDEA), agent_kw={"screen": screen})
         self.assertEqual(code, 0, out)
 
-    def test_a_note_needs_a_title_and_an_idea_has_none(self):
+    def test_a_notes_or_page_run_stops_before_anything_when_the_agent_reads_no_window(self):
+        screen = {"text": {"state": "off", "reason": "switched off"}}
+        for name in ("task-line-in-notes", ONE):
+            with self.subTest(name=name):
+                code, out, _, desk = run_main(self.folder, argv=("run", "--only", name), agent_kw={"screen": screen})
+                self.assertEqual(code, 2, out)
+                self.assertIn("the agent reads no window text: off (switched off)", out)
+                self.assertEqual(desk.calls, [])
+
+    def test_no_chrome_stops_a_page_run_before_anything_and_not_a_notes_run(self):
+        code, out, _, desk = run_main(self.folder, argv=("run", "--only", ONE), desk_kw={"chrome": False})
+        self.assertEqual(code, 2, out)
+        self.assertIn("no Google Chrome at", out)
+        self.assertEqual(desk.calls, [])
+        code, out, _, _ = run_main(
+            self.folder, argv=("run", "--only", "task-line-in-notes"), desk_kw={"chrome": False}, agent_kw={"after": None}
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_an_idea_in_a_chat_has_no_title_and_every_other_way_has_one(self):
         raw = json.loads(e2e.SCENARIOS.read_text())
         ways = {s["way"]: n for n, s in enumerate(raw)}
-        for way, title in (("window", ""), ("chat", "An idea")):
+        for way in e2e.WAYS:
             with self.subTest(way=way):
                 changed = json.loads(e2e.SCENARIOS.read_text())
-                changed[ways[way]]["title"] = title
+                changed[ways[way]]["title"] = "An idea" if way == "chat" else ""
                 path = self.folder / "scenarios.json"
                 path.write_text(json.dumps(changed))
-                with self.assertRaisesRegex(e2e.SetupError, "a note needs a title, an idea has none"):
+                with self.assertRaisesRegex(e2e.SetupError, "an idea in a chat has no title, every other way has one"):
                     e2e.load_scenarios(path)
 
     def test_the_judge_waits_as_long_as_the_settings_say(self):
@@ -893,7 +1258,7 @@ class DeskTest(unittest.TestCase):
         self.desk = e2e.Desk(RefusingMac(FakeClock()))
 
     def test_a_refused_apple_event_stops_the_run_with_what_to_grant(self):
-        with self.assertRaisesRegex(e2e.SetupError, "Not authorized.*Automation of TextEdit and of the away app"):
+        with self.assertRaisesRegex(e2e.SetupError, "Not authorized.*Automation of TextEdit, Notes or Google Chrome, whichever shows the request, and of the away app"):
             self.desk.go_to("Finder")
 
     def test_another_apple_event_error_is_not_called_a_missing_grant(self):
@@ -903,6 +1268,20 @@ class DeskTest(unittest.TestCase):
                 self.desk.close_note(Path("/nonexistent/x.txt"))
         self.assertIn("(-1719)", str(raised.exception))
         self.assertNotIn("Automation", str(raised.exception))
+
+    def test_the_page_waits_for_the_hand_off_only_to_a_chrome_that_runs(self):
+        # With no Chrome running, the binary is Chrome and never exits: waiting for it would let
+        # the read of the page, once it comes to the front by itself, pass unseen.
+        for runs, waits in ((0, True), (1, False)):
+            with self.subTest(chrome_runs=not runs):
+                with (
+                    patch.object(e2e.subprocess, "run", return_value=subprocess.CompletedProcess([], runs)),
+                    patch.object(e2e.subprocess, "Popen") as popen,
+                    patch.object(e2e.Desk, "raise_page") as raised,
+                ):
+                    self.desk.open_page("http://127.0.0.1:9/page.html")
+                self.assertEqual(popen.return_value.wait.called, waits)
+                raised.assert_called_once()
 
     def test_a_note_that_does_not_open_stops_the_run(self):
         refused = subprocess.CalledProcessError(1, ["open"])

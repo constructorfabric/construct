@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The suggestions, end to end, on a Mac, with one command.
 
-Each run of a scenario puts a request where the person would see it (a note in a window, or an
-idea typed into a Claude Code chat), waits for the suggestion Construct makes of it, presses Do it
-the way the Suggestions page does, checks that the run used the skills the scenario expects, and
-asks a judge model whether the final message meets the scenario's criteria. Each scenario is
-played several times. The script prints one table and exits non-zero when a scenario fails.
+Each run of a scenario puts a request where the person would see it (a note in a window, a note
+in Notes, a chat page in Chrome, or an idea typed into a Claude Code chat). For a request that is
+to give a card, it waits for the suggestion Construct makes of it, presses Do it the way the
+Suggestions page does, checks that the run used the skills the scenario expects, and asks a judge
+model whether the final message meets the scenario's criteria. For a request that is to give
+none, it waits until the agent has looked at the request it read, and checks that no card came. Each scenario is played several times. The script prints one table and exits non-zero when
+a scenario fails.
 
     suggestions_e2e.py list                     the scenarios, touch nothing
     suggestions_e2e.py check                    the settings, the grants and the agent, touch nothing
@@ -24,6 +26,8 @@ import argparse
 import contextlib
 import dataclasses
 import datetime
+import html
+import http.server
 import json
 import os
 import random
@@ -33,6 +37,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import typing
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -41,6 +46,7 @@ REFERENCE_SESSION = Path(__file__).resolve().parent.parent / "reference-session"
 sys.path.insert(0, str(REFERENCE_SESSION.parent))
 
 from reference_session import (  # noqa: E402
+    CHROME_BUNDLE,
     NUDGE_EVERY_S,
     Clock,
     Mac,
@@ -52,9 +58,21 @@ from reference_session import (  # noqa: E402
 SCENARIOS = Path(__file__).with_name("scenarios.json")
 DEFAULT_SETTINGS = "~/.config/construct/suggestions-e2e.json"
 TEXTEDIT_BUNDLE = "com.apple.TextEdit"
-# Where the request is put: a note in a TextEdit window, or an idea typed into a Claude Code chat.
-WAYS = ("window", "chat")
-EXPECTS = ("suggestion",)
+NOTES_BUNDLE = "com.apple.Notes"
+# The Notes folder a note is written in, and deleted with it.
+NOTES_FOLDER = "suggestions-e2e"
+CHROME_BINARY = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+# Where the request is put: a note in a TextEdit window, a note in Notes, a chat page in Chrome, or
+# an idea typed into a Claude Code chat.
+WAYS = ("window", "notes", "page", "chat")
+# What the run must get: the card of the request, no card, or the card of the request and none of
+# the other messages on its page.
+EXPECTS = ("suggestion", "none", "one")
+# Where the request sits on a page: in view, in a conversation the person did not open, or far
+# above the newest messages, which are in view.
+PLACES = ("shown", "unopened", "scrolled")
+# The neutral rows between a scrolled request and the newest messages.
+SCROLL_ROWS = 80
 # The colleagues a request comes from: a first name and a surname, made up, drawn for each run.
 COLLEAGUES = (
     "Nora", "Maya", "Lena", "Omar", "Iris", "Tomas", "Clara", "Felix", "Hana", "Rui",
@@ -199,31 +217,58 @@ class Scenario:
     skills: tuple[str, ...]
     # What the final message of a good run does, each a sentence the judge checks.
     criteria: tuple[str, ...]
+    # The other messages of a page, oldest first; the request comes after them unless `place`
+    # puts it elsewhere.
+    others: tuple[str, ...] = ()
+    place: str = "shown"
 
 
 def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
     scenarios = []
     names = set()
+    fields = {f.name for f in dataclasses.fields(Scenario)}
+    optional = {"others", "place"}
     for raw in json.loads(path.read_text()):
-        fields = {f.name for f in dataclasses.fields(Scenario)}
-        if set(raw) != fields:
-            raise SetupError(f"{path}: a scenario needs exactly {sorted(fields)}, got {sorted(raw)}")
-        scenario = Scenario(
-            **{**raw, "skills": tuple(raw["skills"]), "criteria": tuple(raw["criteria"])}
-        )
-        if scenario.expect == "suggestion" and not scenario.criteria:
-            raise SetupError(f"{path}: {scenario.name}: a run needs criteria for the judge")
-        if scenario.way not in WAYS or scenario.expect not in EXPECTS:
-            raise SetupError(f"{path}: {scenario.name}: way {scenario.way}, expect {scenario.expect}")
-        if bool(scenario.title) != (scenario.way == "window"):
-            raise SetupError(f"{path}: {scenario.name}: a note needs a title, an idea has none")
-        if scenario.expect == "suggestion" and not all(
-            w in scenario.text for w in ("{run}", "{colleague}")
-        ):
+        if not fields - optional <= set(raw) <= fields:
             raise SetupError(
-                f"{path}: {scenario.name}: a request that is to give a card needs {{colleague}} "
-                "and {run}: the agent does not suggest a dismissed request again"
+                f"{path}: a scenario needs {sorted(fields - optional)}, and may have "
+                f"{sorted(optional)}, got {sorted(raw)}"
             )
+        scenario = Scenario(
+            **{
+                **raw,
+                "skills": tuple(raw["skills"]),
+                "criteria": tuple(raw["criteria"]),
+                "others": tuple(raw.get("others", ())),
+            }
+        )
+        if scenario.way not in WAYS or scenario.expect not in EXPECTS or scenario.place not in PLACES:
+            raise SetupError(
+                f"{path}: {scenario.name}: way {scenario.way}, expect {scenario.expect}, place {scenario.place}"
+            )
+        if bool(scenario.title) == (scenario.way == "chat"):
+            raise SetupError(f"{path}: {scenario.name}: an idea in a chat has no title, every other way has one")
+        if (scenario.others or scenario.place != "shown") and scenario.way != "page":
+            raise SetupError(f"{path}: {scenario.name}: only a page has other messages and a place")
+        if scenario.expect == "suggestion":
+            if not scenario.criteria:
+                raise SetupError(f"{path}: {scenario.name}: a run needs criteria for the judge")
+            if not all(w in scenario.text for w in ("{run}", "{colleague}")):
+                raise SetupError(
+                    f"{path}: {scenario.name}: a request that is to give a card needs {{colleague}} "
+                    "and {run}: the agent does not suggest a dismissed request again"
+                )
+        else:
+            if scenario.option or scenario.skills or scenario.criteria:
+                raise SetupError(f"{path}: {scenario.name}: no Do it is run on {scenario.expect}")
+            # A card that came by mistake is dismissed, and the agent never suggests it again: a
+            # text that is the same on every run would hide the mistake from the next runs.
+            if "{run}" not in scenario.text:
+                raise SetupError(f"{path}: {scenario.name}: the text needs {{run}}, so that each run is new")
+        if scenario.place == "unopened" and not scenario.others:
+            raise SetupError(f"{path}: {scenario.name}: the open conversation needs other messages")
+        if scenario.expect == "one" and (scenario.way != "page" or not scenario.others or scenario.place != "shown"):
+            raise SetupError(f"{path}: {scenario.name}: one card of several needs a page with other messages in view")
         if scenario.name in names:
             raise SetupError(f"{path}: {scenario.name} twice")
         names.add(scenario.name)
@@ -231,11 +276,17 @@ def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
     return scenarios
 
 
-def run_words(rng: random.Random, person: str, asked: set[str]) -> dict[str, str]:
+def day_name(day: datetime.date) -> str:
+    """A day as a chat writes it: `Thursday, 4 December`."""
+    return f"{day:%A}, {day.day} {day:%B}"
+
+
+def run_words(rng: random.Random, person: str, asked: set[str], today: datetime.date) -> dict[str, str]:
     """The words that change on every run. The agent never suggests a request again once it was
     dismissed or closed: the id of a suggestion is who asks and what, and the summary of what does
     not always keep the number. So a request that is to give a card on every run comes from a
-    colleague who never asked before, and asks with a number drawn for the run."""
+    colleague who never asked before, and asks with a number drawn for the run. `other` is a
+    second colleague, for the messages around it, and `week_ago` the day a week before today."""
     names = [
         f"{first} {last}"
         for first in COLLEAGUES
@@ -244,13 +295,26 @@ def run_words(rng: random.Random, person: str, asked: set[str]) -> dict[str, str
     ]
     if not names:
         raise SetupError(f"every colleague of the list has asked before (see {ASKED})")
-    return {"colleague": rng.choice(names), "run": str(rng.randint(1000, 9999))}
+    colleague = rng.choice(names)
+    other = rng.choice([n for n in names if n.split()[0] != colleague.split()[0]])
+    week_ago = today - datetime.timedelta(days=7)
+    return {
+        "colleague": colleague,
+        "run": str(rng.randint(1000, 9999)),
+        "other": other,
+        "week_ago": day_name(week_ago),
+    }
 
 
 def fill(text: str, words: dict[str, str], per_run: dict[str, str] | None = None) -> str:
     """The text with the words of the settings, and those of the run, in place of `{person}`,
     `{colleague}`, `{run}` and the like."""
-    per_run = per_run or {"colleague": f"{COLLEAGUES[0]} {SURNAMES[0]}", "run": "0000"}
+    per_run = per_run or {
+        "colleague": f"{COLLEAGUES[0]} {SURNAMES[0]}",
+        "run": "0000",
+        "other": f"{COLLEAGUES[1]} {SURNAMES[1]}",
+        "week_ago": "Monday, 1 January",
+    }
     try:
         return text.format_map({**words, **per_run})
     except KeyError as e:
@@ -521,8 +585,8 @@ class Desk:
         except (RuntimeError, subprocess.SubprocessError) as e:
             # -1743: the person has not allowed the program to send Apple events to the app.
             grant = (
-                " (Automation of TextEdit and of the away app must be granted to the program"
-                " that starts this script)"
+                " (Automation of TextEdit, Notes or Google Chrome, whichever shows the request,"
+                " and of the away app must be granted to the program that starts this script)"
                 if "-1743" in str(e)
                 else ""
             )
@@ -553,6 +617,69 @@ class Desk:
 
     def go_to(self, app: str) -> None:
         self.osa("on run argv\n tell application (item 1 of argv) to activate\nend run", [app])
+
+    def open_in_notes(self, folder: str, body: str) -> None:
+        """Writes a note of `body`, HTML whose first line is its title, in the Notes folder
+        `folder`, made when it is missing, and shows it."""
+        self.osa(
+            'on run argv\n tell application "Notes"\n'
+            "  if not (exists folder (item 1 of argv)) then make new folder with properties {name:(item 1 of argv)}\n"
+            "  set n to make new note at folder (item 1 of argv) with properties {body:(item 2 of argv)}\n"
+            "  show n\n  activate\n"
+            " end tell\nend run",
+            [folder, body],
+        )
+
+    def raise_notes(self) -> None:
+        self.go_to("Notes")
+
+    def close_in_notes(self, folder: str) -> None:
+        """Deletes the Notes folder `folder` and its notes: Notes keeps them in Recently Deleted."""
+        self.osa(
+            'on run argv\n tell application "Notes"\n'
+            "  if exists folder (item 1 of argv) then delete folder (item 1 of argv)\n"
+            " end tell\nend run",
+            [folder],
+        )
+
+    def has_chrome(self) -> bool:
+        return CHROME_BINARY.is_file()
+
+    def open_page(self, url: str) -> None:
+        """Opens the page at `url` in a new Chrome window, at its newest message, and brings it to
+        the front. A Chrome that runs already opens it behind the app in front."""
+        runs = subprocess.run(["pgrep", "-xq", "Google Chrome"], check=False).returncode == 0
+        try:
+            hand_off = subprocess.Popen(
+                [str(CHROME_BINARY), "--new-window", f"{url}#newest"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as e:
+            raise SetupError(f"Chrome did not open the page: {e}") from e
+        # The binary hands the page to a Chrome that runs already, and exits; Apple events sent
+        # before that may go to it and fail. With no Chrome running, it is Chrome and stays: the
+        # window comes to the front by itself, and the read that follows must not be missed.
+        if runs:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                hand_off.wait(timeout=10)
+        self.raise_page()
+
+    def raise_page(self) -> None:
+        self.go_to("Google Chrome")
+
+    def close_page(self, url: str) -> None:
+        """Closes every Chrome tab of the page at `url`."""
+        self.osa(
+            'on run argv\n tell application "Google Chrome"\n'
+            # From the last window: a window whose last tab is closed goes, and the rest move up.
+            "  repeat with i from (count of windows) to 1 by -1\n"
+            "   close (every tab of window i whose URL contains (item 1 of argv))\n"
+            "  end repeat\n"
+            " end tell\nend run",
+            [url],
+        )
 
     def front_bundle(self) -> str:
         try:
@@ -586,9 +713,11 @@ class Result:
     passed: bool = False
     # False when the judge did not answer: `passed` then says nothing about the run.
     judged: bool = True
-    # The id of the planted card, once it was listed.
-    card: str = ""
-    # The suggestion and its run, as the agent gave them; kept in the run's folder only.
+    # The ids of the planted cards that were listed: the request's, and any that came for a message
+    # that is to give none. They are dismissed after the run.
+    cards: list[str] = dataclasses.field(default_factory=list)
+    # The suggestion and its run, as the agent gave them, or under `cards` the planted cards of a
+    # run that is to give none or one; kept in the run's folder only.
     suggestion: dict | None = None
     # The planted request and the criteria, with the words of the run: what the judge read.
     request: str = ""
@@ -599,9 +728,107 @@ def words_of(text: str) -> set[str]:
     return {w for w in re.findall(r"\w+", text.lower()) if len(w) >= 3}
 
 
-def is_planted(suggestion: dict, planted: str) -> bool:
+def share_of(suggestion: dict, planted: str) -> float:
+    """The share of the words of the card's quote that are in `planted`."""
     quote = words_of(suggestion.get("quote") or suggestion.get("what") or "")
-    return bool(quote) and len(quote & words_of(planted)) / len(quote) >= QUOTE_MATCH
+    return len(quote & words_of(planted)) / len(quote) if quote else 0.0
+
+
+def is_planted(suggestion: dict, planted: str) -> bool:
+    return share_of(suggestion, planted) >= QUOTE_MATCH
+
+
+def planted_one(suggestion: dict, messages: list[str]) -> int | None:
+    """Which of the planted `messages` the card is about: the one with most of its quote, or none."""
+    shares = [share_of(suggestion, m) for m in messages]
+    best = max(range(len(messages)), key=shares.__getitem__)
+    return best if shares[best] >= QUOTE_MATCH else None
+
+
+def notes_body(title: str, text: str) -> str:
+    """The body of a note in Notes, whose first line is its title."""
+    return "".join(f"<div>{html.escape(line)}</div>" for line in [title, *text.splitlines()])
+
+
+PAGE = """\
+<!doctype html>
+<html><head><meta charset="utf-8"><title>{title}</title>
+<style>
+body {{ font: 15px -apple-system, sans-serif; margin: 0; }}
+nav {{ position: fixed; top: 0; left: 0; width: 180px; height: 100%; background: #eee; padding: 8px; }}
+main {{ margin-left: 200px; padding: 8px; }}
+p {{ margin: 6px 0; }}
+/* A conversation that is not open: on the page, as in a chat app, but out of the window. */
+.closed {{ position: absolute; left: -5000px; top: 0; width: 400px; }}
+</style></head>
+<body>
+<nav><p><b>Conversations</b></p>{conversations}</nav>
+<main>{open}</main>
+{closed}
+</body></html>
+"""
+
+
+def page_html(title: str, request: str, others: list[str], place: str) -> str:
+    """A chat page: the other messages in the open conversation and the request where `place`
+    says. The newest message has the id `newest`, so that the page opens at it."""
+
+    def rows(messages: list[str]) -> list[str]:
+        return [f"<p>{html.escape(m)}</p>" for m in messages]
+
+    shown = list(others)
+    closed = ""
+    conversations = "<p>&#9679; Team</p>"
+    if place == "shown":
+        shown.append(request)
+    elif place == "scrolled":
+        filler = [f"Item {n} of the minutes: no change." for n in range(1, SCROLL_ROWS + 1)]
+        shown = [request, *filler, *others]
+    else:
+        conversations += "<p>Direct messages (1 unread)</p>"
+        closed = f'<section class="closed">{"".join(rows([request]))}</section>'
+    body = rows(shown)
+    body[-1] = body[-1].replace("<p>", '<p id="newest">', 1)
+    return PAGE.format(
+        title=html.escape(title), conversations=conversations, open="".join(body), closed=closed
+    )
+
+
+class PageHandler(http.server.BaseHTTPRequestHandler):
+    server: PageServer
+
+    def do_GET(self) -> None:
+        found = self.path == f"/{self.server.name}"
+        body = self.server.body if found else b""
+        self.send_response(200 if found else 404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+class PageServer(http.server.ThreadingHTTPServer):
+    """One page, at `url` on this Mac alone, until it is closed. The agent reads a browser tab only
+    when its address has a host, and a file has none."""
+
+    daemon_threads = True
+
+    def __init__(self, name: str, page: str) -> None:
+        super().__init__(("127.0.0.1", 0), PageHandler)
+        self.name = name
+        self.body = page.encode()
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}/{self.name}"
+
+    def close(self) -> None:
+        self.shutdown()
+        self.server_close()
 
 
 def check_skills(wanted: list[str], used: list[str]) -> tuple[bool, str]:
@@ -615,6 +842,9 @@ def check_skills(wanted: list[str], used: list[str]) -> tuple[bool, str]:
 class Placed(typing.NamedTuple):
     # When the person moved on from the request: the wait for the card starts here.
     moved: float
+    # When the agent read the request, by its `last_read`: a pass that ends after it has looked at
+    # the request. A typed idea has the time it was typed; a request not read has 0.
+    read: float
     # Why no card can come, or nothing.
     problem: str = ""
 
@@ -661,17 +891,19 @@ class Runner:
         front: str = "",
         refocus: Callable[[], None] | None = None,
         read_since: float | None = None,
-    ) -> bool:
+    ) -> float:
         """Keeps a person at the Mac for `seconds`, with `front` in front when it is given. With
-        `read_since`, it ends once the agent keeps a text read after that time, and says so."""
+        `read_since`, it ends once the agent keeps a text read after that time, and gives the time
+        of that read; 0 when there was none."""
         end = self.clock.now() + seconds
         retries = 0
         polled = 0.0
         while self.clock.now() < end:
             if read_since is not None and self.clock.now() - polled >= self.settings.waits.poll_s:
                 polled = self.clock.now()
-                if self.last_read() > read_since:
-                    return True
+                read = self.last_read()
+                if read > read_since:
+                    return read
             if self.desk.locked():
                 raise SetupError("the screen locked during the run")
             if front and self.desk.front_bundle() != front:
@@ -683,7 +915,7 @@ class Runner:
                 self.desk.nudge()
                 self.last_nudge = self.clock.now()
             self.clock.sleep(1.0)
-        return False
+        return 0.0
 
     def wait_for_planted(self, before: set[str], planted: str) -> dict | None:
         """The planted card once it is listed. The Mac is free meanwhile: nothing is nudged."""
@@ -696,35 +928,79 @@ class Runner:
                 return None
             self.clock.sleep(self.settings.waits.poll_s)
 
-    @contextlib.contextmanager
-    def plant_note(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
-        note = folder / f"{fill(scenario.title, self.settings.words, per_run)}.txt"
-        note.write_text(planted + "\n")
+    def show(
+        self,
+        scenario: Scenario,
+        front: str,
+        open_: Callable[[], None],
+        refocus: Callable[[], None],
+        close: Callable[[], None],
+    ) -> Placed:
+        """Opens a window, keeps it in front until the agent reads it, moves to the other place
+        and closes the window, whatever happened."""
         try:
-            self.desk.open_note(note)
-            self.come_to_front(TEXTEDIT_BUNDLE)
-            read = self.stay(
-                self.settings.waits.read_s,
-                TEXTEDIT_BUNDLE,
-                lambda: self.desk.raise_note(note),
-                read_since=self.clock.now(),
-            )
+            open_()
+            self.come_to_front(front)
+            read = self.stay(self.settings.waits.read_s, front, refocus, read_since=self.clock.now())
             # A request is held until the agent reads the person at another place.
             self.desk.go_to(self.settings.away_app)
             moved = self.clock.now()
         finally:
-            try:
-                self.desk.close_note(note)
-            finally:
-                note.unlink(missing_ok=True)
+            close()
         if not read:
-            yield Placed(moved, f"the agent did not read the note in {self.settings.waits.read_s:.0f} s")
-            return
+            what = {"window": "note", "notes": "note in Notes"}.get(scenario.way, scenario.way)
+            return Placed(moved, read, f"the agent did not read the {what} in {self.settings.waits.read_s:.0f} s")
         # That read keeps no text when the other place shows what it showed before, so the status
         # does not show it: the person stays there for a fixed time.
         self.stay(self.settings.waits.away_s)
         print(f"{scenario.name}: the Mac is free", flush=True)
-        yield Placed(moved)
+        return Placed(moved, read)
+
+    @contextlib.contextmanager
+    def plant_note(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
+        note = folder / f"{fill(scenario.title, self.settings.words, per_run)}.txt"
+        note.write_text(planted + "\n")
+
+        def close() -> None:
+            try:
+                self.desk.close_note(note)
+            finally:
+                note.unlink(missing_ok=True)
+
+        yield self.show(
+            scenario,
+            TEXTEDIT_BUNDLE,
+            lambda: self.desk.open_note(note),
+            lambda: self.desk.raise_note(note),
+            close,
+        )
+
+    @contextlib.contextmanager
+    def plant_in_notes(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
+        """A note in a folder of its own in Notes, which is deleted with the note once it was read."""
+        body = notes_body(fill(scenario.title, self.settings.words, per_run), planted)
+        yield self.show(
+            scenario,
+            NOTES_BUNDLE,
+            lambda: self.desk.open_in_notes(NOTES_FOLDER, body),
+            self.desk.raise_notes,
+            lambda: self.desk.close_in_notes(NOTES_FOLDER),
+        )
+
+    @contextlib.contextmanager
+    def plant_page(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
+        """A chat page in Chrome, served on this Mac until it was read."""
+        title = fill(scenario.title, self.settings.words, per_run)
+        others = [fill(o, self.settings.words, per_run) for o in scenario.others]
+        page = PageServer(f"{scenario.name}-{per_run['run']}.html", page_html(title, planted, others, scenario.place))
+
+        def close() -> None:
+            try:
+                self.desk.close_page(page.url)
+            finally:
+                page.close()
+
+        yield self.show(scenario, CHROME_BUNDLE, lambda: self.desk.open_page(page.url), self.desk.raise_page, close)
 
     @contextlib.contextmanager
     def plant_idea(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
@@ -739,7 +1015,7 @@ class Runner:
             chat.type(planted)
             moved = self.clock.now()
             print(f"{scenario.name}: the Mac is free", flush=True)
-            yield Placed(moved)
+            yield Placed(moved, moved)
         finally:
             chat.stop()
 
@@ -766,25 +1042,91 @@ class Runner:
                 )
             self.clock.sleep(1.0)
 
+    def suggester(self) -> dict:
+        return self.agent.status().get("suggestions") or {}
+
+    def wait_for_look(self, placed: Placed, held_before: int) -> str:
+        """Waits until the agent has looked at the request and holds no more requests than before
+        the run; nothing, or why it did not. A pass asks about every record queued while it runs,
+        so the first pass that ended after the read, asked and got an answer looked at the request.
+        One with no answer leaves the records queued for the next; one whose answer was unreadable
+        drops them, so the run cannot tell."""
+        end = self.clock.now() + self.settings.waits.suggestion_s
+        while True:
+            suggester = self.suggester()
+            waited = f"{self.clock.now() - placed.moved:.0f} s after the move"
+            ended = sorted(
+                ((datetime.datetime.fromisoformat(p["at"]).timestamp(), p) for p in suggester.get("recent", [])),
+                key=lambda e: e[0],
+            )
+            looked = False
+            for _, p in (e for e in ended if e[0] > placed.read and e[1]["asked"]):
+                if p["unreadable"]:
+                    return f"the agent's answer was unreadable {waited}"
+                if not p["missing"]:
+                    looked = True
+                    break
+            held = suggester.get("held_now", 0) - held_before
+            if looked and held <= 0:
+                return ""
+            if self.clock.now() >= end:
+                return f"{held} more held {waited}" if looked else f"the agent did not look in {waited}"
+            self.clock.sleep(self.settings.waits.poll_s)
+
+    def check_cards(
+        self, result: Result, scenario: Scenario, before: set[str], messages: list[str], placed: Placed, held_before: int
+    ) -> None:
+        """No card for a request that is to give none, and with `one`, the card of the request,
+        the first of `messages`, and none for the others."""
+        problem = self.wait_for_look(placed, held_before)
+        result.time = problem or f"looked {self.clock.now() - placed.moved:.0f} s after the move"
+        result.skills = "-"
+        found = {}
+        for s in self.agent.suggestions():
+            which = planted_one(s, messages) if s["id"] not in before else None
+            if which is not None:
+                found.setdefault(which, []).append(s)
+        result.cards = [s["id"] for cards in found.values() for s in cards]
+        wanted = {0: 1} if scenario.expect == "one" else {}
+        got = {which: len(cards) for which, cards in found.items()}
+        result.got = (
+            "none"
+            if not got
+            else ", ".join(f"{n} for {'the request' if w == 0 else f'message {w}'}" for w, n in sorted(got.items()))
+        )
+        result.suggestion = {"cards": [s for cards in found.values() for s in cards]}
+        result.passed = not problem and got == wanted
+
     def run(self, scenario: Scenario, folder: Path, n: int = 1) -> Result:
         result = Result(scenario.name, scenario.expect, run=n)
         wanted = wanted_skills(scenario, self.settings)
         asked_file = self.settings.work_dir / ASKED
         asked = set(asked_file.read_text().splitlines()) if asked_file.is_file() else set()
-        per_run = run_words(self.rng, self.settings.words.get("person", ""), asked)
+        today = datetime.date.fromtimestamp(self.clock.now())
+        per_run = run_words(self.rng, self.settings.words.get("person", ""), asked, today)
         with asked_file.open("a") as f:
             f.write(per_run["colleague"] + "\n")
         planted = fill(scenario.text, self.settings.words, per_run)
         result.request = planted
         result.criteria = [fill(c, self.settings.words, per_run) for c in scenario.criteria]
         before = {s["id"] for s in self.agent.suggestions()}
-        plant = {"window": self.plant_note, "chat": self.plant_idea}
+        held_before = self.suggester().get("held_now", 0)
+        plant = {
+            "window": self.plant_note,
+            "notes": self.plant_in_notes,
+            "page": self.plant_page,
+            "chat": self.plant_idea,
+        }
         with plant[scenario.way](scenario, planted, per_run, folder) as placed:
             if placed.problem:
                 result.got = "none"
                 result.time = placed.problem
                 return result
-            self.carry_out(result, scenario, wanted, before, planted, placed.moved)
+            if scenario.expect == "suggestion":
+                self.carry_out(result, scenario, wanted, before, planted, placed.moved)
+            else:
+                messages = [planted, *(fill(o, self.settings.words, per_run) for o in scenario.others)]
+                self.check_cards(result, scenario, before, messages, placed, held_before)
         return result
 
     def carry_out(
@@ -799,7 +1141,7 @@ class Runner:
         result.got = "suggestion"
         listed = self.clock.now() - moved
         result.suggestion = found
-        result.card = found["id"]
+        result.cards = [found["id"]]
         choices = [c["id"] for c in found.get("choices", [])]
         if scenario.option not in choices:
             result.skills = f"no {scenario.option} on the card ({', '.join(choices) or 'none'})"
@@ -839,12 +1181,18 @@ HEADER = ["scenario", "run", "expected", "got", "skills", "judge", "time", "resu
 NOT_JUDGED = "not judged"
 
 
+def needed(played: list[Result], passes: int) -> int:
+    """The runs that must pass: `passes` for a request that is to give its card, and every run
+    when a card must not come, for one wrong card is a fault however rare."""
+    return passes if played[0].expected == "suggestion" else len(played)
+
+
 def scenarios_passed(results: list[Result], passes: int) -> dict[str, bool]:
-    """Each scenario, in the order played, and whether `passes` of its runs passed."""
-    return {
-        name: sum(r.passed for r in results if r.scenario == name) >= passes
-        for name in dict.fromkeys(r.scenario for r in results)
+    """Each scenario, in the order played, and whether as many of its runs passed as it needs."""
+    played = {
+        name: [r for r in results if r.scenario == name] for name in dict.fromkeys(r.scenario for r in results)
     }
+    return {name: sum(r.passed for r in runs) >= needed(runs, passes) for name, runs in played.items()}
 
 
 def render(results: list[Result], passes: int) -> str:
@@ -868,7 +1216,7 @@ def render(results: list[Result], passes: int) -> str:
         verdict = "pass" if ok else NOT_JUDGED if not all(r.judged for r in played) else "FAIL"
         lines.append(
             f"{name}: {sum(r.passed for r in played)} of {len(played)} runs passed, "
-            f"{passes} needed: {verdict}"
+            f"{needed(played, passes)} needed: {verdict}"
         )
     return table(HEADER, rows) + "\n\n" + "\n".join(lines)
 
@@ -906,9 +1254,9 @@ def run_all(
                 results.append(result)
                 said = NOT_JUDGED if not result.judged else "pass" if result.passed else "FAIL"
                 print(f"{scenario.name} {n}: {said}", flush=True)
-                if result.card and not keep_cards:
+                for card in [] if keep_cards else result.cards:
                     try:
-                        runner.agent.dismiss(result.card)
+                        runner.agent.dismiss(card)
                     except AgentError as e:
                         print(f"{scenario.name} {n}: the card is left in the list ({e})", flush=True)
                 # The next run would pay for a Do it that no judge can check.
@@ -1022,10 +1370,12 @@ def main(
                 )
         agent = make_agent(settings.socket)
         agent.suggestions()
-        if "window" in ways:
+        if ways & {"window", "notes", "page"}:
             check_window_reads(agent.status())
         desk = make_desk()
         desk.check()
+        if "page" in ways and not desk.has_chrome():
+            raise SetupError(f"no Google Chrome at {CHROME_BINARY}")
         if args.command == "check":
             print("ready")
             return 0
