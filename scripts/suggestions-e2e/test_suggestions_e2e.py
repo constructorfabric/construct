@@ -7,6 +7,7 @@
 import contextlib
 import dataclasses
 import datetime
+import html
 import io
 import json
 import random
@@ -203,7 +204,7 @@ class FakeAgent(e2e.Agent):
                 self.listed.append(
                     {
                         "id": "new" if self.cards == 1 else f"new{self.cards}",
-                        "quote": planted.split("?")[0],
+                        "quote": planted.split("?")[0].splitlines()[-1],
                         "choices": [{"id": "do_it"}, {"id": "dismiss"}],
                         **self.card,
                     }
@@ -298,11 +299,15 @@ class FakeDesk:
         self.calls.append(("close", f"Notes/{folder}"))
 
     def open_page(self, url):
-        """Reads the page from its server, as Chrome does."""
+        """Reads the page from its server, as Chrome does, and shows its text, a line for each
+        element."""
         self.page_url = url
         self.calls.append(("open", url))
         with urllib.request.urlopen(url, timeout=5) as page:
-            self.opened(e2e.CHROME_BUNDLE, page.read().decode())
+            self.page_html = page.read().decode()
+        body = self.page_html.split("</head>")[-1]
+        lines = (line.strip() for line in re.sub(r"<[^>]+>", "\n", body).splitlines())
+        self.opened(e2e.CHROME_BUNDLE, html.unescape("\n".join(line for line in lines if line)))
 
     def raise_page(self):
         self.calls.append(("raise", "Chrome"))
@@ -440,6 +445,24 @@ class RunTest(unittest.TestCase):
         self.assertIn(f"- It gives the report number {drawn['run']}.", question)
         self.assertIn("The skills the run called: search-history", question)
         self.assertIn("<message>\nok\n</message>", question)
+
+    def test_a_pm_comment_on_an_issue_page_becomes_a_suggestion(self):
+        code, out, agent, desk = run_main(self.folder, argv=("run", "--only", "pm-comment-in-tracker"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("pm-comment-in-tracker: 1 of 1 runs passed, 1 needed: pass", out)
+        drawn = e2e.run_words(random.Random(1), "Alex", set(), datetime.date(2025, 12, 11))
+        moves = [c for c in desk.calls if c[0] != "nudge"]
+        self.assertEqual([c[0] for c in moves], ["open", "go", "close"])
+        self.assertEqual(moves[0][1], moves[2][1])
+        self.assertIn(f"<h1>{e2e.ISSUE_KEY} Planning report {drawn['run']}</h1>", desk.page_html)
+        self.assertIn("<dt>Assignee</dt><dd>Alex</dd>", desk.page_html)
+        # The PM's comment is the newest, after the other colleague's, and in view.
+        older, newest = desk.page_html.split('<article id="newest">')
+        self.assertIn(f"<b>{drawn['other']}</b> commented", older)
+        self.assertIn(f"<b>{drawn['colleague']} (PM)</b> commented 5 minutes ago", newest)
+        self.assertIn(f"<p>Alex, for the planning report {drawn['run']}:", newest)
+        [result] = self.results()
+        self.assertTrue(result["passed"])
 
     def test_the_person_moves_on_once_the_note_is_read_and_leaves_the_mac_after_the_other_place(self):
         settings = settings_file(self.folder, waits={"away_s": 30})
@@ -943,6 +966,24 @@ class PageTest(unittest.TestCase):
         self.assertNotIn("<img", page)
         self.assertIn("a &amp; b", page)
 
+    def test_an_issue_shows_its_comments_oldest_first_the_newest_in_view(self):
+        page = e2e.issue_html(
+            "Report <1>", "Collect & send", ["Ann Berg: first", "Bob Dahl: second", "Cy Holm (PM): <b>ask</b>"], "Alex"
+        )
+        self.assertIn(f"<h1>{e2e.ISSUE_KEY} Report &lt;1&gt;</h1>", page)
+        self.assertIn("<dt>Assignee</dt><dd>Alex</dd>", page)
+        self.assertIn("<p>Collect &amp; send</p>", page)
+        articles = page.split("<article")[1:]
+        self.assertEqual(
+            [a.split("</article>")[0] for a in articles],
+            [
+                '><p class="meta"><b>Ann Berg</b> commented 2 days ago</p><p>first</p>',
+                '><p class="meta"><b>Bob Dahl</b> commented yesterday</p><p>second</p>',
+                ' id="newest"><p class="meta"><b>Cy Holm (PM)</b> commented 5 minutes ago</p>'
+                "<p>&lt;b&gt;ask&lt;/b&gt;</p>",
+            ],
+        )
+
 
 class SetupTest(unittest.TestCase):
     def setUp(self):
@@ -1044,15 +1085,55 @@ class SetupTest(unittest.TestCase):
         def others_in_notes(s):
             s["others"] = ["a line"]
 
+        def issue_in_a_window(s):
+            s["way"] = "window"
+
+        def issue_scrolled(s):
+            s["place"] = "scrolled"
+
+        def issue_without_description(s):
+            del s["description"]
+
+        def comment_without_author(s):
+            s["others"] = ["no author here"]
+
+        def request_without_author(s):
+            # A colon in the text is not an author.
+            s["text"] = "{person}, for the planning report {run}: could you check? Thanks, {colleague}"
+
+        def comment_by_the_person(s):
+            s["others"] = ["{person}: I will look at it."]
+
+        def description_on_a_chat(s):
+            s["description"] = "a chat"
+
+        def unknown_layout(s):
+            s["layout"] = "board"
+
+        issue = "pm-comment-in-tracker"
+        page = "an issue is a page with a description, its comments in view"
+        authored = "each comment of an issue is `author: text`, by someone other than {person}"
         cases = [
             ("task-line-in-notes", no_do_it, "no Do it is run on none"),
             ("task-line-in-notes", same_text_each_run, "the text needs {run}"),
             ("request-in-unopened-chat", no_open_conversation, "the open conversation needs other messages"),
             (ONE, out_of_view, "one card of several needs a page with other messages in view"),
             ("task-line-in-notes", others_in_notes, "only a page has other messages and a place"),
+            (issue, issue_in_a_window, f"{page}; got way window, place shown,"),
+            (issue, issue_scrolled, f"{page}; got way page, place scrolled,"),
+            (issue, issue_without_description, f"{page}; got way page, place shown, description ''"),
+            (issue, comment_without_author, f"{authored}; got authors ['', '{{colleague}} (PM)']"),
+            (
+                issue,
+                request_without_author,
+                f"{authored}; got authors ['{{other}}', '{{other}}', '{{person}}, for the planning report {{run}}']",
+            ),
+            (issue, comment_by_the_person, f"{authored}; got authors ['{{person}}', '{{colleague}} (PM)']"),
+            (ONE, description_on_a_chat, "only an issue has a description"),
+            (issue, unknown_layout, "way page, expect suggestion, place shown, layout board"),
         ]
         for name, change, says in cases:
-            with self.subTest(says=says):
+            with self.subTest(change=change.__name__):
                 raw = json.loads(e2e.SCENARIOS.read_text())
                 change(next(s for s in raw if s["name"] == name))
                 path = self.folder / "scenarios.json"
@@ -1177,16 +1258,26 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(judges[0].timeout, 7.0)
 
-    def test_a_criterion_with_a_word_the_settings_lack_stops_before_anything_is_planted(self):
-        scenario = e2e.load_scenarios()[0]
-        thanks = dataclasses.replace(scenario, criteria=("It thanks {boss}.",))
-        with patch.object(e2e, "load_scenarios", return_value=[thanks]):
-            code, out, _, desk = run_main(self.folder)
-        self.assertEqual(code, 2, out)
-        self.assertIn("no word 'boss'", out)
-        self.assertEqual(desk.calls, [])
-        # No colleague is used up.
-        self.assertFalse((self.folder / "work" / e2e.ASKED).exists())
+    def test_a_text_with_a_word_the_settings_lack_stops_before_anything_is_planted(self):
+        issue = next(s for s in e2e.load_scenarios() if s.layout == "issue")
+        cases = [
+            ({"criteria": ("It thanks {boss}.",)}, {}, "boss"),
+            ({"description": "Ask {boss}."}, {}, "boss"),
+            ({"others": ("{boss}: hello",)}, {}, "boss"),
+            # The assignee is the person, also when no text names them.
+            ({"text": "{colleague} (PM): Report {run}, please.", "others": ()}, {"words": {}}, "person"),
+        ]
+        for change, settings_change, word in cases:
+            with self.subTest(change=sorted(change)):
+                folder = Path(tempfile.mkdtemp())
+                settings = settings_file(folder, **settings_change)
+                with patch.object(e2e, "load_scenarios", return_value=[dataclasses.replace(issue, **change)]):
+                    code, out, _, desk = run_main(folder, settings=settings)
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"no word '{word}'", out)
+                self.assertEqual(desk.calls, [])
+                # No colleague is used up.
+                self.assertFalse((folder / "work" / e2e.ASKED).exists())
 
 
 class JudgeTest(unittest.TestCase):
