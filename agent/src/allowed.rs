@@ -1,15 +1,17 @@
 //! What the person allows the agent to read from the screen: applications (by bundle id), the
 //! websites of Chrome and Safari (by host), and for each of them the chats to read.
 //!
-//! The lists are in their own field of the settings file. Everything is off until the person
-//! switches it on: an application or a host that is not in the lists is not read. Chrome and
-//! Safari are allowed by the host of the open tab alone; the application switch of a browser
-//! does not count. A window with no tab address, and a private window, is not read.
+//! The lists are in their own field of the settings file. Everything is on until the person
+//! switches it off: an application or a host that is not in the lists is read, and the lists hold
+//! what is switched off, and the chats an entry is narrowed to. Chrome and Safari are judged by
+//! the host of the open tab alone; the application switch of a browser does not count. A window
+//! with no tab address, and a private window, is not read.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use connectors::ScreenText;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -26,18 +28,47 @@ const MAX_ENTRIES: usize = 1000;
 const MAX_CHATS: usize = 100;
 const MAX_TEXT: usize = 200;
 
+/// The bundle ids of the system processes and of this app, which are never listed and never read,
+/// whatever the lists say: the login and lock screen, the password and keychain prompts, the screen
+/// saver, the system alerts, and Construct's own windows.
+const NEVER_READ: [&str; 5] = [
+    "com.apple.loginwindow",
+    "com.apple.SecurityAgent",
+    "com.apple.ScreenSaver.Engine",
+    "com.apple.UserNotificationCenter",
+    "cf.construct.browser",
+];
+
+fn never_read(bundle_id: &str) -> bool {
+    NEVER_READ
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case(bundle_id))
+}
+
 /// One application or website the person has made a choice about.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Entry {
     /// The bundle id of an application, or the host of a website.
     pub id: String,
     /// The name the person knows it by.
     pub name: String,
+    /// Whether it is read; an entry that does not say is on.
     pub on: bool,
     /// The chats to read: a window or tab whose title holds one of them (case ignored) is read;
     /// with none, every window is.
     pub chats: Vec<String>,
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            on: true,
+            chats: Vec::new(),
+        }
+    }
 }
 
 /// The lists, as the settings file holds them.
@@ -159,50 +190,123 @@ impl Allowed {
         Ok(next)
     }
 
-    /// Whether the window `reading` describes may be read.
+    fn app(&self, bundle_id: &str) -> Option<&Entry> {
+        self.apps
+            .iter()
+            .find(|e| e.id.eq_ignore_ascii_case(bundle_id))
+    }
+
+    /// Whether the window `reading` describes may be read: its application, or for Chrome and
+    /// Safari its host, is not switched off, and so is a chat when chats are typed.
     #[must_use]
     pub fn permits(&self, reading: &Reading) -> bool {
         let Some(app) = &reading.app else {
             return false;
         };
-        let (entry, titles) = if Browser::from_bundle_id(&app.bundle_id).is_some() {
-            let Some(tab) = reading.tab.as_ref().filter(|tab| !tab.private) else {
+        let host = reading
+            .tab
+            .as_ref()
+            .filter(|tab| !tab.private)
+            .map(|tab| site_of(&tab.url));
+        self.judge(&Window {
+            bundle_id: &app.bundle_id,
+            application: &app.name,
+            host: host.as_deref(),
+            titles: [
+                reading.window_title.as_deref(),
+                reading.tab.as_ref().map(|tab| tab.title.as_str()),
+            ],
+        })
+    }
+
+    /// Whether the window a kept text was read from may be read: what [`Self::permits`] says of
+    /// that window. A text kept before the bundle id was noted is judged by its application name.
+    #[must_use]
+    pub fn permits_text(&self, read: &ScreenText) -> bool {
+        let host = (!read.private)
+            .then(|| read.address.as_deref().map(site_of))
+            .flatten();
+        self.judge(&Window {
+            bundle_id: &read.bundle_id,
+            application: &read.application,
+            host: host.as_deref(),
+            titles: [Some(&read.title), None],
+        })
+    }
+
+    /// Whether the place of a window (see [`place_of`](crate::suggest)) may be read: its
+    /// application, address and title as [`Self::permits_text`] judges them, by the application
+    /// name, for a place has no bundle id.
+    #[must_use]
+    pub fn permits_place(&self, place: &str) -> bool {
+        let place = Place::parse(place);
+        let host = (!place.private)
+            .then(|| place.address.map(site_of))
+            .flatten();
+        self.judge(&Window {
+            bundle_id: "",
+            application: place.application,
+            host: host.as_deref(),
+            titles: [Some(place.title), None],
+        })
+    }
+
+    /// The one rule the read gate and the forgetting share.
+    fn judge(&self, window: &Window<'_>) -> bool {
+        if never_read(window.bundle_id) {
+            return false;
+        }
+        let browser = if window.bundle_id.is_empty() {
+            Browser::from_name(window.application)
+        } else {
+            Browser::from_bundle_id(window.bundle_id)
+        };
+        let entry = if browser.is_some() {
+            let Some(host) = window.host.filter(|host| !host.is_empty()) else {
                 return false;
             };
-            let host = site_of(&tab.url);
-            let entry = self.hosts.iter().find(|e| !host.is_empty() && e.id == host);
-            (
-                entry,
-                [Some(tab.title.as_str()), reading.window_title.as_deref()],
-            )
-        } else {
-            let entry = self
-                .apps
-                .iter()
-                .find(|e| e.id.eq_ignore_ascii_case(&app.bundle_id));
-            (
-                entry,
-                [
-                    reading.window_title.as_deref(),
-                    reading.tab.as_ref().map(|tab| tab.title.as_str()),
-                ],
-            )
-        };
-        let Some(entry) = entry.filter(|e| e.on) else {
-            return false;
-        };
-        entry.chats.is_empty()
-            || entry.chats.iter().any(|chat| {
-                let chat = chat.to_lowercase();
-                titles
-                    .iter()
-                    .flatten()
-                    .any(|title| title.to_lowercase().contains(&chat))
+            self.hosts.iter().find(|e| e.id == host)
+        } else if window.bundle_id.is_empty() {
+            self.apps.iter().find(|e| {
+                !window.application.is_empty() && e.name.eq_ignore_ascii_case(window.application)
             })
+        } else {
+            self.app(window.bundle_id)
+        };
+        entry.is_none_or(|entry| {
+            entry.on
+                && (entry.chats.is_empty()
+                    || entry.chats.iter().any(|chat| {
+                        let chat = chat.to_lowercase();
+                        window
+                            .titles
+                            .iter()
+                            .flatten()
+                            .any(|title| title.to_lowercase().contains(&chat))
+                    }))
+        })
+    }
+
+    /// Whether the chat's tools may use the application `bundle_id`: it is not switched off.
+    /// Chrome and Safari count as on here: the tools judge them by the tab, with [`Self::permits`].
+    /// The chats of the application narrow the tools by window, see [`Self::app_chats`].
+    #[must_use]
+    pub fn permits_app(&self, bundle_id: &str) -> bool {
+        !never_read(bundle_id)
+            && (Browser::from_bundle_id(bundle_id).is_some()
+                || self.app(bundle_id).is_none_or(|e| e.on))
+    }
+
+    /// The chats typed for the application `bundle_id`; with none, every window is read.
+    #[must_use]
+    pub fn app_chats(&self, bundle_id: &str) -> Vec<String> {
+        self.app(bundle_id)
+            .map(|entry| entry.chats.clone())
+            .unwrap_or_default()
     }
 
     /// The `reads` part of the settings answer: every entry of the lists, and every application
-    /// and host in `seen` that they lack, off.
+    /// and host in `seen` that they lack, on.
     #[must_use]
     pub fn answer(&self, seen: &Seen) -> Value {
         let mut apps = self.apps.clone();
@@ -235,6 +339,83 @@ impl Allowed {
                 "host": e.id, "on": e.on, "chats": e.chats,
             })).collect::<Vec<_>>(),
         })
+    }
+}
+
+/// Ends the place of a private window.
+pub const PRIVATE_NOTE: &str = " (private window)";
+
+/// A window as the lists judge it.
+struct Window<'a> {
+    /// Empty when only the application name is known.
+    bundle_id: &'a str,
+    application: &'a str,
+    /// The host of the open tab; none with no address, or in a private window.
+    host: Option<&'a str>,
+    /// The titles a chat is looked for in.
+    titles: [Option<&'a str>; 2],
+}
+
+/// A place as `place_of` writes it: `Application, "title" <address> (private window)`, each part
+/// left out when it is empty.
+struct Place<'a> {
+    application: &'a str,
+    title: &'a str,
+    address: Option<&'a str>,
+    private: bool,
+}
+
+impl<'a> Place<'a> {
+    fn parse(place: &'a str) -> Self {
+        let place = place.trim();
+        let (rest, private) = match place.strip_suffix(PRIVATE_NOTE) {
+            Some(rest) => (rest, true),
+            None => (place, false),
+        };
+        let (rest, address) = match rest
+            .strip_suffix('>')
+            .and_then(|r| r.rfind('<').map(|at| (&r[..at], &r[at + 1..])))
+        {
+            Some((rest, address)) => (rest.trim_end(), Some(address)),
+            None => (rest, None),
+        };
+        let (application, title) = match rest.strip_suffix('"') {
+            Some(quoted) if quoted.starts_with('"') => ("", &quoted[1..]),
+            Some(quoted) => quoted
+                .split_once(", \"")
+                .map_or((rest, ""), |(application, title)| (application, title)),
+            None => (rest, ""),
+        };
+        Self {
+            application,
+            title,
+            address,
+            private,
+        }
+    }
+}
+
+/// What the chat's tools ask of the lists.
+pub trait Reads {
+    /// See [`Allowed::permits`].
+    fn permits(&self, reading: &Reading) -> bool;
+    /// See [`Allowed::permits_app`].
+    fn permits_app(&self, bundle_id: &str) -> bool;
+    /// See [`Allowed::app_chats`].
+    fn app_chats(&self, bundle_id: &str) -> Vec<String>;
+}
+
+impl Reads for Allowed {
+    fn permits(&self, reading: &Reading) -> bool {
+        Allowed::permits(self, reading)
+    }
+
+    fn permits_app(&self, bundle_id: &str) -> bool {
+        Allowed::permits_app(self, bundle_id)
+    }
+
+    fn app_chats(&self, bundle_id: &str) -> Vec<String> {
+        Allowed::app_chats(self, bundle_id)
     }
 }
 
@@ -275,7 +456,12 @@ pub fn seen(dir: &Path, now: SystemTime) -> Seen {
             if epoch(&line.until).is_none_or(|until| until < since) {
                 continue;
             }
-            let Some(app) = &line.reading.app else {
+            let Some(app) = line
+                .reading
+                .app
+                .as_ref()
+                .filter(|a| !never_read(&a.bundle_id))
+            else {
                 continue;
             };
             if Browser::from_bundle_id(&app.bundle_id).is_some() {
@@ -297,4 +483,336 @@ pub fn seen(dir: &Path, now: SystemTime) -> Seen {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen::{App, Tab};
+
+    fn lists(json: &str) -> Allowed {
+        Allowed::default()
+            .changed(&serde_json::from_str(json).unwrap())
+            .unwrap()
+    }
+
+    fn read(application: &str, bundle_id: &str, title: &str, address: Option<&str>) -> ScreenText {
+        ScreenText {
+            time: "2026-12-05T10:00:00Z".into(),
+            application: application.into(),
+            bundle_id: bundle_id.into(),
+            title: title.into(),
+            address: address.map(Into::into),
+            private: false,
+            text: "text".into(),
+        }
+    }
+
+    const LISTS: &str = r#"{
+        "apps":[
+            {"bundle_id":"test.Notes","name":"Notes","on":true},
+            {"bundle_id":"test.Mail","name":"Mail","on":false},
+            {"bundle_id":"test.Zulip","name":"Zulip","on":true,"chats":["Ann"]}],
+        "hosts":[
+            {"host":"a.example","on":true},
+            {"host":"b.example","on":false},
+            {"host":"c.example","on":true,"chats":["Plan"]}]}"#;
+
+    #[test]
+    fn a_record_is_read_unless_its_bundle_id_or_when_it_has_none_its_name_is_switched_off() {
+        let allowed = lists(LISTS);
+        for (application, bundle_id, expected) in [
+            ("Notes", "test.Notes", true),
+            ("Anything", "test.notes", true),
+            ("Notes", "", true),
+            ("NOTES", "", true),
+            ("Mail", "test.Mail", false),
+            ("Mail", "", false),
+            ("Chess", "test.Chess", true),
+            ("Chess", "", true),
+            // The bundle id decides when there is one, whatever the name says.
+            ("Notes", "test.Mail", false),
+            ("Mail", "test.Chess", true),
+            ("", "", true),
+        ] {
+            assert_eq!(
+                allowed.permits_text(&read(application, bundle_id, "", None)),
+                expected,
+                "{application} {bundle_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn system_prompts_and_the_app_itself_are_never_read() {
+        let allowed = Allowed::default();
+        for bundle_id in [
+            "com.apple.loginwindow",
+            "com.apple.SecurityAgent",
+            "COM.APPLE.screensaver.engine",
+            "com.apple.UserNotificationCenter",
+            "cf.construct.browser",
+        ] {
+            assert!(
+                !allowed.permits_text(&read("Any", bundle_id, "Title", None)),
+                "{bundle_id}"
+            );
+            assert!(!allowed.permits_app(bundle_id), "{bundle_id}");
+        }
+        assert!(allowed.permits_text(&read("Notes", "com.apple.Notes", "Title", None)));
+        assert!(allowed.permits_app("com.apple.Notes"));
+    }
+
+    #[test]
+    fn system_prompts_are_not_listed_as_seen() {
+        let dir = std::env::temp_dir().join(format!("construct-seen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = time::OffsetDateTime::now_utc();
+        let stamp = now
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let lines: Vec<String> = [
+            "com.apple.loginwindow",
+            "cf.construct.browser",
+            "test.Notes",
+        ]
+        .iter()
+        .map(|id| {
+            json!({
+                "time": stamp, "until": stamp, "samples": 1,
+                    "idle_seconds": 0, "call": false, "locked": false,
+                "app": {"name": id, "bundle_id": id},
+            })
+            .to_string()
+        })
+        .collect();
+        std::fs::write(dir.join("2026-01-01.jsonl"), lines.join("\n") + "\n").unwrap();
+        let found = seen(&dir, now.into());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            found.apps,
+            BTreeMap::from([("test.Notes".to_owned(), "test.Notes".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_browser_record_is_allowed_by_the_host_of_its_address_alone() {
+        let allowed = lists(LISTS);
+        for (application, bundle_id, address, private, expected) in [
+            (
+                "Safari",
+                "com.apple.Safari",
+                Some("https://a.example/x"),
+                false,
+                true,
+            ),
+            (
+                "Safari",
+                "com.apple.Safari",
+                Some("https://www.A.example/x"),
+                false,
+                true,
+            ),
+            (
+                "Google Chrome",
+                "",
+                Some("https://a.example/x"),
+                false,
+                true,
+            ),
+            ("Chrome", "", Some("https://a.example/x"), false, true),
+            ("Safari", "", Some("https://b.example/x"), false, false),
+            ("Safari", "", Some("https://d.example/x"), false, true),
+            ("Safari", "", None, false, false),
+            ("Safari", "", Some("about:blank"), false, false),
+            (
+                "Safari",
+                "com.apple.Safari",
+                Some("https://a.example/x"),
+                true,
+                false,
+            ),
+        ] {
+            let mut text = read(application, bundle_id, "", address);
+            text.private = private;
+            assert_eq!(
+                allowed.permits_text(&text),
+                expected,
+                "{application} {address:?} {private}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_of_an_application_with_typed_chats_needs_one_in_its_title() {
+        let allowed = lists(LISTS);
+        for (title, expected) in [
+            ("Ann", true),
+            ("with ANN", true),
+            ("Bob", false),
+            ("", false),
+        ] {
+            assert_eq!(
+                allowed.permits_text(&read("Zulip", "test.Zulip", title, None)),
+                expected,
+                "{title}"
+            );
+        }
+        let page = |title| read("Safari", "", title, Some("https://c.example/p"));
+        assert!(allowed.permits_text(&page("Q4 plan")));
+        assert!(!allowed.permits_text(&page("Notes")));
+    }
+
+    #[test]
+    fn a_place_is_judged_by_its_application_name_address_and_title() {
+        let allowed = lists(LISTS);
+        for (place, expected) in [
+            ("Notes", true),
+            (r#"Notes, "Shopping""#, true),
+            (r#"notes, "Shopping, with a ""#, true),
+            ("Mail", false),
+            (r#"Mail, "Inbox""#, false),
+            (r#"Chess, "Game""#, true),
+            (r#"Zulip, "Ann""#, true),
+            (r#"Zulip, "Bob""#, false),
+            ("Zulip", false),
+            (r#"Safari, "A" <https://a.example/x>"#, true),
+            (r#"Google Chrome, "A" <https://a.example/x>"#, true),
+            (r#"Safari, "A" <https://b.example/x>"#, false),
+            (r#"Safari, "Plan" <https://c.example/x>"#, true),
+            (r#"Safari, "Other" <https://c.example/x>"#, false),
+            (
+                r#"Safari, "A" <https://a.example/x> (private window)"#,
+                false,
+            ),
+            (r#"Safari, "A""#, false),
+            ("a window", true),
+        ] {
+            assert_eq!(allowed.permits_place(place), expected, "{place}");
+        }
+    }
+
+    #[test]
+    fn the_read_gate_and_the_forgetting_agree_on_every_window() {
+        let allowed = lists(LISTS);
+        let windows = [
+            ("Notes", "test.Notes", "Shopping", None, false),
+            ("Mail", "test.Mail", "Inbox", None, false),
+            ("Chess", "test.Chess", "Game", None, false),
+            (
+                "Safari",
+                "com.apple.Safari",
+                "D",
+                Some("https://d.example/x"),
+                false,
+            ),
+            ("Zulip", "test.Zulip", "Ann", None, false),
+            ("Zulip", "test.Zulip", "Bob", None, false),
+            (
+                "Safari",
+                "com.apple.Safari",
+                "A",
+                Some("https://a.example/x"),
+                false,
+            ),
+            (
+                "Safari",
+                "com.apple.Safari",
+                "A",
+                Some("https://b.example/x"),
+                false,
+            ),
+            (
+                "Safari",
+                "com.apple.Safari",
+                "A",
+                Some("https://a.example/x"),
+                true,
+            ),
+            (
+                "Google Chrome",
+                "com.google.Chrome",
+                "Plan",
+                Some("https://c.example/x"),
+                false,
+            ),
+            (
+                "Google Chrome",
+                "com.google.Chrome",
+                "Nope",
+                Some("https://c.example/x"),
+                false,
+            ),
+            ("Google Chrome", "com.google.Chrome", "A", None, false),
+        ];
+        for (name, bundle_id, title, address, private) in windows {
+            let reading = Reading {
+                app: Some(App {
+                    name: name.into(),
+                    bundle_id: bundle_id.into(),
+                }),
+                window_title: Some(title.into()),
+                tab: address.map(|url| Tab {
+                    title: title.into(),
+                    url: url.into(),
+                    private,
+                }),
+                ..Reading::default()
+            };
+            let mut text = read(name, bundle_id, title, address);
+            text.private = private;
+            assert_eq!(
+                allowed.permits(&reading),
+                allowed.permits_text(&text),
+                "{name} {title} {address:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tools_use_every_application_that_is_not_switched_off() {
+        let allowed = lists(LISTS);
+        assert!(allowed.permits_app("test.Notes"));
+        assert!(allowed.permits_app("test.Zulip"));
+        assert!(allowed.permits_app("test.Chess"));
+        assert!(!allowed.permits_app("TEST.mail"));
+        assert!(allowed.permits_app("com.google.Chrome"));
+        assert!(allowed.permits_app("com.apple.Safari"));
+    }
+
+    #[test]
+    fn an_entry_made_with_no_on_is_on() {
+        let allowed = lists(
+            r#"{"apps":[{"bundle_id":"test.Chess","chats":["Ann"]}],"hosts":[{"host":"d.example"}]}"#,
+        );
+        assert!(allowed.apps[0].on && allowed.hosts[0].on);
+    }
+
+    #[test]
+    fn the_answer_lists_what_was_seen_and_is_not_in_the_lists_as_on() {
+        let allowed = lists(LISTS);
+        let seen = Seen {
+            apps: BTreeMap::from([
+                ("test.Chess".to_owned(), "Chess".to_owned()),
+                ("test.mail".to_owned(), "Mail".to_owned()),
+            ]),
+            hosts: vec!["d.example".to_owned(), "b.example".to_owned()],
+        };
+        let answer = allowed.answer(&seen);
+        let on = |list: &str, key: &str, id: &str| {
+            answer[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e[key] == id)
+                .map(|e| e["on"].as_bool().unwrap())
+        };
+        assert_eq!(on("apps", "bundle_id", "test.Chess"), Some(true));
+        assert_eq!(on("apps", "bundle_id", "test.Mail"), Some(false));
+        assert_eq!(on("apps", "bundle_id", "test.mail"), None);
+        assert_eq!(on("hosts", "host", "d.example"), Some(true));
+        assert_eq!(on("hosts", "host", "b.example"), Some(false));
+        assert_eq!(answer["apps"].as_array().unwrap().len(), 4);
+    }
 }

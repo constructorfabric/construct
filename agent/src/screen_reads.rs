@@ -105,7 +105,7 @@ pub enum Outcome {
     Waiting,
     /// The window changed while it was being read: the text is let go.
     Changed,
-    /// The person has not allowed this window to be read: only its application is told.
+    /// The person switched this window off, or it has no tab address: only its application is told.
     NotAllowed,
     /// The screen is locked or the person is away.
     Absent,
@@ -370,7 +370,7 @@ impl ScreenReads {
     /// Reads the window and keeps the text; `reading` is what the signals said of it.
     fn read(&self, identity: &Identity, reading: &Reading) -> Outcome {
         let inner = &self.0;
-        // A window that is not allowed is not read at all, but the person is in it: the
+        // A window that is switched off is not read at all, but the person is in it: the
         // application is told, with no title, address or text, or held requests are never released.
         if !inner.settings.permits(reading) {
             return self.not_allowed(reading);

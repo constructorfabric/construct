@@ -431,6 +431,23 @@ fn a_switch_that_is_off_stores_none() {
 }
 
 #[test]
+fn a_system_prompt_is_never_read_with_no_entry_for_it() {
+    let rig = rig();
+    rig.signals.edit(|reading| {
+        reading.app = Some(App {
+            name: "SecurityAgent".to_owned(),
+            bundle_id: "com.apple.SecurityAgent".to_owned(),
+        });
+        reading.window_title = Some("Password".to_owned());
+    });
+    for second in 0..=10 {
+        assert_ne!(rig.step(second), Outcome::Stored, "second {second}");
+    }
+    assert!(rig.kept().is_empty());
+    assert_eq!(rig.window.reads(), 0);
+}
+
+#[test]
 fn a_missing_grant_stores_none_and_the_status_says_why() {
     let rig = rig();
     rig.signals.fail(Failure::NeedsPermission);
@@ -498,6 +515,16 @@ fn what_was_erased_is_forgotten_with_it() {
     rig.store.erase().unwrap();
     assert!(rig.kept().is_empty());
     // The same text is stored again: the memory of the last read went with the data.
+    assert_eq!(rig.stored_at(11, 40).len(), 1);
+}
+
+#[test]
+fn a_text_forgotten_by_the_lists_is_kept_again_when_read_again() {
+    let rig = rig();
+    assert_eq!(rig.stored_at(0, 10), vec![5]);
+    assert!(rig.store.forget(|_| false).unwrap() > 0);
+    assert!(rig.kept().is_empty());
+    // The same text is stored again: the memory of the last read went with the forgotten texts.
     assert_eq!(rig.stored_at(11, 40).len(), 1);
 }
 
@@ -714,9 +741,21 @@ fn told(rig: &Rig) -> Arc<Mutex<Vec<connectors::ScreenText>>> {
 }
 
 #[test]
-fn an_application_that_is_off_or_new_is_not_read_but_tells_its_presence() {
+fn an_application_with_no_entry_is_read() {
+    let rig = rig();
+    rig.signals.front("Zulip", "Chat");
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
+    assert_eq!(rig.kept().len(), 1);
+}
+
+#[test]
+fn an_application_that_is_switched_off_is_not_read_but_tells_its_presence() {
     let rig = rig();
     let told = told(&rig);
+    set(
+        &rig.settings,
+        r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","name":"Zulip","on":false}]}}"#,
+    );
     rig.signals.front("Zulip", "Chat");
     assert_eq!(read_after_hold(&rig), Outcome::NotAllowed);
     assert!(rig.window.reads() == 0 && rig.kept().is_empty());
@@ -729,22 +768,15 @@ fn an_application_that_is_off_or_new_is_not_read_but_tells_its_presence() {
         );
         assert!(told[0].title.is_empty() && told[0].text.is_empty() && told[0].address.is_none());
     }
+    // Switched on again, it is read.
     set(
         &rig.settings,
-        r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","name":"Zulip","on":true}]}}"#,
+        r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","on":true}]}}"#,
     );
     assert_eq!(rig.step(10), Outcome::Waiting);
     rig.signals.front("Zulip", "Chat 2");
     assert_eq!(read_after_hold(&rig), Outcome::Stored);
     assert_eq!(rig.kept().len(), 1);
-    // Switched off again, it is not read.
-    set(
-        &rig.settings,
-        r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","on":false}]}}"#,
-    );
-    rig.signals.front("Zulip", "Chat 3");
-    assert_eq!(rig.step(100), Outcome::Waiting);
-    assert_eq!(rig.step(105), Outcome::NotAllowed);
 }
 
 #[test]
@@ -753,10 +785,10 @@ fn chrome_is_read_by_the_host_of_its_tab_alone() {
     // The application switch of the browser does nothing.
     set(
         &rig.settings,
-        r#"{"reads":{"apps":[{"bundle_id":"com.google.Chrome","name":"Chrome","on":true}]}}"#,
+        r#"{"reads":{"apps":[{"bundle_id":"com.google.Chrome","name":"Chrome","on":false}]}}"#,
     );
     chrome(&rig, "https://google.com/search", "Search", false);
-    assert_eq!(read_after_hold(&rig), Outcome::NotAllowed);
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
     set(
         &rig.settings,
         r#"{"reads":{"hosts":[{"host":"youtrack.example.org","on":true},{"host":"google.com","on":false}]}}"#,
@@ -823,7 +855,7 @@ fn a_title_must_hold_a_typed_chat_when_there_is_one() {
 }
 
 #[test]
-fn the_answer_lists_what_was_in_front_lately_off_and_keeps_what_was_set() {
+fn the_answer_lists_what_was_in_front_lately_on_and_keeps_what_was_set() {
     let rig = rig();
     let dir = rig.dirs.0.join("data").join("records").join("screen");
     fs::create_dir_all(&dir).unwrap();
@@ -903,7 +935,7 @@ fn the_answer_lists_what_was_in_front_lately_off_and_keeps_what_was_set() {
         .unwrap();
     assert_eq!(
         (zulip["on"].as_bool(), zulip["name"].as_str()),
-        (Some(false), Some("Zulip"))
+        (Some(true), Some("Zulip"))
     );
     assert!(!ids.contains(&"old.app") && !ids.contains(&"com.google.Chrome"));
     assert!(
@@ -919,5 +951,5 @@ fn the_answer_lists_what_was_in_front_lately_off_and_keeps_what_was_set() {
         .iter()
         .map(|h| (h["host"].as_str().unwrap(), h["on"].as_bool().unwrap()))
         .collect();
-    assert_eq!(hosts, [("example.org", false)]);
+    assert_eq!(hosts, [("example.org", true)]);
 }

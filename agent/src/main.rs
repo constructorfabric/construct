@@ -259,7 +259,16 @@ fn run() -> std::io::Result<()> {
     // The tools for the other apps open on this computer, where the system has a reader for them:
     // the chat on the model API has them in its list, and the chat on Claude Code reaches the same
     // tools, and the Time tracker's, through the agent's socket (`chat-tools`, `chat-tool-call`).
-    let os_tools = construct_agent::ax_tools::host_tools();
+    let permit = settings.as_ref().map(|settings| {
+        construct_agent::ax_tools::permit(settings.clone(), |browser| {
+            construct_agent::browser_tabs::read_tab(
+                &construct_agent::browser_tabs::Osascript,
+                browser,
+                std::time::Instant::now() + construct_agent::browser_tabs::CALL_LIMIT,
+            )
+        })
+    });
+    let os_tools = construct_agent::ax_tools::host_tools(permit);
     // The socket is open to every program of the person, and these tools act in their other apps:
     // the socket serves them to the app's own server of the chat on Claude Code alone (a token that
     // only it is started with), and only while the chat runs on Claude Code.
@@ -370,6 +379,11 @@ fn run() -> std::io::Result<()> {
     // Every text kept from a window goes to the suggester, whole, as a chat message does.
     if let (Some(texts), Some(suggest)) = (&screen_texts, &suggest) {
         texts.set_observer(suggest.screen_text_observer());
+    }
+    // What the person no longer allows to be read is forgotten: now, for what was kept before the
+    // lists existed, and at every change of them.
+    if let Some(settings) = &settings {
+        construct_agent::forget::keep_forgetting(settings, screen_texts.clone(), suggest.clone());
     }
     let server = match (&settings, &screen_texts) {
         (Some(settings), Some(store)) => {

@@ -67,6 +67,22 @@ impl Browser {
             .find(|b| b.bundle_id().eq_ignore_ascii_case(bundle_id))
     }
 
+    /// The browser an application name belongs to, case ignored: the names the screen samples
+    /// carry when there is no bundle id.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|b| b.names().iter().any(|n| n.eq_ignore_ascii_case(name)))
+    }
+
+    fn names(self) -> &'static [&'static str] {
+        match self {
+            Browser::Chrome => &["Google Chrome", "Chrome"],
+            Browser::Safari => &["Safari"],
+        }
+    }
+
     #[must_use]
     pub fn bundle_id(self) -> &'static str {
         match self {

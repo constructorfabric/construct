@@ -15,6 +15,7 @@ use connectors::{Author, Role, SCREEN_TEXT, ScreenText, Turn};
 use construct_agent::activity::label::{Answer, Ask};
 use construct_agent::erase::{OwnStore, OwnStores};
 use construct_agent::follow;
+use construct_agent::forget::keep_forgetting;
 use construct_agent::ipc::{Server, request as socket_request};
 use construct_agent::screen_text::ScreenTexts;
 use construct_agent::settings::{Settings, Update};
@@ -2635,4 +2636,100 @@ async fn erasing_the_memory_forgets_the_places_the_person_was_in() {
     let outcome = rig.suggest.pass().await;
     assert_eq!(outcome.released, 0);
     assert_eq!(rig.suggest.store().held_ones().len(), 1);
+}
+
+// What is no longer allowed to be read is forgotten.
+
+const ZULIP_AND_SLACK: &str = r#"{"reads":{"apps":[
+    {"bundle_id":"test.Zulip","name":"Zulip","on":true},
+    {"bundle_id":"test.Slack","name":"Slack","on":true}]}}"#;
+const ZULIP_OFF: &str = r#"{"reads":{"apps":[{"bundle_id":"test.Zulip","on":false}]}}"#;
+
+#[tokio::test]
+async fn a_queued_window_text_from_a_place_switched_off_is_dropped() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.settings
+        .apply(Update::parse(ZULIP_AND_SLACK).unwrap())
+        .unwrap();
+    keep_forgetting(&rig.settings, None, Some(rig.suggest.clone()));
+    rig.suggest
+        .offer_window(&window("Zulip", "Presentation", 3, ASK));
+    rig.suggest.offer_window(&window("Slack", "Anna", 2, ASK));
+    rig.settings
+        .apply(Update::parse(ZULIP_OFF).unwrap())
+        .unwrap();
+    rig.fake.says(&json!({}));
+    rig.suggest.pass().await;
+    assert_eq!(rig.fake.calls(), 1);
+    let asked = rig.fake.asked.lock().unwrap()[0].clone();
+    assert!(asked.contains("window text, Slack"), "{asked}");
+    assert!(!asked.contains("Zulip"), "{asked}");
+}
+
+#[tokio::test]
+async fn an_open_and_a_held_suggestion_seen_in_a_place_switched_off_are_dismissed() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.settings
+        .apply(Update::parse(ZULIP_AND_SLACK).unwrap())
+        .unwrap();
+    let subjects = [
+        "the Q3 numbers",
+        "the hiring plan",
+        "the audit notes",
+        "the launch deck",
+    ];
+    let places = [
+        ("Zulip", "Presentation"),
+        ("Zulip", "Standup"),
+        ("Slack", "Anna"),
+        ("Slack", "Ben"),
+    ];
+    let mut items = Vec::new();
+    for (n, (subject, (application, title))) in subjects.iter().zip(places).enumerate() {
+        rig.suggest.offer_window(&window(
+            application,
+            title,
+            4,
+            &format!("Anna asks: can you send me {subject} by Friday?"),
+        ));
+        items.push(request(
+            n,
+            "Anna",
+            &format!("Send {subject}"),
+            &format!("send me {subject}"),
+        ));
+    }
+    rig.fake.says(&json!({ "suggestions": items }));
+    assert_eq!(rig.suggest.pass().await.held, 4);
+    // The first place of each application is shown; the second is held.
+    let store = rig.suggest.store();
+    for held in store.held_ones() {
+        if held.session.contains("Presentation") || held.session.contains("Anna") {
+            assert!(store.release(store.epoch(), &held.id).unwrap());
+        }
+    }
+    assert_eq!((store.open_ones().len(), store.held_ones().len()), (2, 2));
+
+    keep_forgetting(&rig.settings, None, Some(rig.suggest.clone()));
+    assert_eq!((store.open_ones().len(), store.held_ones().len()), (2, 2));
+    rig.settings
+        .apply(Update::parse(ZULIP_OFF).unwrap())
+        .unwrap();
+
+    let state_of = |place: &str| {
+        store
+            .all()
+            .into_iter()
+            .find(|s| s.session.contains(place))
+            .unwrap()
+            .state
+    };
+    assert_eq!(state_of("Presentation"), State::Dismissed);
+    assert_eq!(state_of("Standup"), State::Dismissed);
+    assert_eq!(state_of("Anna"), State::Open);
+    assert_eq!(state_of("Ben"), State::Held);
+    assert!(rig.suggest.list_line().contains("Anna"));
+    assert!(!rig.suggest.list_line().contains("Presentation"));
 }

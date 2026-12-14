@@ -633,6 +633,27 @@ impl Suggester {
         })
     }
 
+    /// Forgets what came from the windows that may no longer be read: the queued texts, the
+    /// places the person was last in, and the open and held suggestions seen there, which are
+    /// dismissed.
+    pub fn forget_unallowed_places(&self) {
+        let inner = &self.inner;
+        let permits = |place: &str| inner.settings.permits_place(place);
+        lock(&inner.queue).retain(|r| r.turn.tool != SCREEN_TEXT || permits(&r.turn.session));
+        lock(&inner.presence).retain(|(place, _)| permits(place));
+        let epoch = inner.store.epoch();
+        for open in inner.store.open_ones() {
+            if open.source == SCREEN_TEXT && !permits(&open.session) {
+                let _ = self.settle(&open.id, State::Dismissed);
+            }
+        }
+        for held in inner.store.held_ones() {
+            if held.source == SCREEN_TEXT && !permits(&held.session) {
+                let _ = inner.store.dismiss_held(epoch, &held.id);
+            }
+        }
+    }
+
     /// The observer to give the store of the window texts.
     #[must_use]
     pub fn screen_text_observer(&self) -> crate::screen_text::Observer {
@@ -3024,7 +3045,7 @@ fn place_of(read: &ScreenText) -> String {
         let _ = write!(place, " <{}>", clip(&address, 200));
     }
     if read.private {
-        place.push_str(" (private window)");
+        place.push_str(crate::allowed::PRIVATE_NOTE);
     }
     if place.trim().is_empty() {
         "a window".to_owned()
