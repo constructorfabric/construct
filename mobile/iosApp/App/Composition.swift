@@ -55,6 +55,7 @@ final class Composition: ObservableObject {
             Self.seed(store, continuableChats: continuableChats)
             defaults.set(true, forKey: "sampleCopySeeded")
         }
+        Self.exampleMemory(store)
         copy = store
         syncRecord = Self.record(store)
         construct = Self.construct(store: store, settings: settings)
@@ -77,6 +78,16 @@ final class Composition: ObservableObject {
         syncer = sync.syncer
         syncTiming = sync.timing
         network.start(queue: DispatchQueue(label: "Construct network"))
+    }
+
+    /// A design review asks a debug build for the Memory tab with the data of the design prototype
+    /// (`--example-memory`). Its days are counted from now, so it is written over the profile at each launch that asks.
+    private static func exampleMemory(_ store: CopyStore) {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--example-memory") {
+            store.useExampleMemory()
+        }
+        #endif
     }
 
     /// The sample copy, and with it the chat of the computer a UI test asked for (and its fork, for "fork").

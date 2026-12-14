@@ -30,6 +30,13 @@ fun CopyStore.seedWithSampleData(): Boolean {
     return true
 }
 
+/**
+ * Writes the example profile of the mobile design prototype over the copy's profile, so a debug build can show the
+ * Memory tab with the prototype's data for a design review. Its days are counted from now, so it is written afresh at
+ * each launch that asks for it.
+ */
+fun CopyStore.useExampleMemory() = saveFacts(FakeConstruct.exampleProfile())
+
 /** The ids of the chats [seedSampleContinuableChats] adds: the chat core takes only a UUID, and `c1` is not one. */
 const val SAMPLE_COMPUTER_CHAT = "6f1f2c5e-3a7b-4c1d-9e2a-5b8d7c4a1e01"
 const val SAMPLE_CONTINUED_CHAT = "6f1f2c5e-3a7b-4c1d-9e2a-5b8d7c4a1e02"

@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -197,7 +198,7 @@ class FakeConstruct(
      * profile and no Time tracker yet, so the Memory page lists every work thing and marks none of them.
      */
     fun useExampleProfile() {
-        stored.value = MemorySample.profile(Clock.System.now())
+        stored.value = exampleProfile()
         trackerSent = false
     }
 
@@ -274,6 +275,12 @@ class FakeConstruct(
 
     companion object {
         const val ANSWER_RUNNING = "an answer is running"
+
+        /**
+         * The example profile with the data of the mobile design prototype, as it stands now: for the screenshot tours
+         * and the design reviews of the debug builds, which can also write it into the phone's copy.
+         */
+        fun exampleProfile(): MemoryFacts = MemorySample.profile(Clock.System.now(), TimeZone.currentSystemDefault())
 
         /** The profile's version the fake reports until everything is erased. */
         const val FACTS_VERSION = 3L

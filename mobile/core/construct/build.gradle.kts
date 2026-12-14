@@ -32,6 +32,7 @@ kotlin {
         commonMain.dependencies {
             api(project(":core:model"))
             api(libs.coroutines.core)
+            implementation(libs.datetime)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

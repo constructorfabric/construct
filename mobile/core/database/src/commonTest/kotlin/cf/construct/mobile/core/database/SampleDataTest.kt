@@ -36,6 +36,20 @@ class SampleDataTest {
     }
 
     @Test
+    fun theExampleMemoryReplacesTheSeededProfile() {
+        store.seedWithSampleData()
+
+        store.useExampleMemory()
+
+        val example = FakeConstruct.exampleProfile()
+        val copy = store.facts()
+        assertEquals(example.version, copy.version)
+        assertEquals(example.facts.map { it.factId }.toSet(), copy.facts.map { it.factId }.toSet())
+        assertEquals(example.links.size, copy.links.size)
+        assertEquals(example.learned.toSet(), copy.learned.toSet())
+    }
+
+    @Test
     fun seedingTwiceChangesNothing() {
         store.seedWithSampleData()
 
