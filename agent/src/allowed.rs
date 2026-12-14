@@ -27,6 +27,23 @@ const MAX_ENTRIES: usize = 1000;
 const MAX_CHATS: usize = 100;
 const MAX_TEXT: usize = 200;
 
+/// The bundle ids of the system processes and of this app, which are never listed and never read,
+/// whatever the lists say: the login and lock screen, the password and keychain prompts, the screen
+/// saver, the system alerts, and Construct's own windows.
+const NEVER_READ: [&str; 5] = [
+    "com.apple.loginwindow",
+    "com.apple.SecurityAgent",
+    "com.apple.ScreenSaver.Engine",
+    "com.apple.UserNotificationCenter",
+    "cf.construct.browser",
+];
+
+fn never_read(bundle_id: &str) -> bool {
+    NEVER_READ
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case(bundle_id))
+}
+
 /// One application or website the person has made a choice about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -185,6 +202,9 @@ impl Allowed {
         let Some(app) = &reading.app else {
             return false;
         };
+        if never_read(&app.bundle_id) {
+            return false;
+        }
         let (entry, titles) = if Browser::from_bundle_id(&app.bundle_id).is_some() {
             let Some(tab) = reading.tab.as_ref().filter(|tab| !tab.private) else {
                 return false;
@@ -224,7 +244,9 @@ impl Allowed {
     /// The chats of the application narrow the tools by window, see [`Self::app_chats`].
     #[must_use]
     pub fn permits_app(&self, bundle_id: &str) -> bool {
-        Browser::from_bundle_id(bundle_id).is_some() || self.app(bundle_id).is_none_or(|e| e.on)
+        !never_read(bundle_id)
+            && (Browser::from_bundle_id(bundle_id).is_some()
+                || self.app(bundle_id).is_none_or(|e| e.on))
     }
 
     /// The chats typed for the application `bundle_id`; with none, every window is read.
@@ -333,7 +355,12 @@ pub fn seen(dir: &Path, now: SystemTime) -> Seen {
             if epoch(&line.until).is_none_or(|until| until < since) {
                 continue;
             }
-            let Some(app) = &line.reading.app else {
+            let Some(app) = line
+                .reading
+                .app
+                .as_ref()
+                .filter(|a| !never_read(&a.bundle_id))
+            else {
                 continue;
             };
             if Browser::from_bundle_id(&app.bundle_id).is_some() {
@@ -409,6 +436,59 @@ mod tests {
             );
         }
         assert!(!Allowed::default().permits(&Reading::default()));
+    }
+
+    #[test]
+    fn system_prompts_and_the_app_itself_are_never_read() {
+        let allowed = Allowed::default();
+        for bundle_id in [
+            "com.apple.loginwindow",
+            "com.apple.SecurityAgent",
+            "COM.APPLE.screensaver.engine",
+            "com.apple.UserNotificationCenter",
+            "cf.construct.browser",
+        ] {
+            assert!(
+                !allowed.permits(&window(bundle_id, "Title", None)),
+                "{bundle_id}"
+            );
+            assert!(!allowed.permits_app(bundle_id), "{bundle_id}");
+        }
+        assert!(allowed.permits(&window("com.apple.Notes", "Title", None)));
+        assert!(allowed.permits_app("com.apple.Notes"));
+    }
+
+    #[test]
+    fn system_prompts_are_not_listed_as_seen() {
+        let dir = std::env::temp_dir().join(format!("construct-seen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = time::OffsetDateTime::now_utc();
+        let stamp = now
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let lines: Vec<String> = [
+            "com.apple.loginwindow",
+            "cf.construct.browser",
+            "test.Notes",
+        ]
+        .iter()
+        .map(|id| {
+            json!({
+                "time": stamp, "until": stamp, "samples": 1,
+                    "idle_seconds": 0, "call": false, "locked": false,
+                "app": {"name": id, "bundle_id": id},
+            })
+            .to_string()
+        })
+        .collect();
+        std::fs::write(dir.join("2026-01-01.jsonl"), lines.join("\n") + "\n").unwrap();
+        let found = seen(&dir, now.into());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            found.apps,
+            BTreeMap::from([("test.Notes".to_owned(), "test.Notes".to_owned())])
+        );
     }
 
     #[test]

@@ -431,6 +431,23 @@ fn a_switch_that_is_off_stores_none() {
 }
 
 #[test]
+fn a_system_prompt_is_never_read_with_no_entry_for_it() {
+    let rig = rig();
+    rig.signals.edit(|reading| {
+        reading.app = Some(App {
+            name: "SecurityAgent".to_owned(),
+            bundle_id: "com.apple.SecurityAgent".to_owned(),
+        });
+        reading.window_title = Some("Password".to_owned());
+    });
+    for second in 0..=10 {
+        assert_ne!(rig.step(second), Outcome::Stored, "second {second}");
+    }
+    assert!(rig.kept().is_empty());
+    assert_eq!(rig.window.reads(), 0);
+}
+
+#[test]
 fn a_missing_grant_stores_none_and_the_status_says_why() {
     let rig = rig();
     rig.signals.fail(Failure::NeedsPermission);
