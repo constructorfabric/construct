@@ -221,10 +221,18 @@ impl Allowed {
 
     /// Whether the chat's tools may use the application `bundle_id`: it is not switched off.
     /// Chrome and Safari count as on here: the tools judge them by the tab, with [`Self::permits`].
-    /// Chats do not narrow the tools.
+    /// The chats of the application narrow the tools by window, see [`Self::app_chats`].
     #[must_use]
     pub fn permits_app(&self, bundle_id: &str) -> bool {
         Browser::from_bundle_id(bundle_id).is_some() || self.app(bundle_id).is_none_or(|e| e.on)
+    }
+
+    /// The chats typed for the application `bundle_id`; with none, every window is read.
+    #[must_use]
+    pub fn app_chats(&self, bundle_id: &str) -> Vec<String> {
+        self.app(bundle_id)
+            .map(|entry| entry.chats.clone())
+            .unwrap_or_default()
     }
 
     /// The `reads` part of the settings answer: every entry of the lists, and every application
@@ -270,6 +278,8 @@ pub trait Reads {
     fn permits(&self, reading: &Reading) -> bool;
     /// See [`Allowed::permits_app`].
     fn permits_app(&self, bundle_id: &str) -> bool;
+    /// See [`Allowed::app_chats`].
+    fn app_chats(&self, bundle_id: &str) -> Vec<String>;
 }
 
 impl Reads for Allowed {
@@ -279,6 +289,10 @@ impl Reads for Allowed {
 
     fn permits_app(&self, bundle_id: &str) -> bool {
         Allowed::permits_app(self, bundle_id)
+    }
+
+    fn app_chats(&self, bundle_id: &str) -> Vec<String> {
+        Allowed::app_chats(self, bundle_id)
     }
 }
 

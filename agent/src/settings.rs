@@ -781,6 +781,10 @@ impl Reads for Settings {
     fn permits_app(&self, bundle_id: &str) -> bool {
         Settings::permits_app(self, bundle_id)
     }
+
+    fn app_chats(&self, bundle_id: &str) -> Vec<String> {
+        self.lock().reads.app_chats(bundle_id)
+    }
 }
 
 /// Whether the `settings-get` answer `answer` says collection is on, as [`Settings::collection_on`]

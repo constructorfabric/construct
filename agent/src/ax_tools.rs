@@ -22,9 +22,10 @@
 //! - Who may use the tools is the system's own grant: with no Accessibility access every tool
 //!   answers with the plain reason and where the person gives it ([`NO_GRANT`]).
 //! - An app the person switched off under Settings, Collection, Apps and websites is left out of
-//!   the listing, and a read or an action on it answers with a plain refusal ([`Permit`]). Chrome
-//!   and Safari are judged by the website of the open tab of their front window, by the rule the
-//!   window reads use; a tab that cannot be read is not read ([`permit`]).
+//!   the listing, and a read or an action on it answers with a plain refusal ([`Permit`]). An app
+//!   with typed chats is listed with, and read in, only the windows whose title holds one of them,
+//!   by the rule the window reads use. Chrome and Safari are judged by the website of the open tab
+//!   of their front window, by the same rule; a tab that cannot be read is not read ([`permit`]).
 //!
 //! A ref is `e<generation>.<number>`. Each listing and each read opens a new generation and hands
 //! out refs of it; the last [`KEEP_GENERATIONS`] are kept, so the refs of one window stay good
@@ -89,7 +90,9 @@ const SWITCHED_OFF: &str = "is switched off in Settings, Collection, Apps and we
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
 
 /// Whether the person lets the tools use an app: nothing, or the plain refusal the model relays.
-pub type Permit = Arc<dyn Fn(&AppInfo) -> Result<(), String> + Send + Sync>;
+/// With the title of a window, the window is judged too: an app with typed chats is read only in
+/// a window that holds one of them. With none, the app as a whole.
+pub type Permit = Arc<dyn Fn(&AppInfo, Option<&str>) -> Result<(), String> + Send + Sync>;
 
 /// What a tool says of something that is switched off.
 fn switched_off(what: &str) -> String {
@@ -98,18 +101,38 @@ fn switched_off(what: &str) -> String {
 
 /// The [`Permit`] of the settings' lists `reads`. Chrome and Safari are judged by the tab that
 /// `open_tab` gives for the front window of the browser, with the rule of the window reads; any
-/// other app by its own switch.
+/// other app by its own switch, and by the title of the window when it has typed chats.
 pub fn permit<R, T>(reads: R, open_tab: T) -> Permit
 where
     R: Reads + Send + Sync + 'static,
     T: Fn(Browser) -> TabRead + Send + Sync + 'static,
 {
-    Arc::new(move |app| {
+    Arc::new(move |app, window| {
         let Some(browser) = Browser::from_bundle_id(&app.bundle_id) else {
-            return if reads.permits_app(&app.bundle_id) {
+            if !reads.permits_app(&app.bundle_id) {
+                return Err(switched_off(&app.name));
+            }
+            let chats = reads.app_chats(&app.bundle_id);
+            let Some(title) = window.filter(|_| !chats.is_empty()) else {
+                return Ok(());
+            };
+            let reading = Reading {
+                app: Some(App {
+                    name: app.name.clone(),
+                    bundle_id: app.bundle_id.clone(),
+                }),
+                window_title: Some(title.to_owned()),
+                ..Reading::default()
+            };
+            return if reads.permits(&reading) {
                 Ok(())
             } else {
-                Err(switched_off(&app.name))
+                Err(format!(
+                    "In {} Construct reads only the chats {}: this window is not one of them. \
+                     Add the chat in Settings, Collection, Apps and websites to let Construct read it.",
+                    app.name,
+                    chats.join(", ")
+                ))
             };
         };
         let label = browser.label();
@@ -397,9 +420,19 @@ struct Generation<E> {
     items: Vec<Entry<E>>,
 }
 
-/// One element of a generation: the process it belongs to, and what it was.
+/// One element of a generation: the process it belongs to, the title of the window it is in, and
+/// what it was.
 struct Entry<E> {
     pid: i32,
+    window: Arc<str>,
+    element: E,
+    seen: Seen,
+}
+
+/// What a ref names.
+struct Held<E> {
+    pid: i32,
+    window: Arc<str>,
     element: E,
     seen: Seen,
 }
@@ -429,18 +462,23 @@ impl<E: Clone> Registry<E> {
         number
     }
 
-    /// The ref of `element` of the process `pid`, which was `seen`, in the open generation, `None`
-    /// when the generation holds [`MAX_REFS`] already.
-    fn add(&mut self, pid: i32, element: E, seen: Seen) -> Option<String> {
+    /// The ref of `element` of the process `pid`, in the window titled `window`, which was `seen`,
+    /// in the open generation, `None` when the generation holds [`MAX_REFS`] already.
+    fn add(&mut self, pid: i32, window: Arc<str>, element: E, seen: Seen) -> Option<String> {
         let open = self.kept.back_mut()?;
         if open.items.len() >= MAX_REFS {
             return None;
         }
-        open.items.push(Entry { pid, element, seen });
+        open.items.push(Entry {
+            pid,
+            window,
+            element,
+            seen,
+        });
         Some(format!("e{}.{}", base36(open.number), open.items.len()))
     }
 
-    fn get(&self, reference: &str) -> Result<(i32, E, Seen), Lookup> {
+    fn get(&self, reference: &str) -> Result<Held<E>, Lookup> {
         let (generation, number) = parse_ref(reference).ok_or(Lookup::NotARef)?;
         let kept = self
             .kept
@@ -448,7 +486,12 @@ impl<E: Clone> Registry<E> {
             .find(|kept| kept.number == generation)
             .ok_or(Lookup::Stale)?;
         let entry = kept.items.get(number - 1).ok_or(Lookup::NotARef)?;
-        Ok((entry.pid, entry.element.clone(), entry.seen.clone()))
+        Ok(Held {
+            pid: entry.pid,
+            window: entry.window.clone(),
+            element: entry.element.clone(),
+            seen: entry.seen.clone(),
+        })
     }
 }
 
@@ -523,17 +566,21 @@ impl<B: Backend> Reader<B> {
         self
     }
 
-    /// The refusal for `app`, when the person does not let the tools use it.
-    fn refusal(&self, app: &AppInfo) -> Option<String> {
-        self.permit.as_ref().and_then(|permit| permit(app).err())
+    /// The refusal for `app`, or for its window titled `window`, when the person does not let the
+    /// tools use it.
+    fn refusal(&self, app: &AppInfo, window: Option<&str>) -> Option<String> {
+        self.permit
+            .as_ref()
+            .and_then(|permit| permit(app, window).err())
     }
 
-    /// The refusal for the app `pid` when it is switched off. An app that is not listed (it quit)
-    /// has no name to refuse by; the action on it fails as gone.
-    fn refused(&self, pid: i32) -> Result<(), String> {
+    /// The refusal for the window titled `window` of the app `pid` when the app is switched off or
+    /// the window is not one of its typed chats. An app that is not listed (it quit) has no name to
+    /// refuse by; the action on it fails as gone.
+    fn refused(&self, pid: i32, window: &str) -> Result<(), String> {
         let apps = self.backend.apps();
         match apps.iter().find(|app| app.pid == pid) {
-            Some(app) => self.refusal(app).map_or(Ok(()), Err),
+            Some(app) => self.refusal(app, Some(window)).map_or(Ok(()), Err),
             None => Ok(()),
         }
     }
@@ -568,7 +615,7 @@ impl<B: Backend> Reader<B> {
             .iter()
             .filter(|app| filter.is_none_or(|wanted| names(app, wanted)))
         {
-            match self.refusal(app) {
+            match self.refusal(app, None) {
                 Some(refusal) => off.push(refusal),
                 None => shown.push(app),
             }
@@ -611,26 +658,9 @@ impl<B: Backend> Reader<B> {
                 Ok(windows) if windows.is_empty() => body.push_str(" (no windows)\n"),
                 Ok(windows) => {
                     body.push('\n');
-                    let more = windows.len().saturating_sub(MAX_WINDOWS);
-                    for window in windows.into_iter().take(MAX_WINDOWS) {
-                        // The title alone: the rest of what a read takes is not asked for each window.
-                        let title = self.backend.title(&window).ok();
-                        let seen = Seen {
-                            role: None,
-                            title: title.as_deref().map(snapshot),
-                        };
-                        let Some(reference) = self.registry.add(app.pid, window, seen) else {
-                            break;
-                        };
-                        let line = format!("  [{reference}] window {}\n", quoted(title.as_deref()));
-                        if body.len() + line.len() > MAX_CHARS {
-                            cut_by_size = true;
-                            break 'apps;
-                        }
-                        body.push_str(&line);
-                    }
-                    if more > 0 {
-                        let _ = writeln!(body, "  ({more} more windows not listed)");
+                    if self.list_windows(app, windows, &mut body) {
+                        cut_by_size = true;
+                        break 'apps;
                     }
                 }
                 Err(Fault::NoGrant) => return Err(NO_GRANT.to_owned()),
@@ -665,12 +695,52 @@ impl<B: Backend> Reader<B> {
         ))
     }
 
+    /// Add the windows of `app` that the person lets the tools read to `body`, one line each. True
+    /// when the list reached its size limit.
+    fn list_windows(&mut self, app: &AppInfo, windows: Vec<B::Element>, body: &mut String) -> bool {
+        let total = windows.len();
+        let mut listed = 0;
+        let mut left_out = 0;
+        for (at, window) in windows.into_iter().enumerate() {
+            if listed == MAX_WINDOWS {
+                let _ = writeln!(body, "  ({} more windows not listed)", total - at);
+                break;
+            }
+            // The title alone: the rest of what a read takes is not asked for each window.
+            let title = self.backend.title(&window).ok();
+            let plain = title.as_deref().unwrap_or_default();
+            if self.refusal(app, Some(plain)).is_some() {
+                left_out += 1;
+                continue;
+            }
+            let seen = Seen {
+                role: None,
+                title: title.as_deref().map(snapshot),
+            };
+            let Some(reference) = self.registry.add(app.pid, plain.into(), window, seen) else {
+                break;
+            };
+            listed += 1;
+            let line = format!("  [{reference}] window {}\n", quoted(title.as_deref()));
+            if body.len() + line.len() > MAX_CHARS {
+                return true;
+            }
+            body.push_str(&line);
+        }
+        if left_out > 0 {
+            body.push_str(
+                "  (other windows are not listed: Construct reads only the chats typed for this app)\n",
+            );
+        }
+        false
+    }
+
     fn read(&mut self, target: &Target, depth: usize) -> Result<String, String> {
-        let (pid, root) = match target {
+        let (pid, root, window) = match target {
             Target::Ref(reference) => {
-                let (pid, element, _) = self.lookup(reference)?;
-                self.refused(pid)?;
-                (pid, element)
+                let held = self.lookup(reference)?;
+                self.refused(held.pid, &held.window)?;
+                (held.pid, held.element, held.window)
             }
             Target::Front => {
                 let front = self
@@ -679,10 +749,10 @@ impl<B: Backend> Reader<B> {
                     .into_iter()
                     .find(|app| app.front)
                     .ok_or("no app is in front right now")?;
-                if let Some(refusal) = self.refusal(&front) {
+                if let Some(refusal) = self.refusal(&front, None) {
                     return Err(refusal);
                 }
-                self.window_of(front.pid)?
+                self.permitted_window_of(&front)?
             }
             Target::App(wanted) => {
                 let apps = self.backend.apps();
@@ -690,10 +760,10 @@ impl<B: Backend> Reader<B> {
                     .iter()
                     .find(|app| names(app, wanted))
                     .ok_or("no open app has that name: call ax_apps to list them")?;
-                if let Some(refusal) = self.refusal(app) {
+                if let Some(refusal) = self.refusal(app, None) {
                     return Err(refusal);
                 }
-                self.window_of(app.pid)?
+                self.permitted_window_of(app)?
             }
         };
         self.backend.prepare(pid);
@@ -702,6 +772,7 @@ impl<B: Backend> Reader<B> {
             backend: &self.backend,
             registry: &mut self.registry,
             pid,
+            window,
             lines: String::new(),
             visited: 0,
             deeper: 0,
@@ -723,6 +794,17 @@ impl<B: Backend> Reader<B> {
         ))
     }
 
+    /// The front window of `app`, or the first one it has, with its title; a window the person
+    /// does not let the tools read is refused.
+    fn permitted_window_of(&self, app: &AppInfo) -> Result<(i32, B::Element, Arc<str>), String> {
+        let (pid, window) = self.window_of(app.pid)?;
+        let title = self.backend.title(&window).unwrap_or_default();
+        if let Some(refusal) = self.refusal(app, Some(&title)) {
+            return Err(refusal);
+        }
+        Ok((pid, window, title.into()))
+    }
+
     /// The front window of the app `pid`, or the first one it has.
     fn window_of(&self, pid: i32) -> Result<(i32, B::Element), String> {
         let front = self.backend.front_window(pid).map_err(describe_fault)?;
@@ -739,7 +821,7 @@ impl<B: Backend> Reader<B> {
         Ok((pid, window))
     }
 
-    fn lookup(&self, reference: &str) -> Result<(i32, B::Element, Seen), String> {
+    fn lookup(&self, reference: &str) -> Result<Held<B::Element>, String> {
         self.registry.get(reference).map_err(|why| match why {
             Lookup::NotARef => NOT_A_REF.to_owned(),
             Lookup::Stale => STALE.to_owned(),
@@ -749,11 +831,11 @@ impl<B: Backend> Reader<B> {
     /// The element a ref names and what it says of itself now, for an action: a ref whose element
     /// is not what was read (its role or its title is another) is stale as well, never acted on.
     fn element_to_act_on(&self, reference: &str) -> Result<(B::Element, Node), String> {
-        let (pid, element, seen) = self.lookup(reference)?;
-        self.refused(pid)?;
-        let node = self.backend.node(&element).map_err(describe_fault)?;
-        if seen.is_still(&node) {
-            Ok((element, node))
+        let held = self.lookup(reference)?;
+        self.refused(held.pid, &held.window)?;
+        let node = self.backend.node(&held.element).map_err(describe_fault)?;
+        if held.seen.is_still(&node) {
+            Ok((held.element, node))
         } else {
             Err(CHANGED.to_owned())
         }
@@ -1004,6 +1086,8 @@ struct Walk<'a, B: Backend> {
     backend: &'a B,
     registry: &'a mut Registry<B::Element>,
     pid: i32,
+    /// The title of the window the elements are in.
+    window: Arc<str>,
     lines: String,
     visited: usize,
     /// How many elements below the depth asked for were left unread.
@@ -1049,10 +1133,12 @@ impl<B: Backend> Walk<'_, B> {
                 self.cut = Some(Cut::Size);
                 return;
             }
-            let Some(reference) = self
-                .registry
-                .add(self.pid, element.clone(), Seen::of(&node))
-            else {
+            let Some(reference) = self.registry.add(
+                self.pid,
+                self.window.clone(),
+                element.clone(),
+                Seen::of(&node),
+            ) else {
                 self.cut = Some(Cut::Size);
                 return;
             };
@@ -1785,6 +1871,130 @@ mod tests {
             )
             .unwrap();
         reader(fake).permitting(permit(allowed, |_| TabRead::Unavailable))
+    }
+
+    /// Slack with two windows, "Alex" in front and "Yehor", each with a button "Send".
+    fn slack() -> Fake {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(30, "Slack", "com.tinyspeck.slackmacgap", true)];
+        let alex_send = fake.add("AXButton", "Send", vec![]);
+        let alex = fake.add("AXWindow", "Alex - Slack", vec![alex_send]);
+        let yehor_send = fake.add("AXButton", "Send", vec![]);
+        let yehor = fake.add("AXWindow", "yehor (DM) - Slack", vec![yehor_send]);
+        fake.windows.insert(30, vec![alex, yehor]);
+        fake
+    }
+
+    /// A [`Permit`] for Slack with the typed `chats`.
+    fn slack_permit(chats: &str) -> Permit {
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(&format!(
+                    r#"{{"apps":[{{"bundle_id":"com.tinyspeck.slackmacgap","chats":{chats}}}]}}"#
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+        permit(allowed, |_| TabRead::Unavailable)
+    }
+
+    const NOT_A_CHAT: &str = "In Slack Construct reads only the chats Yehor: this window is not one of them. \
+                              Add the chat in Settings, Collection, Apps and websites to let Construct read it.";
+
+    #[test]
+    fn an_app_with_typed_chats_lists_only_the_windows_of_them() {
+        let mut reader = reader(slack()).permitting(slack_permit(r#"["Yehor"]"#));
+        let text = reader.run(Job::Apps { app: None }).unwrap();
+        assert_eq!(
+            between(&text),
+            "- \"Slack\" (com.tinyspeck.slackmacgap) pid 30 [front]\n  [e1.1] window \"yehor (DM) - Slack\"\n\
+             \x20 (other windows are not listed: Construct reads only the chats typed for this app)"
+        );
+        assert!(!text.contains("Alex"));
+    }
+
+    #[test]
+    fn a_window_that_holds_none_of_the_typed_chats_is_not_read() {
+        let mut reader = reader(slack()).permitting(slack_permit(r#"["Yehor"]"#));
+        for target in [Target::Front, Target::App("slack".to_owned())] {
+            let refused = reader.run(Job::Read { target, depth: 8 }).unwrap_err();
+            assert_eq!(refused, NOT_A_CHAT);
+        }
+        reader.run(Job::Apps { app: None }).unwrap();
+        let read = reader
+            .run(Job::Read {
+                target: Target::Ref("e1.1".to_owned()),
+                depth: 8,
+            })
+            .unwrap();
+        assert!(read.contains("yehor (DM) - Slack"));
+        let inside = reader
+            .run(Job::Press {
+                element: "e2.2".to_owned(),
+                action: None,
+            })
+            .unwrap();
+        assert!(inside.starts_with("Did AXPress"));
+    }
+
+    #[test]
+    fn an_action_inside_a_window_that_holds_none_of_the_typed_chats_is_refused_and_not_done() {
+        let mut reader = reader(slack());
+        let before = reader.run(Job::Apps { app: None }).unwrap();
+        assert!(before.contains("Alex - Slack"));
+        let read = reader
+            .run(Job::Read {
+                target: Target::Ref("e1.1".to_owned()),
+                depth: 8,
+            })
+            .unwrap();
+        assert!(read.contains("[e2.2] Button \"Send\""));
+        reader.permit = Some(slack_permit(r#"["Yehor"]"#));
+        for job in [
+            Job::Press {
+                element: "e2.2".to_owned(),
+                action: None,
+            },
+            Job::Type {
+                element: "e2.2".to_owned(),
+                text: "x".to_owned(),
+                append: false,
+            },
+            Job::Scroll {
+                element: "e2.2".to_owned(),
+                direction: None,
+            },
+            Job::Read {
+                target: Target::Ref("e2.2".to_owned()),
+                depth: 8,
+            },
+        ] {
+            assert_eq!(reader.run(job).unwrap_err(), NOT_A_CHAT);
+        }
+        assert!(
+            !reader
+                .backend
+                .done
+                .borrow()
+                .iter()
+                .any(|done| done.starts_with("act") || done.starts_with("type"))
+        );
+    }
+
+    #[test]
+    fn an_app_with_no_typed_chats_is_read_in_every_window() {
+        let mut reader = reader(slack()).permitting(slack_permit("[]"));
+        let text = reader.run(Job::Apps { app: None }).unwrap();
+        assert!(text.contains("[e1.1] window \"Alex - Slack\""));
+        assert!(text.contains("[e1.2] window \"yehor (DM) - Slack\""));
+        assert!(!text.contains("not listed"));
+        for reference in ["e1.1", "e1.2"] {
+            let read = reader.run(Job::Read {
+                target: Target::Ref(reference.to_owned()),
+                depth: 8,
+            });
+            assert!(read.is_ok(), "{reference}");
+        }
     }
 
     fn chrome() -> Fake {
