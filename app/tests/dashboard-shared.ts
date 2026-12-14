@@ -12,6 +12,12 @@ export function agentSources(screenSupported: boolean): string[] {
   return ['claude_code', 'codex', 'chatgpt', 'claude_app', ...(screenSupported ? ['screen'] : [])];
 }
 
+/** The `reads` of the agent's settings answer: the applications and the websites it may read. */
+export interface StandInReads {
+  readonly apps: { bundle_id: string; name: string; on: boolean; chats: string[] }[];
+  readonly hosts: { host: string; on: boolean; chats: string[] }[];
+}
+
 /**
  * What the agent answers to `settings-get`; `keySet` tells whether the model has its key, and
  * `question` is the first-start question's state, by default answered, asking about every source
@@ -24,6 +30,7 @@ export function settingsReply(
   question: { readonly answered: boolean; readonly sources?: readonly string[] } = {
     answered: true,
   },
+  reads?: StandInReads,
 ): string {
   return JSON.stringify({
     model: { base_url: 'https://example.invalid/v1', model: 'example-model', api_key_set: keySet },
@@ -39,6 +46,7 @@ export function settingsReply(
     notice: null,
     answered: question.answered,
     sources: question.sources ?? agentSources(screen.supported),
+    ...(reads !== undefined && { reads }),
   });
 }
 

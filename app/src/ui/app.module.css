@@ -522,6 +522,93 @@
   gap: var(--space-2);
 }
 
+/* The lists of what Construct may read from the screen, under the switch of the screen. */
+.reads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-block: var(--space-3);
+}
+
+.readsGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.readsList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.readsRow {
+  align-items: center;
+  display: grid;
+  gap: var(--space-2) var(--space-4);
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.readsName {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.readsChats {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.readsChats summary {
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.readsChats[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.readsChatList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.readsChat {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.readsChatForm {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.readsChatForm > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+.readsChatForm > :last-child {
+  flex: none;
+}
+
 .toolbar {
   align-items: center;
   display: flex;
@@ -2585,4 +2672,10 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+/* The panel of an open group keeps what overflows it out of view, and a focused field never
+   scrolls it sideways. */
+.groupsBody [role='region'] {
+  overflow: clip;
 }

@@ -51,6 +51,7 @@ const collectionOut = {
     screen: true,
   },
   supportsScreen: true,
+  reads: { apps: [], hosts: [] },
   notice: null,
   answered: true,
   sources: ['claude_code', 'codex', 'chatgpt', 'claude_app', 'screen'],
@@ -225,6 +226,45 @@ describe('the settings handlers', () => {
           ...collectionOut,
         });
         expect(lines).toEqual(['settings-set {"collection":{"enabled":true,"claude_code":false}}']);
+      },
+    );
+  });
+
+  it('saveReads sends the entries under the agent names and gives the answer', async () => {
+    const reads =
+      '"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","on":true,"chats":["Ann"]}],' +
+      '"hosts":[{"host":"example.com","on":false,"chats":[]}]}';
+    await withFakeAgent(
+      () => saved.replace(/\}$/, `,${reads}}`),
+      async (handlers, lines) => {
+        const result = await handlers.saveReads({
+          apps: [{ bundleId: 'com.example.Zulip', name: 'Zulip', on: true, chats: ['Ann'] }],
+        });
+        expect(result).toMatchObject({
+          ok: true,
+          reads: {
+            apps: [{ bundleId: 'com.example.Zulip', name: 'Zulip', on: true, chats: ['Ann'] }],
+            hosts: [{ host: 'example.com', on: false, chats: [] }],
+          },
+        });
+        expect(lines).toEqual([
+          'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","on":true,"chats":["Ann"]}]}}',
+        ]);
+      },
+    );
+  });
+
+  it.each([
+    ['null', null],
+    ['no entry', {}],
+    ['an entry with no id', { hosts: [{ on: true }] }],
+    ['a switch that is not a boolean', { apps: [{ bundleId: 'a.b', on: 1 }] }],
+  ])('saveReads refuses %s without asking the agent', async (_name, value) => {
+    await withFakeAgent(
+      () => saved,
+      async (handlers, lines) => {
+        expect((await handlers.saveReads(value)).ok).toBe(false);
+        expect(lines).toEqual([]);
       },
     );
   });
