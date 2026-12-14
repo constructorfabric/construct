@@ -158,7 +158,7 @@
   "CollectionSettingsForm.ClaudeAppHint": "Only conversations opened in the Claude app on this computer.",
   "CollectionSettingsForm.NotInstalled": "Not installed on this computer.",
   "CollectionSettingsForm.Screen": "Apps and websites",
-  "CollectionSettingsForm.ScreenHint": "Time in your apps and websites, taken from the window in front. It stays off until you turn it on.",
+  "CollectionSettingsForm.ScreenHint": "Time in your apps and websites, taken from the window in front. This switch is off until you turn it on; then Construct reads every app and website unless you switch it off below.",
   "CollectionSettingsForm.Search": "Search tools",
   "CollectionSettingsForm.SearchPlaceholder": "Search tools",
   "CollectionSettingsForm.NoMatch": "No tool matches \"{{search}}\".",
