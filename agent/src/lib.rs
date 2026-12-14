@@ -3,6 +3,8 @@
 
 #[cfg(unix)]
 pub mod activity;
+#[cfg(unix)]
+pub mod allowed;
 pub mod autostart;
 #[cfg(unix)]
 pub mod ax_tools;

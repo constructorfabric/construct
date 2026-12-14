@@ -938,6 +938,7 @@ mod tests {
 
     fn window_text(time: &str) -> Record {
         Record::ScreenText(connectors::ScreenText {
+            bundle_id: String::new(),
             time: time.into(),
             application: "Safari".into(),
             title: "Issue 7".into(),

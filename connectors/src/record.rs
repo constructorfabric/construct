@@ -118,6 +118,9 @@ pub struct ScreenText {
     pub time: String,
     /// The name of the application the window belongs to.
     pub application: String,
+    /// The bundle id of the application; empty in a record kept before it was noted.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bundle_id: String,
     /// The title of the window; empty when it has none.
     pub title: String,
     /// The address of the open tab when the window is a browser's and the agent has it.
@@ -144,6 +147,7 @@ impl fmt::Debug for ScreenText {
         f.debug_struct("ScreenText")
             .field("time", &self.time)
             .field("application", &!self.application.is_empty())
+            .field("bundle_id", &!self.bundle_id.is_empty())
             .field("title", &!self.title.is_empty())
             .field("address", &self.address.is_some())
             .field("private", &self.private)
@@ -300,6 +304,7 @@ mod screen_text_tests {
 
     fn read() -> ScreenText {
         ScreenText {
+            bundle_id: "com.apple.Safari".into(),
             time: "2026-11-11T10:15:30Z".into(),
             application: "Safari".into(),
             title: "Issue 7".into(),
@@ -347,6 +352,7 @@ mod screen_text_tests {
         };
         assert_eq!((parsed.address, parsed.private), (None, false));
         assert_eq!(parsed.text, "hi");
+        assert_eq!(parsed.bundle_id, "");
     }
 
     #[test]

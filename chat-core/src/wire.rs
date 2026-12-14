@@ -404,6 +404,7 @@ mod tests {
     #[test]
     fn the_text_of_a_window_among_the_records_is_not_sent_to_the_model() {
         let text = Record::ScreenText(connectors::ScreenText {
+            bundle_id: String::new(),
             time: "2026-11-13T10:00:01.000Z".into(),
             application: "Safari".into(),
             title: "Issue 7".into(),

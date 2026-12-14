@@ -532,6 +532,7 @@ impl Screen {
         limit: Duration,
     ) -> Self {
         settings.set_screen_supported(signals.supported());
+        settings.set_screen_dir(&data_dir.join("records").join(SOURCE));
         Self(Arc::new(Inner {
             settings,
             signals,

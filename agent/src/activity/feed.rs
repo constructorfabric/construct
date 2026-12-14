@@ -893,6 +893,7 @@ mod tests {
         feed.set(Phase::Ready, None);
         let _ = feed.next();
         feed.push(&Record::ScreenText(connectors::ScreenText {
+            bundle_id: String::new(),
             time: "2026-11-11T10:00:00Z".into(),
             application: "Terminal".into(),
             title: String::new(),

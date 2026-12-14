@@ -41,6 +41,7 @@ impl Drop for Data {
 
 fn read(time: &str, text: &str) -> ScreenText {
     ScreenText {
+        bundle_id: String::new(),
         time: time.into(),
         application: "Safari".into(),
         title: "Issue 7".into(),
@@ -86,6 +87,7 @@ fn a_text_kept_is_read_back_the_same_by_its_day() {
         "first line\nsecond line, \u{1F600} 日本語",
     );
     let second = ScreenText {
+        bundle_id: String::new(),
         address: None,
         private: true,
         title: String::new(),

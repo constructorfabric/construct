@@ -1241,6 +1241,7 @@ mod tests {
     #[test]
     fn the_text_of_a_window_is_not_activity() {
         let text = Record::ScreenText(connectors::ScreenText {
+            bundle_id: String::new(),
             time: "2026-11-11T10:15:30Z".into(),
             application: "Terminal".into(),
             title: String::new(),

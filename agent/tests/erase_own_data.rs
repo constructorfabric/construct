@@ -466,6 +466,7 @@ fn the_erase_command_removes_the_window_texts() {
         stand
             .screen_texts
             .keep(connectors::ScreenText {
+                bundle_id: String::new(),
                 time: time.to_owned(),
                 application: "Safari".to_owned(),
                 title: "Issue 7".to_owned(),

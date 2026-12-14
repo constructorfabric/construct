@@ -818,6 +818,7 @@ mod tests {
                 tools: vec!["Read".into()],
             },
             screen: connectors::ScreenText {
+                bundle_id: String::new(),
                 time: "2026-11-10T09:02:00Z".into(),
                 application: "Safari".into(),
                 title: "Page".into(),
@@ -1797,6 +1798,7 @@ mod tests {
             "a question",
         ));
         stand.add(&Record::ScreenText(connectors::ScreenText {
+            bundle_id: String::new(),
             time: "2026-11-14T09:30:00Z".into(),
             application: "Safari".into(),
             title: "Issue 7".into(),
