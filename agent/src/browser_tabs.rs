@@ -358,6 +358,16 @@ pub fn probe(runner: &dyn ScriptRunner, browser: Browser, deadline: Instant) -> 
     }
 }
 
+#[must_use]
+pub fn in_private_window(browser: Browser, window_title: &str, tab: &Tab) -> bool {
+    tab.private
+        || (browser == Browser::Safari
+            && window_title
+                .strip_prefix(tab.title.as_str())
+                .and_then(|rest| rest.strip_prefix(", "))
+                .is_some_and(|mode| !mode.is_empty()))
+}
+
 /// The tab in an answer of [`Browser::tab_script`].
 #[must_use]
 pub fn parse_tab(text: &str) -> TabRead {
@@ -426,6 +436,56 @@ mod tests {
                 private: false,
             })
         );
+    }
+
+    #[test]
+    fn a_safari_window_is_private_when_its_title_names_a_mode_after_the_tab() {
+        for (browser, window_title, tab_title, private) in [
+            (
+                Browser::Safari,
+                "Example Domain, Private Browsing",
+                "Example Domain",
+                true,
+            ),
+            (
+                Browser::Safari,
+                "Example Domain, Частный доступ",
+                "Example Domain",
+                true,
+            ),
+            (
+                Browser::Safari,
+                "Start Page, Private Browsing",
+                "Start Page",
+                true,
+            ),
+            (Browser::Safari, "Example Domain", "Example Domain", false),
+            (Browser::Safari, "Paris, France", "Paris, France", false),
+            (Browser::Safari, "Example Domain, ", "Example Domain", false),
+            (
+                Browser::Safari,
+                "Another page, Private Browsing",
+                "Example Domain",
+                false,
+            ),
+            (
+                Browser::Chrome,
+                "Example Domain, Private Browsing",
+                "Example Domain",
+                false,
+            ),
+        ] {
+            let tab = Tab {
+                title: tab_title.to_owned(),
+                url: "https://example.org/".to_owned(),
+                private: false,
+            };
+            assert_eq!(
+                in_private_window(browser, window_title, &tab),
+                private,
+                "{window_title:?} over {tab_title:?}"
+            );
+        }
     }
 
     #[test]

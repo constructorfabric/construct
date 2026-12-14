@@ -434,7 +434,17 @@ impl Signals for MacSignals {
         let title = title_to_read(locked, || front.as_ref().map(|(_, pid)| window_title(*pid)));
         let window_title = front_title(title, || self.trust_now())?;
         let idle_seconds = idle_seconds().ok_or(Failure::Failed("idle"))?;
-        let tab = self.browser_signals(bundle, locked, deadline);
+        let tab = self
+            .browser_signals(bundle, locked, deadline)
+            .map(|mut tab| {
+                if let (Some(browser), Some(title)) = (
+                    bundle.and_then(Browser::from_bundle_id),
+                    window_title.as_deref(),
+                ) {
+                    tab.private = browser_tabs::in_private_window(browser, title, &tab);
+                }
+                tab
+            });
         let call = !locked && bundle.is_some_and(|b| is_call_window(b, window_title.as_deref()));
         Ok(Reading {
             idle_seconds,
