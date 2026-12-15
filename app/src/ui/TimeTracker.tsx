@@ -10,6 +10,7 @@ import { Clock, Download, ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { CommonActivity, DashboardDocument, GroupBy, Widget } from '../dashboard-protocol';
+import { trackedTotal } from '../today-tracked';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { periodDays } from './dashboard-period';
@@ -46,7 +47,7 @@ function tasksFrom(
   }
   const { totalMinutes, groups, activities } = numbers.numbers;
   const tasks = tasksOf(groups, totalMinutes);
-  return { tasks, total: tasks.reduce((sum, task) => sum + task.minutes, 0), activities };
+  return { tasks, total: trackedTotal(groups, totalMinutes), activities };
 }
 
 function CardBody({
