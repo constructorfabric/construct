@@ -748,7 +748,13 @@ impl Settings {
     /// # Errors
     /// An [`Error`] naming the refused field, or [`Error::Storage`].
     pub fn apply(&self, update: Update) -> Result<(), Error> {
-        let seen = self.seen();
+        // Only a change of the lists names an application, so only it scans the samples; a day
+        // further back than the answer did, so that what the answer listed is still found.
+        let seen = if update.reads.is_some() {
+            self.seen(crate::allowed::SEEN_DAYS + 1)
+        } else {
+            Seen::default()
+        };
         let mut data = self.lock();
         let next = merged(&data, update, &seen)?;
         if next == *data {
@@ -777,10 +783,10 @@ impl Settings {
     }
 
     /// What the screen samples show in front lately.
-    fn seen(&self) -> Seen {
+    fn seen(&self, days: u64) -> Seen {
         crate::sync::lock(&self.screen_dir)
             .as_deref()
-            .map(|dir| crate::allowed::seen(dir, std::time::SystemTime::now()))
+            .map(|dir| crate::allowed::seen_within(dir, std::time::SystemTime::now(), days))
             .unwrap_or_default()
     }
 
@@ -789,7 +795,7 @@ impl Settings {
     pub fn get_response(&self) -> String {
         let reads = self.lock().reads.clone();
         // Before the lock: the names of the applications come from the system, one lookup each.
-        let reads = reads.answer(&self.seen(), app_name);
+        let reads = reads.answer(&self.seen(crate::allowed::SEEN_DAYS), app_name);
         let data = self.lock();
         let screen = self.screen_supported.load(Ordering::SeqCst);
         serde_json::json!({

@@ -452,9 +452,16 @@ pub struct Seen {
 /// [`SEEN_DAYS`] before `now`. Browsers are listed by host only, and a private tab by nothing.
 #[must_use]
 pub fn seen(dir: &Path, now: SystemTime) -> Seen {
+    seen_within(dir, now, SEEN_DAYS)
+}
+
+/// Like [`seen`], over `days` days: a change of the lists looks a day further back than the
+/// answer that listed them, so what the answer listed is still known when the change comes.
+#[must_use]
+pub fn seen_within(dir: &Path, now: SystemTime, days: u64) -> Seen {
     let mut found = Seen::default();
     let Some(since) = now
-        .checked_sub(Duration::from_hours(24 * SEEN_DAYS))
+        .checked_sub(Duration::from_hours(24 * days))
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
         .and_then(|d| i64::try_from(d.as_secs()).ok())
     else {
@@ -471,7 +478,7 @@ pub fn seen(dir: &Path, now: SystemTime) -> Seen {
     // The days are named by date: the newest last, so a name seen later wins.
     paths.sort();
     // A day's file may hold times of the day before (the days are local): look one more back.
-    let keep = usize::try_from(SEEN_DAYS).unwrap_or(7) + 2;
+    let keep = usize::try_from(days).unwrap_or(7) + 2;
     let from = paths.len().saturating_sub(keep);
     for path in &paths[from..] {
         for line in screen::read_file(path).unwrap_or_default() {
