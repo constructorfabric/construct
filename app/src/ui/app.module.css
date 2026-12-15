@@ -506,9 +506,9 @@
 
 .grant {
   align-items: center;
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
-  grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
 .grantName {
@@ -518,8 +518,10 @@
 
 .grantText {
   display: flex;
+  flex: 1 1 16rem;
   flex-direction: column;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 /* The lists of what Construct may read from the screen, under the switch of the screen. */
