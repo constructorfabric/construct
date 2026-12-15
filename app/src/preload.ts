@@ -4,6 +4,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
+  SETTINGS_CHOOSE_COLLECTION_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
@@ -360,6 +361,15 @@ const api: ConstructAgentApi = {
     ipcRenderer.on(SETTINGS_COLLECTION_CHANGED_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(SETTINGS_COLLECTION_CHANGED_CHANNEL, handler);
+    };
+  },
+  onChooseCollection: (listener) => {
+    const handler = (): void => {
+      listener();
+    };
+    ipcRenderer.on(SETTINGS_CHOOSE_COLLECTION_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(SETTINGS_CHOOSE_COLLECTION_CHANNEL, handler);
     };
   },
 };

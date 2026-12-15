@@ -33,6 +33,8 @@ export function startCollectionTray(
   deps: Omit<TrayModelDeps, 'render'> & {
     /** Opens the window and brings it to the front. */
     readonly open: () => void;
+    /** Opens the window at the first-start question, where what to collect is chosen. */
+    readonly choose: () => void;
     readonly quit: () => void;
   },
 ): { readonly model: TrayModel; readonly stop: () => void } {
@@ -51,6 +53,8 @@ export function startCollectionTray(
         void model.switchTo(action === 'resume');
         return;
       case 'choose':
+        deps.choose();
+        return;
       case 'open':
         deps.open();
         return;

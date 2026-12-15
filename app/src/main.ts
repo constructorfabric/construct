@@ -12,6 +12,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
+  SETTINGS_CHOOSE_COLLECTION_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
@@ -313,6 +314,19 @@ function showWindow(): void {
   mainWindow.focus();
 }
 
+// Brings the window to the front from the menu bar icon; false while the app quits.
+function openFromTray(): boolean {
+  if (quitting) {
+    return false;
+  }
+  showWindow();
+  // A click in the menu bar does not make the app the active one on macOS.
+  if (process.platform === 'darwin') {
+    app.focus({ steal: true });
+  }
+  return true;
+}
+
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
 // can stay alive without a window) and quits.
 function startApp(): void {
@@ -600,13 +614,13 @@ function startApp(): void {
           }
         },
         open: () => {
-          if (quitting) {
-            return;
-          }
-          showWindow();
-          // A click in the menu bar does not make the app the active one on macOS.
-          if (process.platform === 'darwin') {
-            app.focus({ steal: true });
+          openFromTray();
+        },
+        choose: () => {
+          // The question is in the chat; a window that is open may show another page. A window
+          // opened just now asks it on its own.
+          if (openFromTray() && mainWindow !== null && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(SETTINGS_CHOOSE_COLLECTION_CHANNEL);
           }
         },
         quit: () => {

@@ -1,7 +1,15 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { agentSources, settingsReply } from './dashboard-shared';
-import { checkInApp, expect, offInAgent, runningReply, test, withStandIn } from './fixtures';
+import {
+  checkInApp,
+  expect,
+  offInAgent,
+  openApp,
+  runningReply,
+  test,
+  withStandIn,
+} from './fixtures';
 import type { Session } from './fixtures';
 import { screenshotBothThemes } from './screenshots';
 
@@ -160,6 +168,30 @@ test('after the onboarding ran, a second start skips it', async ({ session }) =>
     await expect(page.locator('#onboarding')).toHaveCount(0);
     await expect(memory(page)).toBeHidden();
   });
+});
+
+test('Choose what to collect in the menu bar icon shows the question from another page', async ({
+  session,
+}) => {
+  await unanswered(session);
+  const { app, page } = await openApp(session);
+  try {
+    await decided(page);
+    await expect(start(page)).toBeVisible();
+    // The person went to another page and closed the chat beside it.
+    await page.getByRole('button', { name: 'My tracker', exact: true }).click();
+    await page.getByRole('button', { name: 'Close the chat' }).click();
+    await expect(start(page)).toBeHidden();
+
+    // The tray is left out of test runs: send what its Choose item sends.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.webContents.send('settings:choose-collection');
+    });
+    await expect(start(page)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'My tracker', level: 1 })).toBeHidden();
+  } finally {
+    await app.close();
+  }
 });
 
 /** The way to decline: Never to the first question. */
