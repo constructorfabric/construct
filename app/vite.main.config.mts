@@ -9,6 +9,9 @@ export default defineConfig({
     __GLASSHOUSE_PACKAGED_START_ADDRESS__: JSON.stringify(
       process.env['CONSTRUCT_GLASSHOUSE_URL'] ?? '',
     ),
+    // The address of the feedback service the app posts to can be given when the app is packaged:
+    // `CONSTRUCT_FEEDBACK_URL=https://… npm run make`. Without it, `http://localhost:8080`.
+    __FEEDBACK_PACKAGED_ADDRESS__: JSON.stringify(process.env['CONSTRUCT_FEEDBACK_URL'] ?? ''),
     // A demo build, made with `CONSTRUCT_DEMO_BUILD=1 npm run make`, reads the macOS setting
     // `GlasshouseAllowsCapture` that lets a screen share show the Glasshouse page. A build without it
     // never reads the setting, so protection is always on. The flag is fixed in the package.

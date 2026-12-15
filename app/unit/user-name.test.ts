@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstName, readUserName } from '../src/user-name';
+import { firstName, readFullName, readUserName } from '../src/user-name';
 
 describe('firstName', () => {
   it('takes the first word and capitalises it', () => {
@@ -23,5 +23,19 @@ describe('readUserName', () => {
 
   it('gives nothing on another system, and never runs the command there', () => {
     expect(readUserName('linux', () => 'Ada Lovelace')).toBe('');
+  });
+});
+
+describe('readFullName', () => {
+  it('is the whole name the system tells, trimmed', () => {
+    expect(readFullName(() => 'Ada Lovelace\n')).toBe('Ada Lovelace');
+  });
+
+  it('is empty when the system cannot tell', () => {
+    expect(
+      readFullName(() => {
+        throw new Error('no id -F');
+      }),
+    ).toBe('');
   });
 });

@@ -6,22 +6,28 @@ export function firstName(full: string): string {
   return word === '' ? '' : word.charAt(0).toLocaleUpperCase() + word.slice(1);
 }
 
+type Run = (command: string, args: readonly string[]) => string;
+
+const runCommand: Run = (command, args) =>
+  execFileSync(command, [...args], { encoding: 'utf8', timeout: 2000 });
+
+/**
+ * The full name of the person using the Mac, as their account has it ("Ada Lovelace"). Empty when
+ * the Mac tells none: `id -F` does not exist on the other systems.
+ */
+export function readFullName(run: Run = runCommand): string {
+  try {
+    return run('id', ['-F']).trim();
+  } catch {
+    return '';
+  }
+}
+
 /**
  * The first name of the person using the Mac, from the full name of their account. Empty on any
  * other system and when the Mac tells none: a login name is no name to greet, and then the
  * greeting is the plain question.
  */
-export function readUserName(
-  platform: string,
-  run: (command: string, args: readonly string[]) => string = (command, args) =>
-    execFileSync(command, [...args], { encoding: 'utf8', timeout: 2000 }),
-): string {
-  if (platform !== 'darwin') {
-    return '';
-  }
-  try {
-    return firstName(run('id', ['-F']));
-  } catch {
-    return '';
-  }
+export function readUserName(platform: string, run: Run = runCommand): string {
+  return platform === 'darwin' ? firstName(readFullName(run)) : '';
 }
