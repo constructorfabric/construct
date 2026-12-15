@@ -39,7 +39,9 @@ test('the chat is a column on the right of every page, with the page beside it a
       const box = (element: Element | null) => element?.getBoundingClientRect() ?? null;
       const area = [...document.querySelectorAll('main > div:not(#ask-bar):not(#chat-tab)')].at(-1);
       return {
-        window: window.innerWidth,
+        // Without the window's scrollbar: a page taller than the window scrolls as a whole, and
+        // on Linux and Windows that scrollbar takes room right of the chat.
+        window: document.documentElement.clientWidth,
         sidebar: box(document.querySelector('#sidebar'))?.right ?? 0,
         dock: box(document.querySelector('#chat-dock')),
         area: box(area ?? null),
