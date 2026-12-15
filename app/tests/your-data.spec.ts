@@ -658,9 +658,9 @@ test('Resumes at the time of a pause is said under the switch, and stays when sw
   await checkInApp(session, async (page) => {
     await openSettings(page, 'Collection');
     await expect(page.locator('#collection-enabled')).not.toBeChecked();
-    // The time is local and in words: today it is the clock time alone, tomorrow it has a day.
+    // The time is local and in words: today it is the clock time, tomorrow it says tomorrow.
     await expect(page.locator('#collection-resume')).toContainText(
-      new RegExp(`^Resumes at (tomorrow at )?${format(resumeAt, 'HH:mm')}$`),
+      new RegExp(`^Resumes (at|tomorrow at) ${format(resumeAt, 'HH:mm')}$`),
     );
     // Without a Construct host the agent refuses to switch on: the pause and its time stay.
     await page.getByRole('switch', { name: 'Collect from my coding tools' }).click();
@@ -668,6 +668,6 @@ test('Resumes at the time of a pause is said under the switch, and stays when sw
       'the Construct host is not ready',
     );
     await expect(page.locator('#collection-enabled')).not.toBeChecked();
-    await expect(page.locator('#collection-resume')).toContainText('Resumes at');
+    await expect(page.locator('#collection-resume')).toContainText(format(resumeAt, 'HH:mm'));
   });
 });

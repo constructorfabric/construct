@@ -3,7 +3,7 @@ import type { CollectionInput, LoadedSettings, SettingsResult } from './agent-se
 import type { AgentStatus } from './agent-status';
 import { isRunning, setupProgress } from './dashboard-setup-protocol';
 import type { SetupResult, SetupState, SetupStatus } from './dashboard-setup-protocol';
-import { nextMidnight, resumeLabel, resumeReason } from './resume-label';
+import { nextMidnight, pausedUntil, resumeReason } from './resume-label';
 import { t } from './translation';
 import { connectorName } from './ui/connector-name';
 import { trackerTime } from './ui/time-tracker';
@@ -187,7 +187,7 @@ export function trayView(input: TrayInput): TrayView {
   const plain = t(`Tray.State.${state}`);
   const status =
     state === 'paused' && collection?.resumeAt !== undefined
-      ? t('Tray.State.pausedUntil', { time: resumeLabel(collection.resumeAt, now) })
+      ? pausedUntil(collection.resumeAt, now)
       : state === 'resuming' && refused !== null
         ? t('Resume.ResumingBecause', { reason: refused })
         : plain;

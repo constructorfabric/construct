@@ -1,15 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { nextMidnight, resumeLabel, resumeReason } from '../src/resume-label';
+import {
+  nextMidnight,
+  pausedUntil,
+  resumeLabel,
+  resumeReason,
+  resumesAt,
+} from '../src/resume-label';
 
 const now = new Date(2026, 11, 15, 14, 0);
 
 describe('resumeLabel', () => {
   it.each([
-    [new Date(2026, 11, 15, 15, 0), '15:00'],
-    [new Date(2026, 11, 16, 0, 0), 'tomorrow at 00:00'],
-    [new Date(2026, 11, 21, 9, 0), 'Mon 21 Dec at 09:00'],
-  ])('says %s as %s', (at, said) => {
-    expect(resumeLabel(at.getTime(), now)).toBe(said);
+    [new Date(2026, 11, 15, 15, 0), { kind: 'today', time: '15:00', date: 'Tue 15 Dec' }],
+    [new Date(2026, 11, 16, 0, 0), { kind: 'tomorrow', time: '00:00', date: 'Wed 16 Dec' }],
+    [new Date(2026, 11, 21, 9, 0), { kind: 'day', time: '09:00', date: 'Mon 21 Dec' }],
+  ])('tells %s as %o', (at, said) => {
+    expect(resumeLabel(at.getTime(), now)).toEqual(said);
+  });
+});
+
+describe('resumesAt and pausedUntil', () => {
+  it.each([
+    [new Date(2026, 11, 15, 15, 0), 'Resumes at 15:00', 'Collection paused until 15:00'],
+    [
+      new Date(2026, 11, 16, 0, 0),
+      'Resumes tomorrow at 00:00',
+      'Collection paused until tomorrow at 00:00',
+    ],
+    [
+      new Date(2026, 11, 21, 9, 0),
+      'Resumes Mon 21 Dec at 09:00',
+      'Collection paused until Mon 21 Dec at 09:00',
+    ],
+  ])('say %s as "%s" and "%s"', (at, settings, menu) => {
+    expect(resumesAt(at.getTime(), now)).toBe(settings);
+    expect(pausedUntil(at.getTime(), now)).toBe(menu);
   });
 });
 
