@@ -51,11 +51,24 @@ data class PageMetric(
     val note: String,
 )
 
+/** The round or square mark that leads a thing: the initials of its name and the number that picks its colour. */
+data class ThingMark(
+    val initials: String,
+    val shade: Int,
+)
+
+/** The thing whose page is under the open one, so Back can name it; its kind words it. */
+data class PageBelow(
+    val kind: String,
+    val space: MemorySpace,
+)
+
 /** A person who works on the thing, with what they do on it. */
 data class PageWorking(
     val id: String,
     val name: String,
     val what: String,
+    val mark: ThingMark = markOf(name),
 )
 
 /** A linked thing that has a page of its own. */
@@ -66,6 +79,7 @@ data class PageRelated(
     val name: String,
     /** What the linked thing is, in its own words: its summary, or the empty text when it has none. */
     val line: String,
+    val mark: ThingMark = markOf(name),
 )
 
 data class PageRow(
@@ -104,6 +118,7 @@ data class ThingPage(
     val learnedFrom: List<PageLearned>,
     /** What the Time tracker counted for the thing in the last two weeks; null when it counted nothing for it. */
     val tracked: PageTracked? = null,
+    val mark: ThingMark = markOf(name),
 )
 
 internal const val WORKS_ON = "works_on"

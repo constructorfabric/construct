@@ -285,13 +285,19 @@ class CopyStore(
 
     fun memoryVersion(): Long? = queries.memoryVersion().executeAsOneOrNull()?.memory_version
 
-    /** Replaces the whole profile and its version. */
-    internal fun saveFacts(facts: MemoryFacts) =
-        queries.transaction {
-            writeProfile(facts)
-            queries.startSync()
-            queries.saveMemoryVersion(facts.version)
-        }
+    /**
+     * Replaces the whole profile and its version. With [forgetToken], a profile the computer did not send also forgets
+     * the token of the last one it did, so the next sync reads the computer's profile again.
+     */
+    internal fun saveFacts(
+        facts: MemoryFacts,
+        forgetToken: Boolean = false,
+    ) = queries.transaction {
+        writeProfile(facts)
+        queries.startSync()
+        queries.saveMemoryVersion(facts.version)
+        if (forgetToken) queries.saveFactsToken(null)
+    }
 
     private fun writeProfile(profile: MemoryFacts) {
         deleteProfile()

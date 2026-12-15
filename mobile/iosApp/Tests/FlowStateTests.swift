@@ -47,6 +47,24 @@ final class FlowStateTests: XCTestCase {
         XCTAssertNil(state)
     }
 
+    /// The navigation stack reads the path again as soon as it has set it: going back must take the page off the path
+    /// at once, not when the holder's next state comes, or the stack pushes the page again for a moment.
+    func testGoingBackTakesThePageOffTheMemoryPathAtOnce() async throws {
+        let record = SyncRecord(
+            computer: nil, resetMarker: nil, factsToken: nil, chatsToken: nil, dashboardToken: nil,
+            suggestionsToken: nil, zone: nil, firstCopyDone: false, syncedAt: nil
+        )
+        let model = MemoryModel(construct: FakeConstruct(scope: scope, deltaDelayMillis: 0), record: { record })
+        try await wait { !model.state.value.loading }
+        let thing = try XCTUnwrap(model.state.value.rows.first)
+        model.actions(openSettings: {}, ask: { _ in }).open(thing.id)
+        try await wait { model.path.count == 1 }
+
+        model.navigation.wrappedValue = []
+
+        XCTAssertEqual(model.path, [])
+    }
+
     private func wait(for condition: @MainActor () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(5)
         while !condition() && Date() < deadline {

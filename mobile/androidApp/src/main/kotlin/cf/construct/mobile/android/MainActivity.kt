@@ -169,19 +169,23 @@ class MainActivity : ComponentActivity() {
                         computerContent = { page, open ->
                             ComputerPageContent(page, open, connectionState, syncState, operation)
                         },
-                    ) { page, openComputer ->
+                        badges = mapOf(Page.Memory to state.overdue),
+                    ) { page, openComputer, openPage ->
                         when (page) {
                             Page.Memory -> {
-                                // Back closes a thing's page before it leaves the Memory page.
-                                BackHandler(enabled = state.page != null) { memory.holder.back() }
+                                // Back closes a thing's page before it leaves the Memory page: the page handles it.
                                 MemoryScreen(
                                     state,
                                     onOpen = memory.holder::openThing,
                                     onBack = { memory.holder.back() },
                                     onRefresh = memory.holder::refresh,
-                                    onSpace = memory.holder::chooseSpace,
                                     onKind = memory.holder::chooseKind,
                                     onSearch = memory.holder::search,
+                                    onOpenSettings = { openPage(Page.Settings) },
+                                    onAsk = { name ->
+                                        chat.holder.ask(name)
+                                        openPage(Page.Chat)
+                                    },
                                 )
                             }
 

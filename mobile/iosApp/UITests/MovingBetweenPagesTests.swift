@@ -50,11 +50,109 @@ final class MovingBetweenPagesTests: XCTestCase {
         }
     }
 
+    /// A thing's page is pushed over the list as any iPhone page is: the bar's Memory button and a swipe from the left
+    /// edge both go back to the list.
+    func testAThingIsPushedOverTheListAndGoesBackWithTheBarOrASwipe() {
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
+        let ask = app.buttons["thing-ask"]
+
+        projectRow.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the thing's page did not open")
+        let back = app.navigationBars.buttons["Memory"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "the page has no bar with a way back to Memory")
+        back.tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "the bar's button did not go back to the list")
+
+        projectRow.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the thing's page did not open again")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        edge.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "a swipe from the edge did not go back to the list")
+        XCTAssertFalse(ask.exists, "the thing's page is still on screen")
+    }
+
+    /// Back from a thing opened low on another page returns to that page where the person left it, not to its top.
+    func testBackFromALinkedThingKeepsThePageWhereItWas() {
+        app.terminate()
+        app.launchArguments = ["--design-shots", "--design-shots-memory"]
+        app.launch()
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 10), "Memory shows no thing")
+        projectRow.tap()
+        let ask = app.buttons["thing-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the thing's page did not open")
+        for _ in 0..<8 { app.swipeUp() }
+        let links = app.buttons.matching(identifier: "thing-link")
+        guard let link = links.allElementsBoundByIndex.last(where: \.isHittable) else {
+            return XCTFail("no linked thing at the bottom of the page")
+        }
+        let label = link.label
+        link.tap()
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "the linked thing has no way back")
+        back.tap()
+
+        let again = links.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 5), "the page under is gone")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(again.isHittable, "the page under went back to its top")
+        XCTAssertFalse(ask.isHittable, "the page under shows its top")
+    }
+
+    /// The metrics of a thing sit two to a row, and the two of a row are as tall as each other, as on the computer.
+    func testTheMetricsOfARowAreEquallyTall() {
+        app.terminate()
+        app.launchArguments = ["--design-shots", "--design-shots-memory"]
+        app.launch()
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 10), "Memory shows no thing")
+        projectRow.tap()
+        let tiles = app.descendants(matching: .any).matching(identifier: "thing-metric")
+        for _ in 0..<8 where !(tiles.firstMatch.exists && tiles.firstMatch.isHittable) { app.swipeUp(velocity: .slow) }
+        let frames = tiles.allElementsBoundByIndex.map(\.frame)
+        XCTAssertEqual(frames.count, 4, "the page shows no four metrics")
+        let rows = Dictionary(grouping: frames) { Int($0.minY.rounded()) }
+        XCTAssertEqual(rows.count, 2, "the metrics are not two to a row")
+        for row in rows.values {
+            let heights = Set(row.map { Int($0.height.rounded()) })
+            XCTAssertEqual(heights.count, 1, "a row has metrics of two heights: \(row)")
+        }
+    }
+
     func testMemoryShowsItsListAndAnotherPageDoesNot() {
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
         app.tabBars.buttons["Tracker"].tap()
         XCTAssertTrue(app.firstScreen("Tracker").waitForExistence(timeout: 5))
         XCTAssertFalse(projectRow.exists, "Tracker shows the list of Memory")
+    }
+
+    /// The sample copy has one open action past its day, so the Memory tab counts one from the start, before Memory is
+    /// opened, and no other tab counts anything.
+    func testTheMemoryTabCountsWhatIsOverdue() {
+        let memory = app.tabBars.buttons["Memory"]
+        XCTAssertTrue(memory.waitForExistence(timeout: 5))
+        let counted = NSPredicate(format: "value CONTAINS %@", "1")
+        expectation(for: counted, evaluatedWith: memory)
+        waitForExpectations(timeout: 5)
+        for title in titles where title != "Memory" {
+            XCTAssertEqual(app.tabBars.buttons[title].value as? String ?? "", "", "\(title) counts something")
+        }
+    }
+
+    /// Ask Construct on a thing's page opens Chat with a new chat about the thing in the composer, even when Chat was
+    /// never opened before.
+    func testAskConstructOpensAChatAboutTheThing() {
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
+        projectRow.tap()
+        let ask = app.buttons["thing-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the page has no Ask Construct")
+        ask.tap()
+        XCTAssertTrue(app.tabBars.buttons["Chat"].isSelected, "Ask Construct did not open Chat")
+        let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "Chat has no composer")
+        XCTAssertEqual(composer.value as? String, "About “Construct Browser onboarding”: ")
     }
 }

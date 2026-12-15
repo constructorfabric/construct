@@ -1,8 +1,8 @@
 import ConstructShared
 import SwiftUI
 
-/// The Memory screen: Work and Personal, a search, the chips of the kinds with their counts and the things as cards, a
-/// section for each kind. It shows the state it is given and loads nothing itself.
+/// The Memory screen: a search, the chips of the kinds of Work and Personal with their counts and the things as cards,
+/// a section for each kind. It shows the state it is given and loads nothing itself.
 struct MemoryScreen: View {
     @ObservedObject var state: FlowState<MemoryState>
     let actions: MemoryActions
@@ -11,11 +11,18 @@ struct MemoryScreen: View {
         MemoryContent(state: state.value, actions: actions)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ConstructTheme.color(.background))
+            // A thing the person opens is pushed over the list, and each one it links to over it, so each page slides
+            // in from the side and goes back with the bar's button or a swipe. The shell gives the tab's stack the
+            // path of the open pages.
+            .navigationDestination(for: ThingRoute.self) { route in
+                ThingStackPage(route: route, state: state.value, actions: actions)
+            }
     }
 }
 
-/// Draws one `MemoryState`. A failed read shows its reason above what is on screen; the computer being off and the
-/// time of the last sync are told by the notice that is the first row of the page.
+/// Draws the list of one `MemoryState`; the pages of things are pushed over it. A failed read shows its reason above
+/// what is on screen; the computer being off and the time of the last sync are told by the notice that is the first
+/// row of the page.
 struct MemoryContent: View {
     let state: MemoryState
     let actions: MemoryActions
@@ -27,14 +34,10 @@ struct MemoryContent: View {
         case firstReadFailed
         case nothingLearned
         case page
-        /// A thing the person opened: its page takes the place of the list.
-        case thing(ThingPage)
     }
 
     static func layout(for state: MemoryState) -> Layout {
-        if let page = state.page {
-            return .thing(page)
-        } else if state.loading && state.facts.isEmpty && state.failure == nil {
+        if state.loading && state.facts.isEmpty && state.failure == nil {
             return .loading
         } else if state.failure != nil && state.facts.isEmpty {
             return .firstReadFailed
@@ -50,7 +53,6 @@ struct MemoryContent: View {
         case .firstReadFailed: SyncNoticePage { failure }
         case .nothingLearned: SyncNoticePage { message(MemoryText.nothingLearned) }
         case .page: page
-        case .thing(let thing): ThingPageScreen(page: thing, open: actions.open, back: actions.back)
         }
     }
 
@@ -62,20 +64,14 @@ struct MemoryContent: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
-                    spaces
-                    if state.tabs.isEmpty {
-                        empty(title: nil, text: MemoryText.emptySpace(state.space))
-                    } else {
-                        MemorySearchField(
-                            placeholder: MemoryText.searchHint(total: Int(state.total)),
-                            heldText: state.search,
-                            search: actions.search
-                        )
-                        kinds
-                        results
-                        SectionNote(MemoryText.learnsFrom)
-                            .padding(.horizontal, ConstructTheme.Space.large)
-                    }
+                    MemorySearchField(
+                        placeholder: MemoryText.searchHint(total: Int(state.total)),
+                        heldText: state.search,
+                        search: actions.search
+                    )
+                    kinds
+                    results
+                    learnsFrom
                 }
                 .padding(.vertical, ConstructTheme.Space.small)
             }
@@ -98,13 +94,18 @@ struct MemoryContent: View {
         .accessibilityIdentifier("memory-failure")
     }
 
-    private var spaces: some View {
-        DesignSegmented(
-            options: [(MemorySpace.work, MemoryText.space(.work)), (MemorySpace.personal, MemoryText.space(.personal))],
-            selection: Binding(get: { state.space }, set: actions.chooseSpace)
-        )
+    /// Where what the page lists comes from, and the way to Settings to choose it.
+    private var learnsFrom: some View {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.none) {
+            SectionNote(MemoryText.learnsFrom)
+            Button(MemoryText.chooseWhatItReads, action: actions.openSettings)
+                .font(.system(size: ConstructTheme.TextSize.secondary, weight: .semibold))
+                .foregroundColor(ConstructTheme.color(.linkForeground))
+                .padding(.horizontal, ConstructTheme.Space.extraSmall)
+                .frame(minHeight: ConstructTheme.ControlSize.touch)
+                .accessibilityIdentifier("memory-choose-what-it-reads")
+        }
         .padding(.horizontal, ConstructTheme.Space.large)
-        .accessibilityIdentifier("memory-space")
     }
 
     /// The chips: All, then one for each kind with how many things it has. The chip of the kind shown alone gives All.
@@ -116,7 +117,7 @@ struct MemoryContent: View {
                         .id(Self.allChip)
                     ForEach(state.tabs, id: \.kind) { tab in
                         DesignChip(
-                            title: MemoryText.tab(tab.kind, space: state.space),
+                            title: MemoryText.tab(tab.kind),
                             count: Int(tab.count),
                             selected: tab.kind == state.kind
                         ) { actions.chooseKind(tab.kind == state.kind ? nil : tab.kind) }
@@ -152,20 +153,18 @@ struct MemoryContent: View {
     }
 
     private func label(of section: MemorySection) -> String {
-        MemoryText.sectionLabel(section.kind, space: state.space, count: section.rows.count)
+        MemoryText.sectionLabel(section.kind, count: section.rows.count)
     }
 
-    private func empty(title: String?, text: String) -> some View {
+    private func empty(title: String, text: String) -> some View {
         VStack(spacing: ConstructTheme.Space.small) {
-            if let title {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: ConstructTheme.ControlSize.iconLarge - ConstructTheme.Space.small))
-                    .foregroundColor(ConstructTheme.color(.mutedForeground))
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.system(size: ConstructTheme.TextSize.lead, weight: .semibold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-            }
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: ConstructTheme.ControlSize.iconLarge - ConstructTheme.Space.small))
+                .foregroundColor(ConstructTheme.color(.mutedForeground))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: ConstructTheme.TextSize.lead, weight: .semibold))
+                .foregroundColor(ConstructTheme.color(.foreground))
             Text(text)
                 .font(.system(size: ConstructTheme.TextSize.body))
                 .foregroundColor(ConstructTheme.color(.mutedForeground))
@@ -190,8 +189,8 @@ struct MemoryContent: View {
 }
 
 /// The search box. It keeps the text it shows in its own state and passes each change to the holder, so a fast typist
-/// or an input method never sees the text rewritten by the holder's state a tick later. The holder clears the search
-/// when the space changes, and the box follows that.
+/// or an input method never sees the text rewritten by the holder's state a tick later. When the holder clears the
+/// search, the box follows that.
 private struct MemorySearchField: View {
     let placeholder: String
     let heldText: String

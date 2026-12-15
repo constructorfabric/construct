@@ -29,7 +29,8 @@ internal fun createConstruct(
     modelSettings: ModelSettingsStore,
 ): Construct = PhoneConstruct(store, modelSettings, Dispatchers.IO)
 
-internal fun createCopy(context: Context): CopyStore = CopyStore(androidCopyDriver(context)).also(::seedCopy)
+internal fun createCopy(context: Context): CopyStore =
+    CopyStore(androidCopyDriver(context)).also(::seedCopy).also { useExampleMemoryIfAsked(context, it) }
 
 /** The provider setting encrypted under an Android Keystore key. */
 internal fun createModelSettingsStore(context: Context): ModelSettingsStore = androidModelSettingsStore(context)

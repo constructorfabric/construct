@@ -21,9 +21,12 @@ data class Ago(
     val date: String? = null,
 )
 
-/** A tab: one kind of thing of the chosen space, with how many things of it there are. */
+/** A tab: one kind of thing, of Work and Personal together, with how many things of it there are. */
 data class MemoryTab(
-    /** The kind by its registered name on the computer (`project`, `person`, ...). */
+    /**
+     * The kind by its registered name on the computer (`project`, `person`, ...), or [PERSONAL_PEOPLE] for the persons
+     * of Personal.
+     */
     val kind: String,
     val count: Int,
 )
@@ -92,6 +95,8 @@ data class MemoryRow(
     val peek: TrackedPeek? = null,
     /** Whether only the Time tracker knows the thing. */
     val trackerOnly: Boolean = false,
+    /** The tools that taught the profile the thing, as its page words them, the most first; the first few. */
+    val tools: List<String> = emptyList(),
 )
 
 /** The cards of one kind that the list shows together under the name of the kind. */
@@ -107,10 +112,9 @@ data class MemoryState(
     val facts: List<MemoryFact> = emptyList(),
     /** Why the last load failed, or null. */
     val failure: String? = null,
-    val space: MemorySpace = MemorySpace.WORK,
-    /** The kinds of [space], in the order of the computer's page; a kind with no thing has none. */
+    /** The tabs, in the order of the design; a kind with no thing has none. */
     val tabs: List<MemoryTab> = emptyList(),
-    /** The kind the person chose to see alone, or null for all the kinds of [space]. */
+    /** The tab the person chose to see alone, or null for every tab. */
     val kind: String? = null,
     val search: String = "",
     /**
@@ -120,12 +124,25 @@ data class MemoryState(
     val sections: List<MemorySection> = emptyList(),
     /** Whether the copy was read without a failure and holds no thing at all: nothing is learned yet. */
     val nothingLearned: Boolean = false,
-    /** The page of the thing the person opened, or null for the list. Read-only: it has no Forget and no edit. */
-    val page: ThingPage? = null,
+    /**
+     * The pages the person opened, the first one opened from the list first and the one on top last, so that a
+     * navigation stack can draw each. Read-only: they have no Forget and no edit.
+     */
+    val pages: List<ThingPage> = emptyList(),
+    /** The thing under [page], or null when the list is under it or no page is open. */
+    val below: PageBelow? = null,
+    /**
+     * How many open items of every thing of the profile are past their due day, listed or not: the count on the
+     * Memory tab.
+     */
+    val overdue: Int = 0,
 ) {
+    /** The page on top, or null for the list. */
+    val page: ThingPage? get() = pages.lastOrNull()
+
     /** Every card of [sections], in order. */
     val rows: List<MemoryRow> get() = sections.flatMap { it.rows }
 
-    /** How many things [space] has, of every kind: what the search box says it searches. */
+    /** How many things there are, of every kind: what the search box says it searches. */
     val total: Int get() = tabs.sumOf { it.count }
 }

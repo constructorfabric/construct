@@ -37,7 +37,8 @@ internal fun ChatRoute(
     sync: SyncState,
     onTryAgain: () -> Unit,
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
-    otherPage: @Composable (Page, () -> Unit) -> Unit,
+    badges: Map<Page, Int> = emptyMap(),
+    otherPage: @Composable (page: Page, openComputer: () -> Unit, openPage: (Page) -> Unit) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(Page.Chat) }
     var fromChat by rememberSaveable { mutableStateOf(false) }
@@ -45,6 +46,10 @@ internal fun ChatRoute(
     val openSettings = {
         fromChat = true
         selected = Page.Settings
+    }
+    val openPage = { page: Page ->
+        fromChat = false
+        selected = page
     }
     val actions =
         remember(chat) {
@@ -71,10 +76,7 @@ internal fun ChatRoute(
         sync = sync,
         onTryAgain = onTryAgain,
         selected = selected,
-        onSelect = {
-            fromChat = false
-            selected = it
-        },
+        onSelect = openPage,
         hasActions = onChat,
         onPageBack = if (inHistory) chat.holder::closeHistory else suggested.back.takeIf { suggested.open },
         pageTitle = if (inHistory) "History" else "Suggestions".takeIf { suggested.open },
@@ -87,6 +89,7 @@ internal fun ChatRoute(
         pageActions = {
             if (onChat && !suggested.open) ChatBarActions(state, chat.holder::newChat, chat.holder::delete)
         },
+        badges = badges,
         computerContent = computerContent,
     ) { page, openComputer ->
         if (page == Page.Chat) {
@@ -96,7 +99,7 @@ internal fun ChatRoute(
                 ChatPage(chat, suggestions, suggested, actions)
             }
         } else {
-            otherPage(page, openComputer)
+            otherPage(page, openComputer, openPage)
         }
     }
 }

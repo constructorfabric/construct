@@ -22,6 +22,9 @@ internal fun personOf(person: MemoryFact): MemoryPerson {
     return MemoryPerson(name, initials(name), shadeOf(name))
 }
 
+/** The mark that leads the thing named [name] on its page and in the rows that name it. */
+internal fun markOf(name: String): ThingMark = ThingMark(initials(name), shadeOf(name))
+
 /** The first letters of the first two words of [name]. */
 fun initials(name: String): String =
     name
@@ -30,5 +33,8 @@ fun initials(name: String): String =
         .take(2)
         .joinToString("") { it.first().uppercase() }
 
-/** A number that depends on [name] alone, for the colour of its mark: the sum of its UTF-16 code units. */
+/**
+ * A number that depends on [name] alone, for the colour of its mark: the sum of its UTF-16 code units. Public so that
+ * the iPhone tints the mark of a tool as Android does.
+ */
 fun shadeOf(name: String): Int = name.sumOf { it.code }

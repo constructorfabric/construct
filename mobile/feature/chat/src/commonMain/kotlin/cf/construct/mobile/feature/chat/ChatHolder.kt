@@ -92,6 +92,17 @@ class ChatHolder(
         show(ChatThread(keyNote = !state.value.hasWrittenOnPhone))
     }
 
+    /**
+     * Starts a new chat about the thing named [about], with "About “[about]”: " in the message box for the person
+     * to finish: Ask Construct on a thing's page. Like [newChat] it does nothing while an answer runs or chats are
+     * deleted.
+     */
+    fun ask(about: String) {
+        if (state.value.answering || state.value.deleting) return
+        newChat()
+        changeDraft("About “$about”: ")
+    }
+
     /** Opens the list of chats, read again as it opens. */
     fun openHistory() {
         mutable.update { it.copy(historyOpen = true, deleteFailed = false) }

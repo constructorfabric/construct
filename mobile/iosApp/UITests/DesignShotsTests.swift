@@ -130,7 +130,7 @@ final class DesignShotsTests: XCTestCase {
     }
 
     /// The Memory tab as the design shows it: every thing, one kind alone, a search that finds two things and one that
-    /// finds none.
+    /// finds none, then the pages of a project, a person and a company.
     private func memoryTour(_ theme: String) {
         app.tabBars.buttons["Memory"].tap()
         let search = app.textFields["memory-search"]
@@ -156,7 +156,7 @@ final class DesignShotsTests: XCTestCase {
     }
 
     /// The page of a project, a person and a company: its top, then one shot after each of four swipes up, which is
-    /// as far down as the longest page goes. The Back button returns to the list.
+    /// as far down as the longest page goes. The bar's Back button returns to the list.
     private func thingTour(_ theme: String, query: String, kind: String) {
         let search = app.textFields["memory-search"]
         search.tap()
@@ -172,7 +172,7 @@ final class DesignShotsTests: XCTestCase {
             app.swipeUp()
             shot(theme, "4-thing-\(kind)-\(step)")
         }
-        app.buttons["thing-back"].tap()
+        app.navigationBars.buttons["Memory"].tap()
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
         search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: query.count))

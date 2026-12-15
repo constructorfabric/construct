@@ -1,6 +1,7 @@
 package cf.construct.mobile.feature.memory
 
 import cf.construct.mobile.core.model.MemoryFact
+import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
@@ -151,6 +152,48 @@ class MemoryCardTest : MemoryTestBase() {
         }
 
     @Test
+    fun aCardListsTheToolsThatTaughtItTheMostFirstAndAtMostThree() =
+        runTest {
+            val learned =
+                listOf(
+                    MemoryLearned("p1", "editor", 1),
+                    MemoryLearned("p1", "Zulip", 8),
+                    MemoryLearned("p1", "Outlook", 3),
+                    MemoryLearned("p1", "Zoom", 5),
+                    MemoryLearned("p2", "mcp.manage_facts", 2),
+                    MemoryLearned("p2", "mcp.unknown_tool", 9),
+                )
+            val facts =
+                listOf(thing("p1", "project", "Atlas"), thing("p2", "project", "Bravo"), thing("p3", "project", "C"))
+            val holder = holderOf(PushedMemory(this, facts, learned = learned))
+            runCurrent()
+
+            val (atlas, bravo, other) = holder.state.value.rows
+            assertEquals(listOf("Zulip", "Zoom", "Outlook"), atlas.tools)
+            // A raw tool id is worded when known and left out when not, as on the thing's page.
+            assertEquals(listOf("AI tool"), bravo.tools)
+            assertTrue(other.tools.isEmpty())
+        }
+
+    @Test
+    fun theOverdueCountAddsTheOpenPastItemsOfEveryThing() =
+        runTest {
+            val facts =
+                listOf(
+                    thing("p1", "project", "Atlas"),
+                    thing("p2", "project", "Bravo"),
+                    commitment("k1", "p1", "Send it", due = "2026-01-09"),
+                    commitment("k2", "p1", "Book it", due = "2026-01-03", done = true),
+                    commitment("k3", "p2", "Call back", due = "2026-01-07", kind = "promise"),
+                    commitment("k4", "p2", "Plan it", due = "2026-01-11"),
+                    commitment("k5", "p2", "Someday"),
+                )
+            val (holder, _) = holder(facts)
+
+            assertEquals(2, holder.state.value.overdue)
+        }
+
+    @Test
     fun aPersonShowsWhatTheyDoInPlaceOfAStatus() =
         runTest {
             val person =
@@ -166,7 +209,6 @@ class MemoryCardTest : MemoryTestBase() {
                     space = "personal",
                 )
             val (holder, _) = holder(listOf(person))
-            holder.chooseSpace(MemorySpace.PERSONAL)
 
             assertEquals(
                 "Running coach",

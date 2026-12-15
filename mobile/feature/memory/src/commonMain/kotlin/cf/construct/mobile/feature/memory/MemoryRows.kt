@@ -1,6 +1,7 @@
 package cf.construct.mobile.feature.memory
 
 import cf.construct.mobile.core.model.MemoryFact
+import cf.construct.mobile.core.model.MemoryLearned
 import cf.construct.mobile.core.model.MemoryLink
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
@@ -14,16 +15,21 @@ import kotlin.time.Instant
  */
 internal val LEGACY_KINDS: List<String> = listOf("identity", "role", "skill", "preference")
 
-/** The tabs of each space, in the order of the computer's Memory page, by the kind each one lists. */
-internal val tabKinds: Map<MemorySpace, List<String>> =
-    mapOf(
-        MemorySpace.WORK to
-            listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner") +
-            LEGACY_KINDS,
-        MemorySpace.PERSONAL to listOf("person", "project", "activity"),
-    )
+/**
+ * The tab of the persons of Personal ("People"). A person of Work, or of no space, is in the `person` tab
+ * ("Colleagues"). The colon keeps it apart from any kind the computer registers.
+ */
+const val PERSONAL_PEOPLE = "person:personal"
 
-private val thingKinds: Set<String> = tabKinds.getValue(MemorySpace.WORK).toSet()
+/**
+ * The tabs of the page, in the order of the design: the kinds of the computer's Work page, then the persons of
+ * Personal, then the old four-category facts. The things of one kind are in one tab whatever their space, but persons.
+ */
+internal val tabKinds: List<String> =
+    listOf("project", "product", "activity", "team", "competitor", "person", "customer", "partner", PERSONAL_PEOPLE) +
+        LEGACY_KINDS
+
+private val thingKinds: Set<String> = tabKinds.toSet() - PERSONAL_PEOPLE
 
 /** The kinds of the entries a thing owns, and of the sources: they show on a thing's page, not as things. */
 private val ENTRY_KINDS: Set<String> = setOf("commitment", "decision", "question", "metric", "source")
@@ -34,6 +40,7 @@ internal const val DUE_SOON = 2
 /** How many lines of the profile a card shows when nothing was finished on its thing, and how many people. */
 private const val KEY_FACTS = 2
 private const val PEOPLE_SHOWN = 4
+private const val TOOLS_SHOWN = 3
 private const val MINUTES_PER_HOUR = 60
 private const val HOURS_PER_DAY = 24
 private const val DAYS_PER_WEEK = 7
@@ -57,6 +64,10 @@ internal fun MemoryFact.spaceOfThing(): MemorySpace =
         MemorySpace.WORK
     }
 
+/** The tab that lists the thing: its kind, but [PERSONAL_PEOPLE] for a person of Personal. */
+internal fun MemoryFact.tabKind(): String =
+    if (entityKind == "person" && spaceOfThing() == MemorySpace.PERSONAL) PERSONAL_PEOPLE else entityKind
+
 private fun MemoryFact.text(key: String): String = fields().text(key)
 
 private fun MemoryFact.status(): String = text("status").ifEmpty { text("profession") }
@@ -66,9 +77,17 @@ internal class Book(
     facts: List<MemoryFact>,
     links: List<MemoryLink> = emptyList(),
     private val tracked: Tracked? = null,
+    learned: List<MemoryLearned> = emptyList(),
 ) {
-    private val lined: Lined? = tracked?.let { inLineWith(facts.filter { it.isThing() }, it) }
-    val things: List<MemoryFact> = lined?.things ?: facts.filter { it.isThing() }
+    private val tools: Map<String, List<String>> =
+        learned.groupBy { it.factId }.mapValues { (_, items) ->
+            learnedFrom(items).sortedByDescending { it.count }.take(TOOLS_SHOWN).map { it.tool }
+        }
+
+    /** Every thing of the profile, whether the list shows it or not. */
+    private val profileThings: List<MemoryFact> = facts.filter { it.isThing() }
+    private val lined: Lined? = tracked?.let { inLineWith(profileThings, it) }
+    val things: List<MemoryFact> = lined?.things ?: profileThings
     private val owned: Map<String, List<MemoryFact>> =
         facts.filter { !it.isThing() && it.owner != null }.groupBy { it.owner.orEmpty() }
     private val workers: Map<String, List<MemoryFact>> = workersOf(facts, links)
@@ -79,22 +98,20 @@ internal class Book(
             .entries
             .associate { it.value to it.key }
 
-    /** The kinds the space has things of, with counts: the kinds the page names first, then the others by name. */
-    fun tabs(space: MemorySpace): List<MemoryTab> {
-        val counts = things.filter { it.spaceOfThing() == space }.groupingBy { it.entityKind }.eachCount()
-        val named = tabKinds.getValue(space)
+    /** The tabs that have things, with counts: the ones the page names first, then the other kinds by name. */
+    fun tabs(): List<MemoryTab> {
+        val counts = things.groupingBy { it.tabKind() }.eachCount()
         val kinds =
-            named.filter { it in counts } +
-                counts.keys.filter { it !in named }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+            tabKinds.filter { it in counts } +
+                counts.keys.filter { it !in tabKinds }.sortedWith(String.CASE_INSENSITIVE_ORDER)
         return kinds.map { MemoryTab(it, counts.getValue(it)) }
     }
 
     /**
-     * The cards of the space, one section for each kind in the order of its tabs: those of the kind [kind], or of
-     * every kind when it is null, whose name, summary or status holds [search] (any case), by name.
+     * The cards, one section for each tab in order: those of the tab [kind], or of every tab when it is null, whose
+     * name, summary or status holds [search] (any case), by name.
      */
     fun sections(
-        space: MemorySpace,
         kind: String?,
         search: String,
         now: Instant,
@@ -103,12 +120,29 @@ internal class Book(
         val wanted = search.trim().lowercase()
         val matching =
             things
-                .filter { (kind == null || it.entityKind == kind) && it.spaceOfThing() == space }
+                .filter { kind == null || it.tabKind() == kind }
                 .filter { wanted.isEmpty() || it.searchText().contains(wanted) }
-                .groupBy { it.entityKind }
-        return tabs(space).mapNotNull { tab ->
+                .groupBy { it.tabKind() }
+        return tabs().mapNotNull { tab ->
             matching[tab.kind]?.sortedBy { it.displayText().lowercase() }?.let { found ->
                 MemorySection(tab.kind, found.map { row(it, now, zone) })
+            }
+        }
+    }
+
+    /**
+     * How many open items are past their due day on the day of [now] in [zone], on every thing of the profile: one the
+     * Time tracker leaves out of the list is the one most likely to be late.
+     */
+    fun overdue(
+        now: Instant,
+        zone: TimeZone,
+    ): Int {
+        val today = now.toLocalDateTime(zone).date
+        return profileThings.sumOf { thing ->
+            owned[thing.factId].orEmpty().count { fact ->
+                val item = if (fact.entityKind == "commitment") commitmentOf(fact, today)?.first else null
+                item != null && !item.done && item.tone == DueTone.OVERDUE
             }
         }
     }
@@ -154,6 +188,7 @@ internal class Book(
             weeks = part?.weeks,
             peek = part?.takeIf { trackerOnly }?.peek(),
             trackerOnly = trackerOnly,
+            tools = tools[thing.factId].orEmpty(),
         )
     }
 

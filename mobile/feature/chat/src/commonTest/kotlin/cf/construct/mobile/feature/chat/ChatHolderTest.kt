@@ -596,6 +596,40 @@ class ChatHolderTest {
         }
 
     @Test
+    fun askStartsANewChatWithTheThingInTheDraft() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope))
+            holder.open(holder.chatFrom(ConversationOrigin.COMPUTER))
+            runCurrent()
+            holder.openHistory()
+
+            holder.ask("Atlas")
+
+            val state = holder.state.value
+            assertFalse(state.historyOpen)
+            assertTrue(state.thread.isUntouched)
+            assertEquals("About “Atlas”: ", state.draft)
+        }
+
+    @Test
+    fun askWhileAnsweringLeavesTheChatAsItIs() =
+        runTest {
+            val holder = holder(FakeConstruct(backgroundScope, deltaDelayMillis = 100))
+            holder.newChat()
+            holder.send("A question")
+            runCurrent()
+            holder.changeDraft("Half a follow-up")
+            val before = holder.state.value
+
+            holder.ask("Atlas")
+
+            val state = holder.state.value
+            assertTrue(state.answering)
+            assertEquals(before.thread.id, state.thread.id)
+            assertEquals("Half a follow-up", state.draft)
+        }
+
+    @Test
     fun deletingEverythingLeavesTheHistoryOpenOnAnEmptyList() =
         runTest {
             val holder = holder(FakeConstruct(backgroundScope))

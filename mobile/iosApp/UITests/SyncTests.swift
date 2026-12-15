@@ -117,6 +117,18 @@ final class SyncTests: ComputerTestCase {
         XCTAssertTrue(app.firstScreen("Settings").waitForExistence(timeout: 5))
     }
 
+    /// A thing's page, pushed over the Memory list, shows the notice too: what it shows may be out of date.
+    private func verifyAThingsPageTellsItToo() {
+        app.tabBars.buttons["Memory"].tap()
+        element(startingWith: "Level 1").tap()
+        XCTAssertTrue(app.buttons["thing-ask"].waitForExistence(timeout: 10), "the thing's page did not open")
+        let notice = text(startingWith: unreachable)
+        XCTAssertTrue(notice.waitForExistence(timeout: 5) && notice.isHittable, "no notice on a thing's page")
+        app.navigationBars.buttons["Memory"].tap()
+        XCTAssertTrue(element(startingWith: "Level 1").waitForExistence(timeout: 5))
+        app.tabBars.buttons["Chat"].tap()
+    }
+
     /// "Not reachable" shows once with "Try again", not on the Glasshouse page, and goes when a sync works.
     private func verifyNotReachable(_ fixture: NWEndpoint.Port) throws {
         app.tabBars.buttons["Chat"].tap()
@@ -129,6 +141,7 @@ final class SyncTests: ComputerTestCase {
         // The checks that follow do not tell it again: the notice is the same one, and "Syncing" never shows.
         XCTAssertFalse(app.staticTexts[syncing].waitForExistence(timeout: 14))
         XCTAssertTrue(notice.exists)
+        verifyAThingsPageTellsItToo()
         app.tabBars.buttons["Glasshouse"].tap()
         XCTAssertFalse(text(startingWith: unreachable).exists, "a notice on the Glasshouse page")
         app.tabBars.buttons["Chat"].tap()

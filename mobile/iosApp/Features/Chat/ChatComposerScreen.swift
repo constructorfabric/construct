@@ -15,6 +15,7 @@ struct ChatComposerScreen: View {
                 .foregroundStyle(ConstructTheme.color(.foreground))
                 .disabled(!available || !state.modelReady || state.deleting)
                 .padding(.vertical, ConstructTheme.Space.small)
+                .accessibilityIdentifier("chat-composer")
             if state.answering {
                 ChatComposerButton(
                     title: "Stop",

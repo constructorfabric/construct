@@ -19,13 +19,11 @@ private val tabLabels: Map<String, String> =
         "preference" to "Preferences",
     )
 
-/** The label of a tab, as the computer's Memory page words it: a person is a colleague at work. */
-internal fun tabLabel(
-    kind: String,
-    space: MemorySpace,
-): String =
+/** The label of a tab, as the design words it: the persons of Work are colleagues, those of Personal people. */
+internal fun tabLabel(kind: String): String =
     when (kind) {
-        "person" -> if (space == MemorySpace.WORK) "Colleagues" else "People"
+        "person" -> "Colleagues"
+        PERSONAL_PEOPLE -> "People"
         else -> tabLabels[kind] ?: otherKindLabel(kind)
     }
 
@@ -34,8 +32,6 @@ private fun otherKindLabel(kind: String): String {
     val noun = fieldName(kind)
     return if (noun.endsWith("s")) noun else noun + "s"
 }
-
-internal fun spaceLabel(space: MemorySpace): String = if (space == MemorySpace.WORK) "Work" else "Personal"
 
 /** What the search box says it searches: "Search 42 things Construct knows". */
 internal fun searchHint(total: Int): String = "Search $total ${if (total == 1) "thing" else "things"} Construct knows"
@@ -53,9 +49,8 @@ internal fun nothingFoundText(search: String): String {
 /** The label of a section: its kind and how many things it lists, "Projects · 9". */
 internal fun sectionLabel(
     kind: String,
-    space: MemorySpace,
     count: Int,
-): String = "${tabLabel(kind, space)} · $count"
+): String = "${tabLabel(kind)} · $count"
 
 /** "2 h ago", "Yesterday", "Last week". */
 internal fun agoText(ago: Ago): String =

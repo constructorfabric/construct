@@ -24,33 +24,48 @@ import cf.construct.mobile.core.designsystem.DesignIcons
 import cf.construct.mobile.core.designsystem.DesignSearch
 import cf.construct.mobile.core.designsystem.EmptyState
 import cf.construct.mobile.core.designsystem.SectionLabel
-import cf.construct.mobile.core.designsystem.SectionNote
-import cf.construct.mobile.core.designsystem.Segmented
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
- * Shows [state] and loads nothing: Work and Personal, a search, the chips of the kinds with their counts and the
- * things as cards, a section for each kind. A failed read shows its reason above what is already on screen, with a
- * button that calls [onRefresh]. The time of the last sync and the computer being off are told by the frame of the
- * page.
+ * Shows [state] and loads nothing: a search, the chips of the kinds with their counts and the things as cards, a
+ * section for each kind; a thing opened slides in over it. A failed read shows its reason above what is already on
+ * screen, with a button that calls [onRefresh]. The time of the last sync and the computer being off are told by the
+ * frame of the page.
  */
 @Composable
 fun MemoryScreen(
     state: MemoryState,
     onRefresh: () -> Unit,
-    onSpace: (MemorySpace) -> Unit,
     onKind: (String?) -> Unit,
     onSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpen: (String) -> Unit = {},
     onBack: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onAsk: (String) -> Unit = {},
 ) {
-    val page = state.page
-    if (page != null) {
-        ThingPageScreen(page, onOpen, onBack, modifier)
-        return
+    // The list with the pages opened over it, each sliding in and out as an Android page does.
+    MemoryStack(state.pages, onBack, modifier) { pages ->
+        val page = pages.lastOrNull()
+        if (page == null) {
+            MemoryList(state, onRefresh, onKind, onSearch, onOpen, onOpenSettings)
+        } else {
+            ThingPageScreen(page, onOpen, onBack, onAsk = onAsk)
+        }
     }
-    Column(modifier.fillMaxSize()) {
+}
+
+/** The list: the search, the chips and the cards, or why there are none. */
+@Composable
+private fun MemoryList(
+    state: MemoryState,
+    onRefresh: () -> Unit,
+    onKind: (String?) -> Unit,
+    onSearch: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
         if (state.failure != null) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Spacing.L.dp),
@@ -78,7 +93,7 @@ fun MemoryScreen(
             }
 
             else -> {
-                Content(state, onSpace, onKind, onSearch, onOpen)
+                Content(state, onKind, onSearch, onOpen, onOpenSettings)
             }
         }
     }
@@ -87,27 +102,16 @@ fun MemoryScreen(
 @Composable
 private fun Content(
     state: MemoryState,
-    onSpace: (MemorySpace) -> Unit,
     onKind: (String?) -> Unit,
     onSearch: (String) -> Unit,
     onOpen: (String) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(Spacing.L.dp),
     ) {
-        item {
-            Segmented(
-                MemorySpace.entries.map { it to spaceLabel(it) },
-                state.space,
-                onSpace,
-            )
-        }
-        if (state.tabs.isEmpty()) {
-            item { EmptyState("Nothing in ${spaceLabel(state.space)} yet", null) }
-            return@LazyColumn
-        }
-        item { DesignSearch(state.search, onSearch, searchHint(state.total), Modifier.padding(top = Spacing.M.dp)) }
+        item { DesignSearch(state.search, onSearch, searchHint(state.total)) }
         item { Kinds(state, onKind, Modifier.padding(top = Spacing.L.dp)) }
         if (state.sections.isEmpty()) {
             item {
@@ -122,7 +126,7 @@ private fun Content(
         state.sections.forEach { section ->
             item(key = "section-${section.kind}") {
                 SectionLabel(
-                    sectionLabel(section.kind, state.space, section.rows.size),
+                    sectionLabel(section.kind, section.rows.size),
                     Modifier.padding(top = Spacing.L.dp),
                 )
             }
@@ -130,7 +134,7 @@ private fun Content(
                 ThingCard(row, onOpen, Modifier.padding(top = if (index == 0) Spacing.S.dp else CARD_GAP.dp))
             }
         }
-        item { SectionNote("Construct learns this from your connected tools.", Modifier.padding(top = Spacing.L.dp)) }
+        item { LearnsFromNote(onOpenSettings, Modifier.padding(top = Spacing.L.dp)) }
     }
 }
 
@@ -148,7 +152,7 @@ private fun Kinds(
         DesignChip(label = "All", selected = state.kind == null, onClick = { onKind(null) })
         state.tabs.forEach { tab ->
             DesignChip(
-                label = tabLabel(tab.kind, state.space),
+                label = tabLabel(tab.kind),
                 selected = tab.kind == state.kind,
                 onClick = { onKind(if (tab.kind == state.kind) null else tab.kind) },
                 count = tab.count,

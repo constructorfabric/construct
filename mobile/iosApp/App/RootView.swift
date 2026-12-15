@@ -7,12 +7,16 @@ struct RootView: View {
     let composition: Composition
     @Environment(\.scenePhase) private var scenePhase
     @State private var selected = Page.chat
+    /// A chat Memory asked for, until the Chat page has started it.
+    @State private var ask: ChatAsk?
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
     @StateObject private var connection: ConnectionModel
     @StateObject private var sync: SyncModel
     @StateObject private var glasshouse: GlasshouseModel
     @StateObject private var suggestions: SuggestionsModel
     @State private var suggestionsOpen = false
+    /// The shell keeps the Memory page's model, so its tab counts what is overdue while another page is shown.
+    @StateObject private var memory: MemoryModel
 
     init(composition: Composition) {
         self.composition = composition
@@ -25,6 +29,10 @@ struct RootView: View {
         ))
         // The shell keeps the Suggestions page, so the count on the lightbulb is there before the page is opened.
         _suggestions = StateObject(wrappedValue: SuggestionsModel(construct: composition.construct))
+        _memory = StateObject(wrappedValue: MemoryModel(
+            construct: composition.construct,
+            record: { [copy = composition.copy] in copy.syncRecord() }
+        ))
         ConstructTheme.styleNavigationBar()
     }
 
@@ -74,7 +82,9 @@ struct RootView: View {
                 lastSynced: SyncText.date(sync.state.value.lastSyncedAt),
                 tryAgain: tryAgain
             ),
-            selected: $selected
+            selected: $selected,
+            badges: [.memory: memory.overdue],
+            memoryPath: memory.navigation
         ) { page in
             switch page {
             case .chat:
@@ -93,9 +103,20 @@ struct RootView: View {
                             suggestionsOpen = true
                         }
                     },
-                    pageExtra: { SuggestionsPage(state: suggestions.state, actions: suggestions.actions) }
+                    pageExtra: { SuggestionsPage(state: suggestions.state, actions: suggestions.actions) },
+                    ask: ask,
+                    asked: { ask = nil }
                 )
-            case .memory: MemoryPage(construct: composition.construct, copy: composition.copy)
+            case .memory:
+                MemoryPage(
+                    model: memory,
+                    active: selected == .memory,
+                    openSettings: { selected = .settings },
+                    ask: { name in
+                        ask = ChatAsk(about: name)
+                        selected = .chat
+                    }
+                )
             case .tracker:
                 // The computer's Time tracker from the copy, as on Android.
                 TimeTrackerPage(

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -37,14 +38,16 @@ import cf.construct.mobile.core.designsystem.LocalDesignColors
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.designsystem.Tone
 
-/** The tone of a status badge: running things green, paused ones grey, abandoned ones yellow. */
+/** The tone of a status badge, as in the design: running things green, new ones blue, the rest grey. */
 internal fun statusTone(status: String): Tone =
     when (status) {
         "Active", "Live", "Beta" -> Tone.Success
         "In development", "Pilot" -> Tone.Info
-        "Abandoned" -> Tone.Warning
         else -> Tone.Neutral
     }
+
+/** Whether a status badge has a dot: only a coloured one, as in the design. */
+internal fun statusDot(status: String): Boolean = statusTone(status) != Tone.Neutral
 
 /** An abandoned thing is a little fainter than the others. */
 private const val ABANDONED_ALPHA = 0.85f
@@ -96,7 +99,7 @@ internal fun ThingCard(
             if (row.status.isNotEmpty() || row.trackerOnly) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S.dp)) {
                     if (row.status.isNotEmpty()) {
-                        Badge(row.status, tone = statusTone(row.status), dot = true, compact = true)
+                        Badge(row.status, tone = statusTone(row.status), dot = statusDot(row.status), compact = true)
                     }
                     if (row.trackerOnly) Badge("Time tracker", tone = Tone.Outline, compact = true)
                 }
@@ -104,8 +107,19 @@ internal fun ThingCard(
             row.lastWorked?.let { LastWorked(it) }
             KeyFacts(row.keyFacts)
             TrackedLines(row)
-            People(row)
+            Foot(row)
         }
+    }
+}
+
+/** The foot of a card: the people who work on the thing, and at its end the tools that taught it. */
+@Composable
+private fun Foot(row: MemoryRow) {
+    if (row.people.isEmpty() && row.tools.isEmpty()) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        People(row)
+        Spacer(Modifier.weight(1f))
+        ToolMarks(row.tools)
     }
 }
 

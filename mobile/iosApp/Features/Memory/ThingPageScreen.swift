@@ -1,33 +1,36 @@
 import ConstructShared
 import SwiftUI
 
-/// The page of one thing as the design draws it, read-only: a hero, then a card for its summary, its latest
-/// decisions, its next actions, promises and follow-ups (done ones crossed out), its metrics and questions, the people
-/// who work on it, the things related to it and where it was learned. A linked thing calls `open`; `back` goes back.
-/// It shows the page it is given and reads nothing itself. The design's Ask Construct, its menu and Forget are not
-/// here: the phone only reads the facts.
+/// The page of one thing, read-only, as the design draws it: a hero with Ask Construct, its summary and details, what
+/// the Time tracker counted, the latest decisions, the next actions, promises and follow-ups with due marks (done ones
+/// crossed out), metrics, questions, the people who work on it, related things and where it was learned. A linked
+/// thing calls `open`; Ask Construct calls `ask` with the name of the thing. The way back is the navigation bar's. It
+/// shows the page it is given and reads nothing itself.
 struct ThingPageScreen: View {
     let page: ThingPage
     let open: (String) -> Void
-    let back: () -> Void
+    let ask: (String) -> Void
+
+    private var todayYear: Int { Int(page.todayYear) }
 
     var body: some View {
         VStack(spacing: ConstructTheme.Space.none) {
             SyncNoticeRow()
-            backBar
             // Each page has a scroll of its own: a page opened from another starts at its top.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
-                    ThingHero(page: page)
+                    hero
                     summary
                     tracked
                     decisions
-                    commitments(title: "Next actions", glyph: "checklist", items: page.actions)
-                    commitments(title: "Promises", glyph: "hand.raised", items: page.promises)
-                    commitments(title: "Follow-ups", glyph: "arrowshape.turn.up.left", items: page.followUps)
+                    commitments(title: "Next actions", symbol: "checklist", items: page.actions)
+                    commitments(title: "Promises", symbol: "hand.raised", items: page.promises)
+                    commitments(title: "Follow-ups", symbol: "arrowshape.turn.up.left", items: page.followUps)
                     metrics
                     questions
-                    ThingPeople(page: page, open: open)
+                    working
+                    related
+                    learnedFrom
                 }
                 .padding(ConstructTheme.Space.large)
             }
@@ -37,39 +40,47 @@ struct ThingPageScreen: View {
         .background(ConstructTheme.color(.background))
     }
 
-    private var backBar: some View {
-        HStack {
-            Button(action: back) {
-                HStack(spacing: ConstructTheme.Space.extraSmall) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: ConstructTheme.TextSize.body, weight: .semibold))
-                    Text(ThingPageText.back)
-                        .font(.system(size: ConstructTheme.TextSize.body))
+    /// The lead, the name, the status and when the thing last changed, what the Time tracker counted, and Ask
+    /// Construct.
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
+            HStack(alignment: .center, spacing: ConstructTheme.Space.medium) {
+                ThingLead(kind: page.kind, mark: page.mark)
+                VStack(alignment: .leading, spacing: ConstructTheme.Space.extraSmall) {
+                    Text(page.name)
+                        .font(.system(size: ConstructTheme.TextSize.greeting, weight: .bold))
+                        .foregroundColor(ConstructTheme.color(.foreground))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: ConstructTheme.Space.small) {
+                        if !page.status.isEmpty {
+                            let tone = MemoryCard.tone(page.status)
+                            DesignBadge(text: page.status, tone: tone, dot: tone != .neutral, compact: true)
+                        }
+                        if let changed = page.changed { MetaText(MemoryText.ago(changed)) }
+                    }
+                    if let tracked = page.tracked { MetaText("Time tracker: \(TrackedText.weeks(tracked.weeks))") }
                 }
-                .foregroundColor(ConstructTheme.color(.linkForeground))
-                .frame(minHeight: ConstructTheme.ControlSize.touch)
-                .contentShape(Rectangle())
             }
-            .accessibilityIdentifier("thing-back")
-            Spacer()
+            AskButton { ask(page.name) }
         }
-        .padding(.horizontal, ConstructTheme.Space.large)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var summary: some View {
         if !page.summary.isEmpty || !page.rows.isEmpty {
-            TitledCard(title: "Summary", glyph: "doc", divided: false) {
+            ThingCard(title: "Summary", symbol: "note.text") {
                 if !page.summary.isEmpty {
                     Text(page.summary)
                         .font(.system(size: ConstructTheme.TextSize.body))
                         .foregroundColor(ConstructTheme.color(.foreground))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, ConstructTheme.Space.large)
                         .padding(.bottom, ConstructTheme.Space.medium)
                 }
                 if !page.rows.isEmpty {
                     RowDivider(inset: ConstructTheme.Space.none)
-                    ThingKeyValues(rows: page.rows)
+                    KeyValues(rows: page.rows)
                 }
             }
         }
@@ -78,9 +89,9 @@ struct ThingPageScreen: View {
     /// What the Time tracker counted: its tasks, then the things it links to, each with its time.
     @ViewBuilder private var tracked: some View {
         if let tracked = page.tracked {
-            if tracked.trackerOnly { SectionNote(TrackedText.trackerOnlyNote) }
+            if tracked.trackerOnly { MetaText(TrackedText.trackerOnlyNote) }
             if !tracked.tasks.isEmpty {
-                TitledCard(title: TrackedText.tasksTitle, glyph: "clock", divided: false) {
+                ThingCard(title: TrackedText.tasksTitle, symbol: "clock") {
                     FoldedRows(items: tracked.tasks) { task in
                         DesignRow(
                             title: task.name,
@@ -92,7 +103,7 @@ struct ThingPageScreen: View {
                 }
             }
             ForEach(tracked.linked, id: \.kind) { group in
-                TitledCard(title: TrackedText.linkedTitle(group.kind), glyph: "link", divided: false) {
+                ThingCard(title: TrackedText.linkedTitle(group.kind), symbol: "clock") {
                     FoldedRows(items: group.links) { link in linkedRow(link) }
                 }
             }
@@ -119,58 +130,117 @@ struct ThingPageScreen: View {
 
     @ViewBuilder private var decisions: some View {
         if !page.decisions.isEmpty {
-            TitledCard(title: "Latest decisions", glyph: "checkmark.circle", divided: false) {
+            ThingCard(title: "Latest decisions", symbol: "checkmark.circle") {
                 ForEach(Array(page.decisions.enumerated()), id: \.element.id) { index, decision in
-                    if index > 0 { RowDivider(inset: ConstructTheme.Space.none) }
-                    ThingEntryRow(
-                        text: decision.text,
-                        meta: [.text(ThingPageText.day(decision.date, todayYear: Int(page.todayYear)))]
-                    )
+                    if index > 0 { RowDivider() }
+                    ThingEntry(main: decision.text) { MetaText(ThingPageText.day(decision.date, todayYear: todayYear)) }
                 }
             }
         }
     }
 
-    @ViewBuilder private func commitments(title: String, glyph: String, items: [PageCommitment]) -> some View {
+    @ViewBuilder private func commitments(title: String, symbol: String, items: [PageCommitment]) -> some View {
         if !items.isEmpty {
-            ThingCommitmentCard(title: title, glyph: glyph, items: items, todayYear: Int(page.todayYear))
+            ThingCard(title: title, symbol: symbol) {
+                FoldedEntries(items: items, todayYear: todayYear)
+            }
         }
     }
 
+    /// The metrics, two to a row under a label of their own; the two of a row are as tall as the taller, as on the
+    /// computer, and a last one alone keeps half the width.
     @ViewBuilder private var metrics: some View {
         if !page.metrics.isEmpty {
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.medium) {
-                SectionLabel("Metrics")
-                let columns = [
-                    GridItem(.flexible(), spacing: ConstructTheme.Space.medium, alignment: .top),
-                    GridItem(.flexible(), alignment: .top)
-                ]
-                LazyVGrid(columns: columns, spacing: ConstructTheme.Space.medium) {
-                    ForEach(page.metrics, id: \.id) { ThingMetricCard(metric: $0) }
+            SectionLabel(ThingPageText.metrics)
+            let all = page.metrics
+            let rows = stride(from: 0, to: all.count, by: 2).map { Array(all[$0..<min($0 + 2, all.count)]) }
+            Grid(horizontalSpacing: ConstructTheme.Space.medium, verticalSpacing: ConstructTheme.Space.medium) {
+                ForEach(rows, id: \.first?.id) { row in
+                    GridRow {
+                        ForEach(row, id: \.id) { MetricTile(metric: $0) }
+                        if row.count == 1 { Color.clear.gridCellUnsizedAxes(.vertical) }
+                    }
                 }
             }
         }
     }
 
+    /// The questions: an answered one is done, with its answer under it.
     @ViewBuilder private var questions: some View {
         if !page.questions.isEmpty {
-            TitledCard(title: "Open questions", glyph: "questionmark.circle", divided: false) {
+            ThingCard(title: "Open questions", symbol: "questionmark.circle") {
                 ForEach(Array(page.questions.enumerated()), id: \.element.id) { index, question in
-                    if index > 0 { RowDivider(inset: ConstructTheme.Space.none) }
-                    ThingEntryRow(
-                        text: question.text,
+                    if index > 0 { RowDivider() }
+                    ThingEntry(
+                        main: question.text,
                         done: !question.answer.isEmpty,
-                        extra: question.answer.isEmpty ? nil : "Answered: \(question.answer)",
-                        meta: [.text("asked \(ThingPageText.day(question.askedAt, todayYear: Int(page.todayYear)))")]
-                    )
+                        extra: question.answer.isEmpty ? nil : ThingPageText.answered(question.answer)
+                    ) { MetaText(ThingPageText.asked(question.askedAt, todayYear: todayYear)) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var working: some View {
+        if !page.working.isEmpty {
+            ThingCard(title: "Who is working on what", symbol: "person.2") {
+                DesignBadge(text: ThingPageText.now, tone: .success, dot: true, compact: true)
+            } content: {
+                // A person can work on a thing through more than one link, so the rows are keyed by position.
+                ForEach(Array(page.working.enumerated()), id: \.offset) { index, person in
+                    if index > 0 { RowDivider() }
+                    Button { open(person.id) } label: {
+                        DesignRow(title: person.name, sub: person.what, titleInk: .linkForeground) {
+                            ThingLead(kind: "person", mark: person.mark, small: true)
+                        } trail: {
+                            RowChevron()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("thing-link")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var related: some View {
+        if !page.related.isEmpty {
+            ThingCard(title: "Related", symbol: "link") {
+                ForEach(Array(page.related.enumerated()), id: \.element.id) { index, related in
+                    if index > 0 { RowDivider() }
+                    Button { open(related.id) } label: {
+                        DesignRow(title: related.name, sub: related.line) {
+                            ThingLead(kind: related.kind, mark: related.mark, small: true)
+                        } trail: {
+                            DesignBadge(text: ThingPageText.kind(related.kind, space: related.space), compact: true)
+                            RowChevron()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("thing-link")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var learnedFrom: some View {
+        if !page.learnedFrom.isEmpty {
+            ThingCard(title: "Learned from", symbol: "cylinder.split.1x2") {
+                ForEach(Array(page.learnedFrom.enumerated()), id: \.offset) { index, learned in
+                    if index > 0 { RowDivider() }
+                    DesignRow(title: learned.tool) {
+                        ToolMark(tool: learned.tool, size: ConstructTheme.ControlSize.toolLead)
+                    } trail: {
+                        TrailText(ThingPageText.learnedCount(learned.count))
+                    }
                 }
             }
         }
     }
 }
 
-/// The first rows of a list of what the Time tracker counted, and a row that shows the others, as the computer's page
-/// does.
+/// The first rows of a list of what the Time tracker counted, and a row that shows the others, as the computer's
+/// page does.
 private struct FoldedRows<Item, Row: View>: View {
     let items: [Item]
     @ViewBuilder let row: (Item) -> Row
@@ -180,80 +250,16 @@ private struct FoldedRows<Item, Row: View>: View {
         let hidden = items.count - Int(TrackedPartKt.TRACKED_SHOWN)
         let shown = all || hidden <= 0 ? items : Array(items.prefix(Int(TrackedPartKt.TRACKED_SHOWN)))
         ForEach(Array(shown.enumerated()), id: \.offset) { index, item in
-            if index > 0 { RowDivider(inset: ConstructTheme.Space.none) }
+            if index > 0 { RowDivider() }
             row(item)
         }
-        if hidden > 0 { ThingFoldButton(hidden: hidden, all: all) { all.toggle() } }
-    }
-}
-
-/// A card of the next actions, the promises or the follow-ups: the open ones first, then the latest done ones, and the
-/// rest behind "Show full history".
-private struct ThingCommitmentCard: View {
-    let title: String
-    let glyph: String
-    let items: [PageCommitment]
-    let todayYear: Int
-    @State private var all = false
-
-    var body: some View {
-        let shown = ThingPageText.shown(items, all: all)
-        let hidden = items.count - shown.count
-        TitledCard(title: title, glyph: glyph, divided: false) {
-            ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                if index > 0 { RowDivider(inset: ConstructTheme.Space.none) }
-                ThingEntryRow(text: item.text, done: item.done, meta: meta(of: item))
-            }
-            if hidden > 0 || all { ThingFoldButton(hidden: hidden, all: all) { all.toggle() } }
+        if hidden > 0 {
+            RowDivider()
+            Button(all ? TrackedText.showLess : TrackedText.showMore(hidden)) { all.toggle() }
+                .font(.system(size: ConstructTheme.TextSize.body))
+                .foregroundColor(ConstructTheme.color(.linkForeground))
+                .frame(maxWidth: .infinity, minHeight: ConstructTheme.ControlSize.touch, alignment: .leading)
+                .padding(.horizontal, ConstructTheme.Space.large)
         }
-    }
-
-    /// The due mark: red when overdue, yellow when due soon, outlined otherwise and when done.
-    private func meta(of item: PageCommitment) -> [ThingMeta] {
-        guard let mark = ThingPageText.mark(item, todayYear: todayYear) else { return [] }
-        let tone: DesignTone = switch (item.done, item.tone) {
-        case (true, _): .outline
-        case (_, .overdue): .danger
-        case (_, .soon): .warning
-        default: .outline
-        }
-        return [.badge(mark, tone)]
-    }
-}
-
-/// The lead, the name, the status and when the thing last changed, then what is overdue or soon.
-private struct ThingHero: View {
-    let page: ThingPage
-
-    var body: some View {
-        HStack(spacing: ConstructTheme.Space.medium) {
-            ThingLead(kind: page.kind, name: page.name, large: true)
-            VStack(alignment: .leading, spacing: ConstructTheme.Space.extraSmall) {
-                Text(page.name)
-                    .font(.system(size: ConstructTheme.TextSize.heading, weight: .bold))
-                    .foregroundColor(ConstructTheme.color(.foreground))
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: ConstructTheme.Space.small) {
-                    if !page.status.isEmpty {
-                        DesignBadge(text: page.status, tone: MemoryCard.tone(page.status), dot: true, compact: true)
-                    }
-                    if let changed = page.changed { quiet(MemoryText.ago(changed)) }
-                }
-                if let tracked = page.tracked { quiet("Time tracker: \(TrackedText.weeks(tracked.weeks))") }
-                if let counts = ThingPageText.dueCounts(overdue: Int(page.overdue), dueSoon: Int(page.dueSoon)) {
-                    Text(counts)
-                        .font(.system(size: ConstructTheme.TextSize.secondary))
-                        .foregroundColor(ConstructTheme.color(.destructive))
-                }
-            }
-            Spacer(minLength: ConstructTheme.Space.none)
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    private func quiet(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: ConstructTheme.TextSize.secondary))
-            .foregroundColor(ConstructTheme.color(.mutedForeground))
     }
 }

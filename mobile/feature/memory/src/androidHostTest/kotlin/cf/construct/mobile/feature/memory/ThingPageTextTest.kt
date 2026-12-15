@@ -35,10 +35,9 @@ class ThingPageTextTest {
     }
 
     @Test
-    fun countsAreWrittenOnlyWhenThereAreSome() {
-        assertEquals("1 overdue · 2 due soon", dueCountsText(1, 2))
-        assertEquals("2 due soon", dueCountsText(0, 2))
-        assertNull(dueCountsText(0, 0))
+    fun aToolTaughtOnceOrMoreTimes() {
+        assertEquals("once", learnedCount(PageLearned("Zulip", 1)))
+        assertEquals("3 times", learnedCount(PageLearned("Zulip", 3)))
     }
 
     @Test

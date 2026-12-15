@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -26,28 +29,35 @@ import cf.construct.mobile.core.designsystem.LocalDesignColors
 import cf.construct.mobile.core.designsystem.RowDivider
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.designsystem.Tile
+import cf.construct.mobile.core.designsystem.TitledCard
 import cf.construct.mobile.core.designsystem.Tone
 
 /** The colour of the lead of a thing: the same thing has the same colour on every page. */
 @Composable
-internal fun leadColor(name: String): Color {
+internal fun leadColor(mark: ThingMark): Color {
     val chart = LocalDesignColors.current.chart
-    return chart[shadeOf(name) % chart.size]
+    return chart[mark.shade % chart.size]
 }
 
 /** The round avatar of a person, or the tile of another kind of thing. */
 @Composable
 internal fun ThingLead(
     kind: String,
-    name: String,
+    mark: ThingMark,
     small: Boolean = false,
 ) {
-    val color = leadColor(name)
+    val color = leadColor(mark)
     if (kind == "person") {
-        Avatar(initials(name), color, small = small)
+        Avatar(mark.initials, color, small = small)
     } else {
         Tile(kindIcon(kind), color, small = small)
     }
+}
+
+/** The quiet icon before the title of a card of a thing's page. */
+@Composable
+internal fun CardIcon(icon: ImageVector) {
+    Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** One entry of a card: [main] text (crossed out when done) and a quiet line of [meta] parts under it. */
@@ -141,7 +151,7 @@ internal fun MetricCard(
     metric: PageMetric,
     modifier: Modifier = Modifier,
 ) {
-    cf.construct.mobile.core.designsystem.DesignCard(modifier) {
+    cf.construct.mobile.core.designsystem.DesignCard(modifier.testTag("thing-metric")) {
         Column(
             Modifier.padding(horizontal = 14.dp, vertical = Spacing.M.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -154,6 +164,19 @@ internal fun MetricCard(
                 fontWeight = FontWeight.Bold,
             )
             if (metric.note.isNotEmpty()) MetaText(metric.note)
+        }
+    }
+}
+
+/** The decisions, which come first as in the design. */
+internal fun LazyListScope.decisions(page: ThingPage) {
+    if (page.decisions.isEmpty()) return
+    item {
+        TitledCard("Latest decisions", lead = { CardIcon(ThingIcons.decisions) }) {
+            page.decisions.forEachIndexed { index, decision ->
+                if (index > 0) RowDivider()
+                Entry(decision.text, meta = listOf({ MetaText(shortDay(decision.date, page.todayYear)) }))
+            }
         }
     }
 }

@@ -1,25 +1,45 @@
 package cf.construct.mobile.feature.memory
 
+import cf.construct.mobile.core.designsystem.Tone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class MemoryTextTest {
     @Test
-    fun aPersonIsAColleagueAtWorkAndAPersonInPersonal() {
-        assertEquals("Colleagues", tabLabel("person", MemorySpace.WORK))
-        assertEquals("People", tabLabel("person", MemorySpace.PERSONAL))
-        assertEquals("Projects", tabLabel("project", MemorySpace.WORK))
-        assertEquals("Colleagues · 3", sectionLabel("person", MemorySpace.WORK, 3))
+    fun aPersonOfWorkIsAColleagueAndOneOfPersonalIsAPerson() {
+        assertEquals("Colleagues", tabLabel("person"))
+        assertEquals("People", tabLabel(PERSONAL_PEOPLE))
+        assertEquals("Projects", tabLabel("project"))
+        assertEquals("Colleagues · 3", sectionLabel("person", 3))
+        assertEquals("People · 1", sectionLabel(PERSONAL_PEOPLE, 1))
+    }
+
+    @Test
+    fun anAbandonedThingHasAPlainBadgeWithNoDotAsOnlyARunningOrNewThingHasOne() {
+        assertEquals(Tone.Neutral, statusTone("Abandoned"))
+        assertEquals(Tone.Neutral, statusTone("Paused"))
+        assertEquals(Tone.Success, statusTone("Active"))
+        assertEquals(Tone.Info, statusTone("Pilot"))
+        assertEquals(false, statusDot("Abandoned"))
+        assertEquals(true, statusDot("Active"))
+        assertEquals(true, statusDot("In development"))
+    }
+
+    @Test
+    fun aToolIsMarkedByItsFirstLetter() {
+        assertEquals("Z", toolLetter("Zulip"))
+        assertEquals("C", toolLetter("claude Code"))
+        assertEquals("A", toolLetter("AI tool"))
     }
 
     @Test
     fun aKindWithNoNameIsItsKindInWordsInThePlural() {
-        assertEquals("Workflows", tabLabel("workflow", MemorySpace.WORK))
-        assertEquals("Coding standards", tabLabel("coding_standard", MemorySpace.WORK))
-        assertEquals("Communication styles", tabLabel("communication-style", MemorySpace.WORK))
-        assertEquals("Autonomy policys", tabLabel("autonomy_policy", MemorySpace.WORK))
-        assertEquals("Open source hygienes", tabLabel("open_source_hygiene", MemorySpace.WORK))
-        assertEquals("Process", tabLabel("process", MemorySpace.WORK))
+        assertEquals("Workflows", tabLabel("workflow"))
+        assertEquals("Coding standards", tabLabel("coding_standard"))
+        assertEquals("Communication styles", tabLabel("communication-style"))
+        assertEquals("Autonomy policys", tabLabel("autonomy_policy"))
+        assertEquals("Open source hygienes", tabLabel("open_source_hygiene"))
+        assertEquals("Process", tabLabel("process"))
     }
 
     @Test

@@ -50,6 +50,42 @@ class MemoryTrackerTest : MemoryTestBase() {
     }
 
     @Test
+    fun aPersonalThingTheTimeTrackerCountsUnderItsNameShowsOnce() =
+        runTest {
+            val (holder, _) =
+                counting(
+                    listOf(thing("g1", "project", "Garden", space = "personal")),
+                    last = emptyList(),
+                    current = listOf(work("Dig", "Garden", "Planting", 30)),
+                )
+
+            holder.chooseKind("project")
+            val rows = holder.state.value.rows
+            assertEquals(listOf("Garden"), rows.map { it.name })
+            assertEquals("g1", rows.single().id)
+            assertEquals(TrackedWeeks(thisWeek = 30, lastWeek = 0), rows.single().weeks)
+        }
+
+    @Test
+    fun anOverdueItemCountsOnTheTabThoughTheTimeTrackerHidesItsThing() =
+        runTest {
+            val (holder, _) =
+                counting(
+                    listOf(
+                        thing("a1", "project", "Atlas"),
+                        commitment("c1", "a1", "Send the plan", due = "2026-01-05"),
+                    ),
+                    last = emptyList(),
+                    current = listOf(work("Size", "Bravo", "Market analysis", 15)),
+                )
+
+            // The Time tracker did not count Atlas, so the list leaves it out; its overdue item still counts.
+            val state = holder.state.value
+            assertTrue(state.rows.none { it.name == "Atlas" })
+            assertEquals(1, state.overdue)
+        }
+
+    @Test
     fun theHolderReadsLastWeekAndThisWeekInTheZoneOfTheComputer() =
         runTest {
             val (_, pushed) = counting(profile, emptyList(), emptyList())
@@ -286,12 +322,13 @@ class MemoryTrackerTest : MemoryTestBase() {
 
             withLastWeek.chooseKind("project")
             none.chooseKind("project")
+            // The personal project stays beside the one the Time tracker counted.
             val row =
                 withLastWeek.state.value.rows
-                    .single()
+                    .single { it.name == "Atlas" }
             assertEquals(TrackedWeeks(thisWeek = 0, lastWeek = 30), row.weeks)
             assertEquals(
-                profile.filter { it.entityKind == "project" && it.space == "work" }.size,
+                profile.filter { it.entityKind == "project" }.size,
                 none.state.value.rows.size,
             )
             assertNull(
