@@ -6,6 +6,7 @@ import cf.construct.mobile.core.model.MemoryFacts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SampleDataTest {
@@ -47,6 +48,19 @@ class SampleDataTest {
         assertEquals(example.facts.map { it.factId }.toSet(), copy.facts.map { it.factId }.toSet())
         assertEquals(example.links.size, copy.links.size)
         assertEquals(example.learned.toSet(), copy.learned.toSet())
+    }
+
+    @Test
+    fun theExampleMemoryMakesTheNextSyncReadTheComputersProfileAgain() {
+        store.adoptComputer("A")
+        store.applySync(
+            CopyUpdate("A", "2026-11-03T10:00:00Z", "m1", FactsUpdate("tf1", FakeConstruct.seededFacts)),
+        )
+
+        store.useExampleMemory()
+
+        // With no token kept, the next sync takes the computer's profile again rather than keep the example.
+        assertNull(store.syncRecord().factsToken)
     }
 
     @Test
