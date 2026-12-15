@@ -18,6 +18,9 @@ gears:
       enable_docs: false
       cors_enabled: false
       auth_disabled: false
+      defaults:
+        # The public feedback route takes at most about 60 KiB; refuse more before reading it.
+        body_limit_bytes: 131072
   # The embedded types registry keeps its entities in the same database.
   types-registry:
     database:
