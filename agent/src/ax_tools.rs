@@ -137,7 +137,12 @@ where
         };
         let label = browser.label();
         match open_tab(browser) {
-            TabRead::Tab(tab) => {
+            TabRead::Tab(mut tab) => {
+                tab.private = crate::browser_tabs::in_private_window(
+                    browser,
+                    window.unwrap_or_default(),
+                    &tab,
+                );
                 let (private, host) = (tab.private, site_of(&tab.url));
                 let reading = Reading {
                     app: Some(App {
@@ -2023,6 +2028,24 @@ mod tests {
             url: url.to_owned(),
             private,
         })
+    }
+
+    #[test]
+    fn a_safari_private_window_is_refused_by_its_title() {
+        let check = permit(crate::allowed::Allowed::default(), |_| {
+            tab("https://on.example/page", false)
+        });
+        let safari = AppInfo {
+            pid: 1,
+            name: "Safari".to_owned(),
+            bundle_id: "com.apple.Safari".to_owned(),
+            front: true,
+        };
+        assert_eq!(
+            check(&safari, Some("Docs, Private Browsing")).unwrap_err(),
+            "Safari shows a private window, so Construct does not read it"
+        );
+        assert!(check(&safari, Some("Docs")).is_ok());
     }
 
     #[test]
