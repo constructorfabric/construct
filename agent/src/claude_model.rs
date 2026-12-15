@@ -14,14 +14,18 @@
 //! applied, since they tune the answer and do not change its shape. A JSON answer
 //! (`response_format`) is asked for in the instruction and checked: `json_object` must give a JSON
 //! object, `json_schema` a JSON value that the schema accepts. An answer that does not fit is
-//! tried again. The person's text and `claude`'s output are never logged; the sign-in is Claude
-//! Code's own. The person's Claude Code settings, hooks, memory files and skills are not loaded
-//! (the sign-in is not among them).
+//! tried again. The answer's `usage` is the tokens of the attempt that gave it, every token of the
+//! prompt counted, read from the cache or not; each attempt with a result logs its tokens, its cost
+//! and the names of the models it used under the call's [`Flow`] (an attempt that times out has no
+//! result and logs none). The person's text and the text of `claude`'s answer are never logged; the
+//! sign-in is Claude Code's own. The person's Claude Code settings, hooks, memory files and skills
+//! are not loaded (the sign-in is not among them).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::StatusCode;
@@ -33,6 +37,7 @@ use tokio::time::timeout;
 use crate::claude_chat::{Group, claude_command, drain_stderr, end_process, stderr_text};
 use crate::claude_code::{SIGN_IN_HINT, Search};
 use crate::claude_stream::{signed_out, usage_limit};
+use crate::model::Flow;
 
 /// Most bytes of `claude`'s output read for one attempt.
 const OUTPUT_LIMIT: u64 = chat_core::model::ANSWER_LIMIT as u64;
@@ -87,6 +92,100 @@ pub struct ClaudeModel {
     slots: Arc<Semaphore>,
 }
 
+/// The tokens of one `claude` run, as the `usage` of its result object gives them.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tokens {
+    input: u64,
+    cache_write: u64,
+    cache_read: u64,
+    output: u64,
+}
+
+impl Tokens {
+    /// The tokens in `usage`; a field that is missing or not a count is 0.
+    fn of(usage: &Value) -> Self {
+        let count = |name: &str| usage[name].as_u64().unwrap_or(0);
+        Self {
+            input: count("input_tokens"),
+            cache_write: count("cache_creation_input_tokens"),
+            cache_read: count("cache_read_input_tokens"),
+            output: count("output_tokens"),
+        }
+    }
+
+    /// Every token of the prompt, read from the cache or not.
+    fn prompt(self) -> u64 {
+        self.input + self.cache_write + self.cache_read
+    }
+
+    /// The `usage` of a chat-completions answer.
+    fn usage(self) -> Value {
+        json!({
+            "prompt_tokens": self.prompt(),
+            "completion_tokens": self.output,
+            "total_tokens": self.prompt() + self.output,
+            "prompt_tokens_details": { "cached_tokens": self.cache_read },
+        })
+    }
+}
+
+/// What one `claude` run spent: its tokens, its cost, and the cost of each model it used.
+#[derive(Debug, Default)]
+struct Spent {
+    usage: Tokens,
+    total_cost_usd: f64,
+    model_usage: BTreeMap<String, f64>,
+}
+
+impl Spent {
+    /// What the result object says. Each field is read on its own: one that is missing or of
+    /// another shape counts 0 and leaves the others as they are.
+    fn of(result: &Value) -> Self {
+        let model_usage = result["modelUsage"]
+            .as_object()
+            .map(|models| {
+                models
+                    .iter()
+                    .map(|(model, used)| (model.clone(), used["costUSD"].as_f64().unwrap_or(0.0)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            usage: Tokens::of(&result["usage"]),
+            total_cost_usd: result["total_cost_usd"].as_f64().unwrap_or(0.0),
+            model_usage,
+        }
+    }
+
+    /// The log line of an attempt of `flow` that took `took`: the numbers, and the names of the
+    /// models as `modelUsage` gives them.
+    fn line(&self, flow: Flow, took: Duration) -> String {
+        let t = self.usage;
+        let mut line = format!(
+            "model: usage flow={} in={} cache_write={} cache_read={} out={} cost={:.4} ms={}",
+            flow.name(),
+            t.input,
+            t.cache_write,
+            t.cache_read,
+            t.output,
+            self.total_cost_usd,
+            took.as_millis(),
+        );
+        for (model, cost) in &self.model_usage {
+            let _ = write!(line, " {model}={cost:.4}");
+        }
+        line
+    }
+}
+
+/// The log line of a call of `flow` that Claude Code's usage limit stopped.
+fn limit_line(flow: Flow) -> String {
+    format!(
+        "model: Claude Code's usage limit is reached flow={}",
+        flow.name()
+    )
+}
+
 /// What one attempt came to.
 enum Once {
     Answer(String),
@@ -123,11 +222,13 @@ impl ClaudeModel {
         self
     }
 
-    /// Answer the chat-completions request `body`: up to `attempts` attempts of `limit` each,
-    /// with `pause` times the attempt's number between them.
+    /// Answer the chat-completions request `body` of `flow`: up to `attempts` attempts of `limit`
+    /// each, with `pause` times the attempt's number between them. Every attempt that gets a
+    /// result logs its usage.
     pub async fn complete(
         &self,
         body: &[u8],
+        flow: Flow,
         attempts: u32,
         limit: Duration,
         pause: Duration,
@@ -150,20 +251,25 @@ impl ClaudeModel {
             return None;
         };
         for attempt in 1..=attempts {
-            let once = match timeout(limit, self.once(&prompt)).await {
-                Ok(once) => once,
-                Err(_) => Once::Failed("timeout"),
+            let started = Instant::now();
+            let (once, spent) = match timeout(limit, self.once(&prompt)).await {
+                Ok(attempted) => attempted,
+                Err(_) => (Once::Failed("timeout"), None),
             };
+            if let Some(spent) = &spent {
+                eprintln!("{}", spent.line(flow, started.elapsed()));
+            }
+            let tokens = spent.map(|s| s.usage).unwrap_or_default();
             let failure = match once {
                 Once::Answer(text) => match request.shape(&text) {
-                    Some(Shaped::Text(text)) => return Some(text_answer(&text)),
-                    Some(Shaped::Calls(calls)) => return Some(calls_answer(&calls)),
+                    Some(Shaped::Text(text)) => return Some(text_answer(&text, tokens)),
+                    Some(Shaped::Calls(calls)) => return Some(calls_answer(&calls, tokens)),
                     None => request.why_not_shaped(&text),
                 },
-                Once::Refused(text) => return Some(refusal_answer(&text)),
+                Once::Refused(text) => return Some(refusal_answer(&text, tokens)),
                 // Not retried: the limit stays until it resets.
                 Once::UsageLimit => {
-                    eprintln!("model: Claude Code's usage limit is reached");
+                    eprintln!("{}", limit_line(flow));
                     return Some(error(
                         StatusCode::TOO_MANY_REQUESTS,
                         "rate_limit_error",
@@ -189,26 +295,27 @@ impl ClaudeModel {
         None
     }
 
-    async fn once(&self, prompt: &str) -> Once {
+    /// One run of `claude`: what it came to, and what it spent when it gave a result.
+    async fn once(&self, prompt: &str) -> (Once, Option<Spent>) {
         let search = self.search.clone().unwrap_or_else(Search::from_env);
         let program = self
             .program
             .clone()
             .or_else(|| crate::claude_code::find(&search).map(|found| found.path));
         let Some(program) = program else {
-            return Once::Failed("Claude Code is not installed");
+            return (Once::Failed("Claude Code is not installed"), None);
         };
         if std::fs::create_dir_all(&self.folder).is_err() {
-            return Once::Failed("the folder cannot be opened");
+            return (Once::Failed("the folder cannot be opened"), None);
         }
         let mut command = claude_command(&program, &search, &self.folder, arguments());
         let Ok(mut child) = command.spawn() else {
-            return Once::Failed("Claude Code does not start");
+            return (Once::Failed("Claude Code does not start"), None);
         };
         let mut group = Group(child.id());
         let stderr = child.stderr.take().map(drain_stderr);
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            return Once::Failed("Claude Code does not start");
+            return (Once::Failed("Claude Code does not start"), None);
         };
         // Written on its own task: a `claude` that does not read must not hold this one.
         let text = prompt.to_owned();
@@ -222,11 +329,10 @@ impl ClaudeModel {
         end_process(&mut child, &group, true).await;
         group.disarm();
         let said = stderr_text(stderr).await;
-        classify(
-            &out,
-            &said,
-            child.try_wait().ok().flatten().is_some_and(|s| s.success()),
-        )
+        let result = result_of(&out);
+        let spent = result.as_ref().map(Spent::of);
+        let exited_well = child.try_wait().ok().flatten().is_some_and(|s| s.success());
+        (classify(result.as_ref(), &said, exited_well), spent)
     }
 }
 
@@ -252,18 +358,15 @@ fn arguments() -> Vec<String> {
     .to_vec()
 }
 
-/// What an attempt came to, from `claude`'s output, what it said on stderr and whether it exited
-/// well.
-fn classify(out: &[u8], said: &str, exited_well: bool) -> Once {
-    let result = result_of(out);
+/// What an attempt came to, from the result object of `claude`'s output, what it said on stderr
+/// and whether it exited well.
+fn classify(result: Option<&Value>, said: &str, exited_well: bool) -> Once {
     let text = result
-        .as_ref()
         .and_then(|v| v["result"].as_str())
         .unwrap_or_default();
     let heard = format!("{said} {text}").to_ascii_lowercase();
-    let errored = result
-        .as_ref()
-        .is_some_and(|v| v["is_error"].as_bool() == Some(true) || v["subtype"] != "success");
+    let errored =
+        result.is_some_and(|v| v["is_error"].as_bool() == Some(true) || v["subtype"] != "success");
     if (errored || result.is_none()) && usage_limit(&heard) {
         return Once::UsageLimit;
     }
@@ -271,7 +374,7 @@ fn classify(out: &[u8], said: &str, exited_well: bool) -> Once {
         return Once::SignedOut;
     }
     match result {
-        Some(ref v) if !errored => {
+        Some(v) if !errored => {
             if v["stop_reason"] == "refusal" {
                 Once::Refused(text.to_owned())
             } else if text.trim().is_empty() {
@@ -718,19 +821,24 @@ fn text_of(content: &Value) -> Option<String> {
     }
 }
 
-fn text_answer(text: &str) -> (StatusCode, Bytes) {
-    answer(&json!({ "role": "assistant", "content": text }), "stop")
+fn text_answer(text: &str, tokens: Tokens) -> (StatusCode, Bytes) {
+    answer(
+        &json!({ "role": "assistant", "content": text }),
+        "stop",
+        tokens,
+    )
 }
 
-fn refusal_answer(refusal: &str) -> (StatusCode, Bytes) {
+fn refusal_answer(refusal: &str, tokens: Tokens) -> (StatusCode, Bytes) {
     answer(
         &json!({ "role": "assistant", "content": null, "refusal": refusal }),
         "stop",
+        tokens,
     )
 }
 
 /// The calls as `tool_calls`, each with an id of its own and its arguments as a JSON text.
-fn calls_answer(calls: &[(String, Value)]) -> (StatusCode, Bytes) {
+fn calls_answer(calls: &[(String, Value)], tokens: Tokens) -> (StatusCode, Bytes) {
     let tool_calls: Vec<Value> = calls
         .iter()
         .map(|(name, arguments)| {
@@ -744,11 +852,12 @@ fn calls_answer(calls: &[(String, Value)]) -> (StatusCode, Bytes) {
     answer(
         &json!({ "role": "assistant", "content": null, "tool_calls": tool_calls }),
         "tool_calls",
+        tokens,
     )
 }
 
-/// A chat-completions answer with `message`.
-fn answer(message: &Value, finish_reason: &str) -> (StatusCode, Bytes) {
+/// A chat-completions answer with `message`, which used `tokens`.
+fn answer(message: &Value, finish_reason: &str, tokens: Tokens) -> (StatusCode, Bytes) {
     let body = json!({
         "id": "chatcmpl-claude-code",
         "object": "chat.completion",
@@ -757,7 +866,7 @@ fn answer(message: &Value, finish_reason: &str) -> (StatusCode, Bytes) {
             .map_or(0, |d| d.as_secs()),
         "model": "claude-code",
         "choices": [{ "index": 0, "message": message, "finish_reason": finish_reason }],
-        "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 },
+        "usage": tokens.usage(),
     });
     (StatusCode::OK, Bytes::from(body.to_string()))
 }
@@ -771,6 +880,40 @@ fn error(status: StatusCode, kind: &str, message: impl Into<String>) -> (StatusC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_lines_name_the_flow_and_hold_numbers_and_model_names_only() {
+        let result = json!({
+            "type": "result",
+            "result": "the-persons-own-words-4711",
+            "usage": { "input_tokens": 10, "cache_creation_input_tokens": 100,
+                       "cache_read_input_tokens": 1000, "output_tokens": 5 },
+            "total_cost_usd": 0.25,
+            "modelUsage": {
+                "claude-opus-5-5": { "costUSD": 0.2 },
+                "claude-haiku-5-5": { "costUSD": 0.05 },
+            },
+        });
+        assert_eq!(
+            Spent::of(&result).line(Flow::Labeller, Duration::from_millis(1500)),
+            "model: usage flow=labeller in=10 cache_write=100 cache_read=1000 out=5 \
+             cost=0.2500 ms=1500 claude-haiku-5-5=0.0500 claude-opus-5-5=0.2000"
+        );
+        // A result with no usage, or with a usage of another shape, counts nothing.
+        for result in [
+            json!({ "type": "result" }),
+            json!({ "type": "result", "usage": "many" }),
+        ] {
+            assert_eq!(
+                Spent::of(&result).line(Flow::Host, Duration::ZERO),
+                "model: usage flow=host in=0 cache_write=0 cache_read=0 out=0 cost=0.0000 ms=0"
+            );
+        }
+        assert_eq!(
+            limit_line(Flow::Suggestions),
+            "model: Claude Code's usage limit is reached flow=suggestions"
+        );
+    }
 
     fn offering(tool_choice: &str) -> Request {
         let body = json!({

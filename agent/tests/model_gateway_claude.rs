@@ -272,6 +272,75 @@ async fn an_answer_comes_back_as_a_chat_completion_and_the_call_is_made_safely()
     assert_eq!(rig.runs(), 1);
 }
 
+/// A result of `claude` with the fields of `run` and the usage `usage`.
+fn spending(run: &Value, usage: &Value) -> String {
+    let mut result = json!({ "type": "result", "subtype": "success", "is_error": false,
+        "usage": usage, "total_cost_usd": 0.25,
+        "modelUsage": { "claude-opus-5-5": { "costUSD": 0.25 } } });
+    for (field, value) in run.as_object().unwrap() {
+        result[field] = value.clone();
+    }
+    format!("printf '%s' '{result}'")
+}
+
+#[tokio::test]
+async fn every_kind_of_answer_counts_every_prompt_token_of_the_run() {
+    let usage = json!({ "input_tokens": 10, "cache_creation_input_tokens": 100,
+                        "cache_read_input_tokens": 1000, "output_tokens": 5 });
+    let calls =
+        json!({ "tool_calls": [{ "name": "add_fact", "arguments": { "text": "drinks tea" } }] });
+    for (run, body, message) in [
+        (json!({ "result": "a fact" }), plain(), "content"),
+        (
+            json!({ "result": calls.to_string() }),
+            with_tools(plain()),
+            "tool_calls",
+        ),
+        (
+            json!({ "result": "I cannot help with that.", "stop_reason": "refusal" }),
+            plain(),
+            "refusal",
+        ),
+    ] {
+        let rig = Rig::new(&spending(&run, &usage), SECOND);
+        let answer = body_json(rig.call(body).await).await;
+        assert!(
+            !answer["choices"][0]["message"][message].is_null(),
+            "{answer}"
+        );
+        assert_eq!(
+            answer["usage"],
+            json!({ "prompt_tokens": 1110, "completion_tokens": 5, "total_tokens": 1115,
+                    "prompt_tokens_details": { "cached_tokens": 1000 } }),
+            "{message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_usage_field_that_is_missing_or_not_a_count_counts_nothing_and_spares_the_rest() {
+    let run = json!({ "result": "a fact", "total_cost_usd": null,
+        "modelUsage": { "claude-opus-5-5": { "costUSD": null } } });
+    for (usage, expected) in [
+        (
+            json!({ "input_tokens": 10, "cache_creation_input_tokens": 100,
+                    "cache_read_input_tokens": 1000, "output_tokens": null }),
+            json!({ "prompt_tokens": 1110, "completion_tokens": 0, "total_tokens": 1110,
+                    "prompt_tokens_details": { "cached_tokens": 1000 } }),
+        ),
+        (
+            Value::Null,
+            json!({ "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+                    "prompt_tokens_details": { "cached_tokens": 0 } }),
+        ),
+    ] {
+        let rig = Rig::new(&spending(&run, &usage), SECOND);
+        let answer = body_json(rig.call(plain()).await).await;
+        assert_eq!(answer["choices"][0]["message"]["content"], "a fact");
+        assert_eq!(answer["usage"], expected);
+    }
+}
+
 #[tokio::test]
 async fn a_label_is_asked_through_claude_code_with_no_tools_and_its_text_comes_back() {
     use construct_agent::activity::label::{Answer, Ask};
