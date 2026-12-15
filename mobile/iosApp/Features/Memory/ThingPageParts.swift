@@ -191,8 +191,11 @@ struct MetricTile: View {
             }
             .padding(.horizontal, ConstructTheme.Card.padding)
             .padding(.vertical, ConstructTheme.Space.medium)
+            // A tile fills the height of its row, so the two of a row are as tall as each other.
+            .frame(maxHeight: .infinity, alignment: .topLeading)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("thing-metric")
     }
 }
 

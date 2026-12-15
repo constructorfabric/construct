@@ -147,15 +147,20 @@ struct ThingPageScreen: View {
         }
     }
 
-    /// The metrics, two to a row under a label of their own.
+    /// The metrics, two to a row under a label of their own; the two of a row are as tall as the taller, as on the
+    /// computer, and a last one alone keeps half the width.
     @ViewBuilder private var metrics: some View {
         if !page.metrics.isEmpty {
             SectionLabel(ThingPageText.metrics)
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: ConstructTheme.Space.medium), count: 2),
-                spacing: ConstructTheme.Space.medium
-            ) {
-                ForEach(page.metrics, id: \.id) { MetricTile(metric: $0) }
+            let all = page.metrics
+            let rows = stride(from: 0, to: all.count, by: 2).map { Array(all[$0..<min($0 + 2, all.count)]) }
+            Grid(horizontalSpacing: ConstructTheme.Space.medium, verticalSpacing: ConstructTheme.Space.medium) {
+                ForEach(rows, id: \.first?.id) { row in
+                    GridRow {
+                        ForEach(row, id: \.id) { MetricTile(metric: $0) }
+                        if row.count == 1 { Color.clear.gridCellUnsizedAxes(.vertical) }
+                    }
+                }
             }
         }
     }

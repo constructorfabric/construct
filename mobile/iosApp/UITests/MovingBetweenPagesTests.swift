@@ -100,6 +100,26 @@ final class MovingBetweenPagesTests: XCTestCase {
         XCTAssertFalse(ask.isHittable, "the page under shows its top")
     }
 
+    /// The metrics of a thing sit two to a row, and the two of a row are as tall as each other, as on the computer.
+    func testTheMetricsOfARowAreEquallyTall() {
+        app.terminate()
+        app.launchArguments = ["--design-shots", "--design-shots-memory"]
+        app.launch()
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 10), "Memory shows no thing")
+        projectRow.tap()
+        let tiles = app.descendants(matching: .any).matching(identifier: "thing-metric")
+        for _ in 0..<8 where !(tiles.firstMatch.exists && tiles.firstMatch.isHittable) { app.swipeUp(velocity: .slow) }
+        let frames = tiles.allElementsBoundByIndex.map(\.frame)
+        XCTAssertEqual(frames.count, 4, "the page shows no four metrics")
+        let rows = Dictionary(grouping: frames) { Int($0.minY.rounded()) }
+        XCTAssertEqual(rows.count, 2, "the metrics are not two to a row")
+        for row in rows.values {
+            let heights = Set(row.map { Int($0.height.rounded()) })
+            XCTAssertEqual(heights.count, 1, "a row has metrics of two heights: \(row)")
+        }
+    }
+
     func testMemoryShowsItsListAndAnotherPageDoesNot() {
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
