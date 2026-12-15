@@ -132,8 +132,9 @@ function resumeText(settings: CollectionSettings, resumeRefused: string | null):
   if (resumeAt > now.getTime()) {
     return t('Resume.At', { time: resumeLabel(resumeAt, now) });
   }
-  const resuming = t('Resume.Resuming');
-  return resumeRefused === null ? resuming : `${resuming} ${resumeRefused}`;
+  return resumeRefused === null
+    ? t('Resume.Resuming')
+    : t('Resume.ResumingBecause', { reason: resumeRefused });
 }
 
 export function CollectionSettingsForm({

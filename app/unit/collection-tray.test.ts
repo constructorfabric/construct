@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { TrayModel, trayState, trayView, trayWanted } from '../src/collection-tray';
-import type { TrayView } from '../src/collection-tray';
+import { TrayModel, trayProblems, trayState, trayView, trayWanted } from '../src/collection-tray';
+import type { TrayInput, TrayProblem, TrayView } from '../src/collection-tray';
 import type { SettingsResult } from '../src/agent-settings';
+import type { AgentStatus } from '../src/agent-status';
+import type { GrantName } from '../src/screen-grants';
 import { refusedSettings as refused, settingsResult as settings } from './settings-result';
 
 /** The labels of a menu, the switched-off ones in brackets, a separator as `-`. */
@@ -14,9 +16,53 @@ function labels(view: TrayView): string[] {
         return `(${item.label})`;
       case 'action':
         return item.enabled ? item.label : `[${item.label}]`;
+      case 'submenu':
+        return `${item.label} > ${labels({ ...view, items: item.items }).join(' | ')}`;
     }
   });
 }
+
+const problem = (
+  text: string,
+  action: TrayProblem['action'],
+  actionLabel: string,
+): TrayProblem => ({
+  text,
+  action,
+  actionLabel,
+});
+
+const agent = problem('The agent does not answer', 'open-status', 'Open Status');
+const unanswered = problem(
+  'Nothing is collected until you choose',
+  'choose',
+  'Choose what to collect…',
+);
+const now = new Date(2026, 11, 15, 14, 0);
+const pauseMenu = 'Pause collection > For 1 hour | Until tomorrow | Until I resume';
+
+/** The input of a menu with nothing special: the state, no problems, no first read, no time. */
+function input(state: TrayInput['state'], more: Partial<TrayInput> = {}): TrayInput {
+  return {
+    state,
+    settings: null,
+    problems: [],
+    firstRead: null,
+    todayMinutes: null,
+    busy: false,
+    error: null,
+    now,
+    ...more,
+  };
+}
+
+/** A status of a running agent, with the fields a test sets. */
+function running(more: Partial<Extract<AgentStatus, { state: 'running' }>> = {}): AgentStatus {
+  return { state: 'running', version: '1', pid: 1, startAtLogin: 'registered', ...more };
+}
+
+const needs = (missing: GrantName[]) =>
+  ({ state: 'needs_permission', samplesToday: 0, missing }) as const;
 
 /** A promise and the way to settle it from the test. */
 function later<T>(): { readonly promise: Promise<T>; readonly settle: (value: T) => void } {
@@ -53,12 +99,13 @@ describe('trayState', () => {
 
 describe('trayView', () => {
   it('offers Pause while collecting, with the icon on', () => {
-    const view = trayView('on', false, null);
+    const view = trayView(input('on'));
     expect(view.paused).toBe(false);
+    expect(view.attention).toBe(false);
     expect(view.tooltip).toBe('Construct Browser: Collecting');
     expect(labels(view)).toEqual([
       '(Collecting)',
-      'Pause collection',
+      pauseMenu,
       '-',
       'Open Construct Browser',
       'Quit Construct Browser',
@@ -66,22 +113,24 @@ describe('trayView', () => {
   });
 
   it('offers Resume while paused, with the icon paused', () => {
-    const view = trayView('paused', false, null);
+    const view = trayView(input('paused'));
     expect(view.paused).toBe(true);
     expect(labels(view).slice(0, 2)).toEqual(['(Collection paused)', 'Resume collection']);
   });
 
   it('leads to the window before the first-start question is answered', () => {
-    const view = trayView('unanswered', false, null);
+    const view = trayView(input('unanswered', { problems: [unanswered] }));
     expect(view.paused).toBe(true);
     expect(view.items[1]).toMatchObject({ kind: 'action', action: 'choose' });
   });
 
   it('has no switch while the agent does not answer', () => {
-    const view = trayView('unknown', false, null);
+    const view = trayView(input('unknown', { problems: [agent] }));
     expect(view.paused).toBe(true);
+    expect(view.attention).toBe(true);
     expect(labels(view)).toEqual([
       '(The agent does not answer)',
+      'Open Status',
       '-',
       'Open Construct Browser',
       'Quit Construct Browser',
@@ -89,12 +138,221 @@ describe('trayView', () => {
   });
 
   it('keeps the switch from a second press while a change is on its way, and says why one failed', () => {
-    expect(labels(trayView('on', true, null))[1]).toBe('[Pause collection]');
-    expect(labels(trayView('on', false, 'timeout')).slice(0, 3)).toEqual([
+    expect(labels(trayView(input('on', { busy: true })))[1]).toBe(
+      'Pause collection > [For 1 hour] | [Until tomorrow] | [Until I resume]',
+    );
+    expect(labels(trayView(input('on', { error: 'timeout' }))).slice(0, 3)).toEqual([
       '(Collecting)',
       '(Could not change it: timeout)',
-      'Pause collection',
+      pauseMenu,
     ]);
+  });
+});
+
+describe('trayProblems', () => {
+  it('claude code that works is no problem', () => {
+    expect(
+      trayProblems(
+        'on',
+        running({
+          chat: { harness: 'claude-code', label: 'Claude Code', result: 'works' },
+          modelState: 'not_configured',
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('lists a missing permission with the item that opens its pane', () => {
+    expect(trayProblems('on', running({ screen: needs(['accessibility']) }))).toEqual([
+      problem('Accessibility is not allowed', 'allow-accessibility', 'Allow Accessibility…'),
+    ]);
+  });
+
+  it('lists a failed source, and a failed apps and websites collection', () => {
+    const connector = { turns: 0, skipped: 0, unreadable: 0, notInstalled: false } as const;
+    expect(
+      trayProblems(
+        'on',
+        running({
+          connectors: [
+            { name: 'codex', state: 'failed', ...connector },
+            { name: 'claude-code', state: 'off', ...connector },
+          ],
+          screen: { state: 'failed', samplesToday: 0, missing: [] },
+        }),
+      ),
+    ).toEqual([
+      problem('Codex cannot be read', 'open-status', 'Open Status'),
+      problem('Apps and websites cannot be read', 'open-status', 'Open Status'),
+    ]);
+  });
+
+  it.each([
+    ['not_configured', true],
+    ['key_rejected', true],
+    ['configured', false],
+    [undefined, false],
+  ] as const)('with the own model and model state %s: a problem is %s', (modelState, listed) => {
+    const status = running({
+      chat: { harness: 'model', label: 'my model' },
+      ...(modelState === undefined ? {} : { modelState }),
+    });
+    expect(trayProblems('on', status)).toEqual(
+      listed ? [problem('The chat has nothing to run on', 'open-settings', 'Set a model…')] : [],
+    );
+  });
+
+  it.each([
+    ['not installed', true],
+    ['not signed in', true],
+    ['does not start', true],
+    ['works', false],
+  ])('with Claude Code that says %s: a problem is %s', (result, listed) => {
+    const status = running({ chat: { harness: 'claude-code', label: 'Claude Code', result } });
+    expect(trayProblems('on', status)).toHaveLength(listed ? 1 : 0);
+  });
+
+  it('lists the agent that does not answer and the question not answered, first', () => {
+    expect(trayProblems('unknown', null)).toEqual([agent]);
+    expect(trayProblems('on', { state: 'stopped', reason: 'x', startAtLogin: 'unknown' })).toEqual([
+      agent,
+    ]);
+    expect(trayProblems('unanswered', running({ screen: needs(['automation']) }))).toEqual([
+      unanswered,
+      problem('Automation is not allowed', 'allow-automation', 'Allow Automation…'),
+    ]);
+  });
+});
+
+describe('trayView problems', () => {
+  const many = [
+    problem('A is not allowed', 'allow-accessibility', 'Allow A…'),
+    problem('B is not allowed', 'allow-automation', 'Allow B…'),
+    problem('C cannot be read', 'open-status', 'Open Status'),
+    problem('D cannot be read', 'open-status', 'Open Status'),
+    problem('E cannot be read', 'open-status', 'Open Status'),
+  ];
+
+  it('shows each problem as a line and its action', () => {
+    const view = trayView(input('on', { problems: many.slice(0, 1) }));
+    expect(labels(view).slice(0, 3)).toEqual(['(Collecting)', '(A is not allowed)', 'Allow A…']);
+    expect(view.tooltip).toBe('Construct Browser: Collecting. A is not allowed');
+  });
+
+  it('shows three problems and then how many more, leading to Status', () => {
+    const view = trayView(input('on', { problems: many }));
+    expect(labels(view).slice(0, 8)).toEqual([
+      '(Collecting)',
+      '(A is not allowed)',
+      'Allow A…',
+      '(B is not allowed)',
+      'Allow B…',
+      '(C cannot be read)',
+      'Open Status',
+      'and 2 more',
+    ]);
+    expect(view.items[7]).toMatchObject({ action: 'open-status' });
+  });
+
+  it('marks the icon while there is a problem, and only then', () => {
+    expect(trayView(input('on', { problems: many.slice(0, 1) })).attention).toBe(true);
+    expect(trayView(input('on')).attention).toBe(false);
+    expect(trayView(input('paused')).attention).toBe(false);
+    expect(trayView(input('paused', { problems: many.slice(0, 1) })).attention).toBe(true);
+  });
+
+  it('says what the state line says only once, and still marks the icon', () => {
+    const view = trayView(input('unanswered', { problems: [unanswered] }));
+    expect(labels(view).slice(0, 2)).toEqual([
+      '(Not collecting until you choose what to collect)',
+      'Choose what to collect…',
+    ]);
+    expect(view.attention).toBe(true);
+    expect(view.tooltip).toBe('Construct Browser: Not collecting until you choose what to collect');
+  });
+});
+
+describe('trayView of a pause', () => {
+  const timed = (resumeAt: number, refused: string | null = null) =>
+    ({
+      ...settings(false),
+      collection: { ...settings(false).collection, resumeAt },
+      resumeRefused: refused,
+    }) as SettingsResult;
+
+  it('says until when a timed pause lasts, with the other pauses still offered', () => {
+    const at = new Date(2026, 11, 15, 15, 0).getTime();
+    const view = trayView(input('paused', { settings: timed(at) }));
+    expect(labels(view).slice(0, 3)).toEqual([
+      '(Collection paused until 15:00)',
+      'Resume collection',
+      pauseMenu,
+    ]);
+  });
+
+  it('says only that it is paused when there is no time', () => {
+    const view = trayView(input('paused', { settings: settings(false) }));
+    expect(labels(view).slice(0, 3)).toEqual(['(Collection paused)', 'Resume collection', '-']);
+  });
+
+  it('says it is resuming once the time passed, with the reason when refused', () => {
+    const at = new Date(2026, 11, 15, 13, 0).getTime();
+    expect(labels(trayView(input('resuming', { settings: timed(at) }))).slice(0, 2)).toEqual([
+      '(Resuming collection…)',
+      'Resume collection',
+    ]);
+    const refusedView = trayView(input('resuming', { settings: timed(at, 'the key is rejected') }));
+    expect(labels(refusedView)[0]).toBe('(Resuming collection… the key is rejected)');
+    expect(refusedView.paused).toBe(true);
+  });
+});
+
+describe('trayView first read and today', () => {
+  const read = (state: 'writing_files' | 'reading_and_building' | 'idle' | 'done') => ({
+    state,
+    sessions: 0,
+    textBytes: 0,
+    sent: 0,
+    received: 0,
+  });
+
+  it('shows the first read and hides today while it runs', () => {
+    const view = trayView(
+      input('on', { firstRead: read('reading_and_building'), todayMinutes: 200 }),
+    );
+    expect(labels(view)).toContain('(Reading your history: 66%)');
+    expect(labels(view).some((label) => label.startsWith('Today'))).toBe(false);
+    expect(labels(trayView(input('on', { firstRead: read('writing_files') })))).toContain(
+      '(Reading your history: 33%)',
+    );
+  });
+
+  it.each(['idle', 'done'] as const)('shows nothing of a first read that is %s', (state) => {
+    const view = trayView(input('on', { firstRead: read(state), todayMinutes: 200 }));
+    expect(labels(view).some((label) => label.includes('history'))).toBe(false);
+    expect(labels(view)).toContain('Today: 3 h 20 min tracked');
+  });
+
+  it('shows today when there is time, as an item that opens My tracker', () => {
+    const view = trayView(input('on', { todayMinutes: 200 }));
+    expect(view.items).toContainEqual({
+      kind: 'action',
+      action: 'open-tracker',
+      label: 'Today: 3 h 20 min tracked',
+      enabled: true,
+    });
+    for (const none of [0, null]) {
+      expect(labels(trayView(input('on', { todayMinutes: none }))).join()).not.toContain('Today');
+    }
+  });
+
+  it('offers the three pauses while collecting', () => {
+    const menu = trayView(input('on')).items.find((item) => item.kind === 'submenu');
+    expect(menu).toMatchObject({ label: 'Pause collection' });
+    expect(
+      menu?.kind === 'submenu' &&
+        menu.items.map((item) => (item.kind === 'action' ? item.action : item.kind)),
+    ).toEqual(['pause-hour', 'pause-tomorrow', 'pause']);
   });
 });
 
@@ -131,8 +389,8 @@ describe('TrayModel', () => {
     expect(tray.state).toBe('paused');
     expect(changed()).toBe(1);
     expect(views.map((view) => labels(view)[1])).toEqual([
-      'Pause collection',
-      '[Pause collection]',
+      pauseMenu,
+      'Pause collection > [For 1 hour] | [Until tomorrow] | [Until I resume]',
       'Resume collection',
     ]);
   });

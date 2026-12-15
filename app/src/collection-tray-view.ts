@@ -10,7 +10,7 @@ import pausedColour from '../assets/tray/paused.png?inline';
 import pausedColour2x from '../assets/tray/paused@2x.png?inline';
 import { TrayModel } from './collection-tray';
 import { startPoller } from './status-poller';
-import type { TrayAction, TrayModelDeps, TrayView } from './collection-tray';
+import type { TrayAction, TrayItem, TrayModelDeps, TrayView } from './collection-tray';
 
 /** How often the icon asks the agent, so a change made elsewhere (an erasure, say) shows. */
 const refreshMs = 5000;
@@ -48,38 +48,48 @@ export function startCollectionTray(
   const tray = new Tray(icons.paused);
   const run = (action: TrayAction): void => {
     switch (action) {
+      // The timed pauses, the opening of a page and of a pane come with the tasks after this one.
+      case 'pause-hour':
+      case 'pause-tomorrow':
       case 'pause':
       case 'resume':
         void model.switchTo(action === 'resume');
+        return;
+      case 'quit':
+        deps.quit();
         return;
       case 'choose':
         deps.choose();
         return;
       case 'open':
+      case 'open-status':
+      case 'open-settings':
+      case 'open-tracker':
+      case 'allow-accessibility':
+      case 'allow-automation':
+      case 'allow-screen_recording':
+      case 'allow-input_monitoring':
         deps.open();
-        return;
-      case 'quit':
-        deps.quit();
         return;
     }
   };
+  const menu = (items: readonly TrayItem[]): MenuItemConstructorOptions[] =>
+    items.map((item): MenuItemConstructorOptions => {
+      switch (item.kind) {
+        case 'separator':
+          return { type: 'separator' };
+        case 'text':
+          return { label: item.label, enabled: false };
+        case 'action':
+          return { label: item.label, enabled: item.enabled, click: () => run(item.action) };
+        case 'submenu':
+          return { label: item.label, submenu: menu(item.items) };
+      }
+    });
   const render = (view: TrayView): void => {
     tray.setImage(view.paused ? icons.paused : icons.on);
     tray.setToolTip(view.tooltip);
-    tray.setContextMenu(
-      Menu.buildFromTemplate(
-        view.items.map((item): MenuItemConstructorOptions => {
-          switch (item.kind) {
-            case 'separator':
-              return { type: 'separator' };
-            case 'text':
-              return { label: item.label, enabled: false };
-            case 'action':
-              return { label: item.label, enabled: item.enabled, click: () => run(item.action) };
-          }
-        }),
-      ),
-    );
+    tray.setContextMenu(Menu.buildFromTemplate(menu(view.items)));
   };
   const model = new TrayModel({ ...deps, render });
   const poller = startPoller(

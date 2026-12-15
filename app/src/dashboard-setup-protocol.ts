@@ -88,6 +88,14 @@ export function parseSetupReply(line: string): SetupResult {
   };
 }
 
+/** How far a run is, as a share of its three phases; the onboarding and the menu bar show it. */
+export const setupProgress = {
+  idle: 0,
+  writing_files: 33,
+  reading_and_building: 66,
+  done: 100,
+} as const;
+
 /** Whether a run goes now. */
 export function isRunning(state: SetupState): boolean {
   return state === 'writing_files' || state === 'reading_and_building';

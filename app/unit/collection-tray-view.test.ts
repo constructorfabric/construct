@@ -30,7 +30,10 @@ function start(platform: NodeJS.Platform, first: SettingsResult, hold?: Promise<
     quit: () => calls.push('quit'),
   });
   const tray = made.trays.at(-1) as StandInTray;
-  const item = (label: string) => tray.menu.find((entry) => entry.label === label);
+  const item = (label: string) =>
+    [...tray.menu, ...tray.menu.flatMap((entry) => entry.submenu ?? [])].find(
+      (entry) => entry.label === label,
+    );
   const ready = async (tooltip: string): Promise<void> => {
     await vi.waitFor(() => {
       expect(tray.tooltip).toBe(tooltip);
@@ -50,7 +53,7 @@ describe('startCollectionTray', () => {
     expect(tray.image.dataUrls.get(1)).toBe(onTemplate);
     expect(tray.image.template).toBe(true);
 
-    item('Pause collection')?.click?.();
+    item('Until I resume')?.click?.();
     await ready('Construct Browser: Collection paused');
     expect(tray.image.dataUrls.get(1)).toBe(pausedTemplate);
     expect(tray.menu.map((entry) => entry.label ?? entry.type)).toEqual([
@@ -79,14 +82,14 @@ describe('startCollectionTray', () => {
     const pairs = () => tray.menu.map(({ label, type, enabled }) => [label ?? type, enabled]);
     expect(pairs()).toEqual([
       ['Collecting', false],
-      ['Pause collection', true],
+      ['Pause collection', undefined],
       ['separator', undefined],
       ['Open Construct Browser', true],
       ['Quit Construct Browser', true],
     ]);
-    item('Pause collection')?.click?.();
+    item('Until I resume')?.click?.();
     await vi.waitFor(() => {
-      expect(pairs()[1]).toEqual(['Pause collection', false]);
+      expect(tray.menu[1]?.submenu?.map(({ enabled }) => enabled)).toEqual([false, false, false]);
     });
     release();
     await ready('Construct Browser: Collection paused');
@@ -97,7 +100,7 @@ describe('startCollectionTray', () => {
   it('does not resume collection from a Pause item shown before Settings paused it', async () => {
     const { started, calls, item, ready, tray } = start('darwin', settingsResult(true));
     await ready('Construct Browser: Collecting');
-    const pause = item('Pause collection');
+    const pause = item('Until I resume');
     started.model.seen(settingsResult(false));
     expect(tray.tooltip).toBe('Construct Browser: Collection paused');
     pause?.click?.();
@@ -130,7 +133,7 @@ describe('startCollectionTray', () => {
     await ready('Construct Browser: Collecting');
     expect(tray.image.dataUrls.get(1)).toBe(onColour);
     expect(tray.image.template).toBe(false);
-    item('Pause collection')?.click?.();
+    item('Until I resume')?.click?.();
     await ready('Construct Browser: Collection paused');
     expect(tray.image.dataUrls.get(1)).toBe(pausedColour);
     started.stop();
