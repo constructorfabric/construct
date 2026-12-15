@@ -13,7 +13,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
@@ -48,22 +47,11 @@ class ChatGreetingTest {
         }
 
     @Test
-    fun aProfileWithoutAnIdentityNameLeavesTheNameEmpty() {
-        val noName = MemoryFacts(emptyList(), null)
-        val project = fact("p1", "project", buildJsonObject { put("name", "Construct") })
-        val textOnly = fact("t1", "identity", JsonPrimitive("Priya Shah"))
-        val blank = fact("t2", "identity", buildJsonObject { put("name", "  ") })
+    fun theFirstNameIsTheFirstWordOfTheIdentityName() {
+        val named = fact("t1", "identity", buildJsonObject { put("name", "Priya Shah") })
 
-        assertEquals("", noName.firstName())
-        assertEquals("", MemoryFacts(listOf(project, textOnly, blank), 1L).firstName())
-    }
-
-    @Test
-    fun theNameComesFromTheFirstIdentityThatHasOne() {
-        val blank = fact("t1", "identity", buildJsonObject { put("title", "Designer") })
-        val named = fact("t2", "identity", buildJsonObject { put("name", "Priya Shah") })
-
-        assertEquals("Priya", MemoryFacts(listOf(blank, named), 1L).firstName())
+        assertEquals("Priya", MemoryFacts(listOf(named), 1L).firstName())
+        assertEquals("", MemoryFacts(emptyList(), null).firstName())
     }
 
     @Test

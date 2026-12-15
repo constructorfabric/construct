@@ -24,6 +24,7 @@ import cf.construct.mobile.core.model.SuggestionAct
 import cf.construct.mobile.core.model.TimeTrackerPeriod
 import cf.construct.mobile.core.model.TrackerSpan
 import cf.construct.mobile.core.model.WaitingAct
+import cf.construct.mobile.core.model.takeCharacters
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
@@ -828,15 +829,7 @@ class CopyStore(
         const val TITLE_LENGTH = 60
         const val DELETED = "the conversation was deleted"
 
-        fun conversationTitle(text: String): String {
-            var end = 0
-            repeat(TITLE_LENGTH) {
-                if (end == text.length) return text
-                val paired = text[end].isHighSurrogate() && text.getOrNull(end + 1)?.isLowSurrogate() == true
-                end += if (paired) 2 else 1
-            }
-            return text.substring(0, end)
-        }
+        fun conversationTitle(text: String): String = text.takeCharacters(TITLE_LENGTH)
 
         val json = Json { ignoreUnknownKeys = true }
     }
