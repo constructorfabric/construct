@@ -19,12 +19,13 @@ struct AppFrame<Content: View>: View {
             ForEach(Page.allCases) { page in
                 PageStack(path: page == .memory ? memoryPath : nil) {
                     content(page)
-                        .environment(\.syncNotice, page.showsSyncNotice ? syncNotice : nil)
                         .navigationTitle(page.title)
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar(page.hasActions ? .automatic : .hidden, for: .navigationBar)
                         .modifier(PageHeading(title: page.title, shown: !page.hasActions))
                 }
+                // On the stack, not its first page: a page pushed over it (a thing's page) tells the sync's notice too.
+                .environment(\.syncNotice, page.showsSyncNotice ? syncNotice : nil)
                 .tabItem { Label(page.title, image: page.icon) }
                 .badge(badges[page] ?? 0)
                 .tag(page)
