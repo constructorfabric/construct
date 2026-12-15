@@ -140,6 +140,7 @@ export function CollectionSettingsForm({
     readonly collection: CollectionSettings;
     readonly reads: AllowedReads;
     readonly notice: string | null;
+    readonly resumeRefused: string | null;
   }) => void;
 }): ReactNode {
   const [error, setError] = useState<string | null>(null);

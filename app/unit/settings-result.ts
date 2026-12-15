@@ -20,6 +20,7 @@ export function settingsResult(enabled: boolean, answered = true): LoadedSetting
     supportsScreen: true,
     reads: { apps: [], hosts: [] },
     notice: null,
+    resumeRefused: null,
     answered,
     sources: ['claude_code', 'codex'],
   };
