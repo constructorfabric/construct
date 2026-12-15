@@ -75,8 +75,15 @@ export interface TrayView {
   readonly items: readonly TrayItem[];
 }
 
+/**
+ * What a problem is about: the agent does not answer, the first-start question is not answered, a
+ * permission is missing, a source failed, or the chat has nothing to run on.
+ */
+export type TrayProblemKind = 'agent' | 'unanswered' | 'grant' | 'source' | 'chat';
+
 /** Something that keeps Construct from working as the person expects, and the way to mend it. */
 export interface TrayProblem {
+  readonly kind: TrayProblemKind;
   readonly text: string;
   readonly action: TrayAction;
   readonly actionLabel: string;
@@ -87,12 +94,15 @@ const claudeCodeBroken: readonly string[] = ['not installed', 'not signed in', '
 /**
  * What is wrong, in the order the menu lists it: the agent does not answer, the first-start
  * question is not answered, a permission is missing, a source failed, the chat has nothing to run
- * on. A source the person switched off is not a problem. `status` is `null` before it is read.
+ * on. A source the person switched off is not a problem. Nor is a chat with no model set: no
+ * setup asks for one, so it would mark the icon for most people; a key the model refuses is, and
+ * so is a Claude Code that is chosen and does not work. `status` is `null` before it is read.
  */
 export function trayProblems(state: TrayState, status: AgentStatus | null): TrayProblem[] {
   const problems: TrayProblem[] = [];
   if (state === 'unknown' || (status !== null && status.state !== 'running')) {
     problems.push({
+      kind: 'agent',
       text: t('Tray.Problem.Agent'),
       action: 'open-status',
       actionLabel: t('Tray.Fix.Status'),
@@ -100,6 +110,7 @@ export function trayProblems(state: TrayState, status: AgentStatus | null): Tray
   }
   if (state === 'unanswered') {
     problems.push({
+      kind: 'unanswered',
       text: t('Tray.Problem.Unanswered'),
       action: 'choose',
       actionLabel: t('Tray.Choose'),
@@ -112,6 +123,7 @@ export function trayProblems(state: TrayState, status: AgentStatus | null): Tray
     for (const grant of status.screen.missing) {
       const name = t(`ScreenGrants.Name.${grant}`);
       problems.push({
+        kind: 'grant',
         text: t('Tray.Problem.Grant', { grant: name }),
         action: `allow-${grant}`,
         actionLabel: t('Tray.Fix.Grant', { grant: name }),
@@ -126,21 +138,21 @@ export function trayProblems(state: TrayState, status: AgentStatus | null): Tray
   ];
   for (const source of failed) {
     problems.push({
+      kind: 'source',
       text: t('Tray.Problem.Source', { source }),
       action: 'open-status',
       actionLabel: t('Tray.Fix.Status'),
     });
   }
   const chat = status.chat;
-  const noModel =
-    chat?.harness === 'model' &&
-    (status.modelState === 'not_configured' || status.modelState === 'key_rejected');
+  const noModel = chat?.harness === 'model' && status.modelState === 'key_rejected';
   const noClaudeCode =
     chat?.harness === 'claude-code' &&
     chat.result !== undefined &&
     claudeCodeBroken.includes(chat.result);
   if (noModel || noClaudeCode) {
     problems.push({
+      kind: 'chat',
       text: t('Tray.Problem.Chat'),
       action: 'open-settings',
       actionLabel: t('Tray.Fix.Settings'),
@@ -208,9 +220,11 @@ export function trayView(input: TrayInput): TrayView {
   const switchItem = toggle[state];
   const timedPause = state === 'paused' && collection?.resumeAt !== undefined;
   const said = (problem: TrayProblem): boolean =>
-    (state === 'unknown' && problem.text === t('Tray.Problem.Agent')) ||
-    (state === 'unanswered' && problem.text === t('Tray.Problem.Unanswered'));
-  const shown = problems.slice(0, problemLines);
+    (state === 'unknown' && problem.kind === 'agent') ||
+    (state === 'unanswered' && problem.kind === 'unanswered');
+  // What the state line says takes no place among the lines, nor counts in "and N more".
+  const own = problems.filter((problem) => !said(problem));
+  const shown = problems.filter((problem) => said(problem) || own.indexOf(problem) < problemLines);
   const first = problems[0];
   const reading = firstRead !== null && isReading(firstRead.state);
   return {
@@ -228,8 +242,8 @@ export function trayView(input: TrayInput): TrayView {
           ? []
           : [action(problem.action, problem.actionLabel)]),
       ]),
-      ...(problems.length > problemLines
-        ? [action('open-status', t('Tray.More', { count: problems.length - problemLines }))]
+      ...(own.length > problemLines
+        ? [action('open-status', t('Tray.More', { count: own.length - problemLines }))]
         : []),
       ...(reading ? [text(t('Tray.FirstRead', { percent: setupProgress[firstRead.state] }))] : []),
       ...(!reading && todayMinutes !== null && todayMinutes > 0
@@ -237,6 +251,8 @@ export function trayView(input: TrayInput): TrayView {
         : []),
       ...(switchItem === null ? [] : [switchItem]),
       ...(timedPause ? [pauseMenu(busy, inEffect(collection.resumeAt, now))] : []),
+      // An overdue resume can still be called off, by a pause until the person resumes.
+      ...(state === 'resuming' ? [pauseMenu(busy, 'timed')] : []),
       { kind: 'separator' },
       action('open', t('Tray.Open')),
       action('quit', t('Tray.Quit')),
@@ -254,8 +270,14 @@ function inEffect(resumeAt: number, now: Date): 'pause-hour' | 'pause-tomorrow' 
   return resumeAt === nextMidnight(now) ? 'pause-tomorrow' : 'pause-hour';
 }
 
-/** The submenu with the pauses, without the timed one already in effect. */
-function pauseMenu(busy: boolean, inEffect: 'pause-hour' | 'pause-tomorrow' | null): TrayItem {
+/**
+ * The submenu with the pauses, without the timed one already in effect; with `'timed'`, only the
+ * pause until the person resumes.
+ */
+function pauseMenu(
+  busy: boolean,
+  inEffect: 'pause-hour' | 'pause-tomorrow' | 'timed' | null,
+): TrayItem {
   const pause = (which: TrayAction, label: string): TrayItem => ({
     kind: 'action',
     action: which,
@@ -266,8 +288,12 @@ function pauseMenu(busy: boolean, inEffect: 'pause-hour' | 'pause-tomorrow' | nu
     kind: 'submenu',
     label: t('Tray.PauseMenu'),
     items: [
-      ...(inEffect === 'pause-hour' ? [] : [pause('pause-hour', t('Tray.PauseHour'))]),
-      ...(inEffect === 'pause-tomorrow' ? [] : [pause('pause-tomorrow', t('Tray.PauseTomorrow'))]),
+      ...(inEffect === 'pause-hour' || inEffect === 'timed'
+        ? []
+        : [pause('pause-hour', t('Tray.PauseHour'))]),
+      ...(inEffect === 'pause-tomorrow' || inEffect === 'timed'
+        ? []
+        : [pause('pause-tomorrow', t('Tray.PauseTomorrow'))]),
       pause('pause', t('Tray.PauseIndefinitely')),
     ],
   };
@@ -304,7 +330,11 @@ const hourMs = 60 * 60 * 1000;
  */
 export class TrayModel {
   private settings: SettingsResult | null = null;
+  /** The last settings read or saved without a failure: what a read is compared with. */
+  private lastOk: LoadedSettings | null = null;
   private status: AgentStatus | null = null;
+  /** How many status reads in a row found no running agent. */
+  private statusFailures = 0;
   private setup: SetupStatus | null = null;
   private todayMinutes: number | null = null;
   private busy = false;
@@ -337,13 +367,21 @@ export class TrayModel {
     if (started !== this.changes) {
       return;
     }
-    const before = this.settings;
+    const before = this.lastOk;
     this.settings = settings;
-    this.status = status;
+    if (settings.ok) {
+      this.lastOk = settings;
+    }
+    // The agent's check of Claude Code can outlast one status read, so one read that fails is not
+    // yet an agent that does not answer; one with the settings read failing too is.
+    this.statusFailures = status.state === 'running' ? 0 : this.statusFailures + 1;
+    if (status.state === 'running' || this.statusFailures > 1 || !settings.ok) {
+      this.status = status;
+    }
     this.setup = setup.ok ? setup.status : null;
     this.render();
     // The agent resumed by itself, or a change came from elsewhere: an open Settings page is stale.
-    if (before?.ok && settings.ok && collectionMoved(before, settings)) {
+    if (before !== null && settings.ok && collectionMoved(before, settings)) {
       this.deps.changed();
     }
   }
@@ -358,6 +396,7 @@ export class TrayModel {
   seen(settings: LoadedSettings): void {
     this.changes += 1;
     this.settings = settings;
+    this.lastOk = settings;
     this.error = null;
     this.render();
   }
@@ -365,11 +404,19 @@ export class TrayModel {
   /**
    * Pauses collection for an hour, until the next midnight, or until it is resumed. Nothing goes
    * out while a change is on its way, or when collection is neither on nor paused (not answered,
-   * or not known).
+   * or not known). A pause until resumed also calls off an overdue resume. A timed pause goes out
+   * only while collecting or already paused with a time, the states whose menu offers it: from a
+   * menu left open while collection was paused without a time (by the person, or by an erasure),
+   * it would make collection come back by itself.
    */
   async pause(until: 'hour' | 'tomorrow' | 'indefinitely'): Promise<void> {
     const state = this.state;
-    if (state !== 'on' && state !== 'paused') {
+    const timed = this.settings?.ok === true && this.settings.collection.resumeAt !== undefined;
+    const allowed =
+      until === 'indefinitely'
+        ? state === 'on' || state === 'paused' || state === 'resuming'
+        : state === 'on' || (state === 'paused' && timed);
+    if (!allowed) {
       return;
     }
     const now = this.now();
@@ -403,6 +450,7 @@ export class TrayModel {
     this.busy = false;
     if (reply.ok) {
       this.settings = reply;
+      this.lastOk = reply;
       this.error = null;
       this.deps.changed();
     } else {
@@ -432,10 +480,14 @@ export class TrayModel {
   }
 }
 
-/** Whether collection was switched, or its resume time moved, between two reads. */
+/**
+ * Whether collection was switched, its resume time moved, or its resume became refused or no longer
+ * refused, between two reads.
+ */
 function collectionMoved(before: LoadedSettings, after: LoadedSettings): boolean {
   return (
     before.collection.enabled !== after.collection.enabled ||
-    before.collection.resumeAt !== after.collection.resumeAt
+    before.collection.resumeAt !== after.collection.resumeAt ||
+    before.resumeRefused !== after.resumeRefused
   );
 }

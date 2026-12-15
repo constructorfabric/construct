@@ -25,17 +25,20 @@ function labels(view: TrayView): string[] {
 }
 
 const problem = (
+  kind: TrayProblem['kind'],
   text: string,
   action: TrayProblem['action'],
   actionLabel: string,
 ): TrayProblem => ({
+  kind,
   text,
   action,
   actionLabel,
 });
 
-const agent = problem('The agent does not answer', 'open-status', 'Open Status');
+const agent = problem('agent', 'The agent does not answer', 'open-status', 'Open Status');
 const unanswered = problem(
+  'unanswered',
   'Nothing is collected until you choose',
   'choose',
   'Choose what to collect…',
@@ -166,7 +169,12 @@ describe('trayProblems', () => {
 
   it('lists a missing permission with the item that opens its pane', () => {
     expect(trayProblems('on', running({ screen: needs(['accessibility']) }))).toEqual([
-      problem('Accessibility is not allowed', 'allow-accessibility', 'Allow Accessibility…'),
+      problem(
+        'grant',
+        'Accessibility is not allowed',
+        'allow-accessibility',
+        'Allow Accessibility…',
+      ),
     ]);
   });
 
@@ -184,13 +192,13 @@ describe('trayProblems', () => {
         }),
       ),
     ).toEqual([
-      problem('Codex cannot be read', 'open-status', 'Open Status'),
-      problem('Apps and websites cannot be read', 'open-status', 'Open Status'),
+      problem('source', 'Codex cannot be read', 'open-status', 'Open Status'),
+      problem('source', 'Apps and websites cannot be read', 'open-status', 'Open Status'),
     ]);
   });
 
   it.each([
-    ['not_configured', true],
+    ['not_configured', false],
     ['key_rejected', true],
     ['configured', false],
     [undefined, false],
@@ -200,7 +208,9 @@ describe('trayProblems', () => {
       ...(modelState === undefined ? {} : { modelState }),
     });
     expect(trayProblems('on', status)).toEqual(
-      listed ? [problem('The chat has nothing to run on', 'open-settings', 'Set a model…')] : [],
+      listed
+        ? [problem('chat', 'The chat has nothing to run on', 'open-settings', 'Set a model…')]
+        : [],
     );
   });
 
@@ -221,18 +231,18 @@ describe('trayProblems', () => {
     ]);
     expect(trayProblems('unanswered', running({ screen: needs(['automation']) }))).toEqual([
       unanswered,
-      problem('Automation is not allowed', 'allow-automation', 'Allow Automation…'),
+      problem('grant', 'Automation is not allowed', 'allow-automation', 'Allow Automation…'),
     ]);
   });
 });
 
 describe('trayView problems', () => {
   const many = [
-    problem('A is not allowed', 'allow-accessibility', 'Allow A…'),
-    problem('B is not allowed', 'allow-automation', 'Allow B…'),
-    problem('C cannot be read', 'open-status', 'Open Status'),
-    problem('D cannot be read', 'open-status', 'Open Status'),
-    problem('E cannot be read', 'open-status', 'Open Status'),
+    problem('grant', 'A is not allowed', 'allow-accessibility', 'Allow A…'),
+    problem('grant', 'B is not allowed', 'allow-automation', 'Allow B…'),
+    problem('source', 'C cannot be read', 'open-status', 'Open Status'),
+    problem('source', 'D cannot be read', 'open-status', 'Open Status'),
+    problem('source', 'E cannot be read', 'open-status', 'Open Status'),
   ];
 
   it('shows each problem as a line and its action', () => {
@@ -261,6 +271,40 @@ describe('trayView problems', () => {
     expect(trayView(input('on')).attention).toBe(false);
     expect(trayView(input('paused')).attention).toBe(false);
     expect(trayView(input('paused', { problems: many.slice(0, 1) })).attention).toBe(true);
+  });
+
+  it('gives a problem the state line says no place among the three, and does not count it', () => {
+    const view = trayView(input('unanswered', { problems: [unanswered, ...many.slice(0, 3)] }));
+    expect(labels(view).slice(0, 8)).toEqual([
+      '(Not collecting until you choose what to collect)',
+      '(A is not allowed)',
+      'Allow A…',
+      '(B is not allowed)',
+      'Allow B…',
+      '(C cannot be read)',
+      'Open Status',
+      'Choose what to collect…',
+    ]);
+    expect(labels(view).join()).not.toContain('more');
+    const unknown = trayView(input('unknown', { problems: [agent, ...many] }));
+    expect(labels(unknown).slice(0, 9)).toEqual([
+      '(The agent does not answer)',
+      'Open Status',
+      '(A is not allowed)',
+      'Allow A…',
+      '(B is not allowed)',
+      'Allow B…',
+      '(C cannot be read)',
+      'Open Status',
+      'and 2 more',
+    ]);
+  });
+
+  it('tells a problem the state line says by its kind, not by its words', () => {
+    const view = trayView(
+      input('unknown', { problems: [{ ...agent, text: 'The agent is silent' }] }),
+    );
+    expect(labels(view).slice(0, 2)).toEqual(['(The agent does not answer)', 'Open Status']);
   });
 
   it('says what the state line says only once, and still marks the icon', () => {
@@ -318,6 +362,22 @@ describe('trayView of a pause', () => {
     );
     expect(labels(refusedView)[0]).toBe('(Resuming collection… the key is rejected)');
     expect(refusedView.paused).toBe(true);
+  });
+
+  it('lets the person cancel a resume that is overdue, by pausing until they resume', () => {
+    const at = new Date(2026, 11, 15, 13, 0).getTime();
+    expect(labels(trayView(input('resuming', { settings: timed(at) }))).slice(0, 3)).toEqual([
+      '(Resuming collection…)',
+      'Resume collection',
+      'Pause collection > Until I resume',
+    ]);
+  });
+
+  it('says the day of a pause that ends after tomorrow', () => {
+    const at = new Date(2026, 11, 21, 9, 0).getTime();
+    expect(labels(trayView(input('paused', { settings: timed(at) })))[0]).toBe(
+      '(Collection paused until Mon 21 Dec at 09:00)',
+    );
   });
 
   it('keeps the reason back until the resume is a minute overdue', () => {
@@ -479,21 +539,46 @@ describe('TrayModel', () => {
     expect(tray.state).toBe('on');
   });
 
-  it('sends nothing when collection is already as the item clicked says', async () => {
-    // The menu was made while collecting; Settings paused collection while it was open.
+  it('sends no timed pause from a menu made while collecting, once collection is paused without a time', async () => {
+    // The menu was made while collecting; Delete everything paused collection while it was open.
     const { tray, saves } = model(() => Promise.resolve(settings(true)));
     await tray.refresh();
     tray.seen(settings(false));
     await tray.pause('hour');
-    await tray.pause('indefinitely');
-    expect(saves).toEqual([
-      { enabled: false, resumeAt: now.getTime() + 3_600_000 },
-      { enabled: false },
-    ]);
-    saves.length = 0;
+    await tray.pause('tomorrow');
+    expect(saves).toEqual([]);
+    expect(tray.state).toBe('paused');
+  });
+
+  it('sends no resume from a menu made while paused, once collection is on', async () => {
+    const { tray, saves } = model(() => Promise.resolve(settings(false)));
+    await tray.refresh();
     tray.seen(settings(true));
     await tray.resume();
     expect(saves).toEqual([]);
+  });
+
+  it('changes a timed pause to another time', async () => {
+    const { tray, saves } = model(
+      () => Promise.resolve(withResume(now.getTime() + 3_600_000)),
+      () => Promise.resolve(withResume(nextMidnight(now))),
+    );
+    await tray.refresh();
+    await tray.pause('tomorrow');
+    expect(saves).toEqual([{ enabled: false, resumeAt: nextMidnight(now) }]);
+  });
+
+  it('cancels an overdue resume by pausing until resumed, and offers no timed pause then', async () => {
+    const { tray, saves } = model(
+      () => Promise.resolve(withResume(now.getTime() - 1000)),
+      () => Promise.resolve(withResume()),
+    );
+    await tray.refresh();
+    expect(tray.state).toBe('resuming');
+    await tray.pause('hour');
+    expect(saves).toEqual([]);
+    await tray.pause('indefinitely');
+    expect(saves).toEqual([{ enabled: false }]);
   });
 
   it('keeps the state and shows the error when the agent refuses the change', async () => {
@@ -573,24 +658,58 @@ describe('TrayModel', () => {
     expect(views).toHaveLength(1);
   });
 
-  it('a status read that fails shows the agent problem', async () => {
+  it('a status read that fails twice in a row shows the agent problem, once does not', async () => {
+    let fail = true;
     const { tray, views } = model(() => Promise.resolve(settings(true)), undefined, {
-      readStatus: () => Promise.reject(new Error('boom')),
+      readStatus: () => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(running())),
     });
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView)).not.toContain('(The agent does not answer)');
     await tray.refresh();
     expect(labels(views.at(-1) as TrayView).slice(0, 3)).toEqual([
       '(Collecting)',
       '(The agent does not answer)',
       'Open Status',
     ]);
+    fail = false;
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView)).not.toContain('(The agent does not answer)');
+    fail = true;
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView)).not.toContain('(The agent does not answer)');
   });
 
-  it('a status of an agent that is not running shows the agent problem', async () => {
+  it('keeps what the last status said through one slow status read', async () => {
+    const reads = [running({ screen: needs(['accessibility']) }), stopped];
+    const { tray, views } = model(() => Promise.resolve(settings(true)), undefined, {
+      readStatus: () => Promise.resolve(reads.shift() ?? stopped),
+    });
+    await tray.refresh();
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView).slice(0, 3)).toEqual([
+      '(Collecting)',
+      '(Accessibility is not allowed)',
+      'Allow Accessibility…',
+    ]);
+  });
+
+  it('a status of an agent that is not running shows the agent problem from the second read', async () => {
     const { tray, views } = model(() => Promise.resolve(settings(true)), undefined, {
       readStatus: () => Promise.resolve(stopped),
     });
     await tray.refresh();
+    await tray.refresh();
     expect(labels(views.at(-1) as TrayView)).toContain('(The agent does not answer)');
+  });
+
+  it('shows the agent problem at once when the settings read fails as well', async () => {
+    const { tray, views } = model(() => Promise.resolve(refused), undefined, {
+      readStatus: () => Promise.resolve(stopped),
+    });
+    await tray.refresh();
+    const view = views.at(-1) as TrayView;
+    expect(labels(view).slice(0, 2)).toEqual(['(The agent does not answer)', 'Open Status']);
+    expect(view.attention).toBe(true);
   });
 
   it('shows the progress of the first read', async () => {
@@ -628,6 +747,30 @@ describe('TrayModel', () => {
     const { tray, changed } = model(() => Promise.resolve(next));
     await tray.refresh();
     expect(changed()).toBe(0);
+    next = settings(true);
+    await tray.refresh();
+    expect(changed()).toBe(1);
+  });
+
+  it('tells the window when a refresh finds the resume refused, or no longer refused', async () => {
+    const overdue = withResume(now.getTime() - 120_000);
+    let next: SettingsResult = overdue;
+    const { tray, changed } = model(() => Promise.resolve(next));
+    await tray.refresh();
+    next = { ...overdue, resumeRefused: 'the Construct host is not ready yet' } as SettingsResult;
+    await tray.refresh();
+    expect(changed()).toBe(1);
+    next = overdue;
+    await tray.refresh();
+    expect(changed()).toBe(2);
+  });
+
+  it('tells the window of a resume that happened while a read failed', async () => {
+    let next: SettingsResult = withResume(now.getTime() - 1000);
+    const { tray, changed } = model(() => Promise.resolve(next));
+    await tray.refresh();
+    next = refused;
+    await tray.refresh();
     next = settings(true);
     await tray.refresh();
     expect(changed()).toBe(1);
