@@ -6,6 +6,14 @@ import pausedTemplate from '../assets/tray/pausedTemplate.png?inline';
 import pausedTemplate2x from '../assets/tray/pausedTemplate@2x.png?inline';
 import onColour from '../assets/tray/on.png?inline';
 import onColour2x from '../assets/tray/on@2x.png?inline';
+import onMarkTemplate from '../assets/tray/onMarkTemplate.png?inline';
+import onMarkTemplate2x from '../assets/tray/onMarkTemplate@2x.png?inline';
+import pausedMarkTemplate from '../assets/tray/pausedMarkTemplate.png?inline';
+import pausedMarkTemplate2x from '../assets/tray/pausedMarkTemplate@2x.png?inline';
+import onMarkColour from '../assets/tray/onMark.png?inline';
+import onMarkColour2x from '../assets/tray/onMark@2x.png?inline';
+import pausedMarkColour from '../assets/tray/pausedMark.png?inline';
+import pausedMarkColour2x from '../assets/tray/pausedMark@2x.png?inline';
 import pausedColour from '../assets/tray/paused.png?inline';
 import pausedColour2x from '../assets/tray/paused@2x.png?inline';
 import { TrayModel } from './collection-tray';
@@ -14,6 +22,8 @@ import type { TrayAction, TrayItem, TrayModelDeps, TrayView } from './collection
 
 /** How often the icon asks the agent, so a change made elsewhere (an erasure, say) shows. */
 const refreshMs = 5000;
+/** How often today's tracked time is read, which takes more of the agent than the rest. */
+const todayMs = 60_000;
 
 function icon(x1: string, x2: string, template: boolean): NativeImage {
   const image = nativeImage.createEmpty();
@@ -30,11 +40,15 @@ function icon(x1: string, x2: string, template: boolean): NativeImage {
  */
 export function startCollectionTray(
   platform: NodeJS.Platform,
-  deps: Omit<TrayModelDeps, 'render' | 'readStatus' | 'readSetup' | 'readToday'> & {
+  deps: Omit<TrayModelDeps, 'render'> & {
     /** Opens the window and brings it to the front. */
     readonly open: () => void;
     /** Opens the window at the first-start question, where what to collect is chosen. */
     readonly choose: () => void;
+    /** Opens the system's pane of a permission the person has not given. */
+    readonly openPane: (grant: string) => void;
+    /** Opens the window on a page. */
+    readonly openPage: (page: 'status' | 'settings' | 'tracker') => void;
     readonly quit: () => void;
   },
 ): { readonly model: TrayModel; readonly stop: () => void } {
@@ -44,6 +58,12 @@ export function startCollectionTray(
     paused: mac
       ? icon(pausedTemplate, pausedTemplate2x, true)
       : icon(pausedColour, pausedColour2x, false),
+    onMark: mac
+      ? icon(onMarkTemplate, onMarkTemplate2x, true)
+      : icon(onMarkColour, onMarkColour2x, false),
+    pausedMark: mac
+      ? icon(pausedMarkTemplate, pausedMarkTemplate2x, true)
+      : icon(pausedMarkColour, pausedMarkColour2x, false),
   };
   const tray = new Tray(icons.paused);
   const run = (action: TrayAction): void => {
@@ -67,14 +87,22 @@ export function startCollectionTray(
         deps.choose();
         return;
       case 'open':
+        deps.open();
+        return;
       case 'open-status':
+        deps.openPage('status');
+        return;
       case 'open-settings':
+        deps.openPage('settings');
+        return;
       case 'open-tracker':
+        deps.openPage('tracker');
+        return;
       case 'allow-accessibility':
       case 'allow-automation':
       case 'allow-screen_recording':
       case 'allow-input_monitoring':
-        deps.open();
+        deps.openPane(action.slice('allow-'.length));
         return;
     }
   };
@@ -92,28 +120,28 @@ export function startCollectionTray(
       }
     });
   const render = (view: TrayView): void => {
-    tray.setImage(view.paused ? icons.paused : icons.on);
+    const key =
+      `${view.paused ? 'paused' : 'on'}${view.attention ? 'Mark' : ''}` as keyof typeof icons;
+    tray.setImage(icons[key]);
     tray.setToolTip(view.tooltip);
     tray.setContextMenu(Menu.buildFromTemplate(menu(view.items)));
   };
-  // Task 8 wires the reads of the status, the setup and today; until then they say nothing is wrong.
-  const model = new TrayModel({
-    ...deps,
-    render,
-    readStatus: () =>
-      Promise.resolve({ state: 'running', version: '', pid: 0, startAtLogin: 'unknown' }),
-    readSetup: () => Promise.resolve({ ok: false, error: '' }),
-    readToday: () => Promise.resolve(null),
-  });
+  const model = new TrayModel({ ...deps, render });
   const poller = startPoller(
     () => model.refresh(),
     () => undefined,
     refreshMs,
   );
+  const today = startPoller(
+    () => model.refreshToday(),
+    () => undefined,
+    todayMs,
+  );
   return {
     model,
     stop: () => {
       poller.stop();
+      today.stop();
       tray.destroy();
     },
   };
