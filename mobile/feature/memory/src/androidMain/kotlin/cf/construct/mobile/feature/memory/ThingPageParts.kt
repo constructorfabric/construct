@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -148,7 +149,7 @@ internal fun MetricCard(
     metric: PageMetric,
     modifier: Modifier = Modifier,
 ) {
-    cf.construct.mobile.core.designsystem.DesignCard(modifier) {
+    cf.construct.mobile.core.designsystem.DesignCard(modifier.testTag("thing-metric")) {
         Column(
             Modifier.padding(horizontal = 14.dp, vertical = Spacing.M.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),

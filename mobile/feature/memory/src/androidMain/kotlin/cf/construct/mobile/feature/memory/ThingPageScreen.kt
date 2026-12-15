@@ -3,10 +3,13 @@ package cf.construct.mobile.feature.memory
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -49,8 +52,8 @@ fun ThingPageScreen(
     modifier: Modifier = Modifier,
     onAsk: (String) -> Unit = {},
 ) {
-    // Each page has a list state of its own: a page opened from another starts at its top, and back to a page
-    // shows it from its top too, as the list state is dropped when the page is left.
+    // Each page has a list state of its own: a page opened from another starts at its top. The stack keeps the
+    // state of a page under another, so back to it shows it where the person left it.
     key(page.id) {
         Column(modifier.fillMaxSize()) {
             DesignTopBar(title = kindLabel(page.kind, page.space), onBack = onBack)
@@ -262,8 +265,12 @@ private fun LazyListScope.metricsAndQuestions(page: ThingPage) {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
                 SectionLabel("Metrics")
                 page.metrics.chunked(2).forEach { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp)) {
-                        pair.forEach { MetricCard(it, Modifier.weight(1f)) }
+                    // The two of a row are as tall as the taller, as on the computer.
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.M.dp),
+                    ) {
+                        pair.forEach { MetricCard(it, Modifier.weight(1f).fillMaxHeight()) }
                         if (pair.size == 1) Column(Modifier.weight(1f)) {}
                     }
                 }

@@ -27,10 +27,10 @@ import cf.construct.mobile.core.designsystem.SectionLabel
 import cf.construct.mobile.core.designsystem.Spacing
 
 /**
- * Shows [state] and loads nothing: a search, the chips of the kinds with their counts and the
- * things as cards, a section for each kind. A failed read shows its reason above what is already on screen, with a
- * button that calls [onRefresh]. The time of the last sync and the computer being off are told by the frame of the
- * page.
+ * Shows [state] and loads nothing: a search, the chips of the kinds with their counts and the things as cards, a
+ * section for each kind; a thing opened slides in over it. A failed read shows its reason above what is already on
+ * screen, with a button that calls [onRefresh]. The time of the last sync and the computer being off are told by the
+ * frame of the page.
  */
 @Composable
 fun MemoryScreen(
@@ -44,12 +44,28 @@ fun MemoryScreen(
     onOpenSettings: () -> Unit = {},
     onAsk: (String) -> Unit = {},
 ) {
-    val page = state.page
-    if (page != null) {
-        ThingPageScreen(page, onOpen, onBack, modifier, onAsk)
-        return
+    // The list with the pages opened over it, each sliding in and out as an Android page does.
+    MemoryStack(state.pages, onBack, modifier) { pages ->
+        val page = pages.lastOrNull()
+        if (page == null) {
+            MemoryList(state, onRefresh, onKind, onSearch, onOpen, onOpenSettings)
+        } else {
+            ThingPageScreen(page, onOpen, onBack, onAsk = onAsk)
+        }
     }
-    Column(modifier.fillMaxSize()) {
+}
+
+/** The list: the search, the chips and the cards, or why there are none. */
+@Composable
+private fun MemoryList(
+    state: MemoryState,
+    onRefresh: () -> Unit,
+    onKind: (String?) -> Unit,
+    onSearch: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
         if (state.failure != null) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Spacing.L.dp),

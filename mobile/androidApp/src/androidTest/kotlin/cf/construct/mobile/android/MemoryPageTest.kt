@@ -1,6 +1,8 @@
 package cf.construct.mobile.android
 
 import android.graphics.Bitmap
+import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -9,18 +11,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -39,6 +46,7 @@ import org.junit.Rule
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The Memory page on the emulator over the large example profile of the fake: every kind, one kind alone, a search that
@@ -47,7 +55,7 @@ import kotlin.test.assertEquals
  */
 class MemoryPageTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val theme = InstrumentationRegistry.getArguments().getString("memoryTheme")
@@ -185,9 +193,90 @@ class MemoryPageTest {
         assertEquals(listOf("Construct Browser onboarding"), asked)
     }
 
+    private fun openTheProject() {
+        show()
+        waitForText("Projects · 9")
+        compose.onNodeWithText("Construct Browser onboarding").performClick()
+        waitForText("Ask Construct")
+        waitForNoText("Projects · 9")
+    }
+
+    private fun scrollTo(text: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+
+    @Test
+    fun aThingsPageSlidesInOverTheList() {
+        show()
+        waitForText("Projects · 9")
+        compose.mainClock.autoAdvance = false
+
+        compose.onNodeWithText("Construct Browser onboarding").performClick()
+        compose.mainClock.advanceTimeBy(HALF_A_SLIDE_MS)
+
+        // Halfway through, the page comes in over the list, which is still there under it.
+        compose.onNodeWithText("Ask Construct").assertExists()
+        compose.onNodeWithText("Projects · 9").assertExists()
+        compose.mainClock.autoAdvance = true
+        waitForNoText("Projects · 9")
+    }
+
+    @Test
+    fun backFromALinkedThingShowsThePageUnderWhereItWasLeft() {
+        openTheProject()
+        scrollTo("Who is working on what")
+        compose.onNodeWithText("Daniel Kim").performClick()
+        waitForText("Backend engineer")
+
+        compose.onNode(hasContentDescription("Back") and hasClickAction()).performClick()
+
+        waitForNoText("Backend engineer")
+        compose.onNodeWithText("Daniel Kim").assertIsDisplayed()
+        assertTrue(
+            compose.onAllNodesWithText("Ask Construct").fetchSemanticsNodes().isEmpty(),
+            "the page under went back to its top",
+        )
+    }
+
+    @Test
+    fun aBackGestureShowsThePageUnderItsPageAndCancellingKeepsThePage() {
+        openTheProject()
+        val dispatcher = compose.activity.onBackPressedDispatcher
+
+        compose.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(GESTURE_X, 0f, HALF, BackEventCompat.EDGE_LEFT))
+        }
+        // While the gesture is held, the list shows under the page.
+        waitForText("Projects · 9")
+        compose.onNodeWithText("Ask Construct").assertExists()
+
+        compose.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+        waitForNoText("Projects · 9")
+        compose.onNodeWithText("Ask Construct").assertExists()
+
+        compose.runOnUiThread { dispatcher.onBackPressed() }
+        waitForText("Projects · 9")
+        waitForNoText("Ask Construct")
+    }
+
+    @Test
+    fun theTwoMetricsOfARowAreEquallyTall() {
+        openTheProject()
+        scrollTo("Time to first answer")
+        compose.waitForIdle()
+
+        val tiles = compose.onAllNodesWithTag("thing-metric").fetchSemanticsNodes().map { it.boundsInRoot }
+        assertEquals(4, tiles.size)
+        val rows = tiles.groupBy { it.top }.values
+        assertEquals(2, rows.size, "the metrics are not two to a row: $tiles")
+        rows.forEach { row -> assertEquals(1, row.map { it.height }.distinct().size, "a row of two heights: $row") }
+    }
+
     private companion object {
         const val SWIPES = 4
         const val WAIT_MS = 10_000L
+        const val HALF_A_SLIDE_MS = 150L
+        const val GESTURE_X = 200f
+        const val HALF = 0.5f
         const val CAPTURE_TRIES = 5
         const val CAPTURE_PAUSE_MS = 1_000L
     }
