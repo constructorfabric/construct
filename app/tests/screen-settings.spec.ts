@@ -217,6 +217,30 @@ test('each grant shows its state in words, one sentence on what it reads and a b
   });
 });
 
+test('a permission row wraps in a narrow place and keeps its text wide', async ({ session }) => {
+  await withAgent(session, newAgent({ screen: true }), async (page) => {
+    const row = page.locator('#screen-grant-accessibility');
+    // The place the rows get when the chat dock takes the side of the window.
+    await row.evaluate((element) => {
+      (element.parentElement as HTMLElement).style.maxWidth = '22rem';
+    });
+    const box = await row.evaluate((element) => {
+      const text = element.firstElementChild as HTMLElement;
+      const button = element.querySelector('button') as HTMLElement;
+      const bounds = element.getBoundingClientRect();
+      return {
+        row: bounds.width,
+        text: text.getBoundingClientRect().width,
+        buttonRight: button.getBoundingClientRect().right,
+        rowRight: bounds.right,
+      };
+    });
+    // The text keeps most of the row, and the button stays inside it.
+    expect(box.text).toBeGreaterThan(box.row * 0.6);
+    expect(box.buttonRight).toBeLessThanOrEqual(box.rowRight + 1);
+  });
+});
+
 test('a grant that was not asked yet reads as not allowed', async ({ session }) => {
   const grants = [{ name: 'accessibility', state: 'not_asked' as const }];
   await withAgent(session, newAgent({ screen: true, grants }), async (page) => {
