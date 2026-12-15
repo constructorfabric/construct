@@ -52,7 +52,7 @@ final class FlowStateTests: XCTestCase {
     func testGoingBackTakesThePageOffTheMemoryPathAtOnce() async throws {
         let record = SyncRecord(
             computer: nil, resetMarker: nil, factsToken: nil, chatsToken: nil, dashboardToken: nil,
-            zone: nil, firstCopyDone: false, syncedAt: nil
+            suggestionsToken: nil, zone: nil, firstCopyDone: false, syncedAt: nil
         )
         let model = MemoryModel(construct: FakeConstruct(scope: scope, deltaDelayMillis: 0), record: { record })
         try await wait { !model.state.value.loading }

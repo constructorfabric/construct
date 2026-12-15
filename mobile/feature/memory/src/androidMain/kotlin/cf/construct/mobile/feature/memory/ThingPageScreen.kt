@@ -245,19 +245,6 @@ private fun LazyListScope.commitmentCard(
     }
 }
 
-/** The decisions, which come first as in the design. */
-private fun LazyListScope.decisions(page: ThingPage) {
-    if (page.decisions.isEmpty()) return
-    item {
-        TitledCard("Latest decisions", lead = { CardIcon(ThingIcons.decisions) }) {
-            page.decisions.forEachIndexed { index, decision ->
-                if (index > 0) RowDivider()
-                Entry(decision.text, meta = listOf({ MetaText(shortDay(decision.date, page.todayYear)) }))
-            }
-        }
-    }
-}
-
 /** The metrics, under a label of their own, and the questions. */
 private fun LazyListScope.metricsAndQuestions(page: ThingPage) {
     if (page.metrics.isNotEmpty()) {

@@ -47,6 +47,10 @@ internal fun ChatRoute(
         fromChat = true
         selected = Page.Settings
     }
+    val openPage = { page: Page ->
+        fromChat = false
+        selected = page
+    }
     val actions =
         remember(chat) {
             ChatThreadActions(
@@ -72,10 +76,7 @@ internal fun ChatRoute(
         sync = sync,
         onTryAgain = onTryAgain,
         selected = selected,
-        onSelect = {
-            fromChat = false
-            selected = it
-        },
+        onSelect = openPage,
         hasActions = onChat,
         onPageBack = if (inHistory) chat.holder::closeHistory else suggested.back.takeIf { suggested.open },
         pageTitle = if (inHistory) "History" else "Suggestions".takeIf { suggested.open },
@@ -98,10 +99,7 @@ internal fun ChatRoute(
                 ChatPage(chat, suggestions, suggested, actions)
             }
         } else {
-            otherPage(page, openComputer) {
-                fromChat = false
-                selected = it
-            }
+            otherPage(page, openComputer, openPage)
         }
     }
 }

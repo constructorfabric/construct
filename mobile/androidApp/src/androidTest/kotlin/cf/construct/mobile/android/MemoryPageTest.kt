@@ -161,7 +161,7 @@ class MemoryPageTest {
     @Test
     fun aThingOpensItsPageAndBackReturnsToTheList() {
         show()
-        waitForText("Projects · 6")
+        waitForText("Projects · 9")
         for ((query, kind) in listOf("Q1 roadmap" to "project", "Maria Lopez" to "person", "Recallio" to "company")) {
             compose.onNode(hasSetTextAction()).performTextReplacement(query)
             // The search box holds the query too: the card is the node with that text that is not the box.
@@ -169,6 +169,8 @@ class MemoryPageTest {
             compose.waitUntil(WAIT_MS) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
             compose.onAllNodes(card).onFirst().performClick()
             waitForText("Summary")
+            // The page slides in over the list; once it is in, the page is the one thing that scrolls.
+            compose.waitForIdle()
             shot("thing-$kind-0")
             repeat(SWIPES) { step ->
                 compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }

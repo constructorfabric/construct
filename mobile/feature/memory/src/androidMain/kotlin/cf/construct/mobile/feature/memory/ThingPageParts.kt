@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +29,7 @@ import cf.construct.mobile.core.designsystem.LocalDesignColors
 import cf.construct.mobile.core.designsystem.RowDivider
 import cf.construct.mobile.core.designsystem.Spacing
 import cf.construct.mobile.core.designsystem.Tile
+import cf.construct.mobile.core.designsystem.TitledCard
 import cf.construct.mobile.core.designsystem.Tone
 
 /** The colour of the lead of a thing: the same thing has the same colour on every page. */
@@ -162,6 +164,19 @@ internal fun MetricCard(
                 fontWeight = FontWeight.Bold,
             )
             if (metric.note.isNotEmpty()) MetaText(metric.note)
+        }
+    }
+}
+
+/** The decisions, which come first as in the design. */
+internal fun LazyListScope.decisions(page: ThingPage) {
+    if (page.decisions.isEmpty()) return
+    item {
+        TitledCard("Latest decisions", lead = { CardIcon(ThingIcons.decisions) }) {
+            page.decisions.forEachIndexed { index, decision ->
+                if (index > 0) RowDivider()
+                Entry(decision.text, meta = listOf({ MetaText(shortDay(decision.date, page.todayYear)) }))
+            }
         }
     }
 }
