@@ -8,22 +8,25 @@ use time::OffsetDateTime;
 const CHECK_EVERY: Duration = Duration::from_secs(10);
 
 /// Switches collection on through `apply` when the pause has run out at `now`. A refusal keeps the
-/// resume time, is told by the settings answer, and is tried again at the next call.
+/// resume time, is told by the settings answer, and is tried again at the next call. The switch
+/// carries the resume time it ends, so a pause changed after it was found due (switched off again,
+/// given a new time, or switched off by an erasure) stays as it is.
 pub fn resume_once(
     settings: &Settings,
     apply: &dyn Fn(Update) -> Result<(), String>,
     now: OffsetDateTime,
 ) {
-    if !settings.resume_due(now) {
-        return;
-    }
-    let Ok(update) = Update::parse(r#"{"collection":{"enabled":true}}"#) else {
+    let Some(expected) = settings.resume_due(now) else {
         return;
     };
-    match apply(update) {
+    match apply(Update::resume(expected, now)) {
         Ok(()) => {
             settings.note_resume_refused(None);
-            eprintln!("resume: collection is on again");
+            if settings.collection().enabled {
+                eprintln!("resume: collection is on again");
+            } else {
+                eprintln!("resume: the pause changed meanwhile; it stays as it is now");
+            }
         }
         Err(reason) => {
             // Logged once per distinct reason: the retry runs every few seconds.
@@ -105,17 +108,47 @@ mod tests {
         let (s, at) = paused(&dir);
         let got = RefCell::new(Vec::new());
         let apply = |u: Update| {
-            got.borrow_mut().push(format!("{u:?}"));
+            got.borrow_mut().push(u.turns_collection_on());
             s.apply(u).map_err(|e| e.as_str().to_owned())
         };
         resume_once(&s, &apply, at);
-        let want = format!(
-            "{:?}",
-            Update::parse(r#"{"collection":{"enabled":true}}"#).unwrap()
-        );
-        assert_eq!(*got.borrow(), vec![want]);
+        assert_eq!(*got.borrow(), vec![true]);
         assert!(s.collection().enabled);
         assert_eq!(s.collection().resume_at, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_plain_pause_that_lands_before_the_resume_is_kept() {
+        let dir = scratch("plain-first");
+        let (s, at) = paused(&dir);
+        let apply = |u: Update| {
+            s.apply(Update::parse(r#"{"collection":{"enabled":false}}"#).unwrap())
+                .unwrap();
+            s.apply(u).map_err(|e| e.as_str().to_owned())
+        };
+        resume_once(&s, &apply, at);
+        assert!(!s.collection().enabled);
+        assert_eq!(s.collection().resume_at, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_newer_timed_pause_that_lands_before_the_resume_is_kept() {
+        let dir = scratch("timed-first");
+        let (s, at) = paused(&dir);
+        let newer = at + time::Duration::hours(1);
+        let line = format!(
+            r#"{{"collection":{{"enabled":false,"resume_at":"{}"}}}}"#,
+            newer.format(&Rfc3339).unwrap()
+        );
+        let apply = |u: Update| {
+            s.apply(Update::parse(&line).unwrap()).unwrap();
+            s.apply(u).map_err(|e| e.as_str().to_owned())
+        };
+        resume_once(&s, &apply, at);
+        assert!(!s.collection().enabled);
+        assert_eq!(s.collection().resume_at, Some(newer));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -569,6 +569,12 @@ impl Manager {
         if self.inner.settings.collection().enabled {
             return self.apply(update);
         }
+        // A resume of a timed pause that an erasure or another change ended while it waited for the
+        // lock changes nothing: the host is not asked, so personalization stays as the erasure left
+        // it. The settings decide again when it is applied, for a pause that lands after this.
+        if !self.inner.settings.resume_holds(&update) {
+            return Ok(());
+        }
         let Some(connection) = self.inner.link.get() else {
             return Err("collection stays off: the Construct host is not ready yet".into());
         };

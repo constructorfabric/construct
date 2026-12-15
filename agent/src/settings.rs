@@ -383,6 +383,28 @@ pub struct Update {
     /// `true` records the person's answer to the first-start question, in the same step as the
     /// switches it came with. An answer cannot be taken back, so `false` is refused.
     answered: Option<bool>,
+    /// Set only by [`Update::resume`], never read from a request: the timed pause this update ends.
+    #[serde(skip)]
+    resume: Option<Resume>,
+}
+
+/// The end of a timed pause, as the resume thread asks for it: the resume time it found due, and
+/// the time it found it at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Resume {
+    expected: OffsetDateTime,
+    now: OffsetDateTime,
+}
+
+impl Resume {
+    /// Whether the pause it ends is still the one in `collection`: collection is off, the resume
+    /// time is the one expected, and it has come. A pause changed meanwhile (switched, cleared,
+    /// given a new time, or switched off by an erasure) is not ended.
+    fn holds(self, collection: &Collection) -> bool {
+        !collection.enabled
+            && collection.resume_at == Some(self.expected)
+            && self.expected <= self.now
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -426,6 +448,21 @@ struct CollectionUpdate {
 }
 
 impl Update {
+    /// The update that ends the timed pause with the resume time `expected`, found due at `now`:
+    /// it switches collection on, and only while that pause is still the one saved. Otherwise it
+    /// changes nothing and is no error.
+    #[must_use]
+    pub fn resume(expected: OffsetDateTime, now: OffsetDateTime) -> Self {
+        Self {
+            collection: Some(CollectionUpdate {
+                enabled: Some(true),
+                ..CollectionUpdate::default()
+            }),
+            resume: Some(Resume { expected, now }),
+            ..Self::default()
+        }
+    }
+
     /// Whether the request switches all collection on.
     #[must_use]
     pub fn turns_collection_on(&self) -> bool {
@@ -494,6 +531,12 @@ const MAX_PAUSE: time::Duration = time::Duration::days(7);
 fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
     if update.answered == Some(false) {
         return Err(Error::InvalidRequest);
+    }
+    // Decided here, under the lock of the data: a pause, a new time or an erasure saved first wins.
+    if let Some(resume) = update.resume
+        && !resume.holds(&data.collection)
+    {
+        return Ok(data.clone());
     }
     let mut next = data.clone();
     // Switching all collection on is an answer too: the person asked for it.
@@ -696,11 +739,22 @@ impl Settings {
         self.lock().collection
     }
 
-    /// Whether a timed pause has run out at `now`: collection is off and its resume time has come.
+    /// The resume time of a timed pause that has run out at `now`: collection is off and that time
+    /// has come. None while collection is on, paused without a time, or paused until later.
     #[must_use]
-    pub fn resume_due(&self, now: OffsetDateTime) -> bool {
+    pub fn resume_due(&self, now: OffsetDateTime) -> Option<OffsetDateTime> {
         let c = self.lock().collection;
-        !c.enabled && c.resume_at.is_some_and(|at| at <= now)
+        c.resume_at.filter(|at| !c.enabled && *at <= now)
+    }
+
+    /// Whether `update` may still go ahead: it ends no timed pause, or the pause it ends is still
+    /// the one saved (see [`Update::resume`]). What applies it decides again under the lock; this
+    /// lets a guard skip its own work for a resume that would change nothing.
+    #[must_use]
+    pub fn resume_holds(&self, update: &Update) -> bool {
+        update
+            .resume
+            .is_none_or(|resume| resume.holds(&self.lock().collection))
     }
 
     /// Notes why the resume of a timed pause was refused, or with `None` that nothing is.
@@ -1044,16 +1098,23 @@ mod tests {
     }
 
     #[test]
+    fn a_request_cannot_carry_the_resume_of_a_pause() {
+        let line =
+            r#"{"collection":{"enabled":true},"resume":{"expected":"2026-12-15T15:00:00Z"}}"#;
+        assert_eq!(Update::parse(line).unwrap_err(), Error::InvalidRequest);
+    }
+
+    #[test]
     fn a_resume_is_due_only_when_off_with_a_past_time() {
         let dir = scratch("resume-due");
         let s = Settings::open(&dir).unwrap();
         let now = OffsetDateTime::now_utc();
-        assert!(!s.resume_due(now + time::Duration::days(1)));
+        assert_eq!(s.resume_due(now + time::Duration::days(1)), None);
         let at = paused_for(&s, 1);
         let at = s.collection().resume_at.unwrap_or(at);
-        assert!(!s.resume_due(at - time::Duration::seconds(1)));
-        assert!(s.resume_due(at));
-        assert!(s.resume_due(at + time::Duration::seconds(1)));
+        assert_eq!(s.resume_due(at - time::Duration::seconds(1)), None);
+        assert_eq!(s.resume_due(at), Some(at));
+        assert_eq!(s.resume_due(at + time::Duration::seconds(1)), Some(at));
         let _ = fs::remove_dir_all(dir);
     }
 
