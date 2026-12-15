@@ -131,7 +131,10 @@ data class MemoryState(
     val pages: List<ThingPage> = emptyList(),
     /** The thing under [page], or null when the list is under it or no page is open. */
     val below: PageBelow? = null,
-    /** How many open items of every thing are past their due day: the count on the Memory tab. */
+    /**
+     * How many open items of every thing of the profile are past their due day, listed or not: the count on the
+     * Memory tab.
+     */
     val overdue: Int = 0,
 ) {
     /** The page on top, or null for the list. */

@@ -23,7 +23,8 @@ internal class Lined(
  * The things made to tell the Time tracker's story, as the computer's page does: the work projects, products and
  * activities the last two weeks did not count leave, those they counted that the profile lacks come in as things
  * with no profile entry, and each one that stays takes the name the Time tracker gives it. A profile entry is matched
- * by its name in any case.
+ * by its name in any case: a work one first, then a personal one, which stays whether the Time tracker counted it or
+ * not, so a name is never listed twice.
  */
 internal fun inLineWith(
     things: List<MemoryFact>,
@@ -36,9 +37,16 @@ internal fun inLineWith(
     val counted = mutableMapOf<String, TrackedRef>()
     for (kind in countedKinds) {
         val names = tracked.names(kind)
-        val taken = matched(names, things.filter { isCounted(it) && it.entityKind == kind })
+        val work = matched(names, things.filter { isCounted(it) && it.entityKind == kind })
+        val personal =
+            matched(
+                names.filter { it !in work },
+                things.filter { it.entityKind == kind && it.spaceOfThing() == MemorySpace.PERSONAL },
+            )
         for (name in names) {
-            val thing = taken[name]?.renamed(name) ?: untracked(kind, name)
+            val entry = work[name] ?: personal[name]
+            if (entry != null && entry in personal.values) rest.remove(entry)
+            val thing = entry?.renamed(name) ?: untracked(kind, name)
             rest += thing
             counted[thing.factId] = TrackedRef(kind, name)
         }

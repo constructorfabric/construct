@@ -84,8 +84,10 @@ internal class Book(
             learnedFrom(items).sortedByDescending { it.count }.take(TOOLS_SHOWN).map { it.tool }
         }
 
-    private val lined: Lined? = tracked?.let { inLineWith(facts.filter { it.isThing() }, it) }
-    val things: List<MemoryFact> = lined?.things ?: facts.filter { it.isThing() }
+    /** Every thing of the profile, whether the list shows it or not. */
+    private val profileThings: List<MemoryFact> = facts.filter { it.isThing() }
+    private val lined: Lined? = tracked?.let { inLineWith(profileThings, it) }
+    val things: List<MemoryFact> = lined?.things ?: profileThings
     private val owned: Map<String, List<MemoryFact>> =
         facts.filter { !it.isThing() && it.owner != null }.groupBy { it.owner.orEmpty() }
     private val workers: Map<String, List<MemoryFact>> = workersOf(facts, links)
@@ -128,13 +130,16 @@ internal class Book(
         }
     }
 
-    /** How many open items of the things are past their due day on the day of [now] in [zone]. */
+    /**
+     * How many open items are past their due day on the day of [now] in [zone], on every thing of the profile: one the
+     * Time tracker leaves out of the list is the one most likely to be late.
+     */
     fun overdue(
         now: Instant,
         zone: TimeZone,
     ): Int {
         val today = now.toLocalDateTime(zone).date
-        return things.sumOf { thing ->
+        return profileThings.sumOf { thing ->
             owned[thing.factId].orEmpty().count { fact ->
                 val item = if (fact.entityKind == "commitment") commitmentOf(fact, today)?.first else null
                 item != null && !item.done && item.tone == DueTone.OVERDUE
