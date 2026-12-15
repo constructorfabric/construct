@@ -4,6 +4,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
+  SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -352,6 +353,15 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(SETTINGS_READS_CHANNEL, input) as Promise<SettingsResult>,
   answerCollection: (answer) =>
     ipcRenderer.invoke(SETTINGS_ANSWER_CHANNEL, answer) as Promise<SettingsResult>,
+  onCollectionChanged: (listener) => {
+    const handler = (): void => {
+      listener();
+    };
+    ipcRenderer.on(SETTINGS_COLLECTION_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(SETTINGS_COLLECTION_CHANGED_CHANNEL, handler);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('constructAgent', api);

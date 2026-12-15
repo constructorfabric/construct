@@ -12,6 +12,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
+  SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -20,7 +21,9 @@ import {
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
+import type { SettingsResult } from './agent-settings';
 import { readAgentStatus } from './agent-socket';
+import { startCollectionTray } from './collection-tray-view';
 import { readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import {
@@ -145,6 +148,8 @@ import {
 } from './phone-protocol';
 
 let mainWindow: BrowserWindow | null = null;
+// Kept here: a tray that is garbage-collected leaves the menu bar.
+let collectionTray: ReturnType<typeof startCollectionTray> | null = null;
 let chatHandlers: ChatHandlers | null = null;
 const phone = createPhoneHandlers({ env: process.env, platform: process.platform });
 let phoneShutdown: Promise<void> | null = null;
@@ -296,6 +301,18 @@ const createWindow = () => {
   mainWindow = window;
 };
 
+// Brings the window to the front, or opens one: on macOS the app stays alive without a window.
+function showWindow(): void {
+  if (mainWindow === null) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.focus();
+}
+
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
 // can stay alive without a window) and quits.
 function startApp(): void {
@@ -309,14 +326,7 @@ function startApp(): void {
       webLinks.receive(handedOver);
       return;
     }
-    if (mainWindow === null) {
-      createWindow();
-      return;
-    }
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore();
-    }
-    mainWindow.focus();
+    showWindow();
   });
 
   void app.whenReady().then(async () => {
@@ -471,12 +481,17 @@ function startApp(): void {
       settings.saveHarness(harness),
     );
     ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
-    ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
-      settings.saveCollection(input),
+    // The menu bar icon takes what the window saves, so both show the same.
+    const toTray = (result: SettingsResult): SettingsResult => {
+      collectionTray?.model.seen(result);
+      return result;
+    };
+    ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, async (_event, input: unknown) =>
+      toTray(await settings.saveCollection(input)),
     );
     ipcMain.handle(SETTINGS_READS_CHANNEL, (_event, input: unknown) => settings.saveReads(input));
-    ipcMain.handle(SETTINGS_ANSWER_CHANNEL, (_event, answer: unknown) =>
-      settings.answerCollection(answer),
+    ipcMain.handle(SETTINGS_ANSWER_CHANNEL, async (_event, answer: unknown) =>
+      toTray(await settings.answerCollection(answer)),
     );
     // The web page of the Glasshouse page is made when the page is first opened, and stays.
     const glasshouse = new Glasshouse(
@@ -574,6 +589,29 @@ function startApp(): void {
     }
     void registerAgent();
     createWindow();
+    // The menu bar icon pauses and resumes collection without the window, as the switch in Settings does.
+    collectionTray = startCollectionTray(process.platform, {
+      read: () => settings.get(),
+      save: (enabled) => settings.saveCollection({ enabled }),
+      changed: () => {
+        if (mainWindow !== null && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(SETTINGS_COLLECTION_CHANGED_CHANNEL);
+        }
+      },
+      open: () => {
+        if (quitting) {
+          return;
+        }
+        showWindow();
+        // A click in the menu bar does not make the app the active one on macOS.
+        if (process.platform === 'darwin') {
+          app.focus({ steal: true });
+        }
+      },
+      quit: () => {
+        app.quit();
+      },
+    });
     startupDone = true;
     // An address of the system opens in the Browser page, with its window up front; the page is
     // shown by the window, which is told so when it is on another page.

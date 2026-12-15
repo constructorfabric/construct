@@ -64,6 +64,16 @@ export function SettingsPage({
   // Each visit looks at the gear: an erasure may be running that the app has not seen.
   useEffect(look, [look]);
 
+  // The menu bar icon pauses and resumes collection: the settings are read again after it does.
+  const [trayChanges, setTrayChanges] = useState(0);
+  useEffect(
+    () =>
+      window.constructAgent.onCollectionChanged(() => {
+        setTrayChanges((count) => count + 1);
+      }),
+    [],
+  );
+
   useEffect(() => {
     let cancelled = false;
     void window.constructAgent.getSettings().then((result) => {
@@ -76,7 +86,7 @@ export function SettingsPage({
       cancelled = true;
     };
     // An erasure switches collection off: the settings are read again after each answer of the agent.
-  }, [erasing.answers]);
+  }, [erasing.answers, trayChanges]);
 
   const panels: Record<SettingsTab, ReactNode> =
     loaded?.ok === true

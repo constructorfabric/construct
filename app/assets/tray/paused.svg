@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 18 18">
+  <defs>
+    <mask id="badge">
+      <rect width="18" height="18" fill="white"/>
+      <rect x="9" y="9" width="9" height="9" rx="1.5" fill="black"/>
+    </mask>
+  </defs>
+  <g mask="url(#badge)">
+    <g fill="none" stroke="COLOR" stroke-opacity="0.45" stroke-width="1.3" transform="translate(9 9)">
+      <ellipse rx="7.6" ry="3.1"/>
+      <ellipse rx="7.6" ry="3.1" transform="rotate(45)"/>
+      <ellipse rx="7.6" ry="3.1" transform="rotate(90)"/>
+      <ellipse rx="7.6" ry="3.1" transform="rotate(135)"/>
+    </g>
+  </g>
+  <rect x="11" y="10.5" width="2.2" height="7" rx="0.5" fill="COLOR"/>
+  <rect x="15" y="10.5" width="2.2" height="7" rx="0.5" fill="COLOR"/>
+</svg>
