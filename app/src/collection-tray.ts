@@ -1,5 +1,18 @@
+import { TEST_RUN_VARIABLE } from './agent-service';
 import type { SettingsResult } from './agent-settings';
 import { t } from './translation';
+
+/**
+ * Set to `1` to have the menu bar icon in a test run. A test run has none by default: its reads of
+ * the settings would mix with the window's in the tests that count them, and a run on a Mac would
+ * leave icons in the menu bar of the person running it.
+ */
+export const TRAY_TEST_VARIABLE = 'CONSTRUCT_TRAY';
+
+/** Whether the app shows the menu bar icon: always, except in a test run that does not ask for it. */
+export function trayWanted(env: NodeJS.ProcessEnv): boolean {
+  return env[TEST_RUN_VARIABLE] !== '1' || env[TRAY_TEST_VARIABLE] === '1';
+}
 
 /**
  * What the menu bar icon says of collection: on, paused by the person, not chosen yet (the
@@ -18,7 +31,6 @@ export function trayState(settings: SettingsResult | null): TrayState {
   return settings.collection.enabled ? 'on' : 'paused';
 }
 
-/** What a click on an item does. */
 export type TrayAction = 'pause' | 'resume' | 'choose' | 'open' | 'quit';
 
 export type TrayItem =
@@ -31,7 +43,6 @@ export type TrayItem =
     }
   | { readonly kind: 'separator' };
 
-/** The icon, its tooltip and its menu. */
 export interface TrayView {
   /** Whether the icon shows that nothing is collected. */
   readonly paused: boolean;
@@ -86,16 +97,16 @@ export interface TrayModelDeps {
   readonly read: () => Promise<SettingsResult>;
   /** Switches all collection, as the switch in Settings does. */
   readonly save: (enabled: boolean) => Promise<SettingsResult>;
-  /** Shows the icon and the menu. */
   readonly render: (view: TrayView) => void;
   /** Tells the window that the menu changed collection, so a page that shows it reads it again. */
   readonly changed: () => void;
 }
 
 /**
- * The state behind the menu bar icon. It is read from the agent now and then, taken from every
- * settings reply the window gets, and changed from the menu. A read that started before a change
- * is dropped when it comes back, so an old answer never shows over a newer one.
+ * The state behind the menu bar icon. It is read from the agent now and then, taken from the
+ * settings replies the window gets (a read, a collection switch, the answer to the first-start
+ * question), and changed from the menu. A read that started before a change is dropped when it
+ * comes back, so an old answer never shows over a newer one.
  */
 export class TrayModel {
   private settings: SettingsResult | null = null;
@@ -118,7 +129,7 @@ export class TrayModel {
     }
     const started = this.changes;
     const settings = await this.deps.read();
-    if (started !== this.changes || this.busy) {
+    if (started !== this.changes) {
       return;
     }
     this.settings = settings;
@@ -136,18 +147,21 @@ export class TrayModel {
     this.render();
   }
 
-  /** Pauses collection when it is on, resumes it when it is paused, and does nothing otherwise. */
-  async toggle(): Promise<void> {
+  /**
+   * Turns collection on or off, as the item clicked says. Nothing goes out while a change is on
+   * its way, when collection is already so (the state moved while the menu was open), or when it
+   * cannot be switched from here (not answered, or not known).
+   */
+  async switchTo(on: boolean): Promise<void> {
     const state = this.state;
-    if (this.busy || (state !== 'on' && state !== 'paused')) {
+    if (this.busy || (state !== 'on' && state !== 'paused') || (state === 'on') === on) {
       return;
     }
     this.busy = true;
     this.changes += 1;
     this.render();
-    const reply = await this.deps.save(state === 'paused');
+    const reply = await this.deps.save(on);
     this.busy = false;
-    this.changes += 1;
     if (reply.ok) {
       this.settings = reply;
       this.error = null;

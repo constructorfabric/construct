@@ -9,6 +9,7 @@ import onColour2x from '../assets/tray/on@2x.png?inline';
 import pausedColour from '../assets/tray/paused.png?inline';
 import pausedColour2x from '../assets/tray/paused@2x.png?inline';
 import { TrayModel } from './collection-tray';
+import { startPoller } from './status-poller';
 import type { TrayAction, TrayModelDeps, TrayView } from './collection-tray';
 
 /** How often the icon asks the agent, so a change made elsewhere (an erasure, say) shows. */
@@ -47,7 +48,7 @@ export function startCollectionTray(
     switch (action) {
       case 'pause':
       case 'resume':
-        void model.toggle();
+        void model.switchTo(action === 'resume');
         return;
       case 'choose':
       case 'open':
@@ -77,22 +78,15 @@ export function startCollectionTray(
     );
   };
   const model = new TrayModel({ ...deps, render });
-  let reading = false;
-  const refresh = (): void => {
-    if (reading) {
-      return;
-    }
-    reading = true;
-    void model.refresh().finally(() => {
-      reading = false;
-    });
-  };
-  refresh();
-  const timer = setInterval(refresh, refreshMs);
+  const poller = startPoller(
+    () => model.refresh(),
+    () => undefined,
+    refreshMs,
+  );
   return {
     model,
     stop: () => {
-      clearInterval(timer);
+      poller.stop();
       tray.destroy();
     },
   };

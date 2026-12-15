@@ -1,137 +1,56 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import onTemplate from '../assets/tray/onTemplate.png?inline';
+import pausedTemplate from '../assets/tray/pausedTemplate.png?inline';
+import onColour from '../assets/tray/on.png?inline';
+import pausedColour from '../assets/tray/paused.png?inline';
 import type { SettingsResult } from '../src/agent-settings';
+import { made } from './electron-stand-in';
+import type { StandInTray } from './electron-stand-in';
+import { settingsResult } from './settings-result';
 
-interface StandInImage {
-  readonly sizes: number[];
-  template: boolean;
-}
-
-interface StandInItem {
-  readonly label?: string;
-  readonly type?: string;
-  readonly enabled?: boolean;
-  readonly click?: () => void;
-}
-
-const trays: StandInTray[] = [];
-
-class StandInTray {
-  image: StandInImage;
-  tooltip = '';
-  menu: StandInItem[] = [];
-  destroyed = false;
-
-  constructor(image: StandInImage) {
-    this.image = image;
-    trays.push(this);
-  }
-
-  setImage(image: StandInImage): void {
-    this.image = image;
-  }
-
-  setToolTip(tooltip: string): void {
-    this.tooltip = tooltip;
-  }
-
-  setContextMenu(menu: StandInItem[]): void {
-    this.menu = menu;
-  }
-
-  destroy(): void {
-    this.destroyed = true;
-  }
-}
-
-vi.mock('electron', () => ({
-  Tray: StandInTray,
-  Menu: { buildFromTemplate: (template: StandInItem[]) => template },
-  nativeImage: {
-    createEmpty: (): StandInImage & {
-      addRepresentation: (options: { scaleFactor: number }) => void;
-      setTemplateImage: (on: boolean) => void;
-    } => {
-      const image = {
-        sizes: [] as number[],
-        template: false,
-        addRepresentation: ({ scaleFactor }: { scaleFactor: number }) => {
-          image.sizes.push(scaleFactor);
-        },
-        setTemplateImage: (on: boolean) => {
-          image.template = on;
-        },
-      };
-      return image;
-    },
-  },
-}));
+vi.mock('electron', async () => (await import('./electron-stand-in')).electron);
 
 const { startCollectionTray } = await import('../src/collection-tray-view');
 
-function settings(enabled: boolean): SettingsResult {
-  return {
-    ok: true,
-    harness: 'model',
-    model: { baseUrl: '', model: '', apiKeySet: false, keyHeader: '' },
-    collection: {
-      enabled,
-      claudeCode: true,
-      codex: true,
-      chatgpt: false,
-      claudeApp: false,
-      screen: false,
-    },
-    supportsScreen: false,
-    reads: { apps: [], hosts: [] },
-    notice: null,
-    answered: true,
-    sources: [],
-  };
-}
-
-function start(platform: NodeJS.Platform, enabled: boolean) {
-  let current = settings(enabled);
+function start(platform: NodeJS.Platform, first: SettingsResult) {
+  let current = first;
   const calls: string[] = [];
   const started = startCollectionTray(platform, {
     read: () => Promise.resolve(current),
     save: (on) => {
       calls.push(`save ${on}`);
-      current = settings(on);
+      current = settingsResult(on);
       return Promise.resolve(current);
     },
     changed: () => calls.push('changed'),
     open: () => calls.push('open'),
     quit: () => calls.push('quit'),
   });
-  const tray = trays.at(-1) as StandInTray;
-  const click = async (label: string): Promise<void> => {
-    const item = tray.menu.find((entry) => entry.label === label);
-    expect(item?.enabled).toBe(true);
-    item?.click?.();
+  const tray = made.trays.at(-1) as StandInTray;
+  const item = (label: string) => tray.menu.find((entry) => entry.label === label);
+  const ready = async (tooltip: string): Promise<void> => {
     await vi.waitFor(() => {
-      expect(tray.menu.find((entry) => entry.label === label)).toBeUndefined();
+      expect(tray.tooltip).toBe(tooltip);
     });
   };
-  return { started, tray, calls, click };
+  return { started, tray, calls, item, ready };
 }
 
 afterEach(() => {
-  trays.length = 0;
+  made.reset();
 });
 
 describe('startCollectionTray', () => {
   it('pauses and resumes collection from the menu, and the icon follows', async () => {
-    const { started, tray, calls, click } = start('darwin', true);
-    await vi.waitFor(() => {
-      expect(tray.tooltip).toBe('Construct Browser: Collecting');
-    });
-    const onIcon = tray.image;
-    expect(onIcon).toMatchObject({ sizes: [1, 2], template: true });
+    const { started, tray, calls, item, ready } = start('darwin', settingsResult(true));
+    await ready('Construct Browser: Collecting');
+    expect(tray.image.dataUrls.get(1)).toBe(onTemplate);
+    expect(tray.image.template).toBe(true);
 
-    await click('Pause collection');
-    expect(tray.tooltip).toBe('Construct Browser: Collection paused');
-    expect(tray.image).not.toBe(onIcon);
-    expect(tray.menu.map((item) => item.label ?? item.type)).toEqual([
+    item('Pause collection')?.click?.();
+    await ready('Construct Browser: Collection paused');
+    expect(tray.image.dataUrls.get(1)).toBe(pausedTemplate);
+    expect(tray.menu.map((entry) => entry.label ?? entry.type)).toEqual([
       'Collection paused',
       'Resume collection',
       'separator',
@@ -139,31 +58,53 @@ describe('startCollectionTray', () => {
       'Quit Construct Browser',
     ]);
 
-    await click('Resume collection');
-    expect(tray.image).toBe(onIcon);
+    item('Resume collection')?.click?.();
+    await ready('Construct Browser: Collecting');
+    expect(tray.image.dataUrls.get(1)).toBe(onTemplate);
     expect(calls).toEqual(['save false', 'changed', 'save true', 'changed']);
     started.stop();
     expect(tray.destroyed).toBe(true);
   });
 
-  it('opens the window and quits from the menu', async () => {
-    const { started, tray, calls } = start('linux', false);
-    await vi.waitFor(() => {
-      expect(tray.menu.length).toBeGreaterThan(0);
-    });
-    for (const label of ['Open Construct Browser', 'Quit Construct Browser']) {
-      tray.menu.find((item) => item.label === label)?.click?.();
-    }
-    expect(calls).toEqual(['open', 'quit']);
+  it('does not resume collection from a Pause item shown before Settings paused it', async () => {
+    const { started, calls, item, ready, tray } = start('darwin', settingsResult(true));
+    await ready('Construct Browser: Collecting');
+    const pause = item('Pause collection');
+    started.model.seen(settingsResult(false));
+    expect(tray.tooltip).toBe('Construct Browser: Collection paused');
+    pause?.click?.();
+    await Promise.resolve();
+    expect(calls).toEqual([]);
     started.stop();
   });
 
-  it('uses the template icons only on macOS', async () => {
-    const { started, tray } = start('linux', true);
-    await vi.waitFor(() => {
-      expect(tray.tooltip).toBe('Construct Browser: Collecting');
-    });
+  it.each([
+    ['Open Construct Browser', 'open'],
+    ['Quit Construct Browser', 'quit'],
+  ])('%s calls %s', async (label, call) => {
+    const { started, calls, item, ready } = start('linux', settingsResult(false));
+    await ready('Construct Browser: Collection paused');
+    item(label)?.click?.();
+    expect(calls).toEqual([call]);
+    started.stop();
+  });
+
+  it('opens the window to choose before the first-start question is answered', async () => {
+    const { started, calls, item, ready } = start('darwin', settingsResult(false, false));
+    await ready('Construct Browser: Not collecting until you choose what to collect');
+    item('Choose what to collect…')?.click?.();
+    expect(calls).toEqual(['open']);
+    started.stop();
+  });
+
+  it('uses the blue icons, not templates, on other systems', async () => {
+    const { started, tray, item, ready } = start('linux', settingsResult(true));
+    await ready('Construct Browser: Collecting');
+    expect(tray.image.dataUrls.get(1)).toBe(onColour);
     expect(tray.image.template).toBe(false);
+    item('Pause collection')?.click?.();
+    await ready('Construct Browser: Collection paused');
+    expect(tray.image.dataUrls.get(1)).toBe(pausedColour);
     started.stop();
   });
 });

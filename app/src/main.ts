@@ -21,8 +21,8 @@ import {
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
-import type { SettingsResult } from './agent-settings';
 import { readAgentStatus } from './agent-socket';
+import { trayWanted } from './collection-tray';
 import { startCollectionTray } from './collection-tray-view';
 import { readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
@@ -369,6 +369,10 @@ function startApp(): void {
           mainWindow.webContents.send(SETTINGS_TEST_PROGRESS_CHANNEL, progress);
         }
       },
+      // The menu bar icon shows what the window reads and saves.
+      (result) => {
+        collectionTray?.model.seen(result);
+      },
     );
     ipcMain.handle(SETTINGS_GET_CHANNEL, () => settings.get());
     ipcMain.handle(SETTINGS_SAVE_CHANNEL, (_event, input: unknown) => settings.save(input));
@@ -481,17 +485,12 @@ function startApp(): void {
       settings.saveHarness(harness),
     );
     ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
-    // The menu bar icon takes what the window saves, so both show the same.
-    const toTray = (result: SettingsResult): SettingsResult => {
-      collectionTray?.model.seen(result);
-      return result;
-    };
-    ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, async (_event, input: unknown) =>
-      toTray(await settings.saveCollection(input)),
+    ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>
+      settings.saveCollection(input),
     );
     ipcMain.handle(SETTINGS_READS_CHANNEL, (_event, input: unknown) => settings.saveReads(input));
-    ipcMain.handle(SETTINGS_ANSWER_CHANNEL, async (_event, answer: unknown) =>
-      toTray(await settings.answerCollection(answer)),
+    ipcMain.handle(SETTINGS_ANSWER_CHANNEL, (_event, answer: unknown) =>
+      settings.answerCollection(answer),
     );
     // The web page of the Glasshouse page is made when the page is first opened, and stays.
     const glasshouse = new Glasshouse(
@@ -589,29 +588,32 @@ function startApp(): void {
     }
     void registerAgent();
     createWindow();
-    // The menu bar icon pauses and resumes collection without the window, as the switch in Settings does.
-    collectionTray = startCollectionTray(process.platform, {
-      read: () => settings.get(),
-      save: (enabled) => settings.saveCollection({ enabled }),
-      changed: () => {
-        if (mainWindow !== null && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send(SETTINGS_COLLECTION_CHANGED_CHANNEL);
-        }
-      },
-      open: () => {
-        if (quitting) {
-          return;
-        }
-        showWindow();
-        // A click in the menu bar does not make the app the active one on macOS.
-        if (process.platform === 'darwin') {
-          app.focus({ steal: true });
-        }
-      },
-      quit: () => {
-        app.quit();
-      },
-    });
+    if (trayWanted(process.env)) {
+      // The icon's own calls, which it does not hear back as the window's.
+      const traySettings = createSettingsHandlers({ env: process.env, platform: process.platform });
+      collectionTray = startCollectionTray(process.platform, {
+        read: () => traySettings.get(),
+        save: (enabled) => traySettings.saveCollection({ enabled }),
+        changed: () => {
+          if (mainWindow !== null && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(SETTINGS_COLLECTION_CHANGED_CHANNEL);
+          }
+        },
+        open: () => {
+          if (quitting) {
+            return;
+          }
+          showWindow();
+          // A click in the menu bar does not make the app the active one on macOS.
+          if (process.platform === 'darwin') {
+            app.focus({ steal: true });
+          }
+        },
+        quit: () => {
+          app.quit();
+        },
+      });
+    }
     startupDone = true;
     // An address of the system opens in the Browser page, with its window up front; the page is
     // shown by the window, which is told so when it is on another page.

@@ -484,16 +484,14 @@ test('the reads that failed are counted again from zero when another agent proce
 }) => {
   // Eleven failed reads (the first and ten more, 3 seconds apart) and the wait after them.
   test.setTimeout(120_000);
-  // An agent from before the question outlives every read the window makes of it. The menu bar
-  // icon reads the settings too, so the old answers last for a time, not for a number of reads.
-  const agent = standIn({ oldReads: Number.POSITIVE_INFINITY });
+  // An agent from before the question outlives every read the window makes of it.
+  const agent = standIn({ oldReads: 11 });
   await withStandIn(
     session,
     (line) => standInReply(agent, line),
     async (page) => {
-      await page.waitForTimeout(45_000);
-      // The reads of this process are used up: one more would come within 3 seconds and ask.
-      agent.oldReads = 0;
+      await expect.poll(() => agent.oldReads, { timeout: 60_000 }).toBe(0);
+      // The reads of this process are used up: the next one would come within 3 seconds and ask.
       await page.waitForTimeout(5_000);
       await expect(question(page)).toHaveAttribute('data-consent-question', 'pending');
 

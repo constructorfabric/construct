@@ -1,30 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { TrayModel, trayState, trayView } from '../src/collection-tray';
+import { TrayModel, trayState, trayView, trayWanted } from '../src/collection-tray';
 import type { TrayView } from '../src/collection-tray';
 import type { SettingsResult } from '../src/agent-settings';
-
-function settings(enabled: boolean, answered = true): SettingsResult {
-  return {
-    ok: true,
-    harness: 'model',
-    model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
-    collection: {
-      enabled,
-      claudeCode: true,
-      codex: true,
-      chatgpt: false,
-      claudeApp: false,
-      screen: false,
-    },
-    supportsScreen: true,
-    reads: { apps: [], hosts: [] },
-    notice: null,
-    answered,
-    sources: ['claude_code', 'codex'],
-  };
-}
-
-const refused: SettingsResult = { ok: false, error: 'the agent is not running' };
+import { refusedSettings as refused, settingsResult as settings } from './settings-result';
 
 /** The labels of a menu, the switched-off ones in brackets, a separator as `-`. */
 function labels(view: TrayView): string[] {
@@ -48,6 +26,17 @@ function later<T>(): { readonly promise: Promise<T>; readonly settle: (value: T)
   });
   return { promise, settle };
 }
+
+describe('trayWanted', () => {
+  it.each([
+    [{}, true],
+    [{ CONSTRUCT_TEST_RUN: '1' }, false],
+    [{ CONSTRUCT_TEST_RUN: '1', CONSTRUCT_TRAY: '1' }, true],
+    [{ CONSTRUCT_TRAY: '0' }, true],
+  ])('with %o is %s', (env, wanted) => {
+    expect(trayWanted(env)).toBe(wanted);
+  });
+});
 
 describe('trayState', () => {
   it('is on only when the question is answered and the switch is on', () => {
@@ -138,7 +127,7 @@ describe('TrayModel', () => {
       () => Promise.resolve(settings(false)),
     );
     await tray.refresh();
-    await tray.toggle();
+    await tray.switchTo(false);
     expect(saves).toEqual([false]);
     expect(tray.state).toBe('paused');
     expect(changed()).toBe(1);
@@ -155,15 +144,25 @@ describe('TrayModel', () => {
       () => Promise.resolve(settings(true)),
     );
     await tray.refresh();
-    await tray.toggle();
+    await tray.switchTo(true);
     expect(saves).toEqual([true]);
     expect(tray.state).toBe('on');
+  });
+
+  it('sends nothing when collection is already as the item clicked says', async () => {
+    // The menu was made while collecting; Settings paused collection while it was open.
+    const { tray, saves } = model(() => Promise.resolve(settings(true)));
+    await tray.refresh();
+    tray.seen(settings(false));
+    await tray.switchTo(false);
+    expect(saves).toEqual([]);
+    expect(tray.state).toBe('paused');
   });
 
   it('keeps the state and shows the error when the agent refuses the change', async () => {
     const { tray, views, changed } = model(() => Promise.resolve(settings(true)));
     await tray.refresh();
-    await tray.toggle();
+    await tray.switchTo(false);
     expect(tray.state).toBe('on');
     expect(changed()).toBe(0);
     expect(labels(views.at(-1) as TrayView)[1]).toBe(
@@ -171,13 +170,15 @@ describe('TrayModel', () => {
     );
   });
 
-  it('switches nothing before the question is answered, or while the agent does not answer', async () => {
-    for (const read of [settings(true, false), refused]) {
-      const { tray, saves } = model(() => Promise.resolve(read));
-      await tray.refresh();
-      await tray.toggle();
-      expect(saves).toEqual([]);
-    }
+  it.each([
+    ['before the question is answered', settings(true, false)],
+    ['while the agent does not answer', refused],
+  ])('switches nothing %s', async (_when, read) => {
+    const { tray, saves } = model(() => Promise.resolve(read));
+    await tray.refresh();
+    await tray.switchTo(true);
+    await tray.switchTo(false);
+    expect(saves).toEqual([]);
   });
 
   it('sends one change for two quick presses', async () => {
@@ -187,20 +188,37 @@ describe('TrayModel', () => {
       () => reply.promise,
     );
     await tray.refresh();
-    const first = tray.toggle();
-    await tray.toggle();
+    const first = tray.switchTo(false);
+    await tray.switchTo(false);
     reply.settle(settings(false));
     await first;
     expect(saves).toEqual([false]);
   });
 
-  it('drops a read that started before a change', async () => {
+  it('drops a read that started before a change the window made', async () => {
     const read = later<SettingsResult>();
     const { tray } = model(() => read.promise);
     const refreshing = tray.refresh();
     tray.seen(settings(false));
     read.settle(settings(true));
     await refreshing;
+    expect(tray.state).toBe('paused');
+  });
+
+  it('drops a read that started before a change from the menu', async () => {
+    let read = later<SettingsResult>();
+    const { tray } = model(
+      () => read.promise,
+      () => Promise.resolve(settings(false)),
+    );
+    const first = tray.refresh();
+    read.settle(settings(true));
+    await first;
+    read = later<SettingsResult>();
+    const stale = tray.refresh();
+    await tray.switchTo(false);
+    read.settle(settings(true));
+    await stale;
     expect(tray.state).toBe('paused');
   });
 

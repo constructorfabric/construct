@@ -434,3 +434,34 @@ describe('the settings handlers', () => {
     }
   });
 });
+
+describe('what the menu bar icon hears of the window', () => {
+  it('hears the settings of each read, collection switch and answer that worked, and nothing else', async () => {
+    const agent = await startFakeAgent((line) =>
+      line.startsWith('settings-set {"model"')
+        ? '{"error":"settings file is not writable"}'
+        : saved,
+    );
+    const heard: boolean[] = [];
+    try {
+      const handlers = createSettingsHandlers(
+        { env: { XDG_RUNTIME_DIR: agent.runtimeDir }, platform: 'linux' },
+        undefined,
+        (settings) => {
+          heard.push(settings.ok);
+        },
+      );
+      await handlers.get();
+      await handlers.saveCollection({ enabled: false });
+      await handlers.answerCollection({ allow: true, chosen: { claude_code: true } });
+      // A model save, a refused input and a failed call say nothing about collection.
+      await handlers.save({ baseUrl: 'https://x/v1', model: 'm', apiKey: 'k' });
+      await handlers.saveCollection({ enabled: 'yes' });
+      await agent.close();
+      await handlers.get();
+      expect(heard).toEqual([true, true, true]);
+    } finally {
+      await agent.close();
+    }
+  });
+});
