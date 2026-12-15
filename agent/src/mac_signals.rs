@@ -436,15 +436,7 @@ impl Signals for MacSignals {
         let idle_seconds = idle_seconds().ok_or(Failure::Failed("idle"))?;
         let tab = self
             .browser_signals(bundle, locked, deadline)
-            .map(|mut tab| {
-                if let (Some(browser), Some(title)) = (
-                    bundle.and_then(Browser::from_bundle_id),
-                    window_title.as_deref(),
-                ) {
-                    tab.private = browser_tabs::in_private_window(browser, title, &tab);
-                }
-                tab
-            });
+            .map(|tab| tab_in_window(bundle, window_title.as_deref(), tab));
         let call = !locked && bundle.is_some_and(|b| is_call_window(b, window_title.as_deref()));
         Ok(Reading {
             idle_seconds,
@@ -570,8 +562,37 @@ fn front_title(
     }
 }
 
+/// The tab of the browser in front, marked private when its window is one: the window title that
+/// Accessibility gave is what tells a private Safari window.
+fn tab_in_window(bundle: Option<&str>, window_title: Option<&str>, mut tab: Tab) -> Tab {
+    if let (Some(browser), Some(title)) = (bundle.and_then(Browser::from_bundle_id), window_title) {
+        tab.private = browser_tabs::in_private_window(browser, title, &tab);
+    }
+    tab
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_safari_tab_is_private_by_the_title_of_its_window() {
+        let tab = || Tab {
+            title: "Example Domain".to_owned(),
+            url: "https://example.com/".to_owned(),
+            private: false,
+        };
+        let safari = Some("com.apple.Safari");
+        let private = |bundle, window| tab_in_window(bundle, window, tab()).private;
+        assert!(private(safari, Some("Example Domain, Private Browsing")));
+        assert!(!private(safari, Some("Example Domain")));
+        assert!(!private(safari, None));
+        // The title says it for Safari only; another application's window has none to tell.
+        assert!(!private(
+            Some("com.example.Other"),
+            Some("Example Domain, Private Browsing")
+        ));
+        assert!(!private(None, Some("Example Domain, Private Browsing")));
+    }
     use super::*;
 
     /// `kAXErrorNotImplemented`: what a program's own process answers, with or without a grant.

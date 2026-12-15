@@ -2,7 +2,8 @@
 //!
 //! Each browser is asked with `osascript` and answers one short text: whether it runs, and for its
 //! front window the title and address of the open tab (Chrome also says whether the window is a
-//! private one; Safari does not say, so its windows count as not private). The text is parsed here,
+//! private one; Safari does not, so the caller tells its private window by the window's title,
+//! see [`in_private_window`]). The text is parsed here,
 //! on any system, so the parsing is tested everywhere; only the call itself needs a Mac.
 //!
 //! * A browser that is not running is never started: the script asks `is running` first, and the
@@ -358,6 +359,11 @@ pub fn probe(runner: &dyn ScriptRunner, browser: Browser, deadline: Instant) -> 
     }
 }
 
+/// Whether the window of `tab` is a private one. Chrome says so itself. Safari does not: its
+/// private window is titled `<title of the tab>, <name of the mode>` in Accessibility, so a
+/// window title that is the tab's title and a non-empty tail after `", "` is private. Only the
+/// tab in front is known, so only the front window is judged, and a title that does not match
+/// (a page title cut differently, a tab switched between the two reads) is not private.
 #[must_use]
 pub fn in_private_window(browser: Browser, window_title: &str, tab: &Tab) -> bool {
     tab.private
