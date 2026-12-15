@@ -149,22 +149,29 @@ fn upsert(
     list: &mut Vec<Entry>,
     updates: &[EntryUpdate],
     key: fn(&str) -> Result<String, Error>,
+    sampled: &BTreeMap<String, String>,
 ) -> Result<(), Error> {
     for update in updates {
         let id = key(&update.id)?;
         let found = list.iter().position(|e| e.id.eq_ignore_ascii_case(&id));
-        let at = found.unwrap_or_else(|| {
+        let at = if let Some(at) = found {
+            at
+        } else {
+            // The name of a new entry is the one the samples gave the application: the
+            // windows are matched by it, and the settings show another one.
+            let name = match (sampled.get(&id), &update.name) {
+                (Some(name), _) => name.clone(),
+                (None, Some(name)) => clean(name)?,
+                (None, None) => id.clone(),
+            };
             list.push(Entry {
-                name: id.clone(),
+                name,
                 id: id.clone(),
                 ..Entry::default()
             });
             list.len() - 1
-        });
+        };
         let entry = &mut list[at];
-        if let Some(name) = &update.name {
-            entry.name = clean(name)?;
-        }
         if let Some(on) = update.on {
             entry.on = on;
         }
@@ -184,9 +191,19 @@ impl Allowed {
     /// # Errors
     /// [`Error::InvalidRequest`] for an empty or odd id, a text too long or too many entries.
     pub fn changed(&self, update: &AllowedUpdate) -> Result<Self, Error> {
+        self.changed_seen(update, &Seen::default())
+    }
+
+    /// Like [`Self::changed`]; an application new to the list is named as the samples in `seen`
+    /// name it, not as the request does, and an entry keeps its name: the settings show the
+    /// name the system gives, which is not the one the windows are matched by.
+    ///
+    /// # Errors
+    /// As [`Self::changed`].
+    pub fn changed_seen(&self, update: &AllowedUpdate, seen: &Seen) -> Result<Self, Error> {
         let mut next = self.clone();
-        upsert(&mut next.apps, &update.apps, clean_app)?;
-        upsert(&mut next.hosts, &update.hosts, clean_host)?;
+        upsert(&mut next.apps, &update.apps, clean_app, &seen.apps)?;
+        upsert(&mut next.hosts, &update.hosts, clean_host, &BTreeMap::new())?;
         Ok(next)
     }
 
@@ -308,7 +325,7 @@ impl Allowed {
     /// The `reads` part of the settings answer: every entry of the lists, and every application
     /// and host in `seen` that they lack, on.
     #[must_use]
-    pub fn answer(&self, seen: &Seen) -> Value {
+    pub fn answer(&self, seen: &Seen, names: impl Fn(&str) -> Option<String>) -> Value {
         let mut apps = self.apps.clone();
         for (id, name) in &seen.apps {
             if !apps.iter().any(|e| e.id.eq_ignore_ascii_case(id)) {
@@ -317,6 +334,11 @@ impl Allowed {
                     name: name.clone(),
                     ..Entry::default()
                 });
+            }
+        }
+        for entry in &mut apps {
+            if let Some(name) = names(&entry.id) {
+                entry.name = name;
             }
         }
         let mut hosts = self.hosts.clone();
@@ -430,9 +452,16 @@ pub struct Seen {
 /// [`SEEN_DAYS`] before `now`. Browsers are listed by host only, and a private tab by nothing.
 #[must_use]
 pub fn seen(dir: &Path, now: SystemTime) -> Seen {
+    seen_within(dir, now, SEEN_DAYS)
+}
+
+/// Like [`seen`], over `days` days: a change of the lists looks a day further back than the
+/// answer that listed them, so what the answer listed is still known when the change comes.
+#[must_use]
+pub fn seen_within(dir: &Path, now: SystemTime, days: u64) -> Seen {
     let mut found = Seen::default();
     let Some(since) = now
-        .checked_sub(Duration::from_hours(24 * SEEN_DAYS))
+        .checked_sub(Duration::from_hours(24 * days))
         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
         .and_then(|d| i64::try_from(d.as_secs()).ok())
     else {
@@ -449,7 +478,7 @@ pub fn seen(dir: &Path, now: SystemTime) -> Seen {
     // The days are named by date: the newest last, so a name seen later wins.
     paths.sort();
     // A day's file may hold times of the day before (the days are local): look one more back.
-    let keep = usize::try_from(SEEN_DAYS).unwrap_or(7) + 2;
+    let keep = usize::try_from(days).unwrap_or(7) + 2;
     let from = paths.len().saturating_sub(keep);
     for path in &paths[from..] {
         for line in screen::read_file(path).unwrap_or_default() {
@@ -799,7 +828,7 @@ mod tests {
             ]),
             hosts: vec!["d.example".to_owned(), "b.example".to_owned()],
         };
-        let answer = allowed.answer(&seen);
+        let answer = allowed.answer(&seen, |_| None);
         let on = |list: &str, key: &str, id: &str| {
             answer[list]
                 .as_array()
@@ -814,5 +843,54 @@ mod tests {
         assert_eq!(on("hosts", "host", "d.example"), Some(true));
         assert_eq!(on("hosts", "host", "b.example"), Some(false));
         assert_eq!(answer["apps"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn an_application_is_listed_by_the_name_the_system_shows() {
+        let allowed = lists(LISTS);
+        let seen = Seen {
+            apps: BTreeMap::from([("test.code".to_owned(), "Code".to_owned())]),
+            hosts: Vec::new(),
+        };
+        let answer = allowed.answer(&seen, |id| match id {
+            "test.code" => Some("Visual Studio Code".to_owned()),
+            "test.Mail" => Some("Mail Client".to_owned()),
+            _ => None,
+        });
+        let name = |id: &str| {
+            answer["apps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["bundle_id"] == id)
+                .map(|e| e["name"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(name("test.code").as_deref(), Some("Visual Studio Code"));
+        assert_eq!(name("test.Mail").as_deref(), Some("Mail Client"));
+        assert_eq!(name("test.Notes").as_deref(), Some("Notes"));
+    }
+
+    #[test]
+    fn a_name_the_settings_show_does_not_replace_the_name_the_windows_are_matched_by() {
+        let seen = Seen {
+            apps: BTreeMap::from([("test.code".to_owned(), "Code".to_owned())]),
+            hosts: Vec::new(),
+        };
+        let off = |name: &str| {
+            serde_json::from_str::<AllowedUpdate>(&format!(
+                r#"{{"apps":[{{"bundle_id":"test.code","name":"{name}","on":false}}]}}"#
+            ))
+            .unwrap()
+        };
+        // Switched off from the displayed name: a new entry is named as the samples name it.
+        let allowed = Allowed::default()
+            .changed_seen(&off("Visual Studio Code"), &seen)
+            .unwrap();
+        assert!(!allowed.permits_place(r#"Code, "an editor""#));
+        // And once stored, a later request does not rename it.
+        let allowed = allowed
+            .changed_seen(&off("Visual Studio Code"), &seen)
+            .unwrap();
+        assert!(!allowed.permits_place(r#"Code, "an editor""#));
     }
 }

@@ -953,3 +953,40 @@ fn the_answer_lists_what_was_in_front_lately_on_and_keeps_what_was_set() {
         .collect();
     assert_eq!(hosts, [("example.org", true)]);
 }
+
+#[test]
+fn an_application_switched_off_by_the_name_the_settings_show_stays_off_by_the_name_of_its_windows()
+{
+    let rig = rig();
+    let dir = rig.dirs.0.join("data").join("records").join("screen");
+    fs::create_dir_all(&dir).unwrap();
+    rig.settings.set_screen_dir(&dir);
+    let sampled = |ago: Duration| {
+        let time = time::OffsetDateTime::from(SystemTime::now() - ago)
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let line = construct_agent::screen::Line {
+            time: time.clone(),
+            until: time,
+            samples: 1,
+            reading: Reading {
+                app: Some(App {
+                    name: "Code".into(),
+                    bundle_id: "test.code".into(),
+                }),
+                ..Reading::default()
+            },
+        };
+        serde_json::to_string(&line).unwrap()
+    };
+    // Last in front a little under a week and a day ago: the answer that listed it was
+    // a day older than this change, and the change still finds it.
+    let ago = Duration::from_hours(24 * 7 + 20);
+    fs::write(dir.join("2026-01-01.jsonl"), sampled(ago)).unwrap();
+    // The settings show the application by the name the system gives; the toggle sends it back.
+    set(
+        &rig.settings,
+        r#"{"reads":{"apps":[{"bundle_id":"test.code","name":"Visual Studio Code","on":false}]}}"#,
+    );
+    assert!(!rig.settings.permits_place(r#"Code, "main.rs""#));
+}

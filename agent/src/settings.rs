@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::allowed::{Allowed, AllowedUpdate, Reads};
+use crate::allowed::{Allowed, AllowedUpdate, Reads, Seen};
 use crate::ipc::absolute_env_path;
 
 /// Settings file name inside the `construct` config directory.
@@ -471,7 +471,7 @@ pub fn config_dir() -> io::Result<PathBuf> {
 }
 
 /// Apply `update` to `data`; `data` is untouched on an error.
-fn merged(data: &Data, update: Update) -> Result<Data, Error> {
+fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
     if update.answered == Some(false) {
         return Err(Error::InvalidRequest);
     }
@@ -509,7 +509,7 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
         next.chat.harness = harness;
     }
     if let Some(reads) = &update.reads {
-        next.reads = data.reads.changed(reads)?;
+        next.reads = data.reads.changed_seen(reads, seen)?;
     }
     if let Some(c) = update.collection {
         // Setting the switch, either way, is the user's answer to the notice.
@@ -748,8 +748,15 @@ impl Settings {
     /// # Errors
     /// An [`Error`] naming the refused field, or [`Error::Storage`].
     pub fn apply(&self, update: Update) -> Result<(), Error> {
+        // Only a change of the lists names an application, so only it scans the samples; a day
+        // further back than the answer did, so that what the answer listed is still found.
+        let seen = if update.reads.is_some() {
+            self.seen(crate::allowed::SEEN_DAYS + 1)
+        } else {
+            Seen::default()
+        };
         let mut data = self.lock();
-        let next = merged(&data, update)?;
+        let next = merged(&data, update, &seen)?;
         if next == *data {
             return Ok(());
         }
@@ -775,18 +782,24 @@ impl Settings {
         crate::host::write_private(&self.path, &content)
     }
 
+    /// What the screen samples show in front lately.
+    fn seen(&self, days: u64) -> Seen {
+        crate::sync::lock(&self.screen_dir)
+            .as_deref()
+            .map(|dir| crate::allowed::seen_within(dir, std::time::SystemTime::now(), days))
+            .unwrap_or_default()
+    }
+
     /// The `settings-get` answer: no key, only whether one is set.
     #[must_use]
     pub fn get_response(&self) -> String {
         let reads = self.lock().reads.clone();
-        let seen = crate::sync::lock(&self.screen_dir)
-            .as_deref()
-            .map(|dir| crate::allowed::seen(dir, std::time::SystemTime::now()))
-            .unwrap_or_default();
+        // Before the lock: the names of the applications come from the system, one lookup each.
+        let reads = reads.answer(&self.seen(crate::allowed::SEEN_DAYS), app_name);
         let data = self.lock();
         let screen = self.screen_supported.load(Ordering::SeqCst);
         serde_json::json!({
-            "reads": reads.answer(&seen),
+            "reads": reads,
             "model": {
                 "base_url": data.model.base_url,
                 "model": data.model.model,
@@ -831,6 +844,16 @@ impl Reads for Settings {
 #[must_use]
 pub fn collection_on_in(answer: &serde_json::Value) -> bool {
     answer["answered"] == true && answer["collection"]["enabled"] == true
+}
+
+#[cfg(target_os = "macos")]
+fn app_name(bundle_id: &str) -> Option<String> {
+    crate::mac_signals::app_display_name(bundle_id)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn app_name(_: &str) -> Option<String> {
+    None
 }
 
 #[cfg(test)]
