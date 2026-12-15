@@ -1,10 +1,10 @@
-import type { SettingsResult } from '../src/agent-settings';
+import type { LoadedSettings, SettingsResult } from '../src/agent-settings';
 
 /**
  * The settings of an agent with collection `enabled` or not, the first-start question `answered`
  * or not, a model saved and Claude Code and Codex on.
  */
-export function settingsResult(enabled: boolean, answered = true): SettingsResult {
+export function settingsResult(enabled: boolean, answered = true): LoadedSettings {
   return {
     ok: true,
     harness: 'model',

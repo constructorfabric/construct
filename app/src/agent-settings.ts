@@ -121,6 +121,9 @@ export type SettingsResult =
     }
   | { readonly ok: false; readonly error: string };
 
+/** The settings of a call that worked. */
+export type LoadedSettings = Extract<SettingsResult, { readonly ok: true }>;
+
 /** The results of a check or of a Test that carry nothing but their name. */
 export const plainFailures = [
   'key refused',

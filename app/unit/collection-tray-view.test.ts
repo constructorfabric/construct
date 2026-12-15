@@ -12,15 +12,17 @@ vi.mock('electron', async () => (await import('./electron-stand-in')).electron);
 
 const { startCollectionTray } = await import('../src/collection-tray-view');
 
-function start(platform: NodeJS.Platform, first: SettingsResult) {
+/** A tray on `platform` whose agent answers `first`; a save waits for `hold` when one is given. */
+function start(platform: NodeJS.Platform, first: SettingsResult, hold?: Promise<void>) {
   let current = first;
   const calls: string[] = [];
   const started = startCollectionTray(platform, {
     read: () => Promise.resolve(current),
-    save: (on) => {
+    save: async (on) => {
       calls.push(`save ${on}`);
+      await hold;
       current = settingsResult(on);
-      return Promise.resolve(current);
+      return current;
     },
     changed: () => calls.push('changed'),
     open: () => calls.push('open'),
@@ -64,6 +66,31 @@ describe('startCollectionTray', () => {
     expect(calls).toEqual(['save false', 'changed', 'save true', 'changed']);
     started.stop();
     expect(tray.destroyed).toBe(true);
+  });
+
+  it('shows the switch disabled while a change is on its way', async () => {
+    let release = (): void => undefined;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { started, tray, item, ready } = start('darwin', settingsResult(true), hold);
+    await ready('Construct Browser: Collecting');
+    const pairs = () => tray.menu.map(({ label, type, enabled }) => [label ?? type, enabled]);
+    expect(pairs()).toEqual([
+      ['Collecting', false],
+      ['Pause collection', true],
+      ['separator', undefined],
+      ['Open Construct Browser', true],
+      ['Quit Construct Browser', true],
+    ]);
+    item('Pause collection')?.click?.();
+    await vi.waitFor(() => {
+      expect(pairs()[1]).toEqual(['Pause collection', false]);
+    });
+    release();
+    await ready('Construct Browser: Collection paused');
+    expect(pairs()[1]).toEqual(['Resume collection', true]);
+    started.stop();
   });
 
   it('does not resume collection from a Pause item shown before Settings paused it', async () => {

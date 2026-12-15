@@ -352,12 +352,13 @@ test('the master switch turns every source off and keeps what each had', async (
   expect(stored(session, 'codex')).toEqual([]);
 });
 
-test('the master switch follows a pause and a resume from the menu bar icon', async ({
+test('the master switch reads collection again when the window is told it changed', async ({
   app,
   session,
   collectionPage: page,
 }) => {
-  // The icon switches collection through the agent, then tells the window, as these steps do.
+  // What the menu bar icon does, which a test run has not: it switches collection through the
+  // agent, then tells the window.
   const fromIcon = async (enabled: boolean): Promise<void> => {
     await callAgent(
       session.env,

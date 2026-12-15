@@ -359,8 +359,8 @@ register the agent as a login service unless the folder that holds the service f
 systemd user folder) and the service tool (`launchctl` on a Mac, `systemctl` on Linux) are inside the temporary
 directory. The test that makes the app register the agent (`app/tests/register-agent.spec.ts`) gives it a private
 `HOME` and a stand-in service tool; a new test that sets `CONSTRUCT_AGENT_REGISTER=1` must do the same, with
-`makeSandbox` there as the example. A test run has no menu bar icon either, unless it sets `CONSTRUCT_TRAY=1`:
-the icon reads the settings on its own, which the tests that count the window's reads would see. The test that lets the agent run on after the app quits needs a stand-in
+`makeSandbox` there as the example. A test run has no menu bar icon either: the icon reads
+the settings on its own, which the tests that count the window's reads would see. The test that lets the agent run on after the app quits needs a stand-in
 `systemctl` that starts it, so it is skipped on a Mac.
 
 ## Install from source

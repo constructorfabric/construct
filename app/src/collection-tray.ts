@@ -1,17 +1,14 @@
 import { TEST_RUN_VARIABLE } from './agent-service';
-import type { SettingsResult } from './agent-settings';
+import type { LoadedSettings, SettingsResult } from './agent-settings';
 import { t } from './translation';
 
 /**
- * Set to `1` to have the menu bar icon in a test run. A test run has none by default: its reads of
+ * Whether the app shows the menu bar icon: always, except in a test run. There the icon's reads of
  * the settings would mix with the window's in the tests that count them, and a run on a Mac would
  * leave icons in the menu bar of the person running it.
  */
-export const TRAY_TEST_VARIABLE = 'CONSTRUCT_TRAY';
-
-/** Whether the app shows the menu bar icon: always, except in a test run that does not ask for it. */
 export function trayWanted(env: NodeJS.ProcessEnv): boolean {
-  return env[TEST_RUN_VARIABLE] !== '1' || env[TRAY_TEST_VARIABLE] === '1';
+  return env[TEST_RUN_VARIABLE] !== '1';
 }
 
 /**
@@ -136,11 +133,8 @@ export class TrayModel {
     this.render();
   }
 
-  /** Takes the settings of a reply the window got; a failed call says nothing about them. */
-  seen(settings: SettingsResult): void {
-    if (!settings.ok) {
-      return;
-    }
+  /** Takes the settings of a reply the window got. */
+  seen(settings: LoadedSettings): void {
     this.changes += 1;
     this.settings = settings;
     this.error = null;

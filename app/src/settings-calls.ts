@@ -17,7 +17,13 @@ import {
 } from './agent-settings';
 import { claudeCodeCheckLine, parseClaudeCodeReply } from './claude-code-protocol';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
-import type { ModelInput, ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import type {
+  LoadedSettings,
+  ModelInput,
+  ModelTestResult,
+  SettingsResult,
+  TestProgress,
+} from './agent-settings';
 import {
   agentSocketPath,
   callAgent,
@@ -141,7 +147,7 @@ export function createSettingsHandlers(
   where: Where,
   onTestProgress: (progress: TestProgress) => void = () => undefined,
   /** Hears the settings of each read, collection switch and first-start answer that worked. */
-  onCollection: (settings: SettingsResult) => void = () => undefined,
+  onCollection: (settings: LoadedSettings) => void = () => undefined,
 ): SettingsHandlers {
   // Progress events carry no run id, so only one Test runs at a time.
   let testing = false;

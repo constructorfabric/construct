@@ -31,8 +31,7 @@ describe('trayWanted', () => {
   it.each([
     [{}, true],
     [{ CONSTRUCT_TEST_RUN: '1' }, false],
-    [{ CONSTRUCT_TEST_RUN: '1', CONSTRUCT_TRAY: '1' }, true],
-    [{ CONSTRUCT_TRAY: '0' }, true],
+    [{ CONSTRUCT_TEST_RUN: '0' }, true],
   ])('with %o is %s', (env, wanted) => {
     expect(trayWanted(env)).toBe(wanted);
   });
@@ -222,12 +221,10 @@ describe('TrayModel', () => {
     expect(tray.state).toBe('paused');
   });
 
-  it('takes what the window saved, but not a failed call', async () => {
+  it('takes what the window saved', async () => {
     const { tray } = model(() => Promise.resolve(settings(true)));
     await tray.refresh();
     tray.seen(settings(false));
-    expect(tray.state).toBe('paused');
-    tray.seen(refused);
     expect(tray.state).toBe('paused');
   });
 
