@@ -1,6 +1,6 @@
 /**
  * Stand-ins for the parts of Electron that the web page views use (the Glasshouse page's and the
- * link panel's). They keep every listener and handler they are handed, so a test can fire an event
+ * link panel's) and the menu bar icon uses. They keep every listener and handler they are handed, so a test can fire an event
  * at them and read what the view did. Use it from a test as
  * `vi.mock('electron', async () => (await import('./electron-stand-in')).electron)`.
  */
@@ -198,6 +198,7 @@ export const made = {
   /** The button that the next question with several buttons gets, and the questions asked so far. */
   button: 0,
   asked: [] as { readonly window: unknown; readonly options: Record<string, unknown> }[],
+  trays: [] as StandInTray[],
   reset(): void {
     made.contents = 0;
     made.views.length = 0;
@@ -207,6 +208,7 @@ export const made = {
     made.questions = 0;
     made.button = 0;
     made.asked.length = 0;
+    made.trays.length = 0;
   },
 };
 
@@ -244,6 +246,55 @@ export function standInWindow(channel: string) {
   return { window, children, sent, protection, close };
 }
 
+/** An image as the tray view makes it: its representations by scale, and whether it is a template. */
+export class StandInImage {
+  readonly dataUrls = new Map<number, string>();
+  template = false;
+
+  addRepresentation({ scaleFactor, dataURL }: { scaleFactor: number; dataURL: string }): void {
+    this.dataUrls.set(scaleFactor, dataURL);
+  }
+
+  setTemplateImage(on: boolean): void {
+    this.template = on;
+  }
+}
+
+/** A menu item as `Menu.buildFromTemplate` is handed it. */
+export interface StandInMenuItem {
+  readonly label?: string;
+  readonly type?: string;
+  readonly enabled?: boolean;
+  readonly click?: () => void;
+}
+
+/** A tray icon: its image, its tooltip and its menu, which is the template it was built from. */
+export class StandInTray {
+  tooltip = '';
+  menu: StandInMenuItem[] = [];
+  destroyed = false;
+
+  constructor(public image: StandInImage) {
+    made.trays.push(this);
+  }
+
+  setImage(image: StandInImage): void {
+    this.image = image;
+  }
+
+  setToolTip(tooltip: string): void {
+    this.tooltip = tooltip;
+  }
+
+  setContextMenu(menu: StandInMenuItem[]): void {
+    this.menu = menu;
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+  }
+}
+
 export const electron = {
   app: { getVersion: () => '1.0.0', on: made.app.on },
   session: {
@@ -266,4 +317,7 @@ export const electron = {
   clipboard: { read: () => Promise.resolve([]), clear: () => undefined },
   ClipboardItem: class {},
   WebContentsView: StandInView,
+  Tray: StandInTray,
+  Menu: { buildFromTemplate: (template: StandInMenuItem[]) => template },
+  nativeImage: { createEmpty: () => new StandInImage() },
 };

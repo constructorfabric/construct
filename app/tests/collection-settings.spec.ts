@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { isRecord } from '../src/agent-json';
+import { SETTINGS_COLLECTION_CHANGED_CHANNEL } from '../src/agent-settings';
+import { callAgent, settingsLimits } from '../src/agent-socket';
 import {
   agentStatus,
   checkInApp,
@@ -348,6 +350,35 @@ test('the master switch turns every source off and keeps what each had', async (
     .toEqual(['claude after on']);
   await expectRead(session, codexSession.file);
   expect(stored(session, 'codex')).toEqual([]);
+});
+
+test('the master switch reads collection again when the window is told it changed', async ({
+  app,
+  session,
+  collectionPage: page,
+}) => {
+  // What the menu bar icon does, which a test run has not: it switches collection through the
+  // agent, then tells the window.
+  const fromIcon = async (enabled: boolean): Promise<void> => {
+    await callAgent(
+      session.env,
+      process.platform,
+      `settings-set ${JSON.stringify({ collection: { enabled } })}`,
+      settingsLimits,
+    );
+    await app.evaluate(({ BrowserWindow }, channel) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send(channel);
+      }
+    }, SETTINGS_COLLECTION_CHANGED_CHANNEL);
+  };
+  await expect(master(page)).toBeChecked();
+  await fromIcon(false);
+  await expect(master(page)).not.toBeChecked();
+  await expect(claude(page)).toBeDisabled();
+  await fromIcon(true);
+  await expect(master(page)).toBeChecked();
+  await expect(claude(page)).toBeEnabled();
 });
 
 test('the switches keep their state when the app and the agent are restarted', async ({

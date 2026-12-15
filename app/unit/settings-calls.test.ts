@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { TestProgress } from '../src/agent-settings';
+import type { LoadedSettings, TestProgress } from '../src/agent-settings';
 import { createSettingsHandlers } from '../src/settings-calls';
 import { startFakeAgent } from './fake-agent';
 
@@ -16,10 +16,12 @@ async function withFakeAgent(
     handlers: ReturnType<typeof createSettingsHandlers>,
     lines: readonly string[],
     heard: readonly TestProgress[],
+    collections: readonly LoadedSettings[],
   ) => Promise<void>,
 ): Promise<void> {
   const agent = await startFakeAgent(answer);
   const heard: TestProgress[] = [];
+  const collections: LoadedSettings[] = [];
   try {
     await check(
       createSettingsHandlers(
@@ -27,9 +29,13 @@ async function withFakeAgent(
         (event) => {
           heard.push(event);
         },
+        (settings) => {
+          collections.push(settings);
+        },
       ),
       agent.lines,
       heard,
+      collections,
     );
   } finally {
     await agent.close();
@@ -432,5 +438,32 @@ describe('the settings handlers', () => {
     } finally {
       rmSync(runtimeDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('what the menu bar icon hears of the window', () => {
+  it('hears the settings of each read, collection switch and answer that worked, and nothing else', async () => {
+    let reads = 0;
+    await withFakeAgent(
+      (line) => {
+        if (line === 'settings-get') {
+          reads += 1;
+          return reads === 2 ? '{"error":"settings file is not readable"}' : saved;
+        }
+        return saved;
+      },
+      async (handlers, _lines, _heard, collections) => {
+        await handlers.get();
+        await handlers.saveCollection({ enabled: false });
+        await handlers.answerCollection({ allow: true, chosen: { claude_code: true } });
+        expect(collections).toHaveLength(3);
+        // A model save that works, a refused input and a failed read say nothing about collection.
+        const model = await handlers.save({ baseUrl: 'https://x/v1', model: 'm', apiKey: 'k' });
+        expect(model.ok).toBe(true);
+        expect((await handlers.saveCollection({ enabled: 'yes' })).ok).toBe(false);
+        expect((await handlers.get()).ok).toBe(false);
+        expect(collections).toHaveLength(3);
+      },
+    );
   });
 });

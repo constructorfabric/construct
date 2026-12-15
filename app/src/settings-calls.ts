@@ -17,7 +17,13 @@ import {
 } from './agent-settings';
 import { claudeCodeCheckLine, parseClaudeCodeReply } from './claude-code-protocol';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
-import type { ModelInput, ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import type {
+  LoadedSettings,
+  ModelInput,
+  ModelTestResult,
+  SettingsResult,
+  TestProgress,
+} from './agent-settings';
 import {
   agentSocketPath,
   callAgent,
@@ -140,11 +146,19 @@ export interface SettingsHandlers {
 export function createSettingsHandlers(
   where: Where,
   onTestProgress: (progress: TestProgress) => void = () => undefined,
+  /** Hears the settings of each read, collection switch and first-start answer that worked. */
+  onCollection: (settings: LoadedSettings) => void = () => undefined,
 ): SettingsHandlers {
   // Progress events carry no run id, so only one Test runs at a time.
   let testing = false;
+  const told = (settings: SettingsResult): SettingsResult => {
+    if (settings.ok) {
+      onCollection(settings);
+    }
+    return settings;
+  };
   return {
-    get: () => settingsCall(where, settingsGetLine),
+    get: async () => told(await settingsCall(where, settingsGetLine)),
     save: async (value) => {
       const input = parseModelInput(value);
       if (input === null) {
@@ -195,7 +209,7 @@ export function createSettingsHandlers(
       if (input === null) {
         return { ok: false, error: invalidInput };
       }
-      return settingsCall(where, collectionSetLine(input));
+      return told(await settingsCall(where, collectionSetLine(input)));
     },
     saveReads: async (value) => {
       const input = parseReadsInput(value);
@@ -209,7 +223,7 @@ export function createSettingsHandlers(
       if (answer === null) {
         return { ok: false, error: invalidInput };
       }
-      return settingsCall(where, answerSetLine(answer));
+      return told(await settingsCall(where, answerSetLine(answer)));
     },
   };
 }

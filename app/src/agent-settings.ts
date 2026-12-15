@@ -121,6 +121,9 @@ export type SettingsResult =
     }
   | { readonly ok: false; readonly error: string };
 
+/** The settings of a call that worked. */
+export type LoadedSettings = Extract<SettingsResult, { readonly ok: true }>;
+
 /** The results of a check or of a Test that carry nothing but their name. */
 export const plainFailures = [
   'key refused',
@@ -180,6 +183,8 @@ export interface ModelSettingsApi {
   readonly saveReads: (input: ReadsInput) => Promise<SettingsResult>;
   /** Saves the answer to the first-start question and the chosen switches, in one step. */
   readonly answerCollection: (answer: CollectionAnswer) => Promise<SettingsResult>;
+  /** Calls `listener` when the menu bar icon paused or resumed collection; returns the way to stop listening. */
+  readonly onCollectionChanged: (listener: () => void) => () => void;
 }
 
 export const SETTINGS_GET_CHANNEL = 'settings:get';
@@ -192,6 +197,7 @@ export const SETTINGS_READS_CHANNEL = 'settings:save-reads';
 export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
 export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
+export const SETTINGS_COLLECTION_CHANGED_CHANNEL = 'settings:collection-changed';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';

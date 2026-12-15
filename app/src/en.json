@@ -859,5 +859,16 @@
   "Plan.Due": "Due {{date}}",
   "Plan.Late": "Late since {{date}}",
   "Projects.Title": "Projects",
-  "Projects.Sample": "Sample data: projects are not collected yet."
+  "Projects.Sample": "Sample data: projects are not collected yet.",
+  "Tray.Tooltip": "Construct Browser: {{state}}",
+  "Tray.State.on": "Collecting",
+  "Tray.State.paused": "Collection paused",
+  "Tray.State.unanswered": "Not collecting until you choose what to collect",
+  "Tray.State.unknown": "The agent does not answer",
+  "Tray.Pause": "Pause collection",
+  "Tray.Resume": "Resume collection",
+  "Tray.Choose": "Choose what to collect…",
+  "Tray.Error": "Could not change it: {{error}}",
+  "Tray.Open": "Open Construct Browser",
+  "Tray.Quit": "Quit Construct Browser"
 }

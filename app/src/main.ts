@@ -12,6 +12,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
+  SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -21,6 +22,8 @@ import {
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
 import { readAgentStatus } from './agent-socket';
+import { trayWanted } from './collection-tray';
+import { startCollectionTray } from './collection-tray-view';
 import { readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import {
@@ -145,6 +148,8 @@ import {
 } from './phone-protocol';
 
 let mainWindow: BrowserWindow | null = null;
+// Kept here: a tray that is garbage-collected leaves the menu bar.
+let collectionTray: ReturnType<typeof startCollectionTray> | null = null;
 let chatHandlers: ChatHandlers | null = null;
 const phone = createPhoneHandlers({ env: process.env, platform: process.platform });
 let phoneShutdown: Promise<void> | null = null;
@@ -296,6 +301,18 @@ const createWindow = () => {
   mainWindow = window;
 };
 
+// Brings the window to the front, or opens one: on macOS the app stays alive without a window.
+function showWindow(): void {
+  if (mainWindow === null) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.focus();
+}
+
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
 // can stay alive without a window) and quits.
 function startApp(): void {
@@ -309,14 +326,7 @@ function startApp(): void {
       webLinks.receive(handedOver);
       return;
     }
-    if (mainWindow === null) {
-      createWindow();
-      return;
-    }
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore();
-    }
-    mainWindow.focus();
+    showWindow();
   });
 
   void app.whenReady().then(async () => {
@@ -358,6 +368,10 @@ function startApp(): void {
         if (mainWindow !== null && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send(SETTINGS_TEST_PROGRESS_CHANNEL, progress);
         }
+      },
+      // The menu bar icon shows what the window reads and saves.
+      (result) => {
+        collectionTray?.model.seen(result);
       },
     );
     ipcMain.handle(SETTINGS_GET_CHANNEL, () => settings.get());
@@ -574,6 +588,32 @@ function startApp(): void {
     }
     void registerAgent();
     createWindow();
+    if (trayWanted(process.env)) {
+      // The icon's own calls, which it does not hear back as the window's.
+      const traySettings = createSettingsHandlers({ env: process.env, platform: process.platform });
+      collectionTray = startCollectionTray(process.platform, {
+        read: () => traySettings.get(),
+        save: (enabled) => traySettings.saveCollection({ enabled }),
+        changed: () => {
+          if (mainWindow !== null && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(SETTINGS_COLLECTION_CHANGED_CHANNEL);
+          }
+        },
+        open: () => {
+          if (quitting) {
+            return;
+          }
+          showWindow();
+          // A click in the menu bar does not make the app the active one on macOS.
+          if (process.platform === 'darwin') {
+            app.focus({ steal: true });
+          }
+        },
+        quit: () => {
+          app.quit();
+        },
+      });
+    }
     startupDone = true;
     // An address of the system opens in the Browser page, with its window up front; the page is
     // shown by the window, which is told so when it is on another page.
