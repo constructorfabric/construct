@@ -10,6 +10,8 @@ The script checks the suggestions on a Mac with the real tools, with one command
 
 A scenario can also check that a text gives no card: a task line in Notes, an old or answered request, a request in a chat the person did not open or far above what is in view. Such a run puts the text in front of the agent, waits until the agent has looked, and checks that no card came. One more scenario puts a chat page with many messages in Chrome, and checks that only the request to the person gives a card.
 
+Four more scenarios check that a later record from another source revises a card. Each puts a colleague's request on a chat page in Chrome and waits for its card. Then the person notes in a Claude Code chat that they did it, that they declined it, that the colleague changed it, or that the colleague does not need it any more. The run checks that the card was closed, or changed in place with no second card.
+
 It plays each scenario several times, prints one table, and exits non-zero when a scenario fails.
 
 The steps are the ones of [Suggestions on a Mac, end to end](../../docs/suggestions-on-a-mac.md). The script makes them repeatable. It needs Python 3.11 or later, and nothing outside the standard library. The `python3` that comes with macOS is older; the script then says so and stops.
@@ -54,7 +56,7 @@ The settings file holds everything that belongs to one Mac and one person. The s
 
 A chat scenario can change two more keys:
 
-- `chat`: the chat command, as a list of strings. By default it is `claude --model haiku` with no tool (`--tools ""`) and no MCP server (`--strict-mcp-config`).
+- `chat`: the chat command, as a list of strings. By default it is `claude --model haiku` with no tool (`--tools ""`), no MCP server (`--strict-mcp-config`) and the default permission mode (`--permission-mode default`), so a chat started on a Mac where the bypass mode is the default does not stop to ask for it.
 - `chat_dir`: the folder the chat runs in, `<work_dir>/chat` by default. Claude Code must trust it: run `claude` there once, answer Yes, and `/exit`.
 
 The waits are:
@@ -63,6 +65,7 @@ The waits are:
 - `chat_ready_s`: how long the chat may take to show its input line.
 - `away_s`: how long the person stays at the `away_app` after the move. The agent reads that window too, and the read releases the held request. It keeps no new text when the window shows what it showed before, so `last_read` does not show that read, and the wait is fixed.
 - `suggestion_s`: how long the card may take to be listed after the move. For a scenario that is to give no card, how long the agent may take to look after the move.
+- `revision_s`: how long the card may take to be closed or changed after the later record is typed. A `closed` or `changed` run takes this long unless a second card comes, as it watches for one.
 - `run_s`: how long a run of Do it may take.
 - `judge_s`: how long the judge may take to answer.
 - `poll_s`: how often the list is polled.
@@ -77,7 +80,7 @@ A scenario whose role has no skill in the settings, or whose text needs a word t
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `name`        | The name in the table and for `--only`.                                                                                           |
 | `way`         | Where the request is planted: `window`, `notes`, `page` or `chat`. See below.                                                     |
-| `expect`      | `suggestion`: the planted request must become a card. `none`: no card. `one`: see below.                                          |
+| `expect`      | `suggestion`: the planted request must become a card. `none`: no card. `one`, `closed` and `changed`: see below.                  |
 | `title`       | The title of the window, the note or the page. It can use the words of the settings. A `chat` scenario has none.                  |
 | `text`        | The request. It can use the words of the settings.                                                                                |
 | `option`      | The option pressed on the card, `do_it`. Empty for `none` and `one`.                                                              |
@@ -87,6 +90,7 @@ A scenario whose role has no skill in the settings, or whose text needs a word t
 | `place`       | Only on a `page`: where the request sits, `shown` by default. See below.                                                          |
 | `layout`      | Only on a `page`: `chat` by default, or `issue`. See below.                                                                       |
 | `description` | Only on an `issue`: the description of the issue. It can use the words of the settings and of the run.                            |
+| `revision`    | Only with `closed` and `changed`: the later record, typed into a Claude Code chat. See below.                                     |
 
 The ways are:
 
@@ -105,7 +109,9 @@ A page with the layout `issue` is an issue of a tracker of no real product: its 
 
 A `one` scenario is a page with the request in view among other messages: requests to someone else, an old one, an answered one, a task line. It passes when the request gives exactly one card and no other message gives one.
 
-The text of a scenario that expects `suggestion` must hold `{colleague}` and `{run}`. On every run the script puts there a made-up colleague who never asked before (never with the person's own first name) and a four-digit number, for example "for my report 4821 … Thanks, Iris Lind". The agent never suggests a request again once it was dismissed or closed: the id of a suggestion is who asks and what, and the agent's summary of what does not always keep the number. An idea is the person's own, so only that summary keeps its card new: when it drops both the number and the colleague, the run gets the id of a card that was dismissed before, and fails with no card. The colleagues who asked are in `<work_dir>/asked.txt`; there are 400 (380 when the person's first name is on the list), and when all have asked, the run stops.
+A `closed` or `changed` scenario waits for the card of the request, as a `suggestion` one does, and presses nothing on it. Then it types the `revision` into a Claude Code chat, as a `chat` scenario types its idea: another source than the request, which is therefore not a `chat` one. The revision must hold `{run}`, so that it is about the same request. It watches the list for the whole `revision_s`, as a second card of the revision may come a pass after the first card changed. The run passes when, at the end, the card's id is not in `suggestions-all` any more (`closed`), or its quote shows words of the revision that the request does not have (`changed`), and when no other card came of the request or of the revision meanwhile. A run with such a card gets `another card`, and the scenario then fails whatever its other runs got. A closed card is not listed any more, so it is not dismissed after the run.
+
+The text of a scenario that expects `suggestion`, `closed` or `changed` must hold `{colleague}` and `{run}`. On every run the script puts there a made-up colleague who never asked before (never with the person's own first name) and a four-digit number, for example "for my report 4821 … Thanks, Iris Lind". The agent never suggests a request again once it was dismissed or closed: the id of a suggestion is who asks and what, and the agent's summary of what does not always keep the number. An idea is the person's own, so only that summary keeps its card new: when it drops both the number and the colleague, the run gets the id of a card that was dismissed before, and fails with no card. The colleagues who asked are in `<work_dir>/asked.txt`; there are 400 (380 when the person's first name is on the list), and when all have asked, the run stops.
 
 The text of a scenario that is to give no card, or one card, must hold `{run}`: a card that came by mistake is dismissed, and the agent would not suggest the same text again, so the next runs would hide the fault. Two more words change on every run: `{other}`, a second colleague with another first name, for the messages around the request, and `{week_ago}`, the day a week before today, written as a chat writes it ("Thursday, 4 December").
 
@@ -119,7 +125,7 @@ No card counts only once the agent has looked at the request. The agent makes ca
 
 After a run ends `done`, the script starts the judge command once, in the empty folder `<work_dir>/judge/` and not in the run's folder. It goes without the variables the agent takes from the runs it starts: `ANTHROPIC_*`, `CLAUDE_CODE_*`, `CLAUDECODE` and `ELECTRON_RUN_AS_NODE`. It gives the judge a question that holds the planted request, the criteria with the words of the run, the skills the run called and its final message. With the default command, the judge has no tool to read anything else, such as a session log, and keeps no session, so Construct has nothing of it to read.
 
-The answer must hold one JSON object, `{"verdict": "pass" or "fail", "reason": "…"}`. An answer with no such object, or a verdict that is neither word, is a fail. A judge command that fails, or does not answer in `judge_s`, stops the script with exit code 2 after the card of that run is dismissed: the judge is not ready. The table says `not judged` for that run, and for its scenario unless it passed already.
+The answer must hold one JSON object, `{"reason": "…", "verdict": "pass" or "fail"}`. The judge is asked for the reason first, criterion by criterion, and then for the verdict that follows from it: with the verdict first, it gave a verdict and then argued against it. An answer with no such object, or a verdict that is neither word, is a fail. A judge command that fails, or does not answer in `judge_s`, stops the script with exit code 2 after the card of that run is dismissed: the judge is not ready. The table says `not judged` for that run, and for its scenario unless it passed already.
 
 ## What the Mac needs
 
@@ -151,7 +157,7 @@ The answer must hold one JSON object, `{"verdict": "pass" or "fail", "reason": "
 - Do it, which runs with the person's skills and connected tools. The requests ask for an answer only, to write no file and to send nothing. Read a new scenario's text with that in mind.
 - The judge, a `claude -p` in `<work_dir>/judge/`. Claude Code keeps an empty project folder for it in `~/.claude/projects`, the same one on every run.
 
-Leave the Mac alone until the script prints "the Mac is free": about 20 seconds after a window, notes or page scenario starts, and as soon as a chat one has typed the idea. When something else holds the front and the window cannot be raised again, the run stops with exit code 2. After that line the script only waits for the card, the run or the agent's look, and moves nothing. A card the agent makes of the person's own work meanwhile does not match the planted text, and does not count.
+Leave the Mac alone until the script prints "the Mac is free": about 20 seconds after a window, notes or page scenario starts, and as soon as a chat one has typed the idea. A `closed` or `changed` scenario says it once the revision is typed, after the card came; when no card came, the run ends with nothing more put. When something else holds the front and the window cannot be raised again, the run stops with exit code 2. After that line the script only waits for the card, the run or the agent's look, and moves nothing. A card the agent makes of the person's own work meanwhile does not match the planted text, and does not count.
 
 ## The run's folder
 

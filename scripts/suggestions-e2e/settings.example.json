@@ -13,7 +13,9 @@
     "haiku",
     "--tools",
     "",
-    "--strict-mcp-config"
+    "--strict-mcp-config",
+    "--permission-mode",
+    "default"
   ],
   "chat_dir": "~/suggestions-e2e/chat",
   "judge": [
@@ -34,6 +36,7 @@
     "suggestion_s": 240,
     "run_s": 900,
     "judge_s": 300,
+    "revision_s": 120,
     "chat_ready_s": 60,
     "poll_s": 2
   }
