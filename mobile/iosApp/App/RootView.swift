@@ -80,7 +80,8 @@ struct RootView: View {
                 tryAgain: tryAgain
             ),
             selected: $selected,
-            badges: [.memory: memory.overdue]
+            badges: [.memory: memory.overdue],
+            memoryPath: memory.navigation
         ) { page in
             switch page {
             case .chat:

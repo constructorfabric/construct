@@ -10,12 +10,14 @@ struct AppFrame<Content: View>: View {
     let syncNotice: SyncNoticeContent
     @Binding var selected: Page
     var badges: [Page: Int] = [:]
+    /// The path of a page whose stack its model drives, as Memory's open things; a page with none keeps its own.
+    var memoryPath: Binding<[ThingRoute]>?
     @ViewBuilder let content: (Page) -> Content
 
     var body: some View {
         TabView(selection: $selected) {
             ForEach(Page.allCases) { page in
-                NavigationStack {
+                PageStack(path: page == .memory ? memoryPath : nil) {
                     content(page)
                         .environment(\.syncNotice, page.showsSyncNotice ? syncNotice : nil)
                         .navigationTitle(page.title)
@@ -29,6 +31,20 @@ struct AppFrame<Content: View>: View {
             }
         }
         .tint(ConstructTheme.color(.linkForeground))
+    }
+}
+
+/// A page's navigation stack: on the path it is given, or on one of its own.
+private struct PageStack<Content: View>: View {
+    let path: Binding<[ThingRoute]>?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if let path {
+            NavigationStack(path: path, root: content)
+        } else {
+            NavigationStack(root: content)
+        }
     }
 }
 

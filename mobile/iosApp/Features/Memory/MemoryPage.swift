@@ -22,8 +22,6 @@ struct MemoryActions {
     let chooseKind: (String?) -> Void
     let search: (String) -> Void
     let open: (String) -> Void
-    /// Keeps that many pages open and closes the ones above, as the navigation stack does going back; 0 is the list.
-    let backTo: (Int) -> Void
     /// Settings, where the person chooses which tools Construct reads.
     let openSettings: () -> Void
     /// A new chat about the thing of that name.
@@ -36,9 +34,12 @@ struct MemoryActions {
 final class MemoryModel: ObservableObject {
     let state: FlowState<MemoryState>
     @Published private(set) var overdue = 0
+    /// The open pages as the Memory tab's navigation stack holds them, the list being under the first.
+    @Published private(set) var path: [ThingRoute] = []
     private let holder: MemoryHolder
     private let scope = UiScope()
     private var counting: AnyCancellable?
+    private var routing: AnyCancellable?
 
     init(construct: Construct, copy: CopyStore) {
         holder = MemoryHolder(construct: construct, scope: scope, record: { copy.syncRecord() })
@@ -47,6 +48,10 @@ final class MemoryModel: ObservableObject {
             .map { Int($0.overdue) }
             .removeDuplicates()
             .sink { [weak self] in self?.overdue = $0 }
+        routing = state.$value
+            .map { $0.pages.enumerated().map { ThingRoute(id: $1.id, level: $0) } }
+            .removeDuplicates()
+            .sink { [weak self] in self?.path = $0 }
     }
 
     func actions(openSettings: @escaping () -> Void, ask: @escaping (String) -> Void) -> MemoryActions {
@@ -55,7 +60,6 @@ final class MemoryModel: ObservableObject {
             chooseKind: holder.chooseKind,
             search: holder.search,
             open: holder.openThing,
-            backTo: { [holder] in holder.backTo(depth: Int32($0)) },
             openSettings: openSettings,
             ask: ask
         )
@@ -65,35 +69,40 @@ final class MemoryModel: ObservableObject {
         holder.refresh()
     }
 
+    /// The path the navigation stack reads and changes: going back, with the bar's button, a swipe or the button's
+    /// menu, keeps the pages under the one left open and closes the rest. Only the holder opens a page.
+    var navigation: Binding<[ThingRoute]> {
+        Binding(
+            get: { self.path },
+            set: { [holder] in holder.backTo(depth: Int32($0.count)) }
+        )
+    }
+
     deinit {
         scope.close()
     }
 }
 
-extension View {
-    /// Pushes the open page at `level` of `state` over this view while there is one. Going back past it, with the
-    /// bar's button, a swipe or the button's menu, keeps the pages under it open and closes the rest.
-    func thingPage(at level: Int, of state: MemoryState, actions: MemoryActions) -> some View {
-        navigationDestination(isPresented: Binding(
-            get: { state.pages.count > level },
-            set: { if !$0 { actions.backTo(level) } }
-        )) {
-            ThingStackPage(level: level, state: state, actions: actions)
-        }
-    }
+/// One page on the Memory tab's navigation stack: the thing opened `level` pages over the list.
+struct ThingRoute: Hashable {
+    let id: String
+    let level: Int
 }
 
-/// One page of the navigation stack: the open page at `level`, with the next one pushed over it. It keeps the page it
-/// last drew, so the page still shows while it slides away after the holder has closed it. Its title is never drawn
-/// (the hero names the thing), but the page above takes it for its back button: the kind of this thing, as the design
-/// words Back.
-private struct ThingStackPage: View {
-    let level: Int
+/// The page of one route on the navigation stack. It keeps the page it last drew, so the page still shows while it
+/// slides away after the holder has closed it. Its title is never drawn (the hero names the thing), but the page above
+/// takes it for its back button: the kind of this thing, as the design words Back.
+struct ThingStackPage: View {
+    let route: ThingRoute
     let state: MemoryState
     let actions: MemoryActions
     @State private var kept: ThingPage?
 
-    private var open: ThingPage? { level < state.pages.count ? state.pages[level] : nil }
+    private var open: ThingPage? {
+        guard route.level < state.pages.count else { return nil }
+        let page = state.pages[route.level]
+        return page.id == route.id ? page : nil
+    }
 
     var body: some View {
         Group {
@@ -109,6 +118,5 @@ private struct ThingStackPage: View {
         }
         .onAppear { kept = open ?? kept }
         .onChange(of: open?.id) { _ in kept = open ?? kept }
-        .thingPage(at: level + 1, of: state, actions: actions)
     }
 }

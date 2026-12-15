@@ -12,8 +12,11 @@ struct MemoryScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ConstructTheme.color(.background))
             // A thing the person opens is pushed over the list, and each one it links to over it, so each page slides
-            // in from the side and goes back with the bar's button or a swipe.
-            .thingPage(at: 0, of: state.value, actions: actions)
+            // in from the side and goes back with the bar's button or a swipe. The shell gives the tab's stack the
+            // path of the open pages.
+            .navigationDestination(for: ThingRoute.self) { route in
+                ThingStackPage(route: route, state: state.value, actions: actions)
+            }
     }
 }
 
