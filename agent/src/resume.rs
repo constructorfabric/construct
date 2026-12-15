@@ -71,9 +71,11 @@ mod tests {
         dir
     }
 
-    /// Settings paused for an hour; the time it will resume at.
+    /// Settings answered and paused for an hour; the time it will resume at.
     fn paused(dir: &std::path::Path) -> (Settings, OffsetDateTime) {
         let s = Settings::open(dir).unwrap();
+        s.apply(Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
         let at = (OffsetDateTime::now_utc() + time::Duration::hours(1))
             .replace_nanosecond(0)
             .unwrap();

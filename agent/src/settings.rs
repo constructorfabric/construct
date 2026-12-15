@@ -331,7 +331,8 @@ pub enum Error {
     /// The name of the key's header is not a legal header name.
     InvalidKeyHeader,
     /// The resume time is not in the future, is more than 7 days ahead, is not an RFC 3339 time,
-    /// or does not come with `enabled` set to `false`.
+    /// does not come with `enabled` set to `false`, or comes before the first-start question is
+    /// answered.
     InvalidResumeTime,
     /// The file could not be written.
     Storage,
@@ -591,7 +592,9 @@ fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
                 .map_err(|_| Error::InvalidResumeTime)?
                 .to_offset(time::UtcOffset::UTC);
             let now = OffsetDateTime::now_utc();
-            if c.enabled != Some(false) || at <= now || at > now + MAX_PAUSE {
+            // Before the first-start question is answered, the switch-on at the end of the pause
+            // would answer it for the person.
+            if c.enabled != Some(false) || !next.answered || at <= now || at > now + MAX_PAUSE {
                 return Err(Error::InvalidResumeTime);
             }
             target.resume_at = Some(at);
@@ -992,7 +995,9 @@ mod tests {
         Update::parse(json).unwrap()
     }
 
+    /// Answers the first-start question, as a timed pause needs, and pauses for `hours`.
     fn paused_for(s: &Settings, hours: i64) -> OffsetDateTime {
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
         let at = OffsetDateTime::now_utc() + time::Duration::hours(hours);
         let line = format!(
             r#"{{"collection":{{"enabled":false,"resume_at":"{}"}}}}"#,
@@ -1025,6 +1030,7 @@ mod tests {
     fn a_resume_time_is_refused_unless_ahead_and_off() {
         let dir = scratch("resume-refused");
         let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
         let before = fs::read(dir.join(FILE_NAME)).ok();
         let now = OffsetDateTime::now_utc();
         let at = |d: time::Duration| (now + d).format(&Rfc3339).unwrap();
@@ -1094,6 +1100,20 @@ mod tests {
             s.collection().resume_at.map(OffsetDateTime::unix_timestamp),
             Some(second.unix_timestamp())
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_timed_pause_is_refused_before_the_first_start_question_is_answered() {
+        let dir = scratch("resume-unanswered");
+        let s = Settings::open(&dir).unwrap();
+        let at = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+            .format(&Rfc3339)
+            .unwrap();
+        let line = format!(r#"{{"collection":{{"enabled":false,"resume_at":"{at}"}}}}"#);
+        assert_eq!(s.apply(update(&line)), Err(Error::InvalidResumeTime));
+        assert!(!s.answered());
+        assert_eq!(s.collection(), Collection::default());
         let _ = fs::remove_dir_all(dir);
     }
 
