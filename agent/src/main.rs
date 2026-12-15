@@ -129,6 +129,17 @@ fn run() -> std::io::Result<()> {
         .build()?;
     let link = construct_agent::chat::Link::default();
     let manage = open_manage(settings.as_ref(), &link);
+    // A timed pause ends through the same guard as any other switch-on.
+    if let Some(settings) = &settings {
+        if let Some(manage) = manage.clone() {
+            construct_agent::resume::spawn(settings.clone(), move |u| manage.apply_settings(u));
+        } else {
+            let direct = settings.clone();
+            construct_agent::resume::spawn(settings.clone(), move |u| {
+                direct.apply(u).map_err(|e| e.as_str().to_owned())
+            });
+        }
+    }
     // The suggestions found in the records that come in; the pass runs on the agent's runtime.
     let suggest = open_suggest(settings.as_ref(), &model_state, rt.handle());
     if let (Some(suggest), Some(manage)) = (&suggest, &manage) {

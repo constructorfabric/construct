@@ -821,7 +821,10 @@ impl Settings {
             Error::Storage
         })?;
         let reads_changed = next.reads != data.reads;
-        if next.collection.resume_at.is_none() {
+        // A reason belongs to the pause it was told for: none, or a different time, drops it.
+        if next.collection.resume_at.is_none()
+            || next.collection.resume_at != data.collection.resume_at
+        {
             self.note_resume_refused(None);
         }
         *data = next;
@@ -1070,6 +1073,17 @@ mod tests {
         s.apply(update(r#"{"collection":{"enabled":true}}"#))
             .unwrap();
         assert_eq!(told(&s), None);
+        assert_eq!(s.resume_refused(), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_time_drops_the_old_refusal() {
+        let dir = scratch("resume-new-time");
+        let s = Settings::open(&dir).unwrap();
+        paused_for(&s, 1);
+        s.note_resume_refused(Some("collection stays off: not ready".to_owned()));
+        paused_for(&s, 2);
         assert_eq!(s.resume_refused(), None);
         let _ = fs::remove_dir_all(dir);
     }
