@@ -315,6 +315,43 @@ class ThingPageTest {
         }
 
     @Test
+    fun everyOpenPageIsKeptFromTheFirstToTheTopSoAStackCanDrawEach() =
+        runTest {
+            val (holder, _) = holder()
+            assertEquals(emptyList(), holder.state.value.pages)
+
+            holder.openThing("p1")
+            holder.openThing("c1")
+            val both = holder.state.value
+            assertEquals(listOf("Glasshouse beta", "Priya Shah"), both.pages.map { it.name })
+            assertEquals(both.pages.last(), both.page)
+
+            holder.back()
+            assertEquals(listOf("Glasshouse beta"), names(holder))
+        }
+
+    @Test
+    fun backToADepthClosesEveryPageAboveIt() =
+        runTest {
+            val (holder, _) = holder()
+            holder.openThing("p1")
+            holder.openThing("c1")
+
+            holder.backTo(2)
+            assertEquals(2, holder.state.value.pages.size)
+            holder.backTo(1)
+            assertEquals(listOf("Glasshouse beta"), names(holder))
+            holder.openThing("c1")
+            holder.backTo(0)
+            assertEquals(emptyList(), holder.state.value.pages)
+        }
+
+    private fun names(holder: MemoryHolder): List<String> {
+        val pages = holder.state.value.pages
+        return pages.map { it.name }
+    }
+
+    @Test
     fun theBackOfAPageOpenedFromAnotherNamesTheOneBelow() =
         runTest {
             val (holder, _) = holder()

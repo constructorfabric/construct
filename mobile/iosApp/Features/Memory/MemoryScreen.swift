@@ -11,11 +11,15 @@ struct MemoryScreen: View {
         MemoryContent(state: state.value, actions: actions)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ConstructTheme.color(.background))
+            // A thing the person opens is pushed over the list, and each one it links to over it, so each page slides
+            // in from the side and goes back with the bar's button or a swipe.
+            .thingPage(at: 0, of: state.value, actions: actions)
     }
 }
 
-/// Draws one `MemoryState`. A failed read shows its reason above what is on screen; the computer being off and the
-/// time of the last sync are told by the notice that is the first row of the page.
+/// Draws the list of one `MemoryState`; the pages of things are pushed over it. A failed read shows its reason above
+/// what is on screen; the computer being off and the time of the last sync are told by the notice that is the first
+/// row of the page.
 struct MemoryContent: View {
     let state: MemoryState
     let actions: MemoryActions
@@ -27,14 +31,10 @@ struct MemoryContent: View {
         case firstReadFailed
         case nothingLearned
         case page
-        /// A thing the person opened: its page takes the place of the list.
-        case thing(ThingPage)
     }
 
     static func layout(for state: MemoryState) -> Layout {
-        if let page = state.page {
-            return .thing(page)
-        } else if state.loading && state.facts.isEmpty && state.failure == nil {
+        if state.loading && state.facts.isEmpty && state.failure == nil {
             return .loading
         } else if state.failure != nil && state.facts.isEmpty {
             return .firstReadFailed
@@ -50,8 +50,6 @@ struct MemoryContent: View {
         case .firstReadFailed: SyncNoticePage { failure }
         case .nothingLearned: SyncNoticePage { message(MemoryText.nothingLearned) }
         case .page: page
-        case .thing(let thing):
-            ThingPageScreen(page: thing, below: state.below, open: actions.open, back: actions.back, ask: actions.ask)
         }
     }
 

@@ -124,13 +124,19 @@ data class MemoryState(
     val sections: List<MemorySection> = emptyList(),
     /** Whether the copy was read without a failure and holds no thing at all: nothing is learned yet. */
     val nothingLearned: Boolean = false,
-    /** The page of the thing the person opened, or null for the list. Read-only: it has no Forget and no edit. */
-    val page: ThingPage? = null,
+    /**
+     * The pages the person opened, the first one opened from the list first and the one on top last, so that a
+     * navigation stack can draw each. Read-only: they have no Forget and no edit.
+     */
+    val pages: List<ThingPage> = emptyList(),
     /** The thing under [page], or null when the list is under it or no page is open. */
     val below: PageBelow? = null,
     /** How many open items of every thing are past their due day: the count on the Memory tab. */
     val overdue: Int = 0,
 ) {
+    /** The page on top, or null for the list. */
+    val page: ThingPage? get() = pages.lastOrNull()
+
     /** Every card of [sections], in order. */
     val rows: List<MemoryRow> get() = sections.flatMap { it.rows }
 

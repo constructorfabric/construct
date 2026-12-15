@@ -4,13 +4,11 @@ import SwiftUI
 /// The page of one thing, read-only, as the design draws it: a hero with Ask Construct, its summary and details, what
 /// the Time tracker counted, the latest decisions, the next actions, promises and follow-ups with due marks (done ones
 /// crossed out), metrics, questions, the people who work on it, related things and where it was learned. A linked
-/// thing calls `open`; `back` goes back to `below`; Ask Construct calls `ask` with the name of the thing. It shows the
-/// page it is given and reads nothing itself.
+/// thing calls `open`; Ask Construct calls `ask` with the name of the thing. The way back is the navigation bar's. It
+/// shows the page it is given and reads nothing itself.
 struct ThingPageScreen: View {
     let page: ThingPage
-    let below: PageBelow?
     let open: (String) -> Void
-    let back: () -> Void
     let ask: (String) -> Void
 
     private var todayYear: Int { Int(page.todayYear) }
@@ -18,7 +16,6 @@ struct ThingPageScreen: View {
     var body: some View {
         VStack(spacing: ConstructTheme.Space.none) {
             SyncNoticeRow()
-            backBar
             // Each page has a scroll of its own: a page opened from another starts at its top.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: ConstructTheme.Space.large) {
@@ -41,20 +38,6 @@ struct ThingPageScreen: View {
             .accessibilityIdentifier("thing-page")
         }
         .background(ConstructTheme.color(.background))
-    }
-
-    private var backBar: some View {
-        HStack {
-            Button(action: back) {
-                Label(ThingPageText.back(below), systemImage: "chevron.left")
-                    .font(.system(size: ConstructTheme.TextSize.body))
-                    .foregroundColor(ConstructTheme.color(.linkForeground))
-                    .frame(minHeight: ConstructTheme.ControlSize.touch)
-            }
-            .accessibilityIdentifier("thing-back")
-            Spacer()
-        }
-        .padding(.horizontal, ConstructTheme.Space.large)
     }
 
     /// The lead, the name, the status and when the thing last changed, what the Time tracker counted, and Ask

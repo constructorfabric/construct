@@ -50,6 +50,56 @@ final class MovingBetweenPagesTests: XCTestCase {
         }
     }
 
+    /// A thing's page is pushed over the list as any iPhone page is: the bar's Memory button and a swipe from the left
+    /// edge both go back to the list.
+    func testAThingIsPushedOverTheListAndGoesBackWithTheBarOrASwipe() {
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")
+        let ask = app.buttons["thing-ask"]
+
+        projectRow.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the thing's page did not open")
+        let back = app.navigationBars.buttons["Memory"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "the page has no bar with a way back to Memory")
+        back.tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "the bar's button did not go back to the list")
+
+        projectRow.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the thing's page did not open again")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        edge.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "a swipe from the edge did not go back to the list")
+        XCTAssertFalse(ask.exists, "the thing's page is still on screen")
+    }
+
+    /// Back from a thing opened low on another page returns to that page where the person left it, not to its top.
+    func testBackFromALinkedThingKeepsThePageWhereItWas() {
+        app.terminate()
+        app.launchArguments = ["--design-shots", "--design-shots-memory"]
+        app.launch()
+        app.tabBars.buttons["Memory"].tap()
+        XCTAssertTrue(projectRow.waitForExistence(timeout: 10), "Memory shows no thing")
+        projectRow.tap()
+        let ask = app.buttons["thing-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the thing's page did not open")
+        for _ in 0..<8 { app.swipeUp() }
+        let links = app.buttons.matching(identifier: "thing-link")
+        guard let link = links.allElementsBoundByIndex.last(where: \.isHittable) else {
+            return XCTFail("no linked thing at the bottom of the page")
+        }
+        let label = link.label
+        link.tap()
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "the linked thing has no way back")
+        back.tap()
+
+        let again = links.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 5), "the page under is gone")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(again.isHittable, "the page under went back to its top")
+        XCTAssertFalse(ask.isHittable, "the page under shows its top")
+    }
+
     func testMemoryShowsItsListAndAnotherPageDoesNot() {
         app.tabBars.buttons["Memory"].tap()
         XCTAssertTrue(projectRow.waitForExistence(timeout: 5), "Memory shows no thing")

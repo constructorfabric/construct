@@ -177,14 +177,25 @@ class MemoryHolder(
         publish()
     }
 
+    /**
+     * Keeps the first [depth] pages open and closes the ones above them, as a navigation stack does when the person
+     * goes back several pages at once; 0 goes back to the list. A depth at or above what is open changes nothing.
+     */
+    fun backTo(depth: Int) {
+        if (depth >= pages.size) return
+        pages = pages.take(depth.coerceAtLeast(0))
+        publish()
+    }
+
     private fun publish() {
         // A page whose thing is gone (forgotten on the computer) closes; the other open pages stay.
         pages = pages.filter { id -> book.things.any { it.factId == id } }
-        val page =
-            pages.lastOrNull()?.let { id ->
+        val profile = MemoryFacts(facts, null, links, learned)
+        val opened =
+            pages.map { id ->
                 val thing = book.things.first { it.factId == id }
                 val part = book.part(thing)?.page(thing.entityKind, trackerOnly = id.startsWith(TRACKED_ONLY))
-                thingPage(thing, MemoryFacts(facts, null, links, learned), now(), zone, part)
+                thingPage(thing, profile, now(), zone, part)
             }
         val below =
             pages.getOrNull(pages.size - 2)?.let { id ->
@@ -203,7 +214,7 @@ class MemoryHolder(
                 search = searchText,
                 sections = book.sections(kind, searchText, now(), zone),
                 nothingLearned = !loading && failure == null && book.things.isEmpty(),
-                page = page,
+                pages = opened,
                 below = below,
                 overdue = book.overdue(now(), zone),
             )
