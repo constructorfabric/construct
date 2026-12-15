@@ -649,10 +649,9 @@ mod tests {
 
     #[test]
     fn an_application_is_named_as_the_system_shows_it() {
-        assert_eq!(
-            app_display_name("com.apple.finder").as_deref(),
-            Some("Finder")
-        );
+        // Finder is on every Mac, under a name that follows the system language.
+        let name = app_display_name("com.apple.finder").expect("Finder is installed");
+        assert!(!name.is_empty() && !name.ends_with(".app"));
         assert_eq!(app_display_name("test.no.such.application"), None);
     }
 

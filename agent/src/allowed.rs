@@ -149,22 +149,30 @@ fn upsert(
     list: &mut Vec<Entry>,
     updates: &[EntryUpdate],
     key: fn(&str) -> Result<String, Error>,
+    sampled: &BTreeMap<String, String>,
 ) -> Result<(), Error> {
     for update in updates {
         let id = key(&update.id)?;
         let found = list.iter().position(|e| e.id.eq_ignore_ascii_case(&id));
-        let at = found.unwrap_or_else(|| {
-            list.push(Entry {
-                name: id.clone(),
-                id: id.clone(),
-                ..Entry::default()
-            });
-            list.len() - 1
-        });
+        let at = match found {
+            Some(at) => at,
+            None => {
+                // The name of a new entry is the one the samples gave the application: the
+                // windows are matched by it, and the settings show another one.
+                let name = match (sampled.get(&id), &update.name) {
+                    (Some(name), _) => name.clone(),
+                    (None, Some(name)) => clean(name)?,
+                    (None, None) => id.clone(),
+                };
+                list.push(Entry {
+                    name,
+                    id: id.clone(),
+                    ..Entry::default()
+                });
+                list.len() - 1
+            }
+        };
         let entry = &mut list[at];
-        if let Some(name) = &update.name {
-            entry.name = clean(name)?;
-        }
         if let Some(on) = update.on {
             entry.on = on;
         }
@@ -184,9 +192,19 @@ impl Allowed {
     /// # Errors
     /// [`Error::InvalidRequest`] for an empty or odd id, a text too long or too many entries.
     pub fn changed(&self, update: &AllowedUpdate) -> Result<Self, Error> {
+        self.changed_seen(update, &Seen::default())
+    }
+
+    /// Like [`Self::changed`]; an application new to the list is named as the samples in `seen`
+    /// name it, not as the request does, and an entry keeps its name: the settings show the
+    /// name the system gives, which is not the one the windows are matched by.
+    ///
+    /// # Errors
+    /// As [`Self::changed`].
+    pub fn changed_seen(&self, update: &AllowedUpdate, seen: &Seen) -> Result<Self, Error> {
         let mut next = self.clone();
-        upsert(&mut next.apps, &update.apps, clean_app)?;
-        upsert(&mut next.hosts, &update.hosts, clean_host)?;
+        upsert(&mut next.apps, &update.apps, clean_app, &seen.apps)?;
+        upsert(&mut next.hosts, &update.hosts, clean_host, &BTreeMap::new())?;
         Ok(next)
     }
 
@@ -844,5 +862,29 @@ mod tests {
         assert_eq!(name("test.code").as_deref(), Some("Visual Studio Code"));
         assert_eq!(name("test.Mail").as_deref(), Some("Mail Client"));
         assert_eq!(name("test.Notes").as_deref(), Some("Notes"));
+    }
+
+    #[test]
+    fn a_name_the_settings_show_does_not_replace_the_name_the_windows_are_matched_by() {
+        let seen = Seen {
+            apps: BTreeMap::from([("test.code".to_owned(), "Code".to_owned())]),
+            hosts: Vec::new(),
+        };
+        let off = |name: &str| {
+            serde_json::from_str::<AllowedUpdate>(&format!(
+                r#"{{"apps":[{{"bundle_id":"test.code","name":"{name}","on":false}}]}}"#
+            ))
+            .unwrap()
+        };
+        // Switched off from the displayed name: a new entry is named as the samples name it.
+        let allowed = Allowed::default()
+            .changed_seen(&off("Visual Studio Code"), &seen)
+            .unwrap();
+        assert!(!allowed.permits_place(r#"Code, "an editor""#));
+        // And once stored, a later request does not rename it.
+        let allowed = allowed
+            .changed_seen(&off("Visual Studio Code"), &seen)
+            .unwrap();
+        assert!(!allowed.permits_place(r#"Code, "an editor""#));
     }
 }

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::allowed::{Allowed, AllowedUpdate, Reads};
+use crate::allowed::{Allowed, AllowedUpdate, Reads, Seen};
 use crate::ipc::absolute_env_path;
 
 /// Settings file name inside the `construct` config directory.
@@ -471,7 +471,7 @@ pub fn config_dir() -> io::Result<PathBuf> {
 }
 
 /// Apply `update` to `data`; `data` is untouched on an error.
-fn merged(data: &Data, update: Update) -> Result<Data, Error> {
+fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
     if update.answered == Some(false) {
         return Err(Error::InvalidRequest);
     }
@@ -509,7 +509,7 @@ fn merged(data: &Data, update: Update) -> Result<Data, Error> {
         next.chat.harness = harness;
     }
     if let Some(reads) = &update.reads {
-        next.reads = data.reads.changed(reads)?;
+        next.reads = data.reads.changed_seen(reads, seen)?;
     }
     if let Some(c) = update.collection {
         // Setting the switch, either way, is the user's answer to the notice.
@@ -748,8 +748,9 @@ impl Settings {
     /// # Errors
     /// An [`Error`] naming the refused field, or [`Error::Storage`].
     pub fn apply(&self, update: Update) -> Result<(), Error> {
+        let seen = self.seen();
         let mut data = self.lock();
-        let next = merged(&data, update)?;
+        let next = merged(&data, update, &seen)?;
         if next == *data {
             return Ok(());
         }
@@ -775,18 +776,24 @@ impl Settings {
         crate::host::write_private(&self.path, &content)
     }
 
+    /// What the screen samples show in front lately.
+    fn seen(&self) -> Seen {
+        crate::sync::lock(&self.screen_dir)
+            .as_deref()
+            .map(|dir| crate::allowed::seen(dir, std::time::SystemTime::now()))
+            .unwrap_or_default()
+    }
+
     /// The `settings-get` answer: no key, only whether one is set.
     #[must_use]
     pub fn get_response(&self) -> String {
         let reads = self.lock().reads.clone();
-        let seen = crate::sync::lock(&self.screen_dir)
-            .as_deref()
-            .map(|dir| crate::allowed::seen(dir, std::time::SystemTime::now()))
-            .unwrap_or_default();
+        // Before the lock: the names of the applications come from the system, one lookup each.
+        let reads = reads.answer(&self.seen(), app_name);
         let data = self.lock();
         let screen = self.screen_supported.load(Ordering::SeqCst);
         serde_json::json!({
-            "reads": reads.answer(&seen, app_name),
+            "reads": reads,
             "model": {
                 "base_url": data.model.base_url,
                 "model": data.model.model,
