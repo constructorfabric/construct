@@ -270,9 +270,15 @@ export function parseCollectionInput(value: unknown): CollectionInput | null {
   }
   const { enabled, claudeCode, codex, chatgpt, claudeApp, screen, resumeAt } = value;
   const given = [enabled, claudeCode, codex, chatgpt, claudeApp, screen];
-  if (resumeAt !== undefined && (enabled !== false || !Number.isFinite(resumeAt))) {
+  if (
+    resumeAt !== undefined &&
+    (enabled !== false ||
+      typeof resumeAt !== 'number' ||
+      !Number.isFinite(new Date(resumeAt).getTime()))
+  ) {
     return null;
   }
+  // `enabled: false` is itself a switch, so the at-least-one-switch check below holds with a resume time.
   if (given.every((flag) => flag === undefined)) {
     return null;
   }

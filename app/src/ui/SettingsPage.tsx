@@ -98,6 +98,7 @@ export function SettingsPage({
               supportsScreen={loaded.supportsScreen}
               status={status}
               notice={loaded.notice}
+              resumeRefused={loaded.resumeRefused}
               onSettings={(reply) => setLoaded((current) => withCollectionReply(current, reply))}
             />
           ),

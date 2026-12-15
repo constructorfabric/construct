@@ -309,6 +309,7 @@ describe('parseCollectionInput', () => {
     ['a resume time with collection on', { enabled: true, resumeAt: 1 }],
     ['a resume time that is not a number', { enabled: false, resumeAt: Number.NaN }],
     ['a resume time that is a string', { enabled: false, resumeAt: '1' }],
+    ['a resume time beyond the Date range', { enabled: false, resumeAt: 1e20 }],
   ])('refuses %s', (_name, value) => {
     expect(parseCollectionInput(value)).toBeNull();
   });

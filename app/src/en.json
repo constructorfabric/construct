@@ -148,6 +148,8 @@
   "ModelSettingsForm.Save": "Save",
   "ModelSettingsForm.Test": "Test",
   "ModelSettingsForm.RemoveKey": "Remove key",
+  "Resume.At": "Resumes at {{time}}",
+  "Resume.Resuming": "Resuming collection…",
   "CollectionSettingsForm.Title": "Collection",
   "CollectionSettingsForm.All": "Collect from my coding tools",
   "CollectionSettingsForm.AllHint": "When this is off the agent stores nothing. What is written meanwhile is never collected.",
