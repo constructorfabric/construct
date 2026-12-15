@@ -3,6 +3,7 @@
 use sea_orm::ActiveValue::Set;
 use sea_orm::EntityTrait;
 use time::OffsetDateTime;
+use toolkit_db::secure::SecureEntityExt;
 use toolkit_db::secure::SecureInsertExt;
 use toolkit_db::{DBProvider, DbError};
 use toolkit_security::AccessScope;
@@ -40,6 +41,8 @@ pub struct NewFeedback {
     pub liked: Option<bool>,
     pub name: Option<String>,
     pub source: Source,
+    /// The PNG of the screenshot, already checked.
+    pub screenshot: Option<Vec<u8>>,
 }
 
 pub struct FeedbackRepository {
@@ -60,6 +63,7 @@ impl FeedbackRepository {
             name: Set(feedback.name),
             source: Set(feedback.source.as_str().to_owned()),
             created_at: Set(OffsetDateTime::now_utc()),
+            screenshot: Set(feedback.screenshot),
         };
         let conn = self.db.conn()?;
         // Anyone may send feedback, so no scope applies to the table.
@@ -69,5 +73,17 @@ impl FeedbackRepository {
             .exec(&conn)
             .await?;
         Ok(id)
+    }
+
+    /// The screenshot kept with a feedback; `None` when there is no such feedback or it has none.
+    pub async fn screenshot(&self, id: Uuid) -> anyhow::Result<Option<Vec<u8>>> {
+        let conn = self.db.conn()?;
+        // Only the admin route reads it, and feedback belongs to no tenant.
+        let row = Entity::find_by_id(id)
+            .secure()
+            .scope_with(&AccessScope::allow_all())
+            .one(&conn)
+            .await?;
+        Ok(row.and_then(|row| row.screenshot))
     }
 }

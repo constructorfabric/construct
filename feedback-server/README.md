@@ -3,24 +3,29 @@
 The service that keeps the feedback the Construct apps send. It is the Gears runtime (API gateway,
 static authentication and authorization plugins) with one gear, `feedback`. The gear keeps the
 feedback in a `feedback` table of Postgres (created by its migration when the service starts) and
-takes it on one route; the gateway answers its health checks on port 8080.
+takes it on one route, and gives back a screenshot on another; the gateway answers its health checks on port 8080.
 
 ## API
 
 `POST /feedback/v1/feedback` is public: it needs no sign-in. The body is JSON:
 
-| Field    | Type              | Rule                                                         |
-| -------- | ----------------- | ------------------------------------------------------------ |
-| `text`   | string            | required, not blank, at most 10000 characters                |
-| `liked`  | boolean or `null` | optional                                                     |
-| `name`   | string or `null`  | optional, trimmed (blank is no name), at most 200 characters |
-| `source` | string            | required, `computer` or `phone`                              |
+| Field        | Type              | Rule                                                                                    |
+| ------------ | ----------------- | --------------------------------------------------------------------------------------- |
+| `text`       | string            | required, not blank, at most 10000 characters                                           |
+| `liked`      | boolean or `null` | optional                                                                                |
+| `name`       | string or `null`  | optional, trimmed (blank is no name), at most 200 characters                            |
+| `source`     | string            | required, `computer` or `phone`                                                         |
+| `screenshot` | string or `null`  | optional, a PNG in standard padded base64, at most 10 MiB decoded; blank counts as none |
 
 It answers `201` with `{"id": "<uuid>"}`, or `400` when a field breaks its rule, is missing or of the
-wrong type, or the body is not JSON. A body over 128 KiB (`defaults.body_limit_bytes` in
-`config.yaml`) is refused: with `413` when it declares its length (`Content-Length`), with `400` when it
-arrives chunked. The route has no sign-in and the service sets no rate
+wrong type, or the body is not JSON, or the screenshot is not base64, not a PNG or over 10 MiB. A
+body over 16 MiB (`defaults.body_limit_bytes` in `config.yaml`, enough for 10 MiB in base64) is
+refused: with `413` when it declares its length (`Content-Length`), with `400` when it arrives
+chunked. The route has no sign-in and the service sets no rate
 limit: whatever fronts the service owns that.
+
+`GET /feedback/v1/feedback/{id}/screenshot` needs a sign-in (`Authorization: Bearer <token>`). It gives
+the screenshot kept with the feedback as `image/png`, or `404` when there is none or no such feedback.
 
 The table is created by a migration when the service starts. The migration runner takes no lock, so
 start one instance at a time on a new database.

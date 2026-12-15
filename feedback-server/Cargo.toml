@@ -30,6 +30,7 @@ toolkit-macros = { package = "cf-gears-toolkit-macros", git = "https://github.co
 toolkit-db-macros = { package = "cf-gears-toolkit-db-macros", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
 toolkit-canonical-errors = { package = "cf-gears-toolkit-canonical-errors", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
 axum = "0.8"
+base64 = "0.22"
 sea-orm = { version = "2", default-features = false, features = ["runtime-tokio", "with-uuid", "with-time", "macros"] }
 serde = { version = "1", features = ["derive"] }
 time = "0.3"

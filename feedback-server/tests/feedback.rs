@@ -7,7 +7,8 @@
 
 mod common;
 
-use common::{Service, TempDir, agent, database_url};
+use base64::Engine as _;
+use common::{Service, TOKEN, TempDir, agent, database_url};
 use sea_orm::{ConnectionTrait, Database, DatabaseBackend, QueryResult, Statement};
 use serde_json::{Value, json};
 
@@ -186,7 +187,15 @@ fn a_wrong_source_or_an_empty_text_gets_400_and_is_not_kept() {
 #[ignore = "needs Postgres"]
 fn a_body_over_the_limit_is_refused_and_not_kept() {
     let home = TempDir::new("oversize");
-    let service = Service::start(&home);
+    // A small limit, so that the body refused can be small: the service closes the connection
+    // after a 413, and a client still sending megabytes sees that as an error, not as a status.
+    let service = Service::start_with(
+        &home,
+        &[(
+            "APP__GEARS__API_GATEWAY__CONFIG__DEFAULTS__BODY_LIMIT_BYTES",
+            "131072",
+        )],
+    );
     let marker = marker("oversize");
     // Every field is valid; only the JSON whitespace after them makes the body over 128 KiB, so
     // without the limit this would be kept.
@@ -258,4 +267,144 @@ fn the_feedback_is_still_there_after_the_service_restarts() {
     // And the restarted service keeps taking feedback.
     let (status, _) = send(&service, &json!({"text": "Again", "source": "phone"}));
     assert_eq!(status, 201);
+}
+
+/// A PNG: the signature, then `extra` bytes standing for the image.
+fn png(extra: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend((0..extra).map(|i| u8::try_from(i % 251).unwrap()));
+    bytes
+}
+
+fn encode(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// The screenshot column of a feedback; `None` when it is NULL.
+fn stored_screenshot(id: &str) -> Option<Vec<u8>> {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let db = Database::connect(database_url()).await.unwrap();
+        db.query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT screenshot FROM feedback WHERE id = $1::uuid",
+            [id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "screenshot")
+        .unwrap()
+    })
+}
+
+/// Gets the screenshot of a feedback, with the token of the clients unless `token` is `None`;
+/// returns the status, the content type and the body.
+fn get_screenshot(service: &Service, id: &str, token: Option<&str>) -> (u16, String, Vec<u8>) {
+    let mut request = agent().get(&format!(
+        "{}/feedback/v1/feedback/{id}/screenshot",
+        service.url()
+    ));
+    if let Some(token) = token {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = request.call().unwrap();
+    let status = response.status().as_u16();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let body = response.body_mut().read_to_vec().unwrap();
+    (status, content_type, body)
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn a_screenshot_is_stored_and_given_back() {
+    let dir = TempDir::new("screenshot");
+    let service = Service::start(&dir);
+
+    let image = png(5000);
+    let (status, body) = send(
+        &service,
+        &json!({"text": "Look", "source": "computer", "screenshot": encode(&image)}),
+    );
+    assert_eq!(status, 201);
+    let id = body["id"].as_str().unwrap();
+    assert_eq!(stored_screenshot(id), Some(image.clone()));
+
+    let (status, content_type, bytes) = get_screenshot(&service, id, Some(TOKEN));
+    assert_eq!(status, 200);
+    assert_eq!(content_type, "image/png");
+    assert_eq!(bytes, image);
+
+    // The route is not public.
+    let (status, _, _) = get_screenshot(&service, id, None);
+    assert_eq!(status, 401);
+    let (status, _, _) = get_screenshot(&service, id, Some("another-token"));
+    assert_eq!(status, 401);
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn a_send_without_a_screenshot_stores_none() {
+    let dir = TempDir::new("no-screenshot");
+    let service = Service::start(&dir);
+
+    for body in [
+        json!({"text": "Plain", "source": "phone"}),
+        json!({"text": "Plain", "source": "phone", "screenshot": null}),
+        json!({"text": "Plain", "source": "phone", "screenshot": " \n"}),
+    ] {
+        let (status, body) = send(&service, &body);
+        assert_eq!(status, 201);
+        let id = body["id"].as_str().unwrap();
+        assert_eq!(stored_screenshot(id), None);
+        let (status, _, _) = get_screenshot(&service, id, Some(TOKEN));
+        assert_eq!(status, 404);
+    }
+
+    // No such feedback either.
+    let (status, _, _) = get_screenshot(
+        &service,
+        "00000000-0000-4000-8000-000000000000",
+        Some(TOKEN),
+    );
+    assert_eq!(status, 404);
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn a_screenshot_that_is_too_big_or_not_a_png_gets_400() {
+    let dir = TempDir::new("bad-screenshot");
+    let service = Service::start(&dir);
+
+    let limit = 10 * 1024 * 1024;
+    // The largest PNG the service keeps.
+    let largest = png(limit - 8);
+    let (status, body) = send(
+        &service,
+        // A trailing newline does not count against the limit.
+        &json!({"text": "Big", "source": "computer", "screenshot": encode(&largest) + "\n"}),
+    );
+    assert_eq!(status, 201);
+    assert_eq!(
+        stored_screenshot(body["id"].as_str().unwrap()).map(|b| b.len()),
+        Some(limit)
+    );
+
+    for (what, screenshot) in [
+        ("one byte over", encode(&png(limit - 7))),
+        ("far over", encode(&png(limit + limit / 10))),
+        ("a JPEG", encode(b"\xff\xd8\xff\xe0 not a png")),
+        ("text", encode(b"hello")),
+        ("not base64", "%%% not base64 %%%".to_owned()),
+    ] {
+        let (status, _) = send(
+            &service,
+            &json!({"text": "Bad", "source": "computer", "screenshot": screenshot}),
+        );
+        assert_eq!(status, 400, "{what}");
+    }
 }

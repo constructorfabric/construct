@@ -5,12 +5,16 @@
 use sea_orm_migration::prelude::*;
 
 mod m20261216_000001_create_feedback;
+mod m20261216_000002_add_screenshot;
 
 pub struct Migrator;
 
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261216_000001_create_feedback::Migration)]
+        vec![
+            Box::new(m20261216_000001_create_feedback::Migration),
+            Box::new(m20261216_000002_add_screenshot::Migration),
+        ]
     }
 }

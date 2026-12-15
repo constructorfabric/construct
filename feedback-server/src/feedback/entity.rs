@@ -16,6 +16,8 @@ pub struct Model {
     /// `computer` or `phone`.
     pub source: String,
     pub created_at: OffsetDateTime,
+    /// The PNG of the screenshot sent with the feedback, if any.
+    pub screenshot: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
