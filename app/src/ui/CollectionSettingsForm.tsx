@@ -30,7 +30,7 @@ import type {
   ReadsInput,
   SettingsResult,
 } from '../agent-settings';
-import { resumeLabel } from '../resume-label';
+import { resumeLabel, resumeReason } from '../resume-label';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
@@ -132,9 +132,8 @@ function resumeText(settings: CollectionSettings, resumeRefused: string | null):
   if (resumeAt > now.getTime()) {
     return t('Resume.At', { time: resumeLabel(resumeAt, now) });
   }
-  return resumeRefused === null
-    ? t('Resume.Resuming')
-    : t('Resume.ResumingBecause', { reason: resumeRefused });
+  const reason = resumeReason(resumeAt, now, resumeRefused);
+  return reason === null ? t('Resume.Resuming') : t('Resume.ResumingBecause', { reason });
 }
 
 export function CollectionSettingsForm({

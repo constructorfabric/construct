@@ -3,7 +3,7 @@ import type { LoadedSettings, SettingsResult } from './agent-settings';
 import type { AgentStatus } from './agent-status';
 import { isRunning, setupProgress } from './dashboard-setup-protocol';
 import type { SetupState, SetupStatus } from './dashboard-setup-protocol';
-import { resumeLabel } from './resume-label';
+import { nextMidnight, resumeLabel, resumeReason } from './resume-label';
 import { t } from './translation';
 import { connectorName } from './ui/connector-name';
 import { trackerTime } from './ui/time-tracker';
@@ -179,7 +179,11 @@ const problemLines = 3;
 export function trayView(input: TrayInput): TrayView {
   const { state, settings, problems, firstRead, todayMinutes, busy, error, now } = input;
   const collection = settings?.ok ? settings.collection : null;
-  const refused = settings?.ok ? settings.resumeRefused : null;
+  const resumeAt = collection?.resumeAt;
+  const refused =
+    settings?.ok && resumeAt !== undefined
+      ? resumeReason(resumeAt, now, settings.resumeRefused)
+      : null;
   const plain = t(`Tray.State.${state}`);
   const status =
     state === 'paused' && collection?.resumeAt !== undefined
@@ -195,7 +199,7 @@ export function trayView(input: TrayInput): TrayView {
   });
   const text = (label: string): TrayItem => ({ kind: 'text', label });
   const toggle: Record<TrayState, TrayItem | null> = {
-    on: pauseMenu(busy),
+    on: pauseMenu(busy, null),
     paused: action('resume', t('Tray.Resume'), !busy),
     resuming: action('resume', t('Tray.Resume'), !busy),
     unanswered: action('choose', t('Tray.Choose'), !busy),
@@ -232,7 +236,7 @@ export function trayView(input: TrayInput): TrayView {
         ? [action('open-tracker', t('Tray.Today', { time: trackerTime(todayMinutes) }))]
         : []),
       ...(switchItem === null ? [] : [switchItem]),
-      ...(timedPause ? [pauseMenu(busy)] : []),
+      ...(timedPause ? [pauseMenu(busy, inEffect(collection.resumeAt, now))] : []),
       { kind: 'separator' },
       action('open', t('Tray.Open')),
       action('quit', t('Tray.Quit')),
@@ -245,8 +249,13 @@ function isReading(state: SetupState): state is 'writing_files' | 'reading_and_b
   return isRunning(state);
 }
 
-/** The submenu with the three pauses. */
-function pauseMenu(busy: boolean): TrayItem {
+/** Which timed pause a resume time is: until tomorrow when it is the next midnight, else the hour. */
+function inEffect(resumeAt: number, now: Date): 'pause-hour' | 'pause-tomorrow' {
+  return resumeAt === nextMidnight(now) ? 'pause-tomorrow' : 'pause-hour';
+}
+
+/** The submenu with the pauses, without the timed one already in effect. */
+function pauseMenu(busy: boolean, inEffect: 'pause-hour' | 'pause-tomorrow' | null): TrayItem {
   const pause = (which: TrayAction, label: string): TrayItem => ({
     kind: 'action',
     action: which,
@@ -257,8 +266,8 @@ function pauseMenu(busy: boolean): TrayItem {
     kind: 'submenu',
     label: t('Tray.PauseMenu'),
     items: [
-      pause('pause-hour', t('Tray.PauseHour')),
-      pause('pause-tomorrow', t('Tray.PauseTomorrow')),
+      ...(inEffect === 'pause-hour' ? [] : [pause('pause-hour', t('Tray.PauseHour'))]),
+      ...(inEffect === 'pause-tomorrow' ? [] : [pause('pause-tomorrow', t('Tray.PauseTomorrow'))]),
       pause('pause', t('Tray.PauseIndefinitely')),
     ],
   };

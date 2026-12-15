@@ -16,3 +16,11 @@ export function resumeLabel(resumeAt: number, now: Date): string {
 export function nextMidnight(now: Date): number {
   return startOfDay(addDays(now, 1)).getTime();
 }
+
+/** How long a resume may be refused before the reason is shown: a first refusal often passes. */
+const refusalGraceMs = 60_000;
+
+/** The reason a resume was refused, once it has been over a minute past its time; else `null`. */
+export function resumeReason(resumeAt: number, now: Date, refused: string | null): string | null {
+  return refused !== null && now.getTime() - resumeAt > refusalGraceMs ? refused : null;
+}

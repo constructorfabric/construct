@@ -286,7 +286,17 @@ describe('trayView of a pause', () => {
     expect(labels(view).slice(0, 3)).toEqual([
       '(Collection paused until 15:00)',
       'Resume collection',
-      pauseMenu,
+      'Pause collection > Until tomorrow | Until I resume',
+    ]);
+  });
+
+  it('offers no pause until tomorrow while paused until tomorrow', () => {
+    const at = new Date(2026, 11, 16, 0, 0).getTime();
+    const view = trayView(input('paused', { settings: timed(at) }));
+    expect(labels(view).slice(0, 3)).toEqual([
+      '(Collection paused until tomorrow at 00:00)',
+      'Resume collection',
+      'Pause collection > For 1 hour | Until I resume',
     ]);
   });
 
@@ -301,9 +311,19 @@ describe('trayView of a pause', () => {
       '(Resuming collection…)',
       'Resume collection',
     ]);
-    const refusedView = trayView(input('resuming', { settings: timed(at, 'the key is rejected') }));
+    const refusedView = trayView(
+      input('resuming', { settings: timed(at, 'the key is rejected'), now: new Date(at + 90_000) }),
+    );
     expect(labels(refusedView)[0]).toBe('(Resuming collection… the key is rejected)');
     expect(refusedView.paused).toBe(true);
+  });
+
+  it('keeps the reason back until the resume is a minute overdue', () => {
+    const at = new Date(2026, 11, 15, 13, 0).getTime();
+    const early = trayView(
+      input('resuming', { settings: timed(at, 'the key is rejected'), now: new Date(at + 30_000) }),
+    );
+    expect(labels(early)[0]).toBe('(Resuming collection…)');
   });
 });
 
