@@ -154,23 +154,22 @@ fn upsert(
     for update in updates {
         let id = key(&update.id)?;
         let found = list.iter().position(|e| e.id.eq_ignore_ascii_case(&id));
-        let at = match found {
-            Some(at) => at,
-            None => {
-                // The name of a new entry is the one the samples gave the application: the
-                // windows are matched by it, and the settings show another one.
-                let name = match (sampled.get(&id), &update.name) {
-                    (Some(name), _) => name.clone(),
-                    (None, Some(name)) => clean(name)?,
-                    (None, None) => id.clone(),
-                };
-                list.push(Entry {
-                    name,
-                    id: id.clone(),
-                    ..Entry::default()
-                });
-                list.len() - 1
-            }
+        let at = if let Some(at) = found {
+            at
+        } else {
+            // The name of a new entry is the one the samples gave the application: the
+            // windows are matched by it, and the settings show another one.
+            let name = match (sampled.get(&id), &update.name) {
+                (Some(name), _) => name.clone(),
+                (None, Some(name)) => clean(name)?,
+                (None, None) => id.clone(),
+            };
+            list.push(Entry {
+                name,
+                id: id.clone(),
+                ..Entry::default()
+            });
+            list.len() - 1
         };
         let entry = &mut list[at];
         if let Some(on) = update.on {
