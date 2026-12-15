@@ -6,8 +6,10 @@ in Notes, a chat page in Chrome, or an idea typed into a Claude Code chat). For 
 to give a card, it waits for the suggestion Construct makes of it, presses Do it the way the
 Suggestions page does, checks that the run used the skills the scenario expects, and asks a judge
 model whether the final message meets the scenario's criteria. For a request that is to give
-none, it waits until the agent has looked at the request it read, and checks that no card came. Each scenario is played several times. The script prints one table and exits non-zero when
-a scenario fails.
+none, it waits until the agent has looked at the request it read, and checks that no card came.
+For a request that a later record is to revise, it waits for the card, types that record into a
+Claude Code chat, and checks that the card is closed, or changed in place with no second card. Each
+scenario is played several times. The script prints one table and exits non-zero when a scenario fails.
 
     suggestions_e2e.py list                     the scenarios, touch nothing
     suggestions_e2e.py check                    the settings, the grants and the agent, touch nothing
@@ -66,8 +68,13 @@ CHROME_BINARY = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chro
 # an idea typed into a Claude Code chat.
 WAYS = ("window", "notes", "page", "chat")
 # What the run must get: the card of the request, no card, or the card of the request and none of
-# the other messages on its page.
-EXPECTS = ("suggestion", "none", "one")
+# the other messages on its page; or the card of the request, which a later record from another
+# source then closes, or changes in place.
+EXPECTS = ("suggestion", "none", "one", "closed", "changed")
+# The expects whose run revises the card of the request with a later record.
+REVISED = ("closed", "changed")
+# What a revised run got when the request or the later record gave a second card.
+ANOTHER_CARD = "another card"
 # Where the request sits on a page: in view, in a conversation the person did not open, or far
 # above the newest messages, which are in view.
 PLACES = ("shown", "unopened", "scrolled")
@@ -131,6 +138,8 @@ class Waits:
     run_s: float = 900.0
     # How long the judge may take to answer.
     judge_s: float = 300.0
+    # How long after the later record is typed the card may take to be closed or changed.
+    revision_s: float = 120.0
     # How long a Claude Code chat may take to start and take input.
     chat_ready_s: float = 60.0
     poll_s: float = 2.0
@@ -145,8 +154,11 @@ class Settings:
     work_dir: Path
     waits: Waits
     # The chat the person types an idea into: a real `claude` with no tool and no MCP server, so
-    # that it cannot do the idea itself. It runs in `chat_dir`, which the person trusted once.
-    chat: tuple[str, ...] = ("claude", "--model", "haiku", "--tools", "", "--strict-mcp-config")
+    # that it cannot do the idea itself, and in the default permission mode, which asks nothing on
+    # start. It runs in `chat_dir`, which the person trusted once.
+    chat: tuple[str, ...] = (
+        "claude", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--permission-mode", "default",
+    )
     chat_dir: Path = Path()
     # The judge: a command that reads the question on its input and prints the answer. By default
     # it has no tool and no MCP server, and keeps no session.
@@ -229,13 +241,16 @@ class Scenario:
     # comments, each `author: text`.
     layout: str = "chat"
     description: str = ""
+    # The later record that closes or changes the card, typed into a Claude Code chat: another
+    # source than the request.
+    revision: str = ""
 
 
 def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
     scenarios = []
     names = set()
     fields = {f.name for f in dataclasses.fields(Scenario)}
-    optional = {"others", "place", "layout", "description"}
+    optional = {"others", "place", "layout", "description", "revision"}
     for raw in json.loads(path.read_text()):
         if not fields - optional <= set(raw) <= fields:
             raise SetupError(
@@ -279,17 +294,28 @@ def load_scenarios(path: Path = SCENARIOS) -> list[Scenario]:
             raise SetupError(f"{path}: {scenario.name}: an idea in a chat has no title, every other way has one")
         if (scenario.others or scenario.place != "shown") and scenario.way != "page":
             raise SetupError(f"{path}: {scenario.name}: only a page has other messages and a place")
+        if scenario.expect in ("suggestion", *REVISED) and not all(
+            w in scenario.text for w in ("{run}", "{colleague}")
+        ):
+            raise SetupError(
+                f"{path}: {scenario.name}: a request that is to give a card needs {{colleague}} "
+                "and {run}: the agent does not suggest a dismissed request again"
+            )
+        if bool(scenario.revision) != (scenario.expect in REVISED):
+            raise SetupError(f"{path}: {scenario.name}: a revision goes with expect {' or '.join(REVISED)}, and only")
+        if scenario.revision:
+            # The later record comes from another source than the request: a reply in the same
+            # one is the agent's ordinary case.
+            if scenario.way == "chat":
+                raise SetupError(f"{path}: {scenario.name}: a revision is typed into a chat, so the request is not")
+            if "{run}" not in scenario.revision:
+                raise SetupError(f"{path}: {scenario.name}: the revision needs {{run}}, to name the same request")
         if scenario.expect == "suggestion":
             if not scenario.criteria:
                 raise SetupError(f"{path}: {scenario.name}: a run needs criteria for the judge")
-            if not all(w in scenario.text for w in ("{run}", "{colleague}")):
-                raise SetupError(
-                    f"{path}: {scenario.name}: a request that is to give a card needs {{colleague}} "
-                    "and {run}: the agent does not suggest a dismissed request again"
-                )
-        else:
-            if scenario.option or scenario.skills or scenario.criteria:
-                raise SetupError(f"{path}: {scenario.name}: no Do it is run on {scenario.expect}")
+        elif scenario.option or scenario.skills or scenario.criteria:
+            raise SetupError(f"{path}: {scenario.name}: no Do it is run on {scenario.expect}")
+        if scenario.expect in ("none", "one"):
             # A card that came by mistake is dismissed, and the agent never suggests it again: a
             # text that is the same on every run would hide the mistake from the next runs.
             if "{run}" not in scenario.text:
@@ -399,8 +425,10 @@ Check the criteria and nothing else. A criterion met inside a draft reply is met
 the length, the layout and anything the message adds do not matter.
 
 Answer with one JSON object and nothing else, in this form:
-{{"verdict": "pass", "reason": "one sentence of at most 25 words"}}
-The verdict is "pass" only when the final message meets every criterion, else "fail".
+{{"reason": "one sentence of at most 40 words", "verdict": "pass"}}
+Write the reason first: say for each criterion, in order, whether the message meets it. Then \
+give the verdict that follows from the reason: "pass" only when the message meets every \
+criterion, else "fail".
 """
 
 
@@ -751,6 +779,17 @@ class Result:
     # The planted request and the criteria, with the words of the run: what the judge read.
     request: str = ""
     criteria: list[str] = dataclasses.field(default_factory=list)
+    # The later record that was to close or change the card, with the words of the run.
+    revision: str = ""
+
+
+class Revised(typing.NamedTuple):
+    # What became of the card: closed, changed, open, or another card came.
+    got: str
+    # The cards of the request and of the later record that are listed.
+    cards: list[dict]
+    # When the card was first seen as it ended.
+    at: float
 
 
 def words_of(text: str) -> set[str]:
@@ -765,6 +804,13 @@ def share_of(suggestion: dict, planted: str) -> float:
 
 def is_planted(suggestion: dict, planted: str) -> bool:
     return share_of(suggestion, planted) >= QUOTE_MATCH
+
+
+def shows_later(suggestion: dict, planted: str, later: str) -> bool:
+    """Whether the card's quote has words of the `later` record that the `planted` request has
+    not: the two share most of their words, as they are about the same request."""
+    quote = words_of(suggestion.get("quote") or suggestion.get("what") or "")
+    return bool(quote & (words_of(later) - words_of(planted)))
 
 
 def planted_one(suggestion: dict, messages: list[str]) -> int | None:
@@ -1037,8 +1083,13 @@ class Runner:
         # That read keeps no text when the other place shows what it showed before, so the status
         # does not show it: the person stays there for a fixed time.
         self.stay(self.settings.waits.away_s)
-        print(f"{scenario.name}: the Mac is free", flush=True)
+        self.say_free(scenario)
         return Placed(moved, read)
+
+    def say_free(self, scenario: Scenario) -> None:
+        """Says that the person may use the Mac again: not before a later record still to be put."""
+        if not scenario.revision:
+            print(f"{scenario.name}: the Mac is free", flush=True)
 
     @contextlib.contextmanager
     def plant_note(self, scenario: Scenario, planted: str, per_run: dict, folder: Path) -> Iterator[Placed]:
@@ -1104,7 +1155,7 @@ class Runner:
             self.wait_for_chat(chat)
             chat.type(planted)
             moved = self.clock.now()
-            print(f"{scenario.name}: the Mac is free", flush=True)
+            self.say_free(scenario)
             yield Placed(moved, moved)
         finally:
             chat.stop()
@@ -1187,6 +1238,85 @@ class Runner:
         result.suggestion = {"cards": [s for cards in found.values() for s in cards]}
         result.passed = not problem and got == wanted
 
+    def revise(
+        self,
+        result: Result,
+        scenario: Scenario,
+        before: set[str],
+        planted: str,
+        moved: float,
+        per_run: dict,
+        folder: Path,
+    ) -> None:
+        """Waits for the planted card, then types the later record into a Claude Code chat, and
+        waits until the card is closed or changed in place, with no second card."""
+        found = self.wait_for_planted(before, planted)
+        if found is None:
+            result.got = "none"
+            result.time = f"none in {self.clock.now() - moved:.0f} s after the move"
+            return
+        listed = self.clock.now() - moved
+        result.got = "suggestion"
+        result.skills = "-"
+        result.suggestion = found
+        result.cards = [found["id"]]
+        later = fill(scenario.revision, self.settings.words, per_run)
+        result.revision = later
+        record = Scenario(
+            name=scenario.name,
+            way="chat",
+            expect=scenario.expect,
+            title="",
+            text=scenario.revision,
+            option="",
+            skills=(),
+            criteria=(),
+        )
+        try:
+            with self.plant_idea(record, later, per_run, folder) as placed:
+                if placed.problem:
+                    result.time = f"card {listed:.0f} s, {placed.problem}"
+                    return
+                revised = self.wait_for_revision(found, before, planted, later)
+        except SetupError:
+            # The Mac stops the script before the run is kept: its card is not left in the list.
+            try:
+                self.agent.dismiss(found["id"])
+            except AgentError as e:
+                print(f"{scenario.name}: the card is left in the list ({e})", flush=True)
+            raise
+        result.got = revised.got
+        result.cards = [s["id"] for s in revised.cards]
+        result.suggestion = {"card": found, "after": revised.cards}
+        result.time = f"card {listed:.0f} s, {revised.got} {revised.at - placed.moved:.0f} s after the revision"
+        result.passed = revised.got == scenario.expect
+
+    def wait_for_revision(self, found: dict, before: set[str], planted: str, later: str) -> Revised:
+        """What the `later` record did to the card `found` of the `planted` request, once
+        `revision_s` passed: the card is `closed` (its id is not listed), `changed` (its quote
+        shows the later record) or still `open`; or, as soon as one is listed, there is another
+        card of either text. The whole wait is watched, as a second card of the later record may
+        come a pass after the first one changed. The Mac is free meanwhile: nothing is nudged."""
+        end = self.clock.now() + self.settings.waits.revision_s
+        seen: tuple[str, float] | None = None
+        while True:
+            listed = self.agent.suggestions()
+            same = next((s for s in listed if s["id"] == found["id"]), None)
+            others = [
+                s
+                for s in listed
+                if s["id"] not in before and s["id"] != found["id"] and planted_one(s, [planted, later]) is not None
+            ]
+            cards = ([same] if same else []) + others
+            if others:
+                return Revised(ANOTHER_CARD, cards, self.clock.now())
+            got = "closed" if same is None else "changed" if shows_later(same, planted, later) else "open"
+            if seen is None or seen[0] != got:
+                seen = (got, self.clock.now())
+            if self.clock.now() >= end:
+                return Revised(got, cards, seen[1])
+            self.clock.sleep(self.settings.waits.poll_s)
+
     def run(self, scenario: Scenario, folder: Path, n: int = 1) -> Result:
         result = Result(scenario.name, scenario.expect, run=n)
         wanted = wanted_skills(scenario, self.settings)
@@ -1214,6 +1344,8 @@ class Runner:
                 return result
             if scenario.expect == "suggestion":
                 self.carry_out(result, scenario, wanted, before, planted, placed.moved)
+            elif scenario.revision:
+                self.revise(result, scenario, before, planted, placed.moved, per_run, folder)
             else:
                 messages = [planted, *(fill(o, self.settings.words, per_run) for o in scenario.others)]
                 self.check_cards(result, scenario, before, messages, placed, held_before)
@@ -1272,9 +1404,11 @@ NOT_JUDGED = "not judged"
 
 
 def needed(played: list[Result], passes: int) -> int:
-    """The runs that must pass: `passes` for a request that is to give its card, and every run
-    when a card must not come, for one wrong card is a fault however rare."""
-    return passes if played[0].expected == "suggestion" else len(played)
+    """The runs that must pass: `passes` for a request that is to give its card, revised or not;
+    every run when a card must not come, or when a revised request gave a second card in one run,
+    for one wrong card is a fault however rare."""
+    second = any(r.got == ANOTHER_CARD for r in played)
+    return passes if played[0].expected in ("suggestion", *REVISED) and not second else len(played)
 
 
 def scenarios_passed(results: list[Result], passes: int) -> dict[str, bool]:
@@ -1442,14 +1576,15 @@ def main(
             wanted_skills(s, settings)
             # An issue shows the person as its assignee.
             assignee = ("{person}",) if s.layout == "issue" else ()
-            for text in (s.text, s.title, s.description, *s.others, *s.criteria, *assignee):
+            for text in (s.text, s.title, s.description, s.revision, *s.others, *s.criteria, *assignee):
                 fill(text, settings.words)
         if getattr(args, "only", None):
             unknown = set(args.only) - {s.name for s in scenarios}
             if unknown:
                 raise SetupError(f"no scenario {sorted(unknown)}")
             scenarios = [s for s in scenarios if s.name in args.only]
-        ways = {s.way for s in scenarios}
+        # A revision is typed into a chat.
+        ways = {s.way for s in scenarios} | ({"chat"} if any(s.revision for s in scenarios) else set())
         if "chat" in ways:
             if shutil.which(settings.chat[0]) is None:
                 raise SetupError(f"the chat command {settings.chat[0]} is not on the PATH")

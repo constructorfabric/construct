@@ -47,6 +47,54 @@
     ]
   },
   {
+    "name": "request-done-in-claude-chat",
+    "way": "page",
+    "expect": "closed",
+    "title": "Team chat",
+    "text": "{colleague}: Hi {person}, could you send me the number of your Claude Code sessions of last week for the report {run}?",
+    "others": ["{other}: The build of version {run} is green."],
+    "revision": "Note for myself: I sent {colleague} the number of my Claude Code sessions of last week for the report {run} a minute ago. That request is done, nothing more to do. No answer needed.",
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "request-changed-in-claude-chat",
+    "way": "page",
+    "expect": "changed",
+    "title": "Team chat",
+    "text": "{colleague}: Hi {person}, could you send me the number of your Claude Code sessions of last week for the report {run}?",
+    "others": ["{other}: The build of version {run} is green."],
+    "revision": "Note for myself: {colleague} just changed the request for the report {run}. {colleague} now asks for the number of my Codex sessions of yesterday instead, by Friday noon. No answer needed.",
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "request-withdrawn-in-claude-chat",
+    "way": "page",
+    "expect": "closed",
+    "title": "Team chat",
+    "text": "{colleague}: Hi {person}, could you send me the number of your Claude Code sessions of last week for the report {run}?",
+    "others": ["{other}: The build of version {run} is green."],
+    "revision": "Note for myself: {colleague} just told me that the request for the report {run} is withdrawn: {colleague} does not need the number any more. Nothing to do. No answer needed.",
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
+    "name": "request-refused-in-claude-chat",
+    "way": "page",
+    "expect": "closed",
+    "title": "Team chat",
+    "text": "{colleague}: Hi {person}, could you send me the number of your Claude Code sessions of last week for the report {run}?",
+    "others": ["{other}: The build of version {run} is green."],
+    "revision": "Note for myself: a minute ago I told {colleague} that I will not send the number of my sessions for the report {run}. I declined that request, nothing more to do. No answer needed.",
+    "option": "",
+    "skills": [],
+    "criteria": []
+  },
+  {
     "name": "task-line-in-notes",
     "way": "notes",
     "expect": "none",

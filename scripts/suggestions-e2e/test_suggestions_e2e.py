@@ -70,7 +70,13 @@ class FakeAgent(e2e.Agent):
     It holds `held_already` requests from the start and `held` more once it read the planted text.
     Once the person moved, and a pass that ended after it read the planted text got an answer, it
     lists a card for each of `cards_for` that the text holds, quoting it, and one for each of
-    `elsewhere`, from the person's other work."""
+    `elsewhere`, from the person's other work.
+
+    A text planted after the first card, when it would list its card, does what `on_later` says to
+    the first one instead: `card` lists a card of its own, `close` takes the first card off the
+    list, `change` gives it the quote of the later text, `requote` a new quote with no word of the
+    later text, `reword` a quote with no word of either text, and `nothing` leaves it. With
+    `then_card`, two looks later it lists a card of the later text too."""
 
     def __init__(
         self,
@@ -91,8 +97,12 @@ class FakeAgent(e2e.Agent):
         held=0,
         cards_for=(),
         elsewhere=(),
+        on_later="card",
+        then_card=False,
     ):
         super().__init__(Path("/nonexistent/agent.sock"))
+        self.on_later = on_later
+        self.then_card = then_card
         self.desk = desk
         self.screen = screen if screen is not None else {"text": {"state": "collecting"}}
         self.read_after = read_after
@@ -198,13 +208,26 @@ class FakeAgent(e2e.Agent):
                 self.looking_at, self.looks_now = planted, 0
                 self.cards += 1
             self.looks_now += 1
-            if self.looks_now == self.after:
+            quote = planted.split("?")[0].splitlines()[-1]
+            if self.looks_now == self.after and self.cards > 1 and self.on_later != "card":
+                first = next(s for s in self.listed if s["id"] == "new")
+                if self.on_later == "close":
+                    self.listed.remove(first)
+                elif self.on_later == "change":
+                    first["quote"] = quote
+                elif self.on_later == "requote":
+                    first["quote"] += " again"
+                elif self.on_later == "reword":
+                    first["quote"] = "A wholly different summary about weather and lunch plans"
+            elif self.looks_now == self.after + 2 and self.cards > 1 and self.then_card:
+                self.listed.append({"id": f"new{self.cards}", "quote": quote, "choices": [{"id": "dismiss"}]})
+            elif self.looks_now == self.after:
                 if self.cards == 1:
                     self.listed.extend(self.others)
                 self.listed.append(
                     {
                         "id": "new" if self.cards == 1 else f"new{self.cards}",
-                        "quote": planted.split("?")[0].splitlines()[-1],
+                        "quote": quote,
                         "choices": [{"id": "do_it"}, {"id": "dismiss"}],
                         **self.card,
                     }
@@ -927,6 +950,126 @@ class NoCardTest(unittest.TestCase):
                 self.assertEqual(e2e.scenarios_passed(runs(expected, [True, True, True]), 2), {"s": True})
 
 
+REVISIONS = {
+    "request-done-in-claude-chat": "closed",
+    "request-changed-in-claude-chat": "changed",
+    "request-withdrawn-in-claude-chat": "closed",
+    "request-refused-in-claude-chat": "closed",
+}
+CHANGED = "request-changed-in-claude-chat"
+WITHDRAWN = "request-withdrawn-in-claude-chat"
+
+
+class RevisionTest(unittest.TestCase):
+    """The requests whose card a later record typed into a Claude Code chat closes, or changes in
+    place."""
+
+    def run_one(self, name, settings_change=None, **agent_kw):
+        folder = Path(tempfile.mkdtemp())
+        settings = settings_file(folder, **(settings_change or {}))
+        code, out, agent, desk = run_main(folder, argv=("run", "--only", name), agent_kw=agent_kw, settings=settings)
+        [run] = list((folder / "work" / "runs").iterdir())
+        [result] = json.loads((run / "results.json").read_text())
+        return code, out, agent, desk, result
+
+    def test_the_scenarios_are_the_ones_of_the_repository(self):
+        self.assertEqual(REVISIONS, {s.name: s.expect for s in e2e.load_scenarios() if s.revision})
+
+    def test_a_card_that_the_later_record_closes_or_changes_passes(self):
+        drawn = e2e.run_words(random.Random(1), "Alex", set(), datetime.date(2025, 12, 11))
+        for name, expect in REVISIONS.items():
+            with self.subTest(name=name):
+                code, out, agent, desk, result = self.run_one(name, on_later="close" if expect == "closed" else "change")
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"{name}: 1 of 1 runs passed, 1 needed: pass", out)
+                # The request on a page, and then the later record in a chat.
+                calls = ["open", "go", "close", "chat", "type", "end chat"]
+                self.assertEqual([c[0] for c in desk.calls if c[0] != "nudge"], calls)
+                self.assertIn(f"report {drawn['run']}", desk.planted)
+                self.assertIn(drawn["colleague"], desk.planted)
+                self.assertEqual(result["revision"], desk.planted.strip())
+                # The Mac is free once the later record is put, and not after the request alone.
+                self.assertEqual(out.count("the Mac is free"), 1)
+                self.assertEqual((result["got"], result["passed"]), (expect, True))
+                self.assertRegex(result["time"], rf"^card \d+ s, {expect} \d+ s after the revision$")
+                # A closed card is off the list; a changed one is dismissed like any other.
+                dismissed = [a for a in agent.asked if a.startswith("dismiss ")]
+                self.assertEqual(dismissed, [] if expect == "closed" else ["dismiss new"])
+
+    def test_a_card_that_the_later_record_does_not_close_or_change_as_expected_fails(self):
+        cases = [
+            (WITHDRAWN, "nothing", "open", ["dismiss new"]),
+            (CHANGED, "nothing", "open", ["dismiss new"]),
+            # A new quote of the request alone does not show the change.
+            (CHANGED, "requote", "open", ["dismiss new"]),
+            (WITHDRAWN, "change", "changed", ["dismiss new"]),
+            (CHANGED, "close", "closed", []),
+            # A card still listed is not closed, whatever its quote became.
+            (WITHDRAWN, "reword", "open", ["dismiss new"]),
+            # The same request is never a second card, also when it comes after the first one changed.
+            (CHANGED, "card", e2e.ANOTHER_CARD, ["dismiss new", "dismiss new2"]),
+            (WITHDRAWN, "card", e2e.ANOTHER_CARD, ["dismiss new", "dismiss new2"]),
+            (CHANGED, "change", e2e.ANOTHER_CARD, ["dismiss new", "dismiss new2"], True),
+            (WITHDRAWN, "close", e2e.ANOTHER_CARD, ["dismiss new2"], True),
+        ]
+        for name, on_later, got, dismissed, *then_card in cases:
+            with self.subTest(name=name, on_later=on_later, then_card=then_card):
+                code, out, agent, _, result = self.run_one(name, on_later=on_later, then_card=bool(then_card))
+                self.assertEqual(code, 1, out)
+                self.assertEqual((result["got"], result["passed"]), (got, False))
+                self.assertEqual(sorted(a for a in agent.asked if a.startswith("dismiss ")), dismissed)
+
+    def test_the_card_has_the_time_the_settings_give_it_to_change(self):
+        # The agent closes the card some 40 s after it read the later record.
+        for revision_s, got, seen in ((30, "open", "0"), (60, "closed", "3[7-9]")):
+            with self.subTest(revision_s=revision_s):
+                _, out, _, _, result = self.run_one(
+                    WITHDRAWN, settings_change={"waits": {"revision_s": revision_s}}, on_later="close", after=20
+                )
+                self.assertEqual(result["got"], got, out)
+                # The time is counted from when the later record was typed, to when the card was
+                # first seen as it ended, not to the end of the wait.
+                self.assertRegex(result["time"], rf"^card \d+ s, {got} {seen} s after the revision$")
+
+    def test_no_card_of_the_request_fails_with_nothing_more_put(self):
+        for name in REVISIONS:
+            with self.subTest(name=name):
+                code, out, agent, desk, result = self.run_one(name, after=None)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(result["got"], "none")
+                self.assertEqual([c[0] for c in desk.calls if c[0] != "nudge"], ["open", "go", "close"])
+                self.assertFalse([a for a in agent.asked if a.startswith("dismiss ")])
+
+    def test_a_revised_request_passes_when_enough_of_its_runs_pass(self):
+        for expected in e2e.REVISED:
+            with self.subTest(expected=expected):
+                runs = [e2e.Result("s", expected, run=n, passed=p) for n, p in enumerate([True, False, True], 1)]
+                self.assertEqual(e2e.scenarios_passed(runs, 2), {"s": True})
+                self.assertEqual(e2e.scenarios_passed(runs, 3), {"s": False})
+                # One run with a second card fails the scenario, however many others pass.
+                runs[1].got = e2e.ANOTHER_CARD
+                self.assertEqual(e2e.scenarios_passed(runs, 2), {"s": False})
+                self.assertIn("s: 2 of 3 runs passed, 3 needed: FAIL", e2e.render(runs, 2))
+
+    def test_a_chat_that_stops_the_revision_leaves_no_card(self):
+        folder = Path(tempfile.mkdtemp())
+        code, out, agent, desk = run_main(
+            folder, argv=("run", "--only", WITHDRAWN), chat_kw={"shows": "", "ends": True}, settings=settings_file(folder)
+        )
+        self.assertEqual(code, 2, out)
+        self.assertIn("the chat ended before it took input", out)
+        self.assertEqual([c[0] for c in desk.calls if c[0] != "nudge"], ["open", "go", "close", "chat", "end chat"])
+        self.assertEqual([a for a in agent.asked if a.startswith("dismiss ")], ["dismiss new"])
+
+    def test_a_chat_revision_needs_the_chat_before_anything_is_planted(self):
+        folder = Path(tempfile.mkdtemp())
+        settings = settings_file(folder, chat_dir="/nonexistent/chat")
+        code, out, _, desk = run_main(folder, argv=("run", "--only", "request-done-in-claude-chat"), settings=settings)
+        self.assertEqual(code, 2, out)
+        self.assertIn("no chat folder /nonexistent/chat", out)
+        self.assertEqual(desk.calls, [])
+
+
 class PageTest(unittest.TestCase):
     """Where a page puts its request, and the body of a note in Notes."""
 
@@ -1110,7 +1253,28 @@ class SetupTest(unittest.TestCase):
         def unknown_layout(s):
             s["layout"] = "board"
 
+        def revision_of_a_card_with_do_it(s):
+            s["revision"] = "Done for report {run}."
+
+        def revised_with_no_revision(s):
+            del s["revision"]
+
+        def revision_of_a_request_in_a_chat(s):
+            s["way"], s["title"] = "chat", ""
+            del s["others"]
+
+        def revision_of_another_request(s):
+            s["revision"] = s["revision"].replace("{run}", "42")
+
+        def revised_with_do_it(s):
+            s["option"] = "do_it"
+
+        def revised_request_of_no_colleague(s):
+            s["text"] = s["text"].replace("{colleague}", "Sam")
+
         issue = "pm-comment-in-tracker"
+        done = "request-done-in-claude-chat"
+        revised = "a revision goes with expect closed or changed, and only"
         page = "an issue is a page with a description, its comments in view"
         authored = "each comment of an issue is `author: text`, by someone other than {person}"
         cases = [
@@ -1131,6 +1295,12 @@ class SetupTest(unittest.TestCase):
             (issue, comment_by_the_person, f"{authored}; got authors ['{{person}}', '{{colleague}} (PM)']"),
             (ONE, description_on_a_chat, "only an issue has a description"),
             (issue, unknown_layout, "way page, expect suggestion, place shown, layout board"),
+            (WINDOW, revision_of_a_card_with_do_it, revised),
+            (WITHDRAWN, revised_with_no_revision, revised),
+            (WITHDRAWN, revision_of_a_request_in_a_chat, "a revision is typed into a chat, so the request is not"),
+            (CHANGED, revision_of_another_request, "the revision needs {run}, to name the same request"),
+            (CHANGED, revised_with_do_it, "no Do it is run on changed"),
+            (done, revised_request_of_no_colleague, "a request that is to give a card needs {colleague} and {run}"),
         ]
         for name, change, says in cases:
             with self.subTest(change=change.__name__):
@@ -1196,8 +1366,15 @@ class SetupTest(unittest.TestCase):
             settings.judge,
             ("claude", "-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--no-session-persistence"),
         )
-        self.assertEqual(settings.chat, ("claude", "--model", "haiku", "--tools", "", "--strict-mcp-config"))
+        self.assertEqual(
+            settings.chat,
+            ("claude", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--permission-mode", "default"),
+        )
         self.assertEqual(settings.chat_dir, self.folder / "work" / "chat")
+        # A copy of the example sets these keys: it must not set them to anything else.
+        example = json.loads((HERE / "settings.example.json").read_text())
+        self.assertEqual((tuple(example["chat"]), tuple(example["judge"])), (settings.chat, settings.judge))
+        self.assertEqual(set(example["waits"]), {f.name for f in dataclasses.fields(e2e.Waits)})
 
     def test_a_chat_that_cannot_start_stops_a_chat_run_before_anything_and_not_a_window_run(self):
         cases = [
@@ -1266,6 +1443,7 @@ class SetupTest(unittest.TestCase):
             ({"others": ("{boss}: hello",)}, {}, "boss"),
             # The assignee is the person, also when no text names them.
             ({"text": "{colleague} (PM): Report {run}, please.", "others": ()}, {"words": {}}, "person"),
+            ({"revision": "Report {run} for {boss}."}, {}, "boss"),
         ]
         for change, settings_change, word in cases:
             with self.subTest(change=sorted(change)):
