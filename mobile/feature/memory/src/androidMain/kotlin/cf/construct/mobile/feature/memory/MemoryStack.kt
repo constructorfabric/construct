@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
@@ -44,6 +46,9 @@ internal fun MemoryStack(
     content: @Composable (List<ThingPage>) -> Unit,
 ) {
     val path = pages.map { it.id }
+    // The pages open now: a gesture cancelled after they changed (a sync forgot a thing) goes back to these, not to
+    // the ones open when it began.
+    val open by rememberUpdatedState(path)
     val stack = remember { SeekableTransitionState(path) }
     val scope = rememberCoroutineScope()
     val saved = rememberSaveableStateHolder()
@@ -64,7 +69,7 @@ internal fun MemoryStack(
             gesture.collect { stack.seekTo(it.progress, under) }
             onBack()
         } catch (cancelled: CancellationException) {
-            scope.launch { stack.animateTo(path) }
+            scope.launch { stack.animateTo(open) }
             throw cancelled
         }
     }

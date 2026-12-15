@@ -60,9 +60,10 @@ class MemoryPageTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val theme = InstrumentationRegistry.getArguments().getString("memoryTheme")
 
+    private lateinit var holder: MemoryHolder
+
     private fun show(onAsk: (String) -> Unit = {}) {
         val construct = FakeConstruct(scope).apply { useExampleProfile() }
-        lateinit var holder: MemoryHolder
         compose.runOnUiThread { holder = MemoryHolder(construct, scope, { SyncRecord() }) }
         compose.setContent {
             ConstructTheme {
@@ -256,6 +257,29 @@ class MemoryPageTest {
         compose.runOnUiThread { dispatcher.onBackPressed() }
         waitForText("Projects · 9")
         waitForNoText("Ask Construct")
+    }
+
+    @Test
+    fun aBackGestureCancelledAfterThePageClosedShowsThePageUnder() {
+        openTheProject()
+        scrollTo("Who is working on what")
+        compose.onNodeWithText("Daniel Kim").performClick()
+        waitForText("Backend engineer")
+        val dispatcher = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(GESTURE_X, 0f, HALF, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+
+        // The page closes while the gesture is held (as when a sync forgets the thing), then the gesture is cancelled:
+        // the stack follows the holder, not the pages it had when the gesture began.
+        compose.runOnUiThread { holder.back() }
+        compose.waitForIdle()
+        compose.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+
+        waitForNoText("Backend engineer")
+        compose.onNodeWithText("Daniel Kim").assertIsDisplayed()
     }
 
     @Test
