@@ -6,12 +6,15 @@ import SwiftUI
 /// count what is overdue while another page is shown.
 struct MemoryPage: View {
     @ObservedObject var model: MemoryModel
+    /// Whether the Memory tab is the one shown: choosing it reads Memory again. The holder reads when it starts, and
+    /// closing a thing's page over the list does not read again.
+    let active: Bool
     let openSettings: () -> Void
     let ask: (String) -> Void
 
     var body: some View {
         MemoryScreen(state: model.state, actions: model.actions(openSettings: openSettings, ask: ask))
-            .onAppear(perform: model.refresh)
+            .onChange(of: active) { if $0 { model.refresh() } }
     }
 }
 
@@ -41,8 +44,9 @@ final class MemoryModel: ObservableObject {
     private var counting: AnyCancellable?
     private var routing: AnyCancellable?
 
-    init(construct: Construct, copy: CopyStore) {
-        holder = MemoryHolder(construct: construct, scope: scope, record: { copy.syncRecord() })
+    /// `record` reads the copy's sync record: the computer's zone and whether it has sent a Time tracker.
+    init(construct: Construct, record: @escaping () -> SyncRecord) {
+        holder = MemoryHolder(construct: construct, scope: scope, record: record)
         state = FlowState(holder.state)
         counting = state.$value
             .map { Int($0.overdue) }
@@ -70,11 +74,16 @@ final class MemoryModel: ObservableObject {
     }
 
     /// The path the navigation stack reads and changes: going back, with the bar's button, a swipe or the button's
-    /// menu, keeps the pages under the one left open and closes the rest. Only the holder opens a page.
+    /// menu, keeps the pages under the one left open and closes the rest. Only the holder opens a page. The path
+    /// changes at once, before the holder's next state comes, so the stack never reads back the page it closed.
     var navigation: Binding<[ThingRoute]> {
         Binding(
             get: { self.path },
-            set: { [holder] in holder.backTo(depth: Int32($0.count)) }
+            set: { [weak self] kept in
+                guard let self, kept.count < self.path.count else { return }
+                self.path = Array(self.path.prefix(kept.count))
+                self.holder.backTo(depth: Int32(kept.count))
+            }
         )
     }
 

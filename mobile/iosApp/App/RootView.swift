@@ -29,7 +29,10 @@ struct RootView: View {
         ))
         // The shell keeps the Suggestions page, so the count on the lightbulb is there before the page is opened.
         _suggestions = StateObject(wrappedValue: SuggestionsModel(construct: composition.construct))
-        _memory = StateObject(wrappedValue: MemoryModel(construct: composition.construct, copy: composition.copy))
+        _memory = StateObject(wrappedValue: MemoryModel(
+            construct: composition.construct,
+            record: { [copy = composition.copy] in copy.syncRecord() }
+        ))
         ConstructTheme.styleNavigationBar()
     }
 
@@ -107,6 +110,7 @@ struct RootView: View {
             case .memory:
                 MemoryPage(
                     model: memory,
+                    active: selected == .memory,
                     openSettings: { selected = .settings },
                     ask: { name in
                         ask = ChatAsk(about: name)
