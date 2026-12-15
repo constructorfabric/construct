@@ -26,6 +26,7 @@ function start(platform: NodeJS.Platform, first: SettingsResult, hold?: Promise<
     },
     changed: () => calls.push('changed'),
     open: () => calls.push('open'),
+    choose: () => calls.push('choose'),
     quit: () => calls.push('quit'),
   });
   const tray = made.trays.at(-1) as StandInTray;
@@ -116,11 +117,11 @@ describe('startCollectionTray', () => {
     started.stop();
   });
 
-  it('opens the window to choose before the first-start question is answered', async () => {
+  it('opens the window at the question before the first-start question is answered', async () => {
     const { started, calls, item, ready } = start('darwin', settingsResult(false, false));
     await ready('Construct Browser: Not collecting until you choose what to collect');
     item('Choose what to collect…')?.click?.();
-    expect(calls).toEqual(['open']);
+    expect(calls).toEqual(['choose']);
     started.stop();
   });
 

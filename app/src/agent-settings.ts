@@ -185,6 +185,8 @@ export interface ModelSettingsApi {
   readonly answerCollection: (answer: CollectionAnswer) => Promise<SettingsResult>;
   /** Calls `listener` when the menu bar icon paused or resumed collection; returns the way to stop listening. */
   readonly onCollectionChanged: (listener: () => void) => () => void;
+  /** Calls `listener` when the menu bar icon was asked to choose what to collect; returns the way to stop listening. */
+  readonly onChooseCollection: (listener: () => void) => () => void;
 }
 
 export const SETTINGS_GET_CHANNEL = 'settings:get';
@@ -198,6 +200,7 @@ export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
 export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
 export const SETTINGS_COLLECTION_CHANGED_CHANNEL = 'settings:collection-changed';
+export const SETTINGS_CHOOSE_COLLECTION_CHANNEL = 'settings:choose-collection';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';

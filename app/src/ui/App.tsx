@@ -262,6 +262,18 @@ export function App(): ReactNode {
       setChatMode('page');
     }
   }, [onboardingUp]);
+  // Choose what to collect, in the menu bar icon's menu, shows the question wherever the window was.
+  const showQuestion = useRef<() => void>(() => undefined);
+  showQuestion.current = () => {
+    showChat('page');
+  };
+  useEffect(
+    () =>
+      window.constructAgent.onChooseCollection(() => {
+        showQuestion.current();
+      }),
+    [],
+  );
   const openMemory = (): void => {
     consent.done();
     openPage('memory');
