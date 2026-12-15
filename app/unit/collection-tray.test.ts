@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { TrayModel, trayProblems, trayState, trayView, trayWanted } from '../src/collection-tray';
 import type { TrayInput, TrayProblem, TrayView } from '../src/collection-tray';
-import type { SettingsResult } from '../src/agent-settings';
+import type { CollectionInput, SettingsResult } from '../src/agent-settings';
+import type { SetupResult } from '../src/dashboard-setup-protocol';
+import { nextMidnight } from '../src/resume-label';
 import type { AgentStatus } from '../src/agent-status';
 import type { GrantName } from '../src/screen-grants';
 import { refusedSettings as refused, settingsResult as settings } from './settings-result';
@@ -377,35 +379,54 @@ describe('trayView first read and today', () => {
 });
 
 describe('TrayModel', () => {
+  const stopped: AgentStatus = { state: 'stopped', reason: 'no socket', startAtLogin: 'unknown' };
+
   function model(
     read: () => Promise<SettingsResult>,
-    save: (enabled: boolean) => Promise<SettingsResult> = () => Promise.resolve(refused),
+    save: (input: CollectionInput) => Promise<SettingsResult> = () => Promise.resolve(refused),
+    more: {
+      readStatus?: () => Promise<AgentStatus>;
+      readSetup?: () => Promise<SetupResult>;
+      readToday?: () => Promise<number | null>;
+    } = {},
   ) {
     const views: TrayView[] = [];
-    const saves: boolean[] = [];
+    const saves: CollectionInput[] = [];
     let changed = 0;
     const tray = new TrayModel({
       read,
-      save: (enabled) => {
-        saves.push(enabled);
-        return save(enabled);
+      readStatus: more.readStatus ?? (() => Promise.resolve(running())),
+      readSetup: more.readSetup ?? (() => Promise.resolve({ ok: false, error: 'none' })),
+      readToday: more.readToday ?? (() => Promise.resolve(null)),
+      save: (input) => {
+        saves.push(input);
+        return save(input);
       },
       render: (view) => views.push(view),
       changed: () => {
         changed += 1;
       },
+      now: () => now,
     });
     return { tray, views, saves, changed: () => changed };
   }
 
-  it('pauses collection that is on, and tells the window', async () => {
+  const withResume = (resumeAt?: number): SettingsResult => {
+    const base = settings(false);
+    return {
+      ...base,
+      collection: { ...base.collection, ...(resumeAt !== undefined && { resumeAt }) },
+    };
+  };
+
+  it('pauses collection that is on until resumed, and tells the window', async () => {
     const { tray, views, saves, changed } = model(
       () => Promise.resolve(settings(true)),
       () => Promise.resolve(settings(false)),
     );
     await tray.refresh();
-    await tray.switchTo(false);
-    expect(saves).toEqual([false]);
+    await tray.pause('indefinitely');
+    expect(saves).toEqual([{ enabled: false }]);
     expect(tray.state).toBe('paused');
     expect(changed()).toBe(1);
     expect(views.map((view) => labels(view)[1])).toEqual([
@@ -415,14 +436,46 @@ describe('TrayModel', () => {
     ]);
   });
 
-  it('resumes collection that is paused', async () => {
+  it('pauses for an hour from now', async () => {
     const { tray, saves } = model(
-      () => Promise.resolve(settings(false)),
+      () => Promise.resolve(settings(true)),
+      () => Promise.resolve(withResume(now.getTime() + 3_600_000)),
+    );
+    await tray.refresh();
+    await tray.pause('hour');
+    expect(saves).toEqual([{ enabled: false, resumeAt: new Date(2026, 11, 15, 15, 0).getTime() }]);
+    expect(tray.state).toBe('paused');
+  });
+
+  it('pauses until the next midnight', async () => {
+    const { tray, saves } = model(
+      () => Promise.resolve(settings(true)),
+      () => Promise.resolve(withResume(nextMidnight(now))),
+    );
+    await tray.refresh();
+    await tray.pause('tomorrow');
+    expect(saves).toEqual([{ enabled: false, resumeAt: nextMidnight(now) }]);
+  });
+
+  it('changes a timed pause to one until resumed', async () => {
+    const { tray, saves } = model(
+      () => Promise.resolve(withResume(now.getTime() + 3_600_000)),
+      () => Promise.resolve(withResume()),
+    );
+    await tray.refresh();
+    await tray.pause('indefinitely');
+    expect(saves).toEqual([{ enabled: false }]);
+  });
+
+  it('resumes collection that is paused, or is resuming', async () => {
+    const { tray, saves } = model(
+      () => Promise.resolve(withResume(now.getTime() - 1000)),
       () => Promise.resolve(settings(true)),
     );
     await tray.refresh();
-    await tray.switchTo(true);
-    expect(saves).toEqual([true]);
+    expect(tray.state).toBe('resuming');
+    await tray.resume();
+    expect(saves).toEqual([{ enabled: true }]);
     expect(tray.state).toBe('on');
   });
 
@@ -431,15 +484,22 @@ describe('TrayModel', () => {
     const { tray, saves } = model(() => Promise.resolve(settings(true)));
     await tray.refresh();
     tray.seen(settings(false));
-    await tray.switchTo(false);
+    await tray.pause('hour');
+    await tray.pause('indefinitely');
+    expect(saves).toEqual([
+      { enabled: false, resumeAt: now.getTime() + 3_600_000 },
+      { enabled: false },
+    ]);
+    saves.length = 0;
+    tray.seen(settings(true));
+    await tray.resume();
     expect(saves).toEqual([]);
-    expect(tray.state).toBe('paused');
   });
 
   it('keeps the state and shows the error when the agent refuses the change', async () => {
     const { tray, views, changed } = model(() => Promise.resolve(settings(true)));
     await tray.refresh();
-    await tray.switchTo(false);
+    await tray.pause('indefinitely');
     expect(tray.state).toBe('on');
     expect(changed()).toBe(0);
     expect(labels(views.at(-1) as TrayView)[1]).toBe(
@@ -453,8 +513,8 @@ describe('TrayModel', () => {
   ])('switches nothing %s', async (_when, read) => {
     const { tray, saves } = model(() => Promise.resolve(read));
     await tray.refresh();
-    await tray.switchTo(true);
-    await tray.switchTo(false);
+    await tray.resume();
+    await tray.pause('indefinitely');
     expect(saves).toEqual([]);
   });
 
@@ -465,11 +525,11 @@ describe('TrayModel', () => {
       () => reply.promise,
     );
     await tray.refresh();
-    const first = tray.switchTo(false);
-    await tray.switchTo(false);
+    const first = tray.pause('indefinitely');
+    await tray.pause('indefinitely');
     reply.settle(settings(false));
     await first;
-    expect(saves).toEqual([false]);
+    expect(saves).toEqual([{ enabled: false }]);
   });
 
   it('drops a read that started before a change the window made', async () => {
@@ -493,7 +553,7 @@ describe('TrayModel', () => {
     await first;
     read = later<SettingsResult>();
     const stale = tray.refresh();
-    await tray.switchTo(false);
+    await tray.pause('indefinitely');
     read.settle(settings(true));
     await stale;
     expect(tray.state).toBe('paused');
@@ -511,5 +571,72 @@ describe('TrayModel', () => {
     await tray.refresh();
     await tray.refresh();
     expect(views).toHaveLength(1);
+  });
+
+  it('a status read that fails shows the agent problem', async () => {
+    const { tray, views } = model(() => Promise.resolve(settings(true)), undefined, {
+      readStatus: () => Promise.reject(new Error('boom')),
+    });
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView).slice(0, 3)).toEqual([
+      '(Collecting)',
+      '(The agent does not answer)',
+      'Open Status',
+    ]);
+  });
+
+  it('a status of an agent that is not running shows the agent problem', async () => {
+    const { tray, views } = model(() => Promise.resolve(settings(true)), undefined, {
+      readStatus: () => Promise.resolve(stopped),
+    });
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView)).toContain('(The agent does not answer)');
+  });
+
+  it('shows the progress of the first read', async () => {
+    const { tray, views } = model(() => Promise.resolve(settings(true)), undefined, {
+      readSetup: () =>
+        Promise.resolve({
+          ok: true,
+          status: {
+            state: 'reading_and_building',
+            sessions: 0,
+            textBytes: 0,
+            sent: 0,
+            received: 0,
+          },
+        } as unknown as SetupResult),
+    });
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView).some((label) => label.startsWith('(Reading'))).toBe(
+      true,
+    );
+  });
+
+  it('shows today from its own read', async () => {
+    const { tray, views } = model(() => Promise.resolve(settings(true)), undefined, {
+      readToday: () => Promise.resolve(95),
+    });
+    await tray.refresh();
+    expect(labels(views.at(-1) as TrayView).some((label) => label.startsWith('Today'))).toBe(false);
+    await tray.refreshToday();
+    expect(labels(views.at(-1) as TrayView).some((label) => label.startsWith('Today'))).toBe(true);
+  });
+
+  it('tells the window when a refresh finds collection back on by itself', async () => {
+    let next = withResume(now.getTime() - 1000);
+    const { tray, changed } = model(() => Promise.resolve(next));
+    await tray.refresh();
+    expect(changed()).toBe(0);
+    next = settings(true);
+    await tray.refresh();
+    expect(changed()).toBe(1);
+  });
+
+  it('does not tell the window when a refresh finds nothing changed', async () => {
+    const { tray, changed } = model(() => Promise.resolve(withResume(now.getTime() + 1000)));
+    await tray.refresh();
+    await tray.refresh();
+    expect(changed()).toBe(0);
   });
 });

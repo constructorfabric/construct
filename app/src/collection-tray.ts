@@ -1,8 +1,8 @@
 import { TEST_RUN_VARIABLE } from './agent-service';
-import type { LoadedSettings, SettingsResult } from './agent-settings';
+import type { CollectionInput, LoadedSettings, SettingsResult } from './agent-settings';
 import type { AgentStatus } from './agent-status';
 import { isRunning, setupProgress } from './dashboard-setup-protocol';
-import type { SetupState, SetupStatus } from './dashboard-setup-protocol';
+import type { SetupResult, SetupState, SetupStatus } from './dashboard-setup-protocol';
 import { nextMidnight, resumeLabel, resumeReason } from './resume-label';
 import { t } from './translation';
 import { connectorName } from './ui/connector-name';
@@ -276,14 +276,25 @@ function pauseMenu(busy: boolean, inEffect: 'pause-hour' | 'pause-tomorrow' | nu
 export interface TrayModelDeps {
   /** Reads the settings from the agent; a failure comes back as a result, never thrown. */
   readonly read: () => Promise<SettingsResult>;
-  /** Switches all collection, as the switch in Settings does. */
-  readonly save: (enabled: boolean) => Promise<SettingsResult>;
+  /** Reads the status of the agent; a failure may be thrown, and shows as the agent not answering. */
+  readonly readStatus: () => Promise<AgentStatus>;
+  /** Reads the dashboard setup's status, for the progress of the first read. */
+  readonly readSetup: () => Promise<SetupResult>;
+  /** Reads the minutes My tracker shows for today; `null` when not known. */
+  readonly readToday: () => Promise<number | null>;
+  /** Changes collection, as the switch in Settings does. */
+  readonly save: (input: CollectionInput) => Promise<SettingsResult>;
   readonly render: (view: TrayView) => void;
   /** The time now; the clock of the system when not given. */
   readonly now?: () => Date;
-  /** Tells the window that the menu changed collection, so a page that shows it reads it again. */
+  /** Tells the window that collection changed, so a page that shows it reads it again. */
   readonly changed: () => void;
 }
+
+/** What the status is taken for while it cannot be read. */
+const notAnswering: AgentStatus = { state: 'unknown', reason: '', startAtLogin: 'unknown' };
+
+const hourMs = 60 * 60 * 1000;
 
 /**
  * The state behind the menu bar icon. It is read from the agent now and then, taken from the
@@ -293,6 +304,9 @@ export interface TrayModelDeps {
  */
 export class TrayModel {
   private settings: SettingsResult | null = null;
+  private status: AgentStatus | null = null;
+  private setup: SetupStatus | null = null;
+  private todayMinutes: number | null = null;
   private busy = false;
   private error: string | null = null;
   /** Counts the changes; a read keeps the count it started with. */
@@ -309,17 +323,34 @@ export class TrayModel {
     return trayState(this.settings, this.now());
   }
 
-  /** Reads the settings again; while a change is on its way there is nothing to read. */
+  /** Reads the settings, the status and the setup again; while a change is on its way there is nothing to read. */
   async refresh(): Promise<void> {
     if (this.busy) {
       return;
     }
     const started = this.changes;
-    const settings = await this.deps.read();
+    const [settings, status, setup] = await Promise.all([
+      this.deps.read(),
+      this.deps.readStatus().catch(() => notAnswering),
+      this.deps.readSetup().catch((): SetupResult => ({ ok: false, error: '' })),
+    ]);
     if (started !== this.changes) {
       return;
     }
+    const before = this.settings;
     this.settings = settings;
+    this.status = status;
+    this.setup = setup.ok ? setup.status : null;
+    this.render();
+    // The agent resumed by itself, or a change came from elsewhere: an open Settings page is stale.
+    if (before?.ok && settings.ok && collectionMoved(before, settings)) {
+      this.deps.changed();
+    }
+  }
+
+  /** Reads today's tracked time, which is slower than the rest and goes on its own schedule. */
+  async refreshToday(): Promise<void> {
+    this.todayMinutes = await this.deps.readToday().catch(() => null);
     this.render();
   }
 
@@ -332,19 +363,43 @@ export class TrayModel {
   }
 
   /**
-   * Turns collection on or off, as the item clicked says. Nothing goes out while a change is on
-   * its way, when collection is already so (the state moved while the menu was open), or when it
-   * cannot be switched from here (not answered, or not known).
+   * Pauses collection for an hour, until the next midnight, or until it is resumed. Nothing goes
+   * out while a change is on its way, or when collection is neither on nor paused (not answered,
+   * or not known).
    */
-  async switchTo(on: boolean): Promise<void> {
+  async pause(until: 'hour' | 'tomorrow' | 'indefinitely'): Promise<void> {
     const state = this.state;
-    if (this.busy || (state !== 'on' && state !== 'paused') || (state === 'on') === on) {
+    if (state !== 'on' && state !== 'paused') {
+      return;
+    }
+    const now = this.now();
+    await this.change(
+      until === 'indefinitely'
+        ? { enabled: false }
+        : {
+            enabled: false,
+            resumeAt: until === 'hour' ? now.getTime() + hourMs : nextMidnight(now),
+          },
+    );
+  }
+
+  /** Switches collection on again, while it is paused or a timed pause is over. */
+  async resume(): Promise<void> {
+    const state = this.state;
+    if (state !== 'paused' && state !== 'resuming') {
+      return;
+    }
+    await this.change({ enabled: true });
+  }
+
+  private async change(input: CollectionInput): Promise<void> {
+    if (this.busy) {
       return;
     }
     this.busy = true;
     this.changes += 1;
     this.render();
-    const reply = await this.deps.save(on);
+    const reply = await this.deps.save(input);
     this.busy = false;
     if (reply.ok) {
       this.settings = reply;
@@ -361,9 +416,9 @@ export class TrayModel {
     const view = trayView({
       state,
       settings: this.settings,
-      problems: trayProblems(state, null),
-      firstRead: null,
-      todayMinutes: null,
+      problems: trayProblems(state, this.status),
+      firstRead: this.setup,
+      todayMinutes: this.todayMinutes,
       busy: this.busy,
       error: this.error,
       now: this.now(),
@@ -375,4 +430,12 @@ export class TrayModel {
       this.deps.render(view);
     }
   }
+}
+
+/** Whether collection was switched, or its resume time moved, between two reads. */
+function collectionMoved(before: LoadedSettings, after: LoadedSettings): boolean {
+  return (
+    before.collection.enabled !== after.collection.enabled ||
+    before.collection.resumeAt !== after.collection.resumeAt
+  );
 }

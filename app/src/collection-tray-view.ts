@@ -30,7 +30,7 @@ function icon(x1: string, x2: string, template: boolean): NativeImage {
  */
 export function startCollectionTray(
   platform: NodeJS.Platform,
-  deps: Omit<TrayModelDeps, 'render'> & {
+  deps: Omit<TrayModelDeps, 'render' | 'readStatus' | 'readSetup' | 'readToday'> & {
     /** Opens the window and brings it to the front. */
     readonly open: () => void;
     /** Opens the window at the first-start question, where what to collect is chosen. */
@@ -48,12 +48,17 @@ export function startCollectionTray(
   const tray = new Tray(icons.paused);
   const run = (action: TrayAction): void => {
     switch (action) {
-      // The timed pauses, the opening of a page and of a pane come with the tasks after this one.
       case 'pause-hour':
+        void model.pause('hour');
+        return;
       case 'pause-tomorrow':
+        void model.pause('tomorrow');
+        return;
       case 'pause':
+        void model.pause('indefinitely');
+        return;
       case 'resume':
-        void model.switchTo(action === 'resume');
+        void model.resume();
         return;
       case 'quit':
         deps.quit();
@@ -91,7 +96,15 @@ export function startCollectionTray(
     tray.setToolTip(view.tooltip);
     tray.setContextMenu(Menu.buildFromTemplate(menu(view.items)));
   };
-  const model = new TrayModel({ ...deps, render });
+  // Task 8 wires the reads of the status, the setup and today; until then they say nothing is wrong.
+  const model = new TrayModel({
+    ...deps,
+    render,
+    readStatus: () =>
+      Promise.resolve({ state: 'running', version: '', pid: 0, startAtLogin: 'unknown' }),
+    readSetup: () => Promise.resolve({ ok: false, error: '' }),
+    readToday: () => Promise.resolve(null),
+  });
   const poller = startPoller(
     () => model.refresh(),
     () => undefined,

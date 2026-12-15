@@ -607,7 +607,7 @@ function startApp(): void {
       const traySettings = createSettingsHandlers({ env: process.env, platform: process.platform });
       collectionTray = startCollectionTray(process.platform, {
         read: () => traySettings.get(),
-        save: (enabled) => traySettings.saveCollection({ enabled }),
+        save: (input) => traySettings.saveCollection(input),
         changed: () => {
           if (mainWindow !== null && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(SETTINGS_COLLECTION_CHANGED_CHANNEL);

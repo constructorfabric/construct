@@ -18,10 +18,10 @@ function start(platform: NodeJS.Platform, first: SettingsResult, hold?: Promise<
   const calls: string[] = [];
   const started = startCollectionTray(platform, {
     read: () => Promise.resolve(current),
-    save: async (on) => {
-      calls.push(`save ${on}`);
+    save: async ({ enabled }) => {
+      calls.push(`save ${enabled}`);
       await hold;
-      current = settingsResult(on);
+      current = settingsResult(enabled === true);
       return current;
     },
     changed: () => calls.push('changed'),
@@ -97,13 +97,13 @@ describe('startCollectionTray', () => {
     started.stop();
   });
 
-  it('does not resume collection from a Pause item shown before Settings paused it', async () => {
-    const { started, calls, item, ready, tray } = start('darwin', settingsResult(true));
-    await ready('Construct Browser: Collecting');
-    const pause = item('Until I resume');
-    started.model.seen(settingsResult(false));
-    expect(tray.tooltip).toBe('Construct Browser: Collection paused');
-    pause?.click?.();
+  it('does not pause collection from a Resume item shown before Settings resumed it', async () => {
+    const { started, calls, item, ready, tray } = start('darwin', settingsResult(false));
+    await ready('Construct Browser: Collection paused');
+    const resume = item('Resume collection');
+    started.model.seen(settingsResult(true));
+    expect(tray.tooltip).toBe('Construct Browser: Collecting');
+    resume?.click?.();
     await Promise.resolve();
     expect(calls).toEqual([]);
     started.stop();
