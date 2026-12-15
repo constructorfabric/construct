@@ -151,6 +151,7 @@ jobs:
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
         if: runner.os != 'Windows'
         with:
+          # Keep in step with ARG PROTOC_VERSION in feedback-server/Dockerfile.
           version: '25.8'
           repo-token: ${{ github.token }}
       # Only main saves the cache: a pull request's copy is of no use to any other run, and enough of

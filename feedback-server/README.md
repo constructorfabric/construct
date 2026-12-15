@@ -69,3 +69,16 @@ cargo test --locked -p feedback-server -- --ignored
 ```
 
 Set `FEEDBACK_TEST_DATABASE_URL` to use another Postgres.
+
+## Image
+
+`feedback-server/Dockerfile` builds a release image from the root of the repository. The image reads
+its configuration from the environment (`APP__DATABASE__SERVERS__PG__DSN` for the Postgres address,
+`FEEDBACK_SERVER_TOKEN` for the token), and listens on port 8080:
+
+```bash
+docker compose -f feedback-server/docker-compose.yml up --build
+```
+
+The `feedback-server image` workflow builds it on pull requests that change the crate, and a push to
+`main` publishes it to `ghcr.io/constructorfabric/construct/feedback-server` as `latest` and the commit sha.

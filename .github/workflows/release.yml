@@ -76,6 +76,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends fakeroot protobuf-compiler libprotobuf-dev
       - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
         with:
+          # Keep in step with ARG PROTOC_VERSION in feedback-server/Dockerfile.
           version: '25.8'
           repo-token: ${{ github.token }}
       - &rust-cache
