@@ -309,7 +309,7 @@ async fn each_flow_runs_on_its_model_and_a_model_chosen_in_settings_is_used_from
     planner.call(plain()).await;
     assert_eq!(planner.arg("--model").as_deref(), Some("sonnet"));
     for (flow, model) in [
-        (Flow::Suggestions, "opus"),
+        (Flow::Suggestions, "sonnet"),
         (Flow::Labeller, "haiku"),
         (Flow::Recommendations, "opus"),
         (Flow::SessionNotes, "opus"),
@@ -325,7 +325,7 @@ async fn each_flow_runs_on_its_model_and_a_model_chosen_in_settings_is_used_from
     rig.call(plain()).await;
     assert_eq!(rig.arg("--model").as_deref(), Some("opus"));
     // Another flow's choice is not this one's.
-    rig.choose(&json!({ "suggestions": "sonnet" }));
+    rig.choose(&json!({ "suggestions": "haiku" }));
     rig.call(plain()).await;
     assert_eq!(rig.arg("--model").as_deref(), Some("opus"));
     rig.choose(&json!({ "labeller": "sonnet" }));
