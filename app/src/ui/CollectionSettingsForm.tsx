@@ -103,6 +103,8 @@ export function ScreenDetails({
   drafts,
   onDraft,
   onReads,
+  opened = [],
+  onOpen = () => undefined,
 }: {
   readonly settings: CollectionSettings;
   readonly status: AgentStatus | null;
@@ -110,6 +112,9 @@ export function ScreenDetails({
   readonly drafts: Readonly<Record<string, string>>;
   readonly onDraft: (key: string, text: string) => void;
   readonly onReads: (input: ReadsInput) => void;
+  /** The rows whose chats are open, see `ScreenReads`. */
+  readonly opened?: readonly string[];
+  readonly onOpen?: (key: string) => void;
 }): ReactNode {
   if (!settings.enabled || !settings.screen) {
     return null;
@@ -117,7 +122,14 @@ export function ScreenDetails({
   return (
     <>
       <ScreenGrants status={status} />
-      <ScreenReads reads={reads} drafts={drafts} onDraft={onDraft} onChange={onReads} />
+      <ScreenReads
+        reads={reads}
+        drafts={drafts}
+        onDraft={onDraft}
+        onChange={onReads}
+        opened={opened}
+        onOpen={onOpen}
+      />
     </>
   );
 }
@@ -163,6 +175,7 @@ export function CollectionSettingsForm({
 }): ReactNode {
   const [error, setError] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [opened, setOpened] = useState<readonly string[]>([]);
 
   // A switch is saved the moment it is toggled, and shows what the agent answers, not what was asked.
   const settle = (result: SettingsResult): void => {
@@ -211,7 +224,9 @@ export function CollectionSettingsForm({
       case 'chatgpt':
         return {
           label: t('CollectionSettingsForm.ChatGpt'),
-          note: notInstalled(status, 'chatgpt') ? t('CollectionSettingsForm.NotInstalled') : undefined,
+          note: notInstalled(status, 'chatgpt')
+            ? t('CollectionSettingsForm.NotInstalled')
+            : undefined,
           checked: settings.enabled && settings.chatgpt,
           onChange: (chatgpt) => void save({ chatgpt }),
         };
@@ -302,6 +317,12 @@ export function CollectionSettingsForm({
             status={status}
             reads={reads}
             drafts={drafts}
+            opened={opened}
+            onOpen={(key) => {
+              setOpened((current) =>
+                current.includes(key) ? current.filter((k) => k !== key) : [...current, key],
+              );
+            }}
             onDraft={(key, text) => {
               setDrafts((current) => ({ ...current, [key]: text }));
             }}
@@ -387,7 +408,11 @@ export function CollectionSettingsForm({
                 const Icon = group.icon;
                 const on = countOn(group.tools);
                 return (
-                  <AccordionItem key={group.key} value={group.key} id={`collection-${group.key}-group`}>
+                  <AccordionItem
+                    key={group.key}
+                    value={group.key}
+                    id={`collection-${group.key}-group`}
+                  >
                     <AccordionTrigger className={styles.groupTrigger}>
                       <span className={styles.groupChip} data-tone={group.tone} aria-hidden="true">
                         <Icon />

@@ -101,7 +101,7 @@ async function withAgent(
     session,
     (line) => reply(agent, line),
     async (page, app) => {
-      await openSettings(page, 'Collection');
+      await openSettings(page, 'Connection');
       await check(page, app);
     },
   );
@@ -140,7 +140,7 @@ const grantState = (page: Page, name: string) => page.locator(`#screen-grant-${n
 
 test('a computer that cannot collect shows no switch and no permissions', async ({ page }) => {
   // The agent of this repository has no screen signals yet, so it says the computer is not supported.
-  await openSettings(page, 'Collection');
+  await openSettings(page, 'Connection');
   await expect(page.getByRole('switch', { name: 'Claude Code' })).toBeVisible();
   await expect(screen(page)).toHaveCount(0);
   await expect(page.locator('#screen-grants')).toHaveCount(0);
@@ -487,9 +487,12 @@ test('the chats of an application are typed and removed one by one', async ({ se
   zulip.chats = ['Ann', 'Bob'];
   const agent = newAgent({ screen: true, reads });
   await withAgent(session, agent, async (page) => {
+    const toggle = page.locator('#screen-read-app-com\\.example\\.Zulip-chats-toggle');
     const chats = page.locator('#screen-read-app-com\\.example\\.Zulip-chats');
-    await expect(chats.locator('summary')).toHaveText('Chats: 2');
-    await chats.locator('summary').click();
+    await expect(toggle).toHaveText('Chats: 2');
+    await expect(chats).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(chats.getByText('Ann', { exact: true })).toBeVisible();
     await expect(chats.getByText('Bob', { exact: true })).toBeVisible();
     await scrollToReads(page, '#screen-reads-apps-title');
@@ -500,29 +503,54 @@ test('the chats of an application are typed and removed one by one', async ({ se
     await expect(add).toBeDisabled();
     await input.fill('Carl');
     await add.click();
-    await expect(chats.locator('summary')).toHaveText('Chats: 3');
+    await expect(toggle).toHaveText('Chats: 3');
     await expect(input).toHaveValue('');
     expect(agent.lines).toContain(
       'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","chats":["Ann","Bob","Carl"]}]}}',
     );
 
     await chats.getByRole('button', { name: 'Remove Ann' }).click();
-    await expect(chats.locator('summary')).toHaveText('Chats: 2');
+    await expect(toggle).toHaveText('Chats: 2');
     expect(agent.lines).toContain(
       'settings-set {"reads":{"apps":[{"bundle_id":"com.example.Zulip","name":"Zulip","chats":["Bob","Carl"]}]}}',
     );
   });
 });
 
-test('an application with no chats says every chat is read', async ({ session }) => {
+test('a chat website with no chats says every chat is read', async ({ session }) => {
   await withAgent(
     session,
     newAgent({ screen: true, reads: structuredClone(seenReads) }),
     async (page) => {
-      const chats = page.locator('#screen-read-host-chat\\.example\\.com-chats');
-      await expect(chats.locator('summary')).toHaveText('Chats: all');
-      await chats.locator('summary').click();
-      await expect(chats).toContainText('every chat is read');
+      const toggle = page.locator('#screen-read-host-chat\\.example\\.com-chats-toggle');
+      await expect(toggle).toHaveText('Chats: all');
+      await toggle.click();
+      await expect(page.locator('#screen-read-host-chat\\.example\\.com-chats')).toContainText(
+        'every chat is read',
+      );
     },
   );
+});
+
+test('only messengers and chat websites have chats, and the AI apps are not listed', async ({
+  session,
+}) => {
+  const reads = structuredClone(seenReads);
+  reads.apps.push(
+    { bundle_id: 'com.anthropic.claudefordesktop', name: 'Claude', on: true, chats: [] },
+    { bundle_id: 'com.openai.chat', name: 'ChatGPT', on: true, chats: [] },
+  );
+  await withAgent(session, newAgent({ screen: true, reads }), async (page) => {
+    await expect(page.locator('#screen-read-app-com\\.example\\.Slack-chats-toggle')).toBeVisible();
+    await expect(page.locator('#screen-read-app-com\\.example\\.Mail-chats-toggle')).toHaveCount(0);
+    await expect(page.locator('#screen-read-host-docs\\.example\\.org-chats-toggle')).toHaveCount(
+      0,
+    );
+    await expect(
+      page.locator('#screen-reads').getByRole('switch', { name: 'Claude', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('#screen-reads').getByRole('switch', { name: 'ChatGPT', exact: true }),
+    ).toHaveCount(0);
+  });
 });

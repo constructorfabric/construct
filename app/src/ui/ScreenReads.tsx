@@ -1,5 +1,5 @@
 import { Button, Input, Switch, Text } from '@gears-frontx/ui-kit';
-import { X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import type { FormEvent, ReactNode } from 'react';
 import { MAX_CHAT_CHARS, MAX_CHATS } from '../agent-settings';
 import type { AllowedReads, ReadsInput } from '../agent-settings';
@@ -8,6 +8,42 @@ import styles from './app.module.css';
 
 /** The browsers whose websites are listed by host; their own application switch decides nothing. */
 const browserIds: readonly string[] = ['com.google.Chrome', 'com.apple.Safari'];
+
+/** The AI assistants whose chats are a source of their own above, so their windows are not listed here. */
+const assistantIds: readonly string[] = [
+  'com.anthropic.claudefordesktop',
+  'com.openai.chat',
+  'com.openai.codex',
+];
+
+/** The messengers, by the name the application has, whose windows are chats. */
+const chatApps: readonly string[] = [
+  'telegram',
+  'slack',
+  'whatsapp',
+  'messages',
+  'discord',
+  'microsoft teams',
+  'signal',
+  'zulip',
+  'viber',
+  'mattermost',
+  'element',
+  'skype',
+];
+
+/** The websites whose pages are chats. */
+const chatHosts: readonly string[] = [
+  'web.telegram.org',
+  'app.slack.com',
+  'web.whatsapp.com',
+  'teams.microsoft.com',
+  'teams.cloud.microsoft',
+  'teams.live.com',
+  'discord.com',
+  'www.messenger.com',
+  'chat.google.com',
+];
 
 /** The chats with `draft` added, or `null` when there is nothing to add: empty, already there or too many. */
 export function chatsWith(chats: readonly string[], draft: string): readonly string[] | null {
@@ -34,25 +70,67 @@ interface Row {
   }) => ReadsInput;
 }
 
+/** Whether a row can hold chats: a messenger, a chat website, or one that already has chats typed. */
+export function hasChats(row: Pick<Row, 'kind' | 'name' | 'chats'>): boolean {
+  if (row.chats.length > 0) {
+    return true;
+  }
+  const name = row.name.toLowerCase();
+  if (row.kind === 'app') {
+    return chatApps.includes(name);
+  }
+  return (
+    chatHosts.includes(name) ||
+    name.startsWith('chat.') ||
+    name.endsWith('.slack.com') ||
+    name.includes('zulip')
+  );
+}
+
+/** The tones a row's mark takes, the same one for the same name. */
+const tones = ['blue', 'purple', 'teal', 'brown'] as const;
+
+function tone(name: string): (typeof tones)[number] {
+  let sum = 0;
+  for (const char of name) {
+    sum = (sum + (char.codePointAt(0) ?? 0)) % tones.length;
+  }
+  return tones[sum] ?? 'blue';
+}
+
+/** The letter a row's mark shows: the first of the name, past a leading `www.`. */
+const mark = (name: string): string =>
+  name
+    .replace(/^www\./i, '')
+    .charAt(0)
+    .toUpperCase();
+
 /**
  * What Construct may read from the screen: the applications seen in front lately and the websites
- * of the browsers, each with its switch and the chats typed for it. It holds no state of its own:
- * what is typed, and the change a switch or a chat makes, go to the caller.
+ * of the browsers, each with its switch, and the chats typed for a messenger or a chat website.
+ * It holds no state of its own: what is typed, what is open, and the change a switch or a chat
+ * makes, go to the caller.
  */
 export function ScreenReads({
   reads,
   drafts,
   onDraft,
   onChange,
+  opened,
+  onOpen,
 }: {
   readonly reads: AllowedReads;
   /** The chat typed so far for each entry, by `draftKey`. */
   readonly drafts: Readonly<Record<string, string>>;
   readonly onDraft: (key: string, text: string) => void;
   readonly onChange: (input: ReadsInput) => void;
+  /** The rows whose chats are open, by the element id of the row. */
+  readonly opened: readonly string[];
+  /** Opens what is closed, or closes what is open, by the same key. */
+  readonly onOpen: (key: string) => void;
 }): ReactNode {
   const apps: readonly Row[] = reads.apps
-    .filter((app) => !browserIds.includes(app.bundleId))
+    .filter((app) => !browserIds.includes(app.bundleId) && !assistantIds.includes(app.bundleId))
     .map((app) => ({
       kind: 'app',
       id: app.bundleId,
@@ -70,9 +148,8 @@ export function ScreenReads({
     update: (change) => ({ hosts: [{ host: host.host, ...change }] }),
   }));
 
-  const chatEditor = (row: Row): ReactNode => {
+  const chatPanel = (row: Row, base: string): ReactNode => {
     const key = draftKey(row.kind, row.id);
-    const base = `screen-read-${row.kind}-${row.id}`;
     const draft = drafts[key] ?? '';
     const added = chatsWith(row.chats, draft);
     const submit = (event: FormEvent): void => {
@@ -83,22 +160,16 @@ export function ScreenReads({
       }
     };
     return (
-      <details className={styles.readsChats} id={`${base}-chats`}>
-        <summary>
-          {row.chats.length === 0
-            ? t('ScreenReads.AllChats')
-            : t('ScreenReads.SomeChats', { count: row.chats.length })}
-        </summary>
-        {row.chats.length === 0 && (
-          <Text tone="muted" className={styles.detail} id={`${base}-chats-hint`}>
+      <div className={styles.readsChats} id={`${base}-chats`}>
+        {row.chats.length === 0 ? (
+          <Text tone="muted" typography="meta" id={`${base}-chats-hint`}>
             {t('ScreenReads.ChatsHint')}
           </Text>
-        )}
-        {row.chats.length > 0 && (
+        ) : (
           <ul className={styles.readsChatList} aria-label={t('ScreenReads.Chats')}>
             {row.chats.map((chat, index) => (
               <li key={chat} className={styles.readsChat}>
-                <Text>{chat}</Text>
+                <Text typography="meta">{chat}</Text>
                 <Button
                   id={`${base}-chat-remove-${index}`}
                   type="button"
@@ -136,7 +207,57 @@ export function ScreenReads({
             {t('ScreenReads.AddChat')}
           </Button>
         </form>
-      </details>
+      </div>
+    );
+  };
+
+  const row = (entry: Row): ReactNode => {
+    const base = `screen-read-${entry.kind}-${entry.id}`;
+    const chats = hasChats(entry);
+    const open = opened.includes(base);
+    return (
+      <li key={entry.id} className={styles.readsRow} id={base} data-off={entry.on ? undefined : ''}>
+        <span className={styles.readsMark} data-tone={tone(entry.name)} aria-hidden="true">
+          {mark(entry.name)}
+        </span>
+        <Text
+          className={styles.readsName}
+          id={`${base}-label`}
+          title={entry.kind === 'app' ? entry.id : undefined}
+        >
+          {entry.name}
+        </Text>
+        {chats ? (
+          <Button
+            id={`${base}-chats-toggle`}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={styles.readsChatsToggle}
+            aria-expanded={open}
+            aria-controls={open ? `${base}-chats` : undefined}
+            onClick={() => {
+              onOpen(base);
+            }}
+          >
+            {entry.chats.length === 0
+              ? t('ScreenReads.AllChats')
+              : t('ScreenReads.SomeChats', { count: entry.chats.length })}
+            <ChevronDown aria-hidden="true" data-open={open ? '' : undefined} />
+          </Button>
+        ) : (
+          <span />
+        )}
+        <Switch
+          id={`${base}-switch`}
+          checked={entry.on}
+          aria-labelledby={`${base}-label`}
+          onCheckedChange={(on) => {
+            onChange(entry.update({ on }));
+          }}
+        />
+        {chats && open && chatPanel(entry, base)}
+      </li>
     );
   };
 
@@ -153,32 +274,7 @@ export function ScreenReads({
           {t(`ScreenReads.${key === 'apps' ? 'AppsHint' : 'HostsHint'}`)}
         </Text>
         <ul className={styles.readsList} id={`screen-reads-${key}`}>
-          {rows.map((row) => {
-            const base = `screen-read-${row.kind}-${row.id}`;
-            return (
-              <li key={row.id} className={styles.readsRow} id={base}>
-                <div className={styles.readsName}>
-                  <Text className={styles.grantName} id={`${base}-label`}>
-                    {row.name}
-                  </Text>
-                  {row.kind === 'app' && (
-                    <Text tone="muted" typography="meta" className={styles.detail}>
-                      {row.id}
-                    </Text>
-                  )}
-                </div>
-                <Switch
-                  id={`${base}-switch`}
-                  checked={row.on}
-                  aria-labelledby={`${base}-label`}
-                  onCheckedChange={(on) => {
-                    onChange(row.update({ on }));
-                  }}
-                />
-                {chatEditor(row)}
-              </li>
-            );
-          })}
+          {rows.map(row)}
         </ul>
       </section>
     );

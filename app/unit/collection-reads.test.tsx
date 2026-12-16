@@ -45,7 +45,12 @@ function details(settings: CollectionSettings, shown: AllowedReads): string {
 function reads(drafts: Readonly<Record<string, string>> = {}) {
   const onChange = vi.fn();
   const onDraft = vi.fn();
-  const tree = ScreenReads({ reads: seen, drafts, onDraft, onChange });
+  const opened = [
+    'screen-read-app-com.example.Zulip',
+    'screen-read-host-chat.example.com',
+    'screen-read-host-example.org',
+  ];
+  const tree = ScreenReads({ reads: seen, drafts, onDraft, onChange, opened, onOpen: vi.fn() });
   return { tree, onChange, onDraft };
 }
 
