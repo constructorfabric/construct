@@ -21,7 +21,7 @@
 //!   the rest.
 //! - Who may use the tools is the system's own grant: with no Accessibility access every tool
 //!   answers with the plain reason and where the person gives it ([`NO_GRANT`]).
-//! - An app the person switched off under Settings, Collection, Apps and websites is left out of
+//! - An app the person switched off under Settings, Connection, Apps and websites is left out of
 //!   the listing, and a read or an action on it answers with a plain refusal ([`Permit`]). An app
 //!   with typed chats is listed with, and read in, only the windows whose title holds one of them,
 //!   by the rule the window reads use. Chrome and Safari are judged by the website of the open tab
@@ -68,7 +68,7 @@ pub const SCROLL: &str = "ax_scroll";
 /// the one that opens the pane of System Settings where the person gives it.
 pub const NO_GRANT: &str = "Construct has no Accessibility access on this Mac, so it cannot see or use other apps. \
 The person gives it in System Settings, Privacy & Security, Accessibility. The Accessibility row under \
-Settings, Collection, Apps and websites in Construct has an Open System Settings button for it. \
+Settings, Connection, Apps and websites in Construct has an Open System Settings button for it. \
 Tell the person, and try again when they say it is done.";
 
 const STALE: &str = "that ref is out of date: the window has been read again since. Call ax_apps or ax_read again and use the refs it gives";
@@ -86,7 +86,7 @@ const LATE: &str =
     "the reader of other apps did not answer in time. Try again, or read a smaller part with a ref";
 /// [`LATE`] for a call that does something: it may have been done after all.
 const LATE_ACTION: &str = "the reader of other apps did not answer in time. The action may still have happened: read the window to see before you try again";
-const SWITCHED_OFF: &str = "is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it";
+const SWITCHED_OFF: &str = "is switched off in Settings, Connection, Apps and websites: switch it on there to let Construct read or use it";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
 
 /// Whether the person lets the tools use an app: nothing, or the plain refusal the model relays.
@@ -129,7 +129,7 @@ where
             } else {
                 Err(format!(
                     "In {} Construct reads only the chats {}: this window is not one of them. \
-                     Add the chat in Settings, Collection, Apps and websites to let Construct read it.",
+                     Add the chat in Settings, Connection, Apps and websites to let Construct read it.",
                     app.name,
                     chats.join(", ")
                 ))
@@ -630,7 +630,7 @@ impl<B: Backend> Reader<B> {
                 return Err(match filter {
                     Some(_) => refusal,
                     None if off.len() == 1 => refusal,
-                    None => "every open app is switched off in Settings, Collection, Apps and websites: switch one on there to let Construct read or use it".to_owned(),
+                    None => "every open app is switched off in Settings, Connection, Apps and websites: switch one on there to let Construct read or use it".to_owned(),
                 });
             }
             return Err(match filter {
@@ -1904,7 +1904,7 @@ mod tests {
     }
 
     const NOT_A_CHAT: &str = "In Slack Construct reads only the chats Yehor: this window is not one of them. \
-                              Add the chat in Settings, Collection, Apps and websites to let Construct read it.";
+                              Add the chat in Settings, Connection, Apps and websites to let Construct read it.";
 
     #[test]
     fn an_app_with_typed_chats_lists_only_the_windows_of_them() {
@@ -2067,7 +2067,7 @@ mod tests {
         let cases: [Case; 6] = [
             (
                 || tab("https://www.off.example/page", false),
-                "off.example is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it",
+                "off.example is switched off in Settings, Connection, Apps and websites: switch it on there to let Construct read or use it",
             ),
             (
                 || tab("https://on.example/page", true),
@@ -2120,7 +2120,7 @@ mod tests {
         });
         assert_eq!(
             named.unwrap_err(),
-            "Notes is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it"
+            "Notes is switched off in Settings, Connection, Apps and websites: switch it on there to let Construct read or use it"
         );
     }
 
