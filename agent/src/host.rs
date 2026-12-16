@@ -455,7 +455,10 @@ pub fn read_or_create_token(file: &Path) -> io::Result<String> {
 }
 
 /// Write `data` to `file` so that it is never readable by anyone else: a user-only
-/// temporary file, renamed into place.
+/// temporary file, renamed into place. The directory is synced after the rename, so a write
+/// that is followed by another one (the switch-off before the note of a "Delete everything") is
+/// on the disk first; that sync is the best it can do: the file is in place either way, so a
+/// failed one is not an error.
 ///
 /// # Errors
 /// Fails when the file cannot be written.
@@ -470,7 +473,15 @@ pub fn write_private(file: &Path, data: &[u8]) -> io::Result<()> {
     f.write_all(data)?;
     f.sync_all()?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(FILE_MODE))?;
-    fs::rename(&tmp, file)
+    fs::rename(&tmp, file)?;
+    let dir = match file.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    if let Ok(dir) = fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
 }
 
 /// Remove `file`; a missing file is fine.

@@ -316,6 +316,110 @@ impl OwnStore for JournalStore {
     }
 }
 
+/// The file in the manager's directory that says a "Delete everything" has begun to delete.
+const UNFINISHED_ERASURE: &str = "erasure-unfinished";
+
+/// What the note says when only the gear's part of the erasure is left.
+const GEAR_LEFT: &str = "gear";
+
+/// The note that a "Delete everything" (`erase`) has begun to delete and has not been finished.
+/// It is made after collection is switched off and before anything is deleted, and says how far
+/// the erasure got (see `Stage`): once the phones are told and every one of the agent's own
+/// stores is erased, it says that only the gear's part is left. When `erase` answers it goes,
+/// unless the gear's part failed: the next start finishes what is left (see
+/// `heal_leftover_erasure`), or a new press does. That is also what a graceful stop in the middle
+/// leaves, as its gear reset answers that the agent is stopping. An agent that is killed or
+/// crashes before it answers leaves the note too. While the note is there, collection is not
+/// switched on, `erasing` says so and `status` shows it.
+///
+/// The host's own mark of an erasure cannot tell this: a wipe of the profile for a full read sets
+/// the same mark, and leaves it when the wait for the host is stopped or runs out.
+struct Unfinished {
+    path: PathBuf,
+    /// Whether the note stays when this is dropped.
+    keep: bool,
+}
+
+/// How far an unfinished "Delete everything" got, as its note says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// Nothing is known to be done: the phones, the agent's own stores and the gear's are erased
+    /// again. An empty note, the first a press makes, says this.
+    Everything,
+    /// The phones were told and the agent's own stores erased: only the gear's part is left, and
+    /// what the person made after that is kept.
+    Gear,
+}
+
+impl Unfinished {
+    /// Makes the note, and its entry in `dir`, durable. A note that was there already, of an
+    /// erasure that is still unfinished, stays as it says until this one has told the phones.
+    fn note(dir: &Path) -> io::Result<Self> {
+        let path = dir.join(UNFINISHED_ERASURE);
+        let keep = path.exists();
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?
+            .sync_all()?;
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(Self { path, keep })
+    }
+
+    /// Notes, durably, that only the gear's part is left.
+    fn gear_left(dir: &Path) {
+        Self::say(dir, GEAR_LEFT);
+    }
+
+    /// Notes, durably, that everything is left again: a new press is about to erase the agent's
+    /// own stores, so what was made since an earlier press goes too if this one is cut off.
+    fn everything_left(dir: &Path) {
+        Self::say(dir, "");
+    }
+
+    fn say(dir: &Path, stage: &str) {
+        if let Err(e) = crate::host::write_private(&dir.join(UNFINISHED_ERASURE), stage.as_bytes())
+        {
+            eprintln!("construct: the note of an unfinished erasure could not be changed: {e}");
+        }
+    }
+
+    /// Says whether the gear's part of the erasure was done: if not, the note stays.
+    fn finished(&mut self, done: bool) {
+        self.keep = !done;
+    }
+
+    fn found(dir: &Path) -> bool {
+        dir.join(UNFINISHED_ERASURE).exists()
+    }
+
+    /// How far the noted erasure got; `None` without a note. A note that cannot be read says
+    /// nothing is known to be done.
+    fn stage(dir: &Path) -> Option<Stage> {
+        match std::fs::read_to_string(dir.join(UNFINISHED_ERASURE)) {
+            Ok(text) if text.trim() == GEAR_LEFT => Some(Stage::Gear),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            _ => Some(Stage::Everything),
+        }
+    }
+
+    fn remove(path: &Path) {
+        if let Err(e) = std::fs::remove_file(path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("construct: the note of an unfinished erasure could not be removed: {e}");
+        }
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if !self.keep {
+            Self::remove(&self.path);
+        }
+    }
+}
+
 /// The prompts the user typed, sent to the host. Cheap to clone.
 #[derive(Clone)]
 pub struct Manager {
@@ -404,41 +508,136 @@ impl Manager {
         person::turn_personalization_off(&connection)
     }
 
-    /// Finishes an erasure that an older start left marked in the host, the way `memory-erase`
-    /// does now: the gear's stores go at once. Collection is off after such an erasure, so
-    /// nothing writes. Returns whether a leftover mark was found. Does nothing without a host
-    /// that answers or without the gear reset.
+    /// What the start does about an erasure an earlier start left behind. Returns whether it
+    /// finished a "Delete everything" of the agent's own.
+    ///
+    /// Only the agent's own note tells that one was left unfinished (see `Unfinished`): it is
+    /// finished the way `memory-erase` does it, the agent's own stores and the gear's together.
+    /// Without the note, a mark in the host is not the person's "Delete everything": a full read
+    /// whose wait for the host was stopped or ran out leaves it too, and an older agent version
+    /// left it only after it had erased its own stores. Nothing of the agent's own is erased for it
+    /// then, and collection stays as it is: the host finishes its erasure by itself, and once it
+    /// has, this does what the wipe would have done had it waited (see `wipe_profile`).
+    #[must_use]
     pub fn heal_leftover_erasure(&self) -> bool {
+        if Unfinished::found(&self.inner.data_dir) {
+            return self.finish_unfinished_erasure();
+        }
+        self.wait_out_erasure_in_host();
+        false
+    }
+
+    /// Finishes a "Delete everything" that an earlier start left unfinished, from where its note
+    /// says it got (see `Stage`), and removes the note once the gear is reset. When only the
+    /// gear's part is left, nothing of the agent's own is erased and the phones are not told
+    /// again: what the person made since is kept. Collection went off before the note was made,
+    /// and is not switched on while the note is there, so a switch that is on was turned on some
+    /// other way: what was collected after it is kept, and the note goes. Does nothing without the
+    /// gear reset; the note is then left.
+    fn finish_unfinished_erasure(&self) -> bool {
         let _held = lock(&self.inner.person);
-        let Some(connection) = self.inner.link.get() else {
+        // A "Delete everything" of the app's that held the lock may have finished it meanwhile.
+        let Some(stage) = Unfinished::stage(&self.inner.data_dir) else {
             return false;
         };
+        let note = self.inner.data_dir.join(UNFINISHED_ERASURE);
+        if self.collection_on() {
+            Unfinished::remove(&note);
+            return false;
+        }
         let Some(reset) = self.inner.gear.get() else {
             return false;
         };
-        match person::read(&connection) {
-            Ok(gear) if gear.erasure_in_progress => {
-                let erasing = Erasing::begin(&self.inner.erasure_phase);
-                // The agent's own copies go with it, as they would have with the press.
-                if self.switch_off_for(&erasing).is_err() {
-                    return false;
-                }
-                self.inner.erasures.fetch_add(1, Ordering::SeqCst);
-                let _ = self.inner.own.get().map(OwnStores::erase);
-                match self.reset_gear(reset) {
-                    Ok(()) => true,
-                    Err(reason) => {
-                        eprintln!("construct: a leftover erasure could not be finished: {reason}");
-                        false
-                    }
-                }
+        let erasing = Erasing::begin(&self.inner.erasure_phase);
+        // Collection is off, but a timed pause saved before this start would switch it back on
+        // after the erasure: switching off again clears its resume time.
+        if self.switch_off_for(&erasing).is_err() {
+            return false;
+        }
+        if stage == Stage::Everything {
+            if let Some(phones) = self.inner.phones.get()
+                && let Err(reason) = phones()
+            {
+                eprintln!("construct: an unfinished erasure waits: {reason}");
+                return false;
             }
-            _ => false,
+            self.inner.forget_unsent();
+            self.inner.erasures.fetch_add(1, Ordering::SeqCst);
+            let left = self
+                .inner
+                .own
+                .get()
+                .map(OwnStores::erase)
+                .unwrap_or_default();
+            if left.is_empty() {
+                Unfinished::gear_left(&self.inner.data_dir);
+            } else {
+                eprintln!(
+                    "construct: an unfinished erasure could not erase: {}",
+                    left.join(", ")
+                );
+            }
+        }
+        match self.reset_gear(reset) {
+            Ok(()) => {
+                Unfinished::remove(&note);
+                true
+            }
+            Err(reason) => {
+                eprintln!("construct: an unfinished erasure could not be finished: {reason}");
+                false
+            }
         }
     }
 
-    /// Whether everything about the person is being erased now: `memory-erase` is running, or
-    /// the host is still erasing. Nothing is read from the agent's own stores meanwhile. When
+    /// Waits, for as long as `wipe_profile` would, while the host erases the person or cannot be
+    /// asked, and then, like the end of a wipe, turns personalization on when the agent collects
+    /// and the host has it off: only an erasure turns it off, the host's or a "Delete everything",
+    /// and a "Delete everything" switches collection off first.
+    ///
+    /// The looks take no lock, so `erasing` and the person's requests are not held up by a host
+    /// that is slow to answer. The lock is taken only to look again and change it: a "Delete
+    /// everything" switches collection off under it, so none comes between that look and the
+    /// change. A plain switch-off takes no lock and may; personalization on with collection off
+    /// is what any plain switch-off leaves, so that does no harm.
+    fn wait_out_erasure_in_host(&self) {
+        let end = std::time::Instant::now() + ERASURE_WAIT;
+        loop {
+            let look = self
+                .inner
+                .link
+                .get()
+                .and_then(|connection| person::read(&connection).ok());
+            if let Some(gear) = look
+                && !gear.erasure_in_progress
+            {
+                if gear.personalization_enabled || !self.collection_on() {
+                    return;
+                }
+                let _held = lock(&self.inner.person);
+                if let Some(connection) = self.inner.link.get()
+                    && let Ok(gear) = person::read(&connection)
+                    && !gear.erasure_in_progress
+                {
+                    if self.collection_on()
+                        && !gear.personalization_enabled
+                        && let Err(reason) = person::turn_personalization_on(&connection)
+                    {
+                        eprintln!("construct: personalization stays off: {reason}");
+                    }
+                    return;
+                }
+            }
+            if std::time::Instant::now() >= end {
+                eprintln!("construct: the host did not answer that it is done erasing in time");
+                return;
+            }
+            std::thread::sleep(ERASURE_POLL);
+        }
+    }
+
+    /// Whether everything about the person is being erased now: `memory-erase` is running, one is
+    /// unfinished (see `Unfinished`), or the host is still erasing. Nothing is read from the agent's own stores meanwhile. When
     /// the host cannot be asked (not linked yet, a failed or slow read), it is not known to be erasing:
     /// the facts come from the same host and are unavailable then, and the chats were emptied
     /// before the host was asked.
@@ -449,6 +648,9 @@ impl Manager {
             Ok(held) => held,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         };
+        if Unfinished::found(&self.inner.data_dir) {
+            return true;
+        }
         self.inner
             .link
             .get()
@@ -513,16 +715,20 @@ impl Manager {
     #[must_use]
     pub fn erase(&self) -> String {
         let _held = lock(&self.inner.person);
-        let Some(connection) = self.inner.link.get() else {
-            return error_response("the Construct host is not ready yet");
-        };
-        match person::read(&connection) {
-            Err(reason) => return error_response(&reason),
-            Ok(gear) if gear.erasure_in_progress => {
-                return json!({ "erasure": "running", "collection_enabled": self.collection_on() })
-                    .to_string();
-            }
-            Ok(_) => {}
+        let connection = self.inner.link.get();
+        match &connection {
+            Some(connection) => match person::read(connection) {
+                Err(reason) => return error_response(&reason),
+                Ok(gear) if gear.erasure_in_progress => {
+                    return json!({ "erasure": "running", "collection_enabled": self.collection_on() })
+                        .to_string();
+                }
+                Ok(_) => {}
+            },
+            // A gear reset that failed leaves the host down and the erasure unfinished: a new press
+            // is how the person finishes it without a restart, as the reset starts the host.
+            None if self.inner.gear.get().is_some() && Unfinished::found(&self.inner.data_dir) => {}
+            None => return error_response("the Construct host is not ready yet"),
         }
         // From here to the answer, a timed pause is refused (see `pause_since`).
         let erasing = Erasing::begin(&self.inner.erasure_phase);
@@ -530,6 +736,13 @@ impl Manager {
         if self.switch_off_for(&erasing).is_err() {
             return error_response("the settings file could not be written, so nothing was erased");
         }
+        // Noted before anything is deleted, and removed with the answer unless the gear's part
+        // failed: the next start finishes what is left (see `Unfinished`).
+        let Ok(mut unfinished) = Unfinished::note(&self.inner.data_dir) else {
+            return error_response(
+                "collection is off, but the erasure could not be noted, so nothing was erased",
+            );
+        };
         // The phones are told from here, before anything is deleted: whatever happens next, each
         // of them empties itself. Their checks are refused while the erasure runs (see `erasing`).
         if let Some(reset) = self.inner.phones.get()
@@ -539,6 +752,9 @@ impl Manager {
                 "collection is off, but the paired phones could not be told, so nothing was erased",
             );
         }
+        // From here this press erases the own stores: a note an earlier press left at the gear's
+        // part says everything is left again (see `Stage`).
+        Unfinished::everything_left(&self.inner.data_dir);
         // What was typed before and not yet sent must not come back after a switch-on.
         self.inner.forget_unsent();
         // Counted before anything of the agent's own is deleted, so a command that checked before
@@ -551,12 +767,19 @@ impl Manager {
             .get()
             .map(OwnStores::erase)
             .unwrap_or_default();
+        // From here only the gear's part is left: if it fails, the next start does that part and
+        // keeps what the person makes meanwhile.
+        if left.is_empty() {
+            Unfinished::gear_left(&self.inner.data_dir);
+        }
         // The gear's own stores go at once when the agent can do it: collection is off and the
         // writers are stopped, so the gear's wait for writes of other instances protects nothing.
-        let host = match self.inner.gear.get() {
-            Some(reset) => self.reset_gear(reset),
-            None => person::request_erasure(&connection),
+        let host = match (self.inner.gear.get(), &connection) {
+            (Some(reset), _) => self.reset_gear(reset),
+            (None, Some(connection)) => person::request_erasure(connection),
+            (None, None) => Err(person::unreachable_reason()),
         };
+        unfinished.finished(host.is_ok());
         match (host, left.as_slice()) {
             (Ok(()), []) => {
                 json!({ "erasure": "started", "collection_enabled": false }).to_string()
@@ -567,10 +790,13 @@ impl Manager {
                 left.join(", ")
             )),
             (Err(reason), []) => error_response(&format!(
-                "collection is off, but the erasure did not start: {reason}"
+                "collection is off and the agent's own data is erased, but the erasure in \
+                 Construct did not finish: {reason}; it is finished at the next start, or when \
+                 you press again"
             )),
             (Err(reason), left) => error_response(&format!(
-                "collection is off, but the erasure did not start: {reason}; the agent could not erase: {}",
+                "collection is off, but the erasure did not finish: {reason}; the agent could not \
+                 erase: {}; all of it is erased at the next start, or when you press again",
                 left.join(", ")
             )),
         }
@@ -578,8 +804,8 @@ impl Manager {
 
     /// Change the settings. Switching all collection from off to on first turns personalization
     /// on in the host, because an erasure leaves it off, and only then lets the readers collect.
-    /// It is refused while an erasure runs, and when the host cannot be asked: collection then
-    /// stays off. The error is a fixed plain reason.
+    /// It is refused while an erasure runs or is unfinished (see `Unfinished`), and when the host
+    /// cannot be asked: collection then stays off. The error is a fixed plain reason.
     ///
     /// The guard is on the switch as saved, not on whether collection is on: an erasure always
     /// switches it off first (see `erase`), so a switch that is on has seen no erasure since the
@@ -609,6 +835,9 @@ impl Manager {
         // it. The settings decide again when it is applied, for a pause that lands after this.
         if !self.inner.settings.resume_holds(&update) {
             return Ok(());
+        }
+        if Unfinished::found(&self.inner.data_dir) {
+            return Err("collection stays off: an erasure is still running".into());
         }
         let Some(connection) = self.inner.link.get() else {
             return Err("collection stays off: the Construct host is not ready yet".into());
@@ -1168,6 +1397,10 @@ impl Inner {
         });
         if let Some(error) = &counts.error {
             facts["error"] = error.clone().into();
+        }
+        // A "Delete everything" whose gear's part failed: the next start finishes it.
+        if Unfinished::found(&self.data_dir) {
+            facts["erasure"] = "unfinished".into();
         }
         facts
     }
