@@ -297,7 +297,7 @@ fn stored_screenshot(id: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// Gets the screenshot of a feedback, with the token of the clients unless `token` is `None`;
+/// Gets the screenshot of a feedback, with the admin token unless `token` is `None`;
 /// returns the status, the content type and the body.
 fn get_screenshot(service: &Service, id: &str, token: Option<&str>) -> (u16, String, Vec<u8>) {
     let mut request = agent().get(&format!(
@@ -407,4 +407,208 @@ fn a_screenshot_that_is_too_big_or_not_a_png_gets_400() {
         );
         assert_eq!(status, 400, "{what}");
     }
+}
+
+/// Lists the feedback with the given query string (`$filter=...&limit=...`), with the admin token
+/// unless `token` is `None`; returns the status and the body.
+fn list(service: &Service, query: &str, token: Option<&str>) -> (u16, Value) {
+    let mut request = agent().get(&format!("{}/feedback/v1/feedback?{query}", service.url()));
+    if let Some(token) = token {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = request.call().unwrap();
+    let status = response.status().as_u16();
+    let text = response.body_mut().read_to_string().unwrap();
+    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+/// The texts of the items of a page, in order.
+fn texts(page: &Value) -> Vec<&str> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["text"].as_str().unwrap())
+        .collect()
+}
+
+/// Percent-encodes a `$filter` value.
+fn encode_query(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The query string of a `$filter` on `expression`.
+fn filter(expression: &str) -> String {
+    format!("%24filter={}", encode_query(expression))
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn the_list_filters_by_each_field() {
+    let dir = TempDir::new("list-filters");
+    let service = Service::start(&dir);
+    // The database outlives a run: every feedback of this test has a name no other has.
+    let tag = format!("filters-{}-{}", std::process::id(), rand_suffix());
+    let first = format!("{tag}-first");
+    let second = format!("{tag}-second");
+
+    let (status, _) = send(
+        &service,
+        &json!({"text": "one", "liked": true, "name": first, "source": "computer"}),
+    );
+    assert_eq!(status, 201);
+    let (status, _) = send(
+        &service,
+        &json!({"text": "two", "liked": false, "name": second, "source": "phone"}),
+    );
+    assert_eq!(status, 201);
+    let (status, _) = send(
+        &service,
+        &json!({"text": "three", "name": second, "source": "computer"}),
+    );
+    assert_eq!(status, 201);
+
+    let ours = format!("(name eq '{first}' or name eq '{second}')");
+    let query = |extra: &str| filter(&format!("{ours} and {extra}"));
+    let ask = |extra: &str| {
+        let (status, page) = list(&service, &query(extra), Some(TOKEN));
+        assert_eq!(status, 200, "{extra}: {page}");
+        page
+    };
+
+    // By name: newest first.
+    let page = ask(&format!("name eq '{second}'"));
+    assert_eq!(texts(&page), ["three", "two"]);
+    let page = ask(&format!("name eq '{first}'"));
+    assert_eq!(texts(&page), ["one"]);
+
+    // By liked.
+    assert_eq!(texts(&ask("liked eq true")), ["one"]);
+    assert_eq!(texts(&ask("liked eq false")), ["two"]);
+
+    // By source.
+    assert_eq!(texts(&ask("source eq 'phone'")), ["two"]);
+    assert_eq!(texts(&ask("source eq 'computer'")), ["three", "one"]);
+
+    // By time: the creation time of the middle one splits the list.
+    let all = ask("source ne 'none'");
+    assert_eq!(texts(&all), ["three", "two", "one"]);
+    let middle = all["items"][1]["created_at"].as_str().unwrap().to_owned();
+    assert_eq!(texts(&ask(&format!("created_at gt {middle}"))), ["three"]);
+    assert_eq!(
+        texts(&ask(&format!("created_at ge {middle}"))),
+        ["three", "two"]
+    );
+    assert_eq!(texts(&ask(&format!("created_at lt {middle}"))), ["one"]);
+
+    // Every field comes back, and the screenshot does not.
+    let item = &all["items"][2];
+    assert_eq!(item["text"], "one");
+    assert_eq!(item["liked"], true);
+    assert_eq!(item["name"], first);
+    assert_eq!(item["source"], "computer");
+    assert!(item["id"].as_str().is_some());
+    assert!(item.get("screenshot").is_none());
+
+    // A filter on a field that does not exist is a bad request.
+    let (status, _) = list(&service, &filter("text eq 'one'"), Some(TOKEN));
+    assert_eq!(status, 400);
+
+    // `name` and `liked` can be NULL, so they can be filtered by but not ordered by; `source` can.
+    for field in ["name", "liked"] {
+        let (status, _) = list(&service, &format!("%24orderby={field}"), Some(TOKEN));
+        assert_eq!(status, 400, "$orderby={field}");
+    }
+    let (status, page) = list(
+        &service,
+        &format!("{}&%24orderby=source", filter(&ours)),
+        Some(TOKEN),
+    );
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["items"].as_array().unwrap().len(), 3);
+
+    // A cursor that is not one is a bad request too.
+    let (status, _) = list(&service, "cursor=not-a-cursor", Some(TOKEN));
+    assert_eq!(status, 400);
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn the_list_comes_in_pages_newest_first() {
+    let dir = TempDir::new("list-pages");
+    let service = Service::start(&dir);
+    let name = format!("pages-{}-{}", std::process::id(), rand_suffix());
+    for text in ["a", "b", "c", "d", "e"] {
+        let (status, _) = send(
+            &service,
+            &json!({"text": text, "name": name, "source": "phone"}),
+        );
+        assert_eq!(status, 201);
+    }
+
+    let base = filter(&format!("name eq '{name}'"));
+    let (status, page) = list(&service, &format!("{base}&limit=2"), Some(TOKEN));
+    assert_eq!(status, 200);
+    assert_eq!(texts(&page), ["e", "d"]);
+    let mut cursor = page["page_info"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mut seen: Vec<String> = ["e", "d"].map(str::to_owned).to_vec();
+    loop {
+        let (status, page) = list(
+            &service,
+            &format!("{base}&limit=2&cursor={}", encode_query(&cursor)),
+            Some(TOKEN),
+        );
+        assert_eq!(status, 200, "{page}");
+        seen.extend(texts(&page).into_iter().map(str::to_owned));
+        match page["page_info"]["next_cursor"].as_str() {
+            Some(next) => next.clone_into(&mut cursor),
+            None => break,
+        }
+    }
+    assert_eq!(seen, ["e", "d", "c", "b", "a"]);
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn the_list_and_the_screenshot_refuse_anyone_but_an_admin() {
+    let dir = TempDir::new("list-auth");
+    let service = Service::start(&dir);
+    let (status, body) = send(
+        &service,
+        &json!({"text": "Secret", "source": "computer", "screenshot": encode(&png(100))}),
+    );
+    assert_eq!(status, 201);
+    let id = body["id"].as_str().unwrap();
+
+    let (status, _) = list(&service, "", None);
+    assert_eq!(status, 401, "list without a token");
+    let (status, _) = list(&service, "", Some("a-random-token"));
+    assert_eq!(status, 401, "list with a random token");
+    let (status, _, _) = get_screenshot(&service, id, None);
+    assert_eq!(status, 401, "screenshot without a token");
+    let (status, _, _) = get_screenshot(&service, id, Some("a-random-token"));
+    assert_eq!(status, 401, "screenshot with a random token");
+
+    // The admin token opens both.
+    let (status, _) = list(&service, "", Some(TOKEN));
+    assert_eq!(status, 200);
+    let (status, _, _) = get_screenshot(&service, id, Some(TOKEN));
+    assert_eq!(status, 200);
+}
+
+/// Something different on every call, for a name no other run uses.
+fn rand_suffix() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..8].to_owned()
 }

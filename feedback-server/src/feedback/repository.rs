@@ -3,13 +3,22 @@
 use sea_orm::ActiveValue::Set;
 use sea_orm::EntityTrait;
 use time::OffsetDateTime;
+use toolkit_db::odata::{LimitCfg, paginate_odata};
 use toolkit_db::secure::SecureEntityExt;
 use toolkit_db::secure::SecureInsertExt;
 use toolkit_db::{DBProvider, DbError};
+use toolkit_odata::{ODataQuery, Page, SortDir};
 use toolkit_security::AccessScope;
 use uuid::Uuid;
 
-use super::entity::{self, Entity};
+use super::entity::{self, Entity, summary};
+use super::odata::{FeedbackFilterField, FeedbackODataMapper};
+
+/// The page sizes of a list: 25 unless asked, 200 at most.
+const PAGE_SIZES: LimitCfg = LimitCfg {
+    default: 25,
+    max: 200,
+};
 
 /// Who sent a feedback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +53,9 @@ pub struct NewFeedback {
     /// The PNG of the screenshot, already checked.
     pub screenshot: Option<Vec<u8>>,
 }
+
+/// A feedback as a list gives it: everything but the screenshot.
+pub type ListedFeedback = summary::Model;
 
 pub struct FeedbackRepository {
     db: DBProvider<DbError>,
@@ -85,5 +97,30 @@ impl FeedbackRepository {
             .one(&conn)
             .await?;
         Ok(row.and_then(|row| row.screenshot))
+    }
+
+    /// One page of the feedback, newest first unless the query orders it otherwise.
+    pub async fn list(
+        &self,
+        query: &ODataQuery,
+    ) -> Result<Page<ListedFeedback>, toolkit_odata::Error> {
+        let conn = self
+            .db
+            .conn()
+            .map_err(|e| toolkit_odata::Error::Db(e.to_string()))?;
+        // Only the admin route reads the list, and feedback belongs to no tenant.
+        let select = summary::Entity::find()
+            .secure()
+            .scope_with(&AccessScope::allow_all());
+        let page = paginate_odata::<FeedbackFilterField, FeedbackODataMapper, _, _, _, _>(
+            select,
+            &conn,
+            query,
+            ("id", SortDir::Desc),
+            PAGE_SIZES,
+            |row| row,
+        )
+        .await?;
+        Ok(page)
     }
 }

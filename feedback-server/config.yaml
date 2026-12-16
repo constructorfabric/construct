@@ -37,9 +37,10 @@ gears:
       vendor: constructorfabric
       priority: 100
       mode: static_tokens
-      # The token of the clients; set FEEDBACK_SERVER_TOKEN before the start.
+      # The token of an admin, who reads the feedback; set FEEDBACK_ADMIN_TOKEN before the start.
+      # Only these tokens are accepted: add an entry, with a variable of its own, for each more admin.
       tokens:
-        - token: "${FEEDBACK_SERVER_TOKEN}"
+        - token: "${FEEDBACK_ADMIN_TOKEN}"
           identity: {}
   static-authz-plugin:
     config:

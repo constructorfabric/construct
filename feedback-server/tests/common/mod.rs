@@ -48,7 +48,7 @@ impl Service {
         // directory of this run come from the environment, the way a deployment sets them.
         let child = Command::new(env!("CARGO_BIN_EXE_feedback-server"))
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/config.yaml"))
-            .env("FEEDBACK_SERVER_TOKEN", TOKEN)
+            .env("FEEDBACK_ADMIN_TOKEN", TOKEN)
             .env(
                 "APP__GEARS__API_GATEWAY__CONFIG__BIND_ADDR",
                 format!("127.0.0.1:{port}"),

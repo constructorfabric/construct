@@ -39,7 +39,7 @@ USER feedback
 # config.yaml binds the loopback; in a container the port must listen on every interface.
 ENV FEEDBACK_SERVER_CONFIG=/app/config.yaml \
     APP__GEARS__API_GATEWAY__CONFIG__BIND_ADDR=0.0.0.0:8080
-# The Postgres address is APP__DATABASE__SERVERS__PG__DSN and the client token is
-# FEEDBACK_SERVER_TOKEN; both come from the environment.
+# The Postgres address is APP__DATABASE__SERVERS__PG__DSN and the admin token is
+# FEEDBACK_ADMIN_TOKEN; both come from the environment.
 EXPOSE 8080
 ENTRYPOINT ["feedback-server"]

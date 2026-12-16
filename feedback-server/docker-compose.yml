@@ -27,7 +27,7 @@ services:
         condition: service_healthy
     environment:
       APP__DATABASE__SERVERS__PG__DSN: postgres://feedback:feedback@postgres:5432/feedback
-      FEEDBACK_SERVER_TOKEN: ${FEEDBACK_SERVER_TOKEN:-dev-token}
+      FEEDBACK_ADMIN_TOKEN: ${FEEDBACK_ADMIN_TOKEN:-dev-token}
     ports:
       - "127.0.0.1:${FEEDBACK_SERVER_PORT:-8080}:8080"
 
