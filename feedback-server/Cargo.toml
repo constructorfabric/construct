@@ -25,16 +25,6 @@ types-registry = { package = "cf-gears-types-registry", git = "https://github.co
 grpc-hub = { package = "cf-gears-grpc-hub", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
 cluster = { package = "cf-gears-cluster", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
 toolkit-db = { package = "cf-gears-toolkit-db", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b", features = ["pg"] }
-toolkit-security = { package = "cf-gears-toolkit-security", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
-toolkit-macros = { package = "cf-gears-toolkit-macros", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
-toolkit-db-macros = { package = "cf-gears-toolkit-db-macros", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
-toolkit-canonical-errors = { package = "cf-gears-toolkit-canonical-errors", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
-axum = "0.8"
-sea-orm = { version = "2", default-features = false, features = ["runtime-tokio", "with-uuid", "with-time", "macros"] }
-serde = { version = "1", features = ["derive"] }
-time = "0.3"
-utoipa = { version = "5", features = ["time", "uuid"] }
-uuid = { version = "1", features = ["serde", "v4"] }
 anyhow = "1"
 async-trait = "0.1"
 sea-orm-migration = { version = "2", default-features = false }
@@ -42,9 +32,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 tracing = "0.1"
 
 [target.'cfg(unix)'.dev-dependencies]
-sea-orm = { version = "2", default-features = false, features = ["runtime-tokio", "sqlx-postgres"] }
-serde_json = "1"
-ureq = { version = "3", default-features = false, features = ["json"] }
+ureq = { version = "3", default-features = false }
 
 [lints]
 workspace = true
