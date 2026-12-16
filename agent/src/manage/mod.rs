@@ -268,7 +268,8 @@ struct Inner {
     erasures: AtomicU64,
     /// Keys of the prompts of a group the host refused: each goes in a call of its own, so one
     /// prompt the host will not take costs that prompt only, and in as many calls as the group
-    /// had prompts.
+    /// had prompts. A key stays until its prompt leaves the queue, so a call of its own that
+    /// failed is made again of its own, and none outlives its prompt.
     alone: Mutex<HashSet<u64>>,
     /// The agent's own stores, erased with the person (see `erase`); set once at start.
     own: OnceLock<OwnStores>,
@@ -921,6 +922,7 @@ impl Inner {
             let mut queue = lock(&self.queue);
             queue.live.clear();
             queue.queued.clear();
+            lock(&self.alone).clear();
         }
         // Every prompt stored, also the scripts' prompts of a session nobody has typed in yet: a
         // person who types in it after the erasure brings them to be sent, and they were erased.
@@ -1087,7 +1089,8 @@ impl Inner {
     fn next(&self) -> Option<(Source, Vec<Prompt>)> {
         let queue = lock(&self.queue);
         if let Some(first) = queue.live.front() {
-            let alone = lock(&self.alone).remove(&first.key());
+            let alone = lock(&self.alone);
+            let solo = alone.contains(&first.key());
             // What `send` leaves out (a prompt with no text) takes no room in the message.
             let room = |text: &str, size: usize| match (text.trim().is_empty(), size) {
                 (true, _) => 0,
@@ -1101,7 +1104,8 @@ impl Inner {
                 .iter()
                 .skip(1)
                 .filter(|p| p.tool == first.tool && p.session == first.session)
-                .take_while(|_| !alone)
+                // A prompt of a refused group goes in a call of its own, whatever stands before it.
+                .take_while(|p| !solo && !alone.contains(&p.key()))
             {
                 size += room(&p.text, size);
                 if size > MESSAGE_LIMIT {
@@ -1123,8 +1127,10 @@ impl Inner {
         match source {
             Source::Live => {
                 queue.live.retain(|p| !keys.contains(&p.key()));
+                let mut alone = lock(&self.alone);
                 for key in keys {
                     queue.queued.remove(key);
+                    alone.remove(key);
                 }
             }
             Source::Backfill => {

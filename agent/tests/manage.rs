@@ -1081,6 +1081,56 @@ fn the_rest_of_a_refused_group_goes_one_prompt_at_a_time() {
 }
 
 #[test]
+fn a_prompt_with_no_text_in_the_middle_of_a_group_takes_no_room_either() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    let (a, b) = ("a".repeat(2_000), "b".repeat(1_998));
+    queue_together(&stand, &manage, &[("s", &a), ("s", ""), ("s", &b)]);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 2);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(host.messages(), [format!("{a}\n\n{b}")]);
+}
+
+#[test]
+fn a_prompt_of_a_refused_group_that_fails_alone_is_tried_alone_again() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    // The group is refused, then the first prompt alone fails its three calls.
+    host.answer(422, "{}");
+    for _ in 0..3 {
+        host.answer(503, "{}");
+    }
+    let manage = stand.manager();
+    queue_together(
+        &stand,
+        &manage,
+        &[("c", "one"), ("c", "two"), ("c", "three")],
+    );
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the rest", || manage.status()["live"]["sent"] == 3);
+    thread::sleep(Duration::from_millis(150));
+    // The strike does not give the prompt back to a group: it is tried alone again.
+    assert_eq!(
+        host.messages(),
+        [
+            "one\n\ntwo\n\nthree",
+            "one",
+            "one",
+            "one",
+            "one",
+            "two",
+            "three"
+        ]
+    );
+}
+
+#[test]
 fn after_a_restart_no_prompt_of_a_settled_group_is_queued_again() {
     let stand = Stand::new();
     let host = FakeHost::start();
