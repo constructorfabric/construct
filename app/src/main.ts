@@ -454,7 +454,10 @@ function startApp(): void {
         collectionTray?.model.seen(result);
       },
     );
-    ipcMain.handle(TRAY_LISTENING_CHANNEL, () => traysShow.listening());
+    // Only the main window's page shows the target: the feedback window has the same preload.
+    ipcMain.handle(TRAY_LISTENING_CHANNEL, (event) =>
+      mainWindow !== null && event.sender === mainWindow.webContents ? traysShow.listening() : null,
+    );
     ipcMain.handle(SETTINGS_GET_CHANNEL, () => settings.get());
     ipcMain.handle(SETTINGS_SAVE_CHANNEL, (_event, input: unknown) => settings.save(input));
     ipcMain.handle(SETTINGS_TEST_CHANNEL, (_event, input: unknown) => settings.test(input));
