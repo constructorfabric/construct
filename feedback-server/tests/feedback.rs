@@ -184,6 +184,60 @@ fn a_wrong_source_or_an_empty_text_gets_400_and_is_not_kept() {
 
 #[test]
 #[ignore = "needs Postgres"]
+fn a_body_over_the_limit_is_refused_and_not_kept() {
+    let home = TempDir::new("oversize");
+    let service = Service::start(&home);
+    let marker = marker("oversize");
+    // Every field is valid; only the JSON whitespace after them makes the body over 128 KiB, so
+    // without the limit this would be kept.
+    let body = format!(
+        "{}{}",
+        json!({"text": marker, "source": "phone"}),
+        " ".repeat(200_000)
+    );
+
+    // Declares its length: the gateway answers 413 before reading it.
+    assert_eq!(post(&service, "application/json", &body).0, 413);
+
+    // Chunked: read up to the limit, then refused as an invalid body.
+    let mut reader = body.as_bytes();
+    let status = agent()
+        .post(&format!("{}/feedback/v1/feedback", service.url()))
+        .header("Content-Type", "application/json")
+        .send(ureq::SendBody::from_reader(&mut reader))
+        .unwrap()
+        .status()
+        .as_u16();
+    assert_eq!(status, 400);
+
+    assert_eq!(count_with_marker(&marker), 0);
+}
+
+#[test]
+#[ignore = "needs Postgres"]
+fn the_largest_valid_feedback_is_within_the_limit() {
+    let home = TempDir::new("largest");
+    let service = Service::start(&home);
+    // Every field at its longest: the text and the name at their limits, each character outside
+    // the basic plane and escaped as a surrogate pair (12 bytes), `liked` as `false` and the
+    // longer source. That is the largest body without padding, 122,455 bytes.
+    let pair = "\\ud83d\\ude00";
+    let request = format!(
+        r#"{{"text":"{}","name":"{}","liked":false,"source":"computer"}}"#,
+        pair.repeat(10_000),
+        pair.repeat(200)
+    );
+    assert_eq!(request.len(), 122_455);
+
+    let (status, body) = post(&service, "application/json", &request);
+    assert_eq!(status, 201);
+    let row = stored(body["id"].as_str().unwrap()).unwrap();
+    assert_eq!(row.text.chars().count(), 10_000);
+    assert_eq!(row.name.unwrap().chars().count(), 200);
+}
+
+#[test]
+#[ignore = "needs Postgres"]
 fn the_feedback_is_still_there_after_the_service_restarts() {
     let home = TempDir::new("restart");
     let service = Service::start(&home);

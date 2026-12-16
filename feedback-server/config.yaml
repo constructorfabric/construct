@@ -19,7 +19,12 @@ gears:
       cors_enabled: false
       auth_disabled: false
       defaults:
-        # The public feedback route takes at most about 60 KiB; refuse more before reading it.
+        # A bound for the public feedback route, above the largest body without padding: every field
+        # at its longest, the text (MAX_TEXT_CHARS) and the name (MAX_NAME_CHARS) of characters that
+        # are each escaped as a surrogate pair, 122,455 bytes; the test
+        # the_largest_valid_feedback_is_within_the_limit posts it. A body padded with JSON
+        # whitespace, or a name padded with spaces (trimmed before it is counted), can exceed the
+        # limit and is refused.
         body_limit_bytes: 131072
   # The embedded types registry keeps its entities in the same database.
   types-registry:

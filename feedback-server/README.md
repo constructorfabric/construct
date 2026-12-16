@@ -9,16 +9,17 @@ takes it on one route; the gateway answers its health checks on port 8080.
 
 `POST /feedback/v1/feedback` is public: it needs no sign-in. The body is JSON:
 
-| Field    | Type              | Rule                                          |
-| -------- | ----------------- | --------------------------------------------- |
-| `text`   | string            | required, not blank, at most 10000 characters |
-| `liked`  | boolean or `null` | optional                                      |
-| `name`   | string or `null`  | optional, at most 200 characters              |
-| `source` | string            | required, `computer` or `phone`               |
+| Field    | Type              | Rule                                                         |
+| -------- | ----------------- | ------------------------------------------------------------ |
+| `text`   | string            | required, not blank, at most 10000 characters                |
+| `liked`  | boolean or `null` | optional                                                     |
+| `name`   | string or `null`  | optional, trimmed (blank is no name), at most 200 characters |
+| `source` | string            | required, `computer` or `phone`                              |
 
 It answers `201` with `{"id": "<uuid>"}`, or `400` when a field breaks its rule, is missing or of the
 wrong type, or the body is not JSON. A body over 128 KiB (`defaults.body_limit_bytes` in
-`config.yaml`) is refused before it is read. The route has no sign-in and the service sets no rate
+`config.yaml`) is refused: with `413` when it declares its length (`Content-Length`), with `400` when it
+arrives chunked. The route has no sign-in and the service sets no rate
 limit: whatever fronts the service owns that.
 
 The table is created by a migration when the service starts. The migration runner takes no lock, so
