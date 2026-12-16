@@ -415,6 +415,81 @@ fn a_timed_pause_saved_before_an_erasure_is_cleared_by_it() {
 }
 
 #[test]
+fn a_resume_that_loses_to_a_plain_pause_turns_personalization_back_off() {
+    let stand = Arc::new(Stand::new());
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    // Timed pause after an erasure, which left personalization off.
+    let at = in_an_hour();
+    stand
+        .settings
+        .apply(Update::parse(&timed_pause(at)).unwrap())
+        .unwrap();
+    host.answer(200, SETTINGS_OFF);
+    host.answer(200, SETTINGS_ON);
+    host.answer(200, SETTINGS_OFF);
+    // The answer to the call that turns personalization on is held back, so a pause can land
+    // between that call and the save.
+    *host.delay.lock().unwrap() = Duration::from_millis(400);
+
+    let resuming = {
+        let stand = Arc::clone(&stand);
+        thread::spawn(move || {
+            construct_agent::resume::resume_once(
+                &stand.settings,
+                &|u| stand.manage.apply_settings(u),
+                at,
+            );
+        })
+    };
+    wait_for("the call that turns personalization on", || {
+        host.count() == 2
+    });
+    // The person switches collection off in Settings meanwhile.
+    stand.switch(r#"{"collection":{"enabled":false}}"#).unwrap();
+    resuming.join().unwrap();
+
+    assert!(!stand.collecting());
+    assert_eq!(stand.settings.collection().resume_at, None);
+    let calls = host.calls.lock().unwrap();
+    let personalization: Vec<_> = calls
+        .iter()
+        .filter(|c| c.method == "PUT")
+        .map(|c| c.body["personalization_enabled"].clone())
+        .collect();
+    assert_eq!(
+        personalization,
+        [json!(true), json!(false)],
+        "personalization is left on while collection is off"
+    );
+}
+
+#[test]
+fn a_switch_on_whose_call_to_turn_personalization_on_fails_turns_it_back_off() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    set_collection(&stand.settings, r#"{"enabled":false}"#);
+    // The host may have taken the change before its answer failed, as after a timeout.
+    host.answer(200, SETTINGS_OFF);
+    host.answer(503, "{}");
+
+    let reason = stand.switch_on().unwrap_err();
+    assert_eq!(
+        reason,
+        "collection stays off: the Construct host answered 503"
+    );
+    assert!(!stand.collecting());
+    let calls = host.calls.lock().unwrap();
+    let personalization: Vec<_> = calls
+        .iter()
+        .filter(|c| c.method == "PUT")
+        .map(|c| c.body["personalization_enabled"].clone())
+        .collect();
+    assert_eq!(personalization, [json!(true), json!(false)]);
+}
+
+#[test]
 fn an_unreachable_host_leaves_the_switch_off_with_the_reason() {
     let stand = Stand::new();
     set_collection(&stand.settings, r#"{"enabled":false}"#);

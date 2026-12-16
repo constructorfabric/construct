@@ -952,7 +952,9 @@ impl Settings {
 
     /// Like [`Settings::apply`], only while `still` answers `true`. It is asked under the lock of
     /// the data, just before the change, so nothing saved meanwhile comes between its answer and
-    /// the change. Tells whether the update went ahead: with `false`, nothing changed.
+    /// the change. Tells whether the update went ahead: `false` when `still` said no, or for the
+    /// end of a timed pause that is no longer the one saved (see [`Update::resume`]), decided
+    /// under the same lock. With `false`, nothing changed.
     ///
     /// # Errors
     /// As [`Settings::apply`].
@@ -968,9 +970,12 @@ impl Settings {
         if !still() {
             return Ok(false);
         }
+        let held = update
+            .resume
+            .is_none_or(|resume| resume.holds(&data.collection));
         let next = merged(&data, update, &seen)?;
         if next == *data {
-            return Ok(true);
+            return Ok(held);
         }
         self.save(&next).map_err(|e| {
             // The kind (disk full, permission denied, ...) holds no key; the message could hold a path.
@@ -989,7 +994,7 @@ impl Settings {
         if reads_changed && let Some(observer) = self.reads_observer.0.get() {
             observer();
         }
-        Ok(true)
+        Ok(held)
     }
 
     fn save(&self, data: &Data) -> io::Result<()> {
@@ -1260,6 +1265,25 @@ mod tests {
         assert_eq!(fs::read(dir.join(FILE_NAME)).ok(), before);
         assert_eq!(s.apply_while(off(), || true), Ok(true));
         assert!(!s.collection().codex);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn applying_tells_whether_the_end_of_a_pause_still_held() {
+        let dir = scratch("resume-held");
+        let s = Settings::open(&dir).unwrap();
+        let at = paused_for(&s, 1);
+        let at = s.collection().resume_at.unwrap_or(at);
+        // A plain pause was saved first: the resume changes nothing and says so.
+        s.apply(update(r#"{"collection":{"enabled":false}}"#))
+            .unwrap();
+        assert_eq!(s.apply_while(Update::resume(at, at), || true), Ok(false));
+        assert!(!s.collection().enabled);
+        // The pause it ends is still the one saved: it switches collection on.
+        let at = paused_for(&s, 1);
+        let at = s.collection().resume_at.unwrap_or(at);
+        assert_eq!(s.apply_while(Update::resume(at, at), || true), Ok(true));
+        assert!(s.collection().enabled);
         let _ = fs::remove_dir_all(dir);
     }
 

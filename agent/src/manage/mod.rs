@@ -618,11 +618,34 @@ impl Manager {
         if gear.erasure_in_progress {
             return Err("collection stays off: an erasure is still running".into());
         }
-        if !gear.personalization_enabled {
-            person::turn_personalization_on(&connection)
-                .map_err(|reason| format!("collection stays off: {reason}"))?;
+        if gear.personalization_enabled {
+            return self.apply(update);
         }
-        self.apply(update)
+        // A call that failed may still have been taken, as after a timeout: personalization goes
+        // back off, which the host takes as often as it is asked.
+        if let Err(reason) = person::turn_personalization_on(&connection) {
+            Self::personalization_back_off(&connection);
+            return Err(format!("collection stays off: {reason}"));
+        }
+        // A pause, plain or timed, does not wait for this lock, so it can be saved while the host
+        // is asked, and the resume then changes nothing (see `Update::resume`). Personalization
+        // goes back off, as it was: only a switch-on that is saved turns it on. So too after a
+        // save that failed, which leaves collection off. It is not turned on after the save
+        // instead: the readers would collect before the host has it on.
+        let saved = self.inner.settings.apply_while(update, || true);
+        if !matches!(saved, Ok(true)) {
+            Self::personalization_back_off(&connection);
+        }
+        saved.map(|_held| ()).map_err(|e| e.as_str().into())
+    }
+
+    /// Turns personalization off again after a switch-on that turned it on and then did not
+    /// switch collection on. A failure is only logged: the next guarded switch-on reads the host
+    /// again.
+    fn personalization_back_off(connection: &Connection) {
+        if let Err(reason) = person::turn_personalization_off(connection) {
+            eprintln!("construct: collection stays off, but personalization stays on: {reason}");
+        }
     }
 
     /// Saves a pause with a resume time, unless everything is being deleted: an erasure of the
