@@ -24,6 +24,7 @@ jobs:
   image:
     name: build the image
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write

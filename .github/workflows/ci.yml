@@ -21,6 +21,7 @@ jobs:
   changes:
     name: what the change touches
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     outputs:
       rust: ${{ steps.parts.outputs.rust }}
       app: ${{ steps.parts.outputs.app }}
@@ -50,6 +51,7 @@ jobs:
   pre-commit:
     name: formatters (pre-commit)
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,6 +69,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +82,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +95,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: macos-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,6 +108,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.passkeys == 'true'
     runs-on: macos-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: app
@@ -131,6 +137,7 @@ jobs:
   cfs-validate:
     name: cfs validate
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,6 +176,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -224,6 +232,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     # The bundled PostgreSQL needs glibc 2.36, which Ubuntu 22.04 lacks.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -240,6 +249,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         # The same image as Docker Hub's, from AWS's mirror of its official images (see `e2e`).
@@ -270,6 +280,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: app
@@ -296,6 +307,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.app == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -316,6 +328,7 @@ jobs:
   e2e:
     name: Electron end-to-end tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-22.04
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
