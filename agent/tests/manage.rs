@@ -413,10 +413,24 @@ fn what_was_typed_while_collection_was_off_is_not_in_the_context_of_a_later_prom
     store(stand.data(), &[kept.clone(), next.clone()]);
     (manage.observer())(&kept);
     (manage.observer())(&next);
-    wait_for("both calls", || host.count() == 2);
+    wait_for("both prompts", || manage.status()["live"]["sent"] == 2);
+    // The two wait together or one after the other; either way nothing typed while off is in
+    // what the first call carries.
+    assert_eq!(host.calls.lock().unwrap()[0].body["conversation"], "");
+    let last = turn("chat", "c1", &later(40), Role::User, "the last one");
+    store(stand.data(), std::slice::from_ref(&last));
+    (manage.observer())(&last);
+    wait_for("the last call", || manage.status()["live"]["sent"] == 3);
     let calls = host.calls.lock().unwrap();
-    assert_eq!(calls[0].body["conversation"], "");
-    assert_eq!(calls[1].body["conversation"], "user: typed while on");
+    let conversation = calls.last().unwrap().body["conversation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        conversation.starts_with("user: typed while on"),
+        "{conversation}"
+    );
+    assert!(!conversation.contains("typed while off"), "{conversation}");
 }
 
 #[test]
@@ -639,9 +653,10 @@ fn the_prompts_of_scripts_in_a_session_go_out_with_the_first_prompt_of_a_person_
 
     let typed = turn("claude-code", "job", &later(10), Role::User, "typed");
     sink.append(&Record::Turn(typed)).unwrap();
-    wait_for("both prompts", || host.count() >= 2);
+    wait_for("both prompts", || manage.status()["live"]["sent"] == 2);
     thread::sleep(Duration::from_millis(200));
-    assert_eq!(host.messages(), ["a chore", "typed"]);
+    // In one call or in two, in this order.
+    assert_eq!(host.messages().join("\n\n"), "a chore\n\ntyped");
 }
 
 #[test]
@@ -669,9 +684,12 @@ fn a_restart_after_the_first_prompt_of_a_person_sends_the_scripts_prompts_of_the
     stand.link.set(host.connection());
     let manage = stand.manager();
     manage.spawn();
-    wait_for("the recovered prompts", || host.count() >= 2);
+    wait_for("the recovered prompts", || {
+        manage.status()["live"]["sent"] == 2
+    });
     thread::sleep(Duration::from_millis(300));
-    assert_eq!(host.messages(), ["a chore", "typed"]);
+    // In one call or in two, in this order.
+    assert_eq!(host.messages().join("\n\n"), "a chore\n\ntyped");
 }
 
 #[test]
@@ -892,6 +910,145 @@ fn live_prompt(stand: &Stand, manage: &Manager, text: &str, seconds: u64) {
     let prompt = turn("codex", "c", &later(seconds), Role::User, text);
     store(stand.data(), std::slice::from_ref(&prompt));
     (manage.observer())(&prompt);
+}
+
+/// Stores live prompts `(session, text)`, one second apart, and hands them to the manager's
+/// observer while no host is linked, so they all wait in the queue together.
+fn queue_together(stand: &Stand, manage: &Manager, prompts: &[(&str, &str)]) {
+    for (at, (session, text)) in prompts.iter().enumerate() {
+        let prompt = turn("codex", session, &later(5 + at as u64), Role::User, text);
+        store(stand.data(), std::slice::from_ref(&prompt));
+        (manage.observer())(&prompt);
+    }
+}
+
+fn call_bodies(host: &FakeHost) -> Vec<Value> {
+    host.calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|c| c.body.clone())
+        .collect()
+}
+
+#[test]
+fn the_waiting_prompts_of_one_session_go_out_in_one_call() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    store(
+        stand.data(),
+        &[
+            turn("codex", "c", &ago(1, 0), Role::User, "earlier question"),
+            turn("codex", "c", &ago(1, 1), Role::Assistant, "earlier answer"),
+        ],
+    );
+    queue_together(
+        &stand,
+        &manage,
+        &[("c", "one"), ("c", "two"), ("c", "three")],
+    );
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 3);
+    thread::sleep(Duration::from_millis(150));
+    let bodies = call_bodies(&host);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["message"], "one\n\ntwo\n\nthree");
+    assert_eq!(
+        bodies[0]["conversation"],
+        "user: earlier question\nassistant: earlier answer"
+    );
+    let live = manage.status()["live"].clone();
+    assert_eq!(live["sent"], 3);
+    assert_eq!(live["calls"], 1);
+    assert_eq!(live["queued"], 0);
+    assert_eq!(journal_marks(stand.data()), 3);
+}
+
+#[test]
+fn prompts_of_two_sessions_make_two_calls() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    queue_together(&stand, &manage, &[("a", "a1"), ("b", "b1"), ("a", "a2")]);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 3);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(host.messages(), ["a1\n\na2", "b1"]);
+    assert_eq!(manage.status()["live"]["calls"], 2);
+}
+
+#[test]
+fn prompts_over_the_message_limit_split_over_two_calls_and_none_is_lost_or_doubled() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    let (a, b, c) = ("a".repeat(1_500), "b".repeat(1_500), "c".repeat(1_500));
+    queue_together(&stand, &manage, &[("s", &a), ("s", &b), ("s", &c)]);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 3);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(host.messages(), [format!("{a}\n\n{b}"), c]);
+    assert_eq!(manage.status()["live"]["calls"], 2);
+    assert_eq!(journal_marks(stand.data()), 3);
+}
+
+#[test]
+fn after_a_restart_no_prompt_of_a_settled_group_is_queued_again() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    {
+        let manage = stand.manager();
+        queue_together(
+            &stand,
+            &manage,
+            &[("c", "one"), ("c", "two"), ("c", "three")],
+        );
+        stand.link.set(host.connection());
+        manage.spawn();
+        wait_for("the status", || manage.status()["live"]["sent"] == 3);
+    }
+    let again = stand.manager();
+    again.spawn();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(host.count(), 1);
+    assert_eq!(again.status()["live"]["queued"], 0);
+}
+
+#[test]
+fn a_group_that_fails_every_round_is_left_for_the_next_start_with_every_prompt() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    // Three rounds of three calls.
+    for _ in 0..9 {
+        host.answer(503, "{}");
+    }
+    let manage = stand.manager();
+    queue_together(
+        &stand,
+        &manage,
+        &[("c", "one"), ("c", "two"), ("c", "three")],
+    );
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the strikes", || manage.status()["live"]["failed"] == 3);
+    assert_eq!(host.count(), 9);
+    assert_eq!(manage.status()["live"]["queued"], 0);
+    assert_eq!(journal_marks(stand.data()), 0);
+
+    let again = stand.manager();
+    again.spawn();
+    wait_for("the call of the next start", || host.count() == 10);
+    assert_eq!(host.messages()[9], "one\n\ntwo\n\nthree");
+    wait_for("the status", || again.status()["live"]["sent"] == 3);
+    assert_eq!(journal_marks(stand.data()), 3);
 }
 
 #[test]
@@ -1340,7 +1497,9 @@ fn a_request_of_the_person_takes_its_turn_after_the_call_in_progress_and_before_
     assert_eq!(host.most_at_once.load(Ordering::SeqCst), 1, "{order:?}");
     // The queue goes on afterwards and sends all that waited.
     wait_for("the queue", || manage.status()["live"]["sent"] == 6);
-    assert_eq!(host.order.lock().unwrap().len(), 7);
+    // The person's call and the queue's calls, which carry the six prompts together or apart.
+    let calls = manage.status()["live"]["calls"].as_u64().unwrap();
+    assert_eq!(host.order.lock().unwrap().len() as u64, calls + 1);
     assert_eq!(host.most_at_once.load(Ordering::SeqCst), 1);
     assert!(!manage.person_waits());
 }
