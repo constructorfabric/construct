@@ -98,6 +98,8 @@ enum ConstructTheme {
         static let tile: CGFloat = 32
         /// A chip of the kinds of a page.
         static let chip: CGFloat = 32
+        /// The most height the screenshot of the feedback sheet takes.
+        static let feedbackPreview: CGFloat = 260
         /// The space between the words and the count of a chip.
         static let chipGap: CGFloat = 6
         /// The search box of a page.

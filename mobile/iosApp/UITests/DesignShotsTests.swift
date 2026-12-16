@@ -48,6 +48,30 @@ final class DesignShotsTests: XCTestCase {
         }
     }
 
+    /// The feedback sheet a shake opens, in both themes: empty, filled in, and after the service refused it.
+    func testFeedbackSheetForTheScreenshots() throws {
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--design-shots", "--design-shots-shake", "-appearance", theme]
+            app.launch()
+            let text = app.textFields["feedback-text"]
+            XCTAssertTrue(text.waitForExistence(timeout: 20))
+            shot(theme, "6-feedback")
+            text.tap()
+            text.typeText("The tracker is easy to read.")
+            app.descendants(matching: .any)["feedback-like"].firstMatch.tap()
+            shot(theme, "6-feedback-filled")
+            app.buttons["feedback-send"].tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'was not sent'")).firstMatch
+                .waitForExistence(timeout: 20))
+            shot(theme, "6-feedback-failed")
+            app.terminate()
+        }
+    }
+
     /// The Tracker of a computer that has sent nothing yet, in both themes.
     func testTrackerWithNothingForTheScreenshots() throws {
         guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
