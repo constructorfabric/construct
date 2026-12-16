@@ -1089,8 +1089,9 @@ impl Inner {
     fn next(&self) -> Option<(Source, Vec<Prompt>)> {
         let queue = lock(&self.queue);
         if let Some(first) = queue.live.front() {
-            let alone = lock(&self.alone);
-            let solo = alone.contains(&first.key());
+            // A prompt of a refused group is the front of the queue before any prompt behind it
+            // that was in the group, so the front is the one to ask.
+            let solo = lock(&self.alone).contains(&first.key());
             // What `send` leaves out (a prompt with no text) takes no room in the message.
             let room = |text: &str, size: usize| match (text.trim().is_empty(), size) {
                 (true, _) => 0,
@@ -1104,8 +1105,7 @@ impl Inner {
                 .iter()
                 .skip(1)
                 .filter(|p| p.tool == first.tool && p.session == first.session)
-                // A prompt of a refused group goes in a call of its own, whatever stands before it.
-                .take_while(|p| !solo && !alone.contains(&p.key()))
+                .take_while(|_| !solo)
             {
                 size += room(&p.text, size);
                 if size > MESSAGE_LIMIT {
@@ -1632,6 +1632,61 @@ mod tests {
         let journal = lock(&inner.journal);
         assert!(journal.is_done(key));
         assert!(!journal.sent.contains(&key));
+    }
+
+    fn queued(inner: &Inner, at: usize, text: &str) -> Prompt {
+        let mut p = prompt();
+        p.time = format!("2099-01-01T00:00:0{at}Z");
+        p.text = text.into();
+        inner.enqueue(p.clone());
+        p
+    }
+
+    fn group_of(inner: &Inner) -> Vec<String> {
+        let (_, group) = inner.next().unwrap();
+        group.into_iter().map(|p| p.text).collect()
+    }
+
+    #[test]
+    fn a_prompt_of_a_refused_group_is_not_joined_to_a_newer_one_while_it_waits() {
+        let manager = manager("solo");
+        let inner = &manager.inner;
+        let text = "x".repeat(1_500);
+        let (one, two) = (
+            queued(inner, 1, &text),
+            queued(inner, 2, &format!("{text}y")),
+        );
+        // Does not fit the group of the two, so it waits behind them.
+        queued(inner, 3, &format!("{text}z"));
+        assert_eq!(group_of(inner).len(), 2);
+
+        // The host refused the group of two; the first went alone and was sent.
+        lock(&inner.alone).extend([one.key(), two.key()]);
+        inner.remove(Source::Live, &[one.key()]);
+
+        // The second one failed a round and is still the front: the newer prompt that waits
+        // behind it, and fits beside it, is not joined to it.
+        assert_eq!(group_of(inner), std::slice::from_ref(&two.text));
+        assert_eq!(group_of(inner), [two.text], "asking does not consume it");
+    }
+
+    #[test]
+    fn the_key_of_a_refused_prompt_goes_when_the_prompt_leaves_the_queue_and_at_an_erasure() {
+        let manager = manager("alone-pruned");
+        let inner = &manager.inner;
+        let (one, two) = (queued(inner, 1, "one"), queued(inner, 2, "two"));
+        lock(&inner.alone).extend([one.key(), two.key()]);
+        inner.remove(Source::Live, &[one.key()]);
+        inner.remove(Source::Live, &[two.key()]);
+        assert!(lock(&inner.alone).is_empty());
+        // The same prompts typed again are new ones: they join a group.
+        queued(inner, 1, "one");
+        queued(inner, 2, "two");
+        assert_eq!(group_of(inner), ["one", "two"]);
+
+        lock(&inner.alone).extend([one.key(), two.key()]);
+        inner.forget_unsent();
+        assert!(lock(&inner.alone).is_empty());
     }
 
     #[test]
