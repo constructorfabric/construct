@@ -264,6 +264,7 @@ fn a_tab_gives_its_address_and_whether_it_is_private() {
             title: "Issue 7".into(),
             url: "https://example.org/issues/7".into(),
             private: true,
+            others: Vec::new(),
         });
     });
     rig.step(0);
@@ -719,6 +720,7 @@ fn chrome(rig: &Rig, url: &str, title: &str, private: bool) {
             title: title.into(),
             url: url.into(),
             private,
+            others: Vec::new(),
         });
     });
 }
@@ -883,6 +885,7 @@ fn the_answer_lists_what_was_in_front_lately_on_and_keeps_what_was_set() {
             title: String::new(),
             url: url.into(),
             private,
+            others: Vec::new(),
         })
     };
     let lines = [

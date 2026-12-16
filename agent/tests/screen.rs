@@ -131,6 +131,7 @@ fn reading(idle_seconds: u64) -> Reading {
             title: TITLE.into(),
             url: ADDRESS.into(),
             private: true,
+            others: Vec::new(),
         }),
         idle_seconds,
         call: false,

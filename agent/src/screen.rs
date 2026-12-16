@@ -74,6 +74,11 @@ pub struct Tab {
     pub url: String,
     /// The window is a private one.
     pub private: bool,
+    /// The title and the address of each tab of its window, the open one too, so that the titles
+    /// of the tabs the person does not let be read are left out of the text of the window. Never
+    /// kept.
+    #[serde(skip)]
+    pub others: Vec<(String, String)>,
 }
 
 /// What the signals say at one moment.

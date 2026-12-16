@@ -48,7 +48,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::activity::screen_time::site_of;
-use crate::allowed::Reads;
+use crate::allowed::{Reads, without_titles};
 use crate::browser_tabs::{Browser, TabRead};
 use crate::chat::tool::ChatTool;
 use crate::screen::{App, Reading};
@@ -89,10 +89,11 @@ const LATE_ACTION: &str = "the reader of other apps did not answer in time. The 
 const SWITCHED_OFF: &str = "is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
 
-/// Whether the person lets the tools use an app: nothing, or the plain refusal the model relays.
-/// With the title of a window, the window is judged too: an app with typed chats is read only in
-/// a window that holds one of them. With none, the app as a whole.
-pub type Permit = Arc<dyn Fn(&AppInfo, Option<&str>) -> Result<(), String> + Send + Sync>;
+/// Whether the person lets the tools use an app: the titles of the tabs of its window that may
+/// not be read (see [`crate::allowed::Allowed::hidden_titles`]), or the plain refusal the model
+/// relays. With the title of a window, the window is judged too: an app with typed chats is read
+/// only in a window that holds one of them. With none, the app as a whole.
+pub type Permit = Arc<dyn Fn(&AppInfo, Option<&str>) -> Result<Vec<String>, String> + Send + Sync>;
 
 /// What a tool says of something that is switched off.
 fn switched_off(what: &str) -> String {
@@ -114,7 +115,7 @@ where
             }
             let chats = reads.app_chats(&app.bundle_id);
             let Some(title) = window.filter(|_| !chats.is_empty()) else {
-                return Ok(());
+                return Ok(Vec::new());
             };
             let reading = Reading {
                 app: Some(App {
@@ -125,7 +126,7 @@ where
                 ..Reading::default()
             };
             return if reads.permits(&reading) {
-                Ok(())
+                Ok(Vec::new())
             } else {
                 Err(format!(
                     "In {} Construct reads only the chats {}: this window is not one of them. \
@@ -153,7 +154,7 @@ where
                     ..Reading::default()
                 };
                 if reads.permits(&reading) {
-                    return Ok(());
+                    return Ok(reads.hidden_titles(&reading));
                 }
                 Err(if private {
                     format!("{label} shows a private window, so Construct does not read it")
@@ -579,6 +580,20 @@ impl<B: Backend> Reader<B> {
             .and_then(|permit| permit(app, window).err())
     }
 
+    /// The titles of the tabs of the window of the app `pid` that may not be read, which are
+    /// taken out of what a read gives.
+    fn hidden(&self, pid: i32) -> Vec<String> {
+        let Some(permit) = self.permit.as_ref() else {
+            return Vec::new();
+        };
+        self.backend
+            .apps()
+            .iter()
+            .find(|app| app.pid == pid)
+            .and_then(|app| permit(app, None).ok())
+            .unwrap_or_default()
+    }
+
     /// The refusal for the window titled `window` of the app `pid` when the app is switched off or
     /// the window is not one of its typed chats. An app that is not listed (it quit) has no name to
     /// refuse by; the action on it fails as gone.
@@ -771,6 +786,7 @@ impl<B: Backend> Reader<B> {
                 self.permitted_window_of(app)?
             }
         };
+        let hidden = self.hidden(pid);
         self.backend.prepare(pid);
         self.registry.begin();
         let mut walk = Walk {
@@ -792,7 +808,7 @@ impl<B: Backend> Reader<B> {
             return Err(NO_GRANT.to_owned());
         }
         let notes = walk.notes();
-        let lines = walk.lines;
+        let lines = without_titles(&walk.lines, &hidden);
         Ok(format!(
             "{}{notes}",
             fenced(lines.trim_end(), &(self.nonce)())
@@ -2011,6 +2027,46 @@ mod tests {
         fake
     }
 
+    #[test]
+    fn a_browser_read_leaves_out_the_titles_of_the_tabs_that_are_switched_off() {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let open = fake.add("AXRadioButton", "Docs", vec![]);
+        let off = fake.add("AXRadioButton", "Secret plans", vec![]);
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let window = fake.add("AXWindow", "Docs", vec![open, off, page]);
+        fake.windows.insert(20, vec![window]);
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        let open_tab = || {
+            TabRead::Tab(crate::screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: vec![
+                    ("Docs".to_owned(), "https://on.example/docs".to_owned()),
+                    (
+                        "Secret plans".to_owned(),
+                        "https://off.example/plans".to_owned(),
+                    ),
+                ],
+            })
+        };
+        let mut reader = reader(fake).permitting(permit(allowed, move |_| open_tab()));
+        let text = reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        assert!(text.contains("Quarterly numbers"));
+        assert!(text.contains("Docs"));
+        assert!(!text.contains("Secret plans"));
+    }
+
     fn chrome_showing(open_tab: fn() -> TabRead) -> Reader<Fake> {
         let allowed = crate::allowed::Allowed::default()
             .changed(
@@ -2027,6 +2083,7 @@ mod tests {
             title: "Docs".to_owned(),
             url: url.to_owned(),
             private,
+            others: Vec::new(),
         })
     }
 

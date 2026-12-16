@@ -18,6 +18,7 @@ use connectors::ScreenText;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use crate::allowed::{Reads as _, without_titles};
 use crate::follow::rfc3339;
 use crate::looks::{self, TEXT_REASONS, WindowText};
 use crate::screen::{
@@ -400,6 +401,8 @@ impl ScreenReads {
         if !inner.settings.permits(reading) {
             return self.not_allowed(reading);
         }
+        // The titles of the tabs that may not be read are on the tab bar of the window.
+        let text = without_titles(&text, &inner.settings.hidden_titles(reading));
         let Some(time) = rfc3339(inner.clock.now()) else {
             return Outcome::Failed("the time of the read");
         };
