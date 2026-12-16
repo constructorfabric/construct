@@ -38,7 +38,7 @@ function newAgent(claudeCode: ClaudeCode = 'works', harness: Harness = 'model'):
 const defaults: readonly (readonly [string, ClaudeModelName])[] = [
   ['planner', 'sonnet'],
   ['suggestions', 'opus'],
-  ['labeller', 'opus'],
+  ['labeller', 'haiku'],
   ['recommendations', 'opus'],
   ['session_notes', 'opus'],
   ['memory_match', 'opus'],
@@ -295,22 +295,22 @@ test('with Claude Code the model of each task is under Advanced, with its defaul
     // Closed at first: the person opens it.
     await expect(labellerModel(page)).toBeHidden();
     await advanced(page).click();
-    await expect(labellerModel(page)).toHaveValue('opus');
+    await expect(labellerModel(page)).toHaveValue('haiku');
     const planner = page.getByLabel('Memory: what is learned from your chats');
     await expect(planner).toHaveValue('sonnet');
     await expect(planner.locator('option')).toHaveText(['Opus', 'Sonnet (default)', 'Haiku']);
     await expect(labellerModel(page).locator('option')).toHaveText([
-      'Opus (default)',
+      'Opus',
       'Sonnet',
-      'Haiku',
+      'Haiku (default)',
     ]);
     await expect(page.locator('#flow-models-advanced select')).toHaveCount(6);
 
-    await labellerModel(page).selectOption('haiku');
-    await expect(labellerModel(page)).toHaveValue('haiku');
-    expect(agent.models).toEqual({ labeller: 'haiku' });
+    await labellerModel(page).selectOption('opus');
+    await expect(labellerModel(page)).toHaveValue('opus');
+    expect(agent.models).toEqual({ labeller: 'opus' });
     expect(agent.lines.filter((line) => line.startsWith('settings-set '))).toEqual([
-      'settings-set {"chat":{"models":{"labeller":"haiku"}}}',
+      'settings-set {"chat":{"models":{"labeller":"opus"}}}',
     ]);
     await screenshotBothThemes(page, 'harness-flow-models');
 
@@ -326,9 +326,9 @@ test('a refused model choice is shown, and the model stays where it was', async 
   await withAgent(session, agent, async (page) => {
     await advanced(page).click();
     agent.refuse = 'settings are locked';
-    await labellerModel(page).selectOption('haiku');
+    await labellerModel(page).selectOption('opus');
     await expect(page.locator('#flow-models-error')).toContainText('settings are locked');
-    await expect(labellerModel(page)).toHaveValue('opus');
+    await expect(labellerModel(page)).toHaveValue('haiku');
     expect(agent.models).toEqual({});
   });
 });
@@ -366,9 +366,9 @@ test('the real agent keeps the choice of Claude Code and of a task model across 
     // Whatever this computer has of Claude Code, the block answers; the result is the agent's.
     await expect(outcome(page)).toBeVisible({ timeout: 20_000 });
     await advanced(page).click();
-    await expect(labellerModel(page)).toHaveValue('opus');
-    await labellerModel(page).selectOption('haiku');
     await expect(labellerModel(page)).toHaveValue('haiku');
+    await labellerModel(page).selectOption('sonnet');
+    await expect(labellerModel(page)).toHaveValue('sonnet');
   });
   await restartAgent(session);
 
@@ -376,7 +376,7 @@ test('the real agent keeps the choice of Claude Code and of a task model across 
     await openSettings(page, 'Chat');
     await expect(claudeCodeRadio(page)).toBeChecked();
     await advanced(page).click();
-    await expect(labellerModel(page)).toHaveValue('haiku');
+    await expect(labellerModel(page)).toHaveValue('sonnet');
     await expect(page.getByLabel('Memory: what is learned from your chats')).toHaveValue('sonnet');
     await expect(testButton(page)).toBeVisible();
     await expect(page.getByLabel('Address')).toBeHidden();
