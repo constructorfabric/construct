@@ -38,8 +38,10 @@ const SPAWN_RETRY: Duration = Duration::from_millis(10);
 pub(crate) const MAX_OUTPUT: u64 = 32 * 1024;
 /// Separates the fields of an answer (never in a title or an address).
 const FIELD: char = '\u{1f}';
-/// The most tabs of a window whose titles and addresses are asked for: with [`MAX_TAB_CHARS`],
-/// the answer stays well inside [`MAX_OUTPUT`] whatever the titles are written in.
+/// The most tabs of a window whose titles and addresses are asked for. With [`MAX_TAB_CHARS`]
+/// the answer is mostly well inside [`MAX_OUTPUT`], but 50 tabs of 100 characters of four bytes
+/// each, twice (title and address), can pass it: such an answer is no answer, and the read is
+/// refused.
 const MAX_TABS: usize = 50;
 /// The most characters of the title and of the address of one tab that are asked for.
 const MAX_TAB_CHARS: usize = 100;

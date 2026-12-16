@@ -478,8 +478,8 @@ impl Reads for Allowed {
 }
 
 /// `text` without the lines that hold one of `titles`: the tabs of a browser window that may not
-/// be read show their titles in the text of the window, each on a line of its own. A title is
-/// looked for whole, so a title cut short by the browser still finds its line.
+/// be read show their titles in the text of the window, each on a line of its own. A line is left
+/// out when it holds the title as given, which is at most what the tab script returns of it.
 #[must_use]
 pub fn without_titles(text: &str, titles: &[String]) -> String {
     let titles: Vec<&str> = titles

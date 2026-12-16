@@ -581,17 +581,17 @@ impl<B: Backend> Reader<B> {
     }
 
     /// The titles of the tabs of the window of the app `pid` that may not be read, which are
-    /// taken out of what a read gives.
-    fn hidden(&self, pid: i32) -> Vec<String> {
+    /// taken out of what a read gives. A permit that now refuses (the tabs cannot be read this
+    /// time) refuses the read: it is never read unfiltered.
+    fn hidden(&self, pid: i32) -> Result<Vec<String>, String> {
         let Some(permit) = self.permit.as_ref() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         self.backend
             .apps()
             .iter()
             .find(|app| app.pid == pid)
-            .and_then(|app| permit(app, None).ok())
-            .unwrap_or_default()
+            .map_or(Ok(Vec::new()), |app| permit(app, None))
     }
 
     /// The refusal for the window titled `window` of the app `pid` when the app is switched off or
@@ -786,7 +786,7 @@ impl<B: Backend> Reader<B> {
                 self.permitted_window_of(app)?
             }
         };
-        let hidden = self.hidden(pid);
+        let hidden = self.hidden(pid)?;
         self.backend.prepare(pid);
         self.registry.begin();
         let mut walk = Walk {
