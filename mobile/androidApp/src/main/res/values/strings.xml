@@ -6,4 +6,19 @@
     <string name="page_tracker">Tracker</string>
     <string name="page_glasshouse">Glasshouse</string>
     <string name="page_settings">Settings</string>
+    <string name="feedback_title">Send feedback</string>
+    <string name="feedback_text_label">Your feedback</string>
+    <string name="feedback_text_hint">What would you change?</string>
+    <string name="feedback_screenshot_label">Screenshot</string>
+    <string name="feedback_screenshot_description">Screenshot of the screen</string>
+    <string name="feedback_remove">Remove</string>
+    <string name="feedback_like_label">How is it? (optional)</string>
+    <string name="feedback_like">Like</string>
+    <string name="feedback_dislike">Dislike</string>
+    <string name="feedback_failed">The feedback was not sent: %1$s</string>
+    <string name="feedback_send">Send</string>
+    <string name="feedback_sending">Sending…</string>
+    <string name="feedback_cancel">Cancel</string>
+    <string name="feedback_done">Done</string>
+    <string name="feedback_sent">Thank you. Your feedback was sent.</string>
 </resources>
