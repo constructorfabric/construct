@@ -1719,6 +1719,8 @@ mod tests {
         node_reads: RefCell<usize>,
         /// Elements whose children cannot be read, and why.
         children_fault: HashMap<usize, Fault>,
+        /// The header of a window, by element, for the apps that are titled by it.
+        headers: HashMap<usize, String>,
     }
 
     impl Fake {
@@ -1735,6 +1737,7 @@ mod tests {
                 keeps_text: Vec::new(),
                 node_reads: RefCell::new(0),
                 children_fault: HashMap::new(),
+                headers: HashMap::new(),
             }
         }
 
@@ -1756,6 +1759,10 @@ mod tests {
 
         fn trusted(&self) -> Option<bool> {
             self.trusted
+        }
+
+        fn header(&self, window: &usize) -> String {
+            self.headers.get(window).cloned().unwrap_or_default()
         }
 
         fn apps(&self) -> Vec<AppInfo> {
@@ -1923,6 +1930,67 @@ mod tests {
             )
             .unwrap();
         permit(allowed, |_| TabRead::Unavailable)
+    }
+
+    /// An application with a window titled "Telegram" whose header names the open chat.
+    fn titled_by_header(bundle_id: &str, name: &str, header: &str) -> Fake {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(40, name, bundle_id, true)];
+        let send = fake.add("AXButton", "Send", vec![]);
+        let window = fake.add("AXWindow", "Telegram", vec![send]);
+        fake.windows.insert(40, vec![window]);
+        fake.headers.insert(window, header.to_owned());
+        fake
+    }
+
+    fn chats_permit(bundle_id: &str, chats: &str) -> Permit {
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(&format!(
+                    r#"{{"apps":[{{"bundle_id":"{bundle_id}","chats":{chats}}}]}}"#
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+        permit(allowed, |_| TabRead::Unavailable)
+    }
+
+    #[test]
+    fn a_chat_is_found_in_the_header_of_the_window_of_the_app_store_telegram_only() {
+        let store = "ru.keepcoder.Telegram";
+        let front = || Job::Read {
+            target: Target::Front,
+            depth: 8,
+        };
+        // The typed chat is the open one: read and listed.
+        let mut found = reader(titled_by_header(store, "Telegram", "Ann"))
+            .permitting(chats_permit(store, r#"["Ann"]"#));
+        assert!(found.run(front()).is_ok());
+        assert!(
+            found
+                .run(Job::Apps { app: None })
+                .unwrap()
+                .contains("window \"")
+        );
+        // Another chat is open: refused, and not listed.
+        let mut other = reader(titled_by_header(store, "Telegram", "Carol"))
+            .permitting(chats_permit(store, r#"["Ann"]"#));
+        assert!(other.run(front()).is_err());
+        assert!(
+            !other
+                .run(Job::Apps { app: None })
+                .unwrap()
+                .contains("window \"")
+        );
+        // A header that could not be told: the title is all there is, and it names no chat.
+        let mut none = reader(titled_by_header(store, "Telegram", ""))
+            .permitting(chats_permit(store, r#"["Ann"]"#));
+        assert!(none.run(front()).is_err());
+        // Telegram Desktop is judged by its title alone, whatever a header says.
+        let desktop = "org.telegram.desktop";
+        let mut desktop = reader(titled_by_header(desktop, "Telegram", "Ann"))
+            .permitting(chats_permit(desktop, r#"["Ann"]"#));
+        assert!(desktop.run(front()).is_err());
     }
 
     const NOT_A_CHAT: &str = "In Slack Construct reads only the chats Yehor: this window is not one of them. \

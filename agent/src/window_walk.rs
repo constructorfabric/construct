@@ -316,10 +316,10 @@ pub fn with_header(title: &str, header: &str) -> String {
 /// those of the elements that lie wholly in the band [`HEADER_BAND`] points tall at its top, over
 /// the pane of the open chat. That pane is the rightmost element that is at least
 /// [`PANE_HEIGHT`] of the window tall and [`PANE_WIDTH`] of it wide, so the list of chats on its
-/// left is left out whatever the sizes of the window and of the list; with no such element, the
-/// whole band is the header. Empty when the window does not say where it is, or nothing is there.
-/// The walk goes only into elements that reach into the band, and stops after
-/// [`HEADER_ELEMENTS`] elements or at `deadline`.
+/// left is left out. The header is empty, so no chat of the window can be found, whenever it
+/// cannot be told from the list: the window does not say where it is, no such pane is in it, or
+/// the walk stopped before it was whole. The walk goes only into elements that reach into the band,
+/// and stops after [`HEADER_ELEMENTS`] elements or at `deadline`.
 pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
     let Some(area) = window.frame() else {
         return String::new();
@@ -328,6 +328,7 @@ pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
         return String::new();
     };
     let mut pane = area.x;
+    let mut pane_found = false;
     let mut found: Vec<(Frame, Vec<String>)> = Vec::new();
     let mut stack = window.below();
     stack.reverse();
@@ -335,7 +336,9 @@ pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
     while let Some(node) = stack.pop() {
         visited += 1;
         if visited > HEADER_ELEMENTS || Instant::now() >= deadline {
-            break;
+            // Cut short: the pane may be among what was not reached, and then the list of chats
+            // would pass for the header.
+            return String::new();
         }
         if let Some(frame) = node.frame() {
             if frame.cut(band).is_none() {
@@ -343,6 +346,7 @@ pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
             }
             if frame.height >= area.height * PANE_HEIGHT && frame.width >= area.width * PANE_WIDTH {
                 pane = pane.max(frame.x);
+                pane_found = true;
             }
             if frame.y >= band.y && frame.y + frame.height <= band.y + band.height {
                 found.push((frame, node.lines()));
@@ -351,6 +355,9 @@ pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
         let mut below = node.below();
         below.reverse();
         stack.extend(below);
+    }
+    if !pane_found {
+        return String::new();
     }
     let mut strings: Vec<String> = Vec::new();
     for (frame, lines) in found {
@@ -1113,7 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_over_the_whole_window_has_the_whole_band_as_its_header() {
+    fn a_chat_over_the_whole_window_has_its_own_band_as_its_header() {
         let deadline = Instant::now() + Duration::from_secs(5);
         let pane = group(
             &[],
@@ -1125,6 +1132,22 @@ mod tests {
         .at(0.0, 32.0, 480.0, 552.0);
         let window = group(&[], vec![pane]).at(0.0, 0.0, 480.0, 584.0);
         assert_eq!(header_text(&window, deadline), "Back Ann");
+    }
+
+    #[test]
+    fn a_header_that_cannot_be_told_from_the_list_is_empty() {
+        let live = Instant::now() + Duration::from_secs(5);
+        // The walk ran out of time before it reached anything.
+        let spent = Instant::now();
+        assert_eq!(header_text(&telegram_window(), spent), "");
+        // No element is tall and wide enough to be the pane of a chat: a window that holds only
+        // the list of chats, at 480 wide with the list 300 wide and the chat narrower than 40%.
+        let list =
+            group(&[], vec![leaf("Bob").at(10.0, 12.0, 200.0, 40.0)]).at(0.0, 0.0, 190.0, 645.0);
+        let chat =
+            group(&[], vec![leaf("Ann").at(312.0, 12.0, 100.0, 40.0)]).at(190.0, 0.0, 190.0, 645.0);
+        let window = group(&[], vec![list, chat]).at(0.0, 0.0, 480.0, 645.0);
+        assert_eq!(header_text(&window, live), "");
     }
 
     #[test]
