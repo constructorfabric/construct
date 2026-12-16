@@ -1,0 +1,20 @@
+# The Postgres the service uses on a developer's machine.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: feedback
+      POSTGRES_PASSWORD: feedback
+      POSTGRES_DB: feedback
+    ports:
+      - "127.0.0.1:${FEEDBACK_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - feedback-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U feedback"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  feedback-postgres:

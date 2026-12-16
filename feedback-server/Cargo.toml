@@ -1,0 +1,38 @@
+[package]
+name = "feedback-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "The feedback service: keeps the feedback the Construct apps send"
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "feedback-server"
+path = "src/main.rs"
+
+# The service runs on Linux and macOS, like the agent's host: the other platforms neither build the
+# toolkit nor need protoc.
+[target.'cfg(unix)'.dependencies]
+# Every crate from the same gears-rust commit the agent pins.
+toolkit = { package = "cf-gears-toolkit", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b", features = ["bootstrap"] }
+api-gateway = { package = "cf-gears-api-gateway", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+authn-resolver = { package = "cf-gears-authn-resolver", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+authz-resolver = { package = "cf-gears-authz-resolver", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+static-authn-plugin = { package = "cf-gears-static-authn-plugin", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+static-authz-plugin = { package = "cf-gears-static-authz-plugin", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+types-registry = { package = "cf-gears-types-registry", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+grpc-hub = { package = "cf-gears-grpc-hub", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+cluster = { package = "cf-gears-cluster", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+toolkit-db = { package = "cf-gears-toolkit-db", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b", features = ["pg"] }
+anyhow = "1"
+async-trait = "0.1"
+sea-orm-migration = { version = "2", default-features = false }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dev-dependencies]
+ureq = { version = "3", default-features = false }
+
+[lints]
+workspace = true

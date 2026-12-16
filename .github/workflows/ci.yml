@@ -191,6 +191,33 @@ jobs:
         env: *postgresql-download
         run: cargo test --locked -p construct-agent --test manage_host -- --ignored
 
+  feedback-server-tests:
+    name: Feedback server tests
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: feedback
+          POSTGRES_PASSWORD: feedback
+          POSTGRES_DB: feedback
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U feedback"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *protobuf-packages
+      - *protobuf-compiler
+      - *rust-cache
+      - name: Start the service against the job's PostgreSQL
+        run: cargo test --locked -p feedback-server -- --ignored
+
   app:
     name: App
     runs-on: ubuntu-22.04

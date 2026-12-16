@@ -1,0 +1,46 @@
+# The default configuration. Every value can be set from the environment as
+# APP__<SECTION>__<KEY>, e.g. APP__DATABASE__SERVERS__PG__DSN.
+
+server:
+  name: feedback-server
+  home_dir: .feedback-server
+
+database:
+  servers:
+    pg:
+      # The Postgres of docker-compose.yml.
+      dsn: "postgres://feedback:feedback@127.0.0.1:5432/feedback"
+
+gears:
+  api-gateway:
+    config:
+      bind_addr: "127.0.0.1:8080"
+      enable_docs: false
+      cors_enabled: false
+      auth_disabled: false
+  # The embedded types registry keeps its entities in the same database.
+  types-registry:
+    database:
+      server: pg
+  authn-resolver:
+    config:
+      vendor: constructorfabric
+  authz-resolver:
+    config:
+      vendor: constructorfabric
+  static-authn-plugin:
+    config:
+      vendor: constructorfabric
+      priority: 100
+      mode: static_tokens
+      # The token of the clients; set FEEDBACK_SERVER_TOKEN before the start.
+      tokens:
+        - token: "${FEEDBACK_SERVER_TOKEN}"
+          identity: {}
+  static-authz-plugin:
+    config:
+      vendor: constructorfabric
+      priority: 100
+  feedback:
+    database:
+      server: pg
