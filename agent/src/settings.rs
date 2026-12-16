@@ -502,6 +502,14 @@ impl Update {
         }
     }
 
+    /// Whether the request carries a resume time: a pause that ends by itself.
+    #[must_use]
+    pub fn times_a_pause(&self) -> bool {
+        self.collection
+            .as_ref()
+            .is_some_and(|c| c.resume_at.is_some())
+    }
+
     /// Whether the request switches all collection on.
     #[must_use]
     pub fn turns_collection_on(&self) -> bool {
@@ -565,6 +573,21 @@ pub fn config_dir() -> io::Result<PathBuf> {
 
 /// How far ahead a pause may end by itself.
 const MAX_PAUSE: time::Duration = time::Duration::days(7);
+
+/// The resume time `text` that `c` asks for, checked: an RFC 3339 time after now and at most
+/// [`MAX_PAUSE`] ahead, with `enabled` set to `false`, once the first-start question is
+/// `answered`. Before the answer, the switch-on at the end of the pause would answer it for the
+/// person.
+fn resume_time(c: &CollectionUpdate, text: &str, answered: bool) -> Result<OffsetDateTime, Error> {
+    let at = OffsetDateTime::parse(text, &Rfc3339)
+        .map_err(|_| Error::InvalidResumeTime)?
+        .to_offset(time::UtcOffset::UTC);
+    let now = OffsetDateTime::now_utc();
+    if c.enabled != Some(false) || !answered || at <= now || at > now + MAX_PAUSE {
+        return Err(Error::InvalidResumeTime);
+    }
+    Ok(at)
+}
 
 /// Apply `update` to `data`; `data` is untouched on an error.
 fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
@@ -637,16 +660,7 @@ fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
         target.claude_app = c.claude_app.unwrap_or(target.claude_app);
         target.screen = c.screen.unwrap_or(target.screen);
         if let Some(text) = &c.resume_at {
-            let at = OffsetDateTime::parse(text, &Rfc3339)
-                .map_err(|_| Error::InvalidResumeTime)?
-                .to_offset(time::UtcOffset::UTC);
-            let now = OffsetDateTime::now_utc();
-            // Before the first-start question is answered, the switch-on at the end of the pause
-            // would answer it for the person.
-            if c.enabled != Some(false) || !next.answered || at <= now || at > now + MAX_PAUSE {
-                return Err(Error::InvalidResumeTime);
-            }
-            target.resume_at = Some(at);
+            target.resume_at = Some(resume_time(&c, text, next.answered)?);
         } else if c.enabled.is_some() {
             target.resume_at = None;
         }
@@ -909,12 +923,40 @@ impl Settings {
             .collect()
     }
 
+    /// Checks the resume time `update` carries as its save would, and saves nothing: so a timed
+    /// pause that could not be kept is told why before anything else. The save checks again.
+    ///
+    /// # Errors
+    /// [`Error::InvalidResumeTime`], as [`Settings::apply`] would answer it.
+    pub fn check_resume_time(&self, update: &Update) -> Result<(), Error> {
+        let Some((c, text)) = update
+            .collection
+            .as_ref()
+            .and_then(|c| c.resume_at.as_deref().map(|text| (c, text)))
+        else {
+            return Ok(());
+        };
+        let answered = self.answered() || update.answers();
+        resume_time(c, text, answered).map(|_at| ())
+    }
+
     /// Change settings and save them. The change is visible to every reader once this
     /// returns `Ok`; on an error nothing changed, in memory or on disk.
     ///
     /// # Errors
     /// An [`Error`] naming the refused field, or [`Error::Storage`].
     pub fn apply(&self, update: Update) -> Result<(), Error> {
+        self.apply_while(update, || true)?;
+        Ok(())
+    }
+
+    /// Like [`Settings::apply`], only while `still` answers `true`. It is asked under the lock of
+    /// the data, just before the change, so nothing saved meanwhile comes between its answer and
+    /// the change. Tells whether the update went ahead: with `false`, nothing changed.
+    ///
+    /// # Errors
+    /// As [`Settings::apply`].
+    pub fn apply_while(&self, update: Update, still: impl FnOnce() -> bool) -> Result<bool, Error> {
         // Only a change of the lists names an application, so only it scans the samples; a day
         // further back than the answer did, so that what the answer listed is still found.
         let seen = if update.reads.is_some() {
@@ -923,9 +965,12 @@ impl Settings {
             Seen::default()
         };
         let mut data = self.lock();
+        if !still() {
+            return Ok(false);
+        }
         let next = merged(&data, update, &seen)?;
         if next == *data {
-            return Ok(());
+            return Ok(true);
         }
         self.save(&next).map_err(|e| {
             // The kind (disk full, permission denied, ...) holds no key; the message could hold a path.
@@ -944,7 +989,7 @@ impl Settings {
         if reads_changed && let Some(observer) = self.reads_observer.0.get() {
             observer();
         }
-        Ok(())
+        Ok(true)
     }
 
     fn save(&self, data: &Data) -> io::Result<()> {
@@ -1201,6 +1246,20 @@ mod tests {
         assert_eq!(s.resume_due(at - time::Duration::seconds(1)), None);
         assert_eq!(s.resume_due(at), Some(at));
         assert_eq!(s.resume_due(at + time::Duration::seconds(1)), Some(at));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_change_whose_check_says_no_under_the_lock_changes_nothing() {
+        let dir = scratch("apply-while");
+        let s = Settings::open(&dir).unwrap();
+        let before = fs::read(dir.join(FILE_NAME)).ok();
+        let off = || update(r#"{"collection":{"codex":false}}"#);
+        assert_eq!(s.apply_while(off(), || false), Ok(false));
+        assert!(s.collection().codex);
+        assert_eq!(fs::read(dir.join(FILE_NAME)).ok(), before);
+        assert_eq!(s.apply_while(off(), || true), Ok(true));
+        assert!(!s.collection().codex);
         let _ = fs::remove_dir_all(dir);
     }
 

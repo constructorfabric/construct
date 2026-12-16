@@ -6,7 +6,7 @@
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -245,6 +245,173 @@ fn a_resume_that_waited_behind_an_erasure_leaves_collection_and_personalization_
             ("POST".to_string(), route("erasure")),
         ]
     );
+}
+
+/// What the agent answers to a timed pause asked for while everything is being deleted.
+const PAUSE_REFUSED: &str = "a timed pause cannot start while everything is being deleted";
+
+/// An hour from now, to the second.
+fn in_an_hour() -> time::OffsetDateTime {
+    (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .replace_nanosecond(0)
+        .unwrap()
+}
+
+/// The request of "For 1 hour" in the menu: collection off until `at`.
+fn timed_pause(at: time::OffsetDateTime) -> String {
+    json!({ "collection": { "enabled": false, "resume_at": at
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap() } })
+    .to_string()
+}
+
+/// A gear reset that says when it has started and returns only once `release` is set, so a test
+/// can act while the erase command runs.
+fn held_gear_reset(stand: &Stand) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+    let started = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(AtomicBool::new(false));
+    let (s, r) = (Arc::clone(&started), Arc::clone(&release));
+    stand.manage.set_gear_reset(Arc::new(move || {
+        s.store(true, Ordering::SeqCst);
+        while !r.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }));
+    (started, release)
+}
+
+#[test]
+fn a_timed_pause_asked_for_while_the_erase_command_runs_is_refused_and_never_resumes() {
+    let stand = Arc::new(Stand::new());
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let (started, release) = held_gear_reset(&stand);
+    host.answer(200, SETTINGS_ON);
+    let erasing = {
+        let stand = Arc::clone(&stand);
+        thread::spawn(move || stand.manage.erase())
+    };
+    wait_for("the erase command to reset the gear", || {
+        started.load(Ordering::SeqCst)
+    });
+
+    // The menu still says "Collecting", and the person picks "For 1 hour".
+    let at = in_an_hour();
+    assert_eq!(stand.switch(&timed_pause(at)).unwrap_err(), PAUSE_REFUSED);
+    assert_eq!(stand.settings.collection().resume_at, None);
+    // A pause that could not be kept anyway is told its own reason first.
+    let past = at - time::Duration::hours(2);
+    assert_eq!(
+        stand.switch(&timed_pause(past)).unwrap_err(),
+        "the resume time is not valid"
+    );
+
+    release.store(true, Ordering::SeqCst);
+    assert_eq!(reply(&erasing.join().unwrap())["erasure"], "started");
+    assert_eq!(stand.settings.collection().resume_at, None);
+    // When the hour has come, nothing switches collection back on.
+    construct_agent::resume::resume_once(&stand.settings, &|u| stand.manage.apply_settings(u), at);
+    assert!(!stand.collecting());
+
+    // Once the erasure is over, a timed pause is a fresh choice and is kept.
+    stand.switch(&timed_pause(at)).unwrap();
+    assert_eq!(stand.settings.collection().resume_at, Some(at));
+}
+
+#[test]
+fn a_timed_pause_during_a_full_read_that_wipes_the_profile_is_kept_at_once() {
+    let stand = Arc::new(Stand::new());
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    // As `main` sets it: the erase command erases the gear's stores itself.
+    count_gear_resets(&stand, Ok(()));
+    // The wipe looks, asks for the erasure, and finds the host still erasing.
+    host.answer(200, SETTINGS_ON);
+    host.answer(202, ERASING);
+    host.answer(200, ERASING);
+    let (waiting, release) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let wiping = {
+        let (stand, waiting, release) = (
+            Arc::clone(&stand),
+            Arc::clone(&waiting),
+            Arc::clone(&release),
+        );
+        thread::spawn(move || {
+            stand.manage.wipe_profile(&|| {
+                waiting.store(true, Ordering::SeqCst);
+                while !release.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                false
+            })
+        })
+    };
+    wait_for("the wipe to wait for the host", || {
+        waiting.load(Ordering::SeqCst)
+    });
+
+    // Nothing is being deleted for the person: the pause neither waits for the wipe nor is refused.
+    let at = in_an_hour();
+    let pausing = {
+        let stand = Arc::clone(&stand);
+        thread::spawn(move || stand.switch(&timed_pause(at)))
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !pausing.is_finished() && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let waited = !pausing.is_finished();
+    release.store(true, Ordering::SeqCst);
+    assert!(
+        !waited,
+        "the timed pause waited for the wipe of the profile"
+    );
+    pausing.join().unwrap().unwrap();
+    assert_eq!(stand.settings.collection().resume_at, Some(at));
+    assert!(wiping.join().unwrap().is_err(), "the wipe was stopped");
+}
+
+#[test]
+fn a_timed_pause_asked_for_while_the_host_still_erases_is_refused_over_the_socket() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let socket = serve(&stand);
+    host.answer(200, SETTINGS_ON);
+    host.answer(202, ERASING);
+    assert_eq!(socket.ask("memory-erase")["erasure"], "started");
+
+    let at = in_an_hour();
+    host.answer(200, ERASING);
+    let refused = socket.ask(&format!("settings-set {}", timed_pause(at)));
+    assert_eq!(refused["error"], PAUSE_REFUSED, "{refused}");
+    assert_eq!(stand.settings.collection().resume_at, None);
+
+    host.answer(200, SETTINGS_OFF);
+    let kept = socket.ask(&format!("settings-set {}", timed_pause(at)));
+    assert_eq!(kept["collection"]["enabled"], false, "{kept}");
+    assert_eq!(stand.settings.collection().resume_at, Some(at));
+}
+
+#[test]
+fn a_timed_pause_saved_before_an_erasure_is_cleared_by_it() {
+    let stand = Stand::new();
+    let at = in_an_hour();
+    // The host is not up yet: a pause needs none, and no erasure can be running.
+    stand.switch(&timed_pause(at)).unwrap();
+    assert_eq!(stand.settings.collection().resume_at, Some(at));
+
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    host.answer(200, SETTINGS_ON);
+    host.answer(202, ERASING);
+    assert_eq!(reply(&stand.manage.erase())["erasure"], "started");
+    assert_eq!(stand.settings.collection().resume_at, None);
+    assert!(!stand.collecting());
 }
 
 #[test]

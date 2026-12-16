@@ -259,6 +259,10 @@ struct Inner {
     erased: Mutex<HashSet<u64>>,
     /// How many times `erase` got as far as deleting the agent's own stores (see `erasures`).
     erasures: AtomicU64,
+    /// Moved on when an erasure of the person begins, before it switches collection off, and
+    /// again when it ends (see `Erasing`): odd while one runs. A timed pause reads it before and
+    /// as it is saved (see `pause_for_a_while`).
+    erasure_phase: AtomicU64,
     /// The agent's own stores, erased with the person (see `erase`); set once at start.
     own: OnceLock<OwnStores>,
     /// Tells the paired phones that everything was erased; set once at start (see `erase`).
@@ -274,6 +278,28 @@ pub type PhoneReset = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 /// removes the stores and starts the host again with an empty profile. It returns when the new
 /// host is up. An error is a fixed plain reason.
 pub type GearReset = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// Marks an erasure of the person as running from its creation to its drop: it moves
+/// `Inner::erasure_phase` on at both ends. Made while `person` is held, before collection is
+/// switched off.
+struct Erasing<'a>(&'a AtomicU64);
+
+impl<'a> Erasing<'a> {
+    fn begin(phase: &'a AtomicU64) -> Self {
+        phase.fetch_add(1, Ordering::SeqCst);
+        Self(phase)
+    }
+}
+
+impl Drop for Erasing<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Why a timed pause is refused while everything is being deleted: when the pause ran out, it
+/// would switch collection back on after the person deleted everything.
+const PAUSE_DURING_ERASURE: &str = "a timed pause cannot start while everything is being deleted";
 
 /// The journal of the sent prompts as a store the person can have erased.
 struct JournalStore(Arc<Mutex<Journal>>);
@@ -334,6 +360,7 @@ impl Manager {
                 person: Mutex::new(()),
                 erased: Mutex::new(HashSet::new()),
                 erasures: AtomicU64::new(0),
+                erasure_phase: AtomicU64::new(0),
                 own: OnceLock::new(),
                 phones: OnceLock::new(),
                 gear: OnceLock::new(),
@@ -391,8 +418,9 @@ impl Manager {
         };
         match person::read(&connection) {
             Ok(gear) if gear.erasure_in_progress => {
+                let erasing = Erasing::begin(&self.inner.erasure_phase);
                 // The agent's own copies go with it, as they would have with the press.
-                if self.set_collection(false).is_err() {
+                if self.switch_off_for(&erasing).is_err() {
                     return false;
                 }
                 self.inner.erasures.fetch_add(1, Ordering::SeqCst);
@@ -496,8 +524,10 @@ impl Manager {
             }
             Ok(_) => {}
         }
+        // From here to the answer, a timed pause is refused (see `pause_since`).
+        let erasing = Erasing::begin(&self.inner.erasure_phase);
         // Off first: from here on nothing new is sent to the host, whatever happens next.
-        if self.set_collection(false).is_err() {
+        if self.switch_off_for(&erasing).is_err() {
             return error_response("the settings file could not be written, so nothing was erased");
         }
         // The phones are told from here, before anything is deleted: whatever happens next, each
@@ -557,9 +587,14 @@ impl Manager {
     /// switch is on, is therefore saved at once, host or not; after a "Delete everything" it waits
     /// for the host like any switch-on.
     ///
+    /// A timed pause is refused while an erasure runs (see `pause_for_a_while`).
+    ///
     /// # Errors
     /// The reason the change was refused.
     pub fn apply_settings(&self, update: Update) -> Result<(), String> {
+        if update.times_a_pause() {
+            return self.pause_for_a_while(update);
+        }
         if !update.turns_collection_on() {
             return self.apply(update);
         }
@@ -590,6 +625,65 @@ impl Manager {
         self.apply(update)
     }
 
+    /// Saves a pause with a resume time, unless everything is being deleted: an erasure of the
+    /// person runs (`erase`, or `heal_leftover_erasure`). Its switch-on would come after the
+    /// erasure, though the person asked for the pause while it ran, from a menu that did not know
+    /// yet. A resume time that could not be kept anyway is refused first, for its own reason.
+    ///
+    /// No lock of the manager is taken, so the pause never waits for a wipe of the profile (see
+    /// `wipe_profile`), which holds `person` for minutes and deletes nothing of the person's
+    /// choosing. Instead the phase of the erasures is read here, and again under the lock of the
+    /// settings just before the save (see `pause_since`).
+    fn pause_for_a_while(&self, update: Update) -> Result<(), String> {
+        self.inner
+            .settings
+            .check_resume_time(&update)
+            .map_err(|e| e.as_str().to_owned())?;
+        let phase = self.inner.erasure_phase.load(Ordering::SeqCst);
+        self.pause_since(phase, update)
+    }
+
+    /// The rest of `pause_for_a_while`, with the phase of the erasures it read first. An erasure
+    /// moves the phase on before its switch-off (see `switch_off_for`), which takes the lock of the
+    /// settings too. So either the pause is saved before that switch-off, which clears its resume
+    /// time as it always did, or the pause sees the phase moved: an erasure ran or runs, and
+    /// nothing is saved. That also refuses a pause beside an erase attempt that ended before it
+    /// deleted anything, even one whose switch-off failed and left collection on; the person can
+    /// pause again.
+    ///
+    /// Only where the gear's reset is not set (`main` always sets it) does the host go on erasing
+    /// after `erase` returns. There the host is asked too, as a best effort: a host that cannot be
+    /// asked counts as not erasing, as in `erasing`; the read can hold the answer up to the
+    /// timeout of a call; and a wipe of the profile, which marks the host the same way, refuses
+    /// the pause too. With the reset, an erasure is over when `erase` returns.
+    fn pause_since(&self, phase: u64, update: Update) -> Result<(), String> {
+        if phase % 2 == 1 {
+            return Err(PAUSE_DURING_ERASURE.into());
+        }
+        let host_erasing = self.inner.gear.get().is_none()
+            && self
+                .inner
+                .link
+                .get()
+                .and_then(|connection| person::read(&connection).ok())
+                .is_some_and(|gear| gear.erasure_in_progress);
+        if host_erasing {
+            return Err(PAUSE_DURING_ERASURE.into());
+        }
+        let saved = self
+            .inner
+            .settings
+            .apply_while(update, || {
+                self.inner.erasure_phase.load(Ordering::SeqCst) == phase
+            })
+            .map_err(|e| e.as_str().to_owned())?;
+        if saved {
+            Ok(())
+        } else {
+            Err(PAUSE_DURING_ERASURE.into())
+        }
+    }
+
     fn apply(&self, update: Update) -> Result<(), String> {
         self.inner
             .settings
@@ -601,8 +695,11 @@ impl Manager {
         self.inner.settings.collection_on()
     }
 
-    fn set_collection(&self, on: bool) -> Result<(), crate::settings::Error> {
-        let update = json!({ "collection": { "enabled": on } }).to_string();
+    /// Switches all collection off for the erasure that `_erasing` marks: the manager switches it
+    /// off nowhere else. Asking for the mark makes the order sure: the phase has moved on before
+    /// the switch-off, so a timed pause saved after it sees the erasure (see `pause_since`).
+    fn switch_off_for(&self, _erasing: &Erasing<'_>) -> Result<(), crate::settings::Error> {
+        let update = json!({ "collection": { "enabled": false } }).to_string();
         Update::parse(&update).and_then(|update| self.inner.settings.apply(update))
     }
 
@@ -1492,6 +1589,81 @@ mod tests {
             time: "2099-01-01T00:00:00Z".into(),
             text: "t".into(),
         }
+    }
+
+    /// A host that answers every call as one that is not erasing: `202` to the erasure route,
+    /// `200` to the rest, each with the settings of the person.
+    fn idle_host() -> Connection {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let status = if first.starts_with("POST") {
+                    "202 Accepted"
+                } else {
+                    "200 OK"
+                };
+                let answer = r#"{"subject_id":"s","personalization_enabled":true,"erasure_in_progress":false}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+            }
+        });
+        Connection {
+            port,
+            token: "t".into(),
+        }
+    }
+
+    #[test]
+    fn a_timed_pause_that_read_the_phase_before_an_erasure_ran_is_refused() {
+        let m = manager("pause-stale-phase");
+        m.inner
+            .settings
+            .apply(Update::parse(r#"{"answered":true}"#).unwrap())
+            .unwrap();
+        m.inner.link.set(idle_host());
+        m.set_gear_reset(Arc::new(|| Ok(())));
+        // The pause read the phase, and then a whole erasure ran before its save.
+        let phase = m.inner.erasure_phase.load(Ordering::SeqCst);
+        let erased: Value = serde_json::from_str(&m.erase()).unwrap();
+        assert_eq!(erased["erasure"], "started", "{erased}");
+        let at = (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let pause = format!(r#"{{"collection":{{"enabled":false,"resume_at":"{at}"}}}}"#);
+
+        assert_eq!(
+            m.pause_since(phase, Update::parse(&pause).unwrap()),
+            Err(PAUSE_DURING_ERASURE.to_owned())
+        );
+        assert_eq!(m.inner.settings.collection().resume_at, None);
+        // Read after the erasure, the same pause is a fresh choice.
+        m.apply_settings(Update::parse(&pause).unwrap()).unwrap();
+        assert!(m.inner.settings.collection().resume_at.is_some());
     }
 
     #[test]
