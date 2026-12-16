@@ -1,7 +1,9 @@
+import { writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import { format } from 'date-fns';
 import { rows } from './chat-helpers';
 import { settingsReply } from './dashboard-shared';
-import { expect, openSettings, openSettingsTab, test } from './fixtures';
+import { checkInApp, expect, openSettings, openSettingsTab, test } from './fixtures';
 
 /** Looks at the master switch of Collection and comes back to the Your data tab. */
 async function expectCollection(page: Page, on: boolean): Promise<void> {
@@ -635,5 +637,37 @@ test('the confirmation leaves the phones line out when the agent cannot list the
     await page.locator('#erase-everything').click();
     await expect(page.locator('#erase-everything-body')).toBeVisible();
     await expect(page.locator('#erase-everything-phones')).toHaveCount(0);
+  });
+});
+
+test('Resumes at the time of a pause is said under the switch, and stays when switching on is refused', async ({
+  session,
+}) => {
+  const resumeAt = new Date(Date.now() + 60 * 60 * 1000);
+  await session.stopAgent();
+  writeFileSync(
+    session.settingsFile,
+    JSON.stringify({
+      version: 1,
+      answered: true,
+      collection: { enabled: false, resume_at: resumeAt.toISOString() },
+    }),
+    { mode: 0o600 },
+  );
+  await session.startAgent();
+  await checkInApp(session, async (page) => {
+    await openSettings(page, 'Collection');
+    await expect(page.locator('#collection-enabled')).not.toBeChecked();
+    // The time is local and in words: today it is the clock time, tomorrow it says tomorrow.
+    await expect(page.locator('#collection-resume')).toContainText(
+      new RegExp(`^Resumes (at|tomorrow at) ${format(resumeAt, 'HH:mm')}$`),
+    );
+    // Without a Construct host the agent refuses to switch on: the pause and its time stay.
+    await page.getByRole('switch', { name: 'Collect from my coding tools' }).click();
+    await expect(page.locator('#collection-error')).toContainText(
+      'the Construct host is not ready',
+    );
+    await expect(page.locator('#collection-enabled')).not.toBeChecked();
+    await expect(page.locator('#collection-resume')).toContainText(format(resumeAt, 'HH:mm'));
   });
 });

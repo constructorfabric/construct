@@ -73,6 +73,26 @@ describe('parseStatusReply', () => {
     }
   });
 
+  it('reads the model state and the result of the Claude Code check', () => {
+    const reply = (extra: object) =>
+      parseStatusReply(
+        JSON.stringify({
+          status: 'running',
+          version: '1',
+          pid: 1,
+          chat: { harness: 'claude-code', label: 'Claude Code', result: 'not signed in' },
+          ...extra,
+        }),
+      );
+    const status = reply({ model_state: 'key_rejected' });
+    expect(status.state === 'running' && status.modelState).toBe('key_rejected');
+    expect(status.state === 'running' && status.chat?.result).toBe('not signed in');
+    for (const odd of ['Configured', 7, null]) {
+      const unknown = reply({ model_state: odd });
+      expect(unknown.state === 'running' && unknown.modelState).toBeUndefined();
+    }
+  });
+
   it('reads the plain state strings of an older agent', () => {
     expect(
       parseStatusReply(

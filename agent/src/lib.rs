@@ -94,6 +94,8 @@ pub mod recommendation_cards;
 pub mod recommendations;
 pub mod records;
 #[cfg(unix)]
+pub mod resume;
+#[cfg(unix)]
 pub mod rules_files;
 #[cfg(unix)]
 pub mod screen;

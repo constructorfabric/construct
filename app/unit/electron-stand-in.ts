@@ -266,6 +266,7 @@ export interface StandInMenuItem {
   readonly type?: string;
   readonly enabled?: boolean;
   readonly click?: () => void;
+  readonly submenu?: StandInMenuItem[];
 }
 
 /** A tray icon: its image, its tooltip and its menu, which is the template it was built from. */

@@ -59,6 +59,7 @@ const collectionOut = {
   supportsScreen: true,
   reads: { apps: [], hosts: [] },
   notice: null,
+  resumeRefused: null,
   answered: true,
   sources: ['claude_code', 'codex', 'chatgpt', 'claude_app', 'screen'],
 };

@@ -55,6 +55,13 @@ pub struct Collection {
     pub claude_app: bool,
     /// The screen samples (see `screen`): off until the person switches them on.
     pub screen: bool,
+    /// When a pause of all collection ends by itself, in UTC. Kept only while `enabled` is off,
+    /// and only when the pause was asked with a time; every other change of `enabled` clears it.
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resume_at: Option<OffsetDateTime>,
 }
 
 impl Default for Collection {
@@ -66,6 +73,7 @@ impl Default for Collection {
             chatgpt: true,
             claude_app: true,
             screen: false,
+            resume_at: None,
         }
     }
 }
@@ -85,6 +93,8 @@ struct StoredCollection {
     chatgpt: Option<bool>,
     claude_app: bool,
     screen: bool,
+    #[serde(with = "time::serde::rfc3339::option")]
+    resume_at: Option<OffsetDateTime>,
 }
 
 impl Default for StoredCollection {
@@ -97,6 +107,7 @@ impl Default for StoredCollection {
             chatgpt: None,
             claude_app: c.claude_app,
             screen: c.screen,
+            resume_at: c.resume_at,
         }
     }
 }
@@ -115,6 +126,7 @@ impl From<StoredCollection> for Collection {
             chatgpt: stored.chatgpt.unwrap_or(stored.codex),
             claude_app: stored.claude_app,
             screen: stored.screen,
+            resume_at: stored.resume_at,
         }
     }
 }
@@ -318,6 +330,10 @@ pub enum Error {
     InvalidKey,
     /// The name of the key's header is not a legal header name.
     InvalidKeyHeader,
+    /// The resume time is not in the future, is more than 7 days ahead, is not an RFC 3339 time,
+    /// does not come with `enabled` set to `false`, or comes before the first-start question is
+    /// answered.
+    InvalidResumeTime,
     /// The file could not be written.
     Storage,
 }
@@ -332,6 +348,7 @@ impl Error {
             }
             Error::InvalidKey => "invalid api_key",
             Error::InvalidKeyHeader => "invalid key_header",
+            Error::InvalidResumeTime => "the resume time is not valid",
             Error::Storage => "the settings file could not be written",
         }
     }
@@ -367,6 +384,28 @@ pub struct Update {
     /// `true` records the person's answer to the first-start question, in the same step as the
     /// switches it came with. An answer cannot be taken back, so `false` is refused.
     answered: Option<bool>,
+    /// Set only by [`Update::resume`], never read from a request: the timed pause this update ends.
+    #[serde(skip)]
+    resume: Option<Resume>,
+}
+
+/// The end of a timed pause, as the resume thread asks for it: the resume time it found due, and
+/// the time it found it at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Resume {
+    expected: OffsetDateTime,
+    now: OffsetDateTime,
+}
+
+impl Resume {
+    /// Whether the pause it ends is still the one in `collection`: collection is off, the resume
+    /// time is the one expected, and it has come. A pause changed meanwhile (switched, cleared,
+    /// given a new time, or switched off by an erasure) is not ended.
+    fn holds(self, collection: &Collection) -> bool {
+        !collection.enabled
+            && collection.resume_at == Some(self.expected)
+            && self.expected <= self.now
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -406,9 +445,25 @@ struct CollectionUpdate {
     chatgpt: Option<bool>,
     claude_app: Option<bool>,
     screen: Option<bool>,
+    resume_at: Option<String>,
 }
 
 impl Update {
+    /// The update that ends the timed pause with the resume time `expected`, found due at `now`:
+    /// it switches collection on, and only while that pause is still the one saved. Otherwise it
+    /// changes nothing and is no error.
+    #[must_use]
+    pub fn resume(expected: OffsetDateTime, now: OffsetDateTime) -> Self {
+        Self {
+            collection: Some(CollectionUpdate {
+                enabled: Some(true),
+                ..CollectionUpdate::default()
+            }),
+            resume: Some(Resume { expected, now }),
+            ..Self::default()
+        }
+    }
+
     /// Whether the request switches all collection on.
     #[must_use]
     pub fn turns_collection_on(&self) -> bool {
@@ -470,10 +525,19 @@ pub fn config_dir() -> io::Result<PathBuf> {
     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))
 }
 
+/// How far ahead a pause may end by itself.
+const MAX_PAUSE: time::Duration = time::Duration::days(7);
+
 /// Apply `update` to `data`; `data` is untouched on an error.
 fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
     if update.answered == Some(false) {
         return Err(Error::InvalidRequest);
+    }
+    // Decided here, under the lock of the data: a pause, a new time or an erasure saved first wins.
+    if let Some(resume) = update.resume
+        && !resume.holds(&data.collection)
+    {
+        return Ok(data.clone());
     }
     let mut next = data.clone();
     // Switching all collection on is an answer too: the person asked for it.
@@ -523,6 +587,20 @@ fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
         target.chatgpt = c.chatgpt.unwrap_or(target.chatgpt);
         target.claude_app = c.claude_app.unwrap_or(target.claude_app);
         target.screen = c.screen.unwrap_or(target.screen);
+        if let Some(text) = &c.resume_at {
+            let at = OffsetDateTime::parse(text, &Rfc3339)
+                .map_err(|_| Error::InvalidResumeTime)?
+                .to_offset(time::UtcOffset::UTC);
+            let now = OffsetDateTime::now_utc();
+            // Before the first-start question is answered, the switch-on at the end of the pause
+            // would answer it for the person.
+            if c.enabled != Some(false) || !next.answered || at <= now || at > now + MAX_PAUSE {
+                return Err(Error::InvalidResumeTime);
+            }
+            target.resume_at = Some(at);
+        } else if c.enabled.is_some() {
+            target.resume_at = None;
+        }
     }
     Ok(next)
 }
@@ -551,6 +629,9 @@ pub struct Settings {
     /// The folder of the screen samples, where the answer finds what was in front lately.
     screen_dir: Arc<Mutex<Option<PathBuf>>>,
     reads_observer: Arc<ReadsHook>,
+    /// Why the last attempt to resume a timed pause failed; told in the answer while the pause
+    /// lasts. Not saved: it is only true of this run.
+    resume_refused: Arc<Mutex<Option<String>>>,
 }
 
 impl Settings {
@@ -591,6 +672,7 @@ impl Settings {
             screen_supported: Arc::new(AtomicBool::new(false)),
             screen_dir: Arc::new(Mutex::new(None)),
             reads_observer: Arc::new(ReadsHook::default()),
+            resume_refused: Arc::new(Mutex::new(None)),
         };
         if unreadable {
             settings.save(&data)?;
@@ -658,6 +740,36 @@ impl Settings {
     #[must_use]
     pub fn collection(&self) -> Collection {
         self.lock().collection
+    }
+
+    /// The resume time of a timed pause that has run out at `now`: collection is off and that time
+    /// has come. None while collection is on, paused without a time, or paused until later.
+    #[must_use]
+    pub fn resume_due(&self, now: OffsetDateTime) -> Option<OffsetDateTime> {
+        let c = self.lock().collection;
+        c.resume_at.filter(|at| !c.enabled && *at <= now)
+    }
+
+    /// Whether `update` may still go ahead: it ends no timed pause, or the pause it ends is still
+    /// the one saved (see [`Update::resume`]). What applies it decides again under the lock; this
+    /// lets a guard skip its own work for a resume that would change nothing.
+    #[must_use]
+    pub fn resume_holds(&self, update: &Update) -> bool {
+        update
+            .resume
+            .is_none_or(|resume| resume.holds(&self.lock().collection))
+    }
+
+    /// Notes why the resume of a timed pause was refused, or with `None` that nothing is.
+    /// The answer tells it while the resume time is set.
+    pub fn note_resume_refused(&self, reason: Option<String>) {
+        *crate::sync::lock(&self.resume_refused) = reason;
+    }
+
+    /// Why the resume of the timed pause was refused, as [`Self::note_resume_refused`] last said.
+    #[must_use]
+    pub fn resume_refused(&self) -> Option<String> {
+        crate::sync::lock(&self.resume_refused).clone()
     }
 
     /// The mean time between two screenshots, held to [`SCREENSHOT_MEAN_SECONDS`].
@@ -766,6 +878,12 @@ impl Settings {
             Error::Storage
         })?;
         let reads_changed = next.reads != data.reads;
+        // A reason belongs to the pause it was told for: none, or a different time, drops it.
+        if next.collection.resume_at.is_none()
+            || next.collection.resume_at != data.collection.resume_at
+        {
+            self.note_resume_refused(None);
+        }
         *data = next;
         drop(data);
         if reads_changed && let Some(observer) = self.reads_observer.0.get() {
@@ -798,7 +916,7 @@ impl Settings {
         let reads = reads.answer(&self.seen(crate::allowed::SEEN_DAYS), app_name);
         let data = self.lock();
         let screen = self.screen_supported.load(Ordering::SeqCst);
-        serde_json::json!({
+        let mut reply = serde_json::json!({
             "reads": reads,
             "model": {
                 "base_url": data.model.base_url,
@@ -820,8 +938,14 @@ impl Settings {
                 .collect::<Vec<_>>(),
             // For the information badge: why collection is off.
             "notice": data.recovered.then_some("settings file was unreadable; collection is off"),
-        })
-        .to_string()
+        });
+        // Why a timed pause did not end on time, while one is running.
+        if data.collection.resume_at.is_some()
+            && let Some(reason) = self.resume_refused()
+        {
+            reply["resume_refused"] = reason.into();
+        }
+        reply.to_string()
     }
 }
 
@@ -869,6 +993,180 @@ mod tests {
 
     fn update(json: &str) -> Update {
         Update::parse(json).unwrap()
+    }
+
+    /// Answers the first-start question, as a timed pause needs, and pauses for `hours`.
+    fn paused_for(s: &Settings, hours: i64) -> OffsetDateTime {
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
+        let at = OffsetDateTime::now_utc() + time::Duration::hours(hours);
+        let line = format!(
+            r#"{{"collection":{{"enabled":false,"resume_at":"{}"}}}}"#,
+            at.format(&Rfc3339).unwrap()
+        );
+        s.apply(update(&line)).unwrap();
+        at
+    }
+
+    #[test]
+    fn a_timed_pause_keeps_its_time_and_reads_it_back() {
+        let dir = scratch("resume-keep");
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"answered":true,"collection":{"enabled":true}}"#))
+            .unwrap();
+        let at = paused_for(&s, 1);
+        assert!(!s.collection().enabled);
+        assert_eq!(
+            s.collection().resume_at.map(OffsetDateTime::unix_timestamp),
+            Some(at.unix_timestamp())
+        );
+        let reopened = Settings::open(&dir).unwrap();
+        assert!(reopened.collection().resume_at.is_some());
+        let reply: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+        assert!(reply["collection"]["resume_at"].is_string());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_resume_time_is_refused_unless_ahead_and_off() {
+        let dir = scratch("resume-refused");
+        let s = Settings::open(&dir).unwrap();
+        s.apply(update(r#"{"answered":true}"#)).unwrap();
+        let before = fs::read(dir.join(FILE_NAME)).ok();
+        let now = OffsetDateTime::now_utc();
+        let at = |d: time::Duration| (now + d).format(&Rfc3339).unwrap();
+        let lines = [
+            format!(
+                r#"{{"collection":{{"enabled":false,"resume_at":"{}"}}}}"#,
+                at(-time::Duration::minutes(1))
+            ),
+            format!(
+                r#"{{"collection":{{"enabled":false,"resume_at":"{}"}}}}"#,
+                at(time::Duration::days(7) + time::Duration::minutes(1))
+            ),
+            format!(
+                r#"{{"collection":{{"enabled":true,"resume_at":"{}"}}}}"#,
+                at(time::Duration::hours(1))
+            ),
+            format!(
+                r#"{{"collection":{{"resume_at":"{}"}}}}"#,
+                at(time::Duration::hours(1))
+            ),
+            r#"{"collection":{"enabled":false,"resume_at":"tomorrow"}}"#.to_owned(),
+        ];
+        for line in lines {
+            assert_eq!(
+                s.apply(update(&line)),
+                Err(Error::InvalidResumeTime),
+                "{line}"
+            );
+        }
+        assert_eq!(s.collection(), Collection::default());
+        assert_eq!(fs::read(dir.join(FILE_NAME)).ok(), before);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_off_switch_without_a_time_clears_it() {
+        let dir = scratch("resume-plain-off");
+        let s = Settings::open(&dir).unwrap();
+        paused_for(&s, 1);
+        s.apply(update(r#"{"collection":{"enabled":false}}"#))
+            .unwrap();
+        assert!(!s.collection().enabled);
+        assert_eq!(s.collection().resume_at, None);
+        assert_eq!(Settings::open(&dir).unwrap().collection().resume_at, None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_on_switch_clears_the_time() {
+        let dir = scratch("resume-on");
+        let s = Settings::open(&dir).unwrap();
+        paused_for(&s, 1);
+        s.apply(update(r#"{"collection":{"enabled":true}}"#))
+            .unwrap();
+        assert!(s.collection().enabled);
+        assert_eq!(s.collection().resume_at, None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_time_replaces_the_old_one() {
+        let dir = scratch("resume-replace");
+        let s = Settings::open(&dir).unwrap();
+        paused_for(&s, 1);
+        let second = paused_for(&s, 3);
+        assert_eq!(
+            s.collection().resume_at.map(OffsetDateTime::unix_timestamp),
+            Some(second.unix_timestamp())
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_timed_pause_is_refused_before_the_first_start_question_is_answered() {
+        let dir = scratch("resume-unanswered");
+        let s = Settings::open(&dir).unwrap();
+        let at = (OffsetDateTime::now_utc() + time::Duration::hours(1))
+            .format(&Rfc3339)
+            .unwrap();
+        let line = format!(r#"{{"collection":{{"enabled":false,"resume_at":"{at}"}}}}"#);
+        assert_eq!(s.apply(update(&line)), Err(Error::InvalidResumeTime));
+        assert!(!s.answered());
+        assert_eq!(s.collection(), Collection::default());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_request_cannot_carry_the_resume_of_a_pause() {
+        let line =
+            r#"{"collection":{"enabled":true},"resume":{"expected":"2026-12-15T15:00:00Z"}}"#;
+        assert_eq!(Update::parse(line).unwrap_err(), Error::InvalidRequest);
+    }
+
+    #[test]
+    fn a_resume_is_due_only_when_off_with_a_past_time() {
+        let dir = scratch("resume-due");
+        let s = Settings::open(&dir).unwrap();
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(s.resume_due(now + time::Duration::days(1)), None);
+        let at = paused_for(&s, 1);
+        let at = s.collection().resume_at.unwrap_or(at);
+        assert_eq!(s.resume_due(at - time::Duration::seconds(1)), None);
+        assert_eq!(s.resume_due(at), Some(at));
+        assert_eq!(s.resume_due(at + time::Duration::seconds(1)), Some(at));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_refusal_is_told_in_the_reply_while_a_time_is_set() {
+        let dir = scratch("resume-told");
+        let s = Settings::open(&dir).unwrap();
+        let reason = "collection stays off: the Construct host is not ready yet";
+        let told = |s: &Settings| {
+            let reply: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+            reply.get("resume_refused").cloned()
+        };
+        paused_for(&s, 1);
+        assert_eq!(told(&s), None);
+        s.note_resume_refused(Some(reason.to_owned()));
+        assert_eq!(told(&s), Some(serde_json::json!(reason)));
+        s.apply(update(r#"{"collection":{"enabled":true}}"#))
+            .unwrap();
+        assert_eq!(told(&s), None);
+        assert_eq!(s.resume_refused(), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_time_drops_the_old_refusal() {
+        let dir = scratch("resume-new-time");
+        let s = Settings::open(&dir).unwrap();
+        paused_for(&s, 1);
+        s.note_resume_refused(Some("collection stays off: not ready".to_owned()));
+        paused_for(&s, 2);
+        assert_eq!(s.resume_refused(), None);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

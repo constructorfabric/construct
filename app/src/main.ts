@@ -25,6 +25,7 @@ import {
 import { readAgentStatus } from './agent-socket';
 import { trayWanted } from './collection-tray';
 import { startCollectionTray } from './collection-tray-view';
+import { todayTracked } from './today-tracked';
 import { readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import {
@@ -87,7 +88,12 @@ import {
   SETUP_STATUS_CHANNEL,
 } from './dashboard-setup-protocol';
 import { createCopyHandler, createLinkHandler, createPaneHandler } from './external-calls';
-import { COPY_TEXT_CHANNEL, OPEN_LINK_CHANNEL, OPEN_PANE_CHANNEL } from './external';
+import {
+  COPY_TEXT_CHANNEL,
+  OPEN_LINK_CHANNEL,
+  OPEN_PANE_CHANNEL,
+  systemPaneAddress,
+} from './external';
 import { createWebLinkHandoff, webAddressOfArguments } from './web-link-handoff';
 import {
   CAPTURE_USER_DEFAULT,
@@ -605,9 +611,30 @@ function startApp(): void {
     if (trayWanted(process.env)) {
       // The icon's own calls, which it does not hear back as the window's.
       const traySettings = createSettingsHandlers({ env: process.env, platform: process.platform });
+      const traySetup = createDashboardSetupHandlers({
+        env: process.env,
+        platform: process.platform,
+      });
+      const trayDashboard = createDashboardHandlers({
+        env: process.env,
+        platform: process.platform,
+      });
       collectionTray = startCollectionTray(process.platform, {
         read: () => traySettings.get(),
-        save: (enabled) => traySettings.saveCollection({ enabled }),
+        save: (input) => traySettings.saveCollection(input),
+        readStatus: () => readAgentStatus(process.env, process.platform),
+        readSetup: () => traySetup.status(),
+        readToday: () => todayTracked(trayDashboard, new Date()),
+        openPane: (grant) => {
+          const address = systemPaneAddress(grant);
+          if (address !== null) {
+            void shell.openExternal(address);
+          }
+        },
+        // Until the window can be told a page, the menu only brings it forward.
+        openPage: () => {
+          openFromTray();
+        },
         changed: () => {
           if (mainWindow !== null && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(SETTINGS_COLLECTION_CHANGED_CHANNEL);

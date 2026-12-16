@@ -36,7 +36,7 @@ import { BookOpen, Clock } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
-import { isRunning } from '../dashboard-setup-protocol';
+import { isRunning, setupProgress } from '../dashboard-setup-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { connectorName } from './connector-name';
@@ -372,9 +372,6 @@ function Connect({
   );
 }
 
-/** How far a run is, as a share of its three phases. */
-const progressOf = { idle: 0, writing_files: 33, reading_and_building: 66, done: 100 } as const;
-
 /**
  * The first read. The person has agreed by now, so it starts by itself; the card shows how far it
  * is, and the end says it is ready and offers the pages it filled.
@@ -438,7 +435,7 @@ function Read({
             </CardAction>
           </CardHeader>
           <CardContent>
-            <Progress value={progressOf[state]} aria-label={t('Onboarding.Read.Progress')} />
+            <Progress value={setupProgress[state]} aria-label={t('Onboarding.Read.Progress')} />
           </CardContent>
         </Card>
       ) : null}

@@ -209,6 +209,45 @@ fn a_switch_on_leaves_personalization_alone_when_it_is_on() {
 }
 
 #[test]
+fn a_resume_that_waited_behind_an_erasure_leaves_collection_and_personalization_off() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let at = (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .replace_nanosecond(0)
+        .unwrap();
+    let pause = json!({ "collection": { "enabled": false, "resume_at": at
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap() } });
+    stand
+        .settings
+        .apply(Update::parse(&pause.to_string()).unwrap())
+        .unwrap();
+    // The erasure's two calls, then what a switch-on behind it would be answered.
+    host.answer(200, SETTINGS_ON);
+    host.answer(202, ERASING);
+    host.answer(200, SETTINGS_OFF);
+    host.answer(200, SETTINGS_ON);
+
+    // The resume found the pause due, and the erasure got the lock first.
+    let apply = |update: Update| {
+        assert_eq!(reply(&stand.manage.erase())["erasure"], "started");
+        stand.manage.apply_settings(update)
+    };
+    construct_agent::resume::resume_once(&stand.settings, &apply, at);
+
+    assert!(!stand.collecting());
+    assert_eq!(stand.settings.collection().resume_at, None);
+    assert_eq!(
+        calls(&host),
+        [
+            ("GET".to_string(), route("settings")),
+            ("POST".to_string(), route("erasure")),
+        ]
+    );
+}
+
+#[test]
 fn an_unreachable_host_leaves_the_switch_off_with_the_reason() {
     let stand = Stand::new();
     set_collection(&stand.settings, r#"{"enabled":false}"#);

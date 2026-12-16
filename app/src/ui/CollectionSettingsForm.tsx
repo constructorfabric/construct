@@ -30,6 +30,7 @@ import type {
   ReadsInput,
   SettingsResult,
 } from '../agent-settings';
+import { resumeReason, resumesAt } from '../resume-label';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
@@ -121,12 +122,27 @@ export function ScreenDetails({
   );
 }
 
+/** The line under the master switch while a pause has a resume time: when, or that it is overdue. */
+function resumeText(settings: CollectionSettings, resumeRefused: string | null): string | null {
+  const { resumeAt } = settings;
+  if (settings.enabled || resumeAt === undefined) {
+    return null;
+  }
+  const now = new Date();
+  if (resumeAt > now.getTime()) {
+    return resumesAt(resumeAt, now);
+  }
+  const reason = resumeReason(resumeAt, now, resumeRefused);
+  return reason === null ? t('Resume.Resuming') : t('Resume.ResumingBecause', { reason });
+}
+
 export function CollectionSettingsForm({
   settings,
   reads,
   supportsScreen,
   status,
   notice,
+  resumeRefused,
   onSettings,
 }: {
   readonly settings: CollectionSettings;
@@ -136,10 +152,13 @@ export function CollectionSettingsForm({
   readonly supportsScreen: boolean;
   readonly status: AgentStatus | null;
   readonly notice: string | null;
+  /** Why a timed pause did not end when it was due, when the agent says so. */
+  readonly resumeRefused: string | null;
   readonly onSettings: (reply: {
     readonly collection: CollectionSettings;
     readonly reads: AllowedReads;
     readonly notice: string | null;
+    readonly resumeRefused: string | null;
   }) => void;
 }): ReactNode {
   const [error, setError] = useState<string | null>(null);
@@ -305,6 +324,8 @@ export function CollectionSettingsForm({
   const countOn = (tools: readonly ToolKey[]): number =>
     tools.filter((tool) => toolModel(tool).checked).length;
 
+  const resume = resumeText(settings, resumeRefused);
+
   return (
     <Section
       titleId="collection-section-title"
@@ -327,6 +348,11 @@ export function CollectionSettingsForm({
             checked={settings.enabled}
             onChange={(enabled) => void save({ enabled })}
           />
+          {resume !== null && (
+            <Text id="collection-resume" tone="muted" render={<p />}>
+              {resume}
+            </Text>
+          )}
         </CardContent>
       </Card>
       <Input

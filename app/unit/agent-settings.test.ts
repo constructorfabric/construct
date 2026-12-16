@@ -103,6 +103,39 @@ const allOn = '"enabled":true,"claude_code":true,"codex":true,"chatgpt":true,"cl
 /** The first-start fields of a reply from a person who has answered, on a computer without screen. */
 const question = '"answered":true,"sources":["claude_code","codex","chatgpt","claude_app"]';
 
+/** A reply of a paused agent: `extra` is spliced in as top-level or collection fields. */
+const pausedReply = (collectionExtra: string, topExtra: string): string =>
+  '{"model":{"base_url":"u","model":"m","api_key_set":true},' +
+  '"collection":{"enabled":false,"claude_code":true,"codex":true,"chatgpt":true,"claude_app":true,"screen":false' +
+  `${collectionExtra}},"supports":{"screen":false},${topExtra}${question}}`;
+
+describe('the resume time of a pause, in a settings reply', () => {
+  it('reads the resume time and the refusal of a timed pause', () => {
+    const reply = parseSettingsReply(
+      pausedReply(
+        ',"resume_at":"2026-12-15T11:00:00Z"',
+        '"resume_refused":"collection stays off: the Construct host is not ready yet",',
+      ),
+    );
+    expect(reply.ok && reply.collection.resumeAt).toBe(Date.parse('2026-12-15T11:00:00Z'));
+    expect(reply.ok && reply.resumeRefused).toBe(
+      'collection stays off: the Construct host is not ready yet',
+    );
+  });
+
+  it('reads a reply without a resume time, as an older agent sends', () => {
+    const reply = parseSettingsReply(pausedReply('', ''));
+    expect(reply.ok && reply.collection.resumeAt).toBeUndefined();
+    expect(reply.ok && 'resumeAt' in reply.collection).toBe(false);
+    expect(reply.ok && reply.resumeRefused).toBeNull();
+  });
+
+  it('takes a resume time that is not a time as none', () => {
+    const reply = parseSettingsReply(pausedReply(',"resume_at":"soon"', ''));
+    expect(reply.ok && reply.collection.resumeAt).toBeUndefined();
+  });
+});
+
 describe('parseSettingsReply', () => {
   it('reads the model section', () => {
     const line =
@@ -124,6 +157,7 @@ describe('parseSettingsReply', () => {
       supportsScreen: false,
       reads: { apps: [], hosts: [] },
       notice: 'unreadable',
+      resumeRefused: null,
       answered: true,
       sources: ['claude_code', 'codex', 'chatgpt', 'claude_app'],
     });
@@ -183,6 +217,7 @@ describe('parseSettingsReply', () => {
       supportsScreen: false,
       reads: { apps: [], hosts: [] },
       notice: null,
+      resumeRefused: null,
       answered: true,
       sources: ['claude_code', 'codex', 'chatgpt', 'claude_app'],
     });
@@ -262,6 +297,23 @@ describe('parseSettingsReply', () => {
 });
 
 describe('parseCollectionInput', () => {
+  it('keeps a resume time given with a pause', () => {
+    expect(parseCollectionInput({ enabled: false, resumeAt: 5 })).toEqual({
+      enabled: false,
+      resumeAt: 5,
+    });
+  });
+
+  it.each([
+    ['a resume time alone', { resumeAt: 1 }],
+    ['a resume time with collection on', { enabled: true, resumeAt: 1 }],
+    ['a resume time that is not a number', { enabled: false, resumeAt: Number.NaN }],
+    ['a resume time that is a string', { enabled: false, resumeAt: '1' }],
+    ['a resume time beyond the Date range', { enabled: false, resumeAt: 1e20 }],
+  ])('refuses %s', (_name, value) => {
+    expect(parseCollectionInput(value)).toBeNull();
+  });
+
   it('drops names it does not know beside the ones it does', () => {
     expect(parseCollectionInput({ codex: true, model: {} })).toEqual({ codex: true });
   });
@@ -388,6 +440,12 @@ describe('parseReadsInput', () => {
 });
 
 describe('collectionSetLine', () => {
+  it('writes a timed pause as one update', () => {
+    expect(
+      collectionSetLine({ enabled: false, resumeAt: Date.parse('2026-12-15T11:00:00Z') }),
+    ).toBe('settings-set {"collection":{"enabled":false,"resume_at":"2026-12-15T11:00:00.000Z"}}');
+  });
+
   it('names the screen switch the way the agent does', () => {
     expect(collectionSetLine({ screen: true })).toBe('settings-set {"collection":{"screen":true}}');
   });
@@ -427,6 +485,7 @@ describe('withCollectionReply', () => {
     supportsScreen: true,
     reads: { apps: [], hosts: [] },
     notice: 'old notice',
+    resumeRefused: 'old reason',
     answered: true,
     sources: ['claude_code'],
   } as const;
@@ -445,6 +504,7 @@ describe('withCollectionReply', () => {
       screen: true,
     },
     notice: null,
+    resumeRefused: null,
   };
 
   it('takes the collection, the reads and the notice and keeps the model the page holds now', () => {

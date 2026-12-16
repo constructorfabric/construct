@@ -37,9 +37,11 @@ export interface CollectionSettings {
   readonly claudeApp: boolean;
   /** The time in the person's apps and websites: off until the person turns it on. */
   readonly screen: boolean;
+  /** When a timed pause ends, in ms since the epoch; only while paused with a time. */
+  readonly resumeAt?: number;
 }
 
-/** The switches a call changes; a switch left out keeps its value. */
+/** The switches a call changes; a switch left out keeps its value. `resumeAt` goes with `enabled: false`. */
 export type CollectionInput = Partial<CollectionSettings>;
 
 /** An application the person may let Construct read, by its bundle id, with the chats to read. */
@@ -114,6 +116,8 @@ export type SettingsResult =
       readonly reads: AllowedReads;
       /** Why collection is off without the user's say, when the agent says so. */
       readonly notice: string | null;
+      /** Why a timed pause did not end when it was due, when the agent says so. */
+      readonly resumeRefused: string | null;
       /** Whether the person has answered the first-start question; until then nothing is collected. */
       readonly answered: boolean;
       /** The sources the first-start question asks about, by the agent's names, in order. */
@@ -212,10 +216,17 @@ export function withCollectionReply(
     readonly collection: CollectionSettings;
     readonly reads: AllowedReads;
     readonly notice: string | null;
+    readonly resumeRefused: string | null;
   },
 ): SettingsResult | null {
   return current?.ok
-    ? { ...current, collection: reply.collection, reads: reply.reads, notice: reply.notice }
+    ? {
+        ...current,
+        collection: reply.collection,
+        reads: reply.reads,
+        notice: reply.notice,
+        resumeRefused: reply.resumeRefused,
+      }
     : current;
 }
 
@@ -257,8 +268,17 @@ export function parseCollectionInput(value: unknown): CollectionInput | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { enabled, claudeCode, codex, chatgpt, claudeApp, screen } = value;
+  const { enabled, claudeCode, codex, chatgpt, claudeApp, screen, resumeAt } = value;
   const given = [enabled, claudeCode, codex, chatgpt, claudeApp, screen];
+  if (
+    resumeAt !== undefined &&
+    (enabled !== false ||
+      typeof resumeAt !== 'number' ||
+      !Number.isFinite(new Date(resumeAt).getTime()))
+  ) {
+    return null;
+  }
+  // `enabled: false` is itself a switch, so the at-least-one-switch check below holds with a resume time.
   if (given.every((flag) => flag === undefined)) {
     return null;
   }
@@ -272,6 +292,7 @@ export function parseCollectionInput(value: unknown): CollectionInput | null {
     ...(typeof chatgpt === 'boolean' && { chatgpt }),
     ...(typeof claudeApp === 'boolean' && { claudeApp }),
     ...(typeof screen === 'boolean' && { screen }),
+    ...(typeof resumeAt === 'number' && { resumeAt }),
   };
 }
 
@@ -400,6 +421,7 @@ export function collectionSetLine(input: CollectionInput): string {
     chatgpt: input.chatgpt,
     claude_app: input.claudeApp,
     screen: input.screen,
+    resume_at: input.resumeAt === undefined ? undefined : new Date(input.resumeAt).toISOString(),
   };
   return `settings-set ${JSON.stringify({ collection })}`;
 }
@@ -530,6 +552,9 @@ export function parseSettingsReply(line: string): SettingsResult {
     throw new Error('the agent reply has no screen settings');
   }
   const { chat } = reply;
+  const parsedResume =
+    typeof collection.resume_at === 'string' ? Date.parse(collection.resume_at) : Number.NaN;
+  const resumeAt = Number.isFinite(parsedResume) ? parsedResume : undefined;
   const { answered, sources } = reply;
   if (
     typeof answered !== 'boolean' ||
@@ -554,10 +579,12 @@ export function parseSettingsReply(line: string): SettingsResult {
       chatgpt: collection.chatgpt,
       claudeApp: collection.claude_app,
       screen: collection.screen,
+      ...(resumeAt !== undefined && { resumeAt }),
     },
     supportsScreen: supports.screen,
     reads: parseReads(reply.reads),
     notice: typeof notice === 'string' ? notice : null,
+    resumeRefused: typeof reply.resume_refused === 'string' ? reply.resume_refused : null,
     answered,
     sources: sources as string[],
   };

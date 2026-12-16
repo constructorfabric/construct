@@ -6,14 +6,24 @@ import pausedTemplate from '../assets/tray/pausedTemplate.png?inline';
 import pausedTemplate2x from '../assets/tray/pausedTemplate@2x.png?inline';
 import onColour from '../assets/tray/on.png?inline';
 import onColour2x from '../assets/tray/on@2x.png?inline';
+import onMarkTemplate from '../assets/tray/onMarkTemplate.png?inline';
+import onMarkTemplate2x from '../assets/tray/onMarkTemplate@2x.png?inline';
+import pausedMarkTemplate from '../assets/tray/pausedMarkTemplate.png?inline';
+import pausedMarkTemplate2x from '../assets/tray/pausedMarkTemplate@2x.png?inline';
+import onMarkColour from '../assets/tray/onMark.png?inline';
+import onMarkColour2x from '../assets/tray/onMark@2x.png?inline';
+import pausedMarkColour from '../assets/tray/pausedMark.png?inline';
+import pausedMarkColour2x from '../assets/tray/pausedMark@2x.png?inline';
 import pausedColour from '../assets/tray/paused.png?inline';
 import pausedColour2x from '../assets/tray/paused@2x.png?inline';
 import { TrayModel } from './collection-tray';
 import { startPoller } from './status-poller';
-import type { TrayAction, TrayModelDeps, TrayView } from './collection-tray';
+import type { TrayAction, TrayItem, TrayModelDeps, TrayView } from './collection-tray';
 
 /** How often the icon asks the agent, so a change made elsewhere (an erasure, say) shows. */
 const refreshMs = 5000;
+/** How often today's tracked time is read, which takes more of the agent than the rest. */
+const todayMs = 60_000;
 
 function icon(x1: string, x2: string, template: boolean): NativeImage {
   const image = nativeImage.createEmpty();
@@ -35,6 +45,10 @@ export function startCollectionTray(
     readonly open: () => void;
     /** Opens the window at the first-start question, where what to collect is chosen. */
     readonly choose: () => void;
+    /** Opens the system's pane of a permission the person has not given. */
+    readonly openPane: (grant: string) => void;
+    /** Opens the window on a page. */
+    readonly openPage: (page: 'status' | 'settings' | 'tracker') => void;
     readonly quit: () => void;
   },
 ): { readonly model: TrayModel; readonly stop: () => void } {
@@ -44,13 +58,30 @@ export function startCollectionTray(
     paused: mac
       ? icon(pausedTemplate, pausedTemplate2x, true)
       : icon(pausedColour, pausedColour2x, false),
+    onMark: mac
+      ? icon(onMarkTemplate, onMarkTemplate2x, true)
+      : icon(onMarkColour, onMarkColour2x, false),
+    pausedMark: mac
+      ? icon(pausedMarkTemplate, pausedMarkTemplate2x, true)
+      : icon(pausedMarkColour, pausedMarkColour2x, false),
   };
   const tray = new Tray(icons.paused);
   const run = (action: TrayAction): void => {
     switch (action) {
+      case 'pause-hour':
+        void model.pause('hour');
+        return;
+      case 'pause-tomorrow':
+        void model.pause('tomorrow');
+        return;
       case 'pause':
+        void model.pause('indefinitely');
+        return;
       case 'resume':
-        void model.switchTo(action === 'resume');
+        void model.resume();
+        return;
+      case 'quit':
+        deps.quit();
         return;
       case 'choose':
         deps.choose();
@@ -58,28 +89,42 @@ export function startCollectionTray(
       case 'open':
         deps.open();
         return;
-      case 'quit':
-        deps.quit();
+      case 'open-status':
+        deps.openPage('status');
+        return;
+      case 'open-settings':
+        deps.openPage('settings');
+        return;
+      case 'open-tracker':
+        deps.openPage('tracker');
+        return;
+      case 'allow-accessibility':
+      case 'allow-automation':
+      case 'allow-screen_recording':
+      case 'allow-input_monitoring':
+        deps.openPane(action.slice('allow-'.length));
         return;
     }
   };
+  const menu = (items: readonly TrayItem[]): MenuItemConstructorOptions[] =>
+    items.map((item): MenuItemConstructorOptions => {
+      switch (item.kind) {
+        case 'separator':
+          return { type: 'separator' };
+        case 'text':
+          return { label: item.label, enabled: false };
+        case 'action':
+          return { label: item.label, enabled: item.enabled, click: () => run(item.action) };
+        case 'submenu':
+          return { label: item.label, submenu: menu(item.items) };
+      }
+    });
   const render = (view: TrayView): void => {
-    tray.setImage(view.paused ? icons.paused : icons.on);
+    const key =
+      `${view.paused ? 'paused' : 'on'}${view.attention ? 'Mark' : ''}` as keyof typeof icons;
+    tray.setImage(icons[key]);
     tray.setToolTip(view.tooltip);
-    tray.setContextMenu(
-      Menu.buildFromTemplate(
-        view.items.map((item): MenuItemConstructorOptions => {
-          switch (item.kind) {
-            case 'separator':
-              return { type: 'separator' };
-            case 'text':
-              return { label: item.label, enabled: false };
-            case 'action':
-              return { label: item.label, enabled: item.enabled, click: () => run(item.action) };
-          }
-        }),
-      ),
-    );
+    tray.setContextMenu(Menu.buildFromTemplate(menu(view.items)));
   };
   const model = new TrayModel({ ...deps, render });
   const poller = startPoller(
@@ -87,10 +132,16 @@ export function startCollectionTray(
     () => undefined,
     refreshMs,
   );
+  const today = startPoller(
+    () => model.refreshToday(),
+    () => undefined,
+    todayMs,
+  );
   return {
     model,
     stop: () => {
       poller.stop();
+      today.stop();
       tray.destroy();
     },
   };

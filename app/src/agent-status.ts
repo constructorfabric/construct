@@ -27,6 +27,17 @@ export type StartAtLogin = 'registered' | 'not_registered' | 'unknown' | 'not_su
 export interface ChatHarness {
   readonly harness: Harness;
   readonly label: string;
+  /** The answer of the agent's check of Claude Code (`works`, `not signed in`, ...), when it sends one. */
+  readonly result?: string;
+}
+
+/** Whether the model of the person's own is set: `key_rejected` is a key the provider refused. */
+export type ModelState = 'not_configured' | 'configured' | 'key_rejected';
+
+const modelStates: readonly ModelState[] = ['not_configured', 'configured', 'key_rejected'];
+
+function isModelState(value: unknown): value is ModelState {
+  return modelStates.some((state) => state === value);
 }
 
 /** The state of a part the agent runs: its database or the Construct gear. */
@@ -97,6 +108,8 @@ export type AgentStatus =
       readonly startAtLogin: StartAtLogin;
       /** What the chat runs on, such as `Claude Code (Max)`; absent from an older agent. */
       readonly chat?: ChatHarness;
+      /** Whether the person's own model is set; absent from an older agent. */
+      readonly modelState?: ModelState;
       /** Absent when the agent does not tell it, or tells it in a way the window does not know. */
       readonly database?: Part;
       readonly construct?: Part;
@@ -169,6 +182,9 @@ export function parseStatusReply(line: string): AgentStatus {
     ...('model' in reply && typeof reply.model === 'string' ? { model: reply.model } : {}),
     startAtLogin,
     ...(chat === undefined ? {} : { chat }),
+    ...('model_state' in reply && isModelState(reply.model_state)
+      ? { modelState: reply.model_state }
+      : {}),
     ...(database === undefined ? {} : { database }),
     ...(construct === undefined ? {} : { construct }),
     ...(grants === undefined ? {} : { grants }),
@@ -185,7 +201,12 @@ export function parseChat(value: unknown): ChatHarness | undefined {
   if (!isHarness(value.harness)) {
     return undefined;
   }
-  return { harness: value.harness, label: value.label.trim() };
+  const result = typeof value.result === 'string' ? value.result.trim() : '';
+  return {
+    harness: value.harness,
+    label: value.label.trim(),
+    ...(result === '' ? {} : { result }),
+  };
 }
 
 /**
