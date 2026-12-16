@@ -39,7 +39,7 @@ mod person;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -266,6 +266,9 @@ struct Inner {
     erased: Mutex<HashSet<u64>>,
     /// How many times `erase` got as far as deleting the agent's own stores (see `erasures`).
     erasures: AtomicU64,
+    /// Set when the host refused a group: the next call takes its front prompt alone, so one
+    /// prompt the host will not take costs that prompt only.
+    alone: AtomicBool,
     /// The agent's own stores, erased with the person (see `erase`); set once at start.
     own: OnceLock<OwnStores>,
     /// Tells the paired phones that everything was erased; set once at start (see `erase`).
@@ -341,6 +344,7 @@ impl Manager {
                 person: Mutex::new(()),
                 erased: Mutex::new(HashSet::new()),
                 erasures: AtomicU64::new(0),
+                alone: AtomicBool::new(false),
                 own: OnceLock::new(),
                 phones: OnceLock::new(),
                 gear: OnceLock::new(),
@@ -825,6 +829,9 @@ enum Failure {
     Refused(String),
     /// The host refuses this prompt, and would refuse it again.
     Rejected(String),
+    /// The host refused a group of prompts, not knowing which one; they were given back and go
+    /// again one at a time.
+    Split,
 }
 
 #[derive(Clone, Copy)]
@@ -1079,15 +1086,23 @@ impl Inner {
     fn next(&self) -> Option<(Source, Vec<Prompt>)> {
         let queue = lock(&self.queue);
         if let Some(first) = queue.live.front() {
-            let mut size = first.text.chars().count();
+            let alone = self.alone.swap(false, Ordering::SeqCst);
+            // What `send` leaves out (a prompt with no text) takes no room in the message.
+            let room = |text: &str, size: usize| match (text.trim().is_empty(), size) {
+                (true, _) => 0,
+                (false, 0) => text.chars().count(),
+                (false, _) => JOIN.len() + text.chars().count(),
+            };
+            let mut size = room(&first.text, 0);
             let mut group = vec![first.clone()];
             for p in queue
                 .live
                 .iter()
                 .skip(1)
                 .filter(|p| p.tool == first.tool && p.session == first.session)
+                .take_while(|_| !alone)
             {
-                size += JOIN.len() + p.text.chars().count();
+                size += room(&p.text, size);
                 if size > MESSAGE_LIMIT {
                     break;
                 }
@@ -1182,6 +1197,7 @@ impl Inner {
                     // A pause after a failure is for the host to recover: nothing cuts it short.
                     std::thread::sleep(self.timing.failed);
                 }
+                Err(Failure::Split) => {}
                 Err(Failure::Refused(reason)) => {
                     self.note_error(&reason);
                     if source == Source::Backfill {
@@ -1352,6 +1368,13 @@ impl Inner {
             Reply::HostRefused(reason) => {
                 back(&keys);
                 Err(Failure::Refused(reason))
+            }
+            // One prompt of the group may be the one the host will not take: they go again one
+            // at a time, and a prompt refused alone is dropped as before.
+            Reply::PromptRefused(_) if keys.len() > 1 => {
+                back(&keys);
+                self.alone.store(true, Ordering::SeqCst);
+                Err(Failure::Split)
             }
             Reply::PromptRefused(reason) => Err(Failure::Rejected(reason)),
             Reply::Answered(Answer::Failed(reason) | Answer::GaveUp(reason))

@@ -1000,6 +1000,49 @@ fn prompts_over_the_message_limit_split_over_two_calls_and_none_is_lost_or_doubl
 }
 
 #[test]
+fn a_prompt_that_does_not_fit_holds_back_the_short_ones_behind_it() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    let (a, b, c) = ("a".repeat(3_000), "b".repeat(2_000), "c".repeat(10));
+    queue_together(&stand, &manage, &[("s", &a), ("s", &b), ("s", &c)]);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 3);
+    thread::sleep(Duration::from_millis(150));
+    // The short one does not jump the one before it: the order of the session holds.
+    assert_eq!(host.messages(), [a, format!("{b}\n\n{c}")]);
+}
+
+#[test]
+fn a_group_the_host_refuses_goes_again_one_prompt_at_a_time_and_only_the_refused_one_is_lost() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    // The group, then its first prompt alone.
+    host.answer(422, "{}");
+    host.answer(422, "{}");
+    let manage = stand.manager();
+    queue_together(
+        &stand,
+        &manage,
+        &[("c", "bad"), ("c", "good"), ("c", "fine")],
+    );
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the rest", || manage.status()["live"]["sent"] == 2);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        host.messages(),
+        ["bad\n\ngood\n\nfine", "bad", "good\n\nfine"]
+    );
+    assert_eq!(manage.status()["live"]["failed"], 1);
+    // The refused one stays marked, as a prompt refused alone always did: it is not sent again.
+    assert_eq!(journal_marks(stand.data()), 3);
+}
+
+#[test]
 fn after_a_restart_no_prompt_of_a_settled_group_is_queued_again() {
     let stand = Stand::new();
     let host = FakeHost::start();
