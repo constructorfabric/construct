@@ -39,8 +39,10 @@ const chatApps: readonly string[] = [
   'skype',
 ];
 
-const chatAppIds: readonly string[] = [
+/** The bundle ids, in lower case: a row's id is compared in lower case. */
+export const chatAppIds: readonly string[] = [
   'ru.keepcoder.telegram',
+  'com.tdesktop.telegram',
   'com.tinyspeck.slackmacgap',
   'net.whatsapp.whatsapp',
   'com.apple.mobilesms',
@@ -48,9 +50,9 @@ const chatAppIds: readonly string[] = [
   'com.microsoft.teams',
   'com.microsoft.teams2',
   'org.whispersystems.signal-desktop',
-  'com.zulip.zulip',
+  'org.zulip.zulip-electron',
   'com.viber.osx',
-  'com.electron.mattermost.desktop',
+  'mattermost.desktop',
   'im.riot.app',
   'com.skype.skype',
 ];

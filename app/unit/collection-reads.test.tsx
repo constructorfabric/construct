@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { AllowedReads, CollectionSettings } from '../src/agent-settings';
 import { ScreenDetails } from '../src/ui/CollectionSettingsForm';
-import { ScreenReads, chatsWith, draftKey, hasChats } from '../src/ui/ScreenReads';
+import { ScreenReads, chatsWith, chatAppIds, draftKey, hasChats } from '../src/ui/ScreenReads';
 
 const on: CollectionSettings = {
   enabled: true,
@@ -249,6 +249,12 @@ describe('hasChats', () => {
     }
     expect(app('com.apple.MobileSMS', 'Сообщения')).toBe(true);
     expect(app('com.microsoft.teams2', 'Teams (work or school)')).toBe(true);
+  });
+
+  it('is true for each bundle id on the list, whatever the name', () => {
+    for (const id of chatAppIds) {
+      expect(app(id, 'Unrelated'), id).toBe(true);
+    }
   });
 
   it('is false for an application with no chats, unless some are typed', () => {
