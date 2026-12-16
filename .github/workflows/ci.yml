@@ -16,6 +16,37 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  # A pull request runs the jobs of the parts it changes (see scripts/ci-changes.sh); a push to main
+  # runs them all. A job left out shows as skipped.
+  changes:
+    name: what the change touches
+    runs-on: ubuntu-22.04
+    outputs:
+      rust: ${{ steps.parts.outputs.rust }}
+      app: ${{ steps.parts.outputs.app }}
+      scripts: ${{ steps.parts.outputs.scripts }}
+      passkeys: ${{ steps.parts.outputs.passkeys }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request's merge commit and its first parent, the main it merges into.
+          fetch-depth: 2
+      - name: Test the sorting of changed paths
+        run: scripts/test-ci-changes.sh
+      - name: Sort the changed paths into the parts of the CI
+        id: parts
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            git diff --name-only HEAD^1 HEAD | tee changed.txt
+            scripts/ci-changes.sh < changed.txt | tee -a "$GITHUB_OUTPUT"
+          else
+            scripts/ci-changes.sh --all | tee -a "$GITHUB_OUTPUT"
+          fi
+
   pre-commit:
     name: formatters (pre-commit)
     runs-on: ubuntu-22.04
@@ -33,6 +64,8 @@ jobs:
 
   scripts:
     name: history copy script
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,6 +76,8 @@ jobs:
 
   install-mac-script:
     name: macOS install script
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +88,8 @@ jobs:
 
   passkey-signing-check:
     name: macOS passkey signing check
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +100,8 @@ jobs:
 
   passkeys-module:
     name: macOS passkeys module
+    needs: changes
+    if: needs.changes.outputs.passkeys == 'true'
     runs-on: macos-latest
     defaults:
       run:
@@ -127,6 +166,8 @@ jobs:
 
   rust:
     name: Rust (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -179,6 +220,8 @@ jobs:
 
   host-tests:
     name: Agent host tests
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     # The bundled PostgreSQL needs glibc 2.36, which Ubuntu 22.04 lacks.
     runs-on: ubuntu-24.04
     steps:
@@ -194,6 +237,8 @@ jobs:
 
   feedback-server-tests:
     name: Feedback server tests
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -222,6 +267,8 @@ jobs:
 
   app:
     name: App
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-22.04
     defaults:
       run:
@@ -246,6 +293,8 @@ jobs:
 
   agent-binary:
     name: Release agent binary
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.app == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -274,6 +323,7 @@ jobs:
     # Bundled PostgreSQL needs glibc 2.36, which Bookworm provides. Docker Hub refuses anonymous
     # pulls from shared runners now and then; AWS's mirror of its official images has the same digests.
     container: public.ecr.aws/docker/library/node:24.22.3-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
+    # Skipped with the release agent: when neither the Rust workspace nor the app changed.
     needs: agent-binary
     defaults:
       run:
