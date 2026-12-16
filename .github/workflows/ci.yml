@@ -197,7 +197,8 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17
+        # The same image as Docker Hub's, from AWS's mirror of its official images (see `e2e`).
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_USER: feedback
           POSTGRES_PASSWORD: feedback
@@ -270,8 +271,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    # Bundled PostgreSQL needs glibc 2.36, which Bookworm provides.
-    container: node:24.22.3-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
+    # Bundled PostgreSQL needs glibc 2.36, which Bookworm provides. Docker Hub refuses anonymous
+    # pulls from shared runners now and then; AWS's mirror of its official images has the same digests.
+    container: public.ecr.aws/docker/library/node:24.22.3-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
     needs: agent-binary
     defaults:
       run:
