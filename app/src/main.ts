@@ -1,6 +1,15 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, systemPreferences } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  shell,
+  systemPreferences,
+} from 'electron';
 import started from 'electron-squirrel-startup';
 import {
   agentBinaryPath,
@@ -26,8 +35,13 @@ import {
 import { readAgentStatus } from './agent-socket';
 import { trayWanted } from './collection-tray';
 import { startCollectionTray } from './collection-tray-view';
+import { appMenuTemplate } from './app-menu';
+import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
+import { createFeedbackHandler, feedbackAddress } from './feedback-calls';
+import { FEEDBACK_CLOSE_CHANNEL, FEEDBACK_SEND_CHANNEL } from './feedback-protocol';
+import { openFeedbackWindow } from './feedback-window';
 import { todayTracked } from './today-tracked';
-import { readUserName } from './user-name';
+import { readFullName, readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import {
   BROWSER_CHAT_GET_CHANNEL,
@@ -252,6 +266,31 @@ const registerAgent = async () => {
   }
 };
 
+// The Glasshouse page's web page is drawn above the window, and no window opens over it.
+let glasshouseShown = false;
+
+const refreshMenu = (): void => {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      appMenuTemplate({
+        platform: process.platform,
+        appName: app.name,
+        feedbackEnabled: !glasshouseShown,
+        sendFeedback: () => {
+          openFeedbackWindow(mainWindow);
+        },
+      }),
+    ),
+  );
+};
+
+const setGlasshouseShown = (shown: boolean): void => {
+  if (shown !== glasshouseShown) {
+    glasshouseShown = shown;
+    refreshMenu();
+  }
+};
+
 const createWindow = () => {
   const window = new BrowserWindow({
     width: 960,
@@ -260,17 +299,9 @@ const createWindow = () => {
     minHeight: 480,
     // Windows shows the menu bar only while Alt is held; its shortcuts work all the time.
     autoHideMenuBar: process.platform === 'win32',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
+    webPreferences: appWebPreferences,
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', (event) => {
-    event.preventDefault();
-  });
+  lockNavigation(window);
   window.webContents.on('did-start-loading', () => {
     rendererReplacing = true;
     retirePhoneRenderer();
@@ -294,6 +325,7 @@ const createWindow = () => {
   });
   window.on('closed', () => {
     mainWindow = null;
+    setGlasshouseShown(false);
     windowClosing = false;
     // A forced window destruction can skip the close event.
     retirePhoneRenderer();
@@ -301,11 +333,7 @@ const createWindow = () => {
     chatHandlers?.close();
   });
 
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    void window.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-  } else {
-    void window.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`));
-  }
+  loadAppPage(window);
   mainWindow = window;
 };
 
@@ -381,6 +409,15 @@ function startApp(): void {
     ipcMain.handle(PHONE_LIST_CHANNEL, (_event, after: unknown) => phone.list(after));
     ipcMain.handle(PHONE_UNPAIR_CHANNEL, (_event, id: unknown) => phone.unpair(id));
     ipcMain.handle(NEEDS_MOVE_CHANNEL, () => needsMove);
+    // The feedback is posted from here: the window's content security policy has no `connect-src`.
+    const sendFeedback = createFeedbackHandler({
+      address: feedbackAddress(process.env),
+      readName: readFullName,
+    });
+    ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => sendFeedback(input));
+    ipcMain.handle(FEEDBACK_CLOSE_CHANNEL, ({ sender }) => {
+      BrowserWindow.fromWebContents(sender)?.close();
+    });
     ipcMain.handle(USER_NAME_CHANNEL, () => readUserName(process.platform));
     ipcMain.handle(STATUS_CHANNEL, () => readAgentStatus(process.env, process.platform));
     const settings = createSettingsHandlers(
@@ -526,9 +563,14 @@ function startApp(): void {
           systemPreferences.getUserDefault(CAPTURE_USER_DEFAULT, 'boolean'),
         ),
     );
-    ipcMain.handle(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => glasshouse.show(bounds));
+    ipcMain.handle(GLASSHOUSE_SHOW_CHANNEL, (_event, bounds: unknown) => {
+      const state = glasshouse.show(bounds);
+      setGlasshouseShown(true);
+      return state;
+    });
     ipcMain.handle(GLASSHOUSE_HIDE_CHANNEL, () => {
       glasshouse.hide();
+      setGlasshouseShown(false);
     });
     ipcMain.handle(GLASSHOUSE_GO_CHANNEL, (_event, address: unknown) => glasshouse.go(address));
     ipcMain.handle(GLASSHOUSE_STEP_CHANNEL, (_event, step: unknown) => {
@@ -606,6 +648,7 @@ function startApp(): void {
       BROWSER_CHAT_NPX_CHANNEL,
       () => findNpx(process.env, process.platform, app.getPath('home')) !== null,
     );
+    refreshMenu();
     // The handlers come first: a second launch can open a window while the dialog is up.
     if (await moveToApplications()) {
       return;

@@ -1,5 +1,6 @@
 import { isCount, isRecord } from './agent-json';
 import { isHarness } from './agent-settings';
+import type { FeedbackApi } from './feedback-protocol';
 import type { Harness, ModelSettingsApi } from './agent-settings';
 import type { ChatApi } from './chat-protocol';
 import type { BrowserChatApi } from './browser-chat-protocol';
@@ -132,6 +133,7 @@ export type ConstructAgentApi = ModelSettingsApi &
   DashboardApi &
   DashboardSetupApi &
   ExternalApi &
+  FeedbackApi &
   GlasshouseApi &
   LinkPanelApi &
   WebBrowserApi &

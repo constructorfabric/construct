@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,7 @@ import path from 'node:path';
 import { isRecord } from '../src/agent-json';
 import { agentSocketPath } from '../src/agent-socket';
 import { _electron as electron, expect, test as base } from '@playwright/test';
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { BrowserContext, ElectronApplication, Page } from '@playwright/test';
 
 export { expect };
 
@@ -60,7 +61,7 @@ export interface Session {
   readonly startAgent: () => Promise<void>;
 }
 
-function stringEnv(extra: Record<string, string>): Record<string, string> {
+export function stringEnv(extra: Record<string, string>): Record<string, string> {
   const merged: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) {
@@ -91,6 +92,18 @@ export function claudePrompt(session: Session, text: string): void {
     sessionId: claudeSessionId,
     message: { content: text },
   });
+}
+
+/**
+ * Writes an executable `name` that runs `script` (a shell script) into a directory of its own, and
+ * returns the directory: put it first on the `PATH` of an app and the app runs the stand-in.
+ */
+export function writeStandInTool(name: string, script: string): string {
+  const bin = mkdtempSync(path.join(tmpdir(), 'cb-tool-'));
+  const tool = path.join(bin, name);
+  writeFileSync(tool, `#!/bin/sh\n${script}\n`);
+  chmodSync(tool, 0o755);
+  return bin;
 }
 
 /** An app window that listens for policy violations from the first page load on. */
@@ -168,21 +181,7 @@ async function prepareWindow(
     });
   }
   const page = await app.firstWindow();
-  const violations: string[] = [];
-  policyViolations.set(page, violations);
-  await page.exposeBinding('reportTestPolicyViolation', (_source, violation: string) => {
-    violations.push(violation);
-  });
-  // The first window, reloaded under a listener for policy violations: any `securitypolicyviolation`
-  // event of the page fails the test that raised it.
-  await page.addInitScript(() => {
-    const report = Reflect.get(window, 'reportTestPolicyViolation') as (
-      violation: string,
-    ) => Promise<void>;
-    document.addEventListener('securitypolicyviolation', (event) => {
-      void report(`${event.violatedDirective} ${event.blockedURI}`);
-    });
-  });
+  policyViolations.set(page, await listenForPolicyViolations(page));
   await page.reload();
   return { page, output: () => output };
 }
@@ -221,6 +220,40 @@ export async function openToolGroups(page: Page): Promise<void> {
   while ((await closed.count()) > 0) {
     await closed.first().click();
   }
+}
+
+/**
+ * Reports every `securitypolicyviolation` event of the pages of `scope` (one page, or every page
+ * of a context) from their next load on, into the list it returns.
+ */
+async function listenForPolicyViolations(scope: Page | BrowserContext): Promise<string[]> {
+  const violations: string[] = [];
+  await scope.exposeBinding('reportTestPolicyViolation', (_source, violation: string) => {
+    violations.push(violation);
+  });
+  await scope.addInitScript(() => {
+    const report = Reflect.get(window, 'reportTestPolicyViolation') as (
+      violation: string,
+    ) => Promise<void>;
+    document.addEventListener('securitypolicyviolation', (event) => {
+      void report(`${event.violatedDirective} ${event.blockedURI}`);
+    });
+  });
+  return violations;
+}
+
+/**
+ * Listens, in every window the app opens from now on (the first one reloaded under the listener),
+ * for `securitypolicyviolation` events, and returns what they raised so far. A page-level listener
+ * (`prepareWindow`) is the one that still reports while a window closes; this one also covers
+ * windows the app opens later.
+ */
+export async function recordPolicyViolations(
+  app: ElectronApplication,
+): Promise<() => readonly string[]> {
+  const violations = await listenForPolicyViolations(app.context());
+  await (await app.firstWindow()).reload();
+  return () => violations;
 }
 
 export async function expectNoPolicyViolations(page: Page): Promise<void> {

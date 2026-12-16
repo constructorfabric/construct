@@ -6,7 +6,9 @@ import 'react-grid-layout/css/styles.css';
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { FEEDBACK_HASH } from './feedback-protocol';
 import { App } from './ui/App';
+import { FeedbackWindow } from './ui/FeedbackWindow';
 
 const root = document.getElementById('root');
 if (root === null) {
@@ -18,7 +20,7 @@ if (root === null) {
 createRoot(root).render(
   <StrictMode>
     <CSPProvider disableStyleElements>
-      <App />
+      {window.location.hash === `#${FEEDBACK_HASH}` ? <FeedbackWindow /> : <App />}
     </CSPProvider>
   </StrictMode>,
 );
