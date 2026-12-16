@@ -4,6 +4,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
+  TRAY_LISTENING_CHANNEL,
   TRAY_SHOW_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_FLOW_MODEL_CHANNEL,
@@ -371,6 +372,7 @@ const api: ConstructAgentApi = {
       ipcRenderer.removeListener(SETTINGS_COLLECTION_CHANGED_CHANNEL, handler);
     };
   },
+  trayListening: () => ipcRenderer.invoke(TRAY_LISTENING_CHANNEL) as Promise<TrayTarget | null>,
   onTrayShow: (listener) => {
     const handler = (_event: unknown, target: TrayTarget): void => {
       listener(target);

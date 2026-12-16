@@ -216,6 +216,8 @@ export interface ModelSettingsApi {
   readonly onCollectionChanged: (listener: () => void) => () => void;
   /** Calls `listener` when an item of the menu bar icon names a page to show; returns the way to stop listening. */
   readonly onTrayShow: (listener: (target: TrayTarget) => void) => () => void;
+  /** Says the page listens to `onTrayShow`; gives the target that waited for it, if any. */
+  readonly trayListening: () => Promise<TrayTarget | null>;
 }
 
 export const SETTINGS_GET_CHANNEL = 'settings:get';
@@ -231,6 +233,7 @@ export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
 export const SETTINGS_COLLECTION_CHANGED_CHANNEL = 'settings:collection-changed';
 export const TRAY_SHOW_CHANNEL = 'tray:show';
+export const TRAY_LISTENING_CHANNEL = 'tray:listening';
 
 /** What an item of the menu bar icon's menu asks the window to show. */
 export type TrayTarget = 'question' | 'status' | 'settings' | 'tracker';

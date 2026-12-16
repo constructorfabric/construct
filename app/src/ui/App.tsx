@@ -284,13 +284,18 @@ export function App(): ReactNode {
         return;
     }
   };
-  useEffect(
-    () =>
-      window.constructAgent.onTrayShow((target) => {
-        showFromTray.current(target);
-      }),
-    [],
-  );
+  useEffect(() => {
+    const stop = window.constructAgent.onTrayShow((target) => {
+      showFromTray.current(target);
+    });
+    // An item clicked while this page was loading waits for it to listen.
+    void window.constructAgent.trayListening().then((waiting) => {
+      if (waiting !== null) {
+        showFromTray.current(waiting);
+      }
+    });
+    return stop;
+  }, []);
   const openMemory = (): void => {
     consent.done();
     openPage('memory');
