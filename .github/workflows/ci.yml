@@ -222,9 +222,19 @@ jobs:
         run: |
           test_dir=$(mktemp -d /tmp/construct.XXXXXX)
           printf 'TMPDIR=%s\n' "$test_dir" >> "$GITHUB_ENV"
+      # Runs the test binaries side by side, each test in its own process, and retries a failing
+      # test with a FLAKY mark in the summary (see .config/nextest.toml).
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.154
       - name: Test
         env: *postgresql-download
-        run: cargo test --locked
+        run: cargo nextest run --locked --workspace --profile ci
+      # nextest does not run doc tests.
+      - name: Doc tests
+        env: *postgresql-download
+        run: cargo test --locked --workspace --doc
 
   host-tests:
     name: Agent host tests
