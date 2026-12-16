@@ -277,7 +277,7 @@ export function ScreenReads({
           </Button>
         ) : (
           // Keeps the switch in the last column of the grid on a row with no chats button.
-          <span />
+          <span className={styles.readsSpacer} />
         )}
         <Switch
           id={`${base}-switch`}
