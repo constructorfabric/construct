@@ -199,7 +199,11 @@ fn run() -> std::io::Result<()> {
     };
     // Memory asks which profile entry a name of the Time tracker stands for, of the model.
     let matcher = settings.as_ref().and_then(|settings| {
-        let gateway = construct_agent::activity::label::gateway(settings, &model_state)?;
+        let gateway = construct_agent::activity::label::gateway(
+            settings,
+            &model_state,
+            construct_agent::model::Flow::MemoryMatch,
+        )?;
         Some(construct_agent::memory_match::Matcher::new(
             std::sync::Arc::new(gateway),
             settings.clone(),
@@ -233,7 +237,11 @@ fn run() -> std::io::Result<()> {
             // The recommendations of the Time tracker: counted from the tracked time, worded by
             // the model of the person.
             let recommender = settings.as_ref().and_then(|settings| {
-                let gateway = construct_agent::activity::label::gateway(settings, &model_state)?;
+                let gateway = construct_agent::activity::label::gateway(
+                    settings,
+                    &model_state,
+                    construct_agent::model::Flow::Recommendations,
+                )?;
                 Some(construct_agent::recommendation_cards::Recommender::new(
                     std::sync::Arc::new(gateway),
                     numbers.clone(),
@@ -836,7 +844,11 @@ fn with_setup_job(
         None => job,
     };
     // The sessions are read for notes by the person's own model, or by their Claude Code.
-    let job = match construct_agent::activity::label::gateway(settings, model_state) {
+    let job = match construct_agent::activity::label::gateway(
+        settings,
+        model_state,
+        construct_agent::model::Flow::SessionNotes,
+    ) {
         Some(gateway) => job.with_notes(std::sync::Arc::new(gateway)),
         None => job,
     };
@@ -942,7 +954,11 @@ fn open_suggest(
 ) -> Option<construct_agent::suggest::Suggester> {
     let settings = settings?;
     let dir = construct_agent::records::data_dir().ok()?;
-    let gateway = construct_agent::activity::label::gateway(settings, model)?;
+    let gateway = construct_agent::activity::label::gateway(
+        settings,
+        model,
+        construct_agent::model::Flow::Suggestions,
+    )?;
     let suggest = construct_agent::suggest::Suggester::new(
         construct_agent::suggest::store::Suggestions::open(&dir),
         settings.clone(),
@@ -1185,7 +1201,11 @@ async fn start_activity(
                     feed.watch_findings(workspace.clone());
                     // The agent labels the sessions itself; it ends with the feed.
                     let labeller = model.as_ref().and_then(|(settings, state)| {
-                        let gateway = construct_agent::activity::label::gateway(settings, state)?;
+                        let gateway = construct_agent::activity::label::gateway(
+                            settings,
+                            state,
+                            construct_agent::model::Flow::Labeller,
+                        )?;
                         let data = records::data_dir().ok()?;
                         Some(
                             construct_agent::activity::label::Labeller::new(

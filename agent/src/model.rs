@@ -162,6 +162,33 @@ impl ModelState {
     }
 }
 
+/// What a model call is for, as the log of its usage names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    /// The calls of the Construct host: its planner, and anything else it asks.
+    Host,
+    Suggestions,
+    Labeller,
+    Recommendations,
+    SessionNotes,
+    MemoryMatch,
+}
+
+impl Flow {
+    /// The name in the log.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Host => "host",
+            Self::Suggestions => "suggestions",
+            Self::Labeller => "labeller",
+            Self::Recommendations => "recommendations",
+            Self::SessionNotes => "session_notes",
+            Self::MemoryMatch => "memory_match",
+        }
+    }
+}
+
 /// The gateway Construct calls for its model. Only `proxy_request` does anything.
 pub struct ModelGateway {
     settings: Settings,
@@ -171,6 +198,7 @@ pub struct ModelGateway {
     #[cfg(unix)]
     claude: Option<crate::claude_model::ClaudeModel>,
     attempt_timeout: Duration,
+    flow: Flow,
 }
 
 impl fmt::Debug for ModelGateway {
@@ -207,7 +235,15 @@ impl ModelGateway {
             #[cfg(unix)]
             claude: None,
             attempt_timeout: timeout,
+            flow: Flow::Host,
         })
+    }
+
+    /// Name `flow` in the usage log of the calls that Claude Code answers.
+    #[must_use]
+    pub fn with_flow(mut self, flow: Flow) -> Self {
+        self.flow = flow;
+        self
     }
 
     /// Answer the calls with Claude Code, through `claude`, while the harness is Claude Code.
@@ -392,7 +428,13 @@ impl ServiceGatewayClientV1 for ModelGateway {
                 return Err(CanonicalError::service_unavailable().create());
             };
             return match claude
-                .complete(&body, ATTEMPTS, self.attempt_timeout, RETRY_PAUSE)
+                .complete(
+                    &body,
+                    self.flow,
+                    ATTEMPTS,
+                    self.attempt_timeout,
+                    RETRY_PAUSE,
+                )
                 .await
             {
                 Some((status, answer)) => Ok(answer_response(status, answer)),

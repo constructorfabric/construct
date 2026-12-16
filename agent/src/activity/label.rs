@@ -337,16 +337,17 @@ impl Ask for crate::model::ModelGateway {
     }
 }
 
-/// The agent's own gateway to the model of the person: My model, or Claude Code when that is the
-/// harness. `None` when the HTTP client cannot be built.
+/// The agent's own gateway to the model of the person for `flow`: My model, or Claude Code when
+/// that is the harness. `None` when the HTTP client cannot be built.
 #[must_use]
 pub fn gateway(
     settings: &Settings,
     state: &crate::model::ModelState,
+    flow: crate::model::Flow,
 ) -> Option<crate::model::ModelGateway> {
     crate::model::ModelGateway::new(settings.clone(), state.clone())
         .ok()
-        .map(crate::model::ModelGateway::with_data_claude)
+        .map(|gateway| gateway.with_flow(flow).with_data_claude())
 }
 
 /// The system text: the instruction of the setup for the labels and the common list, as the
