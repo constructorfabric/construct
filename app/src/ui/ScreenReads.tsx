@@ -9,14 +9,21 @@ import styles from './app.module.css';
 /** The browsers whose websites are listed by host; their own application switch decides nothing. */
 const browserIds: readonly string[] = ['com.google.Chrome', 'com.apple.Safari'];
 
-/** The AI assistants whose chats are a source of their own above, so their windows are not listed here. */
+/**
+ * The AI assistants whose chats are a source of their own above, so their windows are not listed here.
+ * The agent drops the same ids on its side (`NEVER_READ` in `allowed.rs`); this list also hides the
+ * entries stored before that, which the agent's answer still carries.
+ */
 const assistantIds: readonly string[] = [
   'com.anthropic.claudefordesktop',
   'com.openai.chat',
   'com.openai.codex',
 ];
 
-/** The messengers, by the name the application has, whose windows are chats. */
+/**
+ * The messengers whose windows are chats, by the name the application has in English and by its
+ * bundle id: macOS shows the name in the language of the system, the bundle id never changes.
+ */
 const chatApps: readonly string[] = [
   'telegram',
   'slack',
@@ -32,6 +39,22 @@ const chatApps: readonly string[] = [
   'skype',
 ];
 
+const chatAppIds: readonly string[] = [
+  'ru.keepcoder.telegram',
+  'com.tinyspeck.slackmacgap',
+  'net.whatsapp.whatsapp',
+  'com.apple.mobilesms',
+  'com.hnc.discord',
+  'com.microsoft.teams',
+  'com.microsoft.teams2',
+  'org.whispersystems.signal-desktop',
+  'com.zulip.zulip',
+  'com.viber.osx',
+  'com.electron.mattermost.desktop',
+  'im.riot.app',
+  'com.skype.skype',
+];
+
 /** The websites whose pages are chats. */
 const chatHosts: readonly string[] = [
   'web.telegram.org',
@@ -41,8 +64,7 @@ const chatHosts: readonly string[] = [
   'teams.cloud.microsoft',
   'teams.live.com',
   'discord.com',
-  'www.messenger.com',
-  'chat.google.com',
+  'messenger.com',
 ];
 
 /** The chats with `draft` added, or `null` when there is nothing to add: empty, already there or too many. */
@@ -70,20 +92,26 @@ interface Row {
   }) => ReadsInput;
 }
 
-/** Whether a row can hold chats: a messenger, a chat website, or one that already has chats typed. */
-export function hasChats(row: Pick<Row, 'kind' | 'name' | 'chats'>): boolean {
+/**
+ * Whether a row can hold chats: a messenger, a chat website, or one that already has chats typed.
+ * The websites are the `chatHosts` list plus three patterns: a host that starts with `chat.`, a
+ * Slack workspace (`<name>.slack.com`) and a Zulip server (`zulip` as a label of the host or
+ * `zulipchat.com`).
+ */
+export function hasChats(row: Pick<Row, 'kind' | 'id' | 'name' | 'chats'>): boolean {
   if (row.chats.length > 0) {
     return true;
   }
   const name = row.name.toLowerCase();
   if (row.kind === 'app') {
-    return chatApps.includes(name);
+    return chatApps.includes(name) || chatAppIds.includes(row.id.toLowerCase());
   }
   return (
     chatHosts.includes(name) ||
     name.startsWith('chat.') ||
     name.endsWith('.slack.com') ||
-    name.includes('zulip')
+    name.split('.').includes('zulip') ||
+    name.endsWith('.zulipchat.com')
   );
 }
 
@@ -246,6 +274,7 @@ export function ScreenReads({
             <ChevronDown aria-hidden="true" data-open={open ? '' : undefined} />
           </Button>
         ) : (
+          // Keeps the switch in the last column of the grid on a row with no chats button.
           <span />
         )}
         <Switch

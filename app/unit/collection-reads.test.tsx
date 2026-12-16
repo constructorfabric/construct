@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { AllowedReads, CollectionSettings } from '../src/agent-settings';
 import { ScreenDetails } from '../src/ui/CollectionSettingsForm';
-import { ScreenReads, chatsWith, draftKey } from '../src/ui/ScreenReads';
+import { ScreenReads, chatsWith, draftKey, hasChats } from '../src/ui/ScreenReads';
 
 const on: CollectionSettings = {
   enabled: true,
@@ -221,5 +221,64 @@ describe('chatsWith', () => {
     ).toBeNull();
     expect(chatsWith([], 'x'.repeat(201))).toBeNull();
     expect(chatsWith([], 'x'.repeat(200))).toHaveLength(1);
+  });
+});
+
+describe('hasChats', () => {
+  const app = (id: string, name: string, chats: readonly string[] = []) =>
+    hasChats({ kind: 'app', id, name, chats });
+  const host = (name: string, chats: readonly string[] = []) =>
+    hasChats({ kind: 'host', id: name, name, chats });
+
+  it('is true for each messenger, by its English name or its bundle id', () => {
+    for (const name of [
+      'Telegram',
+      'Slack',
+      'WhatsApp',
+      'Messages',
+      'Discord',
+      'Microsoft Teams',
+      'Signal',
+      'Zulip',
+      'Viber',
+      'Mattermost',
+      'Element',
+      'Skype',
+    ]) {
+      expect(app('com.example.x', name), name).toBe(true);
+    }
+    expect(app('com.apple.MobileSMS', 'Сообщения')).toBe(true);
+    expect(app('com.microsoft.teams2', 'Teams (work or school)')).toBe(true);
+  });
+
+  it('is false for an application with no chats, unless some are typed', () => {
+    expect(app('com.apple.finder', 'Finder')).toBe(false);
+    expect(app('com.apple.mail', 'Mail')).toBe(false);
+    expect(app('com.apple.mail', 'Mail', ['Ann'])).toBe(true);
+  });
+
+  it('is true for each chat website and the three patterns', () => {
+    for (const name of [
+      'web.telegram.org',
+      'app.slack.com',
+      'web.whatsapp.com',
+      'teams.microsoft.com',
+      'teams.cloud.microsoft',
+      'teams.live.com',
+      'discord.com',
+      'messenger.com',
+      'chat.example.com',
+      'acme.slack.com',
+      'zulip.example.com',
+      'acme.zulipchat.com',
+    ]) {
+      expect(host(name), name).toBe(true);
+    }
+  });
+
+  it('is false for other websites, and for a host that only contains zulip', () => {
+    expect(host('example.org')).toBe(false);
+    expect(host('zulipfan.example')).toBe(false);
+    expect(host('example.org', ['Team'])).toBe(true);
   });
 });
