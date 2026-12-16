@@ -4,5 +4,7 @@
 <dict>
 	<key>ConstructGlasshouseStartAddress</key>
 	<string>$(GLASSHOUSE_START_ADDRESS)</string>
+	<key>ConstructFeedbackAddress</key>
+	<string>$(FEEDBACK_ADDRESS)</string>
 </dict>
 </plist>

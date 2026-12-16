@@ -21,6 +21,7 @@ skie = "0.10.16"
 jna = "5.17.0"
 androidxTestRunner = "1.7.0"
 commonmark = "0.30.1"
+ktor = "3.4.0"
 androidMinSdk = "26"
 androidCompileSdk = "37"
 androidCompileSdkMinor = "2"
@@ -37,6 +38,10 @@ sqldelight-android-driver = { module = "app.cash.sqldelight:android-driver", ver
 sqldelight-native-driver = { module = "app.cash.sqldelight:native-driver", version.ref = "sqldelight" }
 sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelight" }
 
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 commonmark = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }

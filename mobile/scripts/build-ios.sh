@@ -42,9 +42,13 @@ prop() {
 
 # The address the Glasshouse page opens first is part of the build, and the committed spec holds the default.
 # To build for an environment of your own, give it in the environment: GLASSHOUSE_START_ADDRESS=https://...
-start_address=()
+build_addresses=()
 if [ -n "${GLASSHOUSE_START_ADDRESS:-}" ]; then
-  start_address=("GLASSHOUSE_START_ADDRESS=$GLASSHOUSE_START_ADDRESS")
+  build_addresses=("GLASSHOUSE_START_ADDRESS=$GLASSHOUSE_START_ADDRESS")
+fi
+# So is the address of the feedback service: FEEDBACK_ADDRESS=https://...
+if [ -n "${FEEDBACK_ADDRESS:-}" ]; then
+  build_addresses+=("FEEDBACK_ADDRESS=$FEEDBACK_ADDRESS")
 fi
 
 bundle_id=$(prop APP_BUNDLE_ID)
@@ -121,7 +125,7 @@ archive() {
   echo "Archive: $version ($build)"
   xcodebuild -project iosApp/Construct.xcodeproj -scheme Construct -configuration Release \
     -destination generic/platform=iOS -derivedDataPath build/ios-device \
-    -archivePath "$out/Construct.xcarchive" "$@" ${start_address[@]+"${start_address[@]}"} -quiet archive
+    -archivePath "$out/Construct.xcarchive" "$@" ${build_addresses[@]+"${build_addresses[@]}"} -quiet archive
   verify_archive "$out"
 }
 
@@ -224,7 +228,7 @@ xcrun simctl bootstatus "$udid" -b >/dev/null
 (cd iosApp && xcodegen generate --quiet)
 derived=build/ios
 xcodebuild -project iosApp/Construct.xcodeproj -scheme Construct \
-  -destination "id=$udid" -derivedDataPath "$derived" ${start_address[@]+"${start_address[@]}"} -quiet build
+  -destination "id=$udid" -derivedDataPath "$derived" ${build_addresses[@]+"${build_addresses[@]}"} -quiet build
 app="$derived/Build/Products/Debug-iphonesimulator/Construct.app"
 [ -d "$app" ] || fail "the build made no app"
 

@@ -9,6 +9,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// A value as a Java string literal, for a BuildConfig field.
+fun javaString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "cf.construct.mobile.android"
     compileSdk {
@@ -50,11 +53,13 @@ android {
         // page says so and the person types one. A build sets it with -PconstructGlasshouseStartAddress=<https
         // address>; it is not a setting.
         val glasshouseStart = providers.gradleProperty("constructGlasshouseStartAddress").orElse("").get()
-        buildConfigField(
-            "String",
-            "GLASSHOUSE_START_ADDRESS",
-            "\"" + glasshouseStart.replace("\\", "\\\\").replace("\"", "\\\"") + "\"",
-        )
+        buildConfigField("String", "GLASSHOUSE_START_ADDRESS", javaString(glasshouseStart))
+
+        // The address of the feedback service, a build-time value: `gradle.properties` holds the default, the local
+        // service, and a build for an environment sets it with -PconstructFeedbackAddress=<https address>. It is not a
+        // setting.
+        val feedbackAddress = providers.gradleProperty("constructFeedbackAddress").orElse("").get()
+        buildConfigField("String", "FEEDBACK_ADDRESS", javaString(feedbackAddress))
     }
 
     buildFeatures { buildConfig = true }
