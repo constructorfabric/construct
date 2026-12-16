@@ -21,7 +21,7 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
-  SETTINGS_CHOOSE_COLLECTION_CHANNEL,
+  TRAY_SHOW_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_FLOW_MODEL_CHANNEL,
   SETTINGS_READS_CHANNEL,
@@ -32,6 +32,7 @@ import {
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
+import type { TrayTarget } from './agent-settings';
 import { readAgentStatus } from './agent-socket';
 import { trayWanted } from './collection-tray';
 import { startCollectionTray } from './collection-tray-view';
@@ -362,6 +363,14 @@ function openFromTray(): boolean {
   return true;
 }
 
+// Brings the window forward and tells it the page an item of the menu names. A window opened just
+// now is on its first page and asks the question on its own.
+function showFromTray(target: TrayTarget): void {
+  if (openFromTray() && mainWindow !== null && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(TRAY_SHOW_CHANNEL, target);
+  }
+}
+
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
 // can stay alive without a window) and quits.
 function startApp(): void {
@@ -678,9 +687,8 @@ function startApp(): void {
             void shell.openExternal(address);
           }
         },
-        // Until the window can be told a page, the menu only brings it forward.
-        openPage: () => {
-          openFromTray();
+        openPage: (page) => {
+          showFromTray(page);
         },
         changed: () => {
           if (mainWindow !== null && !mainWindow.isDestroyed()) {
@@ -693,9 +701,7 @@ function startApp(): void {
         choose: () => {
           // The question is in the chat; a window that is open may show another page. A window
           // opened just now asks it on its own.
-          if (openFromTray() && mainWindow !== null && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(SETTINGS_CHOOSE_COLLECTION_CHANNEL);
-          }
+          showFromTray('question');
         },
         quit: () => {
           app.quit();

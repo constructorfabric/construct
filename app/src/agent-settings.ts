@@ -214,8 +214,8 @@ export interface ModelSettingsApi {
   readonly answerCollection: (answer: CollectionAnswer) => Promise<SettingsResult>;
   /** Calls `listener` when the menu bar icon paused or resumed collection; returns the way to stop listening. */
   readonly onCollectionChanged: (listener: () => void) => () => void;
-  /** Calls `listener` when the menu bar icon was asked to choose what to collect; returns the way to stop listening. */
-  readonly onChooseCollection: (listener: () => void) => () => void;
+  /** Calls `listener` when an item of the menu bar icon names a page to show; returns the way to stop listening. */
+  readonly onTrayShow: (listener: (target: TrayTarget) => void) => () => void;
 }
 
 export const SETTINGS_GET_CHANNEL = 'settings:get';
@@ -230,7 +230,10 @@ export const SETTINGS_FLOW_MODEL_CHANNEL = 'settings:save-flow-model';
 export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
 export const SETTINGS_COLLECTION_CHANGED_CHANNEL = 'settings:collection-changed';
-export const SETTINGS_CHOOSE_COLLECTION_CHANNEL = 'settings:choose-collection';
+export const TRAY_SHOW_CHANNEL = 'tray:show';
+
+/** What an item of the menu bar icon's menu asks the window to show. */
+export type TrayTarget = 'question' | 'status' | 'settings' | 'tracker';
 
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 export const DEFAULT_MODEL = 'gpt-6-luna';

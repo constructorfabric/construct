@@ -185,7 +185,7 @@ test('Choose what to collect in the menu bar icon shows the question from anothe
 
     // The tray is left out of test runs: send what its Choose item sends.
     await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0]?.webContents.send('settings:choose-collection');
+      BrowserWindow.getAllWindows()[0]?.webContents.send('tray:show', 'question');
     });
     await expect(start(page)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'My tracker', level: 1 })).toBeHidden();
