@@ -134,6 +134,9 @@ import type {
 } from './memory-protocol';
 import {
   FEEDBACK_CLOSE_CHANNEL,
+  FEEDBACK_MARKED_UP_CHANNEL,
+  FEEDBACK_MARKUP_CHANNEL,
+  FEEDBACK_MARKUP_END_CHANNEL,
   FEEDBACK_PICTURE_CHANNEL,
   FEEDBACK_SEND_CHANNEL,
 } from './feedback-protocol';
@@ -176,6 +179,17 @@ const api: ConstructAgentApi = {
   getFeedbackPicture: () =>
     ipcRenderer.invoke(FEEDBACK_PICTURE_CHANNEL) as Promise<FeedbackPicture | null>,
   closeFeedback: () => ipcRenderer.invoke(FEEDBACK_CLOSE_CHANNEL) as Promise<void>,
+  markUpFeedbackPicture: (png) => ipcRenderer.invoke(FEEDBACK_MARKUP_CHANNEL, png) as Promise<void>,
+  endFeedbackMarkUp: () => ipcRenderer.invoke(FEEDBACK_MARKUP_END_CHANNEL) as Promise<void>,
+  onFeedbackPictureMarkedUp: (listener) => {
+    const handler = (_event: IpcRendererEvent, png: string): void => {
+      listener(png);
+    };
+    ipcRenderer.on(FEEDBACK_MARKED_UP_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(FEEDBACK_MARKED_UP_CHANNEL, handler);
+    };
+  },
   getStatus: () => ipcRenderer.invoke(STATUS_CHANNEL) as Promise<AgentStatus>,
   getNeedsMove: () => ipcRenderer.invoke(NEEDS_MOVE_CHANNEL) as Promise<boolean>,
   getUserName: () => ipcRenderer.invoke(USER_NAME_CHANNEL) as Promise<string>,

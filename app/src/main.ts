@@ -43,10 +43,17 @@ import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
 import { createFeedbackHandler, feedbackAddress } from './feedback-calls';
 import {
   FEEDBACK_CLOSE_CHANNEL,
+  FEEDBACK_MARKUP_CHANNEL,
+  FEEDBACK_MARKUP_END_CHANNEL,
   FEEDBACK_PICTURE_CHANNEL,
   FEEDBACK_SEND_CHANNEL,
 } from './feedback-protocol';
-import { feedbackPicture, openFeedbackWindow } from './feedback-window';
+import {
+  endFeedbackMarkUp,
+  feedbackPicture,
+  markUpFeedbackPicture,
+  openFeedbackWindow,
+} from './feedback-window';
 import { todayTracked } from './today-tracked';
 import { readFullName, readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
@@ -442,6 +449,12 @@ function startApp(): void {
     });
     ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => sendFeedback(input));
     ipcMain.handle(FEEDBACK_PICTURE_CHANNEL, () => feedbackPicture());
+    ipcMain.handle(FEEDBACK_MARKUP_CHANNEL, ({ sender }, png: unknown) =>
+      markUpFeedbackPicture(sender, png),
+    );
+    ipcMain.handle(FEEDBACK_MARKUP_END_CHANNEL, ({ sender }) => {
+      endFeedbackMarkUp(sender);
+    });
     ipcMain.handle(FEEDBACK_CLOSE_CHANNEL, ({ sender }) => {
       BrowserWindow.fromWebContents(sender)?.close();
     });

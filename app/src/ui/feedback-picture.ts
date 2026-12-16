@@ -40,5 +40,9 @@ export async function drawPicture(
   }
 }
 
+/** Shows one PNG (in base64) on `canvas`, in place of what it showed. */
+export const drawPng = (png: string, canvas: HTMLCanvasElement): Promise<void> =>
+  drawPicture({ width: 1, png, views: [] }, canvas);
+
 export const canvasPng = (canvas: HTMLCanvasElement): string =>
   canvas.toDataURL('image/png').split(',')[1] ?? '';
