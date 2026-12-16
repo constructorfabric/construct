@@ -176,6 +176,8 @@ pub struct Outcome {
     pub unavailable: bool,
     /// Suggestions found and not kept: the file is full or could not be written.
     pub dropped: usize,
+    /// Window reads that left the queue because a newer read of the same place came.
+    pub superseded: usize,
     /// Fields of the answer that had a wrong type (a record number that is no number, say) and
     /// were left off, the item or the verdict kept without them.
     pub bad_fields: usize,
@@ -194,6 +196,7 @@ impl Outcome {
         self.unreadable |= other.unreadable;
         self.unavailable |= other.unavailable;
         self.dropped += other.dropped;
+        self.superseded += other.superseded;
         self.bad_fields += other.bad_fields;
     }
 }
@@ -227,6 +230,11 @@ struct Inner {
     presence: std::sync::Mutex<VecDeque<(String, String)>>,
     /// Held requests that a presence released since the last pass; the next pass counts them.
     released_by_presence: std::sync::atomic::AtomicUsize,
+    /// Window reads replaced in the queue since the last pass ended; the next pass counts them.
+    superseded_since_pass: std::sync::atomic::AtomicUsize,
+    /// The last pass ended with the answerer unreachable, and no pass has emptied the queue
+    /// since: a pass makes one call at most, so the queue does not go out at once.
+    recovering: std::sync::atomic::AtomicBool,
     /// How many passes are looking now: what they give the answerer is out of the queue, so a
     /// presence leaves its release to the end of the pass.
     looking: std::sync::atomic::AtomicUsize,
@@ -278,6 +286,7 @@ struct Totals {
     unreadable: usize,
     unavailable: usize,
     dropped: usize,
+    superseded: usize,
     bad_fields: usize,
 }
 
@@ -293,6 +302,7 @@ fn outcome_json(o: &Outcome) -> Value {
         "unreadable": usize::from(o.unreadable),
         "missing": usize::from(o.unavailable),
         "dropped": o.dropped,
+        "superseded": o.superseded,
         "bad_fields": o.bad_fields,
     })
 }
@@ -417,6 +427,8 @@ impl Suggester {
                 user: std::sync::OnceLock::new(),
                 presence: std::sync::Mutex::new(VecDeque::new()),
                 released_by_presence: std::sync::atomic::AtomicUsize::new(0),
+                superseded_since_pass: std::sync::atomic::AtomicUsize::new(0),
+                recovering: std::sync::atomic::AtomicBool::new(false),
                 looking: std::sync::atomic::AtomicUsize::new(0),
                 tracked: std::sync::OnceLock::new(),
                 time_gate: std::sync::Mutex::new(()),
@@ -521,6 +533,16 @@ impl Suggester {
         let parts = parts_of(&turn.text, CALL_BYTES - HEADER_BYTES);
         let of = parts.len();
         let mut queue = lock(&inner.queue);
+        // A window is read again whenever its text changes, and only the newest read is worth
+        // asking about: the older one, whole or in parts, goes. Other tools' turns are prompts of
+        // their own and stay.
+        if turn.tool == SCREEN_TEXT {
+            let before = queue.len();
+            queue.retain(|r| !(r.turn.tool == SCREEN_TEXT && r.turn.session == turn.session));
+            inner
+                .superseded_since_pass
+                .fetch_add(before - queue.len(), std::sync::atomic::Ordering::SeqCst);
+        }
         for (n, text) in parts.into_iter().enumerate() {
             if queue.len() >= MAX_QUEUED {
                 queue.pop_front();
@@ -683,6 +705,10 @@ impl Suggester {
             .inner
             .released_by_presence
             .swap(0, std::sync::atomic::Ordering::SeqCst);
+        outcome.superseded += self
+            .inner
+            .superseded_since_pass
+            .swap(0, std::sync::atomic::Ordering::SeqCst);
         self.record(outcome);
         outcome
     }
@@ -716,6 +742,7 @@ impl Suggester {
         t.unreadable += usize::from(outcome.unreadable);
         t.unavailable += usize::from(outcome.unavailable);
         t.dropped += outcome.dropped;
+        t.superseded += outcome.superseded;
         t.bad_fields += outcome.bad_fields;
     }
 
@@ -754,23 +781,39 @@ impl Suggester {
                 "unreadable": t.unreadable,
                 "missing": t.unavailable,
                 "dropped": t.dropped,
+                "superseded": t.superseded,
                 "bad_fields": t.bad_fields,
             },
         })
     }
 
     /// Asks for everything that is queued: one call after another, each with the records that fit
-    /// it, until the queue is empty or nobody answers (the rest waits for the next pass).
+    /// it, until the queue is empty or nobody answers (the rest waits for the next pass). After a
+    /// pass that nobody answered, a pass makes one call at most, until a pass ends with the queue
+    /// empty: what piled up during an outage is not sent at once.
     async fn look(&self) -> Outcome {
         let mut total = Outcome::default();
+        let recovering = self
+            .inner
+            .recovering
+            .load(std::sync::atomic::Ordering::SeqCst);
         // A request the person waits on (Add as my item) has the model first: the records wait in
         // the queue for the next pass, and nothing is lost.
         while !lock(&self.inner.queue).is_empty() && !self.person_waits() {
             let one = self.call().await;
             total.add(one);
-            if one.unavailable {
+            if one.unavailable || recovering {
                 break;
             }
+        }
+        if total.unavailable {
+            self.inner
+                .recovering
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        } else if lock(&self.inner.queue).is_empty() {
+            self.inner
+                .recovering
+                .store(false, std::sync::atomic::Ordering::SeqCst);
         }
         total
     }

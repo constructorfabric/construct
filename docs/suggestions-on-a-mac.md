@@ -88,7 +88,10 @@ and a restart of the agent keeps it held. A held request is closed only when the
 or withdrawn; an answer with no verdict never loses it. The times below were taken before this, when a card was listed as soon as the message was read. In the
 `status` of the agent, `suggestions.held_now` is how many are held, and each pass says how many it held
 (`held`), showed (`released`) and closed before they were shown (`closed_held`). A suggestion you asked
-for yourself, and an idea, is a card at once.
+for yourself, and an idea, is a card at once. A window that is read again before a pass has asked about
+it keeps only its newest read in the queue (`superseded` counts the older ones). When the model could not
+be reached, the passes that follow make one call each until the queue is empty, so the records that waited
+do not all go out at once.
 
 | Way in                                                   | Message shown or sent                       | Suggestion listed | Message to suggestion |
 | -------------------------------------------------------- | ------------------------------------------- | ----------------- | --------------------- |
