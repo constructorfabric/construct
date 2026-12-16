@@ -1302,7 +1302,30 @@ async fn an_answerer_that_is_gone_in_the_middle_of_a_pass_keeps_the_records_it_d
     let asked = rig.fake.asked.lock().unwrap().clone();
     assert!(records_of(&asked[2]).contains("Request 1 from Anna."));
     assert!(records_of(&asked[3]).contains("Request 2 from Anna."));
-    assert!(records_of(&asked[3]).contains("Request 2 from Anna."));
+}
+
+#[tokio::test]
+async fn a_read_that_comes_while_a_call_is_unavailable_is_not_queued_behind_the_older_one() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A page", 2, "Old read"));
+    rig.suggest
+        .offer(&turn("claude-code", "s1", 2, "A prompt for Anna"));
+    rig.fake.says_answer(Answer::Unavailable);
+    let reading = rig.suggest.clone();
+    *rig.fake.during.lock().unwrap() = Some(Box::new(move || {
+        reading.offer_window(&window("Google Chrome", "A page", 1, "New read"));
+    }));
+    let first = rig.suggest.pass().await;
+    assert!(first.unavailable);
+    assert_eq!(first.superseded, 1);
+    *rig.fake.during.lock().unwrap() = None;
+    rig.fake.says(&json!({}));
+    rig.suggest.pass().await;
+    let asked = rig.fake.asked.lock().unwrap().last().unwrap().clone();
+    assert!(asked.contains("New read") && asked.contains("A prompt for Anna"));
+    assert!(!asked.contains("Old read"));
 }
 
 #[tokio::test]

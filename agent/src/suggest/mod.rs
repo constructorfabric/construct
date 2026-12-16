@@ -884,6 +884,15 @@ impl Suggester {
                 if inner.store.epoch() == epoch {
                     let mut queue = lock(&inner.queue);
                     for record in batch.into_iter().rev() {
+                        // A read of this window that came while the call was out is newer.
+                        if record.turn.tool == SCREEN_TEXT
+                            && queue.iter().any(|r| {
+                                r.turn.tool == SCREEN_TEXT && r.turn.session == record.turn.session
+                            })
+                        {
+                            outcome.superseded += 1;
+                            continue;
+                        }
                         if queue.len() < MAX_QUEUED && self.allowed(&record.turn) {
                             queue.push_front(record);
                         }
