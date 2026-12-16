@@ -45,6 +45,10 @@ const MAX_TABS: usize = 50;
 const MAX_TAB_CHARS: usize = 100;
 /// What ends each tab in the list of the tabs of a window: character id 30.
 const TAB: char = '\u{1e}';
+/// What ends the list of tabs that is not whole: more tabs than [`MAX_TABS`], or one that gave no
+/// title or address. A list that is not whole cannot say which titles to keep out of a read, so the
+/// window is not read: character id 28.
+const INCOMPLETE: char = '\u{1c}';
 /// What parts the title of a tab from its address: character id 29.
 const TAB_FIELD: char = '\u{1d}';
 /// What the script answers when the browser is not running.
@@ -143,14 +147,19 @@ tell application id "{id}"
         set n to 0
         repeat with t in tabs of w
             set n to n + 1
-            if n > {MAX_TABS} then exit repeat
-            -- A tab that gives no title or no address (one still loading) is left out.
+            if n > {MAX_TABS} then
+                set others to others & (character id 28)
+                exit repeat
+            end if
+            -- A tab that gives no title or no address (one still loading) makes the list not whole.
             try
                 set tt to ({tab_title}) as text
                 set tu to (URL of t) as text
                 if (length of tt) > {MAX_TAB_CHARS} then set tt to text 1 thru {MAX_TAB_CHARS} of tt
                 if (length of tu) > {MAX_TAB_CHARS} then set tu to text 1 thru {MAX_TAB_CHARS} of tu
                 set others to others & tt & (character id 29) & tu & (character id 30)
+            on error
+                set others to others & (character id 28)
             end try
         end repeat
         return "{WINDOW}" & sep & ({mode}) & sep & ({title}) & sep & ({url}) & sep & others
@@ -489,8 +498,9 @@ pub fn parse_tab(text: &str) -> TabRead {
         [kind, mode, title, url, others] => (kind, mode, title, url, *others),
         _ => return TabRead::NoTab,
     };
-    // A tab with no address (a new tab page that has none yet) has nothing to count.
-    if *kind != WINDOW || url.is_empty() {
+    // A tab with no address (a new tab page that has none yet) has nothing to count. A list of tabs
+    // that is not whole is no answer: the titles to keep out of the read are not all known.
+    if *kind != WINDOW || url.is_empty() || others.contains(INCOMPLETE) {
         return TabRead::NoTab;
     }
     TabRead::Tab(Tab {
@@ -601,6 +611,15 @@ mod tests {
                 others: Vec::new(),
             })
         );
+    }
+
+    #[test]
+    fn a_list_of_tabs_that_is_not_whole_is_no_tab() {
+        let text = format!(
+            "{}{FIELD}Mail{TAB_FIELD}https://mail.example/inbox{TAB}{INCOMPLETE}",
+            window("normal", "Pull requests", "https://example.org/pulls")
+        );
+        assert_eq!(parse_tab(&text), TabRead::NoTab);
     }
 
     #[test]

@@ -808,6 +808,13 @@ impl<B: Backend> Reader<B> {
             return Err(NO_GRANT.to_owned());
         }
         let notes = walk.notes();
+        // The lines show a title as `line_of` renders it: invisible characters dropped, the rest
+        // escaped as JSON. So the titles are looked for in that form as well as raw.
+        let hidden: Vec<String> = hidden
+            .iter()
+            .cloned()
+            .chain(hidden.iter().filter_map(|title| rendered(title)))
+            .collect();
         let lines = without_titles(&walk.lines, &hidden);
         Ok(format!(
             "{}{notes}",
@@ -1313,6 +1320,18 @@ fn line_of(node: &Node) -> String {
         let _ = write!(line, " actions={}", actions.join(","));
     }
     line
+}
+
+/// The title as a line shows it, without the quotes around it: what [`quoted`] makes of it, so a
+/// line holding a title with a quote, a backslash or an invisible character is still found.
+fn rendered(title: &str) -> Option<String> {
+    let title: String = title
+        .chars()
+        .filter(|c| !crate::browser_endpoint::is_invisible(*c))
+        .collect();
+    let json = serde_json::to_string(title.trim()).ok()?;
+    let body = json.strip_prefix('"')?.strip_suffix('"')?;
+    (!body.is_empty()).then(|| body.to_owned())
 }
 
 /// `text` as a JSON string cut to [`MAX_FIELD`] characters, so a line holds one value whatever it
@@ -2065,6 +2084,39 @@ mod tests {
         assert!(text.contains("Quarterly numbers"));
         assert!(text.contains("Docs"));
         assert!(!text.contains("Secret plans"));
+    }
+
+    #[test]
+    fn a_hidden_title_with_a_quote_a_backslash_or_an_invisible_character_is_left_out_too() {
+        let title = "\"Reply\" \\ plans\u{200b} now";
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let off = fake.add("AXRadioButton", title, vec![]);
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let window = fake.add("AXWindow", "Docs", vec![off, page]);
+        fake.windows.insert(20, vec![window]);
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        let open_tab = move || {
+            TabRead::Tab(crate::screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: vec![(title.to_owned(), "https://off.example/plans".to_owned())],
+            })
+        };
+        let mut reader = reader(fake).permitting(permit(allowed, move |_| open_tab()));
+        let text = reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        assert!(text.contains("Quarterly numbers"));
+        assert!(!text.contains("Reply"), "{text}");
     }
 
     fn chrome_showing(open_tab: fn() -> TabRead) -> Reader<Fake> {
