@@ -2,11 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   answerSetLine,
   collectionSetLine,
-  flowModelSetLine,
   harnessSetLine,
   parseCollectionAnswer,
   parseCollectionInput,
-  parseFlowModelInput,
   parseHarness,
   parseModelInput,
   parseReadsInput,
@@ -147,7 +145,6 @@ describe('parseSettingsReply', () => {
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
       harness: 'model',
-      flowModels: [],
       model: { baseUrl: 'u', model: 'm', apiKeySet: true, keyHeader: '' },
       collection: {
         enabled: false,
@@ -208,7 +205,6 @@ describe('parseSettingsReply', () => {
     expect(parseSettingsReply(line)).toEqual({
       ok: true,
       harness: 'model',
-      flowModels: [],
       model: { baseUrl: 'u', model: 'm', apiKeySet: true, keyHeader: '' },
       collection: {
         enabled: true,
@@ -477,7 +473,6 @@ describe('withCollectionReply', () => {
   const current = {
     ok: true,
     harness: 'model',
-    flowModels: [],
     model: { baseUrl: 'new', model: 'new', apiKeySet: false, keyHeader: '' },
     collection: {
       enabled: true,
@@ -517,7 +512,6 @@ describe('withCollectionReply', () => {
       ok: true,
       supportsScreen: true,
       harness: 'model',
-      flowModels: [],
       model: { baseUrl: 'new', model: 'new', apiKeySet: false, keyHeader: '' },
       answered: true,
       sources: ['claude_code'],
@@ -675,56 +669,6 @@ describe('the chat harness', () => {
     expect(parseHarness('codex')).toBeNull();
     expect(parseHarness(undefined)).toBeNull();
     expect(harnessSetLine('claude-code')).toBe('settings-set {"chat":{"harness":"claude-code"}}');
-  });
-
-  it('reads the model of each flow in order, and has none from an agent that sends none', () => {
-    const flowModelsOf = (chat: string) => {
-      const result = parseSettingsReply(`{${base},"chat":${chat}}`);
-      return result.ok ? result.flowModels : null;
-    };
-    expect(
-      flowModelsOf(
-        '{"harness":"claude-code","models":[' +
-          '{"flow":"planner","model":"sonnet","default":"sonnet"},' +
-          '{"flow":"labeller","model":"haiku","default":"opus"}]}',
-      ),
-    ).toEqual([
-      { flow: 'planner', model: 'sonnet', defaultModel: 'sonnet' },
-      { flow: 'labeller', model: 'haiku', defaultModel: 'opus' },
-    ]);
-    expect(flowModelsOf('{"harness":"model"}')).toEqual([]);
-    expect(flowModelsOf('null')).toEqual([]);
-    for (const odd of [
-      '{"models":{"planner":"sonnet"}}',
-      '{"models":[{"flow":"planner","model":"gpt","default":"sonnet"}]}',
-      '{"models":[{"flow":"planner","model":"sonnet"}]}',
-      '{"models":[{"model":"sonnet","default":"sonnet"}]}',
-    ]) {
-      expect(() => flowModelsOf(odd), odd).toThrow();
-    }
-  });
-
-  it('checks the flow model of the window and writes the line for the agent', () => {
-    expect(parseFlowModelInput({ flow: 'labeller', model: 'haiku' })).toEqual({
-      flow: 'labeller',
-      model: 'haiku',
-    });
-    expect(parseFlowModelInput({ flow: 'session_notes', model: 'opus' })).not.toBeNull();
-    for (const odd of [
-      { flow: 'labeller', model: 'gpt' },
-      { flow: 'labeller', model: '--help' },
-      { flow: 'Labeller', model: 'haiku' },
-      { flow: 'labeller"', model: 'haiku' },
-      { flow: '', model: 'haiku' },
-      { model: 'haiku' },
-      'labeller',
-      null,
-    ]) {
-      expect(parseFlowModelInput(odd), JSON.stringify(odd)).toBeNull();
-    }
-    expect(flowModelSetLine({ flow: 'labeller', model: 'haiku' })).toBe(
-      'settings-set {"chat":{"models":{"labeller":"haiku"}}}',
-    );
   });
 });
 

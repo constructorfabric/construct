@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use construct_agent::claude_code::Search;
 use construct_agent::claude_model::ClaudeModel;
-use construct_agent::model::{Flow, ModelGateway, ModelState};
+use construct_agent::model::{ModelGateway, ModelState};
 use construct_agent::settings::{Settings, Update};
 use http::{Method, Request, StatusCode};
 use oagw_sdk::{Body, ServiceGatewayClientV1};
@@ -23,7 +23,6 @@ const SECRET: &str = "the-persons-own-words-4711";
 struct Rig {
     base: PathBuf,
     gateway: ModelGateway,
-    settings: Settings,
 }
 
 impl Rig {
@@ -59,31 +58,10 @@ impl Rig {
         if let Some(search) = search {
             claude = claude.with_search(search);
         }
-        let gateway =
-            ModelGateway::with_attempt_timeout(settings.clone(), ModelState::default(), attempt)
-                .unwrap()
-                .with_claude(claude);
-        Self {
-            base,
-            gateway,
-            settings,
-        }
-    }
-
-    /// The rig with its calls made as `flow`.
-    fn with_flow(self, flow: Flow) -> Self {
-        Self {
-            gateway: self.gateway.with_flow(flow),
-            ..self
-        }
-    }
-
-    /// The value `claude` was given for `flag` in the last run.
-    fn arg(&self, flag: &str) -> Option<String> {
-        let args = self.read("args.txt");
-        let mut args = args.lines();
-        args.find(|a| *a == flag)?;
-        args.next().map(str::to_owned)
+        let gateway = ModelGateway::with_attempt_timeout(settings, ModelState::default(), attempt)
+            .unwrap()
+            .with_claude(claude);
+        Self { base, gateway }
     }
 
     fn read(&self, name: &str) -> String {
@@ -292,108 +270,6 @@ async fn an_answer_comes_back_as_a_chat_completion_and_the_call_is_made_safely()
     let cwd = fs::canonicalize(rig.base.join("data/model-gateway")).unwrap();
     assert_eq!(rig.read("cwd.txt").trim(), cwd.to_string_lossy());
     assert_eq!(rig.runs(), 1);
-}
-
-#[tokio::test]
-async fn each_flow_runs_on_its_model_and_a_model_chosen_in_settings_is_used_from_the_next_call() {
-    // The planner is the gateway's own flow; the others are set by their callers.
-    let planner = Rig::new(&result("a fact"), SECOND);
-    planner.call(plain()).await;
-    assert_eq!(planner.arg("--model").as_deref(), Some("sonnet"));
-    for flow in [
-        Flow::Suggestions,
-        Flow::Labeller,
-        Flow::Recommendations,
-        Flow::SessionNotes,
-        Flow::MemoryMatch,
-    ] {
-        let rig = Rig::new(&result("a fact"), SECOND).with_flow(flow);
-        rig.call(plain()).await;
-        assert_eq!(rig.arg("--model").as_deref(), Some("opus"), "{flow:?}");
-    }
-
-    let rig = Rig::new(&result("a fact"), SECOND).with_flow(Flow::Labeller);
-    let choose = |models: Value| {
-        let update = json!({ "chat": { "models": models } });
-        rig.settings
-            .apply(Update::parse(&update.to_string()).unwrap())
-            .unwrap();
-    };
-    choose(json!({ "labeller": "haiku" }));
-    rig.call(plain()).await;
-    assert_eq!(rig.arg("--model").as_deref(), Some("haiku"));
-    // Another flow's choice is not this one's.
-    choose(json!({ "suggestions": "sonnet" }));
-    rig.call(plain()).await;
-    assert_eq!(rig.arg("--model").as_deref(), Some("haiku"));
-    choose(json!({ "labeller": "sonnet" }));
-    rig.call(plain()).await;
-    assert_eq!(rig.arg("--model").as_deref(), Some("sonnet"));
-    assert_eq!(rig.runs(), 3);
-}
-
-#[tokio::test]
-async fn a_model_the_account_cannot_use_falls_back_to_the_accounts_default_and_is_not_asked_again()
-{
-    // This `claude` refuses Opus, as it does for an account that may not use it.
-    let refused = json!({
-        "type": "result", "subtype": "success", "is_error": true,
-        "api_error_status": 404, "api_error_type": "not_found_error",
-        "result": "There is an issue with the selected model (opus). It may not exist or you may not have access to it.",
-    });
-    let script = format!(
-        "if grep -qx opus \"$d/args.txt\"; then printf '%s' '{refused}'; else {}; fi",
-        result("a label")
-    );
-    let rig = Rig::new(&script, SECOND).with_flow(Flow::Labeller);
-
-    let body = body_json(rig.call(plain()).await).await;
-    assert_eq!(body["choices"][0]["message"]["content"], "a label");
-    // Asked for Opus once, then at once on the account's default model.
-    assert_eq!(rig.runs(), 2);
-    assert_eq!(rig.arg("--model"), None);
-
-    // The next call does not ask for Opus again.
-    let body = body_json(rig.call(plain()).await).await;
-    assert_eq!(body["choices"][0]["message"]["content"], "a label");
-    assert_eq!(rig.runs(), 3);
-    assert_eq!(rig.arg("--model"), None);
-
-    // Another model is still asked for.
-    let update = json!({ "chat": { "models": { "labeller": "sonnet" } } });
-    rig.settings
-        .apply(Update::parse(&update.to_string()).unwrap())
-        .unwrap();
-    rig.call(plain()).await;
-    assert_eq!(rig.runs(), 4);
-    assert_eq!(rig.arg("--model").as_deref(), Some("sonnet"));
-}
-
-#[tokio::test]
-async fn a_model_is_remembered_as_refused_only_once_the_accounts_default_has_answered() {
-    // This `claude` refuses every model, the default too, until the file `fixed` appears.
-    let refused = json!({
-        "type": "result", "subtype": "success", "is_error": true,
-        "api_error_status": 404, "api_error_type": "not_found_error",
-        "result": "There is an issue with the selected model.",
-    });
-    let script = format!(
-        "if [ -e \"$d/fixed\" ]; then {}; else printf '%s' '{refused}'; fi",
-        result("a label")
-    );
-    let rig = Rig::new(&script, SECOND).with_flow(Flow::Labeller);
-    // Each attempt asks for Opus, then for the default, and neither answers.
-    let failed = rig
-        .gateway
-        .proxy_request(SecurityContext::anonymous(), request(&plain()))
-        .await;
-    assert!(failed.is_err());
-    assert_eq!(rig.runs(), 6);
-    fs::write(rig.base.join("bin/fixed"), "").unwrap();
-    let body = body_json(rig.call(plain()).await).await;
-    assert_eq!(body["choices"][0]["message"]["content"], "a label");
-    // Nothing was remembered: the chosen model is still asked for.
-    assert_eq!(rig.arg("--model").as_deref(), Some("opus"));
 }
 
 /// A result of `claude` with the fields of `run` and the usage `usage`.

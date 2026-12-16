@@ -14,7 +14,6 @@ import {
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_CHOOSE_COLLECTION_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
-  SETTINGS_FLOW_MODEL_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -504,9 +503,6 @@ function startApp(): void {
     ipcMain.handle(COPY_TEXT_CHANNEL, (_event, text: unknown) => copyText(text));
     ipcMain.handle(SETTINGS_HARNESS_CHANNEL, (_event, harness: unknown) =>
       settings.saveHarness(harness),
-    );
-    ipcMain.handle(SETTINGS_FLOW_MODEL_CHANNEL, (_event, input: unknown) =>
-      settings.saveFlowModel(input),
     );
     ipcMain.handle(SETTINGS_CLAUDE_CODE_CHANNEL, () => settings.checkClaudeCode());
     ipcMain.handle(SETTINGS_COLLECTION_CHANNEL, (_event, input: unknown) =>

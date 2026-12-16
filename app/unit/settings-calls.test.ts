@@ -72,7 +72,6 @@ describe('the settings handlers', () => {
         expect(await handlers.get()).toEqual({
           ok: true,
           harness: 'model',
-          flowModels: [],
           model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
           ...collectionOut,
         });
@@ -89,26 +88,6 @@ describe('the settings handlers', () => {
         expect(result.ok && result.harness).toBe('claude-code');
         expect(lines).toEqual(['settings-set {"chat":{"harness":"claude-code"}}']);
         expect((await handlers.saveHarness('codex')).ok).toBe(false);
-        expect(lines).toHaveLength(1);
-      },
-    );
-  });
-
-  it('saveFlowModel sends the model of one flow, and refuses a model or a flow it cannot send', async () => {
-    await withFakeAgent(
-      () =>
-        saved.replace(
-          '{"model"',
-          '{"chat":{"harness":"claude-code","models":[{"flow":"labeller","model":"haiku","default":"opus"}]},"model"',
-        ),
-      async (handlers, lines) => {
-        const result = await handlers.saveFlowModel({ flow: 'labeller', model: 'haiku' });
-        expect(result.ok && result.flowModels).toEqual([
-          { flow: 'labeller', model: 'haiku', defaultModel: 'opus' },
-        ]);
-        expect(lines).toEqual(['settings-set {"chat":{"models":{"labeller":"haiku"}}}']);
-        expect((await handlers.saveFlowModel({ flow: 'labeller', model: 'gpt' })).ok).toBe(false);
-        expect((await handlers.saveFlowModel({ flow: 'a b', model: 'opus' })).ok).toBe(false);
         expect(lines).toHaveLength(1);
       },
     );
@@ -235,7 +214,6 @@ describe('the settings handlers', () => {
         expect(await handlers.removeKey()).toEqual({
           ok: true,
           harness: 'model',
-          flowModels: [],
           model: { baseUrl: 'u', model: 'm', apiKeySet: false, keyHeader: '' },
           ...collectionOut,
         });
@@ -251,7 +229,6 @@ describe('the settings handlers', () => {
         expect(await handlers.saveCollection({ claudeCode: false, enabled: true })).toEqual({
           ok: true,
           harness: 'model',
-          flowModels: [],
           model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
           ...collectionOut,
         });

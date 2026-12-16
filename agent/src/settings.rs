@@ -9,7 +9,6 @@
 //! Errors carry fixed texts only. A rejected `settings-set` request holds the API key, so
 //! no error ever repeats any part of the request.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -27,7 +26,6 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::allowed::{Allowed, AllowedUpdate, Reads, Seen};
 use crate::ipc::absolute_env_path;
-use crate::model::{ClaudeModelName, Flow};
 
 /// Settings file name inside the `construct` config directory.
 pub const FILE_NAME: &str = "settings.json";
@@ -166,46 +164,12 @@ fn lenient_harness<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Harness, D:
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
-/// The Claude Code model the person chose for a flow; a flow left out runs on its default.
-type FlowModels = BTreeMap<Flow, ClaudeModelName>;
-
-/// The models as the file holds them: an entry this version does not know (another flow, another
-/// model, or no string at all) is left out, so the file stays readable.
-fn lenient_models<'de, D: serde::Deserializer<'de>>(d: D) -> Result<FlowModels, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    let Some(entries) = value.as_object() else {
-        return Ok(FlowModels::new());
-    };
-    Ok(entries
-        .iter()
-        .filter_map(|(flow, model)| {
-            let flow = serde_json::from_value(serde_json::Value::from(flow.as_str())).ok()?;
-            Some((flow, serde_json::from_value(model.clone()).ok()?))
-        })
-        .collect())
-}
-
-/// The chat's settings, and the Claude Code model of each flow of the agent.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The chat's settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Chat {
     #[serde(deserialize_with = "lenient_harness")]
     harness: Harness,
-    #[serde(
-        deserialize_with = "lenient_models",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    models: FlowModels,
-}
-
-impl Chat {
-    /// The Claude Code model of `flow`: the person's choice, or the flow's default.
-    fn model_of(&self, flow: Flow) -> ClaudeModelName {
-        self.models
-            .get(&flow)
-            .copied()
-            .unwrap_or_else(|| flow.default_model())
-    }
 }
 
 /// The mean time between two screenshots, in seconds, when the file has none.
@@ -448,8 +412,6 @@ impl Resume {
 #[serde(deny_unknown_fields, default)]
 struct ChatUpdate {
     harness: Option<Harness>,
-    /// The flows whose model changes; the others keep theirs.
-    models: Option<FlowModels>,
 }
 
 #[derive(Default, Deserialize)]
@@ -607,19 +569,8 @@ fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
             next.model.api_key = Some(key);
         }
     }
-    if let Some(chat) = update.chat {
-        if let Some(harness) = chat.harness {
-            next.chat.harness = harness;
-        }
-        // The file keeps only the choices that differ from the defaults, so a flow set back to its
-        // default follows a later change of that default.
-        for (flow, model) in chat.models.unwrap_or_default() {
-            if model == flow.default_model() {
-                next.chat.models.remove(&flow);
-            } else {
-                next.chat.models.insert(flow, model);
-            }
-        }
+    if let Some(harness) = update.chat.and_then(|c| c.harness) {
+        next.chat.harness = harness;
     }
     if let Some(reads) = &update.reads {
         next.reads = data.reads.changed_seen(reads, seen)?;
@@ -784,12 +735,6 @@ impl Settings {
     #[must_use]
     pub fn harness(&self) -> Harness {
         self.lock().chat.harness
-    }
-
-    /// The Claude Code model of `flow`: the person's choice, or the flow's default.
-    #[must_use]
-    pub fn claude_model(&self, flow: Flow) -> ClaudeModelName {
-        self.lock().chat.model_of(flow)
     }
 
     #[must_use]
@@ -979,18 +924,7 @@ impl Settings {
                 "api_key_set": data.model.api_key.is_some(),
                 "key_header": data.model.key_header,
             },
-            "chat": {
-                "harness": data.chat.harness.as_str(),
-                // The Claude Code model of every flow, in the order Settings shows them.
-                "models": Flow::ALL.map(|flow| {
-                    let default = flow.default_model();
-                    serde_json::json!({
-                        "flow": flow.name(),
-                        "model": data.chat.model_of(flow).as_str(),
-                        "default": default.as_str(),
-                    })
-                }),
-            },
+            "chat": { "harness": data.chat.harness.as_str() },
             "collection": data.collection,
             // What this computer can collect.
             "supports": { "screen": screen },
@@ -1446,96 +1380,6 @@ mod tests {
             .unwrap();
             let again = Settings::open(&dir).unwrap();
             assert_eq!(again.harness(), Harness::Model, "{odd}");
-            assert!(again.collection().enabled, "{odd}");
-            assert!(!dir.join("settings.json.corrupt").exists(), "{odd}");
-        }
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn each_flow_runs_on_its_default_until_a_model_is_chosen_for_it_and_the_choice_is_kept() {
-        let dir = scratch("flow-models");
-        let s = Settings::open(&dir).unwrap();
-        let models = |s: &Settings| {
-            let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
-            v["chat"]["models"].clone()
-        };
-        let all = |planner: &str, labeller: &str| {
-            serde_json::json!([
-                { "flow": "planner", "model": planner, "default": "sonnet" },
-                { "flow": "suggestions", "model": "opus", "default": "opus" },
-                { "flow": "labeller", "model": labeller, "default": "opus" },
-                { "flow": "recommendations", "model": "opus", "default": "opus" },
-                { "flow": "session_notes", "model": "opus", "default": "opus" },
-                { "flow": "memory_match", "model": "opus", "default": "opus" },
-            ])
-        };
-        assert_eq!(models(&s), all("sonnet", "opus"));
-        assert_eq!(s.claude_model(Flow::Planner), ClaudeModelName::Sonnet);
-        assert_eq!(s.claude_model(Flow::Labeller), ClaudeModelName::Opus);
-
-        let reader = s.clone();
-        s.apply(update(r#"{"chat":{"models":{"labeller":"haiku"}}}"#))
-            .unwrap();
-        assert_eq!(reader.claude_model(Flow::Labeller), ClaudeModelName::Haiku);
-        assert_eq!(models(&s), all("sonnet", "haiku"));
-        // One flow at a time: the earlier choice stays, and so does the harness.
-        s.apply(update(r#"{"chat":{"harness":"claude-code"}}"#))
-            .unwrap();
-        s.apply(update(r#"{"chat":{"models":{"planner":"opus"}}}"#))
-            .unwrap();
-        let again = Settings::open(&dir).unwrap();
-        assert_eq!(models(&again), all("opus", "haiku"));
-        assert_eq!(again.harness(), Harness::ClaudeCode);
-
-        // A flow set back to its default holds no choice in the file: it follows the default.
-        s.apply(update(r#"{"chat":{"models":{"planner":"sonnet"}}}"#))
-            .unwrap();
-        let file: serde_json::Value =
-            serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
-        assert_eq!(
-            file["chat"]["models"],
-            serde_json::json!({ "labeller": "haiku" })
-        );
-        assert_eq!(models(&s), all("sonnet", "haiku"));
-
-        // Every flow Settings shows can be sent back by the name it is shown with.
-        for flow in Flow::ALL {
-            let change = serde_json::json!({ "chat": { "models": { flow.name(): "haiku" } } });
-            Update::parse(&change.to_string()).unwrap_or_else(|_| panic!("{flow:?}"));
-        }
-
-        // A flow or a model this version does not know is refused.
-        for odd in [
-            r#"{"chat":{"models":{"chat":"opus"}}}"#,
-            r#"{"chat":{"models":{"labeller":"gpt"}}}"#,
-            r#"{"chat":{"models":{"labeller":"--help"}}}"#,
-            r#"{"chat":{"models":["opus"]}}"#,
-        ] {
-            assert_eq!(
-                Update::parse(odd).unwrap_err(),
-                Error::InvalidRequest,
-                "{odd}"
-            );
-        }
-
-        // In the file such an entry is left out and the rest is read.
-        fs::write(
-            dir.join(FILE_NAME),
-            r#"{"version":1,"chat":{"harness":"claude-code","models":{"labeller":"haiku","chat":"opus","planner":"fable","suggestions":7}}}"#,
-        )
-        .unwrap();
-        let again = Settings::open(&dir).unwrap();
-        assert_eq!(models(&again), all("sonnet", "haiku"));
-        assert_eq!(again.harness(), Harness::ClaudeCode);
-        for odd in ["null", "7", r#"["opus"]"#] {
-            fs::write(
-                dir.join(FILE_NAME),
-                format!(r#"{{"version":1,"chat":{{"models":{odd}}}}}"#),
-            )
-            .unwrap();
-            let again = Settings::open(&dir).unwrap();
-            assert_eq!(models(&again), all("sonnet", "opus"), "{odd}");
             assert!(again.collection().enabled, "{odd}");
             assert!(!dir.join("settings.json.corrupt").exists(), "{odd}");
         }

@@ -18,27 +18,6 @@ export function isHarness(value: unknown): value is Harness {
   return harnesses.some((harness) => harness === value);
 }
 
-/** The models of Claude Code a flow can run on, by the alias Claude Code takes. */
-export const claudeModels = ['opus', 'sonnet', 'haiku'] as const;
-export type ClaudeModelName = (typeof claudeModels)[number];
-
-function isClaudeModel(value: unknown): value is ClaudeModelName {
-  return claudeModels.some((model) => model === value);
-}
-
-/** The Claude Code model of one of the agent's flows (`planner`, `labeller`, ...), and its default. */
-export interface FlowModel {
-  readonly flow: string;
-  readonly model: ClaudeModelName;
-  readonly defaultModel: ClaudeModelName;
-}
-
-/** The model chosen for one flow. */
-export interface FlowModelInput {
-  readonly flow: string;
-  readonly model: ClaudeModelName;
-}
-
 /** The fields of the form. `apiKey` is left out when the user did not type one. */
 export interface ModelInput {
   readonly baseUrl: string;
@@ -130,8 +109,6 @@ export type SettingsResult =
       readonly model: ModelSettings;
       /** What the chat runs on; `model` from an agent that does not tell. */
       readonly harness: Harness;
-      /** The Claude Code model of each flow, in order; none from an agent that does not tell. */
-      readonly flowModels: readonly FlowModel[];
       readonly collection: CollectionSettings;
       /** Whether this computer can collect the time in apps and websites. */
       readonly supportsScreen: boolean;
@@ -203,8 +180,6 @@ export interface ModelSettingsApi {
   readonly removeKey: () => Promise<SettingsResult>;
   /** Chooses what the chat runs on; it applies from the next answer. */
   readonly saveHarness: (harness: Harness) => Promise<SettingsResult>;
-  /** Chooses the Claude Code model of one flow; it applies from the flow's next call. */
-  readonly saveFlowModel: (input: FlowModelInput) => Promise<SettingsResult>;
   /** Asks the agent about Claude Code, with it chosen. It spends no tokens. */
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly saveCollection: (input: CollectionInput) => Promise<SettingsResult>;
@@ -226,7 +201,6 @@ export const SETTINGS_REMOVE_KEY_CHANNEL = 'settings:remove-key';
 export const SETTINGS_COLLECTION_CHANNEL = 'settings:save-collection';
 export const SETTINGS_READS_CHANNEL = 'settings:save-reads';
 export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
-export const SETTINGS_FLOW_MODEL_CHANNEL = 'settings:save-flow-model';
 export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
 export const SETTINGS_COLLECTION_CHANGED_CHANNEL = 'settings:collection-changed';
@@ -287,48 +261,6 @@ export function parseHarness(value: unknown): Harness | null {
 /** `settings-set {"chat":{"harness":...}}` */
 export function harnessSetLine(harness: Harness): string {
   return `settings-set ${JSON.stringify({ chat: { harness } })}`;
-}
-
-/** A name of a flow or of a source as the agent gives it: lower-case words joined by `_`. */
-const agentName = /^[a-z]+(?:_[a-z]+)*$/;
-
-/** The input of a flow model call, which comes from the window and so is checked. */
-export function parseFlowModelInput(value: unknown): FlowModelInput | null {
-  if (
-    !isRecord(value) ||
-    typeof value.flow !== 'string' ||
-    !agentName.test(value.flow) ||
-    !isClaudeModel(value.model)
-  ) {
-    return null;
-  }
-  return { flow: value.flow, model: value.model };
-}
-
-/** `settings-set {"chat":{"models":{"<flow>":"<model>"}}}` */
-export function flowModelSetLine(input: FlowModelInput): string {
-  return `settings-set ${JSON.stringify({ chat: { models: { [input.flow]: input.model } } })}`;
-}
-
-/** The `models` of a reply's `chat`; an agent that does not send them has none to show. */
-function parseFlowModels(chat: unknown): readonly FlowModel[] {
-  if (!isRecord(chat) || chat.models === undefined) {
-    return [];
-  }
-  if (!Array.isArray(chat.models)) {
-    throw new Error('the agent reply has flow models that are not a list');
-  }
-  return chat.models.map((entry: unknown): FlowModel => {
-    if (
-      !isRecord(entry) ||
-      typeof entry.flow !== 'string' ||
-      !isClaudeModel(entry.model) ||
-      !isClaudeModel(entry.default)
-    ) {
-      throw new Error('the agent reply has a flow model that is not readable');
-    }
-    return { flow: entry.flow, model: entry.model, defaultModel: entry.default };
-  });
 }
 
 /** The input of a collection call: the switches it names, each a boolean, at least one. */
@@ -448,6 +380,9 @@ export function parseReadsInput(value: unknown): ReadsInput | null {
   };
 }
 
+/** A source's name as the agent gives it: lower-case words joined by `_`. */
+const sourceName = /^[a-z]+(?:_[a-z]+)*$/;
+
 /** The input of an answer call: `allow` and up to 16 named sources, each a boolean. */
 export function parseCollectionAnswer(value: unknown): CollectionAnswer | null {
   if (!isRecord(value) || typeof value.allow !== 'boolean' || !isRecord(value.chosen)) {
@@ -457,7 +392,7 @@ export function parseCollectionAnswer(value: unknown): CollectionAnswer | null {
   if (
     entries.length > 16 ||
     entries.some(
-      ([name, on]) => !agentName.test(name) || name === 'enabled' || typeof on !== 'boolean',
+      ([name, on]) => !sourceName.test(name) || name === 'enabled' || typeof on !== 'boolean',
     )
   ) {
     return null;
@@ -631,7 +566,6 @@ export function parseSettingsReply(line: string): SettingsResult {
   return {
     ok: true,
     harness: isRecord(chat) && isHarness(chat.harness) ? chat.harness : 'model',
-    flowModels: parseFlowModels(chat),
     model: {
       baseUrl: model.base_url,
       model: model.model,
