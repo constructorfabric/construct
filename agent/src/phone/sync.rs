@@ -508,7 +508,11 @@ fn limited(mut item: Value) -> Value {
             was_cut = true;
         }
     }
-    while Value::Object(object.clone()).to_string().len() > ITEM_MAX {
+    loop {
+        let length = Value::Object(object.clone()).to_string().len();
+        if length <= ITEM_MAX {
+            break;
+        }
         was_cut = true;
         // The longest text halves; with none left, groups of numbers go; then the item is a stub.
         let longest = CUTTABLE
@@ -534,9 +538,9 @@ fn limited(mut item: Value) -> Value {
                 object.get_mut("answer").and_then(|a| a.get_mut(member))
             {
                 if member == "tasks" {
-                    fold_into_other(list);
+                    fold_tasks_over(list, length - ITEM_MAX);
                 } else {
-                    list.pop();
+                    drop_groups_over(list, length - ITEM_MAX);
                 }
             }
         } else {
@@ -552,14 +556,53 @@ fn limited(mut item: Value) -> Value {
     item
 }
 
+/// Drops groups from the end of `list` until the item they are in is `over` bytes shorter, or
+/// `list` is empty: what dropping them one at a time and measuring the item each time would leave,
+/// without encoding the item again for each group. In compact JSON a group that is not the only
+/// one takes its own text and one comma with it.
+fn drop_groups_over(list: &mut Vec<Value>, mut over: usize) {
+    while let Some(group) = list.pop() {
+        let saved = group.to_string().len() + usize::from(!list.is_empty());
+        if saved >= over {
+            return;
+        }
+        over -= saved;
+    }
+}
+
+/// Folds tasks into [`OTHER_TASKS`] rows until the item they are in is `over` bytes shorter, or
+/// one row is left: what folding them one at a time and measuring the item each time would
+/// leave, without encoding the item again for each fold.
+fn fold_tasks_over(list: &mut Vec<Value>, over: usize) {
+    let mut over = isize::try_from(over).unwrap_or(isize::MAX);
+    while list.len() > 1 {
+        over += fold_into_other(list);
+        if over <= 0 {
+            return;
+        }
+    }
+}
+
+/// How many bytes `list` takes in compact JSON beyond its elements: a comma between two.
+fn commas(list: &[Value]) -> isize {
+    isize::try_from(list.len().saturating_sub(1)).unwrap_or(isize::MAX)
+}
+
+/// How many bytes `value` takes in compact JSON.
+fn encoded(value: &Value) -> isize {
+    isize::try_from(value.to_string().len()).unwrap_or(isize::MAX)
+}
+
 /// What the tasks that did not fit an item are called together; their time stays in the item, so
 /// its tasks still add up to its total.
 pub const OTHER_TASKS: &str = "Other tasks";
 
 /// Drops the last task of a list of tasks into the row [`OTHER_TASKS`] of its project and ticket
 /// at the list's end, which it makes when there is none yet, so the time by project and by ticket
-/// stays right. When every row is folded already, the last two become one of no project.
-fn fold_into_other(list: &mut Vec<Value>) {
+/// stays right. When every row is folded already, the last two become one of no project. Gives
+/// how many bytes longer `list` is in compact JSON, less than 0 when shorter.
+fn fold_into_other(list: &mut Vec<Value>) -> isize {
+    let mut change = -commas(list);
     let share = |task: &Value| {
         (
             task["minutes"].as_f64().unwrap_or(0.0),
@@ -574,11 +617,14 @@ fn fold_into_other(list: &mut Vec<Value>) {
         )
     };
     let tail = if let Some(index) = list.iter().rposition(|task| !is_other(task)) {
-        list.remove(index)
+        let tail = list.remove(index);
+        change -= encoded(&tail);
+        tail
     } else {
         let (Some(end), Some(before)) = (list.pop(), list.pop()) else {
-            return;
+            return 0;
         };
+        change -= encoded(&end) + encoded(&before);
         let ((minutes, sessions), (more, count)) = (share(&end), share(&before));
         json!({ "project": "Other", "minutes": minutes + more, "session_count": sessions + count })
     };
@@ -589,9 +635,11 @@ fn fold_into_other(list: &mut Vec<Value>) {
         .find(|task| is_other(task) && group(task) == of)
     {
         let (had, count) = share(row);
+        change -= encoded(row);
         row["minutes"] = json!(had + minutes);
         row["session_count"] = json!(count + sessions);
-        return;
+        change += encoded(row);
+        return change + commas(list);
     }
     let (project, ticket) = of;
     let mut row = json!({
@@ -606,7 +654,9 @@ fn fold_into_other(list: &mut Vec<Value>) {
     if let Some(link) = tail["ticket_url"].as_str() {
         row["ticket_url"] = json!(link);
     }
+    change += encoded(&row);
     list.push(row);
+    change + commas(list)
 }
 
 /// The parts of a node that make a `thing` item, or `None` for a node the gear gave without one.
@@ -1549,16 +1599,23 @@ impl Engine {
             return item;
         }
         let mut item = build(&groups, false);
+        // The rows go from the item itself, and its length goes down by what each took: the item
+        // is not built and encoded again for each row.
+        let mut length = item.to_string().len();
         for kind in ["task", "activity", "ticket", "project"] {
-            while item.to_string().len() > ITEM_MAX {
-                let Some((_, rows)) = groups
-                    .iter_mut()
-                    .find(|(k, rows)| *k == kind && !rows.is_empty())
-                else {
+            while length > ITEM_MAX {
+                let Some(rows) = item["groups"].get_mut(kind).and_then(Value::as_array_mut) else {
                     break;
                 };
-                rows.pop();
-                item = build(&groups, true);
+                let Some(row) = rows.pop() else {
+                    break;
+                };
+                // In compact JSON a row that is not the only one takes one comma with it.
+                length -= row.to_string().len() + usize::from(!rows.is_empty());
+                if item.get("cut").is_none() {
+                    item["cut"] = json!(true);
+                    length = item.to_string().len();
+                }
             }
         }
         item
@@ -1754,5 +1811,105 @@ impl Engine {
         }
         let next = (at < steps).then_some(at);
         answer(&dash.token, &items, next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Groups of every length, some whose text is escaped when encoded.
+    fn groups() -> Vec<Value> {
+        (0..40)
+            .map(|i| json!([format!("/work/\"{}\"/ü{i}", "p".repeat(i * 7)), i, i * 3]))
+            .collect()
+    }
+
+    /// Drops the last group and encodes the item again until it is short enough: what
+    /// `drop_groups_over` must leave.
+    fn one_at_a_time(item: &mut Value, max: usize) {
+        while item.to_string().len() > max {
+            let Some(list) = item["answer"]["groups"].as_array_mut() else {
+                return;
+            };
+            if list.pop().is_none() {
+                return;
+            }
+        }
+    }
+
+    /// Tasks of a few projects and tickets, one with a link, of every length.
+    fn tasks() -> Vec<Value> {
+        (0..30)
+            .map(|i| {
+                let mut task = json!({
+                    "name": format!("Task \"{}\" ü{i}", "t".repeat(i * 5)),
+                    "product": "",
+                    "activity": "Coding",
+                    "ticket": format!("T-{}", i % 3),
+                    "project": format!("/work/p{}", i % 4),
+                    "minutes": 1.5 * f64::from(u8::try_from(i).unwrap()),
+                    "session_count": i,
+                });
+                if i % 5 == 0 {
+                    task["ticket_url"] = json!(format!("https://t.example/{i}"));
+                }
+                task
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fold_tells_how_much_the_list_changed_until_one_row_is_left() {
+        let mut list = tasks();
+        while list.len() > 1 {
+            let before = Value::Array(list.clone()).to_string().len();
+            let change = fold_into_other(&mut list);
+            let after = Value::Array(list.clone()).to_string().len();
+            assert_eq!(
+                isize::try_from(after).unwrap() - isize::try_from(before).unwrap(),
+                change,
+                "with {} rows left",
+                list.len()
+            );
+        }
+    }
+
+    #[test]
+    fn folding_tasks_by_their_length_leaves_what_folding_them_one_at_a_time_does() {
+        let item = json!({"kind": "numbers", "answer": {"tasks": tasks(), "total": 1}});
+        let full = item.to_string().len();
+        for max in (0..=full + 1).step_by(41).chain([full - 1, full]) {
+            let mut expected = item.clone();
+            while expected.to_string().len() > max {
+                let list = expected["answer"]["tasks"].as_array_mut().unwrap();
+                if list.len() <= 1 {
+                    break;
+                }
+                fold_into_other(list);
+            }
+            let mut got = item.clone();
+            if full > max {
+                fold_tasks_over(got["answer"]["tasks"].as_array_mut().unwrap(), full - max);
+            }
+            assert_eq!(got, expected, "for at most {max} bytes");
+        }
+    }
+
+    #[test]
+    fn dropping_groups_by_their_length_leaves_what_dropping_them_one_at_a_time_does() {
+        let item = json!({"kind": "numbers", "answer": {"groups": groups(), "total": 1}});
+        let full = item.to_string().len();
+        for max in (0..=full + 1).step_by(37).chain([full - 1, full]) {
+            let mut expected = item.clone();
+            one_at_a_time(&mut expected, max);
+            let mut got = item.clone();
+            if full > max
+                && let Some(list) = got["answer"]["groups"].as_array_mut()
+            {
+                drop_groups_over(list, full - max);
+            }
+            assert_eq!(got, expected, "for at most {max} bytes");
+        }
     }
 }
