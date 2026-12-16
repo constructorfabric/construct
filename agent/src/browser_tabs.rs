@@ -21,7 +21,6 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -31,8 +30,10 @@ use crate::screen::Tab;
 pub const CALL_LIMIT: Duration = Duration::from_millis(400);
 /// A call is not started with less time than this left.
 const MIN_CALL: Duration = Duration::from_millis(50);
-/// How long the pipes are waited for once the program has ended.
-const PIPE_WAIT: Duration = Duration::from_millis(100);
+/// How long to wait between looks at a program that has written nothing new.
+const PIPE_POLL: Duration = Duration::from_millis(5);
+/// How long to wait before a program that is "text file busy" is started again.
+const SPAWN_RETRY: Duration = Duration::from_millis(10);
 /// The most a program may print. A longer answer is not stored cut: it is no answer.
 pub(crate) const MAX_OUTPUT: u64 = 32 * 1024;
 /// Separates the fields of an answer (never in a title or an address).
@@ -207,66 +208,138 @@ pub(crate) struct Ran {
 
 /// Runs `command` (its pipes are set here) and gives up on it, killing it, after `limit`. `None`
 /// when it cannot start, outlives the limit, or writes more than [`MAX_OUTPUT`] to stdout.
+///
+/// The answer is what the program wrote by the time it ended, not what comes before the pipes
+/// close: a pipe closes only when every process that holds its write end has ended, and a process
+/// started by another thread at the same moment may hold it (the pipe is made close-on-exec in a
+/// second step, which is not atomic everywhere), as may a child the program leaves running. So the
+/// pipes are read without blocking, and once the program has ended and nothing more is to be read
+/// they are let go, closed or not.
 pub(crate) fn run_command(mut command: Command, limit: Duration) -> Option<Ran> {
-    let mut child = command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let (tx, rx) = mpsc::channel();
-    for (index, pipe) in [
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let tx = tx.clone();
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(pipe) = pipe {
-                // One byte more than the most, to tell a full answer from a longer one.
-                let _ = pipe.take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
-            }
-            let _ = tx.send((index, bytes));
-        });
-    }
-    drop(tx);
+        .stderr(Stdio::piped());
     let deadline = Instant::now() + limit;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-            _ => {
-                // A hung program: the call is given up, and the program with it.
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    for _ in 0..2 {
-        match rx.recv_timeout(PIPE_WAIT) {
-            Ok((0, bytes)) => out = bytes,
-            Ok((_, bytes)) => err = bytes,
-            Err(_) => return None,
-        }
-    }
-    if out.len() as u64 > MAX_OUTPUT {
-        // The program may still be writing into a pipe nobody reads.
+    let mut child = spawn(&mut command, deadline)?;
+    let (Some(mut out), Some(mut err)) = (
+        Pipe::new(child.stdout.take(), MAX_OUTPUT + 1),
+        Pipe::new(child.stderr.take(), MAX_OUTPUT + 1),
+    ) else {
+        // Pipes that cannot be read without blocking would hold up the call past its limit.
         let _ = child.kill();
         let _ = child.wait();
         return None;
+    };
+    loop {
+        // Whether it has ended is asked before the pipes are read, so what it wrote before it
+        // ended is all in them when the answer is that it has.
+        let Ok(status) = child.try_wait() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        };
+        let more = out.read() | err.read();
+        if out.bytes.len() as u64 > MAX_OUTPUT {
+            // The program may still be writing into a pipe nobody reads.
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        if let Some(status) = status {
+            if !more {
+                return Some(Ran {
+                    status,
+                    out: out.bytes,
+                    err: err.bytes,
+                });
+            }
+        } else if Instant::now() >= deadline {
+            // A hung program: the call is given up, and the program with it.
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        } else if !more {
+            thread::sleep(PIPE_POLL);
+        }
     }
-    Some(Ran { status, out, err })
+}
+
+/// Starts `command`. A program that another thread has open for writing at that moment (a script
+/// just written, or an update being installed) is "text file busy" on Linux until that thread
+/// starts its own program or closes it, which is a moment; it is asked again until `deadline`.
+fn spawn(command: &mut Command, deadline: Instant) -> Option<std::process::Child> {
+    loop {
+        match command.spawn() {
+            Ok(child) => return Some(child),
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && Instant::now() < deadline => {
+                thread::sleep(SPAWN_RETRY);
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// A pipe read without blocking, up to a most of bytes.
+pub(crate) struct Pipe {
+    open: Option<Box<dyn Read + Send>>,
+    /// What has been read.
+    pub(crate) bytes: Vec<u8>,
+    most: u64,
+}
+
+impl Pipe {
+    /// `pipe` (none: an empty one) read for at most `most` bytes. `None` when it cannot be made
+    /// non-blocking: a read of it would hold up the caller.
+    pub(crate) fn new<P: Read + Send + std::os::fd::AsFd + 'static>(
+        pipe: Option<P>,
+        most: u64,
+    ) -> Option<Self> {
+        let pipe = match pipe {
+            Some(pipe) => {
+                let flags = rustix::fs::fcntl_getfl(&pipe).ok()?;
+                rustix::fs::fcntl_setfl(&pipe, flags | rustix::fs::OFlags::NONBLOCK).ok()?;
+                Some(Box::new(pipe) as Box<dyn Read + Send>)
+            }
+            None => None,
+        };
+        Some(Self {
+            open: pipe,
+            bytes: Vec::new(),
+            most,
+        })
+    }
+
+    /// Takes what is there to be read. Whether it took anything; a pipe at its end, or one that
+    /// has given the most, is let go.
+    pub(crate) fn read(&mut self) -> bool {
+        let mut took = false;
+        while let Some(pipe) = self.open.as_mut() {
+            let room = self.most.saturating_sub(self.bytes.len() as u64);
+            if room == 0 {
+                self.open = None;
+                break;
+            }
+            let mut chunk = [0u8; 4096];
+            let want = chunk.len().min(usize::try_from(room).unwrap_or(usize::MAX));
+            match pipe.read(&mut chunk[..want]) {
+                Ok(0) => self.open = None,
+                Ok(n) => {
+                    self.bytes.extend_from_slice(&chunk[..n]);
+                    took = true;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                // Nothing now (`WouldBlock`), or the pipe is broken.
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::WouldBlock {
+                        self.open = None;
+                    }
+                    break;
+                }
+            }
+        }
+        took
+    }
 }
 
 /// Runs `program` and gives up on it, killing it, after `limit`.
@@ -401,6 +474,56 @@ pub fn parse_tab(text: &str) -> TabRead {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[test]
+    fn a_program_is_answered_when_it_ends_though_another_holds_its_pipes() {
+        // `sleep` inherits the pipes and outlives `sh`, as a process started at the same moment by
+        // another thread may when the pipes are not yet close-on-exec: the pipes do not close
+        // until it ends, which is long after the answer.
+        let started = Instant::now();
+        let ran = run_command(
+            sh("sleep 3 & echo $!; echo no >&2"),
+            Duration::from_secs(10),
+        )
+        .expect("the program ended with its answer");
+        // The `sleep` is stopped here, not left to hold pipes of tests that run after.
+        let pid = String::from_utf8(ran.out.clone()).unwrap();
+        let _ = Command::new("kill").arg(pid.trim()).status();
+        assert!(ran.status.success());
+        assert!(pid.trim().parse::<u32>().is_ok(), "{pid:?}");
+        assert_eq!(ran.err.as_slice(), b"no\n");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn what_a_program_wrote_before_it_ended_is_all_of_its_answer() {
+        let ran = run_command(
+            sh("i=0; while [ $i -lt 2000 ]; do echo line-$i; i=$((i+1)); done"),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        let text = String::from_utf8(ran.out).unwrap();
+        assert_eq!(text.lines().count(), 2000);
+        assert!(text.ends_with("line-1999\n"));
+    }
+
+    #[test]
+    fn a_hung_program_is_killed_at_the_limit_and_a_flood_is_no_answer() {
+        let started = Instant::now();
+        assert!(run_command(sh("exec sleep 30"), Duration::from_millis(200)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(run_command(sh("yes"), Duration::from_secs(10)).is_none());
+    }
 
     /// Answers one after another, and counts the calls and keeps the limits they were given.
     struct Fake(Mutex<Vec<Answer>>, Mutex<Vec<Duration>>);
