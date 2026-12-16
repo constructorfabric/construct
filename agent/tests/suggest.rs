@@ -1329,6 +1329,27 @@ async fn a_read_that_comes_while_a_call_is_unavailable_is_not_queued_behind_the_
 }
 
 #[tokio::test]
+async fn the_parts_of_an_unanswered_long_read_all_go_back_to_the_queue() {
+    let rig = Rig::new();
+    rig.windows_on();
+    let long = page(3_000);
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A long page", 1, &long));
+    rig.fake.says_answer(Answer::Unavailable);
+    let first = rig.suggest.pass().await;
+    assert!(first.unavailable);
+    assert_eq!((first.asked, first.superseded), (1, 0));
+    // Both parts are still queued, though the first call took only one of them.
+    rig.fake.says(&json!({}));
+    rig.fake.says(&json!({}));
+    let mut asked = 0;
+    for _ in 0..2 {
+        asked += rig.suggest.pass().await.asked;
+    }
+    assert_eq!(asked, 2);
+}
+
+#[tokio::test]
 async fn the_same_request_read_in_two_windows_is_one_suggestion_seen_in_both() {
     let rig = Rig::new();
     rig.windows_on();

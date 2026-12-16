@@ -235,6 +235,8 @@ struct Inner {
     /// The last pass ended with the answerer unreachable, and no pass has emptied the queue
     /// since: a pass makes one call at most, so the queue does not go out at once.
     recovering: std::sync::atomic::AtomicBool,
+    /// The number the next offer gives its records.
+    next_read: std::sync::atomic::AtomicU64,
     /// How many passes are looking now: what they give the answerer is out of the queue, so a
     /// presence leaves its release to the end of the pass.
     looking: std::sync::atomic::AtomicUsize,
@@ -258,6 +260,9 @@ struct Record {
     turn: Turn,
     /// `(number, of)` of a part, from 1; none for a text that went whole.
     part: Option<(usize, usize)>,
+    /// The offer this record came from: the parts of one text share it, a newer read of the
+    /// same window has a higher one.
+    read: u64,
 }
 
 /// The passes `status` remembers.
@@ -429,6 +434,7 @@ impl Suggester {
                 released_by_presence: std::sync::atomic::AtomicUsize::new(0),
                 superseded_since_pass: std::sync::atomic::AtomicUsize::new(0),
                 recovering: std::sync::atomic::AtomicBool::new(false),
+                next_read: std::sync::atomic::AtomicU64::new(0),
                 looking: std::sync::atomic::AtomicUsize::new(0),
                 tracked: std::sync::OnceLock::new(),
                 time_gate: std::sync::Mutex::new(()),
@@ -532,6 +538,9 @@ impl Suggester {
         }
         let parts = parts_of(&turn.text, CALL_BYTES - HEADER_BYTES);
         let of = parts.len();
+        let read = inner
+            .next_read
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut queue = lock(&inner.queue);
         // A window is read again whenever its text changes, and only the newest read is worth
         // asking about: the older one, whole or in parts, goes. Other tools' turns are prompts of
@@ -563,7 +572,7 @@ impl Suggester {
             } else {
                 turn.clone()
             };
-            queue.push_back(Record { turn, part });
+            queue.push_back(Record { turn, part, read });
         }
     }
 
@@ -883,12 +892,22 @@ impl Suggester {
                 // or a source switched off is not asked about either.
                 if inner.store.epoch() == epoch {
                     let mut queue = lock(&inner.queue);
+                    // A read of the same window that came while the call was out is newer: it has a
+                    // higher number than the batch's record. The unsent parts of the batch's
+                    // own read share its number and stay.
+                    let newest: HashMap<String, u64> = queue
+                        .iter()
+                        .filter(|r| r.turn.tool == SCREEN_TEXT)
+                        .fold(HashMap::new(), |mut m, r| {
+                            let at = m.entry(r.turn.session.clone()).or_insert(0);
+                            *at = (*at).max(r.read);
+                            m
+                        });
                     for record in batch.into_iter().rev() {
-                        // A read of this window that came while the call was out is newer.
                         if record.turn.tool == SCREEN_TEXT
-                            && queue.iter().any(|r| {
-                                r.turn.tool == SCREEN_TEXT && r.turn.session == record.turn.session
-                            })
+                            && newest
+                                .get(&record.turn.session)
+                                .is_some_and(|at| *at > record.read)
                         {
                             outcome.superseded += 1;
                             continue;
