@@ -17,7 +17,6 @@
 //! cannot leave the repository, so a text check is enough there.
 
 use std::fmt::Write as _;
-use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
@@ -26,6 +25,8 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Deserialize;
+
+use crate::browser_tabs::Pipe;
 
 use super::files::parse;
 use super::machine::{Folders, finish, git_excludes, grep_skips, is_secret_name};
@@ -887,19 +888,31 @@ fn run_process(
             "the command could not be started".to_string()
         }
     })?;
-    let out = child
-        .stdout
-        .take()
-        .map(|pipe| thread::spawn(move || read_capped(pipe)));
-    let err = child
-        .stderr
-        .take()
-        .map(|pipe| thread::spawn(move || read_capped(pipe)));
+    let (Some(mut out), Some(mut err)) = (
+        Pipe::new(child.stdout.take(), MAX_STREAM),
+        Pipe::new(child.stderr.take(), MAX_STREAM),
+    ) else {
+        // Pipes that cannot be read without blocking would hold up the call past its limit.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("the command could not be started".to_string());
+    };
+    // The answer is what the command wrote by the time it ended, not what comes before its pipes
+    // close: they close only when every process that holds them has ended, and one the command
+    // leaves running (`cmd &`), or one another thread started at the same moment, may hold them.
     let started = Instant::now();
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(10)),
+        // Asked before the pipes are read, so all it wrote before it ended is in them if it has.
+        let ended = child.try_wait();
+        let more = out.read() | err.read();
+        match ended {
+            Ok(Some(status)) if !more => break Some(status),
+            Ok(Some(_)) => {}
+            Ok(None) if started.elapsed() < limit => {
+                if !more {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -908,12 +921,8 @@ fn run_process(
         }
     };
     Ok(Done {
-        out: out
-            .and_then(|reader| reader.join().ok())
-            .unwrap_or_default(),
-        err: err
-            .and_then(|reader| reader.join().ok())
-            .unwrap_or_default(),
+        out: out.bytes,
+        err: err.bytes,
         status,
     })
 }
@@ -945,13 +954,6 @@ fn execute(
         let _ = write!(text, "\n[exit status {}]", status.code().unwrap_or(-1));
     }
     Ok(finish(&text))
-}
-
-/// At most [`MAX_STREAM`] bytes of `pipe`.
-fn read_capped(pipe: impl Read) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let _ = pipe.take(MAX_STREAM).read_to_end(&mut bytes);
-    bytes
 }
 
 #[cfg(test)]
@@ -1029,7 +1031,30 @@ mod tests {
 
     #[test]
     fn no_more_than_the_cap_is_read_from_an_output() {
-        assert_eq!(read_capped(std::io::repeat(b'a')).len() as u64, MAX_STREAM);
+        let dir = std::env::temp_dir();
+        let cmd = ["head", "-c", "2000000", "/dev/zero"].map(String::from);
+        let done = run_process(&cmd, &dir, None, Duration::from_secs(10)).unwrap();
+        assert_eq!(done.out.len() as u64, MAX_STREAM);
+    }
+
+    #[test]
+    fn a_command_is_answered_when_it_ends_though_a_process_it_left_holds_its_output() {
+        // The `sleep` inherits the pipes and outlives the shell, as a process started by another
+        // thread at the same moment may: the pipes do not close until it ends.
+        let dir = std::env::temp_dir();
+        let cmd = ["sh", "-c", "sleep 3 & echo $!; echo no >&2"].map(String::from);
+        let started = Instant::now();
+        let done = run_process(&cmd, &dir, None, Duration::from_secs(10)).unwrap();
+        let pid = String::from_utf8(done.out.clone()).unwrap();
+        let _ = Command::new("kill").arg(pid.trim()).status();
+        assert!(done.status.is_some_and(|s| s.success()));
+        assert!(pid.trim().parse::<u32>().is_ok(), "{pid:?}");
+        assert_eq!(done.err, b"no\n");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     /// The words of `text`, with letters, digits and dashes inside a word.
