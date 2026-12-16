@@ -1,7 +1,9 @@
 import {
   answerSetLine,
   collectionSetLine,
+  flowModelSetLine,
   harnessSetLine,
+  parseFlowModelInput,
   parseHarness,
   parseCollectionAnswer,
   parseCollectionInput,
@@ -134,6 +136,7 @@ export interface SettingsHandlers {
   readonly saveCollection: (value: unknown) => Promise<SettingsResult>;
   readonly saveReads: (value: unknown) => Promise<SettingsResult>;
   readonly saveHarness: (value: unknown) => Promise<SettingsResult>;
+  readonly saveFlowModel: (value: unknown) => Promise<SettingsResult>;
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly answerCollection: (value: unknown) => Promise<SettingsResult>;
 }
@@ -194,6 +197,13 @@ export function createSettingsHandlers(
         return { ok: false, error: invalidInput };
       }
       return settingsCall(where, harnessSetLine(harness));
+    },
+    saveFlowModel: async (value) => {
+      const input = parseFlowModelInput(value);
+      if (input === null) {
+        return { ok: false, error: invalidInput };
+      }
+      return settingsCall(where, flowModelSetLine(input));
     },
     checkClaudeCode: async () => {
       try {

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { ClaudeCodeResultName } from '../src/claude-code-protocol';
-import type { Harness } from '../src/agent-settings';
+import type { ClaudeModelName, Harness } from '../src/agent-settings';
 import { settingsReply } from './dashboard-shared';
 import {
   checkInApp,
@@ -20,6 +20,8 @@ type ClaudeCode = ClaudeCodeResultName;
 
 interface Agent {
   harness: Harness;
+  /** The Claude Code model chosen for each flow; a flow left out is on its default. */
+  models: Record<string, ClaudeModelName>;
   claudeCode: ClaudeCode;
   /** While set, the answer of a Claude Code check waits for it. */
   hold: ReturnType<typeof gate> | null;
@@ -29,13 +31,30 @@ interface Agent {
 }
 
 function newAgent(claudeCode: ClaudeCode = 'works', harness: Harness = 'model'): Agent {
-  return { harness, claudeCode, hold: null, refuse: null, lines: [] };
+  return { harness, claudeCode, hold: null, refuse: null, lines: [], models: {} };
 }
+
+/** The flows the real agent sends, in its order, with the default of each. */
+const defaults: readonly (readonly [string, ClaudeModelName])[] = [
+  ['planner', 'sonnet'],
+  ['suggestions', 'opus'],
+  ['labeller', 'opus'],
+  ['recommendations', 'opus'],
+  ['session_notes', 'opus'],
+  ['memory_match', 'opus'],
+];
 
 function settings(agent: Agent): string {
   return JSON.stringify({
     ...(JSON.parse(settingsReply(true)) as object),
-    chat: { harness: agent.harness },
+    chat: {
+      harness: agent.harness,
+      models: defaults.map(([flow, model]) => ({
+        flow,
+        model: agent.models[flow] ?? model,
+        default: model,
+      })),
+    },
   });
 }
 
@@ -90,9 +109,10 @@ async function reply(agent: Agent, line: string): Promise<string> {
       return JSON.stringify({ error: agent.refuse });
     }
     const change = JSON.parse(line.slice('settings-set '.length)) as {
-      chat?: { harness?: Harness };
+      chat?: { harness?: Harness; models?: Record<string, ClaudeModelName> };
     };
     agent.harness = change.chat?.harness ?? agent.harness;
+    Object.assign(agent.models, change.chat?.models);
     return settings(agent);
   }
   if (line === 'settings-test') {
@@ -261,6 +281,58 @@ test('a refused choice is shown, and the choice stays where it was', async ({ se
   });
 });
 
+const advanced = (page: Page) =>
+  page.getByRole('button', { name: 'Advanced: the model of each task' });
+const labellerModel = (page: Page) =>
+  page.getByLabel('Time tracker: labels of tasks and activities');
+
+test('with Claude Code the model of each task is under Advanced, with its default, and a choice is saved', async ({
+  session,
+}) => {
+  const agent = newAgent('works', 'claude-code');
+  await withAgent(session, agent, async (page) => {
+    await expect(page.getByRole('heading', { name: 'Models' })).toBeVisible();
+    // Closed at first: the person opens it.
+    await expect(labellerModel(page)).toBeHidden();
+    await advanced(page).click();
+    await expect(labellerModel(page)).toHaveValue('opus');
+    const planner = page.getByLabel('Memory: what is learned from your chats');
+    await expect(planner).toHaveValue('sonnet');
+    await expect(planner.locator('option')).toHaveText(['Opus', 'Sonnet (default)', 'Haiku']);
+    await expect(labellerModel(page).locator('option')).toHaveText([
+      'Opus (default)',
+      'Sonnet',
+      'Haiku',
+    ]);
+    await expect(page.locator('#flow-models-advanced select')).toHaveCount(6);
+
+    await labellerModel(page).selectOption('haiku');
+    await expect(labellerModel(page)).toHaveValue('haiku');
+    expect(agent.models).toEqual({ labeller: 'haiku' });
+    expect(agent.lines.filter((line) => line.startsWith('settings-set '))).toEqual([
+      'settings-set {"chat":{"models":{"labeller":"haiku"}}}',
+    ]);
+    await screenshotBothThemes(page, 'harness-flow-models');
+
+    // My model has no Claude Code models.
+    await modelRadio(page).click();
+    await expect(modelRadio(page)).toBeChecked();
+    await expect(page.getByRole('heading', { name: 'Models' })).toHaveCount(0);
+  });
+});
+
+test('a refused model choice is shown, and the model stays where it was', async ({ session }) => {
+  const agent = newAgent('works', 'claude-code');
+  await withAgent(session, agent, async (page) => {
+    await advanced(page).click();
+    agent.refuse = 'settings are locked';
+    await labellerModel(page).selectOption('haiku');
+    await expect(page.locator('#flow-models-error')).toContainText('settings are locked');
+    await expect(labellerModel(page)).toHaveValue('opus');
+    expect(agent.models).toEqual({});
+  });
+});
+
 test('a refused check is shown as the reason, with no status lines', async ({ session }) => {
   const agent = newAgent('works', 'claude-code');
   agent.refuse = 'the agent is busy';
@@ -283,7 +355,9 @@ test('Status shows the harness the chat uses', async ({ session }) => {
   });
 });
 
-test('the real agent keeps the choice of Claude Code across a restart', async ({ session }) => {
+test('the real agent keeps the choice of Claude Code and of a task model across a restart', async ({
+  session,
+}) => {
   await checkInApp(session, async (page) => {
     await openSettings(page, 'Chat');
     await expect(modelRadio(page)).toBeChecked();
@@ -291,12 +365,19 @@ test('the real agent keeps the choice of Claude Code across a restart', async ({
     await expect(claudeCodeRadio(page)).toBeChecked();
     // Whatever this computer has of Claude Code, the block answers; the result is the agent's.
     await expect(outcome(page)).toBeVisible({ timeout: 20_000 });
+    await advanced(page).click();
+    await expect(labellerModel(page)).toHaveValue('opus');
+    await labellerModel(page).selectOption('haiku');
+    await expect(labellerModel(page)).toHaveValue('haiku');
   });
   await restartAgent(session);
 
   await checkInApp(session, async (page) => {
     await openSettings(page, 'Chat');
     await expect(claudeCodeRadio(page)).toBeChecked();
+    await advanced(page).click();
+    await expect(labellerModel(page)).toHaveValue('haiku');
+    await expect(page.getByLabel('Memory: what is learned from your chats')).toHaveValue('sonnet');
     await expect(testButton(page)).toBeVisible();
     await expect(page.getByLabel('Address')).toBeHidden();
     await page.getByRole('button', { name: 'Status', exact: true }).click();

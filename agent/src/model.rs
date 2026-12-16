@@ -5,7 +5,8 @@
 //! credential store and a tenant resolver at start, which the host does not have, so the host
 //! registers [`ModelGateway`] instead. With the harness set to My model it forwards the request
 //! to the user's OpenAI-compatible API (`{base_url}/chat/completions`) with the user's key; with
-//! Claude Code it answers with `claude -p` (see `claude_model`) and no key is used.
+//! Claude Code it answers with `claude -p` (see `claude_model`), on the model saved for the call's
+//! [`Flow`], and no key is used.
 //!
 //! The address, the model name and the key come from the settings store on every call, so a
 //! change made in Settings takes effect on the next call, without a restart. The model name
@@ -25,6 +26,7 @@ use oagw_sdk::{
     Body, CreateRouteRequest, CreateUpstreamRequest, ListQuery, Route, ServiceGatewayClientV1,
     UpdateRouteRequest, UpdateUpstreamRequest, Upstream,
 };
+use serde::{Deserialize, Serialize};
 use toolkit_canonical_errors::CanonicalError;
 use toolkit_security::SecurityContext;
 use uuid::Uuid;
@@ -162,11 +164,13 @@ impl ModelState {
     }
 }
 
-/// What a model call is for, as the log of its usage names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a model call is for: the log of its usage names it, and on Claude Code it runs on the
+/// model chosen for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Flow {
-    /// The calls of the Construct host: its planner, and anything else it asks.
-    Host,
+    /// The memory planner of the Construct host, its only model call.
+    Planner,
     Suggestions,
     Labeller,
     Recommendations,
@@ -175,16 +179,60 @@ pub enum Flow {
 }
 
 impl Flow {
-    /// The name in the log.
+    /// Every flow, in the order Settings shows them.
+    pub const ALL: [Self; 6] = [
+        Self::Planner,
+        Self::Suggestions,
+        Self::Labeller,
+        Self::Recommendations,
+        Self::SessionNotes,
+        Self::MemoryMatch,
+    ];
+
+    /// The name in the log and in the settings.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Self::Host => "host",
+            Self::Planner => "planner",
             Self::Suggestions => "suggestions",
             Self::Labeller => "labeller",
             Self::Recommendations => "recommendations",
             Self::SessionNotes => "session_notes",
             Self::MemoryMatch => "memory_match",
+        }
+    }
+
+    /// The Claude Code model of the flow when the person has chosen none. A flow moves off Opus
+    /// only once its eval gives results no worse than on Opus.
+    #[must_use]
+    pub fn default_model(self) -> ClaudeModelName {
+        match self {
+            Self::Planner => ClaudeModelName::Sonnet,
+            Self::Suggestions
+            | Self::Labeller
+            | Self::Recommendations
+            | Self::SessionNotes
+            | Self::MemoryMatch => ClaudeModelName::Opus,
+        }
+    }
+}
+
+/// A model of Claude Code, by the alias `claude --model` takes for the latest model of the kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaudeModelName {
+    Opus,
+    Sonnet,
+    Haiku,
+}
+
+impl ClaudeModelName {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Opus => "opus",
+            Self::Sonnet => "sonnet",
+            Self::Haiku => "haiku",
         }
     }
 }
@@ -235,11 +283,12 @@ impl ModelGateway {
             #[cfg(unix)]
             claude: None,
             attempt_timeout: timeout,
-            flow: Flow::Host,
+            flow: Flow::Planner,
         })
     }
 
-    /// Name `flow` in the usage log of the calls that Claude Code answers.
+    /// Make the calls as `flow`: Claude Code answers them on the model chosen for it, and the
+    /// usage log names it.
     #[must_use]
     pub fn with_flow(mut self, flow: Flow) -> Self {
         self.flow = flow;
@@ -431,6 +480,7 @@ impl ServiceGatewayClientV1 for ModelGateway {
                 .complete(
                     &body,
                     self.flow,
+                    self.settings.claude_model(self.flow),
                     ATTEMPTS,
                     self.attempt_timeout,
                     RETRY_PAUSE,

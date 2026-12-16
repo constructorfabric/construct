@@ -107,11 +107,15 @@ export function SettingsPage({
               <ChatHarnessSection
                 harness={loaded.harness}
                 settings={loaded.model}
+                flowModels={loaded.flowModels}
                 onHarness={(harness) =>
                   setLoaded((current) => (current?.ok ? { ...current, harness } : current))
                 }
                 onSettings={(model) =>
                   setLoaded((current) => (current?.ok ? { ...current, model } : current))
+                }
+                onFlowModels={(flowModels) =>
+                  setLoaded((current) => (current?.ok ? { ...current, flowModels } : current))
                 }
               />
               {browserChatAvailable() && <BrowserChatSection />}
