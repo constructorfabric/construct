@@ -1035,11 +1035,49 @@ fn a_group_the_host_refuses_goes_again_one_prompt_at_a_time_and_only_the_refused
     thread::sleep(Duration::from_millis(150));
     assert_eq!(
         host.messages(),
-        ["bad\n\ngood\n\nfine", "bad", "good\n\nfine"]
+        ["bad\n\ngood\n\nfine", "bad", "good", "fine"]
     );
     assert_eq!(manage.status()["live"]["failed"], 1);
     // The refused one stays marked, as a prompt refused alone always did: it is not sent again.
     assert_eq!(journal_marks(stand.data()), 3);
+}
+
+#[test]
+fn a_prompt_with_no_text_takes_no_room_in_the_group() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    let (a, b) = ("a".repeat(2_000), "b".repeat(1_998));
+    // Joined the texts are exactly 4,000 characters, and the empty prompt is not among them.
+    queue_together(&stand, &manage, &[("s", ""), ("s", &a), ("s", &b)]);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 2);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(host.messages(), [format!("{a}\n\n{b}")]);
+}
+
+#[test]
+fn the_rest_of_a_refused_group_goes_one_prompt_at_a_time() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    // The group, then the last prompt alone: it is the one the host will not take.
+    host.answer(422, "{}");
+    for _ in 0..2 {
+        host.answer(200, STORED);
+    }
+    host.answer(422, "{}");
+    let manage = stand.manager();
+    queue_together(&stand, &manage, &[("c", "one"), ("c", "two"), ("c", "bad")]);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the rest", || manage.status()["live"]["sent"] == 2);
+    thread::sleep(Duration::from_millis(150));
+    // Not "two\n\nbad" again after "one": every prompt of the refused group has a call of its own.
+    assert_eq!(host.messages(), ["one\n\ntwo\n\nbad", "one", "two", "bad"]);
+    assert_eq!(manage.status()["live"]["failed"], 1);
 }
 
 #[test]
