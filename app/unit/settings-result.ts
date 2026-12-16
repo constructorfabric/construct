@@ -8,6 +8,7 @@ export function settingsResult(enabled: boolean, answered = true): LoadedSetting
   return {
     ok: true,
     harness: 'model',
+    flowModels: [],
     model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
     collection: {
       enabled,

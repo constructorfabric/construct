@@ -1,9 +1,12 @@
 //! Construct's model calls answered by Claude Code (the `claude-code` harness).
 //!
 //! The gateway hands a chat-completions request here when the harness is Claude Code. One
-//! `claude -p` runs per attempt, in one turn and with none of its own tools, in a folder of its
+//! `claude -p` runs per attempt, on the model the caller gives (`--model`, the model chosen for
+//! the call's flow), in one turn and with none of its own tools, in a folder of its
 //! own that the Claude Code reader skips (see `workspace::agent_session_folders`), and no session
-//! is kept. The text goes in on stdin, never in the arguments.
+//! is kept. The text goes in on stdin, never in the arguments. A model the account cannot use is
+//! not a failure: the attempt runs again on the account's default model and, once that answers,
+//! so do the flow's next calls for that model until the agent starts again.
 //!
 //! The request's function tools are described in the text, with the earlier calls and their
 //! results; Claude Code answers with one JSON object that either calls functions or gives the
@@ -21,10 +24,10 @@
 //! sign-in is Claude Code's own. The person's Claude Code settings, hooks, memory files and skills
 //! are not loaded (the sign-in is not among them).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -37,7 +40,7 @@ use tokio::time::timeout;
 use crate::claude_chat::{Group, claude_command, drain_stderr, end_process, stderr_text};
 use crate::claude_code::{SIGN_IN_HINT, Search};
 use crate::claude_stream::{signed_out, usage_limit};
-use crate::model::Flow;
+use crate::model::{ClaudeModelName, Flow};
 
 /// Most bytes of `claude`'s output read for one attempt.
 const OUTPUT_LIMIT: u64 = chat_core::model::ANSWER_LIMIT as u64;
@@ -90,6 +93,10 @@ pub struct ClaudeModel {
     program: Option<PathBuf>,
     search: Option<Search>,
     slots: Arc<Semaphore>,
+    /// The models Claude Code said this account cannot use, while the account's default model
+    /// answered: the calls made through this `ClaudeModel` (one flow's gateway) run on the default
+    /// until the agent starts again.
+    unavailable: Arc<Mutex<BTreeSet<ClaudeModelName>>>,
 }
 
 /// The tokens of one `claude` run, as the `usage` of its result object gives them.
@@ -192,6 +199,8 @@ enum Once {
     Refused(String),
     UsageLimit,
     SignedOut,
+    /// The model asked for does not exist or the account may not use it.
+    ModelUnavailable,
     /// Another failure; the next attempt may work.
     Failed(&'static str),
 }
@@ -205,6 +214,7 @@ impl ClaudeModel {
             program: None,
             search: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_CALLS)),
+            unavailable: Arc::default(),
         }
     }
 
@@ -222,13 +232,15 @@ impl ClaudeModel {
         self
     }
 
-    /// Answer the chat-completions request `body` of `flow`: up to `attempts` attempts of `limit`
-    /// each, with `pause` times the attempt's number between them. Every attempt that gets a
-    /// result logs its usage.
+    /// Answer the chat-completions request `body` of `flow` on `model` (on the account's default
+    /// model when the account cannot use `model`): up to `attempts` attempts of `limit` each, with
+    /// `pause` times the attempt's number between them. Every attempt that gets a result logs its
+    /// usage.
     pub async fn complete(
         &self,
         body: &[u8],
         flow: Flow,
+        model: ClaudeModelName,
         attempts: u32,
         limit: Duration,
         pause: Duration,
@@ -251,14 +263,11 @@ impl ClaudeModel {
             return None;
         };
         for attempt in 1..=attempts {
-            let started = Instant::now();
-            let (once, spent) = match timeout(limit, self.once(&prompt)).await {
-                Ok(attempted) => attempted,
-                Err(_) => (Once::Failed("timeout"), None),
-            };
-            if let Some(spent) = &spent {
-                eprintln!("{}", spent.line(flow, started.elapsed()));
-            }
+            let (once, spent) =
+                match timeout(limit, self.once_or_default(&prompt, flow, model)).await {
+                    Ok(attempted) => attempted,
+                    Err(_) => (Once::Failed("timeout"), None),
+                };
             let tokens = spent.map(|s| s.usage).unwrap_or_default();
             let failure = match once {
                 Once::Answer(text) => match request.shape(&text) {
@@ -284,6 +293,8 @@ impl ClaudeModel {
                         SIGN_IN_HINT,
                     ));
                 }
+                // With no model asked for, or after the default did not answer either.
+                Once::ModelUnavailable => "the model is not available",
                 Once::Failed(kind) => kind,
             };
             // The kind of failure only: the text is the person's.
@@ -295,8 +306,43 @@ impl ClaudeModel {
         None
     }
 
-    /// One run of `claude`: what it came to, and what it spent when it gave a result.
-    async fn once(&self, prompt: &str) -> (Once, Option<Spent>) {
+    /// One run of `claude` on `model`, or on the account's default model when the account cannot
+    /// use `model`: then the run is made again at once with no model asked for. Once the default
+    /// answers, the model is remembered, so the next calls do not ask for it.
+    async fn once_or_default(
+        &self,
+        prompt: &str,
+        flow: Flow,
+        model: ClaudeModelName,
+    ) -> (Once, Option<Spent>) {
+        if !crate::sync::lock(&self.unavailable).contains(&model) {
+            let (once, spent) = self.once(prompt, flow, Some(model)).await;
+            if !matches!(once, Once::ModelUnavailable) {
+                return (once, spent);
+            }
+            let (once, spent) = self.once(prompt, flow, None).await;
+            if matches!(once, Once::Answer(_) | Once::Refused(_)) {
+                crate::sync::lock(&self.unavailable).insert(model);
+                eprintln!(
+                    "model: Claude Code cannot use {} on this account; its calls run on the account's default model flow={}",
+                    model.as_str(),
+                    flow.name()
+                );
+            }
+            return (once, spent);
+        }
+        self.once(prompt, flow, None).await
+    }
+
+    /// One run of `claude` on `model`, or on the account's default model with none: what it came
+    /// to, and what it spent when it gave a result, which it logs under `flow`.
+    async fn once(
+        &self,
+        prompt: &str,
+        flow: Flow,
+        model: Option<ClaudeModelName>,
+    ) -> (Once, Option<Spent>) {
+        let started = Instant::now();
         let search = self.search.clone().unwrap_or_else(Search::from_env);
         let program = self
             .program
@@ -308,7 +354,7 @@ impl ClaudeModel {
         if std::fs::create_dir_all(&self.folder).is_err() {
             return (Once::Failed("the folder cannot be opened"), None);
         }
-        let mut command = claude_command(&program, &search, &self.folder, arguments());
+        let mut command = claude_command(&program, &search, &self.folder, arguments(model));
         let Ok(mut child) = command.spawn() else {
             return (Once::Failed("Claude Code does not start"), None);
         };
@@ -331,31 +377,38 @@ impl ClaudeModel {
         let said = stderr_text(stderr).await;
         let result = result_of(&out);
         let spent = result.as_ref().map(Spent::of);
+        if let Some(spent) = &spent {
+            eprintln!("{}", spent.line(flow, started.elapsed()));
+        }
         let exited_well = child.try_wait().ok().flatten().is_some_and(|s| s.success());
         (classify(result.as_ref(), &said, exited_well), spent)
     }
 }
 
-/// The arguments of `claude`: one turn, the answer as one JSON object, no tool, no session.
-fn arguments() -> Vec<String> {
-    [
-        "-p",
-        "--output-format",
-        "json",
-        "--tools",
-        "",
-        "--permission-mode",
-        "dontAsk",
-        "--strict-mcp-config",
-        // Only the settings of the folder (it holds none), not the person's: their hooks would
-        // receive the text and could run commands.
-        "--setting-sources",
-        "project",
-        "--disable-slash-commands",
-        "--no-session-persistence",
-    ]
-    .map(str::to_owned)
-    .to_vec()
+/// The arguments of `claude`: one turn on `model` (with none, the account's default model), the
+/// answer as one JSON object, no tool, no session.
+fn arguments(model: Option<ClaudeModelName>) -> Vec<String> {
+    let model = model.map(|m| ["--model", m.as_str()]);
+    ["-p"]
+        .into_iter()
+        .chain(model.into_iter().flatten())
+        .chain([
+            "--output-format",
+            "json",
+            "--tools",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--strict-mcp-config",
+            // Only the settings of the folder (it holds none), not the person's: their hooks would
+            // receive the text and could run commands.
+            "--setting-sources",
+            "project",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+        ])
+        .map(str::to_owned)
+        .collect()
 }
 
 /// What an attempt came to, from the result object of `claude`'s output, what it said on stderr
@@ -373,6 +426,9 @@ fn classify(result: Option<&Value>, said: &str, exited_well: bool) -> Once {
     if (errored || result.is_none()) && signed_out(&heard) {
         return Once::SignedOut;
     }
+    if errored && result.is_some_and(model_unavailable) {
+        return Once::ModelUnavailable;
+    }
     match result {
         Some(v) if !errored => {
             if v["stop_reason"] == "refusal" {
@@ -387,6 +443,15 @@ fn classify(result: Option<&Value>, said: &str, exited_well: bool) -> Once {
         None if exited_well => Once::Failed("no result"),
         None => Once::Failed("Claude Code stopped unexpectedly"),
     }
+}
+
+/// Whether an error result says the model asked for does not exist or the account may not use
+/// it: the API does not find the model (`not_found_error`), or Claude Code says so.
+fn model_unavailable(result: &Value) -> bool {
+    result["api_error_type"] == "not_found_error"
+        || result["result"]
+            .as_str()
+            .is_some_and(|text| text.contains("issue with the selected model"))
 }
 
 /// The `result` object of the output: the whole output is one, or a list that holds it.
@@ -905,14 +970,70 @@ mod tests {
             json!({ "type": "result", "usage": "many" }),
         ] {
             assert_eq!(
-                Spent::of(&result).line(Flow::Host, Duration::ZERO),
-                "model: usage flow=host in=0 cache_write=0 cache_read=0 out=0 cost=0.0000 ms=0"
+                Spent::of(&result).line(Flow::Planner, Duration::ZERO),
+                "model: usage flow=planner in=0 cache_write=0 cache_read=0 out=0 cost=0.0000 ms=0"
             );
         }
         assert_eq!(
             limit_line(Flow::Suggestions),
             "model: Claude Code's usage limit is reached flow=suggestions"
         );
+    }
+
+    #[test]
+    fn a_model_the_account_cannot_use_is_told_apart_from_other_errors() {
+        // What `claude -p --model <name>` gives for a model that does not exist or is not allowed.
+        let refused = json!({
+            "type": "result", "subtype": "success", "is_error": true,
+            "api_error_status": 404, "api_error_type": "not_found_error",
+            "result": "There's an issue with the selected model (claude-x). It may not exist or you may not have access to it.",
+        });
+        assert!(matches!(
+            classify(Some(&refused), "", true),
+            Once::ModelUnavailable
+        ));
+        let said_only = json!({
+            "type": "result", "subtype": "success", "is_error": true,
+            "result": "There is an issue with the selected model (opus).",
+        });
+        assert!(matches!(
+            classify(Some(&said_only), "", true),
+            Once::ModelUnavailable
+        ));
+        // A refusal of the account is not a refused model, and a sign-in comes first.
+        let forbidden = json!({
+            "type": "result", "subtype": "success", "is_error": true,
+            "api_error_type": "permission_error", "result": "forbidden",
+        });
+        assert!(matches!(
+            classify(Some(&forbidden), "", true),
+            Once::Failed(_)
+        ));
+        let signed_out = json!({
+            "type": "result", "subtype": "success", "is_error": true,
+            "api_error_type": "not_found_error", "result": "Not logged in. Run /login",
+        });
+        assert!(matches!(
+            classify(Some(&signed_out), "", true),
+            Once::SignedOut
+        ));
+        // Another error, an answer that names a model, and a usage limit are not.
+        let other = json!({
+            "type": "result", "subtype": "success", "is_error": true,
+            "api_error_status": 500, "api_error_type": "api_error", "result": "Overloaded",
+        });
+        assert!(matches!(classify(Some(&other), "", true), Once::Failed(_)));
+        let answer = json!({
+            "type": "result", "subtype": "success", "is_error": false,
+            "result": "There's an issue with the selected model in your plan.",
+        });
+        assert!(matches!(classify(Some(&answer), "", true), Once::Answer(_)));
+        let limit = json!({
+            "type": "result", "subtype": "success", "is_error": true,
+            "api_error_type": "not_found_error",
+            "result": "Claude usage limit reached; it resets at 5pm",
+        });
+        assert!(matches!(classify(Some(&limit), "", true), Once::UsageLimit));
     }
 
     fn offering(tool_choice: &str) -> Request {

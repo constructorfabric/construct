@@ -227,7 +227,8 @@ impl Host {
         );
         // The planner finds its model client in the client hub on every call.
         if let Some((settings, state)) = model {
-            let gateway = ModelGateway::new(settings.clone(), state.clone())?;
+            let gateway = ModelGateway::new(settings.clone(), state.clone())?
+                .with_flow(crate::model::Flow::Planner);
             // Claude Code's calls run in a folder of the data directory that its reader skips.
             #[cfg(unix)]
             let gateway = gateway.with_data_claude();

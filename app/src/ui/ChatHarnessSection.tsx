@@ -2,11 +2,12 @@ import { Button, Label, RadioGroup, RadioGroupItem, Text } from '@gears-frontx/u
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { parseHarness } from '../agent-settings';
-import type { Harness, ModelSettings } from '../agent-settings';
+import type { FlowModel, Harness, ModelSettings } from '../agent-settings';
 import type { ClaudeCodeCheck, ClaudeCodeResultName } from '../claude-code-protocol';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
+import { FlowModelsSection } from './FlowModelsSection';
 import { ModelSettingsForm, OutcomeMessage } from './ModelSettingsForm';
 import type { Outcome } from './ModelSettingsForm';
 
@@ -23,13 +24,17 @@ type Check =
 export function ChatHarnessSection({
   harness,
   settings,
+  flowModels,
   onHarness,
   onSettings,
+  onFlowModels,
 }: {
   readonly harness: Harness;
   readonly settings: ModelSettings;
+  readonly flowModels: readonly FlowModel[];
   readonly onHarness: (harness: Harness) => void;
   readonly onSettings: (settings: ModelSettings) => void;
+  readonly onFlowModels: (flowModels: readonly FlowModel[]) => void;
 }): ReactNode {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +85,12 @@ export function ChatHarnessSection({
           </Label>
         </RadioGroup>
       </Section>
-      {harness === 'claude-code' && <ClaudeCodeBlock />}
+      {harness === 'claude-code' && (
+        <>
+          <ClaudeCodeBlock />
+          <FlowModelsSection flowModels={flowModels} onFlowModels={onFlowModels} />
+        </>
+      )}
       {/* Kept mounted while hidden, so what was typed and a Save or Test under way survive a switch. */}
       <div hidden={harness !== 'model'}>
         <ModelSettingsForm settings={settings} onSettings={onSettings} />

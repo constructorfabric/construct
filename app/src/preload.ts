@@ -6,6 +6,7 @@ import {
   SETTINGS_COLLECTION_CHANNEL,
   SETTINGS_CHOOSE_COLLECTION_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
+  SETTINGS_FLOW_MODEL_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -346,6 +347,8 @@ const api: ConstructAgentApi = {
   },
   saveHarness: (harness) =>
     ipcRenderer.invoke(SETTINGS_HARNESS_CHANNEL, harness) as Promise<SettingsResult>,
+  saveFlowModel: (input) =>
+    ipcRenderer.invoke(SETTINGS_FLOW_MODEL_CHANNEL, input) as Promise<SettingsResult>,
   checkClaudeCode: () =>
     ipcRenderer.invoke(SETTINGS_CLAUDE_CODE_CHANNEL) as Promise<ClaudeCodeCheck>,
   saveCollection: (input) =>
