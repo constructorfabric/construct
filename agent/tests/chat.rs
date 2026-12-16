@@ -154,6 +154,26 @@ impl Fake {
     }
 }
 
+/// A socket path, laid out as under `XDG_RUNTIME_DIR`, in a folder under /tmp, whatever `TMPDIR`
+/// is. macOS allows 104 bytes in a socket path and its `TMPDIR` alone is about 50, which the test
+/// name and the folders under it overrun.
+fn short_socket() -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dir = PathBuf::from("/tmp").join(format!(
+        "cc-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join("construct").join("agent.sock")
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.socket.parent().unwrap().parent().unwrap());
+    }
+}
+
 struct Env {
     chat: Chat,
     socket: PathBuf,
@@ -185,7 +205,7 @@ impl Env {
         let base =
             std::env::temp_dir().join(format!("construct-chat-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let socket = base.join("run").join("construct").join("agent.sock");
+        let socket = short_socket();
         let data = base.join("data");
         let settings = Settings::open(&base.join("config")).unwrap();
         common::stand::answer(&settings);

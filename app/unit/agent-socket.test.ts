@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -113,9 +114,15 @@ describe('readAgentStatus', () => {
   });
 
   it('reports a socket file with nobody listening as stopped', async () => {
-    // A crashed agent leaves its socket file behind; a plain file at the path refuses the same way.
+    // A crashed agent leaves its socket file behind. It has to be a real socket: connecting to a
+    // plain file is refused with ECONNREFUSED on Linux but ENOTSOCK on macOS.
     const runtimeDir = tempRuntimeDir();
-    writeFileSync(path.join(runtimeDir, 'construct', 'agent.sock'), '');
+    const socketPath = path.join(runtimeDir, 'construct', 'agent.sock');
+    // A process that exits without closing its server leaves the socket file behind.
+    execFileSync(process.execPath, [
+      '-e',
+      `require('node:net').createServer().listen(${JSON.stringify(socketPath)}, () => process.exit(0))`,
+    ]);
     try {
       const status = await readAgentStatus({ XDG_RUNTIME_DIR: runtimeDir }, 'linux');
       expect(status.state).toBe('stopped');
