@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::io;
 use std::thread;
+use std::time::Instant;
 
 use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
 use accessibility_sys::{
@@ -27,8 +28,9 @@ use core_foundation::string::CFString;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 
 use crate::ax_tools::{AppInfo, Backend, Fault, Node, Permit, Worker};
-use crate::mac_signals::{AX_TIMEOUT_SECONDS, accessibility_granted};
+use crate::mac_signals::{AX_TIMEOUT_SECONDS, HEADER_BUDGET, accessibility_granted};
 use crate::mac_window_text::{TREE_WAIT, ask_for_the_tree};
+use crate::window_walk::header_text;
 
 /// How long an action or a write may wait for the app: an app may be busy with what the action
 /// starts (a sheet that opens), so it gets longer than a read.
@@ -237,6 +239,10 @@ impl Backend for MacAx {
             Err(e) if is_empty_answer(&e) => Ok(String::new()),
             Err(e) => Err(fault(&e)),
         }
+    }
+
+    fn header(&self, window: &AXUIElement) -> String {
+        header_text(window, Instant::now() + HEADER_BUDGET)
     }
 
     fn children(&self, element: &AXUIElement) -> Result<Vec<AXUIElement>, Fault> {

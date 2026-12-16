@@ -52,6 +52,7 @@ use crate::allowed::Reads;
 use crate::browser_tabs::{Browser, TabRead};
 use crate::chat::tool::ChatTool;
 use crate::screen::{App, Reading};
+use crate::window_walk::{titled_by_header, with_header};
 
 /// The name of the tool that lists the apps and their windows.
 pub const APPS: &str = "ax_apps";
@@ -260,6 +261,12 @@ pub trait Backend {
     /// # Errors
     /// See [`Fault`].
     fn windows(&self, pid: i32) -> Result<Vec<Self::Element>, Fault>;
+
+    /// The strings of the header of `window` (see [`crate::window_walk::header_text`]); none where
+    /// the system says nothing of where the elements are.
+    fn header(&self, _window: &Self::Element) -> String {
+        String::new()
+    }
 
     /// The window the app `pid` has in front, when it has one.
     ///
@@ -712,7 +719,11 @@ impl<B: Backend> Reader<B> {
                 break;
             }
             // The title alone: the rest of what a read takes is not asked for each window.
-            let title = self.backend.title(&window).ok();
+            let title = self
+                .backend
+                .title(&window)
+                .ok()
+                .map(|title| self.judged_title(app, &window, title));
             let plain = title.as_deref().unwrap_or_default();
             if self.refusal(app, Some(plain)).is_some() {
                 left_out += 1;
@@ -799,11 +810,22 @@ impl<B: Backend> Reader<B> {
         ))
     }
 
+    /// The title of `window` of `app` as the lists judge it: with the header of its window in
+    /// front for an application that names the open chat only there.
+    fn judged_title(&self, app: &AppInfo, window: &B::Element, title: String) -> String {
+        if titled_by_header(&app.bundle_id) {
+            with_header(&title, &self.backend.header(window))
+        } else {
+            title
+        }
+    }
+
     /// The front window of `app`, or the first one it has, with its title; a window the person
     /// does not let the tools read is refused.
     fn permitted_window_of(&self, app: &AppInfo) -> Result<(i32, B::Element, Arc<str>), String> {
         let (pid, window) = self.window_of(app.pid)?;
         let title = self.backend.title(&window).unwrap_or_default();
+        let title = self.judged_title(app, &window, title);
         if let Some(refusal) = self.refusal(app, Some(&title)) {
             return Err(refusal);
         }

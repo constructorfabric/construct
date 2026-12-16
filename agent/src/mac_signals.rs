@@ -58,6 +58,10 @@ use crate::activity::screen_time::CALL_APPS;
 use crate::browser_tabs::{self, Browser, Osascript, Reach, ScriptRunner, TabRead};
 use crate::screen::{App, Failure, Grant, GrantState, Reading, Signals, Tab, at_computer};
 use crate::sync::lock;
+use crate::window_walk::{header_text, titled_by_header, with_header};
+
+/// How long the header of a window may take to read, inside the limit the sampler puts on a read.
+pub(crate) const HEADER_BUDGET: Duration = Duration::from_millis(300);
 
 /// The name of the grant in the status row.
 pub const ACCESSIBILITY: &str = "accessibility";
@@ -366,8 +370,10 @@ fn locked_in(description: &str) -> bool {
     })
 }
 
-/// The title of the front window of the process `pid`, read through Accessibility.
-fn window_title(pid: i32) -> Title {
+/// The title of the front window of the process `pid`, read through Accessibility. An application
+/// that names the open chat only in the header of its window (see [`titled_by_header`]) has the
+/// header put in front of the title, so the chats typed for it are found.
+fn window_title(pid: i32, bundle_id: &str) -> Title {
     let app = AXUIElement::application(pid);
     // A failed timeout only means the system's own (long) default stays.
     let _ = app.set_messaging_timeout(AX_TIMEOUT_SECONDS);
@@ -377,7 +383,13 @@ fn window_title(pid: i32) -> Title {
     };
     match window.attribute(&AXAttribute::title()) {
         Ok(title) => {
-            let title = title.to_string();
+            let mut title = title.to_string();
+            if titled_by_header(bundle_id) {
+                title = with_header(
+                    &title,
+                    &header_text(&window, Instant::now() + HEADER_BUDGET),
+                );
+            }
             if title.is_empty() {
                 Title::None
             } else {
@@ -443,7 +455,11 @@ impl Signals for MacSignals {
         let locked = screen_locked_or_off(bundle);
         // A locked or dark screen counts nothing, so its window is not read: the grant is not in
         // question there, and the reading says only that the screen is locked.
-        let title = title_to_read(locked, || front.as_ref().map(|(_, pid)| window_title(*pid)));
+        let title = title_to_read(locked, || {
+            front
+                .as_ref()
+                .map(|(app, pid)| window_title(*pid, &app.bundle_id))
+        });
         let window_title = front_title(title, || self.trust_now())?;
         let idle_seconds = idle_seconds().ok_or(Failure::Failed("idle"))?;
         let tab = self

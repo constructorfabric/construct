@@ -275,6 +275,97 @@ pub fn walk<N: Node>(root: N, bounds: Bounds) -> Walk {
     }
 }
 
+/// The applications that name the open chat only in the header of the window, never in its title:
+/// the Telegram of the Mac App Store titles every window "Telegram".
+const TITLED_BY_HEADER: [&str; 1] = ["ru.keepcoder.Telegram"];
+
+/// How tall, in points, the band at the top of a window is that holds the header of a chat: the
+/// header of Telegram 13.5 ends 84 points below the top of its window.
+pub const HEADER_BAND: f64 = 100.0;
+
+/// The most elements of a window that are visited for its header.
+const HEADER_ELEMENTS: usize = 2_000;
+
+/// How tall, as a share of the window, the pane of the open chat is at least.
+const PANE_HEIGHT: f64 = 0.6;
+
+/// How wide, as a share of the window, the pane of the open chat is at least: wider than the list
+/// of chats and than the panel of a profile.
+const PANE_WIDTH: f64 = 0.4;
+
+/// Whether the application `bundle_id` names the open chat only in the header of its window.
+#[must_use]
+pub fn titled_by_header(bundle_id: &str) -> bool {
+    TITLED_BY_HEADER
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case(bundle_id))
+}
+
+/// The title of a window with the strings of its header in front of it: `Ann — Telegram`. With no
+/// header, the title alone.
+#[must_use]
+pub fn with_header(title: &str, header: &str) -> String {
+    if header.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{header} \u{2014} {title}")
+    }
+}
+
+/// The strings of the header of `window`, joined by spaces, in the order the window shows them:
+/// those of the elements that lie wholly in the band [`HEADER_BAND`] points tall at its top, over
+/// the pane of the open chat. That pane is the rightmost element that is at least
+/// [`PANE_HEIGHT`] of the window tall and [`PANE_WIDTH`] of it wide, so the list of chats on its
+/// left is left out whatever the sizes of the window and of the list; with no such element, the
+/// whole band is the header. Empty when the window does not say where it is, or nothing is there.
+/// The walk goes only into elements that reach into the band, and stops after
+/// [`HEADER_ELEMENTS`] elements or at `deadline`.
+pub fn header_text<N: Node>(window: &N, deadline: Instant) -> String {
+    let Some(area) = window.frame() else {
+        return String::new();
+    };
+    let Some(band) = Frame::new(area.x, area.y, area.width, HEADER_BAND.min(area.height)) else {
+        return String::new();
+    };
+    let mut pane = area.x;
+    let mut found: Vec<(Frame, Vec<String>)> = Vec::new();
+    let mut stack = window.below();
+    stack.reverse();
+    let mut visited = 0;
+    while let Some(node) = stack.pop() {
+        visited += 1;
+        if visited > HEADER_ELEMENTS || Instant::now() >= deadline {
+            break;
+        }
+        if let Some(frame) = node.frame() {
+            if frame.cut(band).is_none() {
+                continue;
+            }
+            if frame.height >= area.height * PANE_HEIGHT && frame.width >= area.width * PANE_WIDTH {
+                pane = pane.max(frame.x);
+            }
+            if frame.y >= band.y && frame.y + frame.height <= band.y + band.height {
+                found.push((frame, node.lines()));
+            }
+        }
+        let mut below = node.below();
+        below.reverse();
+        stack.extend(below);
+    }
+    let mut strings: Vec<String> = Vec::new();
+    for (frame, lines) in found {
+        if frame.x + EDGE_STRIP < pane {
+            continue;
+        }
+        for line in lines {
+            if !line.is_empty() && !strings.contains(&line) {
+                strings.push(line);
+            }
+        }
+    }
+    strings.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -963,5 +1054,92 @@ mod tests {
         assert_eq!(overlapping.cut(a), a.cut(overlapping));
         assert_eq!(a.cut(touching), None);
         assert_eq!(a.cut(inside), Some(inside));
+    }
+
+    /// A Telegram window 1000 by 700 at 100, 50: the list of chats on the left, its title and a
+    /// chat row in the band; the header of the open chat on the right, and its messages under it.
+    fn telegram_window() -> Fake {
+        let sidebar = group(
+            &[],
+            vec![
+                leaf("Chats").at(160.0, 60.0, 60.0, 20.0),
+                leaf("Bob").at(110.0, 100.0, 200.0, 20.0),
+            ],
+        )
+        .at(100.0, 50.0, 320.0, 700.0);
+        // As Telegram 13.5 lays out its header: the chat is a button 40 points tall, 44 below the
+        // top of the window.
+        let header = group(
+            &[],
+            vec![
+                leaf("Ann").at(620.0, 94.0, 218.0, 40.0),
+                leaf("Search").at(1000.0, 94.0, 43.0, 40.0),
+            ],
+        )
+        .at(420.0, 82.0, 680.0, 62.0);
+        let messages = group(&[], vec![leaf("Hi Ann").at(460.0, 300.0, 100.0, 20.0)])
+            .at(420.0, 110.0, 680.0, 640.0)
+            .clipping();
+        group(&["Telegram"], vec![sidebar, header, messages]).at(100.0, 50.0, 1000.0, 700.0)
+    }
+
+    #[test]
+    fn the_header_of_a_window_is_what_lies_at_its_top_right_of_the_list() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        assert_eq!(header_text(&telegram_window(), deadline), "Ann Search");
+    }
+
+    #[test]
+    fn the_list_of_chats_stays_out_of_the_header_in_a_window_of_any_width() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for width in [520.0, 800.0, 1400.0] {
+            let sidebar = group(
+                &[],
+                vec![
+                    leaf("Chats").at(130.0, 13.0, 39.0, 20.0),
+                    leaf("Compose").at(256.0, 10.0, 30.0, 30.0),
+                ],
+            )
+            .at(0.0, 0.0, 300.0, 645.0);
+            let pane = group(&[], vec![leaf("Ann").at(312.0, 12.0, 218.0, 40.0)]).at(
+                300.0,
+                0.0,
+                width - 300.0,
+                645.0,
+            );
+            let window = group(&[], vec![sidebar, pane]).at(0.0, 0.0, width, 645.0);
+            assert_eq!(header_text(&window, deadline), "Ann", "{width}");
+        }
+    }
+
+    #[test]
+    fn a_chat_over_the_whole_window_has_the_whole_band_as_its_header() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pane = group(
+            &[],
+            vec![
+                leaf("Back").at(12.0, 44.0, 40.0, 40.0),
+                leaf("Ann").at(62.0, 44.0, 218.0, 40.0),
+            ],
+        )
+        .at(0.0, 32.0, 480.0, 552.0);
+        let window = group(&[], vec![pane]).at(0.0, 0.0, 480.0, 584.0);
+        assert_eq!(header_text(&window, deadline), "Back Ann");
+    }
+
+    #[test]
+    fn a_window_that_says_nothing_of_where_it_is_has_no_header() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let window = group(&["Telegram"], vec![leaf("Ann")]);
+        assert_eq!(header_text(&window, deadline), "");
+    }
+
+    #[test]
+    fn only_the_telegram_of_the_app_store_is_titled_by_its_header() {
+        assert!(titled_by_header("ru.keepcoder.Telegram"));
+        assert!(!titled_by_header("org.telegram.desktop"));
+        assert!(!titled_by_header("com.tinyspeck.slackmacgap"));
+        assert_eq!(with_header("Telegram", "Ann"), "Ann \u{2014} Telegram");
+        assert_eq!(with_header("Telegram", ""), "Telegram");
     }
 }
