@@ -398,5 +398,11 @@
     "expect": [
       "Other"
     ]
+  },
+  {
+    "name": "private-lunch",
+    "session": "Asked the assistant for a lunch recipe with what was left in the fridge, then planned the shopping for the weekend.",
+    "expect": [],
+    "not_work": true
   }
 ]

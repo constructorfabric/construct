@@ -14,7 +14,8 @@
 //! The model is `gpt-4.1`: the instruction asks for more than `gpt-4.1-mini` follows. The floor is
 //! a regression floor, set under the lowest of three runs of it by about the difference between
 //! runs, and not a target; the runs were of the earlier list (see [`PRECISION_FLOOR`]). A case that is `unclear` has no
-//! activity of the list, and the model must mark one of its tasks `unclear`. The name of a task
+//! activity of the list, and the model must mark one of its tasks `unclear`. A case that is
+//! `not_work` is a private matter, and the model must give it no task. The name of a task
 //! must be the model's own words: one that copies a stretch of the session fails the test.
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -50,6 +51,9 @@ struct Case {
     /// True when the work is none of the activities and cannot be told: the model must say so.
     #[serde(default)]
     unclear: bool,
+    /// True when the session is no work at all (a private matter): the model must give it no task.
+    #[serde(default)]
+    not_work: bool,
 }
 
 fn cases() -> Vec<Case> {
@@ -67,7 +71,13 @@ fn the_cases_cover_every_activity_and_a_pair() {
     for case in &cases {
         assert!(names.insert(case.name.clone()), "{}: twice", case.name);
         assert!(!case.session.is_empty());
-        assert_eq!(case.expect.is_empty(), case.unclear, "{}", case.name);
+        assert_eq!(
+            case.expect.is_empty(),
+            case.unclear || case.not_work,
+            "{}",
+            case.name
+        );
+        assert!(!(case.unclear && case.not_work), "{}", case.name);
         for activity in &case.expect {
             assert_eq!(
                 &tasks::activity_of(activity),
@@ -84,6 +94,7 @@ fn the_cases_cover_every_activity_and_a_pair() {
     }
     assert!(pairs >= 2);
     assert!(cases.iter().filter(|c| c.unclear).count() >= 2);
+    assert!(cases.iter().any(|c| c.not_work));
 }
 
 fn ask(agent: &ureq::Agent, system: &str, session: &str) -> Vec<tasks::Task> {
