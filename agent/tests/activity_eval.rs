@@ -35,8 +35,7 @@ const PRECISION_FLOOR: f64 = 0.84;
 /// The floor of the recall, carried over as the precision's is: there two labels under the lowest
 /// of three runs (0.935 to 0.957).
 const RECALL_FLOOR: f64 = 0.90;
-/// The share of the `unclear` cases the model must mark: three of five, since the runs of the
-/// earlier list marked four or five.
+/// The share of the `unclear` cases the model must mark: four of six.
 const UNCLEAR_FLOOR: f64 = 0.6;
 /// The longest stretch of a session a task name may copy, in characters.
 const MAX_COPY: usize = 30;
@@ -156,7 +155,16 @@ fn the_labels_meet_the_floor() {
             let marked = answer.iter().any(|task| task.unclear);
             unclear_marked += usize::from(marked);
             if !marked {
-                writeln!(report, "MISS {}: not marked unclear", case.name).unwrap();
+                let got: Vec<(&String, &String)> = answer
+                    .iter()
+                    .map(|task| (&task.name, &task.activity))
+                    .collect();
+                writeln!(
+                    report,
+                    "MISS {}: not marked unclear, got {got:?}",
+                    case.name
+                )
+                .unwrap();
             }
         } else {
             let got: BTreeSet<&String> = answer
@@ -183,7 +191,12 @@ fn the_labels_meet_the_floor() {
         for task in &answer {
             if copies(&task.name, &case.session) || task.name.chars().count() > tasks::MAX_NAME {
                 copied += 1;
-                writeln!(report, "QUOTE {}: a name copies the session", case.name).unwrap();
+                writeln!(
+                    report,
+                    "QUOTE {}: the name {:?} copies the session or is too long",
+                    case.name, task.name
+                )
+                .unwrap();
             }
         }
     }

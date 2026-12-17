@@ -1547,28 +1547,28 @@ mod tests {
             serde_json::json!([
                 { "flow": "planner", "model": planner, "default": "sonnet" },
                 { "flow": "suggestions", "model": "opus", "default": "opus" },
-                { "flow": "labeller", "model": labeller, "default": "opus" },
+                { "flow": "labeller", "model": labeller, "default": "haiku" },
                 { "flow": "recommendations", "model": "opus", "default": "opus" },
                 { "flow": "session_notes", "model": "opus", "default": "opus" },
                 { "flow": "memory_match", "model": "opus", "default": "opus" },
             ])
         };
-        assert_eq!(models(&s), all("sonnet", "opus"));
+        assert_eq!(models(&s), all("sonnet", "haiku"));
         assert_eq!(s.claude_model(Flow::Planner), ClaudeModelName::Sonnet);
-        assert_eq!(s.claude_model(Flow::Labeller), ClaudeModelName::Opus);
+        assert_eq!(s.claude_model(Flow::Labeller), ClaudeModelName::Haiku);
 
         let reader = s.clone();
-        s.apply(update(r#"{"chat":{"models":{"labeller":"haiku"}}}"#))
+        s.apply(update(r#"{"chat":{"models":{"labeller":"sonnet"}}}"#))
             .unwrap();
-        assert_eq!(reader.claude_model(Flow::Labeller), ClaudeModelName::Haiku);
-        assert_eq!(models(&s), all("sonnet", "haiku"));
+        assert_eq!(reader.claude_model(Flow::Labeller), ClaudeModelName::Sonnet);
+        assert_eq!(models(&s), all("sonnet", "sonnet"));
         // One flow at a time: the earlier choice stays, and so does the harness.
         s.apply(update(r#"{"chat":{"harness":"claude-code"}}"#))
             .unwrap();
         s.apply(update(r#"{"chat":{"models":{"planner":"opus"}}}"#))
             .unwrap();
         let again = Settings::open(&dir).unwrap();
-        assert_eq!(models(&again), all("opus", "haiku"));
+        assert_eq!(models(&again), all("opus", "sonnet"));
         assert_eq!(again.harness(), Harness::ClaudeCode);
 
         // A flow set back to its default holds no choice in the file: it follows the default.
@@ -1578,9 +1578,9 @@ mod tests {
             serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
         assert_eq!(
             file["chat"]["models"],
-            serde_json::json!({ "labeller": "haiku" })
+            serde_json::json!({ "labeller": "sonnet" })
         );
-        assert_eq!(models(&s), all("sonnet", "haiku"));
+        assert_eq!(models(&s), all("sonnet", "sonnet"));
 
         // Every flow Settings shows can be sent back by the name it is shown with.
         for flow in Flow::ALL {
@@ -1605,11 +1605,11 @@ mod tests {
         // In the file such an entry is left out and the rest is read.
         fs::write(
             dir.join(FILE_NAME),
-            r#"{"version":1,"chat":{"harness":"claude-code","models":{"labeller":"haiku","chat":"opus","planner":"fable","suggestions":7}}}"#,
+            r#"{"version":1,"chat":{"harness":"claude-code","models":{"labeller":"sonnet","chat":"opus","planner":"fable","suggestions":7}}}"#,
         )
         .unwrap();
         let again = Settings::open(&dir).unwrap();
-        assert_eq!(models(&again), all("sonnet", "haiku"));
+        assert_eq!(models(&again), all("sonnet", "sonnet"));
         assert_eq!(again.harness(), Harness::ClaudeCode);
         for odd in ["null", "7", r#"["opus"]"#] {
             fs::write(
@@ -1618,7 +1618,7 @@ mod tests {
             )
             .unwrap();
             let again = Settings::open(&dir).unwrap();
-            assert_eq!(models(&again), all("sonnet", "opus"), "{odd}");
+            assert_eq!(models(&again), all("sonnet", "haiku"), "{odd}");
             assert!(again.collection().enabled, "{odd}");
             assert!(!dir.join("settings.json.corrupt").exists(), "{odd}");
         }

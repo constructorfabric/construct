@@ -208,11 +208,10 @@ impl Flow {
     pub fn default_model(self) -> ClaudeModelName {
         match self {
             Self::Planner => ClaudeModelName::Sonnet,
-            Self::Suggestions
-            | Self::Labeller
-            | Self::Recommendations
-            | Self::SessionNotes
-            | Self::MemoryMatch => ClaudeModelName::Opus,
+            Self::Labeller => ClaudeModelName::Haiku,
+            Self::Suggestions | Self::Recommendations | Self::SessionNotes | Self::MemoryMatch => {
+                ClaudeModelName::Opus
+            }
         }
     }
 }
