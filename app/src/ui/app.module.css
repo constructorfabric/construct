@@ -2772,7 +2772,8 @@
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-6);
-  min-height: 100vh;
+  height: 100vh;
+  overflow-y: auto;
   box-sizing: border-box;
   background: var(--background);
   color: var(--foreground);
@@ -2802,6 +2803,8 @@
   align-items: flex-start;
   gap: var(--space-2);
   margin: 0;
+  flex: 0 1 auto;
+  min-height: 160px;
 }
 
 .feedbackPicture[hidden] {
@@ -2809,8 +2812,11 @@
 }
 
 .feedbackPicture canvas {
-  width: 100%;
-  height: auto;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: left top;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
