@@ -7,7 +7,7 @@ import { checkInApp, expect, openSettings, openSettingsTab, test } from './fixtu
 
 /** Looks at the master switch of Collection and comes back to the Your data tab. */
 async function expectCollection(page: Page, on: boolean): Promise<void> {
-  await openSettingsTab(page, 'Collection');
+  await openSettingsTab(page, 'Connection');
   if (on) {
     await expect(page.locator('#collection-enabled')).toBeChecked();
   } else {
@@ -656,7 +656,7 @@ test('Resumes at the time of a pause is said under the switch, and stays when sw
   );
   await session.startAgent();
   await checkInApp(session, async (page) => {
-    await openSettings(page, 'Collection');
+    await openSettings(page, 'Connection');
     await expect(page.locator('#collection-enabled')).not.toBeChecked();
     // The time is local and in words: today it is the clock time, tomorrow it says tomorrow.
     await expect(page.locator('#collection-resume')).toContainText(

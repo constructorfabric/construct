@@ -90,7 +90,7 @@ test('the fields, buttons and switches of Settings share their edges and widths'
   await configure(page, { address: provider.url });
   await openPage(page, 'Settings');
   await closeChat(page);
-  await page.getByRole('tab', { name: 'Collection', exact: true }).click();
+  await page.getByRole('tab', { name: 'Connection', exact: true }).click();
   await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
   const box = async (locator: Locator) => {
     const found = await locator.boundingBox();
@@ -117,7 +117,7 @@ test('the fields, buttons and switches of Settings share their edges and widths'
     const save = await box(page.locator('#model-save'));
     expect(save.x, `${size.name} button left`).toBeCloseTo(fields[0]?.x ?? 0, 1);
 
-    await showTab('Collection');
+    await showTab('Connection');
     await expect(toggle(page, 'Collect from my coding tools')).toBeVisible();
     await openToolGroups(page);
     const switches = [

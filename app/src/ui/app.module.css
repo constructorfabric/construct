@@ -524,64 +524,145 @@
   min-width: 0;
 }
 
-/* The lists of what Construct may read from the screen, under the switch of the screen. */
+/* The lists of what Construct may read from the screen, under the switch of the screen, in line with
+   the name of its card. */
 .reads {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding-block: var(--space-3);
+  gap: var(--space-5);
+  padding-block: var(--space-2) var(--space-4);
+  padding-inline-start: calc(2rem + var(--space-3));
 }
 
 .readsGroup {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .readsList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
   list-style: none;
-  margin: 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
 }
 
+/* One line: the mark, the name, the chats of a messenger and the switch. */
 .readsRow {
   align-items: center;
+  border-top: 1px solid var(--border);
   display: grid;
-  gap: var(--space-2) var(--space-4);
-  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  padding-block: var(--space-2);
+}
+
+.readsRow:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.readsMark {
+  --tone: var(--chart-category-blue);
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+  color: var(--tone);
+  background: color-mix(in oklab, var(--tone) 14%, var(--card));
+  font-size: var(--text-micro-size);
+  font-weight: 700;
+}
+
+.readsMark[data-tone='purple'] {
+  --tone: var(--chart-category-purple);
+}
+
+.readsMark[data-tone='teal'] {
+  --tone: var(--chart-category-teal);
+}
+
+.readsMark[data-tone='brown'] {
+  --tone: var(--chart-category-brown);
 }
 
 .readsName {
-  display: flex;
-  flex-direction: column;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A row switched off reads as off: its mark grey, its name muted. */
+.readsRow[data-off] .readsMark {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.readsRow[data-off] .readsName {
+  color: var(--muted-foreground);
+}
+
+.readsChatsToggle {
+  color: var(--muted-foreground);
   gap: var(--space-1);
-  overflow-wrap: anywhere;
+}
+
+.readsChatsToggle > span {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.readsChatsToggle svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 120ms ease;
+}
+
+.readsChatsToggle svg[data-open] {
+  transform: rotate(180deg);
+}
+
+/* The chats open under the row, in line with its name. */
+/* A narrow column (the chat open beside Settings): the chats of a row go under its name, so the
+   name keeps its line. */
+@container (max-width: 32rem) {
+  .readsRow {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .readsSpacer {
+    display: none;
+  }
+
+  .readsName {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .readsChatsToggle {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    margin-block-start: calc(-1 * var(--space-2));
+  }
 }
 
 .readsChats {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-
-.readsChats summary {
-  color: var(--muted-foreground);
-  cursor: pointer;
-  font-size: 0.75rem;
-}
-
-.readsChats[open] {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  grid-column: 2 / -1;
+  min-width: 0;
+  padding-block-end: var(--space-1);
 }
 
 .readsChatList {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -589,9 +670,12 @@
 
 .readsChat {
   align-items: center;
+  background: color-mix(in oklab, var(--foreground) 7%, var(--card));
+  border-radius: var(--radius-sm);
   display: flex;
-  gap: var(--space-1);
+  gap: 2px;
   overflow-wrap: anywhere;
+  padding-inline-start: var(--space-2);
 }
 
 .readsChatForm {

@@ -140,7 +140,7 @@ const test = base.extend<{ codexSession: CodexSession; collectionPage: Page }>({
   },
   collectionPage: async ({ page, session }, use) => {
     await expectHostReady(session);
-    await openSettings(page, 'Collection');
+    await openSettings(page, 'Connection');
     await use(page);
   },
 });
@@ -385,7 +385,7 @@ test('the switches keep their state when the app and the agent are restarted', a
   session,
 }) => {
   await checkInApp(session, async (page) => {
-    await openSettings(page, 'Collection');
+    await openSettings(page, 'Connection');
     await codex(page).click();
     await expect(codex(page)).not.toBeChecked();
     await claudeApp(page).click();
@@ -394,7 +394,7 @@ test('the switches keep their state when the app and the agent are restarted', a
   await restartAgent(session);
 
   await checkInApp(session, async (page) => {
-    await openSettings(page, 'Collection');
+    await openSettings(page, 'Connection');
     await expect(master(page)).toBeChecked();
     await expect(claude(page)).toBeChecked();
     await expect(codex(page)).not.toBeChecked();
@@ -407,7 +407,7 @@ test('the switches keep their state when the app and the agent are restarted', a
   await restartAgent(session);
 
   await checkInApp(session, async (page) => {
-    await openSettings(page, 'Collection');
+    await openSettings(page, 'Connection');
     await expect(master(page)).not.toBeChecked();
     await expect(claude(page)).toBeDisabled();
   });
@@ -427,7 +427,7 @@ test('an agent that started with collection off says why, and the master switch 
       timeout: waitMs,
     });
     await expect(page.locator('#onboarding')).toHaveCount(0);
-    await openSettings(page, 'Collection');
+    await openSettings(page, 'Connection');
     await expect(page.locator('#collection-notice')).toContainText('unreadable');
     await expect(master(page)).not.toBeChecked();
 

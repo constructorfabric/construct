@@ -28,15 +28,19 @@ const MAX_ENTRIES: usize = 1000;
 const MAX_CHATS: usize = 100;
 const MAX_TEXT: usize = 200;
 
-/// The bundle ids of the system processes and of this app, which are never listed and never read,
-/// whatever the lists say: the login and lock screen, the password and keychain prompts, the screen
-/// saver, the system alerts, and Construct's own windows.
-const NEVER_READ: [&str; 5] = [
+/// The bundle ids that are never listed and never read from the screen, whatever the lists say: the
+/// login and lock screen, the password and keychain prompts, the screen saver, the system alerts,
+/// Construct's own windows, and the Claude and ChatGPT apps, whose chats are sources of their own
+/// with their own switches.
+const NEVER_READ: [&str; 8] = [
     "com.apple.loginwindow",
     "com.apple.SecurityAgent",
     "com.apple.ScreenSaver.Engine",
     "com.apple.UserNotificationCenter",
     "cf.construct.browser",
+    "com.anthropic.claudefordesktop",
+    "com.openai.chat",
+    "com.openai.codex",
 ];
 
 fn never_read(bundle_id: &str) -> bool {
@@ -573,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn system_prompts_and_the_app_itself_are_never_read() {
+    fn system_prompts_the_app_itself_and_the_ai_apps_are_never_read() {
         let allowed = Allowed::default();
         for bundle_id in [
             "com.apple.loginwindow",
@@ -581,6 +585,9 @@ mod tests {
             "COM.APPLE.screensaver.engine",
             "com.apple.UserNotificationCenter",
             "cf.construct.browser",
+            "com.anthropic.claudefordesktop",
+            "com.openai.chat",
+            "com.openai.codex",
         ] {
             assert!(
                 !allowed.permits_text(&read("Any", bundle_id, "Title", None)),
