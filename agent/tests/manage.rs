@@ -941,13 +941,15 @@ fn a_chat_that_arrives_one_prompt_at_a_time_goes_out_in_one_call() {
     let stand = Stand::new();
     let host = FakeHost::start();
     stand.link.set(host.connection());
-    let manage = stand.manager_with_settle(Duration::from_millis(300));
+    // Each gap is well under the pause, so a busy machine still sends one call; together the gaps
+    // are longer than one pause, so the pause must count from the newest prompt.
+    let manage = stand.manager_with_settle(Duration::from_millis(1500));
     manage.spawn();
     for (at, text) in ["one", "two", "three"].into_iter().enumerate() {
         let prompt = turn("codex", "c", &later(5 + at as u64), Role::User, text);
         store(stand.data(), std::slice::from_ref(&prompt));
         (manage.observer())(&prompt);
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(800));
     }
 
     wait_for("the status", || manage.status()["live"]["sent"] == 3);
