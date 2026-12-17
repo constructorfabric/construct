@@ -1,7 +1,9 @@
 //! Sends what the user said to the Construct host, so the profile is built from it: every user
 //! prompt a record store takes in, from the log readers or from the chat, goes to the host's `manage-facts` route over its loopback port,
 //! with the turns before it as context. The route plans with the model inside the request, so
-//! prompts go one at a time from a queue on a thread of their own, and the readers never wait.
+//! calls go one at a time from a queue on a thread of their own, and the readers never wait. Live
+//! prompts of one session that wait together go in one call (see `Inner::next`), because every
+//! call is a full planner run in the host.
 //!
 //! A prompt typed after the agent's first start, and after the person agreed to collection, is
 //! *live* and goes out by itself. An older one is history and goes out only when the user runs
@@ -55,7 +57,7 @@ use crate::settings::{Harness, Settings, Update};
 use crate::sync::lock;
 use call::{Answer, Reply, call};
 use gate::Gate;
-use input::input;
+use input::{MESSAGE_LIMIT, input};
 use journal::{Journal, days_ago, first_start};
 
 pub const CONTEXT_TURNS: usize = 10;
@@ -80,6 +82,9 @@ const MAX_FAILED_IN_A_ROW: u32 = 3;
 /// 25 seconds for a message of [`input::MESSAGE_LIMIT`] characters and 7 to 10 seconds for three
 /// statements, so a longer one does not fit.
 const FACTS_MESSAGE_LIMIT: usize = 500;
+
+/// What goes between the texts of the prompts of one call.
+const JOIN: &str = "\n\n";
 
 /// How long the thread waits and pauses; the tests make it short.
 #[derive(Clone, Copy, Debug)]
@@ -198,6 +203,8 @@ struct Queue {
 #[derive(Default)]
 struct Counts {
     live_sent: u64,
+    /// Calls made for live prompts: one for each group of prompts of a session.
+    live_calls: u64,
     live_stored: u64,
     live_failed: u64,
     /// Prompts the host may have processed and the agent does not know.
@@ -263,6 +270,11 @@ struct Inner {
     /// again when it ends (see `Erasing`): odd while one runs. A timed pause reads it before and
     /// as it is saved (see `pause_for_a_while`).
     erasure_phase: AtomicU64,
+    /// Keys of the prompts of a group the host refused: each goes in a call of its own, so one
+    /// prompt the host will not take costs that prompt only, and in as many calls as the group
+    /// had prompts. A key stays until its prompt leaves the queue, so a call of its own that
+    /// failed is made again of its own, and none outlives its prompt.
+    alone: Mutex<HashSet<u64>>,
     /// The agent's own stores, erased with the person (see `erase`); set once at start.
     own: OnceLock<OwnStores>,
     /// Tells the paired phones that everything was erased; set once at start (see `erase`).
@@ -465,6 +477,7 @@ impl Manager {
                 erased: Mutex::new(HashSet::new()),
                 erasures: AtomicU64::new(0),
                 erasure_phase: AtomicU64::new(0),
+                alone: Mutex::new(HashSet::new()),
                 own: OnceLock::new(),
                 phones: OnceLock::new(),
                 gear: OnceLock::new(),
@@ -1167,6 +1180,9 @@ enum Failure {
     Refused(String),
     /// The host refuses this prompt, and would refuse it again.
     Rejected(String),
+    /// The host refused a group of prompts, not knowing which one; they were given back and go
+    /// again one at a time.
+    Split,
 }
 
 #[derive(Clone, Copy)]
@@ -1255,6 +1271,7 @@ impl Inner {
             let mut queue = lock(&self.queue);
             queue.live.clear();
             queue.queued.clear();
+            lock(&self.alone).clear();
         }
         // Every prompt stored, also the scripts' prompts of a session nobody has typed in yet: a
         // person who types in it after the erasure brings them to be sent, and they were erased.
@@ -1390,6 +1407,7 @@ impl Inner {
             "live": {
                 "queued": queued,
                 "sent": counts.live_sent,
+                "calls": counts.live_calls,
                 "stored": counts.live_stored,
                 "failed": counts.live_failed,
             },
@@ -1415,25 +1433,58 @@ impl Inner {
         let _ = self.wake.wait_timeout(queue, self.timing.idle);
     }
 
-    /// The prompt to send next, live ones first. It stays in its queue until it is settled.
-    fn next(&self) -> Option<(Source, Prompt)> {
+    /// The prompts to send next, live ones first. They stay in their queue until they are settled.
+    ///
+    /// A live prompt comes with the live prompts of its session that wait behind it, oldest
+    /// first, as long as their texts joined by [`JOIN`] fit [`MESSAGE_LIMIT`]; one that does not
+    /// fit waits for the next call, and so do the ones behind it, so the order holds. A backfill
+    /// prompt goes alone.
+    fn next(&self) -> Option<(Source, Vec<Prompt>)> {
         let queue = lock(&self.queue);
-        if let Some(p) = queue.live.front() {
-            return Some((Source::Live, p.clone()));
+        if let Some(first) = queue.live.front() {
+            // A prompt of a refused group is the front of the queue before any prompt behind it
+            // that was in the group, so the front is the one to ask.
+            let solo = lock(&self.alone).contains(&first.key());
+            // What `send` leaves out (a prompt with no text) takes no room in the message.
+            let room = |text: &str, size: usize| match (text.trim().is_empty(), size) {
+                (true, _) => 0,
+                (false, 0) => text.chars().count(),
+                (false, _) => JOIN.len() + text.chars().count(),
+            };
+            let mut size = room(&first.text, 0);
+            let mut group = vec![first.clone()];
+            for p in queue
+                .live
+                .iter()
+                .skip(1)
+                .filter(|p| p.tool == first.tool && p.session == first.session)
+                .take_while(|_| !solo)
+            {
+                size += room(&p.text, size);
+                if size > MESSAGE_LIMIT {
+                    break;
+                }
+                group.push(p.clone());
+            }
+            return Some((Source::Live, group));
         }
         queue
             .backfill
             .as_ref()
             .and_then(VecDeque::front)
-            .map(|p| (Source::Backfill, p.clone()))
+            .map(|p| (Source::Backfill, vec![p.clone()]))
     }
 
-    fn remove(&self, source: Source, key: u64) {
+    fn remove(&self, source: Source, keys: &[u64]) {
         let mut queue = lock(&self.queue);
         match source {
             Source::Live => {
-                queue.live.pop_front();
-                queue.queued.remove(&key);
+                queue.live.retain(|p| !keys.contains(&p.key()));
+                let mut alone = lock(&self.alone);
+                for key in keys {
+                    queue.queued.remove(key);
+                    alone.remove(key);
+                }
             }
             Source::Backfill => {
                 if let Some(left) = queue.backfill.as_mut() {
@@ -1457,25 +1508,27 @@ impl Inner {
                 self.wait_for_work();
                 continue;
             }
-            let Some((source, prompt)) = self.next() else {
+            let Some((source, group)) = self.next() else {
                 self.wait_for_work();
                 continue;
             };
-            let key = prompt.key();
-            if !self.settings.collects(&prompt.tool) {
+            // The prompts of a group share a tool and a session; the first names the group.
+            let key = group[0].key();
+            let keys: Vec<u64> = group.iter().map(Prompt::key).collect();
+            if !self.settings.collects(&group[0].tool) {
                 // Collection went off while it waited; see the module doc.
-                self.remove(source, key);
+                self.remove(source, &keys);
                 if source == Source::Backfill {
                     self.stop_backfill("collection is off");
                 }
                 continue;
             }
-            match self.send(&connection, &prompt) {
-                Ok(done) => {
+            match self.send(&connection, &group) {
+                Ok((done, sent)) => {
                     strikes.remove(&key);
                     failed_in_a_row = 0;
-                    self.remove(source, key);
-                    self.settled(source, done);
+                    self.remove(source, &keys);
+                    self.settled(source, done, sent);
                 }
                 Err(Failure::Unavailable(reason)) => {
                     self.note_error(&reason);
@@ -1484,15 +1537,15 @@ impl Inner {
                             let strike = strikes.entry(key).or_default();
                             *strike += 1;
                             if *strike >= MAX_STRIKES {
-                                // Left for the next start, which queues it again.
+                                // Left for the next start, which queues them again.
                                 strikes.remove(&key);
-                                self.remove(source, key);
-                                lock(&self.counts).live_failed += 1;
+                                self.remove(source, &keys);
+                                lock(&self.counts).live_failed += keys.len() as u64;
                             }
                         }
                         Source::Backfill => {
                             // The rest of a backfill would fail the same way: stop it after a few.
-                            self.remove(source, key);
+                            self.remove(source, &keys);
                             failed_in_a_row += 1;
                             lock(&self.counts).backfill.failed += 1;
                             if failed_in_a_row >= MAX_FAILED_IN_A_ROW {
@@ -1504,6 +1557,7 @@ impl Inner {
                     // A pause after a failure is for the host to recover: nothing cuts it short.
                     std::thread::sleep(self.timing.failed);
                 }
+                Err(Failure::Split) => {}
                 Err(Failure::Refused(reason)) => {
                     self.note_error(&reason);
                     if source == Source::Backfill {
@@ -1515,12 +1569,12 @@ impl Inner {
                     // The mark stays: the host refused this prompt as such. A host that refuses
                     // every prompt (a changed schema) is stopped after a few, not drained.
                     self.note_error(&reason);
-                    self.remove(source, key);
+                    self.remove(source, &keys);
                     failed_in_a_row += 1;
                     {
                         let mut counts = lock(&self.counts);
                         match source {
-                            Source::Live => counts.live_failed += 1,
+                            Source::Live => counts.live_failed += keys.len() as u64,
                             Source::Backfill => counts.backfill.failed += 1,
                         }
                         self.finish_backfill(source, &mut counts);
@@ -1544,13 +1598,14 @@ impl Inner {
         counts.backfill.error = Some(reason.to_owned());
     }
 
-    fn settled(&self, source: Source, done: Done) {
+    /// A call that took `sent` prompts is over: each of them counts, the call counts once.
+    fn settled(&self, source: Source, done: Done, sent: u64) {
         let mut counts = lock(&self.counts);
         let (stored, added) = match done {
             Done::Stored { added } => (true, added),
             Done::Nothing => (false, 0),
             Done::Unsure => {
-                counts.unsure += 1;
+                counts.unsure += sent;
                 (false, 0)
             }
             Done::Skipped => {
@@ -1561,8 +1616,9 @@ impl Inner {
         counts.added += added;
         match source {
             Source::Live => {
-                counts.live_sent += 1;
-                counts.live_stored += u64::from(stored);
+                counts.live_sent += sent;
+                counts.live_calls += 1;
+                counts.live_stored += sent * u64::from(stored);
             }
             Source::Backfill => {
                 counts.backfill.sent += 1;
@@ -1603,55 +1659,87 @@ impl Inner {
             .collect()
     }
 
-    /// One prompt: its context is read, it is marked in the journal, and then up to [`ATTEMPTS`]
-    /// calls are made.
-    fn send(&self, connection: &Connection, prompt: &Prompt) -> Result<Done, Failure> {
-        if prompt.text.trim().is_empty() {
-            return Ok(Done::Skipped);
-        }
+    /// The prompts of one group (one tool and session, see `next`): the context before the first
+    /// is read, each is marked in the journal, and then one call with their texts joined carries
+    /// them all, up to [`ATTEMPTS`] times. Returns how the call ended and how many prompts it
+    /// took; a prompt with no text, or one sent before, is left out of it.
+    fn send(&self, connection: &Connection, group: &[Prompt]) -> Result<(Done, u64), Failure> {
+        let fresh: Vec<&Prompt> = {
+            let journal = lock(&self.journal);
+            group
+                .iter()
+                .filter(|p| !p.text.trim().is_empty() && !journal.is_done(p.key()))
+                .collect()
+        };
+        let Some(first) = fresh.first() else {
+            return Ok((Done::Skipped, 0));
+        };
         // A chat conversation that was deleted while its message waited: nothing to send.
-        if prompt.tool == crate::chat::SOURCE
+        if first.tool == crate::chat::SOURCE
             && FileSink::new(&self.data_dir)
-                .read_session(&prompt.tool, &prompt.session)
+                .read_session(&first.tool, &first.session)
                 .map_err(|e| Failure::Unavailable(format!("cannot read the records: {e}")))?
                 .is_empty()
         {
-            return Ok(Done::Skipped);
+            return Ok((Done::Skipped, 0));
         }
-        // Before the mark: a prompt whose context cannot be read is not sent without it.
+        // Before the marks: a prompt whose context cannot be read is not sent without it.
         // The whole session is read and cleaned before the last turns are taken, so a window never
         // opens in the middle of an answer to a prompt that was refused.
         let mut before = FileSink::new(&self.data_dir)
-            .turns_before(&prompt.tool, &prompt.session, &prompt.time, usize::MAX)
+            .turns_before(&first.tool, &first.session, &first.time, usize::MAX)
             .map_err(|e| Failure::Unavailable(format!("cannot read the records: {e}")))?;
         before = self.without_refused(before);
         before.drain(..before.len().saturating_sub(CONTEXT_TURNS));
-        let key = prompt.key();
-        match lock(&self.journal).begin(key) {
-            Ok(true) => {}
-            // Sent already, by the other queue or before a restart.
-            Ok(false) => return Ok(Done::Skipped),
-            Err(e) => {
-                return Err(Failure::Unavailable(format!(
-                    "cannot write the journal: {e}"
-                )));
+        let mut marked: Vec<&Prompt> = Vec::new();
+        for prompt in fresh {
+            match lock(&self.journal).begin(prompt.key()) {
+                Ok(true) => marked.push(prompt),
+                // Sent already, by the other queue or before a restart.
+                Ok(false) => {}
+                Err(e) => {
+                    for done in &marked {
+                        self.take_back(done.key());
+                    }
+                    return Err(Failure::Unavailable(format!(
+                        "cannot write the journal: {e}"
+                    )));
+                }
             }
         }
-        let (message, conversation) = input(&prompt.text, &before);
+        if marked.is_empty() {
+            return Ok((Done::Skipped, 0));
+        }
+        let keys: Vec<u64> = marked.iter().map(|p| p.key()).collect();
+        let sent = keys.len() as u64;
+        let joined = marked
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join(JOIN);
+        let (message, conversation) = input(&joined, &before);
         let body = json!({ "message": message, "conversation": conversation }).to_string();
+        let back = |keys: &[u64]| keys.iter().for_each(|key| self.take_back(*key));
         match self.call_again(connection, &body, Wait::Background) {
-            Reply::Answered(Answer::Stored { added }) => Ok(Done::Stored { added }),
-            Reply::Answered(Answer::Nothing) => Ok(Done::Nothing),
+            Reply::Answered(Answer::Stored { added }) => Ok((Done::Stored { added }, sent)),
+            Reply::Answered(Answer::Nothing) => Ok((Done::Nothing, sent)),
             // A call that may have run is not sent again.
-            Reply::MaybeProcessed => Ok(Done::Unsure),
+            Reply::MaybeProcessed => Ok((Done::Unsure, sent)),
             Reply::HostRefused(reason) => {
-                self.take_back(key);
+                back(&keys);
                 Err(Failure::Refused(reason))
+            }
+            // One prompt of the group may be the one the host will not take: each goes again in
+            // a call of its own, and a prompt refused alone is dropped as before.
+            Reply::PromptRefused(_) if keys.len() > 1 => {
+                back(&keys);
+                lock(&self.alone).extend(keys.iter().copied());
+                Err(Failure::Split)
             }
             Reply::PromptRefused(reason) => Err(Failure::Rejected(reason)),
             Reply::Answered(Answer::Failed(reason) | Answer::GaveUp(reason))
             | Reply::NotDelivered(reason) => {
-                self.take_back(key);
+                back(&keys);
                 Err(Failure::Unavailable(reason))
             }
         }
@@ -1972,6 +2060,61 @@ mod tests {
         let journal = lock(&inner.journal);
         assert!(journal.is_done(key));
         assert!(!journal.sent.contains(&key));
+    }
+
+    fn queued(inner: &Inner, at: usize, text: &str) -> Prompt {
+        let mut p = prompt();
+        p.time = format!("2099-01-01T00:00:0{at}Z");
+        p.text = text.into();
+        inner.enqueue(p.clone());
+        p
+    }
+
+    fn group_of(inner: &Inner) -> Vec<String> {
+        let (_, group) = inner.next().unwrap();
+        group.into_iter().map(|p| p.text).collect()
+    }
+
+    #[test]
+    fn a_prompt_of_a_refused_group_is_not_joined_to_a_newer_one_while_it_waits() {
+        let manager = manager("solo");
+        let inner = &manager.inner;
+        let text = "x".repeat(1_500);
+        let (one, two) = (
+            queued(inner, 1, &text),
+            queued(inner, 2, &format!("{text}y")),
+        );
+        // Does not fit the group of the two, so it waits behind them.
+        queued(inner, 3, &format!("{text}z"));
+        assert_eq!(group_of(inner).len(), 2);
+
+        // The host refused the group of two; the first went alone and was sent.
+        lock(&inner.alone).extend([one.key(), two.key()]);
+        inner.remove(Source::Live, &[one.key()]);
+
+        // The second one failed a round and is still the front: the newer prompt that waits
+        // behind it, and fits beside it, is not joined to it.
+        assert_eq!(group_of(inner), std::slice::from_ref(&two.text));
+        assert_eq!(group_of(inner), [two.text], "asking does not consume it");
+    }
+
+    #[test]
+    fn the_key_of_a_refused_prompt_goes_when_the_prompt_leaves_the_queue_and_at_an_erasure() {
+        let manager = manager("alone-pruned");
+        let inner = &manager.inner;
+        let (one, two) = (queued(inner, 1, "one"), queued(inner, 2, "two"));
+        lock(&inner.alone).extend([one.key(), two.key()]);
+        inner.remove(Source::Live, &[one.key()]);
+        inner.remove(Source::Live, &[two.key()]);
+        assert!(lock(&inner.alone).is_empty());
+        // The same prompts typed again are new ones: they join a group.
+        queued(inner, 1, "one");
+        queued(inner, 2, "two");
+        assert_eq!(group_of(inner), ["one", "two"]);
+
+        lock(&inner.alone).extend([one.key(), two.key()]);
+        inner.forget_unsent();
+        assert!(lock(&inner.alone).is_empty());
     }
 
     #[test]
