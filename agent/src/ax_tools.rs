@@ -102,12 +102,13 @@ fn switched_off(what: &str) -> String {
 }
 
 /// The [`Permit`] of the settings' lists `reads`. Chrome and Safari are judged by the tab that
-/// `open_tab` gives for the front window of the browser, with the rule of the window reads; any
-/// other app by its own switch, and by the title of the window when it has typed chats.
+/// `open_tab` gives for the window titled as asked, or for the front window of the browser when
+/// no window is named, with the rule of the window reads; any other app by its own switch, and by
+/// the title of the window when it has typed chats.
 pub fn permit<R, T>(reads: R, open_tab: T) -> Permit
 where
     R: Reads + Send + Sync + 'static,
-    T: Fn(Browser) -> TabRead + Send + Sync + 'static,
+    T: Fn(Browser, Option<&str>) -> TabRead + Send + Sync + 'static,
 {
     Arc::new(move |app, window| {
         let Some(browser) = Browser::from_bundle_id(&app.bundle_id) else {
@@ -138,7 +139,7 @@ where
             };
         };
         let label = browser.label();
-        match open_tab(browser) {
+        match open_tab(browser, window) {
             TabRead::Tab(mut tab) => {
                 tab.private = crate::browser_tabs::in_private_window(
                     browser,
@@ -590,7 +591,7 @@ impl<B: Backend> Reader<B> {
     /// The titles of the tabs of the window of the app `pid` that may not be read, which are
     /// taken out of what a read gives. A permit that now refuses (the tabs cannot be read this
     /// time) refuses the read: it is never read unfiltered.
-    fn hidden(&self, pid: i32) -> Result<Vec<String>, String> {
+    fn hidden(&self, pid: i32, window: &str) -> Result<Vec<String>, String> {
         let Some(permit) = self.permit.as_ref() else {
             return Ok(Vec::new());
         };
@@ -598,7 +599,7 @@ impl<B: Backend> Reader<B> {
             .apps()
             .iter()
             .find(|app| app.pid == pid)
-            .map_or(Ok(Vec::new()), |app| permit(app, None))
+            .map_or(Ok(Vec::new()), |app| permit(app, Some(window)))
     }
 
     /// The refusal for the window titled `window` of the app `pid` when the app is switched off or
@@ -797,7 +798,7 @@ impl<B: Backend> Reader<B> {
                 self.permitted_window_of(app)?
             }
         };
-        let hidden = self.hidden(pid)?;
+        let hidden = self.hidden(pid, &window)?;
         self.backend.prepare(pid);
         self.registry.begin();
         let mut walk = Walk {
@@ -1939,7 +1940,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        reader(fake).permitting(permit(allowed, |_| TabRead::Unavailable))
+        reader(fake).permitting(permit(allowed, |_, _| TabRead::Unavailable))
     }
 
     /// Slack with two windows, "Alex" in front and "Yehor", each with a button "Send".
@@ -1964,7 +1965,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        permit(allowed, |_| TabRead::Unavailable)
+        permit(allowed, |_, _| TabRead::Unavailable)
     }
 
     /// An application with a window titled "Telegram" whose header names the open chat.
@@ -1987,7 +1988,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        permit(allowed, |_| TabRead::Unavailable)
+        permit(allowed, |_, _| TabRead::Unavailable)
     }
 
     #[test]
@@ -2127,6 +2128,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_window_of_a_browser_is_judged_by_its_own_tab() {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let front = fake.add("AXWindow", "Docs", vec![page]);
+        let notes = fake.add("AXStaticText", "Meeting notes", vec![]);
+        let allowed_behind = fake.add("AXWindow", "Notes", vec![notes]);
+        let secret = fake.add("AXStaticText", "Secret plans", vec![]);
+        let off_behind = fake.add("AXWindow", "Plans", vec![secret]);
+        fake.windows
+            .insert(20, vec![front, allowed_behind, off_behind]);
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        let open_tab = |_: Browser, window: Option<&str>| {
+            let url = match window {
+                Some("Plans") => "https://off.example/plans",
+                Some("Notes") => "https://notes.example/today",
+                _ => "https://on.example/docs",
+            };
+            TabRead::Tab(crate::screen::Tab {
+                title: window.unwrap_or("Docs").to_owned(),
+                url: url.to_owned(),
+                private: false,
+                others: Vec::new(),
+            })
+        };
+        let mut reader = reader(fake).permitting(permit(allowed, open_tab));
+        let listed = reader.run(Job::Apps { app: None }).unwrap();
+        assert!(listed.contains("\"Docs\""), "{listed}");
+        assert!(listed.contains("\"Notes\""), "{listed}");
+        assert!(!listed.contains("Plans"), "{listed}");
+        let notes_ref = listed
+            .lines()
+            .find(|line| line.contains("\"Notes\""))
+            .and_then(|line| line.split(['[', ']']).nth(1))
+            .unwrap()
+            .to_owned();
+        let read = reader
+            .run(Job::Read {
+                target: Target::Ref(notes_ref),
+                depth: 8,
+            })
+            .unwrap();
+        assert!(read.contains("Meeting notes"), "{read}");
+        assert_eq!(
+            reader.refused(20, "Plans").unwrap_err(),
+            switched_off("off.example")
+        );
+    }
+
     fn chrome() -> Fake {
         let mut fake = Fake::new();
         fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
@@ -2164,7 +2219,7 @@ mod tests {
                 ],
             })
         };
-        let mut reader = reader(fake).permitting(permit(allowed, move |_| open_tab()));
+        let mut reader = reader(fake).permitting(permit(allowed, move |_, _| open_tab()));
         let text = reader
             .run(Job::Read {
                 target: Target::Front,
@@ -2198,7 +2253,7 @@ mod tests {
                 others: vec![(title.to_owned(), "https://off.example/plans".to_owned())],
             })
         };
-        let mut reader = reader(fake).permitting(permit(allowed, move |_| open_tab()));
+        let mut reader = reader(fake).permitting(permit(allowed, move |_, _| open_tab()));
         let text = reader
             .run(Job::Read {
                 target: Target::Front,
@@ -2216,11 +2271,12 @@ mod tests {
         let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
         let window = fake.add("AXWindow", "Docs", vec![page]);
         fake.windows.insert(20, vec![window]);
-        // The permit answers the check of the window, then refuses the listing of the tabs.
+        // The permit answers the checks of the app and of its window, then refuses the listing
+        // of the tabs.
         let calls = std::sync::atomic::AtomicUsize::new(0);
-        let permit: Permit = Arc::new(move |_app, window| {
+        let permit: Permit = Arc::new(move |_app, _window| {
             let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if window.is_none() && call > 0 {
+            if call >= 2 {
                 Err("the tabs cannot be listed".to_owned())
             } else {
                 Ok(Vec::new())
@@ -2242,7 +2298,7 @@ mod tests {
                 &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
             )
             .unwrap();
-        reader(chrome()).permitting(permit(allowed, move |_| open_tab()))
+        reader(chrome()).permitting(permit(allowed, move |_, _| open_tab()))
     }
 
     type Case = (fn() -> TabRead, &'static str);
@@ -2258,7 +2314,7 @@ mod tests {
 
     #[test]
     fn a_safari_private_window_is_refused_by_its_title() {
-        let check = permit(crate::allowed::Allowed::default(), |_| {
+        let check = permit(crate::allowed::Allowed::default(), |_, _| {
             tab("https://on.example/page", false)
         });
         let safari = AppInfo {

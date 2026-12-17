@@ -59,6 +59,8 @@ const NOT_RUNNING: &str = "not-running";
 const NO_WINDOW: &str = "no-window";
 /// What the script answers for a window that was read.
 const WINDOW: &str = "window";
+/// What opens the answer of [`Browser::names_script`].
+const WINDOWS: &str = "windows";
 /// The system's error number for "not allowed to send Apple events".
 const NOT_ALLOWED_CODE: &str = "-1743";
 /// The numbers of the errors that say a window or a tab is not there ("can't get", "invalid
@@ -120,6 +122,31 @@ impl Browser {
     /// The script that reads the open tab of the front window, and the title and the address of
     /// each of its tabs.
     fn tab_script(self) -> String {
+        self.tab_script_of("front window")
+    }
+
+    /// The script that lists the name of each window, front first: the name is the title of its
+    /// open tab.
+    fn names_script(self) -> String {
+        let id = self.bundle_id();
+        format!(
+            r#"if application id "{id}" is not running then return "{NOT_RUNNING}"
+tell application id "{id}"
+    set out to ""
+    repeat with w in windows
+        try
+            set out to out & (name of w) & (character id 30)
+        on error
+            set out to out & (character id 30)
+        end try
+    end repeat
+    return "{WINDOWS}" & (character id 31) & out
+end tell"#
+        )
+    }
+
+    /// [`Self::tab_script`] for the window `window` names: `front window`, or `window <n>`.
+    fn tab_script_of(self, window: &str) -> String {
         let id = self.bundle_id();
         // Chrome says the mode of a window ("normal" or "incognito"); Safari has no such property.
         let (mode, title, url, tab_title) = match self {
@@ -141,7 +168,7 @@ impl Browser {
 tell application id "{id}"
     try
         if (count of windows) is 0 then return "{NO_WINDOW}"
-        set w to front window
+        set w to {window}
         set sep to (character id 31)
         -- Up to {MAX_TABS} tabs, each title and address cut to {MAX_TAB_CHARS} characters: the
         -- start of a title still finds it in the text, and the start of an address names its site.
@@ -430,12 +457,98 @@ impl std::fmt::Debug for TabRead {
 /// asked once more, when there is time left.
 #[must_use]
 pub fn read_tab(runner: &dyn ScriptRunner, browser: Browser, deadline: Instant) -> TabRead {
-    let script = browser.tab_script();
+    read_script(runner, &browser.tab_script(), deadline)
+}
+
+/// Whether the window that Accessibility titles `title` is the browser's window named `name`:
+/// Chrome puts its own name after the page's, and a private window of Safari its mode.
+#[must_use]
+pub fn names_window(browser: Browser, title: &str, name: &str) -> bool {
+    match browser {
+        Browser::Chrome => title == name || title.strip_suffix(" - Google Chrome") == Some(name),
+        Browser::Safari => {
+            title == name
+                || title
+                    .strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix(", "))
+                    .is_some_and(|mode| !mode.is_empty())
+        }
+    }
+}
+
+/// The open tab of the window of `browser` that Accessibility titles `window`, or of its front
+/// window with no title; each call to the browser gets `limit`. A window that is not in front is
+/// found among the browser's windows by its name and then asked by its number, so no title ever
+/// goes into a script, and its name is asked again after the tab. One that no window names, or
+/// that two name, or that moved meanwhile, is not known: `Unavailable`.
+#[must_use]
+pub fn read_tab_of(
+    runner: &dyn ScriptRunner,
+    browser: Browser,
+    window: Option<&str>,
+    limit: Duration,
+) -> TabRead {
+    let front = read_tab(runner, browser, Instant::now() + limit);
+    let Some(title) = window else {
+        return front;
+    };
+    match &front {
+        TabRead::Tab(tab) if names_window(browser, title, &tab.title) => return front,
+        TabRead::Tab(_) => {}
+        _ => return front,
+    }
+    let at = match window_named(runner, browser, title, limit) {
+        Ok(at) => at,
+        Err(read) => return read,
+    };
+    let script = browser.tab_script_of(&format!("window {}", at + 1));
+    let read = read_script(runner, &script, Instant::now() + limit);
+    // The windows may have moved between the calls: the window of that number must still be the
+    // one named. A window's name is not always its open tab's title (a page that counts unread
+    // messages in both may count them apart), so it is the name that is asked again.
+    match (read, window_named(runner, browser, title, limit)) {
+        (TabRead::Tab(tab), Ok(again)) if again == at => TabRead::Tab(tab),
+        (TabRead::Tab(_), _) => TabRead::Unavailable,
+        (other, _) => other,
+    }
+}
+
+/// The number, from 0 for the front, of the one window of `browser` that Accessibility titles
+/// `title`; the answer to give when there is not exactly one.
+fn window_named(
+    runner: &dyn ScriptRunner,
+    browser: Browser,
+    title: &str,
+    limit: Duration,
+) -> Result<usize, TabRead> {
+    let names = match runner.run(&browser.names_script(), limit) {
+        Answer::Text(text) => match text.split_once(FIELD) {
+            Some((WINDOWS, names)) => names.split(TAB).map(str::to_owned).collect::<Vec<_>>(),
+            _ => return Err(TabRead::Unavailable),
+        },
+        Answer::NotAllowed => return Err(TabRead::NotAllowed),
+        Answer::Unavailable => return Err(TabRead::Unavailable),
+    };
+    let found: Vec<usize> = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| !name.is_empty() && names_window(browser, title, name))
+        .map(|(at, _)| at)
+        .collect();
+    match found[..] {
+        [at] => Ok(at),
+        _ => Err(TabRead::Unavailable),
+    }
+}
+
+/// What `script` answers of a tab, asked before `deadline`. An empty answer is asked once more,
+/// when there is time left.
+fn read_script(runner: &dyn ScriptRunner, script: &str, deadline: Instant) -> TabRead {
     for _ in 0..2 {
         let Some(limit) = budget(deadline) else {
             return TabRead::Unavailable;
         };
-        match runner.run(&script, limit) {
+        match runner.run(script, limit) {
             Answer::Text(text) if text.is_empty() => {}
             Answer::Text(text) => return parse_tab(&text),
             Answer::NotAllowed => return TabRead::NotAllowed,
@@ -599,6 +712,98 @@ mod tests {
 
     fn window(mode: &str, title: &str, url: &str) -> String {
         format!("window\u{1f}{mode}\u{1f}{title}\u{1f}{url}")
+    }
+
+    #[test]
+    fn a_window_is_known_by_its_name_as_each_browser_titles_it() {
+        assert!(names_window(Browser::Safari, "Docs", "Docs"));
+        assert!(names_window(
+            Browser::Safari,
+            "Docs, Private Browsing",
+            "Docs"
+        ));
+        assert!(!names_window(Browser::Safari, "Docs, ", "Docs"));
+        assert!(names_window(
+            Browser::Chrome,
+            "Docs - Google Chrome",
+            "Docs"
+        ));
+        assert!(names_window(Browser::Chrome, "Docs", "Docs"));
+        assert!(!names_window(
+            Browser::Chrome,
+            "Plans - Google Chrome",
+            "Docs"
+        ));
+    }
+
+    #[test]
+    fn a_window_behind_is_asked_by_its_number_and_must_still_be_that_window() {
+        let limit = Duration::from_secs(5);
+        let names =
+            |list: &[&str]| Answer::Text(format!("windows\u{1f}{}\u{1e}", list.join("\u{1e}")));
+        // The front window is the one asked for: one call.
+        let front = Fake::new(vec![Answer::Text(window(
+            "normal",
+            "Docs",
+            "https://on.example/",
+        ))]);
+        let TabRead::Tab(tab) =
+            read_tab_of(&front, Browser::Chrome, Some("Docs - Google Chrome"), limit)
+        else {
+            panic!("no tab");
+        };
+        assert_eq!(
+            (tab.url.as_str(), front.calls()),
+            ("https://on.example/", 1)
+        );
+        // A window behind: the names, that window by its number, and the names again. Its name
+        // need not be its tab's title.
+        let behind = Fake::new(vec![
+            Answer::Text(window("normal", "Docs", "https://on.example/")),
+            names(&["Docs", "(3) Plans"]),
+            Answer::Text(window("normal", "(5) Plans", "https://off.example/")),
+            names(&["Docs", "(3) Plans"]),
+        ]);
+        let TabRead::Tab(tab) = read_tab_of(
+            &behind,
+            Browser::Chrome,
+            Some("(3) Plans - Google Chrome"),
+            limit,
+        ) else {
+            panic!("no tab");
+        };
+        assert_eq!(
+            (tab.url.as_str(), behind.calls()),
+            ("https://off.example/", 4)
+        );
+        // Two windows of that name, none, or a window that moved between the calls: not known.
+        for answers in [
+            vec![
+                Answer::Text(window("normal", "Docs", "https://on.example/")),
+                names(&["Plans", "Plans"]),
+            ],
+            vec![
+                Answer::Text(window("normal", "Docs", "https://on.example/")),
+                names(&["Docs"]),
+            ],
+            vec![
+                Answer::Text(window("normal", "Docs", "https://on.example/")),
+                names(&["Docs", "Plans"]),
+                Answer::Text(window("normal", "Plans", "https://off.example/")),
+                names(&["Plans", "Docs"]),
+            ],
+        ] {
+            let runner = Fake::new(answers);
+            assert_eq!(
+                read_tab_of(
+                    &runner,
+                    Browser::Chrome,
+                    Some("Plans - Google Chrome"),
+                    limit
+                ),
+                TabRead::Unavailable
+            );
+        }
     }
 
     #[test]
