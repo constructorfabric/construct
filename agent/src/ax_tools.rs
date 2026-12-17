@@ -26,6 +26,8 @@
 //!   with typed chats is listed with, and read in, only the windows whose title holds one of them,
 //!   by the rule the window reads use. Chrome and Safari are judged by the website of the open tab
 //!   of their front window, by the same rule; a tab that cannot be read is not read ([`permit`]).
+//!   Only that front window is listed and read: the browser names the tab of no other window, so
+//!   any other window of theirs is refused, a ref of one that went behind another too.
 //!
 //! A ref is `e<generation>.<number>`. Each listing and each read opens a new generation and hands
 //! out refs of it; the last [`KEEP_GENERATIONS`] are kept, so the refs of one window stay good
@@ -582,9 +584,28 @@ impl<B: Backend> Reader<B> {
     /// The refusal for `app`, or for its window titled `window`, when the person does not let the
     /// tools use it.
     fn refusal(&self, app: &AppInfo, window: Option<&str>) -> Option<String> {
-        self.permit
-            .as_ref()
-            .and_then(|permit| permit(app, window).err())
+        let permit = self.permit.as_ref()?;
+        // Chrome and Safari are judged by the tab of their front window, the only one the browser
+        // names: any other window of theirs could show a website that is switched off.
+        if let (Some(browser), Some(window)) = (Browser::from_bundle_id(&app.bundle_id), window)
+            && !self.is_front_window(app.pid, window)
+        {
+            return Some(format!(
+                "Construct reads only the window of {} in front: bring this window to the front to read it",
+                browser.label()
+            ));
+        }
+        permit(app, window).err()
+    }
+
+    /// Whether the window titled `title` is the window the app `pid` has in front.
+    fn is_front_window(&self, pid: i32, title: &str) -> bool {
+        self.backend
+            .front_window(pid)
+            .ok()
+            .flatten()
+            .and_then(|front| self.backend.title(&front).ok())
+            .is_some_and(|front| front == title)
     }
 
     /// The titles of the tabs of the window of the app `pid` that may not be read, which are
@@ -759,9 +780,18 @@ impl<B: Backend> Reader<B> {
             body.push_str(&line);
         }
         if left_out > 0 {
-            body.push_str(
-                "  (other windows are not listed: Construct reads only the chats typed for this app)\n",
-            );
+            match Browser::from_bundle_id(&app.bundle_id) {
+                Some(browser) => {
+                    let _ = writeln!(
+                        body,
+                        "  (other windows are not listed: Construct reads only the window of {} in front)",
+                        browser.label()
+                    );
+                }
+                None => body.push_str(
+                    "  (other windows are not listed: Construct reads only the chats typed for this app)\n",
+                ),
+            }
         }
         false
     }
@@ -2134,6 +2164,48 @@ mod tests {
         let window = fake.add("AXWindow", "Docs", vec![page]);
         fake.windows.insert(20, vec![window]);
         fake
+    }
+
+    #[test]
+    fn only_the_front_window_of_a_browser_is_listed_and_read() {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let front = fake.add("AXWindow", "Docs", vec![page]);
+        let secret = fake.add("AXStaticText", "Secret plans", vec![]);
+        let back = fake.add("AXWindow", "Plans", vec![secret]);
+        fake.windows.insert(20, vec![front, back]);
+        let open_tab = || {
+            TabRead::Tab(crate::screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: Vec::new(),
+            })
+        };
+        let mut reader = reader(fake)
+            .permitting(permit(crate::allowed::Allowed::default(), move |_| {
+                open_tab()
+            }));
+        let listed = reader.run(Job::Apps { app: None }).unwrap();
+        assert!(listed.contains("\"Docs\""), "{listed}");
+        assert!(!listed.contains("Plans"), "{listed}");
+        assert!(
+            listed.contains("reads only the window of Chrome in front"),
+            "{listed}"
+        );
+        // The window listed while in front goes behind another: a read by its ref is refused.
+        reader.backend.windows.insert(20, vec![back, front]);
+        let refused = reader
+            .run(Job::Read {
+                target: Target::Ref("e1.1".to_owned()),
+                depth: 8,
+            })
+            .unwrap_err();
+        assert!(
+            refused.contains("only the window of Chrome in front"),
+            "{refused}"
+        );
     }
 
     #[test]
