@@ -19,13 +19,9 @@ gears:
       cors_enabled: false
       auth_disabled: false
       defaults:
-        # A bound for the public feedback route, above a body with every field
-        # at its longest, the text (MAX_TEXT_CHARS) and the name (MAX_NAME_CHARS) of characters that
-        # are each escaped as a surrogate pair, 122,455 bytes; the test
-        # the_largest_valid_feedback_is_within_the_limit posts it. A body padded with JSON
-        # whitespace, or a name padded with spaces (trimmed before it is counted), can exceed the
-        # limit and is refused.
-        body_limit_bytes: 131072
+        # A feedback takes at most about 60 KiB of text and a screenshot of 10 MiB, which is 13,981,016 characters in
+        # base64: 16 MiB holds both; the handler checks the screenshot's size itself.
+        body_limit_bytes: 16777216
   # The embedded types registry keeps its entities in the same database.
   types-registry:
     database:

@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const DEFAULT_DATABASE_URL: &str = "postgres://feedback:feedback@127.0.0.1:5432/feedback";
-const TOKEN: &str = "test-token";
+pub const TOKEN: &str = "test-token";
 
 pub fn database_url() -> String {
     std::env::var("FEEDBACK_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.to_owned())
@@ -30,6 +30,11 @@ pub struct Service {
 impl Service {
     /// Starts the service with `home` as its home directory, and waits until it is ready.
     pub fn start(home: &TempDir) -> Self {
+        Self::start_with(home, &[])
+    }
+
+    /// Like `start`, with more environment overrides of the configuration.
+    pub fn start_with(home: &TempDir, overrides: &[(&str, &str)]) -> Self {
         let turn = ONE_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -50,6 +55,7 @@ impl Service {
             )
             .env("APP__DATABASE__SERVERS__PG__DSN", database_url())
             .env("APP__SERVER__HOME_DIR", &home.0)
+            .envs(overrides.iter().copied())
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
