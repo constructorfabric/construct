@@ -1749,6 +1749,43 @@ async fn a_record_of_another_place_about_other_work_releases_the_request_at_once
 }
 
 #[tokio::test]
+async fn a_held_request_answered_later_in_the_same_call_is_closed_whatever_the_order_of_the_verdicts()
+ {
+    for moved_first in [true, false] {
+        let rig = Rig::new();
+        let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+        rig.suggest.offer_window(&window(
+            "Finder",
+            "Documents",
+            2,
+            "Documents\nRecents\nDownloads",
+        ));
+        rig.suggest.offer_window(&window(
+            "TextEdit",
+            "reply to Anna.txt",
+            1,
+            "Anna, here are the Q3 numbers you asked for.",
+        ));
+        let moved = json!({ "id": id, "by": 0, "verdict": "moved_on" });
+        let done = json!({ "id": id, "by": 1, "verdict": "done" });
+        let verdicts = if moved_first {
+            json!([moved, done])
+        } else {
+            json!([done, moved])
+        };
+        rig.fake.says(&json!({ "done": verdicts }));
+        let outcome = rig.suggest.pass().await;
+        assert_eq!(
+            (outcome.closed, outcome.released),
+            (1, 0),
+            "moved_on first: {moved_first}"
+        );
+        assert!(rig.suggest.store().open_ones().is_empty(), "{moved_first}");
+        assert!(rig.suggest.store().held_ones().is_empty(), "{moved_first}");
+    }
+}
+
+#[tokio::test]
 async fn a_record_of_the_same_place_or_an_earlier_one_or_a_different_word_releases_nothing() {
     let rig = Rig::new();
     // The finder's quote is not the words from the screen (a sentence of its own), so a text
