@@ -1081,6 +1081,24 @@ fn the_rest_of_a_refused_group_goes_one_prompt_at_a_time() {
 }
 
 #[test]
+fn a_refused_group_behind_a_prompt_with_no_text_still_goes_one_prompt_at_a_time() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    // The group, then its first prompt alone.
+    host.answer(422, "{}");
+    host.answer(422, "{}");
+    let manage = stand.manager();
+    queue_together(&stand, &manage, &[("c", ""), ("c", "bad"), ("c", "good")]);
+    stand.link.set(host.connection());
+    manage.spawn();
+
+    wait_for("the rest", || manage.status()["live"]["sent"] == 1);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(host.messages(), ["bad\n\ngood", "bad", "good"]);
+    assert_eq!(manage.status()["live"]["failed"], 1);
+}
+
+#[test]
 fn a_prompt_with_no_text_in_the_middle_of_a_group_takes_no_room_either() {
     let stand = Stand::new();
     let host = FakeHost::start();

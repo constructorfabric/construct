@@ -1442,9 +1442,10 @@ impl Inner {
     fn next(&self) -> Option<(Source, Vec<Prompt>)> {
         let queue = lock(&self.queue);
         if let Some(first) = queue.live.front() {
-            // A prompt of a refused group is the front of the queue before any prompt behind it
-            // that was in the group, so the front is the one to ask.
-            let solo = lock(&self.alone).contains(&first.key());
+            // A prompt of a refused group goes alone, and a group ends before it: the front may be
+            // a prompt `send` leaves out (no text, or sent already), which is not in `alone`.
+            let alone = lock(&self.alone);
+            let solo = alone.contains(&first.key());
             // What `send` leaves out (a prompt with no text) takes no room in the message.
             let room = |text: &str, size: usize| match (text.trim().is_empty(), size) {
                 (true, _) => 0,
@@ -1458,7 +1459,7 @@ impl Inner {
                 .iter()
                 .skip(1)
                 .filter(|p| p.tool == first.tool && p.session == first.session)
-                .take_while(|_| !solo)
+                .take_while(|p| !solo && !alone.contains(&p.key()))
             {
                 size += room(&p.text, size);
                 if size > MESSAGE_LIMIT {
