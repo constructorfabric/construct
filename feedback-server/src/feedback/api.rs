@@ -1,7 +1,7 @@
 //! The routes of the feedback: `POST /feedback/v1/feedback`, which the apps send their feedback to
-//! (public: the apps send feedback before anyone signs in), and
-//! `GET /feedback/v1/feedback/{id}/screenshot`, which gives back the screenshot kept with one (for
-//! a signed-in request).
+//! (public: the apps send feedback before anyone signs in), and, for admins only,
+//! `GET /feedback/v1/feedback`, which lists the feedback, and
+//! `GET /feedback/v1/feedback/{id}/screenshot`, which gives back the screenshot kept with one.
 
 use std::sync::Arc;
 
@@ -11,12 +11,18 @@ use axum::http::{StatusCode, header};
 use axum::{Router, response::IntoResponse};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use time::OffsetDateTime;
 use toolkit::api::canonical_prelude::{ApiResult, CanonicalError, resource_error};
-use toolkit::api::operation_builder::{CORE_GLOBAL_BASE_LICENSE_FEATURE, LicenseFeature};
+use toolkit::api::odata::OData;
+use toolkit::api::operation_builder::{
+    CORE_GLOBAL_BASE_LICENSE_FEATURE, LicenseFeature, OperationBuilderODataExt,
+};
 use toolkit::api::{OpenApiRegistry, OperationBuilder};
+use toolkit_odata::{ODataOrderBy, OrderKey, Page, SortDir};
 use uuid::Uuid;
 
-use super::repository::{FeedbackRepository, NewFeedback, Source};
+use super::odata::FeedbackFilterField;
+use super::repository::{FeedbackRepository, ListedFeedback, NewFeedback, Source};
 
 /// The longest text kept, in characters.
 const MAX_TEXT_CHARS: usize = 10_000;
@@ -65,6 +71,36 @@ pub struct SendFeedbackRequest {
 pub struct FeedbackSentResponse {
     #[schema(value_type = String)]
     pub id: Uuid,
+}
+
+/// A feedback in a list.
+#[derive(Debug)]
+#[toolkit_macros::api_dto(response)]
+pub struct FeedbackDto {
+    #[schema(value_type = String)]
+    pub id: Uuid,
+    pub text: String,
+    pub liked: Option<bool>,
+    pub name: Option<String>,
+    /// `computer` or `phone`.
+    pub source: String,
+    /// When it was sent, as RFC 3339 in UTC.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String)]
+    pub created_at: OffsetDateTime,
+}
+
+impl From<ListedFeedback> for FeedbackDto {
+    fn from(row: ListedFeedback) -> Self {
+        Self {
+            id: row.id,
+            text: row.text,
+            liked: row.liked,
+            name: row.name,
+            source: row.source,
+            created_at: row.created_at,
+        }
+    }
 }
 
 fn invalid(field: &str, message: &str) -> CanonicalError {
@@ -166,6 +202,35 @@ async fn send_feedback(
     Ok((StatusCode::CREATED, Json(FeedbackSentResponse { id })))
 }
 
+async fn list_feedback(
+    Extension(repository): Extension<Arc<FeedbackRepository>>,
+    OData(mut query): OData,
+) -> ApiResult<Json<Page<FeedbackDto>>> {
+    // Newest first, the id breaking a tie, unless the request orders it.
+    if query.order.is_empty() {
+        query = query.with_order(ODataOrderBy(vec![
+            OrderKey {
+                field: "created_at".to_owned(),
+                dir: SortDir::Desc,
+            },
+            OrderKey {
+                field: "id".to_owned(),
+                dir: SortDir::Desc,
+            },
+        ]));
+    }
+    // A bad filter, order or cursor is the caller's (400); the rest is ours (500).
+    let page = repository.list(&query).await.map_err(|e| {
+        if let toolkit_odata::Error::Db(_) = e {
+            tracing::error!(error = ?e, "could not list the feedback");
+            CanonicalError::internal("could not list the feedback").create()
+        } else {
+            CanonicalError::from(e)
+        }
+    })?;
+    Ok(Json(page.map_items(FeedbackDto::from)))
+}
+
 async fn get_screenshot(
     Extension(repository): Extension<Arc<FeedbackRepository>>,
     Path(id): Path<Uuid>,
@@ -211,10 +276,30 @@ pub fn register_routes(
         .error_500(openapi)
         .register(router, openapi);
 
+    let router = OperationBuilder::get("/feedback/v1/feedback")
+        .operation_id("feedback.list_feedback")
+        .summary("List the feedback")
+        .description(
+            "Lists the feedback, newest first, in pages. For admins: the request needs an admin token.",
+        )
+        .tag("Feedback")
+        .authenticated()
+        .require_license_features::<License>([])
+        .query_param_typed("limit", false, "Feedback per page, 25 by default, 200 at most", "integer")
+        .query_param("cursor", false, "The cursor of a page, from the page before")
+        .handler(list_feedback)
+        .json_response_with_schema::<Page<FeedbackDto>>(openapi, StatusCode::OK, "A page of feedback")
+        .with_odata_filter::<FeedbackFilterField>()
+        .with_odata_orderby::<FeedbackFilterField>()
+        .error_400(openapi)
+        .error_401(openapi)
+        .error_500(openapi)
+        .register(router, openapi);
+
     OperationBuilder::get("/feedback/v1/feedback/{id}/screenshot")
         .operation_id("feedback.get_screenshot")
         .summary("Get the screenshot of a feedback")
-        .description("Gives back the PNG kept with a feedback.")
+        .description("Gives back the PNG kept with a feedback. For admins: the request needs an admin token.")
         .tag("Feedback")
         .authenticated()
         .require_license_features::<License>([])

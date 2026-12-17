@@ -29,11 +29,13 @@ toolkit-security = { package = "cf-gears-toolkit-security", git = "https://githu
 toolkit-macros = { package = "cf-gears-toolkit-macros", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
 toolkit-db-macros = { package = "cf-gears-toolkit-db-macros", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
 toolkit-canonical-errors = { package = "cf-gears-toolkit-canonical-errors", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
+toolkit-odata = { package = "cf-gears-toolkit-odata", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b", features = ["with-utoipa"] }
+toolkit-odata-macros = { package = "cf-gears-toolkit-odata-macros", git = "https://github.com/constructorfabric/gears-rust", rev = "2f66aafbf270f30d7c6d355d02eb9fd55208c19b" }
 axum = "0.8"
 base64 = "0.22"
 sea-orm = { version = "2", default-features = false, features = ["runtime-tokio", "with-uuid", "with-time", "macros"] }
 serde = { version = "1", features = ["derive"] }
-time = "0.3"
+time = { version = "0.3", features = ["serde-well-known"] }
 utoipa = { version = "5", features = ["time", "uuid"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 anyhow = "1"

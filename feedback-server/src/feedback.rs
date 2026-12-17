@@ -3,6 +3,7 @@
 mod api;
 mod entity;
 mod migration;
+mod odata;
 mod repository;
 
 use std::sync::{Arc, OnceLock};
