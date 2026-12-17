@@ -1,0 +1,15 @@
+# Settings of cargo-nextest for this workspace: https://nexte.st/docs/configuration/
+#
+# The CI runs `cargo nextest run --profile ci`. A developer's `cargo nextest run` takes the default
+# profile, with no retries, so a failure there shows at once (as `app/playwright.config.ts` does).
+
+[profile.ci]
+# Every failing test of a run is shown, not only the first.
+fail-fast = false
+# A test that fails is run again, twice at most. One that passes on another try is reported as
+# FLAKY in the summary, not hidden, and one that fails every time still fails the job: the same
+# as the end-to-end tests' retries.
+retries = 2
+# A test still running after ten minutes is stopped and fails, instead of holding the job until
+# its time limit.
+slow-timeout = { period = "60s", terminate-after = 10 }
