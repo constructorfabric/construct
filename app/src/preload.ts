@@ -132,8 +132,12 @@ import type {
   ProfileResult,
   VersionResult,
 } from './memory-protocol';
-import { FEEDBACK_CLOSE_CHANNEL, FEEDBACK_SEND_CHANNEL } from './feedback-protocol';
-import type { FeedbackResult } from './feedback-protocol';
+import {
+  FEEDBACK_CLOSE_CHANNEL,
+  FEEDBACK_PICTURE_CHANNEL,
+  FEEDBACK_SEND_CHANNEL,
+} from './feedback-protocol';
+import type { FeedbackPicture, FeedbackResult } from './feedback-protocol';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
 import type { AgentStatus, ConstructAgentApi } from './agent-status';
 import {
@@ -169,6 +173,8 @@ const api: ConstructAgentApi = {
   unpairPhone: (id) => ipcRenderer.invoke(PHONE_UNPAIR_CHANNEL, id) as Promise<PhoneActionResult>,
   sendFeedback: (input) =>
     ipcRenderer.invoke(FEEDBACK_SEND_CHANNEL, input) as Promise<FeedbackResult>,
+  getFeedbackPicture: () =>
+    ipcRenderer.invoke(FEEDBACK_PICTURE_CHANNEL) as Promise<FeedbackPicture | null>,
   closeFeedback: () => ipcRenderer.invoke(FEEDBACK_CLOSE_CHANNEL) as Promise<void>,
   getStatus: () => ipcRenderer.invoke(STATUS_CHANNEL) as Promise<AgentStatus>,
   getNeedsMove: () => ipcRenderer.invoke(NEEDS_MOVE_CHANNEL) as Promise<boolean>,

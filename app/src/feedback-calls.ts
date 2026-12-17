@@ -47,13 +47,15 @@ function isInput(value: unknown): value is FeedbackInput {
   return (
     isRecord(value) &&
     typeof value.text === 'string' &&
-    (value.liked === null || typeof value.liked === 'boolean')
+    (value.liked === null || typeof value.liked === 'boolean') &&
+    (value.screenshot === null || typeof value.screenshot === 'string')
   );
 }
 
 /**
  * The handler of `sendFeedback`: posts the text, the like or dislike, the person's full name (when
- * the system tells it) and `computer` to the service, and says whether it was kept.
+ * the system tells it), the screenshot (when there is one) and `computer` to the service, and says
+ * whether the service took it.
  */
 export function createFeedbackHandler(options: {
   readonly address: string;
@@ -68,6 +70,7 @@ export function createFeedbackHandler(options: {
       text: input.text,
       ...(input.liked === null ? {} : { liked: input.liked }),
       ...(name === '' ? {} : { name }),
+      ...(input.screenshot === null ? {} : { screenshot: input.screenshot }),
       source: 'computer',
     };
     try {

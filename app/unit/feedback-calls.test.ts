@@ -58,7 +58,7 @@ describe('createFeedbackHandler', () => {
   it('posts the text, the like, the full name and the source', async () => {
     const { address, bodies } = await serve(201);
     const send = createFeedbackHandler({ address, readName: () => 'Ada Lovelace' });
-    expect(await send({ text: 'Nice', liked: true })).toEqual({ ok: true });
+    expect(await send({ text: 'Nice', liked: true, screenshot: null })).toEqual({ ok: true });
     expect(bodies).toEqual([
       {
         url: '/feedback/v1/feedback',
@@ -67,17 +67,37 @@ describe('createFeedbackHandler', () => {
     ]);
   });
 
+  it('posts the screenshot when there is one', async () => {
+    const { address, bodies } = await serve(201);
+    await createFeedbackHandler({ address, readName: () => '' })({
+      text: 'Look',
+      liked: null,
+      screenshot: 'iVBORw0KGgo=',
+    });
+    expect(bodies).toEqual([
+      {
+        url: '/feedback/v1/feedback',
+        body: { text: 'Look', screenshot: 'iVBORw0KGgo=', source: 'computer' },
+      },
+    ]);
+  });
+
   it('leaves out the like and the name when there are none', async () => {
     const { address, bodies } = await serve(201);
-    await createFeedbackHandler({ address, readName: () => '' })({ text: 'Hm', liked: null });
+    await createFeedbackHandler({ address, readName: () => '' })({
+      text: 'Hm',
+      liked: null,
+      screenshot: null,
+    });
     expect(bodies).toEqual([
       { url: '/feedback/v1/feedback', body: { text: 'Hm', source: 'computer' } },
     ]);
   });
 
   it.each([
-    ['an empty text', { text: '  ', liked: null }],
-    ['a text that is no string', { text: 1, liked: null }],
+    ['an empty text', { text: '  ', liked: null, screenshot: null }],
+    ['a text that is no string', { text: 1, liked: null, screenshot: null }],
+    ['a screenshot that is no string', { text: 'a', liked: null, screenshot: 1 }],
     ['null', null],
     ['a string', 'x'],
   ])('refuses %s without posting', async (_name, input) => {
@@ -90,7 +110,11 @@ describe('createFeedbackHandler', () => {
   it('says the status when the service refuses', async () => {
     const { address } = await serve(400);
     expect(
-      await createFeedbackHandler({ address, readName: () => '' })({ text: 'a', liked: null }),
+      await createFeedbackHandler({ address, readName: () => '' })({
+        text: 'a',
+        liked: null,
+        screenshot: null,
+      }),
     ).toEqual({
       ok: false,
       error: 'The feedback service refused it (status 400).',
@@ -101,7 +125,11 @@ describe('createFeedbackHandler', () => {
     const { address } = await serve(201);
     await new Promise<void>((resolve) => server?.close(() => resolve()));
     expect(
-      await createFeedbackHandler({ address, readName: () => '' })({ text: 'a', liked: null }),
+      await createFeedbackHandler({ address, readName: () => '' })({
+        text: 'a',
+        liked: null,
+        screenshot: null,
+      }),
     ).toEqual({
       ok: false,
       error: 'The feedback service did not answer.',

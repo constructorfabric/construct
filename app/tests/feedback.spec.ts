@@ -56,13 +56,17 @@ interface Launched {
  * The app, with a private home, the feedback service at `address` and an `id` that says the person
  * is Ada Lovelace. No agent runs: the window and its menu do not need one.
  */
-async function launch(address: string, cleanup: string[]): Promise<Launched> {
+async function launch(
+  address: string,
+  cleanup: string[],
+  extraArgs: readonly string[] = [],
+): Promise<Launched> {
   const dir = mkdtempSync(path.join(tmpdir(), 'cb-feedback-'));
   cleanup.push(dir);
   const bin = writeStandInTool('id', 'echo "Ada Lovelace"');
   cleanup.push(bin);
   const app = await electron.launch({
-    args: [appDir, '--no-sandbox', `--user-data-dir=${path.join(dir, 'data')}`],
+    args: [appDir, '--no-sandbox', `--user-data-dir=${path.join(dir, 'data')}`, ...extraArgs],
     env: stringEnv({
       HOME: path.join(dir, 'home'),
       PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
@@ -77,18 +81,70 @@ async function launch(address: string, cleanup: string[]): Promise<Launched> {
   return { app, page, violations };
 }
 
+const shotLabel = 'A screenshot of the app, sent with the feedback';
+
+/** True when the picture's canvas holds more than one colour: it was drawn, not left blank. */
+const canvasIsDrawn = (window: Page): Promise<boolean> =>
+  window.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context || canvas.width < 2) {
+      return false;
+    }
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 4; i < data.length; i += 4) {
+      if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]) {
+        return true;
+      }
+    }
+    return false;
+  });
+
 const itemEnabled = (app: ElectronApplication): Promise<boolean | undefined> =>
   app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('send-feedback')?.enabled);
 
+/** Opens the feedback window from the menu. A web view is a page to Playwright too, so the window is the page with the form. */
 async function openFeedback(app: ElectronApplication): Promise<Page> {
-  const opened = app.waitForEvent('window');
+  const heading = (page: Page) => page.getByRole('heading', { name: 'Send Feedback' });
+  const opened = new Promise<Page>((resolve) => {
+    app.on('window', (page) => {
+      void heading(page)
+        .waitFor()
+        .then(() => {
+          resolve(page);
+        })
+        .catch(() => undefined);
+    });
+  });
   await app.evaluate(({ Menu }) => {
     Menu.getApplicationMenu()?.getMenuItemById('send-feedback')?.click();
   });
-  const window = await opened;
-  await window.getByRole('heading', { name: 'Send Feedback' }).waitFor();
-  return window;
+  return opened;
 }
+
+const box = { x: 120, y: 160, width: 200, height: 140 };
+
+/** Draws a red web view over the app's window at `box`. */
+const addRedView = (app: ElectronApplication): Promise<void> =>
+  app.evaluate(async ({ BrowserWindow, WebContentsView }, bounds) => {
+    const main = BrowserWindow.getAllWindows()[0];
+    const view = new WebContentsView();
+    await view.webContents.loadURL(
+      `data:text/html,<body style="margin:0;background:rgb(255,0,0)">`,
+    );
+    view.setBounds(bounds);
+    main?.contentView.addChildView(view);
+  }, box);
+
+/** The colour of the picture's canvas at the pixel (`x`, `y`) of the canvas, as [r, g, b, a]. */
+const pixelAt = (window: Page, x: number, y: number): Promise<number[]> =>
+  window.evaluate(
+    ({ x, y }) =>
+      Array.from(
+        document.querySelector('canvas')?.getContext('2d')?.getImageData(x, y, 1, 1).data ?? [],
+      ),
+    { x, y },
+  );
 
 test.describe('send feedback from the menu bar', () => {
   const cleanup: string[] = [];
@@ -121,25 +177,105 @@ test.describe('send feedback from the menu bar', () => {
         'aria-pressed',
         'true',
       );
+      await expect(window.getByRole('img', { name: shotLabel })).toBeVisible();
+      await expect.poll(() => canvasIsDrawn(window)).toBe(true);
+      const shown = await window.evaluate(() => {
+        const canvas = document.querySelector('canvas');
+        return [canvas?.width ?? 0, canvas?.height ?? 0];
+      });
+      expect(shown[0]).toBeGreaterThan(300);
+      await screenshotBothThemes(window, 'feedback-with-screenshot');
       await send.click();
       await expect(window.getByRole('status')).toHaveText('Thank you, your feedback was sent.');
-      expect(service.posted).toEqual([
-        {
-          method: 'POST',
-          url: '/feedback/v1/feedback',
-          body: {
-            text: 'The menu is easy to find.',
-            liked: true,
-            name: 'Ada Lovelace',
-            source: 'computer',
-          },
-        },
-      ]);
+      expect(service.posted).toHaveLength(1);
+      const { screenshot, ...rest } = service.posted[0]?.body as Record<string, unknown>;
+      expect(service.posted[0]).toMatchObject({ method: 'POST', url: '/feedback/v1/feedback' });
+      expect(rest).toEqual({
+        text: 'The menu is easy to find.',
+        liked: true,
+        name: 'Ada Lovelace',
+        source: 'computer',
+      });
+      const png = Buffer.from(screenshot as string, 'base64');
+      expect(png.subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual(shown);
       await screenshotBothThemes(window, 'feedback-sent');
       expect(violations(), 'Content security policy violations').toEqual([]);
 
       await window.getByRole('button', { name: 'Close', exact: true }).click();
       await expect.poll(() => app.windows().length).toBe(1);
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('the person can remove the screenshot, and then it is not posted', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup);
+    try {
+      const window = await openFeedback(app);
+      await expect(window.getByRole('img', { name: shotLabel })).toBeVisible();
+      await window.getByRole('button', { name: 'Remove the screenshot' }).click();
+      await expect(window.getByRole('img', { name: shotLabel })).toHaveCount(0);
+      await window.getByLabel('Your feedback').fill('No picture, please.');
+      await screenshotBothThemes(window, 'feedback-without-screenshot');
+      await window.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(window.getByRole('status')).toBeVisible();
+      expect(service.posted.map((p) => p.body)).toEqual([
+        { text: 'No picture, please.', name: 'Ada Lovelace', source: 'computer' },
+      ]);
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
+  test('a wide window gives a picture 1600 pixels wide, with a web view in its box and nowhere else', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup, ['--force-device-scale-factor=2']);
+    try {
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(1800, 600);
+      });
+      await expect
+        .poll(() =>
+          app.evaluate(
+            ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getContentBounds().width,
+          ),
+        )
+        .toBe(1800);
+      await addRedView(app);
+      const window = await openFeedback(app);
+      // Send is enabled once the picture is drawn, the view's part of it included.
+      await window.getByLabel('Your feedback').fill('Wide.');
+      await expect(window.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+      expect(await window.evaluate(() => document.querySelector('canvas')?.width)).toBe(1600);
+      // The window's 1800 points come out as 1600 canvas pixels; the app runs at twice the density.
+      const at = (n: number) => Math.round((n * 1600) / 1800);
+      const red = [255, 0, 0, 255];
+      const right = box.x + box.width;
+      const bottom = box.y + box.height;
+      for (const [x, y] of [
+        [box.x + 3, box.y + 3],
+        [right - 4, bottom - 4],
+        [box.x + 3, bottom - 4],
+        [right - 4, box.y + 3],
+      ] as const) {
+        expect(await pixelAt(window, at(x), at(y))).toEqual(red);
+      }
+      for (const [x, y] of [
+        [box.x - 4, box.y - 4],
+        [right + 4, bottom + 4],
+        [box.x - 4, bottom + 4],
+        [right + 4, box.y - 4],
+      ] as const) {
+        const outside = await pixelAt(window, at(x), at(y));
+        expect(outside).not.toEqual(red);
+        expect(outside[3]).toBe(255);
+      }
     } finally {
       await app.close();
       await service.close();

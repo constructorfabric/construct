@@ -1,6 +1,7 @@
 import type { CDPSession, ElectronApplication, Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import type { PictureView } from '../src/feedback-protocol';
 
 type Scheme = 'light' | 'dark';
 
@@ -49,15 +50,6 @@ export async function screenshotBothThemes(page: Page, name: string): Promise<vo
   }
 }
 
-/** A page the main process draws over the window, as a PNG, and where it is in the window. */
-interface DrawnView {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly png: string;
-}
-
 /**
  * Like `screenshotBothThemes`, with the web pages the main process draws over the window (the
  * link panel, the Glasshouse page) put in their boxes: a screenshot of the window alone shows
@@ -72,7 +64,7 @@ export async function screenshotWindowBothThemes(
   for (const scheme of ['light', 'dark'] as const) {
     await screenshotInTheme(page, cdp, scheme, name);
     const file = path.join(screenshotDir, `${name}-${scheme}.png`);
-    const views: DrawnView[] = await app.evaluate(async ({ BrowserWindow }) => {
+    const views: PictureView[] = await app.evaluate(async ({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0];
       const shown = (window?.contentView.children ?? []).filter(
         (child) => 'webContents' in child && child.getVisible(),

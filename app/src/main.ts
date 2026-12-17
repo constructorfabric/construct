@@ -41,8 +41,12 @@ import { startCollectionTray } from './collection-tray-view';
 import { appMenuTemplate } from './app-menu';
 import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
 import { createFeedbackHandler, feedbackAddress } from './feedback-calls';
-import { FEEDBACK_CLOSE_CHANNEL, FEEDBACK_SEND_CHANNEL } from './feedback-protocol';
-import { openFeedbackWindow } from './feedback-window';
+import {
+  FEEDBACK_CLOSE_CHANNEL,
+  FEEDBACK_PICTURE_CHANNEL,
+  FEEDBACK_SEND_CHANNEL,
+} from './feedback-protocol';
+import { feedbackPicture, openFeedbackWindow } from './feedback-window';
 import { todayTracked } from './today-tracked';
 import { readFullName, readUserName } from './user-name';
 import { NEEDS_MOVE_CHANNEL, STATUS_CHANNEL, USER_NAME_CHANNEL } from './agent-status';
@@ -280,7 +284,7 @@ const refreshMenu = (): void => {
         appName: app.name,
         feedbackEnabled: !glasshouseShown,
         sendFeedback: () => {
-          openFeedbackWindow(mainWindow);
+          void openFeedbackWindow(mainWindow, () => !glasshouseShown);
         },
       }),
     ),
@@ -437,6 +441,7 @@ function startApp(): void {
       readName: readFullName,
     });
     ipcMain.handle(FEEDBACK_SEND_CHANNEL, (_event, input: unknown) => sendFeedback(input));
+    ipcMain.handle(FEEDBACK_PICTURE_CHANNEL, () => feedbackPicture());
     ipcMain.handle(FEEDBACK_CLOSE_CHANNEL, ({ sender }) => {
       BrowserWindow.fromWebContents(sender)?.close();
     });
