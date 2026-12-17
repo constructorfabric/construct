@@ -41,7 +41,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use connectors::{Registry, Role, Turn, compare_times};
 use serde::{Deserialize, Serialize};
@@ -106,7 +106,15 @@ pub struct Timing {
     /// The longest the route takes to answer: the host gives a message 27 seconds, planner rounds
     /// and the write included.
     pub route: Duration,
+    /// How long no new live prompt must come before the live prompts that wait go out: a chat
+    /// synced from the phone arrives one prompt at a time. A burst waits at most
+    /// [`SETTLE_ROUNDS`] times this.
+    pub settle: Duration,
 }
+
+/// How many [`Timing::settle`] pauses a burst of live prompts waits at most, so prompts that never
+/// stop coming still go out.
+const SETTLE_ROUNDS: u32 = 5;
 
 impl Default for Timing {
     fn default() -> Self {
@@ -118,6 +126,7 @@ impl Default for Timing {
             call: Duration::from_secs(45),
             person: Duration::from_secs(60),
             route: Duration::from_secs(30),
+            settle: Duration::from_secs(2),
         }
     }
 }
@@ -198,6 +207,9 @@ struct Queue {
     queued: HashSet<u64>,
     /// The prompts of the backfill that runs, oldest first.
     backfill: Option<VecDeque<Prompt>>,
+    /// When the first and the newest live prompt of the burst that waits came (see
+    /// [`Timing::settle`]).
+    burst: Option<(Instant, Instant)>,
 }
 
 #[derive(Default)]
@@ -1235,6 +1247,12 @@ impl Inner {
         }
         let mut queue = lock(&self.queue);
         if queue.queued.insert(key) {
+            let now = Instant::now();
+            let first = match queue.burst {
+                Some((first, _)) if !queue.live.is_empty() => first,
+                _ => now,
+            };
+            queue.burst = Some((first, now));
             queue.live.push_back(prompt);
             drop(queue);
             self.wake.notify_all();
@@ -1433,6 +1451,24 @@ impl Inner {
         let _ = self.wake.wait_timeout(queue, self.timing.idle);
     }
 
+    /// Waits while a burst of live prompts may still be coming (see [`Timing::settle`]). Returns
+    /// whether it waited: a new prompt ends the wait early, so the caller asks again.
+    fn settling(&self) -> bool {
+        let queue = lock(&self.queue);
+        let Some((first, newest)) = queue.burst.filter(|_| !queue.live.is_empty()) else {
+            return false;
+        };
+        let until = (newest + self.timing.settle).min(first + self.timing.settle * SETTLE_ROUNDS);
+        let Some(left) = until
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+        else {
+            return false;
+        };
+        let _ = self.wake.wait_timeout(queue, left);
+        true
+    }
+
     /// The prompts to send next, live ones first. They stay in their queue until they are settled.
     ///
     /// A live prompt comes with the live prompts of its session that wait behind it, oldest
@@ -1507,6 +1543,9 @@ impl Inner {
             };
             if !self.model_answers() {
                 self.wait_for_work();
+                continue;
+            }
+            if self.settling() {
                 continue;
             }
             let Some((source, group)) = self.next() else {

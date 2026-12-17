@@ -67,6 +67,11 @@ impl Stand {
         Manager::open_with(&self.dir, self.settings.clone(), self.link.clone(), timing).unwrap()
     }
 
+    fn manager_with_settle(&self, settle: Duration) -> Manager {
+        let timing = Timing { settle, ..timing() };
+        Manager::open_with(&self.dir, self.settings.clone(), self.link.clone(), timing).unwrap()
+    }
+
     fn data(&self) -> &Path {
         &self.dir
     }
@@ -929,6 +934,47 @@ fn call_bodies(host: &FakeHost) -> Vec<Value> {
         .iter()
         .map(|c| c.body.clone())
         .collect()
+}
+
+#[test]
+fn a_chat_that_arrives_one_prompt_at_a_time_goes_out_in_one_call() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    let manage = stand.manager_with_settle(Duration::from_millis(300));
+    manage.spawn();
+    for (at, text) in ["one", "two", "three"].into_iter().enumerate() {
+        let prompt = turn("codex", "c", &later(5 + at as u64), Role::User, text);
+        store(stand.data(), std::slice::from_ref(&prompt));
+        (manage.observer())(&prompt);
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    wait_for("the status", || manage.status()["live"]["sent"] == 3);
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(host.messages(), ["one\n\ntwo\n\nthree"]);
+}
+
+#[test]
+fn prompts_that_keep_coming_still_go_out() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    stand.link.set(host.connection());
+    // A burst waits at most five pauses of 100 ms.
+    let manage = stand.manager_with_settle(Duration::from_millis(100));
+    manage.spawn();
+    for at in 0..30 {
+        let prompt = turn("codex", "c", &later(5 + at), Role::User, &format!("p{at}"));
+        store(stand.data(), std::slice::from_ref(&prompt));
+        (manage.observer())(&prompt);
+        thread::sleep(Duration::from_millis(50));
+    }
+    // 30 prompts 50 ms apart take 1.5 s, and no pause of 100 ms falls between them.
+    assert!(
+        host.count() >= 1,
+        "nothing went out while prompts kept coming"
+    );
+    wait_for("the status", || manage.status()["live"]["sent"] == 30);
 }
 
 #[test]
