@@ -161,6 +161,45 @@ export function trayProblems(state: TrayState, status: AgentStatus | null): Tray
   return problems;
 }
 
+/** Why collection that is on collects nothing: every source is off, or no tool switched on is installed. */
+export type Idle = 'all_off' | 'none_installed';
+
+/** Each tool's switch and the name the agent's status gives it. */
+const tools = [
+  ['claudeCode', 'claude-code'],
+  ['codex', 'codex'],
+  ['chatgpt', 'chatgpt'],
+  ['claudeApp', 'claude-app'],
+] as const;
+
+/**
+ * Why collection that is on collects nothing: every source is off (`all_off`), or every tool
+ * switched on is not installed (`none_installed`). Apps and websites count as off where this system
+ * cannot collect them; switched on, they need no app, and a missing permission is a problem of its
+ * own. `null` when a source switched on can collect, and when it is not known: a tool is taken as
+ * missing only when a running agent's status says so.
+ */
+export function nothingCollected(
+  settings: SettingsResult | null,
+  status: AgentStatus | null,
+): Idle | null {
+  if (settings === null || !settings.ok) {
+    return null;
+  }
+  const { collection } = settings;
+  if (collection.screen && settings.supportsScreen) {
+    return null;
+  }
+  const on = tools.filter(([key]) => collection[key]).map(([, name]) => name);
+  if (on.length === 0) {
+    return 'all_off';
+  }
+  const connectors = status?.state === 'running' ? (status.connectors ?? []) : [];
+  const missing = (name: string): boolean =>
+    connectors.some((connector) => connector.name === name && connector.notInstalled);
+  return on.every(missing) ? 'none_installed' : null;
+}
+
 /** What `trayView` draws: the state, what is wrong, the first read and today's time, the change on its way. */
 export interface TrayInput {
   readonly state: TrayState;
@@ -170,6 +209,8 @@ export interface TrayInput {
   readonly firstRead: SetupStatus | null;
   /** The minutes My tracker shows for today; `null` when not known. */
   readonly todayMinutes: number | null;
+  /** Why collection that is on collects nothing; `null` when it collects or it is not known. */
+  readonly idle: Idle | null;
   readonly busy: boolean;
   readonly error: string | null;
   /** The time of the drawing, for the time a pause ends; the view reads no clock. */
@@ -190,13 +231,20 @@ const problemLines = 3;
  */
 export function trayView(input: TrayInput): TrayView {
   const { state, settings, problems, firstRead, todayMinutes, busy, error, now } = input;
+  // Collection on with nothing to collect says so, and shows the icon paused: nothing comes in.
+  const idle = state === 'on' ? input.idle : null;
   const collection = settings?.ok ? settings.collection : null;
   const resumeAt = collection?.resumeAt;
   const refused =
     settings?.ok && resumeAt !== undefined
       ? resumeReason(resumeAt, now, settings.resumeRefused)
       : null;
-  const plain = t(`Tray.State.${state}`);
+  const plain =
+    idle === 'all_off'
+      ? t('Tray.Idle.allOff')
+      : idle === 'none_installed'
+        ? t('Tray.Idle.noneInstalled')
+        : t(`Tray.State.${state}`);
   const status =
     state === 'paused' && collection?.resumeAt !== undefined
       ? pausedUntil(collection.resumeAt, now)
@@ -228,13 +276,14 @@ export function trayView(input: TrayInput): TrayView {
   const first = problems[0];
   const reading = firstRead !== null && isReading(firstRead.state);
   return {
-    paused: state !== 'on',
+    paused: state !== 'on' || idle !== null,
     attention: problems.length > 0,
     tooltip: t('Tray.Tooltip', {
       state: first === undefined || said(first) ? plain : `${plain}. ${first.text}`,
     }),
     items: [
       text(status),
+      ...(idle === null ? [] : [action('open-settings', t('Tray.Choose'))]),
       ...(error === null ? [] : [text(t('Tray.Error', { error }))]),
       ...shown.flatMap((problem): TrayItem[] => [
         ...(said(problem) ? [] : [text(problem.text)]),
@@ -467,6 +516,7 @@ export class TrayModel {
       problems: trayProblems(state, this.status),
       firstRead: this.setup,
       todayMinutes: this.todayMinutes,
+      idle: nothingCollected(this.settings, this.status),
       busy: this.busy,
       error: this.error,
       now: this.now(),

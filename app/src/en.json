@@ -903,6 +903,8 @@
   "Tray.State.unanswered": "Not collecting until you choose what to collect",
   "Tray.State.unknown": "The agent does not answer",
   "Tray.State.resuming": "Resuming collection…",
+  "Tray.Idle.allOff": "Nothing is collected: every source is off",
+  "Tray.Idle.noneInstalled": "Nothing is collected: no app you chose is installed",
   "Tray.State.pausedUntil.today": "Collection paused until {{time}}",
   "Tray.State.pausedUntil.tomorrow": "Collection paused until tomorrow at {{time}}",
   "Tray.State.pausedUntil.day": "Collection paused until {{date}} at {{time}}",

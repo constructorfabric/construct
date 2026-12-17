@@ -129,7 +129,13 @@ refused for over a minute, the refusal's reason is part of that line: "Resuming 
 | A source failed                                            | status connector `state = failed`, or `screen.state = failed`                                                                                                                                                                                                                                                                                                                                                                                            | Open Construct Browser at Status                                         |
 | The chat has nothing to run on                             | with the chat on the person's own model (`chat.harness = model`): `model_state` is `key_rejected`. With Claude Code chosen: the status `chat` reply says Claude Code is missing or signed out. `not_configured` ("no model set") is not a problem: it is the default and nothing in onboarding sets a model, so the mark would be up on nearly every new install. `model_state` alone is not used: it reads `not_configured` for every Claude Code user. | Set a model… → Settings                                                  |
 
-A source switched off by the person is not a problem. At most three problem lines show; more
+A source switched off by the person is not a problem. **Collection on with nothing to collect**
+is not one either, but the state line says so instead of "Collecting": "Nothing is collected:
+every source is off", or "…: no app you chose is installed" when every tool switched on is one the
+status reports `not_installed` (apps and websites, switched on where they can be collected, always
+count as collecting). Under it, "Choose what to collect…" opens Settings, where the switches are,
+and the icon shows paused, since nothing comes in. A tool is taken as missing only when a running
+agent's status says so. At most three problem lines show; more
 collapse into "and N more" leading to Status (my call, to keep the menu short).
 
 **The mark.** The icon shows a dot while there is any problem in the table. Four icons per
