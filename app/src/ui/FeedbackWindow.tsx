@@ -1,11 +1,12 @@
 import { Alert, Button, Heading, InputGroup, InputGroupTextarea, Text } from '@gears-frontx/ui-kit';
-import { ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
+import { PenLine, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { ButtonRow } from './components/ButtonRow';
-import { canvasPng, drawPicture } from './feedback-picture';
+import { onMac } from './ChatDock';
+import { canvasPng, drawPicture, drawPng } from './feedback-picture';
 
 type Outcome =
   | { readonly kind: 'editing' | 'sending' | 'sent' }
@@ -20,8 +21,18 @@ export function FeedbackWindow(): ReactNode {
   const [pictureState, setPictureState] = useState<
     'pending' | 'none' | 'drawing' | 'ready' | 'removed'
   >('pending');
+  // Preview is being opened, or could not be.
+  const [markUp, setMarkUp] = useState<'idle' | 'opening' | 'failed' | 'unreadable'>('idle');
   const canvas = useRef<HTMLCanvasElement>(null);
+  // What the picture's state is now, for the events that arrive from main.
+  const pictureNow = useRef(pictureState);
+  pictureNow.current = pictureState;
   const locked = outcome.kind === 'sending' || outcome.kind === 'sent';
+  const lockedNow = useRef(locked);
+  lockedNow.current = locked;
+  // A saved picture is being drawn, and the one that came meanwhile.
+  const marking = useRef(false);
+  const queued = useRef<string | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -57,6 +68,68 @@ export function FeedbackWindow(): ReactNode {
     };
   }, []);
 
+  // The person saved the picture in Preview: the canvas shows that one, and that one is sent. A
+  // save that comes while the one before is being drawn is drawn after it; a save that comes once
+  // the screenshot is removed, or while the feedback goes out or has gone, changes nothing.
+  useEffect(
+    () =>
+      window.constructAgent.onFeedbackPictureMarkedUp((png) => {
+        if (marking.current) {
+          queued.current = png;
+          return;
+        }
+        if (canvas.current === null || pictureNow.current !== 'ready' || lockedNow.current) {
+          return;
+        }
+        const target = canvas.current;
+        marking.current = true;
+        pictureNow.current = 'drawing';
+        setPictureState('drawing');
+        void (async () => {
+          let next: string | null = png;
+          while (next !== null) {
+            queued.current = null;
+            try {
+              await drawPng(next, target);
+              setMarkUp((now) => (now === 'unreadable' ? 'idle' : now));
+            } catch {
+              // The canvas still shows the screenshot as it was, and that one is kept.
+              setMarkUp('unreadable');
+            }
+            next = queued.current;
+          }
+          marking.current = false;
+          // Ready now, not at the next render, so a save that comes in between is drawn; but not
+          // when the screenshot was removed meanwhile: that stays removed.
+          if (pictureNow.current === 'drawing') {
+            pictureNow.current = 'ready';
+          }
+          setPictureState((now) => (now === 'drawing' ? 'ready' : now));
+        })();
+      }),
+    [],
+  );
+
+  const openPreview = (): void => {
+    if (canvas.current === null) {
+      return;
+    }
+    const screenshot = canvasPng(canvas.current);
+    if (screenshot === '') {
+      setMarkUp('failed');
+      return;
+    }
+    setMarkUp('opening');
+    window.constructAgent
+      .markUpFeedbackPicture(screenshot)
+      .then(() => {
+        setMarkUp('idle');
+      })
+      .catch(() => {
+        setMarkUp('failed');
+      });
+  };
+
   const send = (): void => {
     setOutcome({ kind: 'sending' });
     const screenshot =
@@ -69,6 +142,9 @@ export function FeedbackWindow(): ReactNode {
       .sendFeedback({ text, liked, screenshot: screenshot === '' ? null : screenshot })
       .then((result) => {
         setOutcome(result.ok ? { kind: 'sent' } : { kind: 'failed', error: result.error });
+        if (result.ok) {
+          void window.constructAgent.endFeedbackMarkUp();
+        }
       });
   };
   const choose = (value: boolean): void => {
@@ -123,16 +199,33 @@ export function FeedbackWindow(): ReactNode {
         hidden={pictureState !== 'drawing' && pictureState !== 'ready'}
       >
         <canvas ref={canvas} aria-label={t('Feedback.Screenshot')} role="img" />
-        <Button
-          variant="outline"
-          disabled={locked}
-          onClick={() => {
-            setPictureState('removed');
-          }}
-        >
-          <Trash2 aria-hidden="true" />
-          {t('Feedback.RemoveScreenshot')}
-        </Button>
+        <ButtonRow>
+          {onMac() && (
+            <Button
+              variant="outline"
+              disabled={locked || pictureState !== 'ready' || markUp === 'opening'}
+              onClick={openPreview}
+            >
+              <PenLine aria-hidden="true" />
+              {t('Feedback.MarkUp')}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            disabled={locked}
+            onClick={() => {
+              // At once, for a save that is on its way.
+              pictureNow.current = 'removed';
+              setPictureState('removed');
+              void window.constructAgent.endFeedbackMarkUp();
+            }}
+          >
+            <Trash2 aria-hidden="true" />
+            {t('Feedback.RemoveScreenshot')}
+          </Button>
+        </ButtonRow>
+        {markUp === 'failed' && <Text role="alert">{t('Feedback.MarkUpFailed')}</Text>}
+        {markUp === 'unreadable' && <Text role="alert">{t('Feedback.MarkUpUnreadable')}</Text>}
       </figure>
       {outcome.kind === 'sent' && <Alert role="status">{t('Feedback.Sent')}</Alert>}
       {outcome.kind === 'failed' && (

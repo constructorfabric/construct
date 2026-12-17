@@ -2,7 +2,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { BrowserWindow } from 'electron';
 import type { NativeImage, Rectangle, WebContents, WebContentsView } from 'electron';
 import { appWebPreferences, loadAppPage, lockNavigation } from './app-window';
-import { FEEDBACK_HASH } from './feedback-protocol';
+import { createMarkup } from './feedback-markup';
+import type { Markup } from './feedback-markup';
+import { FEEDBACK_HASH, FEEDBACK_MARKED_UP_CHANNEL } from './feedback-protocol';
 import type { FeedbackPicture } from './feedback-protocol';
 import { t } from './translation';
 
@@ -19,6 +21,7 @@ const shownViews = (window: BrowserWindow): WebContentsView[] =>
 let feedbackWindow: BrowserWindow | null = null;
 let opening = false;
 let picture: FeedbackPicture | null = null;
+let markup: Markup | null = null;
 
 const RETRIES_OF_EMPTY_CAPTURE = 5;
 const RETRY_WAIT_MS = 200;
@@ -123,6 +126,52 @@ export function feedbackPicture(): FeedbackPicture | null {
 }
 
 /**
+ * Opens the picture (a PNG in base64) of the feedback window `sender` in Preview, and sends the
+ * window the picture again each time the person saves it there. Only macOS has Preview.
+ */
+export async function markUpFeedbackPicture(
+  sender: WebContents,
+  png: unknown,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (platform !== 'darwin' || typeof png !== 'string' || png === '') {
+    throw new Error('the picture cannot be marked up here');
+  }
+  if (
+    feedbackWindow === null ||
+    feedbackWindow.isDestroyed() ||
+    feedbackWindow.webContents !== sender
+  ) {
+    throw new Error('only the feedback window marks its picture up');
+  }
+  markup ??= createMarkup(
+    (marked) => {
+      if (!sender.isDestroyed()) {
+        sender.send(FEEDBACK_MARKED_UP_CHANNEL, marked);
+      }
+    },
+    (error) => {
+      console.error(
+        'the marked up picture was not read:',
+        error instanceof Error ? error.message : error,
+      );
+    },
+  );
+  await markup.start(png);
+}
+
+/** Ends the markup of the feedback window `sender`: its file is removed and its watch stopped. */
+export function endFeedbackMarkUp(sender: WebContents): void {
+  if (
+    feedbackWindow !== null &&
+    !feedbackWindow.isDestroyed() &&
+    feedbackWindow.webContents === sender
+  ) {
+    markup?.stop();
+  }
+}
+
+/**
  * Opens the feedback window, or brings the open one up. It is a window of its own, modal to the
  * app's window: the web pages the app draws above its window would cover anything inside it.
  * Its page is the app's page with `#feedback`, which shows the form and the picture of the app's
@@ -171,6 +220,8 @@ export async function openFeedbackWindow(
   window.on('closed', () => {
     feedbackWindow = null;
     picture = null;
+    markup?.stop();
+    markup = null;
   });
   loadAppPage(window, FEEDBACK_HASH);
 }

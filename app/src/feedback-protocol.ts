@@ -37,11 +37,26 @@ export interface FeedbackApi {
   readonly getFeedbackPicture: () => Promise<FeedbackPicture | null>;
   /** Closes the feedback window. */
   readonly closeFeedback: () => Promise<void>;
+  /**
+   * Opens the picture (a PNG in base64) in Preview for the person to mark up. Rejects when Preview
+   * cannot be opened.
+   */
+  readonly markUpFeedbackPicture: (png: string) => Promise<void>;
+  /** Ends the markup: the file is removed and a save in Preview is no longer taken back. */
+  readonly endFeedbackMarkUp: () => Promise<void>;
+  /**
+   * Calls `listener` with the picture (a PNG in base64) each time the person saves it in Preview.
+   * Returns what stops the calls.
+   */
+  readonly onFeedbackPictureMarkedUp: (listener: (png: string) => void) => () => void;
 }
 
 export const FEEDBACK_SEND_CHANNEL = 'feedback:send';
 export const FEEDBACK_PICTURE_CHANNEL = 'feedback:picture';
 export const FEEDBACK_CLOSE_CHANNEL = 'feedback:close';
+export const FEEDBACK_MARKUP_CHANNEL = 'feedback:markup';
+export const FEEDBACK_MARKUP_END_CHANNEL = 'feedback:markup-end';
+export const FEEDBACK_MARKED_UP_CHANNEL = 'feedback:marked-up';
 
 /** The part of the window's address after `#` that makes the page the feedback window. */
 export const FEEDBACK_HASH = 'feedback';
