@@ -37,7 +37,7 @@ function newAgent(claudeCode: ClaudeCode = 'works', harness: Harness = 'model'):
 /** The flows the real agent sends, in its order, with the default of each. */
 const defaults: readonly (readonly [string, ClaudeModelName])[] = [
   ['planner', 'sonnet'],
-  ['suggestions', 'opus'],
+  ['suggestions', 'sonnet'],
   ['labeller', 'haiku'],
   ['recommendations', 'opus'],
   ['session_notes', 'opus'],

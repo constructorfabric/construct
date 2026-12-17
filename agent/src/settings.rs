@@ -1550,7 +1550,7 @@ mod tests {
         let all = |planner: &str, labeller: &str| {
             serde_json::json!([
                 { "flow": "planner", "model": planner, "default": "sonnet" },
-                { "flow": "suggestions", "model": "opus", "default": "opus" },
+                { "flow": "suggestions", "model": "sonnet", "default": "sonnet" },
                 { "flow": "labeller", "model": labeller, "default": "haiku" },
                 { "flow": "recommendations", "model": "opus", "default": "opus" },
                 { "flow": "session_notes", "model": "opus", "default": "opus" },
