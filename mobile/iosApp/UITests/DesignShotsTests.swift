@@ -72,6 +72,44 @@ final class DesignShotsTests: XCTestCase {
         }
     }
 
+    /// The system's Markup over the feedback screenshot, in both themes: open, drawn on, and the sheet after it closed
+    /// with the drawing on the screenshot. The Markup runs in a process of the system, so its controls are tapped where
+    /// they are on screen.
+    func testFeedbackMarkupForTheScreenshots() throws {
+        guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {
+            throw XCTSkip("Only the screenshot run.")
+        }
+        folder = shots
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--design-shots", "--design-shots-shake", "-appearance", theme]
+            app.launch()
+            let picture = app.images["Screenshot of the screen"]
+            XCTAssertTrue(picture.waitForExistence(timeout: 20))
+            let before = picture.screenshot().pngRepresentation
+            app.buttons["feedback-markup"].tap()
+            Thread.sleep(forTimeInterval: 5)
+            // The Markup opens with its bars hidden; a tap shows them.
+            at(0.5, 0.5).tap()
+            Thread.sleep(forTimeInterval: 2)
+            shot(theme, "6-feedback-markup")
+            at(0.127, 0.938).tap()
+            Thread.sleep(forTimeInterval: 2)
+            at(0.3, 0.35).press(forDuration: 0.2, thenDragTo: at(0.7, 0.55))
+            at(0.7, 0.35).press(forDuration: 0.2, thenDragTo: at(0.3, 0.55))
+            shot(theme, "6-feedback-markup-drawn")
+            at(0.094, 0.097).tap()
+            XCTAssertTrue(app.buttons["feedback-send"].waitForExistence(timeout: 20))
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertNotEqual(picture.screenshot().pngRepresentation, before, "The drawing is not on the screenshot")
+            shot(theme, "6-feedback-marked")
+            app.terminate()
+        }
+    }
+
+    private func at(_ across: CGFloat, _ down: CGFloat) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: CGVector(dx: across, dy: down))
+    }
+
     /// The Tracker of a computer that has sent nothing yet, in both themes.
     func testTrackerWithNothingForTheScreenshots() throws {
         guard let shots = ProcessInfo.processInfo.environment["DESIGN_SHOTS_DIR"] else {

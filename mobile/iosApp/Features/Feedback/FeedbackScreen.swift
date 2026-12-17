@@ -5,7 +5,6 @@ import SwiftUI
 struct FeedbackScreen: View {
     @ObservedObject var model: FeedbackDraft
     let close: () -> Void
-    @State private var markup: MarkupFile?
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -36,9 +35,6 @@ struct FeedbackScreen: View {
             }
         }
         .interactiveDismissDisabled(model.sending)
-        .fullScreenCover(item: $markup, onDismiss: readMarkup) { markup in
-            ScreenshotMarkup(file: markup.file).ignoresSafeArea()
-        }
     }
 
     private var form: some View {
@@ -139,20 +135,6 @@ struct FeedbackScreen: View {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("feedback-\(UUID().uuidString).png")
         guard (try? data.write(to: file)) != nil else { return }
-        markup = MarkupFile(file: file)
+        ScreenshotMarkup.present(file: file) { [model] drawing in model.replaceScreenshot(drawing) }
     }
-
-    /// What the person drew replaces the screenshot; the temporary file goes either way.
-    private func readMarkup() {
-        guard let file = markup?.file else { return }
-        if let marked = try? Data(contentsOf: file) { model.replaceScreenshot(marked) }
-        try? FileManager.default.removeItem(at: file)
-        markup = nil
-    }
-}
-
-/// The temporary file the Markup works on, so the cover can be presented for it.
-private struct MarkupFile: Identifiable {
-    let file: URL
-    var id: URL { file }
 }
