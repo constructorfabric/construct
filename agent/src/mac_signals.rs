@@ -608,6 +608,7 @@ mod tests {
             title: "Example Domain".to_owned(),
             url: "https://example.com/".to_owned(),
             private: false,
+            others: Vec::new(),
         };
         let safari = Some("com.apple.Safari");
         let private = |bundle, window| tab_in_window(bundle, window, tab()).private;

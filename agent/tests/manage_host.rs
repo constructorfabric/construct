@@ -386,17 +386,27 @@ impl Stand {
 
     /// A prompt typed now, after the agent started.
     fn type_live_prompt(&self, text: &str) {
+        self.type_live_prompt_in("cc1", text);
+    }
+
+    /// Like `type_live_prompt`, in the session `session`: the prompts of one session that wait
+    /// together go to the host in one call, which the fake model answers with one fact only.
+    fn type_live_prompt_in(&self, session: &str, text: &str) {
         let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
         let mut log = std::fs::OpenOptions::new()
             .append(true)
             .open(self.claude_log())
             .unwrap();
-        log.write_all(claude_line("user", &now, text).as_bytes())
+        log.write_all(claude_line_in(session, "user", &now, text).as_bytes())
             .unwrap();
     }
 }
 
 fn claude_line(role: &str, time: &str, text: &str) -> String {
+    claude_line_in("cc1", role, time, text)
+}
+
+fn claude_line_in(session: &str, role: &str, time: &str, text: &str) -> String {
     let content = if role == "user" {
         json!(text)
     } else {
@@ -404,7 +414,7 @@ fn claude_line(role: &str, time: &str, text: &str) -> String {
     };
     format!(
         "{}\n",
-        json!({ "type": role, "timestamp": time, "sessionId": "cc1", "cwd": "/work",
+        json!({ "type": role, "timestamp": time, "sessionId": session, "cwd": "/work",
                 "message": { "role": role, "content": content } })
     )
 }
@@ -693,10 +703,11 @@ fn the_persons_own_routes_answer_to_the_token_and_the_erasure_empties_the_list()
     stand.wait_ready();
     stand.wait("the first scan again", scanned);
 
-    // A second prompt, then the erasure: collection goes off and the list ends up empty. Prompts
-    // go out oldest first, so once the second one has been sent, a resend of the first would
-    // already have been counted: the model has seen exactly two.
-    stand.type_live_prompt(REMEMBER_CATS);
+    // A second prompt, in a session of its own, so that the rebuild after the erasure sends it in a
+    // call of its own and not with the first. Then the erasure: collection goes off and the list
+    // ends up empty. Prompts go out oldest first, so once the second one has been sent, a resend
+    // of the first would already have been counted: the model has seen exactly two.
+    stand.type_live_prompt_in("cc2", REMEMBER_CATS);
     wait_until("the second prompt", || model.conversations() >= 2);
     wait_until("its fact", || stand.listed().len() == 2);
     assert_eq!(model.conversations(), 2, "the first prompt was sent again");

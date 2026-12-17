@@ -53,6 +53,9 @@ A session splits into tasks. A new task starts only when the person works toward
 (finding screenshots or checking numbers for a deck, saving a file, a test run, a small fix, reading code). \
 Material made for the same result belongs to that task too: a job ad and the interview questions for the role are one task, \
 an interview guide and its list of questions are one task. \
+Writing up the interviews the person ran, also as a summary with their quotes, is `Customer interviews`; clustering or ranking problems \
+across many interviews or sources is `Pain point mapping`. Costs, margins and unit economics are `Economic analysis`, also when worked out at several prices; \
+`Pricing and monetization thinking` is choosing the price or the way to charge. \
 A passing remark inside other work, about timing, priority or what comes later, is not a task of its own and not `Roadmap planning`. \
 Each task has one activity, and one activity can hold several tasks: two interviews are two tasks of the same activity. \
 When you are not sure which activity the work is, or the session shows no clear work, \
@@ -67,7 +70,9 @@ a regular progress update is `Status reporting`. `Meetings` only when no more sp
 Writing, changing, reviewing, testing or debugging code, and fixing or setting up a system, are `Development`, whoever does it; \
 only a code prototype made to try a product idea is `Prototype evaluation`, and building AI help or an automation for the person's own work is `Workflow automation`. \
 Work that fits no activity of the list is `Other`. \
-A session about the person's own computer or private matters that belongs to no project is not work and gets no task. "
+A session about the person's own computer or private matters that belongs to no project is not work and gets no task. \
+When a session holds such matters and work, only the work gets tasks. When you cannot tell whether a part of a session is work, \
+that part is one task marked unclear, and its name says only what may be work in it. "
     };
 }
 

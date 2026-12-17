@@ -67,6 +67,7 @@ fn browser() -> Reading {
             title: TAB_TITLE.into(),
             url: ADDRESS.into(),
             private: false,
+            others: Vec::new(),
         }),
         ..Reading::default()
     }

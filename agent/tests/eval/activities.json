@@ -404,5 +404,75 @@
     "session": "Asked the assistant for a lunch recipe with what was left in the fridge, then planned the shopping for the weekend.",
     "expect": [],
     "not_work": true
+  },
+  {
+    "name": "interview-summary",
+    "session": "Wrote up the notes of three calls with clinic managers into a short summary of what they asked for, with a few of their own words.",
+    "expect": [
+      "Customer interviews"
+    ]
+  },
+  {
+    "name": "pain-points-reviews",
+    "session": "Went through app store reviews and support tickets and grouped the problems users report, counting how often each one comes up.",
+    "expect": [
+      "Pain point mapping"
+    ]
+  },
+  {
+    "name": "margin-two-prices",
+    "session": "Worked out the margin per active user at two subscription prices, from the hosting and the support costs.",
+    "expect": [
+      "Economic analysis"
+    ]
+  },
+  {
+    "name": "pricing-tiers",
+    "session": "Drafted three subscription tiers, what each one includes, and picked a price for each.",
+    "expect": [
+      "Pricing and monetization thinking"
+    ]
+  },
+  {
+    "name": "market-trends",
+    "session": "Read reports on how the language learning market is changing: which segments grow fastest and which regions slow down.",
+    "expect": [
+      "Market analysis"
+    ]
+  },
+  {
+    "name": "market-size-schools",
+    "session": "Estimated how many schools in Spain could buy the product and what that is worth per year at the list price, then the share we can reach.",
+    "expect": [
+      "TAM/SAM/SOM estimation"
+    ]
+  },
+  {
+    "name": "acceptance-criteria",
+    "session": "Wrote the acceptance criteria for the bulk export of student reports from the teacher dashboard.",
+    "expect": [
+      "Requirements writing"
+    ]
+  },
+  {
+    "name": "two-interview-roi",
+    "session": "Prepared the questions for an interview with a hospital buyer, and later estimated the payback of the pilot for that hospital.",
+    "expect": [
+      "Customer interviews",
+      "ROI estimation"
+    ]
+  },
+  {
+    "name": "unclear-mixed",
+    "session": "Asked for a dinner recipe, then pasted a table without saying what it was and asked to make it look nicer.",
+    "expect": [],
+    "unclear": true
+  },
+  {
+    "name": "private-then-work",
+    "session": "Asked for a dinner recipe for four people. Then wrote the acceptance criteria for the password reset of the parent app.",
+    "expect": [
+      "Requirements writing"
+    ]
   }
 ]

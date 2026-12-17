@@ -21,6 +21,7 @@ fn tab(url: &str, title: &str) -> Tab {
         title: title.into(),
         url: url.into(),
         private: false,
+        others: Vec::new(),
     }
 }
 
@@ -379,6 +380,7 @@ fn a_private_window_keeps_only_the_application() {
             title: "PRJ-2 construct".into(),
             url: "https://example.com/construct/PRJ-3".into(),
             private: true,
+            others: Vec::new(),
         }),
         ..browser(tab("", ""))
     };

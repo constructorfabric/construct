@@ -78,6 +78,14 @@ impl Rig {
         }
     }
 
+    /// Chooses `models` in Settings, as `{"<flow>": "<model>"}`.
+    fn choose(&self, models: &Value) {
+        let update = json!({ "chat": { "models": models } });
+        self.settings
+            .apply(Update::parse(&update.to_string()).unwrap())
+            .unwrap();
+    }
+
     /// The value `claude` was given for `flag` in the last run.
     fn arg(&self, flag: &str) -> Option<String> {
         let args = self.read("args.txt");
@@ -300,33 +308,27 @@ async fn each_flow_runs_on_its_model_and_a_model_chosen_in_settings_is_used_from
     let planner = Rig::new(&result("a fact"), SECOND);
     planner.call(plain()).await;
     assert_eq!(planner.arg("--model").as_deref(), Some("sonnet"));
-    for flow in [
-        Flow::Suggestions,
-        Flow::Labeller,
-        Flow::Recommendations,
-        Flow::SessionNotes,
-        Flow::MemoryMatch,
+    for (flow, model) in [
+        (Flow::Suggestions, "sonnet"),
+        (Flow::Labeller, "haiku"),
+        (Flow::Recommendations, "opus"),
+        (Flow::SessionNotes, "opus"),
+        (Flow::MemoryMatch, "opus"),
     ] {
         let rig = Rig::new(&result("a fact"), SECOND).with_flow(flow);
         rig.call(plain()).await;
-        assert_eq!(rig.arg("--model").as_deref(), Some("opus"), "{flow:?}");
+        assert_eq!(rig.arg("--model").as_deref(), Some(model), "{flow:?}");
     }
 
     let rig = Rig::new(&result("a fact"), SECOND).with_flow(Flow::Labeller);
-    let choose = |models: Value| {
-        let update = json!({ "chat": { "models": models } });
-        rig.settings
-            .apply(Update::parse(&update.to_string()).unwrap())
-            .unwrap();
-    };
-    choose(json!({ "labeller": "haiku" }));
+    rig.choose(&json!({ "labeller": "opus" }));
     rig.call(plain()).await;
-    assert_eq!(rig.arg("--model").as_deref(), Some("haiku"));
+    assert_eq!(rig.arg("--model").as_deref(), Some("opus"));
     // Another flow's choice is not this one's.
-    choose(json!({ "suggestions": "sonnet" }));
+    rig.choose(&json!({ "suggestions": "haiku" }));
     rig.call(plain()).await;
-    assert_eq!(rig.arg("--model").as_deref(), Some("haiku"));
-    choose(json!({ "labeller": "sonnet" }));
+    assert_eq!(rig.arg("--model").as_deref(), Some("opus"));
+    rig.choose(&json!({ "labeller": "sonnet" }));
     rig.call(plain()).await;
     assert_eq!(rig.arg("--model").as_deref(), Some("sonnet"));
     assert_eq!(rig.runs(), 3);
@@ -346,6 +348,7 @@ async fn a_model_the_account_cannot_use_falls_back_to_the_accounts_default_and_i
         result("a label")
     );
     let rig = Rig::new(&script, SECOND).with_flow(Flow::Labeller);
+    rig.choose(&json!({ "labeller": "opus" }));
 
     let body = body_json(rig.call(plain()).await).await;
     assert_eq!(body["choices"][0]["message"]["content"], "a label");
@@ -360,10 +363,7 @@ async fn a_model_the_account_cannot_use_falls_back_to_the_accounts_default_and_i
     assert_eq!(rig.arg("--model"), None);
 
     // Another model is still asked for.
-    let update = json!({ "chat": { "models": { "labeller": "sonnet" } } });
-    rig.settings
-        .apply(Update::parse(&update.to_string()).unwrap())
-        .unwrap();
+    rig.choose(&json!({ "labeller": "sonnet" }));
     rig.call(plain()).await;
     assert_eq!(rig.runs(), 4);
     assert_eq!(rig.arg("--model").as_deref(), Some("sonnet"));
@@ -382,6 +382,7 @@ async fn a_model_is_remembered_as_refused_only_once_the_accounts_default_has_ans
         result("a label")
     );
     let rig = Rig::new(&script, SECOND).with_flow(Flow::Labeller);
+    rig.choose(&json!({ "labeller": "opus" }));
     // Each attempt asks for Opus, then for the default, and neither answers.
     let failed = rig
         .gateway

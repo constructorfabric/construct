@@ -68,6 +68,7 @@ pub fn timing() -> Timing {
         call: Duration::from_millis(600),
         person: Duration::from_secs(5),
         route: Duration::from_millis(500),
+        settle: Duration::ZERO,
     }
 }
 

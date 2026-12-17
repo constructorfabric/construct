@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { TrayModel, trayProblems, trayState, trayView, trayWanted } from '../src/collection-tray';
+import {
+  nothingCollected,
+  TrayModel,
+  trayProblems,
+  trayState,
+  trayView,
+  trayWanted,
+} from '../src/collection-tray';
 import type { TrayInput, TrayProblem, TrayView } from '../src/collection-tray';
-import type { CollectionInput, SettingsResult } from '../src/agent-settings';
+import type { CollectionInput, CollectionSettings, SettingsResult } from '../src/agent-settings';
 import type { SetupResult } from '../src/dashboard-setup-protocol';
 import { nextMidnight } from '../src/resume-label';
-import type { AgentStatus } from '../src/agent-status';
+import type { AgentStatus, Connector } from '../src/agent-status';
 import type { GrantName } from '../src/screen-grants';
 import { refusedSettings as refused, settingsResult as settings } from './settings-result';
 
@@ -54,6 +61,7 @@ function input(state: TrayInput['state'], more: Partial<TrayInput> = {}): TrayIn
     problems: [],
     firstRead: null,
     todayMinutes: null,
+    idle: null,
     busy: false,
     error: null,
     now,
@@ -438,6 +446,131 @@ describe('trayView first read and today', () => {
   });
 });
 
+describe('nothingCollected', () => {
+  /** Settings with collection on and only the switches given on. */
+  const only = (on: Partial<CollectionSettings>, supportsScreen = true): SettingsResult => {
+    const base = settings(true);
+    return {
+      ...base,
+      supportsScreen,
+      collection: {
+        enabled: true,
+        claudeCode: false,
+        codex: false,
+        chatgpt: false,
+        claudeApp: false,
+        screen: false,
+        ...on,
+      },
+    };
+  };
+  const tool = (name: string, notInstalled: boolean): Connector => ({
+    name,
+    state: 'collecting',
+    turns: 0,
+    skipped: 0,
+    unreadable: 0,
+    notInstalled,
+  });
+
+  it('says every source is off when no switch is on, whatever the status', () => {
+    expect(nothingCollected(only({}), null)).toBe('all_off');
+    expect(nothingCollected(only({}), running())).toBe('all_off');
+  });
+
+  it('takes apps and websites as off where this system cannot collect them', () => {
+    expect(nothingCollected(only({ screen: true }, false), null)).toBe('all_off');
+    expect(nothingCollected(only({ screen: true }), null)).toBeNull();
+  });
+
+  it('says no chosen app is installed when every tool switched on is missing', () => {
+    const status = running({
+      connectors: [tool('chatgpt', true), tool('claude-code', false), tool('codex', false)],
+    });
+    expect(nothingCollected(only({ chatgpt: true }), status)).toBe('none_installed');
+    expect(
+      nothingCollected(
+        only({ chatgpt: true, claudeApp: true }),
+        running({ connectors: [tool('chatgpt', true), tool('claude-app', true)] }),
+      ),
+    ).toBe('none_installed');
+  });
+
+  it('says nothing while one source switched on can collect', () => {
+    const status = running({ connectors: [tool('chatgpt', true), tool('claude-code', false)] });
+    expect(nothingCollected(only({ chatgpt: true, claudeCode: true }), status)).toBeNull();
+    // Apps and websites need no app installed; a missing permission is a problem of its own.
+    expect(nothingCollected(only({ chatgpt: true, screen: true }), status)).toBeNull();
+  });
+
+  it('does not guess what is installed without a status that names the tool', () => {
+    expect(nothingCollected(only({ chatgpt: true }), null)).toBeNull();
+    expect(nothingCollected(only({ chatgpt: true }), running())).toBeNull();
+    expect(nothingCollected(only({ chatgpt: true }), running({ connectors: [] }))).toBeNull();
+    expect(
+      nothingCollected(only({ chatgpt: true }), {
+        state: 'stopped',
+        reason: 'no socket',
+        startAtLogin: 'unknown',
+      }),
+    ).toBeNull();
+  });
+
+  it('says nothing without settings', () => {
+    expect(nothingCollected(null, null)).toBeNull();
+    expect(nothingCollected(refused, null)).toBeNull();
+  });
+});
+
+describe('trayView of collection that collects nothing', () => {
+  it('says why, leads to the switches in Settings, and shows the icon paused', () => {
+    const view = trayView(input('on', { idle: 'all_off' }));
+    expect(view.paused).toBe(true);
+    expect(view.attention).toBe(false);
+    expect(view.tooltip).toBe('Construct Browser: Nothing is collected: every source is off');
+    expect(labels(view)).toEqual([
+      '(Nothing is collected: every source is off)',
+      'Choose what to collect…',
+      pauseMenu,
+      '-',
+      'Open Construct Browser',
+      'Quit Construct Browser',
+    ]);
+    expect(view.items[1]).toEqual({
+      kind: 'action',
+      action: 'open-settings',
+      label: 'Choose what to collect…',
+      enabled: true,
+    });
+  });
+
+  it('says when no app switched on is installed', () => {
+    const view = trayView(input('on', { idle: 'none_installed' }));
+    expect(labels(view)[0]).toBe('(Nothing is collected: no app you chose is installed)');
+    expect(view.paused).toBe(true);
+  });
+
+  it('keeps the problems and today, after the way to the switches', () => {
+    const failed = problem('source', 'Codex cannot be read', 'open-status', 'Open Status');
+    const view = trayView(input('on', { idle: 'all_off', problems: [failed], todayMinutes: 30 }));
+    expect(view.attention).toBe(true);
+    expect(labels(view).slice(0, 5)).toEqual([
+      '(Nothing is collected: every source is off)',
+      'Choose what to collect…',
+      '(Codex cannot be read)',
+      'Open Status',
+      'Today: 30 min tracked',
+    ]);
+  });
+
+  it.each(['paused', 'resuming', 'unanswered', 'unknown'] as const)(
+    'says what it says without it while %s',
+    (state) => {
+      expect(trayView(input(state, { idle: 'all_off' }))).toEqual(trayView(input(state)));
+    },
+  );
+});
+
 describe('TrayModel', () => {
   const stopped: AgentStatus = { state: 'stopped', reason: 'no socket', startAtLogin: 'unknown' };
 
@@ -740,6 +873,29 @@ describe('TrayModel', () => {
     expect(labels(views.at(-1) as TrayView).some((label) => label.startsWith('Today'))).toBe(false);
     await tray.refreshToday();
     expect(labels(views.at(-1) as TrayView).some((label) => label.startsWith('Today'))).toBe(true);
+  });
+
+  it('says nothing is collected when the only tool switched on is not installed', async () => {
+    const base = settings(true);
+    const chatgptOnly: SettingsResult = {
+      ...base,
+      collection: { ...base.collection, claudeCode: false, codex: false, chatgpt: true },
+    };
+    const chatgpt: Connector = {
+      name: 'chatgpt',
+      state: 'collecting',
+      turns: 0,
+      skipped: 0,
+      unreadable: 0,
+      notInstalled: true,
+    };
+    const { tray, views } = model(() => Promise.resolve(chatgptOnly), undefined, {
+      readStatus: () => Promise.resolve(running({ connectors: [chatgpt] })),
+    });
+    await tray.refresh();
+    const view = views.at(-1) as TrayView;
+    expect(labels(view)[0]).toBe('(Nothing is collected: no app you chose is installed)');
+    expect(view.paused).toBe(true);
   });
 
   it('tells the window when a refresh finds collection back on by itself', async () => {

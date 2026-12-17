@@ -22,6 +22,10 @@ use crate::settings::Error;
 
 /// How far back the applications and hosts seen in front are offered.
 pub const SEEN_DAYS: u64 = 7;
+/// The shortest title of a tab that is taken out of the text of its window: a shorter one would
+/// take out lines that only share a word with it.
+const MIN_HIDDEN_TITLE: usize = 3;
+
 /// The most applications, and the most hosts, the lists hold.
 const MAX_ENTRIES: usize = 1000;
 /// The most chats one entry holds, and the longest one.
@@ -240,6 +244,32 @@ impl Allowed {
         })
     }
 
+    /// The titles of the tabs of the window of `reading` that may not be read: a website switched
+    /// off, or a page that is none of the typed chats of its website. The text of a browser window
+    /// shows the titles of all its tabs, so these are taken out of it (see [`without_titles`]).
+    #[must_use]
+    pub fn hidden_titles(&self, reading: &Reading) -> Vec<String> {
+        let (Some(app), Some(tab)) = (reading.app.as_ref(), reading.tab.as_ref()) else {
+            return Vec::new();
+        };
+        tab.others
+            .iter()
+            .filter(|(title, url)| {
+                let host = site_of(url);
+                // A tab with no website (a new tab, the start page) holds nothing to keep back.
+                !host.is_empty()
+                    && title.trim().chars().count() >= MIN_HIDDEN_TITLE
+                    && !self.judge(&Window {
+                        bundle_id: &app.bundle_id,
+                        application: &app.name,
+                        host: Some(&host),
+                        titles: [Some(title), None],
+                    })
+            })
+            .map(|(title, _)| title.clone())
+            .collect()
+    }
+
     /// Whether the window a kept text was read from may be read: what [`Self::permits`] says of
     /// that window. A text kept before the bundle id was noted is judged by its application name.
     #[must_use]
@@ -425,6 +455,8 @@ impl<'a> Place<'a> {
 pub trait Reads {
     /// See [`Allowed::permits`].
     fn permits(&self, reading: &Reading) -> bool;
+    /// See [`Allowed::hidden_titles`].
+    fn hidden_titles(&self, reading: &Reading) -> Vec<String>;
     /// See [`Allowed::permits_app`].
     fn permits_app(&self, bundle_id: &str) -> bool;
     /// See [`Allowed::app_chats`].
@@ -436,6 +468,10 @@ impl Reads for Allowed {
         Allowed::permits(self, reading)
     }
 
+    fn hidden_titles(&self, reading: &Reading) -> Vec<String> {
+        Allowed::hidden_titles(self, reading)
+    }
+
     fn permits_app(&self, bundle_id: &str) -> bool {
         Allowed::permits_app(self, bundle_id)
     }
@@ -443,6 +479,29 @@ impl Reads for Allowed {
     fn app_chats(&self, bundle_id: &str) -> Vec<String> {
         Allowed::app_chats(self, bundle_id)
     }
+}
+
+/// `text` without the lines that hold one of `titles`: the tabs of a browser window that may not
+/// be read show their titles in the text of the window, each on a line of its own. A line is left
+/// out when it holds the title as given, which is at most what the tab script returns of it.
+#[must_use]
+pub fn without_titles(text: &str, titles: &[String]) -> String {
+    let titles: Vec<&str> = titles
+        .iter()
+        .map(|title| title.trim())
+        .filter(|title| !title.is_empty())
+        .collect();
+    if titles.is_empty() {
+        return text.to_owned();
+    }
+    let mut kept = String::with_capacity(text.len());
+    for line in text.lines() {
+        if !titles.iter().any(|title| line.contains(title)) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
 }
 
 /// The applications (bundle id and name) and the hosts that were in front lately.
@@ -574,6 +633,76 @@ mod tests {
                 "{application} {bundle_id}"
             );
         }
+    }
+
+    #[test]
+    fn the_tabs_of_switched_off_sites_and_of_untyped_chats_are_hidden() {
+        let allowed = Allowed::default()
+            .changed(
+                &serde_json::from_str(
+                    r#"{"hosts":[{"host":"off.example","on":false},{"host":"chat.example","chats":["Ann"]}]}"#,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let tab = |title: &str, url: &str| (title.to_owned(), url.to_owned());
+        let reading = Reading {
+            app: Some(screen::App {
+                name: "Safari".to_owned(),
+                bundle_id: "com.apple.Safari".to_owned(),
+            }),
+            tab: Some(screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: vec![
+                    tab("Docs", "https://on.example/docs"),
+                    tab("Secret plans", "https://off.example/plans"),
+                    tab("Ann - Chat", "https://chat.example/ann"),
+                    tab("Bob - Chat", "https://chat.example/bob"),
+                    tab("Start Page", ""),
+                ],
+            }),
+            ..Reading::default()
+        };
+        assert_eq!(
+            allowed.hidden_titles(&reading),
+            vec!["Secret plans".to_owned(), "Bob - Chat".to_owned()]
+        );
+        assert_eq!(
+            without_titles(
+                "Docs\nSecret plans\nBob - Chat\nQuarterly numbers\n",
+                &allowed.hidden_titles(&reading)
+            ),
+            "Docs\nQuarterly numbers\n"
+        );
+    }
+
+    #[test]
+    fn a_title_of_under_three_characters_is_not_hidden() {
+        let allowed = Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        let reading = |title: &str| Reading {
+            app: Some(screen::App {
+                name: "Safari".to_owned(),
+                bundle_id: "com.apple.Safari".to_owned(),
+            }),
+            tab: Some(screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: vec![(title.to_owned(), "https://off.example/x".to_owned())],
+            }),
+            ..Reading::default()
+        };
+        assert!(allowed.hidden_titles(&reading("ab")).is_empty());
+        assert_eq!(
+            allowed.hidden_titles(&reading("abc")),
+            vec!["abc".to_owned()]
+        );
     }
 
     #[test]
@@ -793,6 +922,7 @@ mod tests {
                     title: title.into(),
                     url: url.into(),
                     private,
+                    others: Vec::new(),
                 }),
                 ..Reading::default()
             };

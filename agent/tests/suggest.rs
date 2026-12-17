@@ -1105,7 +1105,8 @@ async fn the_status_shows_what_each_pass_did_and_no_text_of_a_record() {
         shown["totals"],
         json!({ "passes": 5, "asked": 4, "new": 1, "known": 1, "closed": 0,
                 "held": 1, "released": 0, "closed_held": 0,
-                "unreadable": 1, "missing": 1, "dropped": 0, "bad_fields": 0 })
+                "unreadable": 1, "missing": 1, "dropped": 0, "superseded": 0,
+                "bad_fields": 0 })
     );
     let text = shown.to_string();
     assert!(!text.contains(secret) && !text.contains("numbers") && !text.contains("Anna"));
@@ -1291,14 +1292,61 @@ async fn an_answerer_that_is_gone_in_the_middle_of_a_pass_keeps_the_records_it_d
     let first = rig.suggest.pass().await;
     assert!(first.unavailable);
     assert_eq!(rig.fake.calls(), 2);
-    // The next pass gets the second and the third, in their order.
+    // The next passes get the second and the third, in their order, a call each.
     rig.fake.says(&json!({}));
     rig.fake.says(&json!({}));
     let second = rig.suggest.pass().await;
-    assert_eq!((second.asked, second.unavailable), (2, false));
+    assert_eq!((second.asked, second.unavailable), (1, false));
+    let third = rig.suggest.pass().await;
+    assert_eq!((third.asked, third.unavailable), (1, false));
     let asked = rig.fake.asked.lock().unwrap().clone();
     assert!(records_of(&asked[2]).contains("Request 1 from Anna."));
     assert!(records_of(&asked[3]).contains("Request 2 from Anna."));
+}
+
+#[tokio::test]
+async fn a_read_that_comes_while_a_call_is_unavailable_is_not_queued_behind_the_older_one() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A page", 2, "Old read"));
+    rig.suggest
+        .offer(&turn("claude-code", "s1", 2, "A prompt for Anna"));
+    rig.fake.says_answer(Answer::Unavailable);
+    let reading = rig.suggest.clone();
+    *rig.fake.during.lock().unwrap() = Some(Box::new(move || {
+        reading.offer_window(&window("Google Chrome", "A page", 1, "New read"));
+    }));
+    let first = rig.suggest.pass().await;
+    assert!(first.unavailable);
+    assert_eq!(first.superseded, 1);
+    *rig.fake.during.lock().unwrap() = None;
+    rig.fake.says(&json!({}));
+    rig.suggest.pass().await;
+    let asked = rig.fake.asked.lock().unwrap().last().unwrap().clone();
+    assert!(asked.contains("New read") && asked.contains("A prompt for Anna"));
+    assert!(!asked.contains("Old read"));
+}
+
+#[tokio::test]
+async fn the_parts_of_an_unanswered_long_read_all_go_back_to_the_queue() {
+    let rig = Rig::new();
+    rig.windows_on();
+    let long = page(3_000);
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A long page", 1, &long));
+    rig.fake.says_answer(Answer::Unavailable);
+    let first = rig.suggest.pass().await;
+    assert!(first.unavailable);
+    assert_eq!((first.asked, first.superseded), (1, 0));
+    // Both parts are still queued, though the first call took only one of them.
+    rig.fake.says(&json!({}));
+    rig.fake.says(&json!({}));
+    let mut asked = 0;
+    for _ in 0..2 {
+        asked += rig.suggest.pass().await.asked;
+    }
+    assert_eq!(asked, 2);
 }
 
 #[tokio::test]
@@ -1698,6 +1746,43 @@ async fn a_record_of_another_place_about_other_work_releases_the_request_at_once
         .says(&json!({ "done": [{ "id": id, "by": 0, "verdict": "done" }] }));
     assert_eq!(rig.suggest.pass().await.closed, 1);
     assert!(rig.suggest.store().open_ones().is_empty());
+}
+
+#[tokio::test]
+async fn a_held_request_answered_later_in_the_same_call_is_closed_whatever_the_order_of_the_verdicts()
+ {
+    for moved_first in [true, false] {
+        let rig = Rig::new();
+        let id = hold_from_window(&rig, "Zulip", "Presentation", 5).await;
+        rig.suggest.offer_window(&window(
+            "Finder",
+            "Documents",
+            2,
+            "Documents\nRecents\nDownloads",
+        ));
+        rig.suggest.offer_window(&window(
+            "TextEdit",
+            "reply to Anna.txt",
+            1,
+            "Anna, here are the Q3 numbers you asked for.",
+        ));
+        let moved = json!({ "id": id, "by": 0, "verdict": "moved_on" });
+        let done = json!({ "id": id, "by": 1, "verdict": "done" });
+        let verdicts = if moved_first {
+            json!([moved, done])
+        } else {
+            json!([done, moved])
+        };
+        rig.fake.says(&json!({ "done": verdicts }));
+        let outcome = rig.suggest.pass().await;
+        assert_eq!(
+            (outcome.closed, outcome.released),
+            (1, 0),
+            "moved_on first: {moved_first}"
+        );
+        assert!(rig.suggest.store().open_ones().is_empty(), "{moved_first}");
+        assert!(rig.suggest.store().held_ones().is_empty(), "{moved_first}");
+    }
 }
 
 #[tokio::test]
@@ -2732,4 +2817,131 @@ async fn an_open_and_a_held_suggestion_seen_in_a_place_switched_off_are_dismisse
     assert_eq!(state_of("Ben"), State::Held);
     assert!(rig.suggest.list_line().contains("Anna"));
     assert!(!rig.suggest.list_line().contains("Presentation"));
+}
+
+/// How many window texts a call of the answerer carried.
+fn window_records(asked: &str) -> usize {
+    records_of(asked).matches("window text, ").count()
+}
+
+#[tokio::test]
+async fn a_newer_read_of_a_window_replaces_the_older_ones_in_the_queue() {
+    let rig = Rig::new();
+    rig.windows_on();
+    rig.fake.says_answer(Answer::Unavailable);
+    rig.fake.says_answer(Answer::Unavailable);
+    for (n, minutes) in [(1, 3), (2, 2)] {
+        rig.suggest.offer_window(&window(
+            "Google Chrome",
+            "ATL-7 Q3 numbers",
+            minutes,
+            &format!("Version {n} of the page"),
+        ));
+        assert!(rig.suggest.pass().await.unavailable);
+    }
+    // Another window is its own place and stays.
+    rig.suggest
+        .offer_window(&window("Google Chrome", "Other page", 2, "Other page text"));
+    rig.suggest.offer_window(&window(
+        "Google Chrome",
+        "ATL-7 Q3 numbers",
+        1,
+        "Version 3 of the page",
+    ));
+    rig.fake.says(&json!({}));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.superseded), (2, 1));
+    let asked = rig.fake.asked.lock().unwrap().last().unwrap().clone();
+    assert_eq!(window_records(&asked), 2);
+    assert!(asked.contains("Version 3 of the page") && asked.contains("Other page text"));
+    assert!(!asked.contains("Version 1") && !asked.contains("Version 2"));
+}
+
+#[tokio::test]
+async fn the_parts_of_a_long_read_are_replaced_together() {
+    let rig = Rig::new();
+    rig.windows_on();
+    let long = page(3_000);
+    assert!(long.len() > CALL_BYTES);
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A long page", 3, &long));
+    // The newer read is long too: its parts take the place of the older parts, not join them.
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A long page", 2, &long));
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A long page", 1, "Short now"));
+    rig.suggest
+        .offer_window(&window("Google Chrome", "A long page", 0, &long));
+    rig.fake.says(&json!({}));
+    rig.fake.says(&json!({}));
+    let outcome = rig.suggest.pass().await;
+    // Only the last read is left: its two parts.
+    assert_eq!((outcome.asked, outcome.superseded), (2, 5));
+    let asked = rig.fake.asked.lock().unwrap().clone();
+    assert!(asked.iter().all(|a| !a.contains("Short now")));
+    assert_eq!(asked.iter().map(|a| window_records(a)).sum::<usize>(), 2);
+}
+
+#[tokio::test]
+async fn two_turns_of_one_claude_code_session_both_stay_queued() {
+    let rig = Rig::new();
+    rig.suggest
+        .offer(&turn("claude-code", "s1", 2, "First prompt for Anna"));
+    rig.suggest
+        .offer(&turn("claude-code", "s1", 1, "Second prompt for Anna"));
+    rig.fake.says(&json!({}));
+    let outcome = rig.suggest.pass().await;
+    assert_eq!((outcome.asked, outcome.superseded), (2, 0));
+    let asked = rig.fake.asked.lock().unwrap()[0].clone();
+    assert!(asked.contains("First prompt") && asked.contains("Second prompt"));
+}
+
+#[tokio::test]
+async fn after_an_outage_a_pass_makes_one_call_until_the_queue_is_empty() {
+    let rig = Rig::new();
+    // Each is 40,000 bytes: two fit a call, three do not.
+    let offer_five = |rig: &Rig, tag: &str| {
+        for n in 0..5 {
+            let text = format!("Request {n} from Anna.\n{}", "x".repeat(40_000));
+            rig.suggest
+                .offer(&turn("claude-code", &format!("{tag}{n}"), 2, &text));
+        }
+    };
+    offer_five(&rig, "a");
+    rig.fake.says_answer(Answer::Unavailable);
+    rig.fake.says_answer(Answer::Unavailable);
+    assert!(rig.suggest.pass().await.unavailable);
+    assert!(rig.suggest.pass().await.unavailable);
+    assert_eq!(rig.fake.calls(), 2);
+    // The answerer is back: five records need three calls, and the passes make one each.
+    for (pass, asked) in [(1, 2), (2, 2), (3, 1)] {
+        let outcome = rig.suggest.pass().await;
+        assert_eq!(
+            (outcome.asked, outcome.unavailable),
+            (asked, false),
+            "pass {pass}"
+        );
+        assert_eq!(rig.fake.calls(), 2 + pass);
+    }
+    // The queue is empty, and with it the outage is over: a pass makes all the calls it needs.
+    offer_five(&rig, "b");
+    let outcome = rig.suggest.pass().await;
+    assert_eq!(outcome.asked, 5);
+    assert_eq!(rig.fake.calls(), 8);
+}
+
+#[tokio::test]
+async fn the_status_counts_the_reads_that_a_newer_read_replaced() {
+    let rig = Rig::new();
+    rig.windows_on();
+    for (minutes, text) in [(3, "First read"), (2, "Second read"), (1, "Third read")] {
+        rig.suggest
+            .offer_window(&window("Google Chrome", "A page", minutes, text));
+    }
+    rig.fake.says(&json!({}));
+    assert_eq!(rig.suggest.pass().await.superseded, 2);
+    let shown = rig.suggest.status();
+    assert_eq!(shown["last"]["superseded"], json!(2));
+    assert_eq!(shown["totals"]["superseded"], json!(2));
+    assert_eq!(shown["totals"]["dropped"], json!(0));
 }
