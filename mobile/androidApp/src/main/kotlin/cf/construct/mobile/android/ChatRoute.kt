@@ -30,6 +30,7 @@ import cf.construct.mobile.feature.suggestions.SuggestionActions
 import cf.construct.mobile.feature.suggestions.SuggestionsButton
 import cf.construct.mobile.feature.suggestions.SuggestionsScreen
 
+@Suppress("LongMethod")
 @Composable
 internal fun ChatRoute(
     chat: ChatViewModel,
@@ -38,18 +39,25 @@ internal fun ChatRoute(
     onTryAgain: () -> Unit,
     computerContent: @Composable (ComputerPage, (ComputerPage) -> Unit) -> Unit,
     badges: Map<Page, Int> = emptyMap(),
+    onPage: (Page) -> Unit = {},
     otherPage: @Composable (page: Page, openComputer: () -> Unit, openPage: (Page) -> Unit) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(Page.Chat) }
     var fromChat by rememberSaveable { mutableStateOf(false) }
     val state by chat.holder.state.collectAsState()
+    // The page is reported at the moment it is chosen, not when the new page has been composed: the Glasshouse page
+    // takes seconds to compose on a slow phone, and a shake in between must still know where the person is.
+    val select = { page: Page ->
+        selected = page
+        onPage(page)
+    }
     val openSettings = {
         fromChat = true
-        selected = Page.Settings
+        select(Page.Settings)
     }
     val openPage = { page: Page ->
         fromChat = false
-        selected = page
+        select(page)
     }
     val actions =
         remember(chat) {
@@ -63,8 +71,10 @@ internal fun ChatRoute(
         }
     BackHandler(enabled = selected == Page.Settings && fromChat) {
         fromChat = false
-        selected = Page.Chat
+        select(Page.Chat)
     }
+    // A page restored after a turn of the screen is reported too.
+    onPage(selected)
     val onChat = selected == Page.Chat
     // The list of chats and the suggestions are one step down from the chat: Back goes to the chat. A card of a
     // suggestion is one more step down: Back goes to the list.

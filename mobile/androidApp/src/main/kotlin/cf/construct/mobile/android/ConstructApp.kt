@@ -1,8 +1,11 @@
 package cf.construct.mobile.android
 
 import android.app.Application
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import cf.construct.mobile.core.chat.initChatCore
+import cf.construct.mobile.core.feedback.FeedbackClient
 import cf.construct.mobile.core.sync.Syncer
 
 /** Holds the app's one [cf.construct.mobile.core.construct.Construct], so a new screen reuses its open copy. */
@@ -10,10 +13,24 @@ class ConstructApp : Application() {
     val modelSettings by lazy { createModelSettingsStore(this) }
     internal val copy by lazy { createCopy(this) }
     val construct by lazy { createConstruct(copy, modelSettings) }
+
+    // One client for the app's lifetime, never closed: it holds the engine and its connection pools.
+    internal val feedbackClient by lazy { FeedbackClient.create(BuildConfig.FEEDBACK_ADDRESS) }
+    internal val feedbackSender: FeedbackSender by lazy {
+        ClientFeedbackSender(
+            feedbackClient,
+            construct,
+            ::deviceName,
+        )
+    }
     val chatCore by lazy { createChatCore() }
     val versionName: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
     val phoneConnection by lazy { createPhoneConnection(this, PhonePolling.intervalMillis, copy) }
     internal val syncer: Syncer by lazy { createSyncer(phoneConnection, copy) }
+
+    /** The name the person gave the phone, else its model. */
+    private fun deviceName(): String =
+        Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
     // The init throws a plain RuntimeException from Java when the check cannot start.
     @Suppress("TooGenericExceptionCaught")

@@ -122,6 +122,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val feedback: FeedbackViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                FeedbackViewModel((application as ConstructApp).feedbackSender)
+            }
+        }
+    }
+
+    // The page the person is on, which decides whether a shake opens the feedback sheet.
+    private var page = Page.Chat
+
+    // Made on first use: the system service is not there before the activity is attached.
+    private val shakes by lazy {
+        ShakeListener(this, onShake = ::onShake)
+    }
+
+    /** A shake of the phone: opens the feedback sheet on the page the person is on, unless the page forbids it. */
+    internal fun onShake() = feedback.onShake(page) { FeedbackScreenshot.capture(window.decorView) }
+
+    override fun onResume() {
+        super.onResume()
+        shakes.start()
+    }
+
+    override fun onPause() {
+        shakes.stop()
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -170,6 +199,7 @@ class MainActivity : ComponentActivity() {
                             ComputerPageContent(page, open, connectionState, syncState, operation)
                         },
                         badges = mapOf(Page.Memory to state.overdue),
+                        onPage = { page = it },
                     ) { page, openComputer, openPage ->
                         when (page) {
                             Page.Memory -> {
@@ -220,6 +250,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                val feedbackDraft by feedback.draft.collectAsState()
+                feedbackDraft?.let { FeedbackSheet(it, onClose = feedback::close) }
                 if (firstCopy != null) {
                     // Back does nothing here: the pages under the loading screen must not go back unseen.
                     BackHandler {}
