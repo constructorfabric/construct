@@ -4,7 +4,8 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
-  SETTINGS_CHOOSE_COLLECTION_CHANNEL,
+  TRAY_LISTENING_CHANNEL,
+  TRAY_SHOW_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_FLOW_MODEL_CHANNEL,
   SETTINGS_READS_CHANNEL,
@@ -15,7 +16,7 @@ import {
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
-import type { ModelTestResult, SettingsResult, TestProgress } from './agent-settings';
+import type { ModelTestResult, SettingsResult, TestProgress, TrayTarget } from './agent-settings';
 import {
   BROWSER_CHAT_GET_CHANNEL,
   BROWSER_CHAT_NPX_CHANNEL,
@@ -371,13 +372,14 @@ const api: ConstructAgentApi = {
       ipcRenderer.removeListener(SETTINGS_COLLECTION_CHANGED_CHANNEL, handler);
     };
   },
-  onChooseCollection: (listener) => {
-    const handler = (): void => {
-      listener();
+  trayListening: () => ipcRenderer.invoke(TRAY_LISTENING_CHANNEL) as Promise<TrayTarget | null>,
+  onTrayShow: (listener) => {
+    const handler = (_event: unknown, target: TrayTarget): void => {
+      listener(target);
     };
-    ipcRenderer.on(SETTINGS_CHOOSE_COLLECTION_CHANNEL, handler);
+    ipcRenderer.on(TRAY_SHOW_CHANNEL, handler);
     return () => {
-      ipcRenderer.removeListener(SETTINGS_CHOOSE_COLLECTION_CHANNEL, handler);
+      ipcRenderer.removeListener(TRAY_SHOW_CHANNEL, handler);
     };
   },
 };

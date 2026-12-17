@@ -1,6 +1,8 @@
 # The feedback-server image. Build it from the root of the repository:
 #   docker build -f feedback-server/Dockerfile -t feedback-server .
-FROM rust:1.98.1-bookworm AS build
+# The base images are Docker Hub's official ones, from AWS's public mirror of them: the same
+# digests, without Docker Hub's limits on anonymous pulls that CI runners hit.
+FROM public.ecr.aws/docker/library/rust:1.98.1-bookworm AS build
 
 # The toolkit's protobuf files need protoc 25 or later; Debian's is older. Keep this version the
 # same as the protoc of .github/workflows/ci.yml and release.yml.
@@ -22,7 +24,7 @@ WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p feedback-server
 
-FROM debian:bookworm-slim
+FROM public.ecr.aws/docker/library/debian:bookworm-slim
 
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends ca-certificates \

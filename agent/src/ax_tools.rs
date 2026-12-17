@@ -21,7 +21,7 @@
 //!   the rest.
 //! - Who may use the tools is the system's own grant: with no Accessibility access every tool
 //!   answers with the plain reason and where the person gives it ([`NO_GRANT`]).
-//! - An app the person switched off under Settings, Collection, Apps and websites is left out of
+//! - An app the person switched off under Settings, Connection, Apps and websites is left out of
 //!   the listing, and a read or an action on it answers with a plain refusal ([`Permit`]). An app
 //!   with typed chats is listed with, and read in, only the windows whose title holds one of them,
 //!   by the rule the window reads use. Chrome and Safari are judged by the website of the open tab
@@ -52,6 +52,7 @@ use crate::allowed::{Reads, without_titles};
 use crate::browser_tabs::{Browser, TabRead};
 use crate::chat::tool::ChatTool;
 use crate::screen::{App, Reading};
+use crate::window_walk::{titled_by_header, with_header};
 
 /// The name of the tool that lists the apps and their windows.
 pub const APPS: &str = "ax_apps";
@@ -68,7 +69,7 @@ pub const SCROLL: &str = "ax_scroll";
 /// the one that opens the pane of System Settings where the person gives it.
 pub const NO_GRANT: &str = "Construct has no Accessibility access on this Mac, so it cannot see or use other apps. \
 The person gives it in System Settings, Privacy & Security, Accessibility. The Accessibility row under \
-Settings, Collection, Apps and websites in Construct has an Open System Settings button for it. \
+Settings, Connection, Apps and websites in Construct has an Open System Settings button for it. \
 Tell the person, and try again when they say it is done.";
 
 const STALE: &str = "that ref is out of date: the window has been read again since. Call ax_apps or ax_read again and use the refs it gives";
@@ -86,7 +87,7 @@ const LATE: &str =
     "the reader of other apps did not answer in time. Try again, or read a smaller part with a ref";
 /// [`LATE`] for a call that does something: it may have been done after all.
 const LATE_ACTION: &str = "the reader of other apps did not answer in time. The action may still have happened: read the window to see before you try again";
-const SWITCHED_OFF: &str = "is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it";
+const SWITCHED_OFF: &str = "is switched off in Settings, Connection, Apps and websites: switch it on there to let Construct read or use it";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
 
 /// Whether the person lets the tools use an app: the titles of the tabs of its window that may
@@ -130,7 +131,7 @@ where
             } else {
                 Err(format!(
                     "In {} Construct reads only the chats {}: this window is not one of them. \
-                     Add the chat in Settings, Collection, Apps and websites to let Construct read it.",
+                     Add the chat in Settings, Connection, Apps and websites to let Construct read it.",
                     app.name,
                     chats.join(", ")
                 ))
@@ -261,6 +262,12 @@ pub trait Backend {
     /// # Errors
     /// See [`Fault`].
     fn windows(&self, pid: i32) -> Result<Vec<Self::Element>, Fault>;
+
+    /// The strings of the header of `window` (see [`crate::window_walk::header_text`]); none where
+    /// the system says nothing of where the elements are.
+    fn header(&self, _window: &Self::Element) -> String {
+        String::new()
+    }
 
     /// The window the app `pid` has in front, when it has one.
     ///
@@ -645,7 +652,7 @@ impl<B: Backend> Reader<B> {
                 return Err(match filter {
                     Some(_) => refusal,
                     None if off.len() == 1 => refusal,
-                    None => "every open app is switched off in Settings, Collection, Apps and websites: switch one on there to let Construct read or use it".to_owned(),
+                    None => "every open app is switched off in Settings, Connection, Apps and websites: switch one on there to let Construct read or use it".to_owned(),
                 });
             }
             return Err(match filter {
@@ -727,7 +734,11 @@ impl<B: Backend> Reader<B> {
                 break;
             }
             // The title alone: the rest of what a read takes is not asked for each window.
-            let title = self.backend.title(&window).ok();
+            let title = self
+                .backend
+                .title(&window)
+                .ok()
+                .map(|title| self.judged_title(app, &window, title));
             let plain = title.as_deref().unwrap_or_default();
             if self.refusal(app, Some(plain)).is_some() {
                 left_out += 1;
@@ -822,11 +833,22 @@ impl<B: Backend> Reader<B> {
         ))
     }
 
+    /// The title of `window` of `app` as the lists judge it: with the header of its window in
+    /// front for an application that names the open chat only there.
+    fn judged_title(&self, app: &AppInfo, window: &B::Element, title: String) -> String {
+        if titled_by_header(&app.bundle_id) {
+            with_header(&title, &self.backend.header(window))
+        } else {
+            title
+        }
+    }
+
     /// The front window of `app`, or the first one it has, with its title; a window the person
     /// does not let the tools read is refused.
     fn permitted_window_of(&self, app: &AppInfo) -> Result<(i32, B::Element, Arc<str>), String> {
         let (pid, window) = self.window_of(app.pid)?;
         let title = self.backend.title(&window).unwrap_or_default();
+        let title = self.judged_title(app, &window, title);
         if let Some(refusal) = self.refusal(app, Some(&title)) {
             return Err(refusal);
         }
@@ -1732,6 +1754,8 @@ mod tests {
         node_reads: RefCell<usize>,
         /// Elements whose children cannot be read, and why.
         children_fault: HashMap<usize, Fault>,
+        /// The header of a window, by element, for the apps that are titled by it.
+        headers: HashMap<usize, String>,
     }
 
     impl Fake {
@@ -1748,6 +1772,7 @@ mod tests {
                 keeps_text: Vec::new(),
                 node_reads: RefCell::new(0),
                 children_fault: HashMap::new(),
+                headers: HashMap::new(),
             }
         }
 
@@ -1769,6 +1794,10 @@ mod tests {
 
         fn trusted(&self) -> Option<bool> {
             self.trusted
+        }
+
+        fn header(&self, window: &usize) -> String {
+            self.headers.get(window).cloned().unwrap_or_default()
         }
 
         fn apps(&self) -> Vec<AppInfo> {
@@ -1938,8 +1967,69 @@ mod tests {
         permit(allowed, |_| TabRead::Unavailable)
     }
 
+    /// An application with a window titled "Telegram" whose header names the open chat.
+    fn titled_by_header(bundle_id: &str, name: &str, header: &str) -> Fake {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(40, name, bundle_id, true)];
+        let send = fake.add("AXButton", "Send", vec![]);
+        let window = fake.add("AXWindow", "Telegram", vec![send]);
+        fake.windows.insert(40, vec![window]);
+        fake.headers.insert(window, header.to_owned());
+        fake
+    }
+
+    fn chats_permit(bundle_id: &str, chats: &str) -> Permit {
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(&format!(
+                    r#"{{"apps":[{{"bundle_id":"{bundle_id}","chats":{chats}}}]}}"#
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+        permit(allowed, |_| TabRead::Unavailable)
+    }
+
+    #[test]
+    fn a_chat_is_found_in_the_header_of_the_window_of_the_app_store_telegram_only() {
+        let store = "ru.keepcoder.Telegram";
+        let front = || Job::Read {
+            target: Target::Front,
+            depth: 8,
+        };
+        // The typed chat is the open one: read and listed.
+        let mut found = reader(titled_by_header(store, "Telegram", "Ann"))
+            .permitting(chats_permit(store, r#"["Ann"]"#));
+        assert!(found.run(front()).is_ok());
+        assert!(
+            found
+                .run(Job::Apps { app: None })
+                .unwrap()
+                .contains("window \"")
+        );
+        // Another chat is open: refused, and not listed.
+        let mut other = reader(titled_by_header(store, "Telegram", "Carol"))
+            .permitting(chats_permit(store, r#"["Ann"]"#));
+        assert!(other.run(front()).is_err());
+        assert!(
+            !other
+                .run(Job::Apps { app: None })
+                .unwrap()
+                .contains("window \"")
+        );
+        // A header that could not be told: the title is all there is, and it names no chat.
+        let mut none = reader(titled_by_header(store, "Telegram", ""))
+            .permitting(chats_permit(store, r#"["Ann"]"#));
+        assert!(none.run(front()).is_err());
+        // Telegram Desktop is judged by its title alone, whatever a header says.
+        let desktop = "org.telegram.desktop";
+        let mut desktop = reader(titled_by_header(desktop, "Telegram", "Ann"))
+            .permitting(chats_permit(desktop, r#"["Ann"]"#));
+        assert!(desktop.run(front()).is_err());
+    }
+
     const NOT_A_CHAT: &str = "In Slack Construct reads only the chats Yehor: this window is not one of them. \
-                              Add the chat in Settings, Collection, Apps and websites to let Construct read it.";
+                              Add the chat in Settings, Connection, Apps and websites to let Construct read it.";
 
     #[test]
     fn an_app_with_typed_chats_lists_only_the_windows_of_them() {
@@ -2176,7 +2266,7 @@ mod tests {
         let cases: [Case; 6] = [
             (
                 || tab("https://www.off.example/page", false),
-                "off.example is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it",
+                "off.example is switched off in Settings, Connection, Apps and websites: switch it on there to let Construct read or use it",
             ),
             (
                 || tab("https://on.example/page", true),
@@ -2229,7 +2319,7 @@ mod tests {
         });
         assert_eq!(
             named.unwrap_err(),
-            "Notes is switched off in Settings, Collection, Apps and websites: switch it on there to let Construct read or use it"
+            "Notes is switched off in Settings, Connection, Apps and websites: switch it on there to let Construct read or use it"
         );
     }
 

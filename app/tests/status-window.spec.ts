@@ -672,7 +672,7 @@ test('the Status page shows the collection with the apps and websites row alone'
   });
   await withStandIn(session, reply, async (page) => {
     await page.getByRole('button', { name: 'Status', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Collection', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
     await expect(page.locator('#screen-state')).toHaveAttribute('data-state', 'collecting');
   });
 });

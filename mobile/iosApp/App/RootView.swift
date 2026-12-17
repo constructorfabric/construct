@@ -40,6 +40,7 @@ struct RootView: View {
         let copying = firstCopy
         frame
             .preferredColorScheme(appearance.colorScheme)
+            .feedbackOnShake(page: selected) { SharedFeedbackSender(construct: composition.construct) }
             .accessibilityHidden(copying != nil)
             .overlay {
                 // On top of the tabs, not instead of them: the page the person was on is still there when the copy

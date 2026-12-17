@@ -28,6 +28,7 @@ permissions:
 jobs:
   version:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -63,6 +64,7 @@ jobs:
     needs: version
     name: Build (linux-x64)
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: '0'
     steps:
@@ -115,6 +117,7 @@ jobs:
             path: app/out/make/dmg/arm64/*.dmg
     name: Build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: '0'
     steps:
@@ -411,6 +414,7 @@ jobs:
     needs: version
     name: Build (windows-x64)
     runs-on: windows-2022
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -452,6 +456,7 @@ jobs:
   smoke:
     needs: build-linux
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -476,6 +481,7 @@ jobs:
       needs.smoke.result == 'success'
     needs: [version, signing, build-linux, build, smoke, build-windows, build-macos-signed]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
     env:
@@ -629,6 +635,7 @@ jobs:
       !cancelled() && needs.publish.result == 'success' && needs.version.outputs.prerelease == 'true'
     needs: [version, publish]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     concurrency:

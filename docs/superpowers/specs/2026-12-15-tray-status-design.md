@@ -115,18 +115,19 @@ While paused with a time: the state line says "Collection paused until 15:00", a
 "Resume collection" and a "Pause collection" submenu without the item already in effect (so the
 person can switch to "Until I resume" or the other time). While paused without one: "Collection
 paused" and "Resume collection", as today. **While the time has passed but the resume is still
-refused:** "Resuming collection…", with the refusal's reason as a second text line once it has
-been refused for over a minute (my call). Settings shows the same.
+refused:** one line, "Resuming collection…". Once the resume has been
+refused for over a minute, the refusal's reason is part of that line: "Resuming collection…
+<reason>" (my call); it is not a second text line. Settings shows the same.
 
 **Problems**, in this order, each a text line and an action item:
 
-| Problem                                                    | From                                                                                                                                                                                                                                                                                                      | Action                                                                   |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| The agent does not answer                                  | settings or status read fails (`unknown`)                                                                                                                                                                                                                                                                 | Open Construct Browser at Status                                         |
-| The first-start question is not answered                   | `answered: false`                                                                                                                                                                                                                                                                                         | Choose what to collect… (as today)                                       |
-| A permission the apps-and-websites source needs is missing | status `screen.state = needs_permission`, `screen.missing`                                                                                                                                                                                                                                                | Allow <permission>… → its System Settings pane (`external.ts` pane list) |
-| A source failed                                            | status connector `state = failed`, or `screen.state = failed`                                                                                                                                                                                                                                             | Open Construct Browser at Status                                         |
-| The chat has nothing to run on                             | with the chat on the person's own model (`chat.harness = model`): `model_state` is `not_configured` or `key_rejected`. With Claude Code chosen: the status `chat` reply says Claude Code is missing or signed out. `model_state` alone is not used: it reads `not_configured` for every Claude Code user. | Set a model… → Settings                                                  |
+| Problem                                                    | From                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Action                                                                   |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| The agent does not answer                                  | settings or status read fails (`unknown`)                                                                                                                                                                                                                                                                                                                                                                                                                | Open Construct Browser at Status                                         |
+| The first-start question is not answered                   | `answered: false`                                                                                                                                                                                                                                                                                                                                                                                                                                        | Choose what to collect… (as today)                                       |
+| A permission the apps-and-websites source needs is missing | status `screen.state = needs_permission`, `screen.missing`                                                                                                                                                                                                                                                                                                                                                                                               | Allow <permission>… → its System Settings pane (`external.ts` pane list) |
+| A source failed                                            | status connector `state = failed`, or `screen.state = failed`                                                                                                                                                                                                                                                                                                                                                                                            | Open Construct Browser at Status                                         |
+| The chat has nothing to run on                             | with the chat on the person's own model (`chat.harness = model`): `model_state` is `key_rejected`. With Claude Code chosen: the status `chat` reply says Claude Code is missing or signed out. `not_configured` ("no model set") is not a problem: it is the default and nothing in onboarding sets a model, so the mark would be up on nearly every new install. `model_state` alone is not used: it reads `not_configured` for every Claude Code user. | Set a model… → Settings                                                  |
 
 A source switched off by the person is not a problem. At most three problem lines show; more
 collapse into "and N more" leading to Status (my call, to keep the menu short).
@@ -158,11 +159,12 @@ history is being read. Clicking opens My tracker.
 
 ### 5. Opening the window at a page
 
-The Choose fix (branch `fix/tray-choose-opens-question`) adds a message from the main process
-that opens the window at the question. This work generalizes it into one message carrying where
-to go: the question, Status, Settings, My tracker. The window handles it the way it handles
-`onChooseCollection` now. That fix is not merged yet, so this part is built last (my call), on the
-fix once it is merged, and everything before it does not depend on it.
+Done. One message from the main process, `tray:show`, carries where to go: `question`, `status`,
+`settings` or `tracker`. The window shows the chat's question, the Status page, the Settings page or
+My tracker, and ignores a target it does not know. It replaced the earlier message that only
+opened the question (`settings:choose-collection`). "Choose what to collect…" sends `question`;
+"Open Status", "Set a model…", "and N more" and the "Today: … tracked" line send `status`,
+`settings`, `status` and `tracker`.
 
 ## Left to the builder
 

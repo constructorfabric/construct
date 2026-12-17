@@ -21,7 +21,8 @@ import {
   SETTINGS_CLAUDE_CODE_CHANNEL,
   SETTINGS_ANSWER_CHANNEL,
   SETTINGS_COLLECTION_CHANNEL,
-  SETTINGS_CHOOSE_COLLECTION_CHANNEL,
+  TRAY_LISTENING_CHANNEL,
+  TRAY_SHOW_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_FLOW_MODEL_CHANNEL,
   SETTINGS_READS_CHANNEL,
@@ -32,7 +33,9 @@ import {
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
+import type { TrayTarget } from './agent-settings';
 import { readAgentStatus } from './agent-socket';
+import { TrayShow } from './tray-show';
 import { trayWanted } from './collection-tray';
 import { startCollectionTray } from './collection-tray-view';
 import { appMenuTemplate } from './app-menu';
@@ -302,7 +305,11 @@ const createWindow = () => {
     webPreferences: appWebPreferences,
   });
   lockNavigation(window);
+  // The page of a new window does not listen to the menu bar icon yet, and a target kept for a
+  // window that closed before it listened is dropped.
+  traysShow.newWindow();
   window.webContents.on('did-start-loading', () => {
+    traysShow.reset();
     rendererReplacing = true;
     retirePhoneRenderer();
   });
@@ -337,6 +344,13 @@ const createWindow = () => {
   mainWindow = window;
 };
 
+const traysShow = new TrayShow({
+  hasWindow: () => mainWindow !== null && !mainWindow.isDestroyed(),
+  send: (target) => {
+    mainWindow?.webContents.send(TRAY_SHOW_CHANNEL, target);
+  },
+});
+
 // Brings the window to the front, or opens one: on macOS the app stays alive without a window.
 function showWindow(): void {
   if (mainWindow === null) {
@@ -360,6 +374,14 @@ function openFromTray(): boolean {
     app.focus({ steal: true });
   }
   return true;
+}
+
+// Brings the window forward and tells it the page an item of the menu names; a page that is still
+// loading is told when it listens.
+function showFromTray(target: TrayTarget): void {
+  if (openFromTray()) {
+    traysShow.show(target);
+  }
 }
 
 // A second launch focuses the window of the first one (or opens one, on macOS, where the app
@@ -431,6 +453,10 @@ function startApp(): void {
       (result) => {
         collectionTray?.model.seen(result);
       },
+    );
+    // Only the main window's page shows the target: the feedback window has the same preload.
+    ipcMain.handle(TRAY_LISTENING_CHANNEL, (event) =>
+      mainWindow !== null && event.sender === mainWindow.webContents ? traysShow.listening() : null,
     );
     ipcMain.handle(SETTINGS_GET_CHANNEL, () => settings.get());
     ipcMain.handle(SETTINGS_SAVE_CHANNEL, (_event, input: unknown) => settings.save(input));
@@ -678,9 +704,8 @@ function startApp(): void {
             void shell.openExternal(address);
           }
         },
-        // Until the window can be told a page, the menu only brings it forward.
-        openPage: () => {
-          openFromTray();
+        openPage: (page) => {
+          showFromTray(page);
         },
         changed: () => {
           if (mainWindow !== null && !mainWindow.isDestroyed()) {
@@ -693,9 +718,7 @@ function startApp(): void {
         choose: () => {
           // The question is in the chat; a window that is open may show another page. A window
           // opened just now asks it on its own.
-          if (openFromTray() && mainWindow !== null && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(SETTINGS_CHOOSE_COLLECTION_CHANNEL);
-          }
+          showFromTray('question');
         },
         quit: () => {
           app.quit();
