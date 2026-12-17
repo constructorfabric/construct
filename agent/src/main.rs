@@ -563,12 +563,12 @@ fn run() -> std::io::Result<()> {
             link.set(host.connection().clone());
         }
         let model = settings.as_ref().map(|s| (s, &model_state));
-        // A mark left by an erasure of an older start is finished at once, on a thread of its
-        // own: it asks this loop for the reset below.
+        // A "Delete everything" an earlier start left unfinished is finished at once, on a thread
+        // of its own: it asks this loop for the reset below. An erasure the host runs for a wipe
+        // is waited out there, for minutes, so it is a thread of the process, not of the runtime,
+        // whose stop would wait for it.
         if let Some(manage) = manage.clone() {
-            drop(tokio::task::spawn_blocking(move || {
-                manage.heal_leftover_erasure()
-            }));
+            std::thread::spawn(move || manage.heal_leftover_erasure());
         }
         let result = loop {
             let watch = watch_database(&database, &health);
