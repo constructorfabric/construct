@@ -679,6 +679,33 @@ mod tests {
     }
 
     #[test]
+    fn a_title_of_under_three_characters_is_not_hidden() {
+        let allowed = Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        let reading = |title: &str| Reading {
+            app: Some(screen::App {
+                name: "Safari".to_owned(),
+                bundle_id: "com.apple.Safari".to_owned(),
+            }),
+            tab: Some(screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: vec![(title.to_owned(), "https://off.example/x".to_owned())],
+            }),
+            ..Reading::default()
+        };
+        assert!(allowed.hidden_titles(&reading("ab")).is_empty());
+        assert_eq!(
+            allowed.hidden_titles(&reading("abc")),
+            vec!["abc".to_owned()]
+        );
+    }
+
+    #[test]
     fn system_prompts_the_app_itself_and_the_ai_apps_are_never_read() {
         let allowed = Allowed::default();
         for bundle_id in [

@@ -993,3 +993,26 @@ fn an_application_switched_off_by_the_name_the_settings_show_stays_off_by_the_na
     );
     assert!(!rig.settings.permits_place(r#"Code, "main.rs""#));
 }
+
+#[test]
+fn the_titles_of_the_tabs_that_are_switched_off_are_not_kept_with_the_text() {
+    let rig = rig();
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"off.example","on":false}]}}"#,
+    );
+    chrome(&rig, "https://on.example/docs", "Docs", false);
+    rig.signals.edit(|reading| {
+        if let Some(tab) = reading.tab.as_mut() {
+            tab.others = vec![
+                ("Docs".into(), "https://on.example/docs".into()),
+                ("Secret plans".into(), "https://off.example/plans".into()),
+            ];
+        }
+    });
+    rig.window.show("Docs\nSecret plans\nQuarterly numbers\n");
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
+    let kept = rig.kept();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].text, "Docs\nQuarterly numbers\n");
+}

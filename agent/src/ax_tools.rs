@@ -2209,6 +2209,33 @@ mod tests {
         assert!(!text.contains("Reply"), "{text}");
     }
 
+    #[test]
+    fn a_browser_read_is_refused_when_the_tabs_cannot_be_listed_the_second_time() {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let window = fake.add("AXWindow", "Docs", vec![page]);
+        fake.windows.insert(20, vec![window]);
+        // The permit answers the check of the window, then refuses the listing of the tabs.
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let permit: Permit = Arc::new(move |_app, window| {
+            let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if window.is_none() && call > 0 {
+                Err("the tabs cannot be listed".to_owned())
+            } else {
+                Ok(Vec::new())
+            }
+        });
+        let mut reader = reader(fake).permitting(permit);
+        let refused = reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap_err();
+        assert_eq!(refused, "the tabs cannot be listed");
+    }
+
     fn chrome_showing(open_tab: fn() -> TabRead) -> Reader<Fake> {
         let allowed = crate::allowed::Allowed::default()
             .changed(
