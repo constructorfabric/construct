@@ -4,9 +4,17 @@
 //! `claude -p` runs per attempt, on the model the caller gives (`--model`, the model chosen for
 //! the call's flow), in one turn and with none of its own tools, in a folder of its
 //! own that the Claude Code reader skips (see `workspace::agent_session_folders`), and no session
-//! is kept. The text goes in on stdin, never in the arguments. A model the account cannot use is
-//! not a failure: the attempt runs again on the account's default model and, once that answers,
-//! so do the flow's next calls for that model until the agent starts again.
+//! is kept. The text never goes in the arguments. It goes in on stdin, except for a request with
+//! functions: the part of its text that stays the same from one round to the next (the
+//! instructions, the functions and the first turn) goes in a file given with
+//! `--system-prompt-file`, so the next rounds read it from the cache, and only the later turns go
+//! on stdin. That file takes the place of Claude Code's own system prompt. Only this user can read
+//! it; it is removed after the run, and a file left by an agent that stopped during a run is
+//! removed by the next run.
+//!
+//! A model the account cannot use is not a failure: the attempt runs again on the account's
+//! default model and, once that answers, so do the flow's next calls for that model until the
+//! agent starts again.
 //!
 //! The request's function tools are described in the text, with the earlier calls and their
 //! results; Claude Code answers with one JSON object that either calls functions or gives the
@@ -26,7 +34,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -311,7 +321,7 @@ impl ClaudeModel {
     /// answers, the model is remembered, so the next calls do not ask for it.
     async fn once_or_default(
         &self,
-        prompt: &str,
+        prompt: &Prompt,
         flow: Flow,
         model: ClaudeModelName,
     ) -> (Once, Option<Spent>) {
@@ -338,7 +348,7 @@ impl ClaudeModel {
     /// to, and what it spent when it gave a result, which it logs under `flow`.
     async fn once(
         &self,
-        prompt: &str,
+        prompt: &Prompt,
         flow: Flow,
         model: Option<ClaudeModelName>,
     ) -> (Once, Option<Spent>) {
@@ -354,7 +364,15 @@ impl ClaudeModel {
         if std::fs::create_dir_all(&self.folder).is_err() {
             return (Once::Failed("the folder cannot be opened"), None);
         }
-        let mut command = claude_command(&program, &search, &self.folder, arguments(model));
+        let system = match &prompt.system {
+            Some(text) => match SystemFile::write(&self.folder, text) {
+                Some(file) => Some(file),
+                None => return (Once::Failed("the system prompt cannot be written"), None),
+            },
+            None => None,
+        };
+        let arguments = arguments(model, system.as_ref().map(SystemFile::path));
+        let mut command = claude_command(&program, &search, &self.folder, arguments);
         let Ok(mut child) = command.spawn() else {
             return (Once::Failed("Claude Code does not start"), None);
         };
@@ -364,7 +382,7 @@ impl ClaudeModel {
             return (Once::Failed("Claude Code does not start"), None);
         };
         // Written on its own task: a `claude` that does not read must not hold this one.
-        let text = prompt.to_owned();
+        let text = prompt.stdin.clone();
         let writer = tokio::spawn(async move {
             let _ = stdin.write_all(text.as_bytes()).await;
             let _ = stdin.shutdown().await;
@@ -385,11 +403,59 @@ impl ClaudeModel {
     }
 }
 
-/// The arguments of `claude`: one turn on `model` (with none, the account's default model), the
-/// answer as one JSON object, no tool, no session.
-fn arguments(model: Option<ClaudeModelName>) -> Vec<String> {
+/// What `claude` is given: the system prompt that stays the same from one round to the next, when
+/// the request has one, and the text on stdin.
+struct Prompt {
+    system: Option<String>,
+    stdin: String,
+}
+
+/// A system prompt written for one run of `claude`. Only this user can read it, and it is removed
+/// when the run is over.
+struct SystemFile(PathBuf);
+
+impl SystemFile {
+    /// Writes `text` in `folder`, after the files that an agent which stopped during a run left
+    /// there are removed: they hold what the person said.
+    fn write(folder: &Path, text: &str) -> Option<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let own = format!(".system-{}-", std::process::id());
+        for entry in std::fs::read_dir(folder).ok()?.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(".system-") && name.ends_with(".txt") && !name.starts_with(&own) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = folder.join(format!("{own}{n}.txt"));
+        let mut file = crate::records::private_options()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .ok()?;
+        let written = Self(path);
+        file.write_all(text.as_bytes()).ok()?;
+        Some(written)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for SystemFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The arguments of `claude`: one turn on `model` (with none, the account's default model), with
+/// the system prompt in `system` when there is one, the answer as one JSON object, no tool, no
+/// session.
+fn arguments(model: Option<ClaudeModelName>, system: Option<&Path>) -> Vec<String> {
     let model = model.map(|m| ["--model", m.as_str()]);
-    ["-p"]
+    let mut arguments: Vec<String> = ["-p"]
         .into_iter()
         .chain(model.into_iter().flatten())
         .chain([
@@ -408,7 +474,12 @@ fn arguments(model: Option<ClaudeModelName>) -> Vec<String> {
             "--no-session-persistence",
         ])
         .map(str::to_owned)
-        .collect()
+        .collect();
+    if let Some(path) = system {
+        arguments.push("--system-prompt-file".to_owned());
+        arguments.push(path.to_string_lossy().into_owned());
+    }
+    arguments
 }
 
 /// What an attempt came to, from the result object of `claude`'s output, what it said on stderr
@@ -582,8 +653,48 @@ impl Request {
         !self.functions.is_empty()
     }
 
-    /// The one text `claude` is given.
-    fn prompt(&self) -> String {
+    /// What `claude` is given. With functions, the instructions, the functions and the first turn
+    /// are the system prompt, the same in every round of the request, and only the later turns go
+    /// on stdin. Without functions, everything goes on stdin.
+    fn prompt(&self) -> Prompt {
+        let mut head = self.head();
+        if !self.calls_functions() {
+            if let [("User", only)] = self.turns.as_slice() {
+                let _ = write!(head, "\n{only}\n");
+            } else {
+                Self::write_turns(&mut head, &self.turns);
+            }
+            return Prompt {
+                system: None,
+                stdin: head,
+            };
+        }
+        let (first, later) = self.turns.split_at(1);
+        Self::write_turns(&mut head, first);
+        let stdin = if later.is_empty() {
+            "Reply to the conversation in the system prompt now, in one of the two forms."
+                .to_owned()
+        } else {
+            let mut stdin = String::from("The conversation in the system prompt goes on:\n");
+            Self::write_turns(&mut stdin, later);
+            stdin
+        };
+        Prompt {
+            system: Some(head),
+            stdin,
+        }
+    }
+
+    /// `turns`, each with who it is from.
+    fn write_turns(out: &mut String, turns: &[(&'static str, String)]) {
+        for (who, text) in turns {
+            let _ = write!(out, "\n{who}:\n{text}\n");
+        }
+    }
+
+    /// What `claude` is told before the turns: how to answer, the functions it may call and the
+    /// request's system texts.
+    fn head(&self) -> String {
         let mut out = String::from(
             "Answer the request below in one reply. You have no tools of your own and no files: do not try to use any.",
         );
@@ -616,13 +727,6 @@ impl Request {
         }
         for text in &self.system {
             let _ = write!(out, "\n<instructions>\n{text}\n</instructions>\n");
-        }
-        if let [("User", only)] = self.turns.as_slice() {
-            let _ = write!(out, "\n{only}\n");
-        } else {
-            for (who, text) in &self.turns {
-                let _ = write!(out, "\n{who}:\n{text}\n");
-            }
         }
         out
     }

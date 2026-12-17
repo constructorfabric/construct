@@ -28,7 +28,7 @@ struct Rig {
 
 impl Rig {
     /// A gateway on Claude Code whose `claude` is the shell `script`, which runs after the
-    /// prompt on stdin is kept in `prompt.txt`.
+    /// prompt on stdin is kept in `prompt.txt` and the system prompt file in `system.txt`.
     fn new(script: &str, attempt: Duration) -> Self {
         Self::build(script, attempt, "claude-code", None)
     }
@@ -46,7 +46,7 @@ impl Rig {
         fs::create_dir_all(base.join("bin")).unwrap();
         let program = base.join("bin/claude");
         let body = format!(
-            "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho run >> \"$d/runs.txt\"\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\npwd > \"$d/cwd.txt\"\nenv > \"$d/env.txt\"\ncat > \"$d/prompt.txt\"\n{script}\n"
+            "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho run >> \"$d/runs.txt\"\nprintf '%s\\n' \"$@\" > \"$d/args.txt\"\npwd > \"$d/cwd.txt\"\nenv > \"$d/env.txt\"\ncat > \"$d/prompt.txt\"\nrm -f \"$d/system.txt\"\nprev=\nfor a in \"$@\"; do [ \"$prev\" = --system-prompt-file ] && cp \"$a\" \"$d/system.txt\" && ls -l \"$a\" > \"$d/system-mode.txt\"; prev=\"$a\"; done\n{script}\n"
         );
         fs::write(&program, body).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -198,17 +198,22 @@ async fn a_call_with_tools_comes_back_as_tool_calls_and_its_result_leads_to_the_
     assert_eq!(arguments, json!({ "text": "drinks tea" }));
     // Construct's planner counts the tokens of every round.
     assert!(body["usage"]["prompt_tokens"].is_u64());
-    // Claude Code is told the function and the two forms of the answer.
-    let prompt = rig.read("prompt.txt");
+    // Claude Code is told the function, the two forms of the answer and the first turn in the
+    // system prompt, which only this user can read.
+    let first_system = rig.read("system.txt");
     for part in [
         "<functions>",
         "add_fact",
         "Add a fact about the person.",
         "\"final\"",
+        "Learn the facts.",
         SECRET,
     ] {
-        assert!(prompt.contains(part), "{part}");
+        assert!(first_system.contains(part), "{part}");
     }
+    assert!(rig.read("system-mode.txt").starts_with("-rw-------"));
+    assert!(!rig.read("prompt.txt").contains(SECRET));
+    assert!(!rig.read("args.txt").contains(SECRET));
 
     let rig = Rig::new(&result("{\"final\":\"done\"}"), SECOND);
     let response = rig.call(after_a_call()).await;
@@ -217,11 +222,60 @@ async fn a_call_with_tools_comes_back_as_tool_calls_and_its_result_leads_to_the_
     assert_eq!(choice["finish_reason"], "stop");
     assert_eq!(choice["message"]["content"], "done");
     assert!(choice["message"].get("tool_calls").is_none());
-    // The earlier call and its result are in the text Claude Code reads.
+    // The next round has the same system prompt, so Claude Code reads it from the cache; only the
+    // earlier call and its result go on stdin.
+    assert_eq!(rig.read("system.txt"), first_system);
     let prompt = rig.read("prompt.txt");
     for part in ["call_first", "drinks tea", "Tool result", "stored"] {
         assert!(prompt.contains(part), "{part}");
     }
+    assert!(!prompt.contains(SECRET) && !prompt.contains("<functions>"));
+    // The system prompt file is removed after the run.
+    let left: Vec<_> = fs::read_dir(rig.base.join("data/model-gateway"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+async fn a_system_prompt_left_by_an_agent_that_stopped_during_a_run_is_removed_by_the_next_run() {
+    let rig = Rig::new(&result("{\"final\":\"done\"}"), SECOND);
+    let folder = rig.base.join("data/model-gateway");
+    fs::create_dir_all(&folder).unwrap();
+    // Process 1 is never this agent.
+    fs::write(folder.join(".system-1-0.txt"), SECRET).unwrap();
+    fs::write(folder.join("other.txt"), "kept").unwrap();
+    // The gateway runs in this process: a file of its own may belong to a run that goes on.
+    let running = format!(".system-{}-999999.txt", std::process::id());
+    fs::write(folder.join(&running), "running").unwrap();
+    let response = rig.call(after_a_call()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut left: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, [running, "other.txt".to_owned()]);
+}
+
+#[tokio::test]
+async fn a_system_prompt_that_cannot_be_written_fails_the_call_and_claude_does_not_run() {
+    let rig = Rig::new(&result("{\"final\":\"done\"}"), SECOND);
+    let folder = rig.base.join("data/model-gateway");
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let err = rig
+        .gateway
+        .proxy_request(SecurityContext::anonymous(), request(&after_a_call()))
+        .await
+        .unwrap_err();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        oagw_sdk::ServiceGatewayError::from(err),
+        oagw_sdk::ServiceGatewayError::Unavailable { .. }
+    ));
+    assert_eq!(rig.runs(), 0);
 }
 
 #[tokio::test]
@@ -290,6 +344,8 @@ async fn an_answer_comes_back_as_a_chat_completion_and_the_call_is_made_safely()
     assert!(prompt.contains(SECRET) && prompt.contains("Learn the facts."));
     let args = rig.read("args.txt");
     assert!(!args.contains(SECRET));
+    // With no functions, there is no system prompt file.
+    assert!(!args.contains("--system-prompt-file"));
     // One turn, no tools, no session.
     let args: Vec<&str> = args.lines().collect();
     let at = args.iter().position(|a| *a == "--tools").unwrap();
