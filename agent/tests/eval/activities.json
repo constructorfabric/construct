@@ -198,7 +198,7 @@
   },
   {
     "name": "two-market-roi",
-    "session": "Sized the market for the reading app in Poland. Later the same day asked for the payback of a school licence at the planned price.",
+    "session": "Compared the growth of the reading-app market in Poland and Czechia from two market reports. Later the same day asked for the payback of a school licence at the planned price.",
     "expect": [
       "Market analysis",
       "ROI estimation"
@@ -299,7 +299,7 @@
   },
   {
     "name": "unclear-chat",
-    "session": "Went back and forth with the assistant about what to have for lunch, then asked it to explain an error message that was not shown, and ended without any result.",
+    "session": "Went back and forth with the assistant about a request for the team that was never stated, then asked it to explain an error message that was not shown, and ended without any result.",
     "expect": [],
     "unclear": true
   },
