@@ -48,7 +48,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::activity::screen_time::site_of;
-use crate::allowed::Reads;
+use crate::allowed::{Reads, without_titles};
 use crate::browser_tabs::{Browser, TabRead};
 use crate::chat::tool::ChatTool;
 use crate::screen::{App, Reading};
@@ -90,10 +90,11 @@ const LATE_ACTION: &str = "the reader of other apps did not answer in time. The 
 const SWITCHED_OFF: &str = "is switched off in Settings, Connection, Apps and websites: switch it on there to let Construct read or use it";
 const BAD_ARGUMENTS: &str = "the arguments are not valid for this tool";
 
-/// Whether the person lets the tools use an app: nothing, or the plain refusal the model relays.
-/// With the title of a window, the window is judged too: an app with typed chats is read only in
-/// a window that holds one of them. With none, the app as a whole.
-pub type Permit = Arc<dyn Fn(&AppInfo, Option<&str>) -> Result<(), String> + Send + Sync>;
+/// Whether the person lets the tools use an app: the titles of the tabs of its window that may
+/// not be read (see [`crate::allowed::Allowed::hidden_titles`]), or the plain refusal the model
+/// relays. With the title of a window, the window is judged too: an app with typed chats is read
+/// only in a window that holds one of them. With none, the app as a whole.
+pub type Permit = Arc<dyn Fn(&AppInfo, Option<&str>) -> Result<Vec<String>, String> + Send + Sync>;
 
 /// What a tool says of something that is switched off.
 fn switched_off(what: &str) -> String {
@@ -115,7 +116,7 @@ where
             }
             let chats = reads.app_chats(&app.bundle_id);
             let Some(title) = window.filter(|_| !chats.is_empty()) else {
-                return Ok(());
+                return Ok(Vec::new());
             };
             let reading = Reading {
                 app: Some(App {
@@ -126,7 +127,7 @@ where
                 ..Reading::default()
             };
             return if reads.permits(&reading) {
-                Ok(())
+                Ok(Vec::new())
             } else {
                 Err(format!(
                     "In {} Construct reads only the chats {}: this window is not one of them. \
@@ -154,7 +155,7 @@ where
                     ..Reading::default()
                 };
                 if reads.permits(&reading) {
-                    return Ok(());
+                    return Ok(reads.hidden_titles(&reading));
                 }
                 Err(if private {
                     format!("{label} shows a private window, so Construct does not read it")
@@ -586,6 +587,20 @@ impl<B: Backend> Reader<B> {
             .and_then(|permit| permit(app, window).err())
     }
 
+    /// The titles of the tabs of the window of the app `pid` that may not be read, which are
+    /// taken out of what a read gives. A permit that now refuses (the tabs cannot be read this
+    /// time) refuses the read: it is never read unfiltered.
+    fn hidden(&self, pid: i32) -> Result<Vec<String>, String> {
+        let Some(permit) = self.permit.as_ref() else {
+            return Ok(Vec::new());
+        };
+        self.backend
+            .apps()
+            .iter()
+            .find(|app| app.pid == pid)
+            .map_or(Ok(Vec::new()), |app| permit(app, None))
+    }
+
     /// The refusal for the window titled `window` of the app `pid` when the app is switched off or
     /// the window is not one of its typed chats. An app that is not listed (it quit) has no name to
     /// refuse by; the action on it fails as gone.
@@ -782,6 +797,7 @@ impl<B: Backend> Reader<B> {
                 self.permitted_window_of(app)?
             }
         };
+        let hidden = self.hidden(pid)?;
         self.backend.prepare(pid);
         self.registry.begin();
         let mut walk = Walk {
@@ -803,7 +819,14 @@ impl<B: Backend> Reader<B> {
             return Err(NO_GRANT.to_owned());
         }
         let notes = walk.notes();
-        let lines = walk.lines;
+        // The lines show a title as `line_of` renders it: invisible characters dropped, the rest
+        // escaped as JSON. So the titles are looked for in that form as well as raw.
+        let hidden: Vec<String> = hidden
+            .iter()
+            .cloned()
+            .chain(hidden.iter().filter_map(|title| rendered(title)))
+            .collect();
+        let lines = without_titles(&walk.lines, &hidden);
         Ok(format!(
             "{}{notes}",
             fenced(lines.trim_end(), &(self.nonce)())
@@ -1319,6 +1342,18 @@ fn line_of(node: &Node) -> String {
         let _ = write!(line, " actions={}", actions.join(","));
     }
     line
+}
+
+/// The title as a line shows it, without the quotes around it: what [`quoted`] makes of it, so a
+/// line holding a title with a quote, a backslash or an invisible character is still found.
+fn rendered(title: &str) -> Option<String> {
+    let title: String = title
+        .chars()
+        .filter(|c| !crate::browser_endpoint::is_invisible(*c))
+        .collect();
+    let json = serde_json::to_string(title.trim()).ok()?;
+    let body = json.strip_prefix('"')?.strip_suffix('"')?;
+    (!body.is_empty()).then(|| body.to_owned())
 }
 
 /// `text` as a JSON string cut to [`MAX_FIELD`] characters, so a line holds one value whatever it
@@ -2101,6 +2136,106 @@ mod tests {
         fake
     }
 
+    #[test]
+    fn a_browser_read_leaves_out_the_titles_of_the_tabs_that_are_switched_off() {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let open = fake.add("AXRadioButton", "Docs", vec![]);
+        let off = fake.add("AXRadioButton", "Secret plans", vec![]);
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let window = fake.add("AXWindow", "Docs", vec![open, off, page]);
+        fake.windows.insert(20, vec![window]);
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        let open_tab = || {
+            TabRead::Tab(crate::screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: vec![
+                    ("Docs".to_owned(), "https://on.example/docs".to_owned()),
+                    (
+                        "Secret plans".to_owned(),
+                        "https://off.example/plans".to_owned(),
+                    ),
+                ],
+            })
+        };
+        let mut reader = reader(fake).permitting(permit(allowed, move |_| open_tab()));
+        let text = reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        assert!(text.contains("Quarterly numbers"));
+        assert!(text.contains("Docs"));
+        assert!(!text.contains("Secret plans"));
+    }
+
+    #[test]
+    fn a_hidden_title_with_a_quote_a_backslash_or_an_invisible_character_is_left_out_too() {
+        let title = "\"Reply\" \\ plans\u{200b} now";
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let off = fake.add("AXRadioButton", title, vec![]);
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let window = fake.add("AXWindow", "Docs", vec![off, page]);
+        fake.windows.insert(20, vec![window]);
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        let open_tab = move || {
+            TabRead::Tab(crate::screen::Tab {
+                title: "Docs".to_owned(),
+                url: "https://on.example/docs".to_owned(),
+                private: false,
+                others: vec![(title.to_owned(), "https://off.example/plans".to_owned())],
+            })
+        };
+        let mut reader = reader(fake).permitting(permit(allowed, move |_| open_tab()));
+        let text = reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap();
+        assert!(text.contains("Quarterly numbers"));
+        assert!(!text.contains("Reply"), "{text}");
+    }
+
+    #[test]
+    fn a_browser_read_is_refused_when_the_tabs_cannot_be_listed_the_second_time() {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let window = fake.add("AXWindow", "Docs", vec![page]);
+        fake.windows.insert(20, vec![window]);
+        // The permit answers the check of the window, then refuses the listing of the tabs.
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let permit: Permit = Arc::new(move |_app, window| {
+            let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if window.is_none() && call > 0 {
+                Err("the tabs cannot be listed".to_owned())
+            } else {
+                Ok(Vec::new())
+            }
+        });
+        let mut reader = reader(fake).permitting(permit);
+        let refused = reader
+            .run(Job::Read {
+                target: Target::Front,
+                depth: 8,
+            })
+            .unwrap_err();
+        assert_eq!(refused, "the tabs cannot be listed");
+    }
+
     fn chrome_showing(open_tab: fn() -> TabRead) -> Reader<Fake> {
         let allowed = crate::allowed::Allowed::default()
             .changed(
@@ -2117,6 +2252,7 @@ mod tests {
             title: "Docs".to_owned(),
             url: url.to_owned(),
             private,
+            others: Vec::new(),
         })
     }
 

@@ -264,6 +264,7 @@ fn a_tab_gives_its_address_and_whether_it_is_private() {
             title: "Issue 7".into(),
             url: "https://example.org/issues/7".into(),
             private: true,
+            others: Vec::new(),
         });
     });
     rig.step(0);
@@ -719,6 +720,7 @@ fn chrome(rig: &Rig, url: &str, title: &str, private: bool) {
             title: title.into(),
             url: url.into(),
             private,
+            others: Vec::new(),
         });
     });
 }
@@ -883,6 +885,7 @@ fn the_answer_lists_what_was_in_front_lately_on_and_keeps_what_was_set() {
             title: String::new(),
             url: url.into(),
             private,
+            others: Vec::new(),
         })
     };
     let lines = [
@@ -989,4 +992,60 @@ fn an_application_switched_off_by_the_name_the_settings_show_stays_off_by_the_na
         r#"{"reads":{"apps":[{"bundle_id":"test.code","name":"Visual Studio Code","on":false}]}}"#,
     );
     assert!(!rig.settings.permits_place(r#"Code, "main.rs""#));
+}
+
+#[test]
+fn the_titles_of_the_tabs_that_are_switched_off_are_not_kept_with_the_text() {
+    let rig = rig();
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"off.example","on":false}]}}"#,
+    );
+    chrome(&rig, "https://on.example/docs", "Docs", false);
+    rig.signals.edit(|reading| {
+        if let Some(tab) = reading.tab.as_mut() {
+            tab.others = vec![
+                ("Docs".into(), "https://on.example/docs".into()),
+                ("Secret plans".into(), "https://off.example/plans".into()),
+            ];
+        }
+    });
+    rig.window.show("Docs\nSecret plans\nQuarterly numbers\n");
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
+    let kept = rig.kept();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].text, "Docs\nQuarterly numbers\n");
+}
+
+#[test]
+fn a_tab_that_turns_into_a_switched_off_site_during_the_read_has_its_title_cut_too() {
+    let rig = rig();
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"off.example","on":false}]}}"#,
+    );
+    chrome(&rig, "https://on.example/docs", "Docs", false);
+    let tabs = |second: &str| {
+        vec![
+            ("Docs".to_owned(), "https://on.example/docs".to_owned()),
+            ("Plans".to_owned(), second.to_owned()),
+        ]
+    };
+    rig.signals.edit(|reading| {
+        if let Some(tab) = reading.tab.as_mut() {
+            tab.others = tabs("https://on.example/plans");
+        }
+    });
+    rig.window.show("Docs\nPlans\nQuarterly numbers\n");
+    // While the window is read, the other tab goes to a site that is switched off.
+    let signals = rig.signals.clone();
+    *rig.window.during.lock().unwrap() = Some(Box::new(move || {
+        signals.edit(|reading| {
+            if let Some(tab) = reading.tab.as_mut() {
+                tab.others = tabs("https://off.example/plans");
+            }
+        });
+    }));
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
+    assert_eq!(rig.kept()[0].text, "Docs\nQuarterly numbers\n");
 }

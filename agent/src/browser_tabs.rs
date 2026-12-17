@@ -38,6 +38,21 @@ const SPAWN_RETRY: Duration = Duration::from_millis(10);
 pub(crate) const MAX_OUTPUT: u64 = 32 * 1024;
 /// Separates the fields of an answer (never in a title or an address).
 const FIELD: char = '\u{1f}';
+/// The most tabs of a window whose titles and addresses are asked for. With [`MAX_TAB_CHARS`]
+/// the answer is mostly well inside [`MAX_OUTPUT`], but 50 tabs of 100 characters of four bytes
+/// each, twice (title and address), can pass it: such an answer is no answer, and the read is
+/// refused.
+const MAX_TABS: usize = 50;
+/// The most characters of the title and of the address of one tab that are asked for.
+const MAX_TAB_CHARS: usize = 100;
+/// What ends each tab in the list of the tabs of a window: character id 30.
+const TAB: char = '\u{1e}';
+/// What ends the list of tabs that is not whole: more tabs than [`MAX_TABS`], or one that gave no
+/// title or address. A list that is not whole cannot say which titles to keep out of a read, so the
+/// window is not read: character id 28.
+const INCOMPLETE: char = '\u{1c}';
+/// What parts the title of a tab from its address: character id 29.
+const TAB_FIELD: char = '\u{1d}';
 /// What the script answers when the browser is not running.
 const NOT_RUNNING: &str = "not-running";
 /// What the script answers when the browser has no window.
@@ -102,20 +117,23 @@ impl Browser {
         }
     }
 
-    /// The script that reads the open tab of the front window.
+    /// The script that reads the open tab of the front window, and the title and the address of
+    /// each of its tabs.
     fn tab_script(self) -> String {
         let id = self.bundle_id();
         // Chrome says the mode of a window ("normal" or "incognito"); Safari has no such property.
-        let (mode, title, url) = match self {
+        let (mode, title, url, tab_title) = match self {
             Browser::Chrome => (
                 "mode of w",
                 "title of active tab of w",
                 "URL of active tab of w",
+                "title of t",
             ),
             Browser::Safari => (
                 "\"normal\"",
                 "name of current tab of w",
                 "URL of current tab of w",
+                "name of t",
             ),
         };
         format!(
@@ -125,7 +143,28 @@ tell application id "{id}"
         if (count of windows) is 0 then return "{NO_WINDOW}"
         set w to front window
         set sep to (character id 31)
-        return "{WINDOW}" & sep & ({mode}) & sep & ({title}) & sep & ({url})
+        -- Up to {MAX_TABS} tabs, each title and address cut to {MAX_TAB_CHARS} characters: the
+        -- start of a title still finds it in the text, and the start of an address names its site.
+        set others to ""
+        set n to 0
+        repeat with t in tabs of w
+            set n to n + 1
+            if n > {MAX_TABS} then
+                set others to others & (character id 28)
+                exit repeat
+            end if
+            -- A tab that gives no title or no address (one still loading) makes the list not whole.
+            try
+                set tt to ({tab_title}) as text
+                set tu to (URL of t) as text
+                if (length of tt) > {MAX_TAB_CHARS} then set tt to text 1 thru {MAX_TAB_CHARS} of tt
+                if (length of tu) > {MAX_TAB_CHARS} then set tu to text 1 thru {MAX_TAB_CHARS} of tu
+                set others to others & tt & (character id 29) & tu & (character id 30)
+            on error
+                set others to others & (character id 28)
+            end try
+        end repeat
+        return "{WINDOW}" & sep & ({mode}) & sep & ({title}) & sep & ({url}) & sep & others
     on error errText number errCode
         -- A window with no tab to read (only a settings window open) is no tab: the browser
         -- says it cannot get the window or the tab. Any other failure (a refusal, a browser that
@@ -456,17 +495,25 @@ pub fn parse_tab(text: &str) -> TabRead {
         _ => {}
     }
     let fields: Vec<&str> = text.split(FIELD).collect();
-    let [kind, mode, title, url] = fields.as_slice() else {
-        return TabRead::NoTab;
+    let (kind, mode, title, url, others) = match fields.as_slice() {
+        [kind, mode, title, url] => (kind, mode, title, url, ""),
+        [kind, mode, title, url, others] => (kind, mode, title, url, *others),
+        _ => return TabRead::NoTab,
     };
-    // A tab with no address (a new tab page that has none yet) has nothing to count.
-    if *kind != WINDOW || url.is_empty() {
+    // A tab with no address (a new tab page that has none yet) has nothing to count. A list of tabs
+    // that is not whole is no answer: the titles to keep out of the read are not all known.
+    if *kind != WINDOW || url.is_empty() || others.contains(INCOMPLETE) {
         return TabRead::NoTab;
     }
     TabRead::Tab(Tab {
         title: (*title).to_owned(),
         url: (*url).to_owned(),
         private: *mode == "incognito",
+        others: others
+            .split(TAB)
+            .filter_map(|tab| tab.split_once(TAB_FIELD))
+            .map(|(title, url)| (title.to_owned(), url.to_owned()))
+            .collect(),
     })
 }
 
@@ -563,7 +610,38 @@ mod tests {
                 title: "Pull requests".into(),
                 url: "https://example.org/pulls".into(),
                 private: false,
+                others: Vec::new(),
             })
+        );
+    }
+
+    #[test]
+    fn a_list_of_tabs_that_is_not_whole_is_no_tab() {
+        let text = format!(
+            "{}{FIELD}Mail{TAB_FIELD}https://mail.example/inbox{TAB}{INCOMPLETE}",
+            window("normal", "Pull requests", "https://example.org/pulls")
+        );
+        assert_eq!(parse_tab(&text), TabRead::NoTab);
+    }
+
+    #[test]
+    fn the_tabs_of_the_window_come_with_the_open_one() {
+        let text = format!(
+            "{}{FIELD}Mail{TAB_FIELD}https://mail.example/inbox{TAB}Pull requests{TAB_FIELD}https://example.org/pulls{TAB}",
+            window("normal", "Pull requests", "https://example.org/pulls")
+        );
+        let TabRead::Tab(tab) = parse_tab(&text) else {
+            panic!("no tab");
+        };
+        assert_eq!(
+            tab.others,
+            vec![
+                ("Mail".to_owned(), "https://mail.example/inbox".to_owned()),
+                (
+                    "Pull requests".to_owned(),
+                    "https://example.org/pulls".to_owned()
+                ),
+            ]
         );
     }
 
@@ -608,6 +686,7 @@ mod tests {
                 title: tab_title.to_owned(),
                 url: "https://example.org/".to_owned(),
                 private: false,
+                others: Vec::new(),
             };
             assert_eq!(
                 in_private_window(browser, window_title, &tab),
@@ -654,7 +733,7 @@ mod tests {
         assert_eq!(parse_tab("window\u{1f}normal"), TabRead::NoTab);
         assert_eq!(parse_tab("something else"), TabRead::NoTab);
         assert_eq!(
-            parse_tab(&format!("{}\u{1f}x", window("a", "b", "c"))),
+            parse_tab(&format!("{}\u{1f}x\u{1f}y", window("a", "b", "c"))),
             TabRead::NoTab
         );
     }

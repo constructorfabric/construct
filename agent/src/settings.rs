@@ -1070,6 +1070,10 @@ impl Reads for Settings {
         Settings::permits(self, reading)
     }
 
+    fn hidden_titles(&self, reading: &crate::screen::Reading) -> Vec<String> {
+        self.lock().reads.hidden_titles(reading)
+    }
+
     fn permits_app(&self, bundle_id: &str) -> bool {
         Settings::permits_app(self, bundle_id)
     }

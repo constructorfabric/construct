@@ -68,13 +68,28 @@ pub struct App {
 }
 
 /// The open tab of a browser that is in front.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Tab {
     pub title: String,
     pub url: String,
     /// The window is a private one.
     pub private: bool,
+    /// The title and the address of each tab of its window, the open one too, so that the titles
+    /// of the tabs the person does not let be read are left out of the text of the window. Never
+    /// kept.
+    #[serde(skip)]
+    pub others: Vec<(String, String)>,
 }
+
+/// Two tabs are the same when the open tab is: the titles of the others change as the pages in
+/// the background do, and must not split a run of screen time.
+impl PartialEq for Tab {
+    fn eq(&self, other: &Self) -> bool {
+        self.title == other.title && self.url == other.url && self.private == other.private
+    }
+}
+
+impl Eq for Tab {}
 
 /// What the signals say at one moment.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
