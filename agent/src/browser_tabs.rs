@@ -126,7 +126,7 @@ impl Browser {
     }
 
     /// The script that lists the name of each window, front first: the name is the title of its
-    /// open tab.
+    /// open tab, most of the time (a page may count unread messages in the two apart).
     fn names_script(self) -> String {
         let id = self.bundle_id();
         format!(
@@ -493,8 +493,8 @@ pub fn read_tab_of(
     };
     // The windows are always listed and the one named must be exactly one: the front window is
     // not taken for the one asked for because the two share a title.
-    let at = match window_named(runner, browser, title, limit) {
-        Ok(at) => at,
+    let (at, name) = match window_named(runner, browser, title, limit) {
+        Ok(found) => found,
         Err(read) => return read,
     };
     let read = if at == 0 {
@@ -507,7 +507,14 @@ pub fn read_tab_of(
     // one named. A window's name is not always its open tab's title (a page that counts unread
     // messages in both may count them apart), so it is the name that is asked again.
     match (read, window_named(runner, browser, title, limit)) {
-        (TabRead::Tab(tab), Ok(again)) if again == at => TabRead::Tab(tab),
+        (TabRead::Tab(mut tab), Ok((again, _))) if again == at => {
+            // A window of Safari whose title is its name and a mode is a private one, whatever its
+            // open tab's title is: the title of the tab is not always the name of the window.
+            if browser == Browser::Safari && title != name {
+                tab.private = true;
+            }
+            TabRead::Tab(tab)
+        }
         (TabRead::Tab(_), _) => TabRead::Unavailable,
         (other, _) => other,
     }
@@ -520,7 +527,7 @@ fn window_named(
     browser: Browser,
     title: &str,
     limit: Duration,
-) -> Result<usize, TabRead> {
+) -> Result<(usize, String), TabRead> {
     let names = match runner.run(&browser.names_script(), limit) {
         Answer::Text(text) => {
             let fields: Vec<&str> = text.split(FIELD).collect();
@@ -541,16 +548,34 @@ fn window_named(
         Answer::NotAllowed => return Err(TabRead::NotAllowed),
         Answer::Unavailable => return Err(TabRead::Unavailable),
     };
-    let found: Vec<usize> = names
-        .iter()
-        .enumerate()
-        .filter(|(_, name)| !name.is_empty() && names_window(browser, title, name))
-        .map(|(at, _)| at)
-        .collect();
+    let matching = |same: &dyn Fn(&str, &str) -> bool| -> Vec<usize> {
+        names
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| !name.is_empty() && same(title, name))
+            .map(|(at, _)| at)
+            .collect()
+    };
+    let mut found = matching(&|title, name| names_window(browser, title, name));
+    // A Chrome window with profiles or audio playing is titled with more than its name: when no
+    // window is named by the plain rule, the one the longer title starts with is taken, if it is
+    // the only one.
+    if found.is_empty() && browser == Browser::Chrome {
+        found = matching(&names_chrome_window_with_more);
+    }
     match found[..] {
-        [at] => Ok(at),
+        [at] => Ok((at, names[at].clone())),
         _ => Err(TabRead::Unavailable),
     }
+}
+
+/// Whether `title` is the title of the Chrome window named `name` with more after it, as with a
+/// profile or audio playing: `<name> - <something> Google Chrome<something>`.
+fn names_chrome_window_with_more(title: &str, name: &str) -> bool {
+    title
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix(" - "))
+        .is_some_and(|rest| rest.contains("Google Chrome"))
 }
 
 /// What `script` answers of a tab, asked before `deadline`. An empty answer is asked once more,
@@ -599,8 +624,9 @@ pub fn probe(runner: &dyn ScriptRunner, browser: Browser, deadline: Instant) -> 
 /// Whether the window of `tab` is a private one. Chrome says so itself. Safari does not: its
 /// private window is titled `<title of the tab>, <name of the mode>` in Accessibility, so a
 /// window title that is the tab's title and a non-empty tail after `", "` is private. Only the
-/// tab in front is known, so only the front window is judged, and a title that does not match
-/// (a page title cut differently, a tab switched between the two reads) is not private.
+/// tab asked for is known, and a title that does not match (a page title cut differently, a tab
+/// switched between the two reads) is not private here: for a window behind, `read_tab_of` marks
+/// a Safari window private by its name and mode.
 #[must_use]
 pub fn in_private_window(browser: Browser, window_title: &str, tab: &Tab) -> bool {
     tab.private
@@ -849,6 +875,74 @@ mod tests {
     }
 
     #[test]
+    fn a_private_window_of_safari_behind_is_private_whatever_its_tab_is_titled() {
+        let limit = Duration::from_secs(5);
+        let runner = Fake::new(vec![
+            names(&["Docs", "(3) Plans"]),
+            tab_answer("(5) Plans", "https://on.example/"),
+            names(&["Docs", "(3) Plans"]),
+        ]);
+        let TabRead::Tab(tab) = read_tab_of(
+            &runner,
+            Browser::Safari,
+            Some("(3) Plans, Private Browsing"),
+            limit,
+        ) else {
+            panic!("no tab");
+        };
+        assert!(tab.private);
+        let runner = Fake::new(vec![
+            names(&["Docs", "(3) Plans"]),
+            tab_answer("(5) Plans", "https://on.example/"),
+            names(&["Docs", "(3) Plans"]),
+        ]);
+        let TabRead::Tab(tab) = read_tab_of(&runner, Browser::Safari, Some("(3) Plans"), limit)
+        else {
+            panic!("no tab");
+        };
+        assert!(!tab.private);
+    }
+
+    #[test]
+    fn a_chrome_window_with_a_profile_or_audio_playing_is_still_known_by_its_name() {
+        let limit = Duration::from_secs(5);
+        for title in [
+            "Docs - Google Chrome - Person 1",
+            "Docs - Audio playing - Google Chrome",
+        ] {
+            let runner = Fake::new(vec![
+                names(&["Docs", "Mail"]),
+                tab_answer("Docs", "https://on.example/"),
+                names(&["Docs", "Mail"]),
+            ]);
+            assert!(
+                matches!(
+                    read_tab_of(&runner, Browser::Chrome, Some(title), limit),
+                    TabRead::Tab(_)
+                ),
+                "{title}"
+            );
+        }
+        // A window named by the plain rule is taken as before: "Docs" is not taken for it, though
+        // the longer title starts with it.
+        let runner = Fake::new(vec![
+            names(&["Docs", "Docs - Plans"]),
+            tab_answer("Docs - Plans", "https://off.example/"),
+            names(&["Docs", "Docs - Plans"]),
+        ]);
+        let TabRead::Tab(tab) = read_tab_of(
+            &runner,
+            Browser::Chrome,
+            Some("Docs - Plans - Google Chrome"),
+            limit,
+        ) else {
+            panic!("no tab");
+        };
+        assert_eq!(tab.url, "https://off.example/");
+        assert!(runner.scripts()[1].contains("window 2"));
+    }
+
+    #[test]
     fn a_window_that_no_window_names_or_that_moved_is_not_known() {
         let limit = Duration::from_secs(5);
         for answers in [
@@ -859,10 +953,13 @@ mod tests {
                 tab_answer("Plans", "https://off.example/"),
                 names(&["Plans", "Docs"]),
             ],
-            // A name that held the separator shifts the numbers: the count does not match.
-            vec![Answer::Text(
-                "windows\u{1f}2\u{1f}a\u{1e}b\u{1e}Plans\u{1e}".to_owned(),
-            )],
+            // A name that held the separator shifts the numbers: the count does not match. The
+            // answers that would otherwise be read follow, and are not taken.
+            vec![
+                Answer::Text("windows\u{1f}2\u{1f}a\u{1e}b\u{1e}Plans\u{1e}".to_owned()),
+                tab_answer("Plans", "https://on.example/"),
+                Answer::Text("windows\u{1f}2\u{1f}a\u{1e}b\u{1e}Plans\u{1e}".to_owned()),
+            ],
         ] {
             let runner = Fake::new(answers);
             assert_eq!(
