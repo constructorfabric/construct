@@ -1,9 +1,10 @@
 //! The open tab of Chrome and Safari, asked through `AppleScript`.
 //!
 //! Each browser is asked with `osascript` and answers one short text: whether it runs, and for its
-//! front window, or the window of a number, the title and address of the open tab (Chrome also says whether the window is a
-//! private one; Safari does not, so the caller tells its private window by the window's title (a window behind is marked by its name and mode, see [`read_tab_of`]),
-//! see [`in_private_window`]). The text is parsed here,
+//! front window, or the window of a number, the title and address of the open tab. Chrome also
+//! says whether the window is a private one. Safari does not, so the caller tells its private
+//! window by the window's title, see [`in_private_window`]; a window behind is marked by its name
+//! and mode, see [`read_tab_of`]. The text is parsed here,
 //! on any system, so the parsing is tested everywhere; only the call itself needs a Mac.
 //!
 //! * A browser that is not running is never started: the script asks `is running` first, and the
@@ -465,7 +466,7 @@ pub fn read_tab(runner: &dyn ScriptRunner, browser: Browser, deadline: Instant) 
 #[must_use]
 pub fn names_window(browser: Browser, title: &str, name: &str) -> bool {
     match browser {
-        Browser::Chrome => title == name || chrome_page_title(title) == Some(name),
+        Browser::Chrome => title == name || chrome_page_titles(title).contains(&name),
         Browser::Safari => {
             title == name
                 || title
@@ -487,28 +488,34 @@ const CHROME_NOTES: [&str; 6] = [
     "Sharing your screen",
 ];
 
-/// The page's title in the Accessibility title of a Chrome window: what comes before
-/// ` - Google Chrome` (the last one in the title), which a profile may follow (` - Person 1`), and
-/// before a note of what the page does (` - Audio playing`). Nothing else is taken off, so a title
-/// that holds more than that gives a page title that no window is named.
-fn chrome_page_title(title: &str) -> Option<&str> {
+/// The page's title in the Accessibility title of a Chrome window, as it may be read: what comes
+/// before ` - Google Chrome` (the last one in the title), which a profile may follow
+/// (` - Person 1`); and that with a note of what the page does (` - Audio playing`) taken off its
+/// end too. A page may end its own title like a note, so both readings are names a window may
+/// have: two windows that one title names are not told apart, and neither is read. Nothing else is
+/// taken off, so a title that holds more than that names no window. Empty when the title does not
+/// end like a Chrome window's.
+fn chrome_page_titles(title: &str) -> Vec<&str> {
     const CHROME: &str = " - Google Chrome";
-    let at = title.rfind(CHROME)?;
+    let Some(at) = title.rfind(CHROME) else {
+        return Vec::new();
+    };
     let after = &title[at + CHROME.len()..];
     if !after.is_empty() && !after.starts_with(" - ") {
-        return None;
+        return Vec::new();
     }
-    let mut page = &title[..at];
+    let page = &title[..at];
+    let mut titles = vec![page];
     for note in CHROME_NOTES {
         if let Some(rest) = page
             .strip_suffix(note)
             .and_then(|rest| rest.strip_suffix(" - "))
         {
-            page = rest;
+            titles.push(rest);
             break;
         }
     }
-    Some(page)
+    titles
 }
 
 /// The open tab of the window of `browser` that Accessibility titles `window`, or of its front
@@ -960,6 +967,53 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_ends_its_title_like_a_note_does_not_hide_another_window() {
+        let limit = Duration::from_secs(5);
+        // "Docs - Audio playing" (a page) and "Docs" (playing audio) have the same window title,
+        // so each name matches it, and neither window is read, whichever order they are in.
+        for (list, title) in [
+            (
+                &["Docs - Audio playing", "Docs"],
+                "Docs - Audio playing - Google Chrome",
+            ),
+            (
+                &["Docs", "Docs - Audio playing"],
+                "Docs - Audio playing - Google Chrome",
+            ),
+            (
+                &["Docs - Recording", "Docs"],
+                "Docs - Recording - Google Chrome - Person 1",
+            ),
+        ] {
+            let runner = Fake::new(vec![
+                names(list),
+                tab_answer("Docs", "https://on.example/"),
+                names(list),
+            ]);
+            assert_eq!(
+                read_tab_of(&runner, Browser::Chrome, Some(title), limit),
+                TabRead::Unavailable,
+                "{title}"
+            );
+        }
+        // With no window by the other name, the one that is there is read.
+        let runner = Fake::new(vec![
+            names(&["Docs - Audio playing", "Mail"]),
+            tab_answer("Docs - Audio playing", "https://on.example/"),
+            names(&["Docs - Audio playing", "Mail"]),
+        ]);
+        assert!(matches!(
+            read_tab_of(
+                &runner,
+                Browser::Chrome,
+                Some("Docs - Audio playing - Google Chrome"),
+                limit
+            ),
+            TabRead::Tab(_)
+        ));
+    }
+
+    #[test]
     fn a_chrome_title_that_holds_more_than_a_known_decoration_is_not_a_window_name() {
         let limit = Duration::from_secs(5);
         // A name that drifted from the title ("(3)" against "(5)"), a title that no window is
@@ -989,17 +1043,30 @@ mod tests {
                 "{title}"
             );
         }
-        assert_eq!(chrome_page_title("Docs - Google Chrome"), Some("Docs"));
+        assert_eq!(chrome_page_titles("Docs - Google Chrome"), ["Docs"]);
         assert_eq!(
-            chrome_page_title("Docs - Google Chrome - Person 1"),
-            Some("Docs")
+            chrome_page_titles("Docs - Google Chrome - Person 1"),
+            ["Docs"]
         );
         assert_eq!(
-            chrome_page_title("Docs - Audio playing - Google Chrome"),
-            Some("Docs")
+            chrome_page_titles("Docs - Audio playing - Google Chrome"),
+            ["Docs - Audio playing", "Docs"]
         );
-        assert_eq!(chrome_page_title("Docs - Google Chromium"), None);
-        assert_eq!(chrome_page_title("Docs - Google Chrome and more"), None);
+        // One note only, the last Chrome, and the note as a whole word after " - ".
+        assert_eq!(
+            chrome_page_titles("X - Audio playing - Audio muted - Google Chrome"),
+            ["X - Audio playing - Audio muted", "X - Audio playing"]
+        );
+        assert_eq!(
+            chrome_page_titles("A - Google Chrome - Google Chrome"),
+            ["A - Google Chrome"]
+        );
+        assert_eq!(
+            chrome_page_titles("DocsAudio playing - Google Chrome"),
+            ["DocsAudio playing"]
+        );
+        assert!(chrome_page_titles("Docs - Google Chromium").is_empty());
+        assert!(chrome_page_titles("Docs - Google Chrome and more").is_empty());
     }
 
     #[test]
