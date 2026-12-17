@@ -314,7 +314,18 @@ class CopyStore(
     fun syncRecord(): SyncRecord =
         queries
             .readSync { computer, marker, facts, chats, dashboard, zone, done, at, suggestions, format ->
-                SyncRecord(computer, marker, facts, chats, dashboard, suggestions, zone, done == 1L, at, format?.toInt())
+                SyncRecord(
+                    computer,
+                    marker,
+                    facts,
+                    chats,
+                    dashboard,
+                    suggestions,
+                    zone,
+                    done == 1L,
+                    at,
+                    format?.toInt(),
+                )
             }.executeAsOneOrNull() ?: SyncRecord()
 
     /** The chats the copy holds, as the sync reads the computer's list against them. */
@@ -669,9 +680,9 @@ class CopyStore(
 
     /**
      * Puts the computer's answer to something the person did to the suggestion [id] into the copy at once: the
-     * suggestion as the computer keeps it now takes the place of the one held, and a null [suggestion] (it is in no list
-     * any more) takes it out. A suggestion the copy does not hold is left out: the next sync brings it. The token of
-     * the list stays as it was, so that sync reads the list again.
+     * suggestion as the computer keeps it now takes the place of the one held, and a null [suggestion] (it is in no
+     * list any more) takes it out. A suggestion the copy does not hold is left out: the next sync brings it. The token
+     * of the list stays as it was, so that sync reads the list again.
      *
      * @throws CopyChanged when the copy belongs to another computer than [computer].
      */

@@ -96,7 +96,7 @@ class SuggestionsPageTest {
         }
     }
 
-    /** What the buttons ask the computer: each call is noted, and it answers with [outcome] once [gate] (if set) opens. */
+    /** What the buttons ask the computer: each call is noted, and it answers with [outcome] once [gate] opens. */
     private class Acts(
         offered: Boolean = true,
     ) : SuggestionActs {
@@ -354,8 +354,16 @@ class SuggestionsPageTest {
         compose.onNodeWithText("Try again").assertExists()
         compose.onNodeWithText("Construct is working on it.").assertExists()
         // The reason is above the card, not under it or over it.
-        val reasonTop = compose.onNodeWithText(REASON).fetchSemanticsNode().boundsInRoot.top
-        val cardTop = compose.onNodeWithText("Construct is working on it.").fetchSemanticsNode().boundsInRoot.top
+        val reasonTop =
+            compose
+                .onNodeWithText(REASON)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val cardTop =
+            compose
+                .onNodeWithText("Construct is working on it.")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
         assertTrue(reasonTop < cardTop, "the reason ($reasonTop) is above the card ($cardTop)")
         shot("failed-with-card")
 
@@ -376,7 +384,9 @@ class SuggestionsPageTest {
     /** A new suggestion that also has the computer's "Add as my item", and a finished one that is still open. */
     private val withAddItem =
         SuggestionSample.newOne.copy(
-            choices = SuggestionSample.newOne.choices + SuggestionChoice("add_item", "Add as my item", "Makes it yours."),
+            choices =
+                SuggestionSample.newOne.choices +
+                    SuggestionChoice("add_item", "Add as my item", "Makes it yours."),
         )
     private val finishedOpen = SuggestionSample.done.copy(state = STATE_OPEN)
 
@@ -422,7 +432,9 @@ class SuggestionsPageTest {
         compose.onNode(hasText("Dismiss") and hasClickAction()).assertIsNotEnabled()
 
         acts.gate?.complete(Unit)
-        compose.waitUntil(WAIT_MS) { runCatching { compose.onNode(hasText("Do it") and hasClickAction()).assertIsEnabled() }.isSuccess }
+        compose.waitUntil(WAIT_MS) {
+            runCatching { compose.onNode(hasText("Do it") and hasClickAction()).assertIsEnabled() }.isSuccess
+        }
         assertEquals(listOf("run s-pricing create_task"), acts.calls)
     }
 
