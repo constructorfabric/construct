@@ -285,6 +285,43 @@ test.describe('send feedback from the menu bar', () => {
     }
   });
 
+  test('a tall window gives a screenshot that leaves Send and Close in view, before and after the send', async () => {
+    const service = await fakeService();
+    const { app } = await launch(service.address, cleanup);
+    try {
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(500, 860);
+      });
+      await expect
+        .poll(() =>
+          app.evaluate(
+            ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getContentBounds().height,
+          ),
+        )
+        .toBe(860);
+      const window = await openFeedback(app);
+      await window.getByLabel('Your feedback').fill('Tall.');
+      const send = window.getByRole('button', { name: 'Send', exact: true });
+      await expect(send).toBeEnabled();
+      const inView = async (name: string): Promise<boolean> => {
+        const box = await window.getByRole('button', { name, exact: true }).boundingBox();
+        const height = await window.evaluate(() => globalThis.innerHeight);
+        const scrolled = await window.evaluate(() => document.querySelector('main')?.scrollTop);
+        return box !== null && box.y + box.height <= height && scrolled === 0;
+      };
+      expect(await inView('Send')).toBe(true);
+      expect(await inView('Close')).toBe(true);
+      await screenshotBothThemes(window, 'feedback-tall-screenshot');
+      await send.click();
+      await expect(window.getByRole('status')).toHaveText('Thank you, your feedback was sent.');
+      expect(await inView('Close')).toBe(true);
+      await screenshotBothThemes(window, 'feedback-tall-screenshot-sent');
+    } finally {
+      await app.close();
+      await service.close();
+    }
+  });
+
   test('a wide window gives a picture 1600 pixels wide, with a web view in its box and nowhere else', async () => {
     const service = await fakeService();
     const { app } = await launch(service.address, cleanup, ['--force-device-scale-factor=2']);
