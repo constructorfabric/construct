@@ -202,10 +202,12 @@ impl Phone {
         let _ = self.writer.flush().await;
     }
 
-    /// The next JSON line, or `None` when the agent closed without sending one.
+    /// The next JSON line, or `None` when the agent closed without sending one. The time limit
+    /// only stops a test whose agent never answers: an answer of a busy CI runner's debug build
+    /// may take seconds.
     async fn recv(&mut self) -> Option<Value> {
         let mut line = String::new();
-        let read = tokio::time::timeout(Duration::from_secs(5), self.reader.read_line(&mut line))
+        let read = tokio::time::timeout(Duration::from_secs(30), self.reader.read_line(&mut line))
             .await
             .unwrap_or_else(|_| panic!("the agent neither answered nor closed"));
         match read {
