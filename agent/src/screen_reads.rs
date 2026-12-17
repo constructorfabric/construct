@@ -389,8 +389,17 @@ impl ScreenReads {
         };
         // The text belongs to the window that is in front now: when another came to the front
         // during the read, the text is let go.
+        // The tabs behind the open one are not part of the identity, but a tab that turned into a
+        // switched-off site during the read has its title in the text: its title is cut too.
+        let mut hidden = inner.settings.hidden_titles(reading);
         match self.signals() {
-            Ok(after) if Identity::of(&after) == *identity => {}
+            Ok(after) if Identity::of(&after) == *identity => {
+                for title in inner.settings.hidden_titles(&after) {
+                    if !hidden.contains(&title) {
+                        hidden.push(title);
+                    }
+                }
+            }
             Ok(_) => return Outcome::Changed,
             Err(outcome) => return outcome,
         }
@@ -402,7 +411,16 @@ impl ScreenReads {
             return self.not_allowed(reading);
         }
         // The titles of the tabs that may not be read are on the tab bar of the window.
-        let text = without_titles(&text, &inner.settings.hidden_titles(reading));
+        let hidden = {
+            let mut hidden = hidden;
+            for title in inner.settings.hidden_titles(reading) {
+                if !hidden.contains(&title) {
+                    hidden.push(title);
+                }
+            }
+            hidden
+        };
+        let text = without_titles(&text, &hidden);
         let Some(time) = rfc3339(inner.clock.now()) else {
             return Outcome::Failed("the time of the read");
         };

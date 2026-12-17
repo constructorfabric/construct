@@ -1016,3 +1016,36 @@ fn the_titles_of_the_tabs_that_are_switched_off_are_not_kept_with_the_text() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].text, "Docs\nQuarterly numbers\n");
 }
+
+#[test]
+fn a_tab_that_turns_into_a_switched_off_site_during_the_read_has_its_title_cut_too() {
+    let rig = rig();
+    set(
+        &rig.settings,
+        r#"{"reads":{"hosts":[{"host":"off.example","on":false}]}}"#,
+    );
+    chrome(&rig, "https://on.example/docs", "Docs", false);
+    let tabs = |second: &str| {
+        vec![
+            ("Docs".to_owned(), "https://on.example/docs".to_owned()),
+            ("Plans".to_owned(), second.to_owned()),
+        ]
+    };
+    rig.signals.edit(|reading| {
+        if let Some(tab) = reading.tab.as_mut() {
+            tab.others = tabs("https://on.example/plans");
+        }
+    });
+    rig.window.show("Docs\nPlans\nQuarterly numbers\n");
+    // While the window is read, the other tab goes to a site that is switched off.
+    let signals = rig.signals.clone();
+    *rig.window.during.lock().unwrap() = Some(Box::new(move || {
+        signals.edit(|reading| {
+            if let Some(tab) = reading.tab.as_mut() {
+                tab.others = tabs("https://off.example/plans");
+            }
+        });
+    }));
+    assert_eq!(read_after_hold(&rig), Outcome::Stored);
+    assert_eq!(rig.kept()[0].text, "Docs\nQuarterly numbers\n");
+}
