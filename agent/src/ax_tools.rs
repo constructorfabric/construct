@@ -686,7 +686,7 @@ impl<B: Backend> Reader<B> {
                 Ok(windows) if windows.is_empty() => body.push_str(" (no windows)\n"),
                 Ok(windows) => {
                     body.push('\n');
-                    if self.list_windows(app, windows, &mut body) {
+                    if self.list_windows(app, windows, &mut body, deadline) {
                         cut_by_size = true;
                         break 'apps;
                     }
@@ -725,13 +725,29 @@ impl<B: Backend> Reader<B> {
 
     /// Add the windows of `app` that the person lets the tools read to `body`, one line each. True
     /// when the list reached its size limit.
-    fn list_windows(&mut self, app: &AppInfo, windows: Vec<B::Element>, body: &mut String) -> bool {
+    fn list_windows(
+        &mut self,
+        app: &AppInfo,
+        windows: Vec<B::Element>,
+        body: &mut String,
+        deadline: Instant,
+    ) -> bool {
         let total = windows.len();
         let mut listed = 0;
         let mut left_out = 0;
         for (at, window) in windows.into_iter().enumerate() {
             if listed == MAX_WINDOWS {
                 let _ = writeln!(body, "  ({} more windows not listed)", total - at);
+                break;
+            }
+            // Judging a window of a browser asks the browser, which can be slow: the list stops
+            // at its budget inside an app as well as between apps.
+            if Instant::now() > deadline {
+                let _ = writeln!(
+                    body,
+                    "  ({} more windows not listed: the app was slow)",
+                    total - at
+                );
                 break;
             }
             // The title alone: the rest of what a read takes is not asked for each window.
@@ -2180,6 +2196,58 @@ mod tests {
             reader.refused(20, "Plans").unwrap_err(),
             switched_off("off.example")
         );
+    }
+
+    #[test]
+    fn the_titles_hidden_from_a_window_behind_are_those_of_its_own_tabs() {
+        let mut fake = Fake::new();
+        fake.apps = vec![app(20, "Google Chrome", "com.google.Chrome", true)];
+        let front_page = fake.add("AXStaticText", "Quarterly numbers", vec![]);
+        let front = fake.add("AXWindow", "Docs", vec![front_page]);
+        let secret = fake.add("AXRadioButton", "Secret plans", vec![]);
+        let notes = fake.add("AXStaticText", "Meeting notes", vec![]);
+        let behind = fake.add("AXWindow", "Notes", vec![secret, notes]);
+        fake.windows.insert(20, vec![front, behind]);
+        let allowed = crate::allowed::Allowed::default()
+            .changed(
+                &serde_json::from_str(r#"{"hosts":[{"host":"off.example","on":false}]}"#).unwrap(),
+            )
+            .unwrap();
+        // The tabs of the front window hold no switched-off site; those of the window behind do.
+        let open_tab = |_: Browser, window: Option<&str>| {
+            let others = match window {
+                Some("Notes") => vec![
+                    ("Notes".to_owned(), "https://notes.example/today".to_owned()),
+                    (
+                        "Secret plans".to_owned(),
+                        "https://off.example/plans".to_owned(),
+                    ),
+                ],
+                _ => Vec::new(),
+            };
+            TabRead::Tab(crate::screen::Tab {
+                title: window.unwrap_or("Docs").to_owned(),
+                url: "https://notes.example/today".to_owned(),
+                private: false,
+                others,
+            })
+        };
+        let mut reader = reader(fake).permitting(permit(allowed, open_tab));
+        let listed = reader.run(Job::Apps { app: None }).unwrap();
+        let notes_ref = listed
+            .lines()
+            .find(|line| line.contains("\"Notes\""))
+            .and_then(|line| line.split(['[', ']']).nth(1))
+            .unwrap()
+            .to_owned();
+        let read = reader
+            .run(Job::Read {
+                target: Target::Ref(notes_ref),
+                depth: 8,
+            })
+            .unwrap();
+        assert!(read.contains("Meeting notes"), "{read}");
+        assert!(!read.contains("Secret plans"), "{read}");
     }
 
     fn chrome() -> Fake {

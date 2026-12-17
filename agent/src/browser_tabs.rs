@@ -1,7 +1,7 @@
 //! The open tab of Chrome and Safari, asked through `AppleScript`.
 //!
 //! Each browser is asked with `osascript` and answers one short text: whether it runs, and for its
-//! front window the title and address of the open tab (Chrome also says whether the window is a
+//! front window, or the window of a number, the title and address of the open tab (Chrome also says whether the window is a
 //! private one; Safari does not, so the caller tells its private window by the window's title,
 //! see [`in_private_window`]). The text is parsed here,
 //! on any system, so the parsing is tested everywhere; only the call itself needs a Mac.
@@ -140,7 +140,7 @@ tell application id "{id}"
             set out to out & (character id 30)
         end try
     end repeat
-    return "{WINDOWS}" & (character id 31) & out
+    return "{WINDOWS}" & (character id 31) & (count of windows) & (character id 31) & out
 end tell"#
         )
     }
@@ -488,21 +488,21 @@ pub fn read_tab_of(
     window: Option<&str>,
     limit: Duration,
 ) -> TabRead {
-    let front = read_tab(runner, browser, Instant::now() + limit);
     let Some(title) = window else {
-        return front;
+        return read_tab(runner, browser, Instant::now() + limit);
     };
-    match &front {
-        TabRead::Tab(tab) if names_window(browser, title, &tab.title) => return front,
-        TabRead::Tab(_) => {}
-        _ => return front,
-    }
+    // The windows are always listed and the one named must be exactly one: the front window is
+    // not taken for the one asked for because the two share a title.
     let at = match window_named(runner, browser, title, limit) {
         Ok(at) => at,
         Err(read) => return read,
     };
-    let script = browser.tab_script_of(&format!("window {}", at + 1));
-    let read = read_script(runner, &script, Instant::now() + limit);
+    let read = if at == 0 {
+        read_tab(runner, browser, Instant::now() + limit)
+    } else {
+        let script = browser.tab_script_of(&format!("window {}", at + 1));
+        read_script(runner, &script, Instant::now() + limit)
+    };
     // The windows may have moved between the calls: the window of that number must still be the
     // one named. A window's name is not always its open tab's title (a page that counts unread
     // messages in both may count them apart), so it is the name that is asked again.
@@ -522,10 +522,22 @@ fn window_named(
     limit: Duration,
 ) -> Result<usize, TabRead> {
     let names = match runner.run(&browser.names_script(), limit) {
-        Answer::Text(text) => match text.split_once(FIELD) {
-            Some((WINDOWS, names)) => names.split(TAB).map(str::to_owned).collect::<Vec<_>>(),
-            _ => return Err(TabRead::Unavailable),
-        },
+        Answer::Text(text) => {
+            let fields: Vec<&str> = text.split(FIELD).collect();
+            let [WINDOWS, count, names] = fields[..] else {
+                return Err(TabRead::Unavailable);
+            };
+            let mut names: Vec<String> = names.split(TAB).map(str::to_owned).collect();
+            // Each name ends with the separator: what follows the last is nothing. A name that
+            // held the separator would shift every number after it, so the entries must be as
+            // many as the browser says it has windows.
+            if names.pop().is_none_or(|rest| !rest.is_empty())
+                || count.parse::<usize>().ok() != Some(names.len())
+            {
+                return Err(TabRead::Unavailable);
+            }
+            names
+        }
         Answer::NotAllowed => return Err(TabRead::NotAllowed),
         Answer::Unavailable => return Err(TabRead::Unavailable),
     };
@@ -686,12 +698,20 @@ mod tests {
     }
 
     /// Answers one after another, and counts the calls and keeps the limits they were given.
-    struct Fake(Mutex<Vec<Answer>>, Mutex<Vec<Duration>>);
+    struct Fake(Mutex<Vec<Answer>>, Mutex<Vec<Duration>>, Mutex<Vec<String>>);
 
     impl Fake {
         fn new(mut answers: Vec<Answer>) -> Self {
             answers.reverse();
-            Fake(Mutex::new(answers), Mutex::new(Vec::new()))
+            Fake(
+                Mutex::new(answers),
+                Mutex::new(Vec::new()),
+                Mutex::new(Vec::new()),
+            )
+        }
+        /// The scripts that were run, in order.
+        fn scripts(&self) -> Vec<String> {
+            self.2.lock().unwrap().clone()
         }
         fn calls(&self) -> usize {
             self.1.lock().unwrap().len()
@@ -699,8 +719,9 @@ mod tests {
     }
 
     impl ScriptRunner for Fake {
-        fn run(&self, _script: &str, limit: Duration) -> Answer {
+        fn run(&self, script: &str, limit: Duration) -> Answer {
             self.1.lock().unwrap().push(limit);
+            self.2.lock().unwrap().push(script.to_owned());
             self.0.lock().unwrap().pop().unwrap_or(Answer::Unavailable)
         }
     }
@@ -736,17 +757,25 @@ mod tests {
         ));
     }
 
+    /// The answer of the names script for `list`: the count, then each name ended by the separator.
+    fn names(list: &[&str]) -> Answer {
+        let out: String = list.iter().flat_map(|name| [name, "\u{1e}"]).collect();
+        Answer::Text(format!("windows\u{1f}{}\u{1f}{out}", list.len()))
+    }
+
+    fn tab_answer(title: &str, url: &str) -> Answer {
+        Answer::Text(window("normal", title, url))
+    }
+
     #[test]
-    fn a_window_behind_is_asked_by_its_number_and_must_still_be_that_window() {
+    fn a_window_is_asked_by_its_number_and_must_still_be_that_window() {
         let limit = Duration::from_secs(5);
-        let names =
-            |list: &[&str]| Answer::Text(format!("windows\u{1f}{}\u{1e}", list.join("\u{1e}")));
-        // The front window is the one asked for: one call.
-        let front = Fake::new(vec![Answer::Text(window(
-            "normal",
-            "Docs",
-            "https://on.example/",
-        ))]);
+        // The front window is named: the names, its tab, the names again, the front script.
+        let front = Fake::new(vec![
+            names(&["Docs"]),
+            tab_answer("Docs", "https://on.example/"),
+            names(&["Docs"]),
+        ]);
         let TabRead::Tab(tab) =
             read_tab_of(&front, Browser::Chrome, Some("Docs - Google Chrome"), limit)
         else {
@@ -754,15 +783,15 @@ mod tests {
         };
         assert_eq!(
             (tab.url.as_str(), front.calls()),
-            ("https://on.example/", 1)
+            ("https://on.example/", 3)
         );
-        // A window behind: the names, that window by its number, and the names again. Its name
-        // need not be its tab's title.
+        assert!(front.scripts()[1].contains("front window"));
+        // A window behind: the names, that window by its number (the third), the names again. Its
+        // name need not be its tab's title.
         let behind = Fake::new(vec![
-            Answer::Text(window("normal", "Docs", "https://on.example/")),
-            names(&["Docs", "(3) Plans"]),
-            Answer::Text(window("normal", "(5) Plans", "https://off.example/")),
-            names(&["Docs", "(3) Plans"]),
+            names(&["Docs", "Mail", "(3) Plans"]),
+            tab_answer("(5) Plans", "https://off.example/"),
+            names(&["Docs", "Mail", "(3) Plans"]),
         ]);
         let TabRead::Tab(tab) = read_tab_of(
             &behind,
@@ -774,24 +803,66 @@ mod tests {
         };
         assert_eq!(
             (tab.url.as_str(), behind.calls()),
-            ("https://off.example/", 4)
+            ("https://off.example/", 3)
         );
-        // Two windows of that name, none, or a window that moved between the calls: not known.
+        assert!(
+            behind.scripts()[1].contains("window 3"),
+            "{}",
+            behind.scripts()[1]
+        );
+    }
+
+    #[test]
+    fn a_window_that_shares_its_title_with_the_front_one_is_not_judged_by_the_front_tab() {
+        // Two windows are named "Inbox": the front one on an allowed site, the one behind on a
+        // switched-off site. The answer that would succeed is there, and is not taken.
+        let limit = Duration::from_secs(5);
+        let runner = Fake::new(vec![
+            names(&["Inbox", "Inbox"]),
+            tab_answer("Inbox", "https://on.example/"),
+            names(&["Inbox", "Inbox"]),
+        ]);
+        assert_eq!(
+            read_tab_of(
+                &runner,
+                Browser::Chrome,
+                Some("Inbox - Google Chrome"),
+                limit
+            ),
+            TabRead::Unavailable
+        );
+        // With one of them named differently the one behind is its own: asked by its number.
+        let runner = Fake::new(vec![
+            names(&["Inbox", "Inbox (2)"]),
+            tab_answer("Inbox (2)", "https://off.example/"),
+            names(&["Inbox", "Inbox (2)"]),
+        ]);
+        let TabRead::Tab(tab) = read_tab_of(
+            &runner,
+            Browser::Chrome,
+            Some("Inbox (2) - Google Chrome"),
+            limit,
+        ) else {
+            panic!("no tab");
+        };
+        assert_eq!(tab.url, "https://off.example/");
+    }
+
+    #[test]
+    fn a_window_that_no_window_names_or_that_moved_is_not_known() {
+        let limit = Duration::from_secs(5);
         for answers in [
+            vec![names(&["Plans", "Plans"])],
+            vec![names(&["Docs"])],
             vec![
-                Answer::Text(window("normal", "Docs", "https://on.example/")),
-                names(&["Plans", "Plans"]),
-            ],
-            vec![
-                Answer::Text(window("normal", "Docs", "https://on.example/")),
-                names(&["Docs"]),
-            ],
-            vec![
-                Answer::Text(window("normal", "Docs", "https://on.example/")),
                 names(&["Docs", "Plans"]),
-                Answer::Text(window("normal", "Plans", "https://off.example/")),
+                tab_answer("Plans", "https://off.example/"),
                 names(&["Plans", "Docs"]),
             ],
+            // A name that held the separator shifts the numbers: the count does not match.
+            vec![Answer::Text(
+                "windows\u{1f}2\u{1f}a\u{1e}b\u{1e}Plans\u{1e}".to_owned(),
+            )],
         ] {
             let runner = Fake::new(answers);
             assert_eq!(
@@ -1154,6 +1225,8 @@ mod tests {
             for (name, script) in [
                 ("tab", browser.tab_script()),
                 ("probe", browser.probe_script()),
+                ("names", browser.names_script()),
+                ("tab of window 2", browser.tab_script_of("window 2")),
             ] {
                 let out = Command::new("osacompile")
                     .arg("-o")
