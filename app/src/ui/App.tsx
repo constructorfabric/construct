@@ -23,6 +23,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import type { TrayTarget } from '../agent-settings';
 import { t } from '../translation';
 import { constructPage } from '../construct-pages';
 import { AskBar, ChatDock, ChatTab, onMac } from './ChatDock';
@@ -262,18 +263,39 @@ export function App(): ReactNode {
       setChatMode('page');
     }
   }, [onboardingUp]);
-  // Choose what to collect, in the menu bar icon's menu, shows the question wherever the window was.
-  const showQuestion = useRef<() => void>(() => undefined);
-  showQuestion.current = () => {
-    showChat('page');
+  // An item of the menu bar icon's menu shows its page wherever the window was; the question is
+  // the chat's. A target that is not known is left alone.
+  const showFromTray = useRef<(target: TrayTarget) => void>(() => undefined);
+  showFromTray.current = (target) => {
+    switch (target) {
+      case 'question':
+        showChat('page');
+        return;
+      case 'status':
+        openPage('status');
+        return;
+      case 'settings':
+        openPage('settings');
+        return;
+      case 'tracker':
+        openPage('dashboard');
+        return;
+      default:
+        return;
+    }
   };
-  useEffect(
-    () =>
-      window.constructAgent.onChooseCollection(() => {
-        showQuestion.current();
-      }),
-    [],
-  );
+  useEffect(() => {
+    const stop = window.constructAgent.onTrayShow((target) => {
+      showFromTray.current(target);
+    });
+    // An item clicked while this page was loading waits for it to listen.
+    void window.constructAgent.trayListening().then((waiting) => {
+      if (waiting !== null) {
+        showFromTray.current(waiting);
+      }
+    });
+    return stop;
+  }, []);
   const openMemory = (): void => {
     consent.done();
     openPage('memory');
