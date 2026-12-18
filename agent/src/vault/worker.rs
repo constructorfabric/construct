@@ -21,7 +21,7 @@ pub(super) struct Worker {
     public: PathBuf,
 }
 
-pub(super) fn mounted(root: &Path, space: Space) -> bool {
+fn mounted(root: &Path, space: Space) -> bool {
     let Ok(base) = root.symlink_metadata() else {
         return false;
     };
@@ -31,7 +31,7 @@ pub(super) fn mounted(root: &Path, space: Space) -> bool {
 }
 
 impl Worker {
-    pub(super) fn start(root: &Path, space: Space) -> io::Result<Self> {
+    pub(super) fn start(root: &Path, space: Space, current: impl Fn() -> bool) -> io::Result<Self> {
         let mount = root.join(space.name());
         if space == Space::Review || !mounted(root, space) {
             return Err(io::Error::other("a mounted memory space is required"));
@@ -65,8 +65,8 @@ impl Worker {
             public,
         };
         let deadline = Instant::now() + Duration::from_secs(20);
-        while service.alive() && Instant::now() < deadline {
-            if ipc::query_status(&service.target).is_ok() {
+        while current() && service.alive() && Instant::now() < deadline {
+            if ipc::query_status(&service.target).is_ok() && current() {
                 symlink(&service.target, &service.public)?;
                 return Ok(service);
             }

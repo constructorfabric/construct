@@ -9,6 +9,13 @@ struct Fake {
     busy: bool,
 }
 impl Storage for Fake {
+    fn exists(&self, _: &Path, _: Space) -> bool {
+        true
+    }
+    fn healthy(&self, _: &Path, space: Space) -> bool {
+        *self.mounted.lock().unwrap() == Some(space)
+    }
+
     fn open(&self, root: &Path, space: Space) -> io::Result<PathBuf> {
         if self.deny {
             return Err(io::ErrorKind::PermissionDenied.into());

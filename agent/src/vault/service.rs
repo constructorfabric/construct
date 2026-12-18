@@ -5,7 +5,7 @@ use super::{
     migration::Legacy,
     queue,
     routes::{Map, Routes},
-    worker::{self, Worker},
+    worker::Worker,
 };
 use crate::{ipc, sync::lock};
 use serde::Deserialize;
@@ -90,7 +90,7 @@ impl<S: Storage> Service<S> {
     fn publish(&self, state: &str, error: Option<&str>) {
         let space = self.vault.active.filter(|_| state == "unlocked");
         let migration = self.legacy.needed().unwrap_or(true);
-        let archive = self.vault.root.join("review.sparsebundle").is_dir();
+        let archive = self.vault.storage.exists(&self.vault.root, Space::Review);
         let mut status = json!({"state":state, "space":space, "migration":migration,"archive":archive, "routes":{}});
         if space == Some(Space::Review) {
             status["archivePath"] = json!(self.vault.root.join("review/earlier"));
@@ -112,7 +112,7 @@ impl<S: Storage> Service<S> {
         if let Some(worker) = self.worker.take() {
             drop(worker);
             if let Some(space) = self.vault.active
-                && worker::mounted(&self.vault.root, space)
+                && self.vault.storage.healthy(&self.vault.root, space)
             {
                 let root = &self.vault.root;
                 let mount = root.join(space.name());
@@ -147,7 +147,7 @@ impl<S: Storage> Service<S> {
         if needed {
             return Err(io::Error::other("migration required"));
         }
-        if *action == Action::Review && self.vault.root.join("review.sparsebundle").is_dir() {
+        if *action == Action::Review && self.vault.storage.exists(&self.vault.root, Space::Review) {
             self.publish("unlocking", None);
             let mount = self.vault.open(Space::Review)?;
             if !self.control.current(epoch) || !mount.join("earlier").is_dir() {
@@ -161,6 +161,9 @@ impl<S: Storage> Service<S> {
         };
         self.publish("unlocking", None);
         let mount = self.vault.open(space)?;
+        if !self.control.current(epoch) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let root = &self.vault.root;
         lock(&self.control.pending).retain(|(s, _)| *s != space);
         let sources = Routes::read(root)?.enabled(space, &mount)?;
@@ -168,7 +171,9 @@ impl<S: Storage> Service<S> {
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        self.worker = Some(Worker::start(&self.vault.root, space)?);
+        self.worker = Some(Worker::start(&self.vault.root, space, || {
+            self.control.current(epoch)
+        })?);
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }
@@ -211,7 +216,7 @@ impl<S: Storage> Service<S> {
             || self
                 .vault
                 .active
-                .is_some_and(|s| !worker::mounted(&self.vault.root, s))
+                .is_some_and(|s| !self.vault.storage.healthy(&self.vault.root, s))
     }
 }
 
@@ -222,7 +227,8 @@ fn start_collection(root: &Path, control: Arc<Control>) {
             thread::sleep(crate::follow::POLL_INTERVAL);
             // No model calls or database access. The collector owns only a
             // public key and hashed offsets for each previously opened space.
-            for (space, mut sources) in lock(&control.pending).clone() {
+            let pending = lock(&control.pending).clone();
+            for (space, mut sources) in pending {
                 let Ok(routes) = Routes::read(&root) else {
                     continue;
                 };
@@ -350,7 +356,7 @@ pub fn run<S: Storage + 'static>(storage: S, should_lock: fn() -> bool) -> io::R
                 ()=tokio::time::sleep(POLL)=>{}
             }
             let state = lock(&control.status)["state"].clone();
-            if state == "locked" {
+            if state == "locked" || state == "locking" {
                 continue;
             }
             let expire = should_lock();

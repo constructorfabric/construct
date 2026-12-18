@@ -71,7 +71,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// Forge copies both executables into the app before signing the bundle.
 fn build_memory_helper(arch: &str) -> Result<(), Box<dyn Error>> {
     let source = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("native/Memory.swift");
+    let credentials = source.with_file_name("Credential.swift");
     println!("cargo:rerun-if-changed={}", source.display());
+    println!("cargo:rerun-if-changed={}", credentials.display());
     let out = PathBuf::from(std::env::var("OUT_DIR")?);
     let profile = out
         .ancestors()
@@ -85,6 +87,7 @@ fn build_memory_helper(arch: &str) -> Result<(), Box<dyn Error>> {
         .arg("-module-cache-path")
         .arg(out.join("swift-cache"))
         .arg(source)
+        .arg(credentials)
         .arg("-o")
         .arg(&helper)
         .status()?;

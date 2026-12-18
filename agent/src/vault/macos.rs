@@ -100,6 +100,19 @@ fn wait_for_eject(mut child: Child) -> io::Result<()> {
 }
 
 impl Storage for MacStorage {
+    fn exists(&self, root: &Path, space: Space) -> bool {
+        root.join(format!("{}.sparsebundle", space.name()))
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir())
+    }
+
+    fn healthy(&self, root: &Path, space: Space) -> bool {
+        mounted(root, &root.join(space.name())).unwrap_or(false)
+            && lock(&self.0).as_mut().is_some_and(|(current, child)| {
+                *current == space && matches!(child.try_wait(), Ok(None))
+            })
+    }
+
     fn open(&self, root: &Path, space: Space) -> io::Result<PathBuf> {
         let mount = root.join(space.name());
         if mounted(root, &mount)? {

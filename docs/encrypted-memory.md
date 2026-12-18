@@ -52,3 +52,21 @@ The public agent starts locked. It owns authentication, mount lifetime and revoc
 The application cannot distinguish all personal content within a work session. Treat assignments as a user decision. Do not route old combined graphs by the presentation label. The current memory-model.ts treats absent labels as Work. A mixed legacy database must be preserved separately until reviewed.
 
 On macOS, run `bash scripts/test-memory-image-mac.sh /path/to/postgres/bin` with pgvector installed to test a temporary volume, abrupt database shutdown and recovery, rejected credentials and the absence of a test string in the encrypted image. This exercise does not access production database files or verify the interactive Keychain prompt.
+
+## Implementation and test notes
+
+The portable `Storage` interface owns container discovery, activation, health checks and closure. The Rust supervisor uses Unix sockets and a short-lived worker today. A Linux implementation can supply a new storage provider and session events. Windows also needs a process and IPC adapter for the existing Unix agent. The Electron controls use the same messages independently of the native authentication provider.
+
+On macOS the Swift helper derives a separate disk password for each image using a user-presence-protected Secure Enclave key, a public peer and HKDF. Its lifetime pipe closes when the supervisor exits. The watcher identifies and ejects the image, including when its filesystem was unmounted separately. A busy filesystem produces a lock error. The supervisor refuses further unlocks until cleanup succeeds.
+
+Source assignment is at the connector level. Unassigned sources stay off. Do not mix projects from different spaces within one assigned source. The encrypted queue covers line-based log sources after a clean lock in this run. A public key and hashed offsets stay in RAM. Snapshot readers and screen capture wait for an open space. The original mixed graph and settings are preserved in Earlier memory. There is no automatic import of its individual records into the new spaces.
+
+### Automated verification
+
+- Run `cargo test --locked -p construct-agent --lib --test vault --test run_binary --test chat_files --test chat_logs` for the backend. The test-only service fixture exercises the worker without adding a runtime bypass.
+- Run `cargo build --locked -p construct-agent` and then `python3 scripts/test-memory-service-mac.py` on macOS. This test uses a temporary copy of the agent and a temporary helper with a disposable credential. It exercises real encrypted APFS storage, migration, work and personal isolation, queue replay, PostgreSQL and crash cleanup.
+- Run `npm run lint`, `npm run lint:ts` and `npm run test:unit` from `app`. Run the isolated Electron test in `app/tests/vault.spec.ts` against a packaged build.
+
+### Interactive verification for release
+
+Use a disposable macOS account on an Apple Silicon Mac. Confirm a fresh prompt on creation, reopening and switching, including immediately after logging in. Check Touch ID, password fallback with Touch ID disabled, cancellation, refusal and successful reopening after an app update. Lock the screen, suspend and leave the machine idle to confirm ejection. Hold an archive file open and verify that a failed eject cannot be mistaken for a completed lock. Do not enter a Mac password into Construct itself.

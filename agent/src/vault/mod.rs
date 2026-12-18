@@ -31,6 +31,11 @@ impl Space {
 
 /// Backends must require fresh user presence and never return an unencrypted root.
 pub trait Storage: Send + Sync {
+    /// Whether the persistent encrypted container exists, independent of lock state.
+    fn exists(&self, root: &Path, space: Space) -> bool;
+    /// Whether the authenticated lease, including its crash watcher, is still live.
+    fn healthy(&self, root: &Path, space: Space) -> bool;
+
     /// # Errors
     /// Authentication was cancelled or the protected directory could not be opened.
     fn open(&self, root: &Path, space: Space) -> io::Result<PathBuf>;
