@@ -128,7 +128,7 @@ fn run() -> std::io::Result<()> {
         .enable_all()
         .build()?;
     let link = construct_agent::chat::Link::default();
-    let manage = open_manage(settings.as_ref(), &link);
+    let manage = open_manage(settings.as_ref(), &link, &model_state);
     // A timed pause ends through the same guard as any other switch-on.
     if let Some(settings) = &settings {
         if let Some(manage) = manage.clone() {
@@ -970,6 +970,7 @@ fn with_settings(
 fn open_manage(
     settings: Option<&construct_agent::settings::Settings>,
     link: &construct_agent::chat::Link,
+    model_state: &construct_agent::model::ModelState,
 ) -> Option<construct_agent::manage::Manager> {
     let settings = settings?;
     let opened = construct_agent::records::data_dir().and_then(|dir| {
@@ -977,6 +978,7 @@ fn open_manage(
     });
     match opened {
         Ok(manage) => {
+            manage.set_spend(model_state.spend().clone());
             manage.spawn();
             Some(manage)
         }

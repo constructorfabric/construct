@@ -22,6 +22,10 @@
 //! goes as soon as the call in progress has ended, no call of the queue starts while it waits, and
 //! it is tried again once within the time the person is willing to wait, not three times.
 //!
+//! While the hour's spend on Claude Code is at the cap the person set (see [`Manager::set_spend`]),
+//! the queue starts no call, live or backfill: its prompts stay queued and go on by themselves
+//! once the spend is under the cap. A request the person waits for never waits for the cap.
+//!
 //! Every prompt is checked against [`Settings::collects`] before it is queued and again before it
 //! is sent, so with collection off nothing is sent. A prompt typed while collection is off is
 //! never sent: it is marked as refused in the journal, and `status` counts it as `refused`. A
@@ -54,6 +58,7 @@ use crate::ipc::{create_private_dir, error_response};
 use crate::model::Target;
 use crate::records::{FileSink, Sink, fnv};
 use crate::settings::{Harness, Settings, Update};
+use crate::spend::Spend;
 use crate::sync::lock;
 use call::{Answer, Reply, call};
 use gate::Gate;
@@ -293,6 +298,8 @@ struct Inner {
     phones: OnceLock<PhoneReset>,
     /// Erases the gear's own stores of the person at once; set once at start (see `erase`).
     gear: OnceLock<GearReset>,
+    /// What the calls on Claude Code cost in the last hour; the queue waits while it is at the cap.
+    spend: OnceLock<Spend>,
 }
 
 /// What `memory-erase` calls to tell the paired phones. An error is a fixed plain reason.
@@ -493,6 +500,7 @@ impl Manager {
                 own: OnceLock::new(),
                 phones: OnceLock::new(),
                 gear: OnceLock::new(),
+                spend: OnceLock::new(),
             }),
         })
     }
@@ -507,6 +515,13 @@ impl Manager {
     /// ignored.
     pub fn set_own_stores(&self, stores: OwnStores) {
         let _ = self.inner.own.set(stores);
+    }
+
+    /// Holds the queue back while the calls on Claude Code cost the cap the person set on them
+    /// (each prompt is a planner run in the host). Waiting is no failed try, and a request the
+    /// person waits for is never held. Set once; a second call is ignored.
+    pub fn set_spend(&self, spend: Spend) {
+        let _ = self.inner.spend.set(spend);
     }
 
     /// How `memory-erase` tells the paired phones. Set once; a second call is ignored.
@@ -1445,6 +1460,13 @@ impl Inner {
         lock(&self.counts).error = Some(message.to_owned());
     }
 
+    /// Whether the calls on Claude Code of the last hour cost the cap the person set, or more.
+    fn over_cap(&self) -> bool {
+        self.spend
+            .get()
+            .is_some_and(|spend| spend.check(self.settings.spend_cap()).reached())
+    }
+
     /// Waits for a new prompt or a backfill, at most `idle`.
     fn wait_for_work(&self) {
         let queue = lock(&self.queue);
@@ -1561,6 +1583,10 @@ impl Inner {
                 if source == Source::Backfill {
                     self.stop_backfill("collection is off");
                 }
+                continue;
+            }
+            if self.over_cap() {
+                self.wait_for_work();
                 continue;
             }
             match self.send(&connection, &group) {

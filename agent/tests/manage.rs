@@ -6,8 +6,9 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use connectors::{Author, Record, Role, Turn};
 use construct_agent::chat::Link;
@@ -15,12 +16,14 @@ use construct_agent::host::Connection;
 use construct_agent::manage::{CONTEXT_TURNS, Correction, Manager, Timing};
 use construct_agent::records::{FileSink, Progress, Sink};
 use construct_agent::settings::{Settings, Update};
+use construct_agent::spend::{Spend, WINDOW};
 use serde_json::{Value, json};
 
 mod common;
 
 use common::fake_host::{FakeHost, NO_CHANGE, STORED, TOKEN};
 use common::stand::{timing, wait_for};
+use common::step_clock::StepClock;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -1823,4 +1826,107 @@ fn what_the_setups_outbox_sends_takes_its_turn_behind_the_person() {
     assert!(order[1].starts_with('p'), "{order:?}");
     assert_eq!(order.len(), 4);
     assert_eq!(host.most_at_once.load(Ordering::SeqCst), 1, "{order:?}");
+}
+
+const CAP_ONE_DOLLAR: &str = r#"{"chat":{"spend_cap_usd_per_hour":1.0}}"#;
+
+fn cap_one_dollar(stand: &Stand) {
+    stand
+        .settings
+        .apply(Update::parse(CAP_ONE_DOLLAR).unwrap())
+        .unwrap();
+}
+
+/// Several pauses of the queue's thread: long enough for it to have sent what it would send.
+const SEVERAL_IDLE_PAUSES: Duration = Duration::from_millis(300);
+
+/// The calls on Claude Code cost `dollars` in the last hour, on a clock the test moves, and the
+/// manager is told.
+fn spent(manage: &Manager, dollars: f64) -> Arc<StepClock> {
+    let clock = Arc::new(StepClock(Mutex::new(SystemTime::UNIX_EPOCH + WINDOW)));
+    let spend = Spend::with_clock(clock.clone());
+    spend.add(dollars);
+    manage.set_spend(spend);
+    clock
+}
+
+#[test]
+fn a_live_prompt_is_not_sent_over_the_cap_and_goes_out_once_after_the_spend_falls_under_it() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    cap_one_dollar(&stand);
+    let manage = stand.manager();
+    let clock = spent(&manage, 2.0);
+    stand.link.set(host.connection());
+    manage.spawn();
+    live_prompt(&stand, &manage, "typed over the cap", 5);
+
+    thread::sleep(SEVERAL_IDLE_PAUSES);
+    assert_eq!(host.count(), 0, "a prompt was sent over the cap");
+    let status = manage.status();
+    assert_eq!(status["live"]["sent"], 0);
+    assert_eq!(status["live"]["failed"], 0);
+    assert_eq!(journal_marks(stand.data()), 0);
+
+    clock.advance(WINDOW);
+    wait_for("the call", || host.count() == 1);
+    wait_for("the status", || manage.status()["live"]["sent"] == 1);
+    thread::sleep(SEVERAL_IDLE_PAUSES);
+    assert_eq!(host.messages(), ["typed over the cap"]);
+    assert_eq!(manage.status()["live"]["failed"], 0);
+}
+
+#[test]
+fn a_backfill_prompt_is_not_sent_over_the_cap_and_goes_out_after_the_spend_falls_under_it() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    cap_one_dollar(&stand);
+    history(stand.data(), 3, 0);
+    let manage = stand.manager();
+    let clock = spent(&manage, 2.0);
+    stand.link.set(host.connection());
+    manage.spawn();
+    let reply: Value = serde_json::from_str(&manage.backfill("{}")).unwrap();
+    assert_eq!(reply["queued"], 3, "{reply}");
+
+    thread::sleep(SEVERAL_IDLE_PAUSES);
+    assert_eq!(host.count(), 0, "a prompt was sent over the cap");
+    assert_eq!(backfill_state(&manage), "running");
+    assert_eq!(manage.status()["backfill"]["failed"], 0);
+
+    clock.advance(WINDOW);
+    wait_for("the backfill", || backfill_state(&manage) == "done");
+    assert_eq!(host.messages(), ["prompt 000", "prompt 001", "prompt 002"]);
+}
+
+#[test]
+fn a_request_of_the_person_is_sent_over_the_cap_and_the_queue_stays_held() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    cap_one_dollar(&stand);
+    let manage = stand.manager();
+    let _clock = spent(&manage, 2.0);
+    stand.link.set(host.connection());
+    manage.spawn();
+    live_prompt(&stand, &manage, "typed over the cap", 5);
+
+    let done = manage.remember_now(&lines_of(&["p"], 40), &|| true);
+    assert_eq!(done.error, None);
+    assert_eq!(done.stored, 1);
+    thread::sleep(SEVERAL_IDLE_PAUSES);
+    assert_eq!(host.messages(), [line_of("p", 40)]);
+}
+
+#[test]
+fn with_no_cap_a_prompt_is_sent_however_high_the_spend() {
+    let stand = Stand::new();
+    let host = FakeHost::start();
+    let manage = stand.manager();
+    let _clock = spent(&manage, 500.0);
+    stand.link.set(host.connection());
+    manage.spawn();
+    live_prompt(&stand, &manage, "typed with no cap", 5);
+
+    wait_for("the call", || host.count() == 1);
+    assert_eq!(host.messages(), ["typed with no cap"]);
 }

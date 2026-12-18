@@ -3,8 +3,9 @@
 //! Every attempt `claude_model` gets a result for adds its cost here, whatever its flow. The spend
 //! is the sum of the last [`WINDOW`], kept in memory only: an agent that starts again starts from
 //! zero. A cap of 0 is no cap. Over the cap, the background work (the suggestions, the labels, the
-//! screen text records) skips its pass until enough of the oldest costs have left the window; the
-//! planner and the calls a person waits on are never held, and their costs count all the same.
+//! screen text records, the chat prompts sent to Construct) skips its pass until enough of the
+//! oldest costs have left the window; the planner and the calls a person waits on are never held,
+//! and their costs count all the same.
 
 use std::collections::VecDeque;
 use std::fmt;
