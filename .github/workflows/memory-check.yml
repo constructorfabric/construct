@@ -38,9 +38,6 @@ jobs:
       CONSTRUCT_EVAL_URL: ${{ secrets.CONSTRUCT_EVAL_URL }}
       CONSTRUCT_EVAL_MODEL: ${{ secrets.CONSTRUCT_EVAL_MODEL }}
       CONSTRUCT_EVAL_API_KEY: ${{ secrets.CONSTRUCT_EVAL_API_KEY }}
-      CONSTRUCT_EVAL_API_KEY_HEADER: ${{ secrets.CONSTRUCT_EVAL_API_KEY_HEADER }}
-      CONSTRUCT_EVAL_PRICE_IN: ${{ secrets.CONSTRUCT_EVAL_PRICE_IN }}
-      CONSTRUCT_EVAL_PRICE_OUT: ${{ secrets.CONSTRUCT_EVAL_PRICE_OUT }}
     steps:
       - name: Check that the model is set
         id: model
@@ -58,6 +55,19 @@ jobs:
           else
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Pass on the optional settings that are set
+        # A secret nobody added reads as an empty string, and the check takes an empty
+        # CONSTRUCT_EVAL_API_KEY_HEADER as a header name, so only a set one is exported.
+        if: steps.model.outputs.run == 'true'
+        shell: bash
+        env:
+          OPTIONAL_API_KEY_HEADER: ${{ secrets.CONSTRUCT_EVAL_API_KEY_HEADER }}
+          OPTIONAL_PRICE_IN: ${{ secrets.CONSTRUCT_EVAL_PRICE_IN }}
+          OPTIONAL_PRICE_OUT: ${{ secrets.CONSTRUCT_EVAL_PRICE_OUT }}
+        run: |
+          [[ -z "$OPTIONAL_API_KEY_HEADER" ]] || echo "CONSTRUCT_EVAL_API_KEY_HEADER=$OPTIONAL_API_KEY_HEADER" >> "$GITHUB_ENV"
+          [[ -z "$OPTIONAL_PRICE_IN" ]] || echo "CONSTRUCT_EVAL_PRICE_IN=$OPTIONAL_PRICE_IN" >> "$GITHUB_ENV"
+          [[ -z "$OPTIONAL_PRICE_OUT" ]] || echo "CONSTRUCT_EVAL_PRICE_OUT=$OPTIONAL_PRICE_OUT" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.model.outputs.run == 'true'
         with:
