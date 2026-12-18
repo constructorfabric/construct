@@ -522,6 +522,9 @@ impl ServiceGatewayClientV1 for ModelGateway {
                         );
                     } else if status.is_success() {
                         self.state.accept();
+                        if let Some(line) = tokens_line(&answer) {
+                            eprintln!("{line}");
+                        }
                     } else {
                         eprintln!("model: the API answered {status}");
                     }
@@ -550,6 +553,17 @@ impl ServiceGatewayClientV1 for ModelGateway {
             _ => Err(CanonicalError::service_unavailable().create()),
         }
     }
+}
+
+/// The log line of the tokens an answer reports: numbers only, none of the text.
+fn tokens_line(answer: &[u8]) -> Option<String> {
+    let reply: serde_json::Value = serde_json::from_slice(answer).ok()?;
+    let usage = reply.get("usage")?;
+    Some(format!(
+        "model: tokens in={} out={}",
+        usage["prompt_tokens"].as_u64().unwrap_or(0),
+        usage["completion_tokens"].as_u64().unwrap_or(0),
+    ))
 }
 
 fn failure_kind(e: &reqwest::Error) -> &'static str {

@@ -31,8 +31,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod common;
-#[path = "memory_eval/judge.rs"]
-mod judge;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -48,6 +46,7 @@ use std::time::{Duration, Instant};
 use construct_agent::activity::label;
 use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
+use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
 use construct_agent::model::{ClaudeModelName, Flow};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,7 +54,6 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use common::Agent;
-use judge::{Count, Held, Model, Wanted};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

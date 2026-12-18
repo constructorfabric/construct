@@ -1,0 +1,312 @@
+//! The memory check, on the model the person connected.
+//!
+//! Each case in `tests/eval/memory.json` is a person's messages in a session of a folder, and the
+//! entities the memory must hold and must not hold at the end. The file is part of the binary, so
+//! the check needs no folder. A run takes each case through a session of its own (see [`real`]: a
+//! second agent on a scratch home, so nothing of the person's own data is read or written), reads
+//! the memory back, and lets the judge in [`judge`] pair it with what the case says. The model that
+//! plans is the model that judges.
+//!
+//! [`run`] drives sessions, judge and output through traits, so a test can script all three. It
+//! answers with lines, as `settings-test` does with `progress`: `{"checks":[types]}` first, then
+//! `{"case":{"name","done","of"}}` as each case ends, then `{"check":{...}}` for each type of
+//! entity, and last `{"result":"good enough"|"not good enough",...}` with the tokens used. A run
+//! that cannot go on ends with `{"error":"..."}`. No text of a case or of the memory is in a line.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+pub mod judge;
+pub mod real;
+
+use judge::{Count, Held, Wanted};
+
+/// The committed cases, as they were when the binary was built.
+const CASES: &str = include_str!("../../tests/eval/memory.json");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entity {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub value: String,
+    #[serde(default)]
+    pub details: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub messages: Vec<String>,
+    /// What the memory must not hold yet once the step is over.
+    #[serde(default)]
+    pub absent: Vec<Entity>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    pub name: String,
+    pub folder: String,
+    pub steps: Vec<Step>,
+    /// What the memory must hold at the end.
+    pub expect: Vec<Entity>,
+    /// What it must not hold at the end.
+    #[serde(default)]
+    pub forbid: Vec<Entity>,
+}
+
+impl Case {
+    /// What the case says about the memory at its end.
+    #[must_use]
+    pub fn wanted(&self) -> Vec<Wanted> {
+        let of = |entities: &[Entity], forbidden| -> Vec<Wanted> {
+            entities
+                .iter()
+                .map(|e| Wanted {
+                    kind: e.kind.clone(),
+                    value: e.value.clone(),
+                    forbidden,
+                    details: e.details.clone(),
+                })
+                .collect()
+        };
+        let mut wanted = of(&self.expect, false);
+        wanted.extend(of(&self.forbid, true));
+        wanted
+    }
+}
+
+/// The committed cases.
+///
+/// # Errors
+/// Fails when the file in the binary is not a list of cases.
+pub fn cases() -> Result<Vec<Case>, serde_json::Error> {
+    serde_json::from_str(CASES)
+}
+
+/// What a model was asked and answered, in tokens: the calls, the tokens in and the tokens out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tokens {
+    pub calls: u64,
+    pub prompt: u64,
+    pub answer: u64,
+}
+
+impl Tokens {
+    /// Adds a chat completion's own `usage`; a call whose answer has none still counts as a call.
+    pub fn add_reply(&mut self, reply: &str) {
+        self.calls += 1;
+        if let Ok(reply) = serde_json::from_str::<Value>(reply) {
+            self.prompt += reply["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+            self.answer += reply["usage"]["completion_tokens"].as_u64().unwrap_or(0);
+        }
+    }
+
+    /// Adds the usage lines of the host's log: `model: usage` for each Claude Code attempt and
+    /// `model: tokens` for each answer of an API. The lines carry numbers only.
+    pub fn add_host_log(&mut self, log: &str) {
+        for line in log
+            .lines()
+            .filter(|l| l.starts_with("model: usage ") || l.starts_with("model: tokens "))
+        {
+            let field = |name: &str| {
+                line.split(' ')
+                    .find_map(|w| w.strip_prefix(name))
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(0)
+            };
+            self.calls += 1;
+            self.prompt += field("in=") + field("cache_write=") + field("cache_read=");
+            self.answer += field("out=");
+        }
+    }
+
+    #[must_use]
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            calls: self.calls + other.calls,
+            prompt: self.prompt + other.prompt,
+            answer: self.answer + other.answer,
+        }
+    }
+
+    fn to_json(self) -> Value {
+        json!({ "calls": self.calls, "in": self.prompt, "out": self.answer })
+    }
+}
+
+/// One case's session: the messages go in, the memory comes out.
+pub trait Session {
+    /// Types `messages` as prompts in `folder` and waits until the host has taken them.
+    ///
+    /// # Errors
+    /// A fixed text for a run that cannot go on.
+    fn say(&mut self, folder: &str, messages: &[String]) -> Result<(), String>;
+
+    /// The memory the person sees.
+    ///
+    /// # Errors
+    /// A fixed text for a run that cannot go on.
+    fn memory(&mut self) -> Result<Vec<Held>, String>;
+
+    /// What the planner spent in this session so far.
+    fn planner_tokens(&mut self) -> Tokens;
+}
+
+/// Where the sessions come from: one for each case, clean.
+pub trait Sessions {
+    /// # Errors
+    /// A fixed text for a run that cannot go on.
+    fn open(&mut self, case: &Case) -> Result<Box<dyn Session>, String>;
+}
+
+/// The judge's model, which counts what it spends.
+pub trait Judging: judge::Model {
+    fn used(&self) -> Tokens;
+}
+
+/// The words of the verdict.
+pub const GOOD: &str = "good enough";
+pub const NOT_GOOD: &str = "not good enough";
+
+/// Runs `cases` and gives each line to `emit`, which answers `false` when nobody reads any more
+/// (the run stops then). Returns the verdict, or `None` when the run ended early.
+pub fn run(
+    sessions: &mut dyn Sessions,
+    judging: &mut dyn Judging,
+    cases: &[Case],
+    emit: &mut dyn FnMut(Value) -> bool,
+) -> Option<bool> {
+    // The types the cases speak of are the ones the run scores.
+    let scored: BTreeSet<String> = cases
+        .iter()
+        .flat_map(|c| c.expect.iter().chain(&c.forbid))
+        .map(|e| e.kind.clone())
+        .collect();
+    if !emit(json!({ "checks": scored })) {
+        return None;
+    }
+    let mut counts: BTreeMap<String, Count> = BTreeMap::new();
+    let mut no_verdict = 0;
+    let mut planner = Tokens::default();
+    for (done, case) in cases.iter().enumerate() {
+        let session = sessions.open(case);
+        let ran = session.and_then(|mut session| {
+            let n = run_case(case, session.as_mut(), judging, &scored, &mut counts)?;
+            Ok((n, session.planner_tokens()))
+        });
+        match ran {
+            Ok((n, tokens)) => {
+                no_verdict += n;
+                planner = planner.plus(tokens);
+            }
+            Err(message) => {
+                emit(json!({ "error": message }));
+                return None;
+            }
+        }
+        let line = json!({ "case": { "name": case.name, "done": done + 1, "of": cases.len() } });
+        if !emit(line) {
+            return None;
+        }
+    }
+    let mut total = Count::default();
+    let mut good = true;
+    for (kind, count) in &counts {
+        total.right += count.right;
+        total.said += count.said;
+        total.wanted += count.wanted;
+        let meets = count.meets(judge::LEVEL);
+        good &= meets;
+        let line = json!({ "check": {
+            "name": kind,
+            "result": if meets { "works" } else { "under the level" },
+            "precision": round(count.precision()),
+            "recall": round(count.recall()),
+            "right": count.right, "said": count.said, "wanted": count.wanted,
+        } });
+        if !emit(line) {
+            return None;
+        }
+    }
+    let judge_tokens = judging.used();
+    let all = planner.plus(judge_tokens);
+    let verdict = if good { GOOD } else { NOT_GOOD };
+    emit(json!({
+        "result": verdict,
+        "level": judge::LEVEL,
+        "precision": round(total.precision()),
+        "recall": round(total.recall()),
+        "no_verdict": no_verdict,
+        "tokens": {
+            "planner": planner.to_json(),
+            "judge": judge_tokens.to_json(),
+            "in": all.prompt,
+            "out": all.answer,
+        },
+        "text": format!(
+            "{verdict}: {} tokens in, {} out in {} model calls",
+            all.prompt, all.answer, all.calls
+        ),
+    }));
+    Some(good)
+}
+
+fn round(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+/// Runs one case in `session` and scores it into `counts`; the number of judge calls that gave no
+/// verdict.
+fn run_case(
+    case: &Case,
+    session: &mut dyn Session,
+    judging: &mut dyn Judging,
+    scored: &BTreeSet<String>,
+    counts: &mut BTreeMap<String, Count>,
+) -> Result<usize, String> {
+    let mut no_verdict = 0;
+    let held_now = |session: &mut dyn Session| -> Result<Vec<Held>, String> {
+        Ok(session
+            .memory()?
+            .into_iter()
+            .filter(|h| scored.contains(&h.kind))
+            .collect())
+    };
+    for step in &case.steps {
+        session.say(&case.folder, &step.messages)?;
+        if !step.absent.is_empty() {
+            // What the memory must not hold yet: a held one counts against the precision.
+            let held = held_now(session)?;
+            let wanted: Vec<Wanted> = step
+                .absent
+                .iter()
+                .map(|e| Wanted {
+                    kind: e.kind.clone(),
+                    value: e.value.clone(),
+                    forbidden: true,
+                    details: Vec::new(),
+                })
+                .collect();
+            let outcome = judge::judge(judging, &held, &wanted);
+            no_verdict += outcome.no_verdict;
+            for note in outcome
+                .extra
+                .iter()
+                .filter(|n| n.reason.starts_with("the case forbids"))
+            {
+                let kind = note.what.split(' ').next().unwrap_or_default();
+                counts.entry(kind.to_owned()).or_default().said += 1;
+            }
+        }
+    }
+    let held = held_now(session)?;
+    let wanted = case.wanted();
+    let outcome = judge::judge(judging, &held, &wanted);
+    no_verdict += outcome.no_verdict;
+    judge::score(counts, &outcome, &held, &wanted);
+    Ok(no_verdict)
+}
