@@ -88,7 +88,7 @@ def run_codex(prompt):
                 input=prompt, capture_output=True, text=True, timeout=TIMEOUT, check=False,
             )
             text = answer.read_text(encoding="utf-8") if answer.exists() else ""
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired) as error:
             raise CallFailed(f"codex: {type(error).__name__}") from None
     if done.returncode != 0 or not text.strip():
         raise CallFailed("codex: the run failed")
