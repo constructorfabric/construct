@@ -96,7 +96,7 @@ const HEADER_BYTES: usize = 2_000;
 /// The name of this app's own windows. What they show is the suggestions and the status of the
 /// agent, so their text is never offered: a page that shows the last pass would change after
 /// every pass and start another.
-const OWN_APPLICATION: &str = "Construct Browser";
+pub(crate) const OWN_APPLICATION: &str = "Construct Browser";
 /// The most characters kept of a quote, a request, a line.
 const MAX_QUOTE: usize = 300;
 const MAX_TEXT: usize = 240;

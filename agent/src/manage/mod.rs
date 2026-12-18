@@ -2019,6 +2019,7 @@ mod tests {
         Connection {
             port,
             token: "t".into(),
+            connector_token: String::new(),
         }
     }
 

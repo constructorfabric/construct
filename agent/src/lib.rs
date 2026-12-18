@@ -101,6 +101,8 @@ pub mod rules_files;
 pub mod screen;
 #[cfg(unix)]
 pub mod screen_reads;
+#[cfg(unix)]
+pub mod screen_records;
 pub mod screen_text;
 #[cfg(unix)]
 pub mod screenshots;

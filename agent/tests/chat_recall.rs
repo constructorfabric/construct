@@ -192,6 +192,7 @@ impl Env {
             link.set(Connection {
                 port: c.addr.port(),
                 token: TOKEN.into(),
+                connector_token: String::new(),
             });
         }
         let deadlines = deadlines();

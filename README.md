@@ -103,6 +103,12 @@ the context, the oldest turns first). Prompts go one at a time, and a new prompt
 `backfill`. A `backfill` stops with its reason in `status` when the gear refuses it or the model does not answer.
 Prompt text is never written to a log or to the status.
 
+The texts the agent reads from your windows (while the screen switch under **Settings > Collection** is on) also go
+to the Construct gear, as screen text records: only the lines that are new in a window since it was last read,
+gathered per window and sent as one record when you leave the window or after five minutes. Nothing is sent from a
+private browser tab, from a window or website you switched off, or from the app's own windows. Switching the screen
+off, erasing your data or switching a window off drops what was gathered and not yet sent.
+
 A session that nobody typed in, one a script started (`claude -p`, the SDKs, the jobs of other agents), is not kept
 in Memory, is not counted in the time of the Time tracker and starts no suggestion: not by `backfill`, not as a live
 prompt. The log tells who wrote a prompt, and a session whose prompts all come from scripts is left out; a session whose
