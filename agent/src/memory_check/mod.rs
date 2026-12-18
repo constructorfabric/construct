@@ -56,9 +56,27 @@ pub struct Case {
     /// What it must not hold at the end.
     #[serde(default)]
     pub forbid: Vec<Entity>,
+    /// Types the case speaks of without naming an entity: a case that expects no project at all
+    /// still scores the type `project`, so a project the memory holds counts against it.
+    #[serde(default)]
+    pub kinds: Vec<String>,
 }
 
 impl Case {
+    /// The types the case covers: the ones it names, with an entity or in `kinds`. It lists every
+    /// entity of these types the text states, and the memory is scored on these types only.
+    #[must_use]
+    pub fn covers(&self) -> BTreeSet<String> {
+        let steps = self.steps.iter().flat_map(|s| &s.absent);
+        self.expect
+            .iter()
+            .chain(&self.forbid)
+            .chain(steps)
+            .map(|e| e.kind.clone())
+            .chain(self.kinds.iter().cloned())
+            .collect()
+    }
+
     /// What the case says about the memory at its end.
     #[must_use]
     pub fn wanted(&self) -> Vec<Wanted> {
@@ -181,11 +199,7 @@ pub fn run(
     emit: &mut dyn FnMut(Value) -> bool,
 ) -> Option<bool> {
     // The types the cases speak of are the ones the run scores.
-    let scored: BTreeSet<String> = cases
-        .iter()
-        .flat_map(|c| c.expect.iter().chain(&c.forbid))
-        .map(|e| e.kind.clone())
-        .collect();
+    let scored: BTreeSet<String> = cases.iter().flat_map(Case::covers).collect();
     if !emit(json!({ "checks": scored })) {
         return None;
     }
@@ -195,7 +209,7 @@ pub fn run(
     for (done, case) in cases.iter().enumerate() {
         let session = sessions.open(case);
         let ran = session.and_then(|mut session| {
-            let n = run_case(case, session.as_mut(), judging, &scored, &mut counts)?;
+            let n = run_case(case, session.as_mut(), judging, &mut counts)?;
             Ok((n, session.planner_tokens()))
         });
         match ran {
@@ -234,6 +248,8 @@ pub fn run(
     }
     let judge_tokens = judging.used();
     let all = planner.plus(judge_tokens);
+    // A judge call that gave no verdict is never a pass.
+    good &= no_verdict == 0;
     let verdict = if good { GOOD } else { NOT_GOOD };
     emit(json!({
         "result": verdict,
@@ -248,8 +264,15 @@ pub fn run(
             "out": all.answer,
         },
         "text": format!(
-            "{verdict}: {} tokens in, {} out in {} model calls",
-            all.prompt, all.answer, all.calls
+            "{verdict}: {} tokens in, {} out in {} model calls{}",
+            all.prompt,
+            all.answer,
+            all.calls,
+            if no_verdict > 0 {
+                format!("; {no_verdict} answers of the judge could not be read")
+            } else {
+                String::new()
+            }
         ),
     }));
     Some(good)
@@ -265,10 +288,10 @@ fn run_case(
     case: &Case,
     session: &mut dyn Session,
     judging: &mut dyn Judging,
-    scored: &BTreeSet<String>,
     counts: &mut BTreeMap<String, Count>,
 ) -> Result<usize, String> {
     let mut no_verdict = 0;
+    let scored = case.covers();
     let held_now = |session: &mut dyn Session| -> Result<Vec<Held>, String> {
         Ok(session
             .memory()?

@@ -292,3 +292,70 @@ fn the_socket_command_refuses_a_model_that_is_not_set_up_and_spends_nothing() {
     assert_eq!(line["error"], "the model is not set up: connect one first");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A judge whose answers can never be read.
+#[derive(Default)]
+struct Unreadable;
+
+impl judge::Model for Unreadable {
+    fn ask(&mut self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+}
+
+impl Judging for Unreadable {
+    fn used(&self) -> Tokens {
+        Tokens::default()
+    }
+}
+
+#[test]
+fn a_judge_with_no_verdict_on_a_step_never_passes_the_check() {
+    let cases: Vec<Case> = serde_json::from_value(json!([{
+        "name": "early",
+        "folder": "/w/e",
+        "steps": [
+            { "messages": ["one"], "absent": [{ "type": "project", "value": "Ghost" }] }
+        ],
+        "expect": [{ "type": "project", "value": "Atlas" }]
+    }]))
+    .unwrap();
+    let mut memories = Memories {
+        held: vec![("early", vec![("project", "Atlas")])],
+        fail: false,
+    };
+    let mut lines = Vec::new();
+    let verdict = run(&mut memories, &mut Unreadable, &cases, &mut |l| {
+        lines.push(l);
+        true
+    });
+    assert_eq!(verdict, Some(false), "{lines:?}");
+    let last = lines.last().unwrap();
+    assert_eq!(last["result"], "not good enough");
+    assert!(last["no_verdict"].as_u64().unwrap() >= 1, "{last}");
+    assert!(last["text"].as_str().unwrap().contains("could not be read"));
+}
+
+#[test]
+fn a_type_named_only_in_kinds_is_scored_so_a_held_one_counts_against_the_case() {
+    let cases: Vec<Case> = serde_json::from_value(json!([{
+        "name": "none",
+        "folder": "/w/n",
+        "kinds": ["project"],
+        "steps": [{ "messages": ["hi"] }],
+        "expect": []
+    }]))
+    .unwrap();
+    assert_eq!(
+        cases[0].covers().into_iter().collect::<Vec<_>>(),
+        ["project"]
+    );
+    let mut memories = Memories {
+        held: vec![("none", vec![("project", "Atlas")])],
+        fail: false,
+    };
+    let mut judging = Judging5::default();
+    let (verdict, lines) = lines_of(&cases, &mut memories, &mut judging);
+    assert_eq!(lines[0]["checks"], json!(["project"]));
+    assert_eq!(verdict, Some(false), "{lines:?}");
+}

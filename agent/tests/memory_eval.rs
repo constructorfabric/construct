@@ -46,88 +46,17 @@ use std::time::{Duration, Instant};
 use construct_agent::activity::label;
 use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
+use construct_agent::memory_check::Case;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
 use construct_agent::model::{ClaudeModelName, Flow};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use common::Agent;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entity {
-    #[serde(rename = "type")]
-    kind: String,
-    value: String,
-    #[serde(default)]
-    details: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Step {
-    messages: Vec<String>,
-    /// What the memory must not hold yet once the step is over.
-    #[serde(default)]
-    absent: Vec<Entity>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Case {
-    name: String,
-    folder: String,
-    steps: Vec<Step>,
-    /// What the memory must hold at the end.
-    expect: Vec<Entity>,
-    /// What it must not hold at the end.
-    #[serde(default)]
-    forbid: Vec<Entity>,
-    /// Types the case speaks of without naming an entity: a case that expects no project at all
-    /// still scores the type `project`, so a project the memory holds counts against it.
-    #[serde(default)]
-    kinds: Vec<String>,
-}
-
-impl Case {
-    /// The types the case covers: the ones it names, with an entity or in `kinds`. It lists every entity of these types the text
-    /// states, and the memory is scored on these types only.
-    fn covers(&self) -> BTreeSet<String> {
-        let steps = self.steps.iter().flat_map(|s| &s.absent);
-        self.expect
-            .iter()
-            .chain(&self.forbid)
-            .chain(steps)
-            .map(|e| e.kind.clone())
-            .chain(self.kinds.iter().cloned())
-            .collect()
-    }
-
-    /// What the case says about the memory at its end.
-    fn wanted(&self) -> Vec<Wanted> {
-        let of = |entities: &[Entity], forbidden| -> Vec<Wanted> {
-            entities
-                .iter()
-                .map(|e| Wanted {
-                    kind: e.kind.clone(),
-                    value: e.value.clone(),
-                    forbidden,
-                    details: e.details.clone(),
-                })
-                .collect()
-        };
-        let mut wanted = of(&self.expect, false);
-        wanted.extend(of(&self.forbid, true));
-        wanted
-    }
-}
-
 fn cases() -> Vec<Case> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval/memory.json");
-    serde_json::from_str(&std::fs::read_to_string(path).expect("the eval file"))
-        .expect("the cases of the memory check")
+    construct_agent::memory_check::cases().expect("the cases of the memory check")
 }
 
 /// The setting that names the local folder of cases made from real data. The folder is never
@@ -957,4 +886,8 @@ fn the_memory_meets_the_level_of_each_type() {
         .map(|(kind, _)| kind)
         .collect();
     assert!(under.is_empty(), "under the level: {under:?}\n{report}");
+    assert!(
+        no_verdict == 0,
+        "{no_verdict} answers of the judge could not be read\n{report}"
+    );
 }
