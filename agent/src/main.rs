@@ -61,8 +61,10 @@ fn run_in_foreground() -> std::io::Result<()> {
             run()
         } else {
             vault::service::run(vault::macos::MacStorage::default(), || {
-                mac_signals::screen_locked_or_off(None)
-                    || mac_signals::idle_seconds().is_some_and(|s| s >= 15 * 60)
+                (
+                    mac_signals::screen_locked_or_off(None),
+                    mac_signals::idle_seconds(),
+                )
             })
         }
     })?;

@@ -67,7 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// LocalAuthentication takes the name and icon from the requesting app.
+/// `LocalAuthentication` takes the name and icon from the requesting app.
 /// Use the same helper bundle beside the agent in development and in Forge.
 fn build_memory_helper(arch: &str) -> Result<(), Box<dyn Error>> {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);

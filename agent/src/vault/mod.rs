@@ -29,8 +29,27 @@ impl Space {
     }
 }
 
-/// Backends must require fresh user presence and never return an unencrypted root.
+/// Backends enforce authentication according to the protected policy and
+/// never return an unencrypted root. Default to requiring authentication.
 pub trait Storage: Send + Sync {
+    /// None means the user has not chosen a policy on this device yet.
+    /// # Errors
+    /// The platform could not establish which policy applies.
+    fn privacy(&self, _root: &Path) -> io::Result<Option<bool>> {
+        Ok(Some(true))
+    }
+
+    /// # Errors
+    /// The user cancelled authentication or the policy could not be updated.
+    fn set_privacy(
+        &self,
+        _root: &Path,
+        _enabled: bool,
+        _current: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     /// Whether the persistent encrypted container exists, independent of lock state.
     fn exists(&self, root: &Path, space: Space) -> bool;
     /// Whether the authenticated lease, including its crash watcher, is still live.

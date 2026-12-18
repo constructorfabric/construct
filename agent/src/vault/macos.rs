@@ -29,7 +29,7 @@ fn mounted(root: &Path, mount: &Path) -> io::Result<bool> {
     }
 }
 
-fn helper(root: &Path, space: Space) -> io::Result<Command> {
+fn helper(root: &Path, target: &str) -> io::Result<Command> {
     let path = std::env::current_exe()?
         .with_file_name("Construct.app")
         .join("Contents/MacOS/Construct");
@@ -38,7 +38,7 @@ fn helper(root: &Path, space: Space) -> io::Result<Command> {
     // can still eject the disk after an abrupt supervisor termination.
     helper
         .arg(root)
-        .arg(space.name())
+        .arg(target)
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -47,7 +47,7 @@ fn helper(root: &Path, space: Space) -> io::Result<Command> {
 }
 
 fn authenticate(root: &Path, space: Space) -> io::Result<Child> {
-    let mut child = helper(root, space)?
+    let mut child = helper(root, space.name())?
         .arg("open")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -101,7 +101,52 @@ fn wait_for_eject(mut child: Child) -> io::Result<()> {
     Err(io::ErrorKind::TimedOut.into())
 }
 
+// Policy changes can wait on a system dialog. A screen lock or shutdown
+// must be able to interrupt it so the mounted space can be closed.
+fn policy(root: &Path, action: &str, current: &dyn Fn() -> bool) -> io::Result<Option<bool>> {
+    let mut child = helper(root, "policy")?
+        .arg(action)
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while child.try_wait()?.is_none() {
+        if !current() || Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait()?;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    match output.stdout.trim_ascii() {
+        b"enabled" => Ok(Some(true)),
+        b"disabled" => Ok(Some(false)),
+        b"unset" => Ok(None),
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
 impl Storage for MacStorage {
+    fn privacy(&self, root: &Path) -> io::Result<Option<bool>> {
+        policy(root, "status", &|| true)
+    }
+
+    fn set_privacy(
+        &self,
+        root: &Path,
+        enabled: bool,
+        current: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let action = if enabled { "enable" } else { "disable" };
+        if policy(root, action, current)? != Some(enabled) {
+            return Err(io::Error::other("privacy policy was not saved"));
+        }
+        Ok(())
+    }
+
     fn exists(&self, root: &Path, space: Space) -> bool {
         root.join(format!("{}.sparsebundle", space.name()))
             .symlink_metadata()
@@ -153,7 +198,7 @@ impl Storage for MacStorage {
                 .join(format!("{}.sparsebundle", space.name()))
                 .try_exists()?
         {
-            wait_for_eject(helper(root, space)?.arg("close").spawn()?)?;
+            wait_for_eject(helper(root, space.name())?.arg("close").spawn()?)?;
         }
         if mounted(root, &mount)? {
             return Err(io::Error::other("encrypted memory remains mounted"));

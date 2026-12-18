@@ -26,6 +26,10 @@ use std::{
     time::Duration,
 };
 
+#[path = "privacy.rs"]
+mod privacy;
+use privacy::{Privacy, Update};
+
 const POLL: Duration = Duration::from_millis(250);
 
 #[derive(Deserialize)]
@@ -39,6 +43,7 @@ enum Action {
     Lock,
     Unlock(Space),
     Routes(Map),
+    Privacy(Update),
     Migrate,
     Review,
 }
@@ -53,6 +58,9 @@ fn parse(line: &str) -> Option<Action> {
     if line == "memory-lock" {
         return Some(Action::Lock);
     }
+    if let Some(body) = line.strip_prefix("memory-privacy ") {
+        return Update::parse(body).map(Action::Privacy);
+    }
     if let Some(body) = line.strip_prefix("memory-routes ") {
         return serde_json::from_str(body).ok().map(Action::Routes);
     }
@@ -64,6 +72,7 @@ fn parse(line: &str) -> Option<Action> {
 #[derive(Default)]
 struct Control {
     status: Mutex<Value>,
+    privacy: Mutex<Privacy>,
     epoch: AtomicU64,
     stopping: AtomicBool,
     // Captured on clean lock. Never infer permission from a route alone.
@@ -92,6 +101,15 @@ impl<S: Storage> Service<S> {
         let migration = self.legacy.needed().unwrap_or(true);
         let archive = self.vault.storage.exists(&self.vault.root, Space::Review);
         let mut status = json!({"state":state, "space":space, "migration":migration,"archive":archive, "routes":{}});
+        let privacy = *lock(&self.control.privacy);
+        if !privacy.asked {
+            status["existing"] = json!(
+                Space::ALL
+                    .into_iter()
+                    .any(|space| self.vault.storage.exists(&self.vault.root, space))
+            );
+        }
+        status["privacy"] = json!(privacy);
         if space == Some(Space::Review) {
             status["archivePath"] = json!(self.vault.root.join("review/earlier"));
         }
@@ -135,11 +153,19 @@ impl<S: Storage> Service<S> {
         Ok(())
     }
 
+    fn open_space(&mut self, space: Space) -> io::Result<std::path::PathBuf> {
+        let mount = self.vault.open(space)?;
+        // Creating the first vault with authentication also answers the
+        // first-run question. Do not ask for a second fingerprint.
+        lock(&self.control.privacy).asked = true;
+        Ok(mount)
+    }
+
     fn open(&mut self, action: &Action, epoch: u64) -> io::Result<()> {
         let needed = self.legacy.needed()?;
         if *action == Action::Migrate && needed {
             self.publish("unlocking", None);
-            let mount = self.vault.open(Space::Review)?;
+            let mount = self.open_space(Space::Review)?;
             self.legacy
                 .transfer(&mount, || self.control.current(epoch))?;
             return self.close();
@@ -149,7 +175,7 @@ impl<S: Storage> Service<S> {
         }
         if *action == Action::Review && self.vault.storage.exists(&self.vault.root, Space::Review) {
             self.publish("unlocking", None);
-            let mount = self.vault.open(Space::Review)?;
+            let mount = self.open_space(Space::Review)?;
             if !self.control.current(epoch) || !mount.join("earlier").is_dir() {
                 return Err(io::ErrorKind::Interrupted.into());
             }
@@ -160,7 +186,7 @@ impl<S: Storage> Service<S> {
             return Err(io::ErrorKind::InvalidInput.into());
         };
         self.publish("unlocking", None);
-        let mount = self.vault.open(space)?;
+        let mount = self.open_space(space)?;
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }
@@ -181,7 +207,69 @@ impl<S: Storage> Service<S> {
         Ok(())
     }
 
+    fn change_privacy(&mut self, update: Update, epoch: u64) {
+        if self.unhealthy() {
+            let _ = self.close();
+            return;
+        }
+        let policy = *lock(&self.control.privacy);
+        let current = || self.control.current(epoch);
+        if !current() {
+            return;
+        }
+        let root = &self.vault.root;
+        let storage = &self.vault.storage;
+        let locked = lock(&self.control.status)["state"] == "locked";
+        let state = if self.worker.is_some() {
+            "unlocked"
+        } else if self.vault.active.is_none()
+            && locked
+            && policy.first_choice(update)
+            && Privacy::load(storage, root).first_choice(update)
+        {
+            // Let the watchdog interrupt first-run authentication as well.
+            self.publish("unlocking", None);
+            "locked"
+        } else {
+            return;
+        };
+        // Never hold either control mutex during a native prompt. Both status
+        // polling and lock requests must remain responsive.
+        let result = policy.change(root, update, &current, |enabled, active| {
+            storage.set_privacy(root, enabled, active)
+        });
+        if !current() {
+            // The last write may have completed immediately before cancellation.
+            let saved = Privacy::load(storage, root);
+            *lock(&self.control.privacy) = saved;
+            let _ = self.close();
+            return;
+        }
+        match result {
+            Ok(next) => {
+                *lock(&self.control.privacy) = next;
+                self.publish(state, None);
+            }
+            Err(e) => {
+                // A save may have failed after the platform changed policy.
+                let saved = Privacy::load(storage, root);
+                *lock(&self.control.privacy) = saved;
+                let message = match e.kind() {
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::Interrupted => {
+                        "Authentication was cancelled or denied."
+                    }
+                    _ => "Could not change the privacy settings.",
+                };
+                self.publish(state, Some(message));
+            }
+        }
+    }
+
     fn apply(&mut self, action: Action, epoch: u64) {
+        if let Action::Privacy(update) = action {
+            self.change_privacy(update, epoch);
+            return;
+        }
         if let Action::Routes(routes) = action {
             if self.worker.is_some() && self.control.current(epoch) {
                 let root = &self.vault.root;
@@ -269,10 +357,11 @@ fn handle<S: Storage>(
     BufReader::new((&stream).take(4096)).read_line(&mut line)?;
     let line = line.strip_suffix('\n').ok_or(io::ErrorKind::InvalidData)?;
     if line == "status" {
+        let status = lock(&control.status);
         return writeln!(
             stream,
             "{}",
-            json!({"status":"running","pid":std::process::id(),"memory":lock(&control.status)["state"]})
+            json!({"status":"running","pid":std::process::id(),"memory":status["state"], "privacy":status["privacy"]})
         );
     }
     if line == "memory-lock-status" {
@@ -296,7 +385,10 @@ fn handle<S: Storage>(
 
 /// # Errors
 /// Refuses a second agent, unsafe paths, or an unavailable signal handler.
-pub fn run<S: Storage + 'static>(storage: S, should_lock: fn() -> bool) -> io::Result<()> {
+pub fn run<S: Storage + 'static>(
+    storage: S,
+    sample: fn() -> (bool, Option<u64>),
+) -> io::Result<()> {
     let runtime = ipc::runtime_dir()?;
     ipc::create_private_dir(&runtime)?;
     let root = crate::records::data_dir()?.with_file_name("construct-vaults");
@@ -323,7 +415,10 @@ pub fn run<S: Storage + 'static>(storage: S, should_lock: fn() -> bool) -> io::R
     {
         fs::remove_file(public)?;
     }
-    let control = Arc::new(Control::default());
+    let control = Arc::new(Control {
+        privacy: Mutex::new(Privacy::load(&storage, &root)),
+        ..Control::default()
+    });
     let mut service = Service {
         legacy: Legacy::current()?,
         worker: None,
@@ -359,7 +454,8 @@ pub fn run<S: Storage + 'static>(storage: S, should_lock: fn() -> bool) -> io::R
             if state == "locked" || state == "locking" {
                 continue;
             }
-            let expire = should_lock();
+            let (screen_locked, idle_seconds) = sample();
+            let expire = lock(&control.privacy).expired(screen_locked, idle_seconds);
             if expire {
                 control.cancel();
             }
@@ -394,6 +490,26 @@ mod tests {
             Some(Action::Unlock(Space::Work))
         );
     }
+    #[test]
+    fn privacy_command_validates_duration_and_cannot_forge_first_run() {
+        for body in [
+            r#"{"enabled":true,"minutes":0}"#,
+            r#"{"enabled":true,"minutes":15}"#,
+            r#"{"enabled":false,"minutes":10,"asked":false}"#,
+            r#"{"enabled":"false","minutes":1}"#,
+        ] {
+            assert!(parse(&format!("memory-privacy {body}")).is_none());
+        }
+        for n in [1, 5, 10, 30, 60] {
+            assert!(matches!(
+                parse(&format!(
+                    r#"memory-privacy {{"enabled":true,"minutes":{n}}}"#
+                )),
+                Some(Action::Privacy(_))
+            ));
+        }
+    }
+
     #[test]
     fn lock_supersedes_an_outstanding_authentication() {
         let c = Control::default();

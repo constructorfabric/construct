@@ -2,7 +2,7 @@
 """Exercise the macOS supervisor, APFS, worker and PostgreSQL with disposable data.
 
 Run after cargo build -p construct-agent on an unlocked Mac with a recent user
-input. The agent enforces its normal 15-minute idle timeout during this test.
+input. The agent enforces its normal 10-minute idle timeout during this test.
 The temporary helper links a test credential instead of Credential.swift.
 This never accesses a user's Keychain or registers a login agent.
 """
@@ -25,13 +25,39 @@ SPACES = ("work", "personal", "review")
 
 # Compiled only into a disposable directory. No test switch in the shipping helper.
 CREDENTIAL = """
+import CryptoKit
 import Foundation
-struct Credential {
-    static func generate() throws -> Self { Self() }
+struct Authorization {
+    init(_ reason: String) {}
+}
+enum Keychain {
+    static let file = URL(fileURLWithPath: "test-policy")
+    static func read(id: String, space: String) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return try Data(contentsOf: file)
+    }
+    static func write(_ data: Data, id: String, space: String, replace: Bool) throws {
+        guard FileManager.default.fileExists(atPath: file.path) == replace
+        else { throw VaultError.credentials }
+        try data.write(to: file, options: .atomic)
+    }
+}
+struct Credential: Codable {
+    static func confirm(_ authorization: Authorization) throws {
+        if FileManager.default.fileExists(atPath: "deny") { throw VaultError.credentials }
+    }
+    static func wrappingCredential() throws -> Self { Self() }
+    func wrappingKey(account: String) throws -> SymmetricKey {
+        SymmetricKey(data: SHA256.hash(data: Data(account.utf8)))
+    }
+    static func create(space: String, automatic: Bool) throws -> (Self, Data) {
+        if !automatic { try confirm(Authorization("open")) }
+        return (Self(), Data(("DISPOSABLE-KEY-" + space).utf8))
+    }
     static func read(id: String, space: String) throws -> Self { Self() }
     func store(id: String, space: String) throws {}
-    func password(space: String) throws -> Data {
-        if FileManager.default.fileExists(atPath: "deny") { throw VaultError.credentials }
+    func password(space: String, authorization: Authorization? = nil) throws -> Data {
+        try Self.confirm(authorization ?? Authorization("open"))
         return Data(("DISPOSABLE-KEY-" + space).utf8)
     }
 }
@@ -82,6 +108,35 @@ def write_codex_log(home, marker):
     ]
     path.write_text("".join(json.dumps(line) + "\n" for line in lines))
     return path
+
+
+def change_privacy(control, enabled, minutes=10):
+    body = json.dumps({"enabled": enabled, "minutes": minutes})
+    return request(control, "memory-privacy " + body)
+
+
+def first_choice(temp, agent):
+    # "Not now" can be chosen on an empty installation without a fingerprint.
+    for name in ("home", "run", "data"):
+        (temp / name).mkdir(parents=True)
+    env = dict(HOME=str(temp / "home"), TMPDIR=str(temp / "run"), XDG_DATA_HOME=str(temp / "data"),
+               PATH="/usr/bin:/bin:/usr/sbin:/sbin", LANG="en_US.UTF-8")
+    control = temp / "run/construct/vault.sock"
+    (temp / "deny").touch()
+    proc = subprocess.Popen([agent, "run"], env=env, cwd=temp)
+    try:
+        wait_for(control.exists, "No first-run socket")
+        initial = request(control, "memory-lock-status")
+        assert initial["privacy"] == {"enabled": True, "asked": False, "minutes": 10}, initial
+        denied = change_privacy(control, True)
+        assert denied.get("error") and not denied["privacy"]["asked"], denied
+        off = change_privacy(control, False)
+        assert off["privacy"] == {"enabled": False, "asked": True, "minutes": 10}, off
+        assert request(control, "memory-lock-status")["privacy"] == off["privacy"]
+        print("First-run authorization cancellation and Not now passed", flush=True)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=45)
 
 
 def exercise(temp, agent):
@@ -164,9 +219,29 @@ def exercise(temp, agent):
     try:
         wait_for(control.exists, "No control socket")
         migrate()
+        # Simulate an encrypted install from before the first-run preference.
+        proc.terminate()
+        proc.wait(timeout=45)
+        (temp / "test-policy").unlink()
+        (temp / "deny").touch()
+        proc = subprocess.Popen([agent, "run"], env=env, cwd=temp)
+        wait_for(control.exists, "No control socket after upgrade")
+        existing = request(control, "memory-lock-status")
+        assert existing["existing"] and not existing["privacy"]["asked"], existing
+        denied = change_privacy(control, False)
+        assert denied.get("error") and denied["privacy"]["enabled"], denied
+        assert not (temp / "test-policy").exists()
+        (temp / "deny").unlink()
         assert not public.exists()
         unlock("work")
         old_socket = public.resolve(strict=True)
+        (temp / "deny").touch()
+        denied = change_privacy(control, False)
+        assert denied.get("error") and denied["privacy"]["enabled"], denied
+        (temp / "deny").unlink()
+        disabled = change_privacy(control, False)
+        assert disabled["privacy"] == {"enabled": False, "asked": True, "minutes": 10}, disabled
+        (temp / "deny").touch()
         assert not (work / "sample").exists()
         (work / "sample").write_bytes(marker)
         assigned = request(control, 'memory-routes {"codex":"work"}')
@@ -186,14 +261,32 @@ def exercise(temp, agent):
         assert not public.exists() and detached()
         assert not any((vaults / "personal-inbox").glob("*.box"))
         check_ciphertext(data, marker)
+        # Automatic access to an existing image must work even with all
+        # authorization requests refused, including the migrated archive.
+        review = request(control, "memory-review")
+        assert review["state"] == "unlocked" and review["space"] == "review", review
+        assert (Path(review["archivePath"]) / "data/sample").read_bytes() == marker
+        lock()
         unlock("personal")
         assert not old_socket.exists()
+        refused = change_privacy(control, True, 30)
+        assert refused.get("error") and not refused["privacy"]["enabled"], refused
+        (temp / "deny").unlink()
+        enabled = change_privacy(control, True, 30)
+        assert enabled["privacy"] == {"enabled": True, "asked": True, "minutes": 30}, enabled
+        assert (temp / "test-policy").read_bytes() == b"enabled"
+        assert request(control, "memory-lock-status")["privacy"] == enabled["privacy"]
+        print("Privacy changes, denied changes and cleanup of automatic access passed", flush=True)
         assert not (personal / "sample").exists() and not work.exists()
         assert any(inbox.glob("*.box"))
         assert not any((personal / "records/codex").glob("*.jsonl"))
         rejected = request(control, 'memory-routes {"codex":"personal"}')
         assert rejected["routes"] == {"codex": "work"} and rejected.get("error")
         lock()
+        (temp / "deny").touch()
+        denied = request(control, 'memory-unlock {"space":"work"}')
+        assert denied["state"] == "locked" and denied.get("error") and detached(), denied
+        (temp / "deny").unlink()
         unlock("work")
         assert (work / "sample").read_bytes() == marker
         wait_for(lambda: any((work / "records/codex").glob("*.jsonl")),
@@ -229,6 +322,7 @@ def main():
         helper.parent.mkdir(parents=True)
         subprocess.run(["xcrun", "swiftc", str(source), str(stand_in),
                         "-o", str(helper)], check=True)
+        first_choice(temp / "fresh", agent)
         exercise(temp, agent)
     finally:
         if any((temp / "data/construct-vaults" / name).is_mount() for name in SPACES):
