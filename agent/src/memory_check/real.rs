@@ -119,11 +119,7 @@ pub fn serve(settings: &Settings, line: &mut dyn FnMut(&str) -> bool) {
         say(json!({ "error": "the judge cannot be started" }));
         return;
     };
-    let mut sessions = Scratch {
-        exe,
-        setup,
-        opened: 0,
-    };
+    let mut sessions = Scratch { exe, setup };
     super::run(&mut sessions, &mut judging, &cases, &mut say);
 }
 
@@ -235,13 +231,11 @@ impl Judging for RealJudge {
 struct Scratch {
     exe: PathBuf,
     setup: Setup,
-    opened: usize,
 }
 
 impl Sessions for Scratch {
     fn open(&mut self, _case: &Case) -> Result<Box<dyn Session>, String> {
-        self.opened += 1;
-        let live = Live::start(&self.exe, &self.setup, self.opened)
+        let live = Live::start(&self.exe, &self.setup)
             .map_err(|e| format!("a scratch agent could not be started: {e}"))?;
         Ok(Box::new(live))
     }
@@ -258,24 +252,28 @@ struct Live {
 type Failure = String;
 
 impl Live {
-    fn start(exe: &Path, setup: &Setup, number: usize) -> Result<Self, Failure> {
-        // A short name: the socket's path has a small limit on a Mac.
-        let root = std::env::temp_dir().join(format!("cb-mc-{}-{number}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let private = |path: &Path| {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(path)
-        };
+    fn start(exe: &Path, setup: &Setup) -> Result<Self, Failure> {
+        // A short name: the socket's path has a small limit on a Mac. Eight random bytes make it
+        // unguessable, and the folder is made with no recursion, so a name that is taken fails.
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).map_err(|_| "no random source".to_owned())?;
+        let root = std::env::temp_dir().join(format!("cb-mc-{}", hex::encode(random)));
+        let private = |path: &Path| std::fs::DirBuilder::new().mode(0o700).create(path);
+        private(&root).map_err(|e| e.kind().to_string())?;
         for dir in ["run", "home"] {
-            private(&root.join(dir)).map_err(|e| e.kind().to_string())?;
+            if let Err(e) = private(&root.join(dir)) {
+                let _ = std::fs::remove_dir_all(&root);
+                return Err(e.kind().to_string());
+            }
         }
         if matches!(setup, Setup::ClaudeCode(_)) {
             copy_claude_sign_in(&root);
         }
-        let log =
-            std::fs::File::create(root.join("agent.log")).map_err(|e| e.kind().to_string())?;
+        let gone = |e: std::io::Error| {
+            let _ = std::fs::remove_dir_all(&root);
+            e.kind().to_string()
+        };
+        let log = std::fs::File::create(root.join("agent.log")).map_err(gone)?;
         let child = Command::new(exe)
             .arg("run")
             .env("HOME", root.join("home"))
@@ -288,7 +286,7 @@ impl Live {
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
-            .map_err(|e| e.kind().to_string())?;
+            .map_err(gone)?;
         // From here the guard removes the home and stops the agent, however this ends.
         let mut live = Self {
             root,
@@ -484,12 +482,50 @@ fn copy_claude_sign_in(root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read as _;
+    use std::os::unix::net::UnixStream;
 
+    /// What the socket answers to `memory-check`, as the lines it sends.
+    fn ask_over_the_socket(socket: &Path) -> Vec<Value> {
+        let mut stream = UnixStream::connect(socket).expect("the socket");
+        stream.write_all(b"memory-check\n").expect("the request");
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).expect("the answer");
+        reply
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("a line of JSON"))
+            .collect()
+    }
+
+    // One test, because the place is one for the whole process: two tests would race for it.
     #[test]
-    fn only_one_run_holds_the_place_at_a_time() {
+    fn only_one_run_holds_the_place_and_a_second_request_is_refused_over_the_socket() {
         let first = Running::take().expect("the place is free");
         assert!(Running::take().is_none());
+
+        let dir = std::env::temp_dir().join(format!("cb-mc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = Settings::open(&dir.join("config")).expect("settings");
+        let socket = dir.join("run").join("agent.sock");
+        let server = crate::ipc::Server::bind(&socket)
+            .expect("the socket is bound")
+            .with_settings(settings);
+        std::thread::spawn(move || server.serve());
+
+        // A run holds the place: the second request is refused, and spends nothing.
+        let lines = ask_over_the_socket(&socket);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["error"], "a memory check is already running");
+
+        // The place is free again once that run ends: now the request reaches the next check.
         drop(first);
+        let lines = ask_over_the_socket(&socket);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(
+            lines[0]["error"],
+            "the model is not set up: connect one first"
+        );
         assert!(Running::take().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
