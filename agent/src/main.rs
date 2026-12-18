@@ -398,13 +398,18 @@ fn run() -> std::io::Result<()> {
         .map(|dir| construct_agent::screen_text::ScreenTexts::new(&dir));
     // Every text kept from a window goes to the suggester, whole, as a chat message does, and to
     // the gatherer, which sends the lines that are new in it to the host as screen text records.
+    let sent_records = construct_agent::records::data_dir()
+        .ok()
+        .map(|dir| construct_agent::sent_records::SentRecords::new(&dir));
     let records = settings
         .as_ref()
         .zip(screen_texts.as_ref())
-        .map(|(settings, texts)| {
+        .zip(sent_records.as_ref())
+        .map(|((settings, texts), sent)| {
             construct_agent::screen_records::ScreenRecords::new(
                 settings.clone(),
                 texts.clone(),
+                sent.clone(),
                 link.clone(),
             )
         });
@@ -466,6 +471,7 @@ fn run() -> std::io::Result<()> {
             screen.as_ref(),
             look_times.as_ref(),
             screen_texts.as_ref(),
+            sent_records.as_ref(),
             suggest.as_ref(),
             matcher.as_ref(),
             rt.handle(),

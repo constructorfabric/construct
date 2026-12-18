@@ -33,6 +33,8 @@ pub mod sessions;
 #[cfg(unix)]
 pub mod setup_rig;
 #[cfg(unix)]
+pub mod spy_intake;
+#[cfg(unix)]
 pub mod stand;
 #[cfg(unix)]
 pub mod tools;

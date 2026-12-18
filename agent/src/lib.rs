@@ -107,6 +107,8 @@ pub mod screen_text;
 #[cfg(unix)]
 pub mod screenshots;
 #[cfg(unix)]
+pub mod sent_records;
+#[cfg(unix)]
 pub mod session_files;
 #[cfg(unix)]
 pub mod session_guesses;
