@@ -1,0 +1,183 @@
+{
+  "name": "learner",
+  "roles": [
+    "student of data analysis",
+    "self-taught programmer",
+    "career changer in design"
+  ],
+  "labels": {
+    "project": "course project or thesis",
+    "product": "study tool",
+    "activity": "study routine",
+    "ticket": "ticket",
+    "person": "tutor or classmate",
+    "team": "team",
+    "customer": "customer",
+    "competitor": "competitor",
+    "commitment": "study goal"
+  },
+  "counts": {
+    "project": [
+      1,
+      1
+    ],
+    "product": [
+      1,
+      2
+    ],
+    "activity": [
+      2,
+      3
+    ],
+    "person": [
+      2,
+      3
+    ],
+    "team": [
+      2,
+      3
+    ],
+    "customer": [
+      0,
+      0
+    ],
+    "competitor": [
+      0,
+      0
+    ],
+    "commitment": [
+      3,
+      4
+    ]
+  },
+  "tracker": false,
+  "parts": [
+    {
+      "kinds": [
+        "course"
+      ],
+      "parent": "commitment",
+      "shape": "{core} {kind}",
+      "per_parent": [
+        1,
+        1
+      ]
+    }
+  ],
+  "request_types": [
+    "project"
+  ],
+  "tools": [
+    {
+      "name": "study assistant",
+      "text": "a question about a lesson, an exercise or a plan for the week"
+    },
+    {
+      "name": "notes chat",
+      "text": "a note to self about progress and what is next"
+    }
+  ],
+  "styles": [
+    {
+      "name": "curious",
+      "description": "questions in the first person, asks why and how"
+    },
+    {
+      "name": "planning",
+      "description": "a list of what to study this week and by when"
+    },
+    {
+      "name": "stuck",
+      "description": "describes the exercise that fails and asks for a hint"
+    }
+  ],
+  "folders": [
+    "/home/eval/study",
+    "/home/eval/courses",
+    "/home/eval/notes"
+  ],
+  "teams": [
+    "Study group",
+    "Faculty",
+    "Mentors",
+    "Lab group"
+  ],
+  "vocabulary": {
+    "goals": [
+      "finish the thesis draft",
+      "build a small portfolio piece",
+      "prepare the final presentation",
+      "write the course report"
+    ],
+    "regular": [
+      "a weekly check-in with the tutor",
+      "a weekly study group",
+      "a fortnightly progress review"
+    ],
+    "project_words": [
+      "thesis",
+      "capstone",
+      "portfolio",
+      "study"
+    ],
+    "activities": [
+      [
+        "Evening practice",
+        "every day"
+      ],
+      [
+        "Quiz review",
+        "every Friday"
+      ],
+      [
+        "Reading hour",
+        "every Tuesday"
+      ],
+      [
+        "Mock exam",
+        "every second Saturday"
+      ]
+    ],
+    "routines": [
+      [
+        "Keeping the study notes in order",
+        "every week"
+      ],
+      [
+        "Copying new vocabulary to cards",
+        "every day"
+      ]
+    ],
+    "one_offs": [
+      "Convert the lecture slides to notes",
+      "Fix the formula in one exercise",
+      "Look up one definition"
+    ],
+    "docs": [
+      "final exam",
+      "midterm quiz",
+      "practice test",
+      "lab report"
+    ],
+    "verbs": [
+      "Pass",
+      "Finish",
+      "Prepare for",
+      "Revise for"
+    ],
+    "commitment_shape": "{verb} the {doc} by {due}",
+    "ticket_titles": [],
+    "work": [
+      "week three exercises",
+      "reading list",
+      "data cleaning lab",
+      "model fitting notebook"
+    ],
+    "customer_suffixes": [
+      "Group"
+    ],
+    "competitor_suffixes": [
+      "Systems"
+    ]
+  }
+}
