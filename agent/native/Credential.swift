@@ -29,7 +29,13 @@ struct Credential: Codable {
         let context = LAContext()
         defer { context.invalidate() }
         context.touchIDAuthenticationAllowableReuseDuration = 0
-        context.localizedReason = "Unlock Construct \(space.capitalized) memory"
+        // macOS prefixes the reason with the name of the requesting app.
+        switch space {
+        case "work": context.localizedReason = "unlock your Work memory"
+        case "personal": context.localizedReason = "unlock your Personal memory"
+        case "review": context.localizedReason = "unlock your earlier memory"
+        default: throw VaultError.credentials
+        }
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
             dataRepresentation: enclave, authenticationContext: context
         )

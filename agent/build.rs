@@ -67,13 +67,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Build the helper alongside construct-agent in Cargo's profile directory.
-/// Forge copies both executables into the app before signing the bundle.
+/// LocalAuthentication takes the name and icon from the requesting app.
+/// Use the same helper bundle beside the agent in development and in Forge.
 fn build_memory_helper(arch: &str) -> Result<(), Box<dyn Error>> {
-    let source = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("native/Memory.swift");
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
+    let source = manifest.join("native/Memory.swift");
     let credentials = source.with_file_name("Credential.swift");
-    println!("cargo:rerun-if-changed={}", source.display());
-    println!("cargo:rerun-if-changed={}", credentials.display());
+    let info = source.with_file_name("Info.plist");
+    let icon = manifest.join("../app/assets/icon.icns");
+    for input in [&source, &credentials, &info, &icon] {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
     let out = PathBuf::from(std::env::var("OUT_DIR")?);
     let profile = out
         .ancestors()
@@ -94,6 +98,22 @@ fn build_memory_helper(arch: &str) -> Result<(), Box<dyn Error>> {
     if !status.success() {
         return Err("could not build the memory helper".into());
     }
-    std::fs::rename(helper, profile.join("construct-memory"))?;
+    let bundle = profile.join("Construct.app");
+    let contents = bundle.join("Contents");
+    std::fs::create_dir_all(contents.join("MacOS"))?;
+    std::fs::create_dir_all(contents.join("Resources"))?;
+    std::fs::copy(info, contents.join("Info.plist"))?;
+    std::fs::copy(icon, contents.join("Resources/icon.icns"))?;
+    std::fs::rename(helper, contents.join("MacOS/Construct"))?;
+    // Preserve the helper's Keychain identity across local builds. Forge
+    // re-signs this bundle with the release identity when packaging.
+    let status = Command::new("codesign")
+        .args(["--force", "--sign", "-", "--requirements"])
+        .arg(r#"=designated => identifier "cf.construct.memory""#)
+        .arg(bundle)
+        .status()?;
+    if !status.success() {
+        return Err("could not sign the memory helper".into());
+    }
     Ok(())
 }

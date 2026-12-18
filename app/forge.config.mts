@@ -82,7 +82,7 @@ const fixedRequirement = (file: string) => {
         requirements: `=${agentRequirement}`,
         additionalArguments: ['--identifier', agentIdentifier],
       };
-    case 'construct-memory':
+    case 'Construct.app':
       return {
         requirements: '=designated => identifier "cf.construct.memory"',
         additionalArguments: ['--identifier', 'cf.construct.memory'],
@@ -130,7 +130,7 @@ const config: ForgeConfig = {
     // and the app finds it in `process.resourcesPath`.
     extraResource: [
       `../target/release/${agentName}`,
-      ...(process.platform === 'darwin' ? ['../target/release/construct-memory'] : []),
+      ...(process.platform === 'darwin' ? ['../target/release/Construct.app'] : []),
     ],
   },
   rebuildConfig: {},

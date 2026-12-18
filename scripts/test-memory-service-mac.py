@@ -225,8 +225,10 @@ def main():
         shutil.copy2(binary, agent)
         stand_in = temp / "StandIn.swift"
         stand_in.write_text(CREDENTIAL)
+        helper = temp / "Construct.app/Contents/MacOS/Construct"
+        helper.parent.mkdir(parents=True)
         subprocess.run(["xcrun", "swiftc", str(source), str(stand_in),
-                        "-o", str(temp / "construct-memory")], check=True)
+                        "-o", str(helper)], check=True)
         exercise(temp, agent)
     finally:
         if any((temp / "data/construct-vaults" / name).is_mount() for name in SPACES):

@@ -30,7 +30,9 @@ fn mounted(root: &Path, mount: &Path) -> io::Result<bool> {
 }
 
 fn helper(root: &Path, space: Space) -> io::Result<Command> {
-    let path = std::env::current_exe()?.with_file_name("construct-memory");
+    let path = std::env::current_exe()?
+        .with_file_name("Construct.app")
+        .join("Contents/MacOS/Construct");
     let mut helper = Command::new(path);
     // Keep the watcher out of the launch agent's process group so that it
     // can still eject the disk after an abrupt supervisor termination.
