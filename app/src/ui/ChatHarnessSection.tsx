@@ -8,6 +8,7 @@ import { t } from '../translation';
 import styles from './app.module.css';
 import { Section } from './components/Section';
 import { FlowModelsSection } from './FlowModelsSection';
+import { MemoryCheckBlock } from './MemoryCheckBlock';
 import { ModelSettingsForm, OutcomeMessage } from './ModelSettingsForm';
 import type { Outcome } from './ModelSettingsForm';
 
@@ -55,6 +56,11 @@ export function ChatHarnessSection({
     }
   };
 
+  // The check runs on the saved model: Claude Code needs nothing saved, an API model needs its key.
+  const connected =
+    harness === 'claude-code' ||
+    (settings.apiKeySet && settings.baseUrl.trim() !== '' && settings.model.trim() !== '');
+
   return (
     <>
       <Section
@@ -95,6 +101,7 @@ export function ChatHarnessSection({
       <div hidden={harness !== 'model'}>
         <ModelSettingsForm settings={settings} onSettings={onSettings} />
       </div>
+      <MemoryCheckBlock connected={connected} />
     </>
   );
 }

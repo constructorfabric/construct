@@ -16,6 +16,12 @@ import {
   SETTINGS_TEST_CHANNEL,
   SETTINGS_TEST_PROGRESS_CHANNEL,
 } from './agent-settings';
+import {
+  MEMORY_CHECK_CANCEL_CHANNEL,
+  MEMORY_CHECK_CHANNEL,
+  MEMORY_CHECK_PROGRESS_CHANNEL,
+} from './memory-check-protocol';
+import type { MemoryCheckProgress, MemoryCheckResult } from './memory-check-protocol';
 import type { ModelTestResult, SettingsResult, TestProgress, TrayTarget } from './agent-settings';
 import {
   BROWSER_CHAT_GET_CHANNEL,
@@ -205,6 +211,17 @@ const api: ConstructAgentApi = {
     ipcRenderer.on(SETTINGS_TEST_PROGRESS_CHANNEL, handler);
     return () => {
       ipcRenderer.removeListener(SETTINGS_TEST_PROGRESS_CHANNEL, handler);
+    };
+  },
+  runMemoryCheck: () => ipcRenderer.invoke(MEMORY_CHECK_CHANNEL) as Promise<MemoryCheckResult>,
+  cancelMemoryCheck: () => ipcRenderer.invoke(MEMORY_CHECK_CANCEL_CHANNEL) as Promise<void>,
+  onMemoryCheckProgress: (listener) => {
+    const handler = (_event: IpcRendererEvent, progress: MemoryCheckProgress): void => {
+      listener(progress);
+    };
+    ipcRenderer.on(MEMORY_CHECK_PROGRESS_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(MEMORY_CHECK_PROGRESS_CHANNEL, handler);
     };
   },
   removeKey: () => ipcRenderer.invoke(SETTINGS_REMOVE_KEY_CHANNEL) as Promise<SettingsResult>,

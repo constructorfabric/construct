@@ -17,6 +17,13 @@ import {
   settingsSetLine,
   settingsTestLine,
 } from './agent-settings';
+import { memoryCheckLine, parseMemoryCheckLine } from './memory-check-protocol';
+import type {
+  MemoryCheckProgress,
+  MemoryCheckResult,
+  MemoryCheckRow,
+} from './memory-check-protocol';
+import { memoryRowsAfter } from './memory-check-protocol';
 import { claudeCodeCheckLine, parseClaudeCodeReply } from './claude-code-protocol';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
 import type {
@@ -115,6 +122,75 @@ function testCall(
 }
 
 /**
+ * A memory check runs many model calls, and the agent says nothing while one case runs, which can
+ * take minutes (it waits up to 15 minutes for one). The app waits a little longer than that, so the
+ * agent's own reason wins; the lines are short and few.
+ */
+export const memoryCheckStreamLimits: StreamLimits = {
+  idleMs: 20 * 60_000,
+  maxLineChars: 4096,
+  maxTotalChars: 64 * 1024,
+};
+
+const memoryCheckAlreadyRunning = 'a memory check is already running';
+
+/** One run: each line goes to `onProgress` while it is a progress line, the last is the result. */
+function memoryCheckCall(
+  where: Where,
+  onProgress: (progress: MemoryCheckProgress) => void,
+  started: (stop: () => void) => void,
+): Promise<MemoryCheckResult> {
+  return new Promise((resolve) => {
+    let path: string;
+    try {
+      path = agentSocketPath(where.env, where.platform);
+    } catch (error) {
+      resolve({ result: 'failed', error: failureText(error) });
+      return;
+    }
+    let rows: readonly MemoryCheckRow[] = [];
+    let result: MemoryCheckResult | null = null;
+    const stream = streamAgent(
+      path,
+      memoryCheckLine,
+      memoryCheckStreamLimits,
+      (reply) => {
+        if (result !== null) {
+          return;
+        }
+        try {
+          const parsed = parseMemoryCheckLine(reply, rows);
+          if (parsed.kind === 'progress') {
+            rows = memoryRowsAfter(rows, parsed.progress);
+            onProgress(parsed.progress);
+          } else {
+            result = parsed.result;
+          }
+        } catch (error) {
+          stream.close();
+          resolve({ result: 'failed', error: failureText(error) });
+        }
+      },
+      (error) => {
+        if (result !== null) {
+          resolve(result);
+        } else {
+          resolve({
+            result: 'failed',
+            error:
+              error === null ? 'the agent closed the socket without an answer' : failureText(error),
+          });
+        }
+      },
+    );
+    started(() => {
+      stream.close();
+      resolve({ result: 'cancelled' });
+    });
+  });
+}
+
+/**
  * Whether `input` would send the saved key to an address other than the saved one: no key typed,
  * a key saved, and an address that differs. The window is not trusted, so a script in it must not
  * be able to walk the saved key to an address of its choice; a new address needs the key typed.
@@ -138,6 +214,8 @@ export interface SettingsHandlers {
   readonly saveHarness: (value: unknown) => Promise<SettingsResult>;
   readonly saveFlowModel: (value: unknown) => Promise<SettingsResult>;
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
+  readonly memoryCheck: () => Promise<MemoryCheckResult>;
+  readonly cancelMemoryCheck: () => void;
   readonly answerCollection: (value: unknown) => Promise<SettingsResult>;
 }
 
@@ -151,7 +229,10 @@ export function createSettingsHandlers(
   onTestProgress: (progress: TestProgress) => void = () => undefined,
   /** Hears the settings of each read, collection switch and first-start answer that worked. */
   onCollection: (settings: LoadedSettings) => void = () => undefined,
+  onMemoryCheckProgress: (progress: MemoryCheckProgress) => void = () => undefined,
 ): SettingsHandlers {
+  // Progress events carry no run id either, so only one memory check runs at a time.
+  let stopMemoryCheck: (() => void) | null = null;
   // Progress events carry no run id, so only one Test runs at a time.
   let testing = false;
   const told = (settings: SettingsResult): SettingsResult => {
@@ -191,6 +272,21 @@ export function createSettingsHandlers(
       }
     },
     removeKey: () => settingsCall(where, removeKeyLine),
+    memoryCheck: async () => {
+      if (stopMemoryCheck !== null) {
+        return { result: 'failed', error: memoryCheckAlreadyRunning };
+      }
+      try {
+        return await memoryCheckCall(where, onMemoryCheckProgress, (stop) => {
+          stopMemoryCheck = stop;
+        });
+      } finally {
+        stopMemoryCheck = null;
+      }
+    },
+    cancelMemoryCheck: () => {
+      stopMemoryCheck?.();
+    },
     saveHarness: async (value) => {
       const harness = parseHarness(value);
       if (harness === null) {

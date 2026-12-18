@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { LoadedSettings, TestProgress } from '../src/agent-settings';
+import type { MemoryCheckProgress } from '../src/memory-check-protocol';
 import { createSettingsHandlers } from '../src/settings-calls';
 import { startFakeAgent } from './fake-agent';
 
@@ -389,6 +390,76 @@ describe('the settings handlers', () => {
             { name: 'answers', result: 'works' },
             { name: 'uses tools', result: 'no tool call' },
           ],
+        });
+      },
+    );
+  });
+
+  it('memoryCheck asks memory-check, tells each line as it comes, then gives the result', async () => {
+    const answer = [
+      '{"checks":["person","project"]}',
+      '{"case":{"name":"one","done":1,"of":1}}',
+      '{"check":{"name":"person","result":"works"}}',
+      '{"check":{"name":"project","result":"under the level"}}',
+      '{"result":"not good enough","no_verdict":0,"tokens":{"in":10,"out":5}}',
+    ].join('\n');
+    const heard: MemoryCheckProgress[] = [];
+    const agent = await startFakeAgent(() => answer);
+    try {
+      const handlers = createSettingsHandlers(
+        { env: { XDG_RUNTIME_DIR: agent.runtimeDir }, platform: 'linux' },
+        undefined,
+        undefined,
+        (progress) => heard.push(progress),
+      );
+      expect(await handlers.memoryCheck()).toEqual({
+        result: 'finished',
+        good: false,
+        tokensIn: 10,
+        tokensOut: 5,
+        noVerdict: 0,
+        checks: [
+          { name: 'person', good: true },
+          { name: 'project', good: false },
+        ],
+      });
+      expect(agent.lines).toEqual(['memory-check']);
+      expect(heard).toHaveLength(4);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  it('memoryCheck refuses a second run while one goes, and cancel ends the first', async () => {
+    const agent = await startFakeAgent(() => null);
+    try {
+      const handlers = createSettingsHandlers({
+        env: { XDG_RUNTIME_DIR: agent.runtimeDir },
+        platform: 'linux',
+      });
+      const first = handlers.memoryCheck();
+      expect(await handlers.memoryCheck()).toEqual({
+        result: 'failed',
+        error: 'a memory check is already running',
+      });
+      handlers.cancelMemoryCheck();
+      expect(await first).toEqual({ result: 'cancelled' });
+      // The way is free again.
+      const again = handlers.memoryCheck();
+      handlers.cancelMemoryCheck();
+      expect(await again).toEqual({ result: 'cancelled' });
+    } finally {
+      await agent.close();
+    }
+  });
+
+  it('memoryCheck fails when the agent ends without a result', async () => {
+    await withFakeAgent(
+      () => '{"checks":["person"]}',
+      async (handlers) => {
+        expect(await handlers.memoryCheck()).toEqual({
+          result: 'failed',
+          error: 'the agent closed the socket without an answer',
         });
       },
     );
