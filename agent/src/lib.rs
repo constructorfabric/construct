@@ -118,3 +118,5 @@ mod sync;
 pub mod window_walk;
 #[cfg(unix)]
 pub mod workspace;
+
+pub mod vault;

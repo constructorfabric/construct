@@ -19,6 +19,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS")?;
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH")?;
+    if target_os == "macos" {
+        build_memory_helper(&target_arch)?;
+    }
     // The name `src/pgvector.rs` embeds, and the PostgreSQL archive the script builds against.
     let library = if target_os == "macos" {
         "vector.dylib"
@@ -61,5 +64,33 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::fs::write(out.join(name), b"")?;
         }
     }
+    Ok(())
+}
+
+/// Build the helper alongside construct-agent in Cargo's profile directory.
+/// Forge copies both executables into the app before signing the bundle.
+fn build_memory_helper(arch: &str) -> Result<(), Box<dyn Error>> {
+    let source = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("native/Memory.swift");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let out = PathBuf::from(std::env::var("OUT_DIR")?);
+    let profile = out
+        .ancestors()
+        .nth(3)
+        .ok_or("missing Cargo profile directory")?;
+    let arch = if arch == "aarch64" { "arm64" } else { arch };
+    let helper = out.join("construct-memory");
+    let status = Command::new("xcrun")
+        .args(["swiftc", "-O", "-target"])
+        .arg(format!("{arch}-apple-macosx12.0"))
+        .arg("-module-cache-path")
+        .arg(out.join("swift-cache"))
+        .arg(source)
+        .arg("-o")
+        .arg(&helper)
+        .status()?;
+    if !status.success() {
+        return Err("could not build the memory helper".into());
+    }
+    std::fs::rename(helper, profile.join("construct-memory"))?;
     Ok(())
 }
