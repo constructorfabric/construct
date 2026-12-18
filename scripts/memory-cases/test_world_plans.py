@@ -48,6 +48,13 @@ SHORT_WORDS = set(
     tera tile time tone tore turo ultra urea vale vane vega vero vile vine wake wine wise yoga zone
     """.split()
 )
+# Real words, surnames and brands that a short form of the generator's shape can spell, and the words
+# it can start or end with. Found by comparing the whole space of short forms with word, name and
+# brand lists; the generator must refuse every one.
+REAL_SHORTS = set(
+    "fortran ventral tantrum bertram beltran gendron landrum meldrum sandrin samtron voltron".split()
+)
+SHORT_FRAGMENTS = set("bank band fort land mind fund lord mars part park drum tram trim skin gold".split())
 SYSTEM_WORDS = Path("/usr/share/dict/words")
 
 
@@ -175,6 +182,18 @@ class WorldTest(unittest.TestCase):
                     # closed syllable, then a cluster-initial closed syllable: no word has this shape
                     self.assertRegex(low, r"^[a-z]*[aeiou][nrlxkm](kr|dr|tr|vl|zh|sk)[aeiou][nrlxkm]$", e["short"])
                     self.assertTrue(e["value"].lower().startswith(low))
+
+    def test_the_whole_space_of_short_forms_holds_no_real_word(self):
+        space = [
+            o + v + c + k + w + d
+            for o in wp.ONSETS for v in wp.VOWELS for c in wp.CLOSED
+            for k in wp.CLUSTERS for w in wp.VOWELS for d in wp.CLOSED
+        ]
+        self.assertEqual(len(space), 108000)
+        safe = [x for x in space if wp._is_safe(x)]
+        self.assertGreater(len(safe), 90000)
+        self.assertFalse(REAL_SHORTS & set(safe))
+        self.assertEqual([x for x in safe if any(f in x for f in SHORT_FRAGMENTS)], [])
 
     def test_names_are_unique_in_a_world(self):
         for seed, name in [(s_, n) for s_ in range(30) for n in NAMES]:

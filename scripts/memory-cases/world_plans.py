@@ -131,6 +131,8 @@ COMMON = frozenset(
     group holdings partners quick smart clever happy simple blue green gold iron wood mountain shadow
     fire water south east west loom nine node silo demo lima dude giga babe fika mega nano alfa beta
     gamma sigma omega delta zeta kilo mono duplo solo video radio piano hero zero nova
+    fortran ventral tantrum bertram beltran gendron landrum meldrum sandrin samtron voltron
+    bank band fort land mind fund lord mars part park drum tram trim skin
     """.split()
 )
 
@@ -173,7 +175,8 @@ class Namer:
     def token(self, syllables=3):
         while True:
             # The first two syllables are the short form. A closed syllable, then one that starts with a
-            # consonant cluster and is closed too ("Dankrim"), cannot spell a word, a brand or a first name.
+            # consonant cluster and is closed too ("Dankrim"), seldom spells a word; the few that do, and
+            # the ones that hold a word, a surname or a brand, are in COMMON and refused.
             first = self.rng.choice(ONSETS) + self.rng.choice(VOWELS) + self.rng.choice(CLOSED)
             second = self.rng.choice(CLUSTERS) + self.rng.choice(VOWELS) + self.rng.choice(CLOSED)
             parts = [first, second] + [_syllable(self.rng) for _ in range(syllables - 2)]
