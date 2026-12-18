@@ -16,10 +16,11 @@
 //! and the judge is `claude -p` on the same model; the table counts the judge's tokens, and the
 //! planner's are in the host's own log.
 //!
-//! The test that calls a model is ignored. For an API set `CONSTRUCT_EVAL_URL` (a chat completions
+//! The test that calls a model is ignored. By default it runs on Claude Code, signed in on this
+//! computer, with no key; `CONSTRUCT_EVAL_CLAUDE_CODE` names the model (`sonnet`, `opus` or
+//! `haiku`; `sonnet` when unset). For an API instead set `CONSTRUCT_EVAL_URL` (a chat completions
 //! address), `CONSTRUCT_EVAL_MODEL` and `CONSTRUCT_EVAL_API_KEY`, and `CONSTRUCT_EVAL_API_KEY_HEADER`
-//! when the key goes in a header of its own instead of `Authorization: Bearer`. For Claude Code set
-//! `CONSTRUCT_EVAL_CLAUDE_CODE` to the model name (`sonnet`, `opus` or `haiku`) and nothing else. `CONSTRUCT_EVAL_PRICE_IN` and
+//! when the key goes in a header of its own instead of `Authorization: Bearer`. `CONSTRUCT_EVAL_PRICE_IN` and
 //! `CONSTRUCT_EVAL_PRICE_OUT` (dollars for a million tokens) make the run print its cost. A planner
 //! call costs about $0.2 on Sonnet and $0.36 on Opus, so the set stays small.
 #![cfg(target_os = "linux")]
@@ -156,7 +157,10 @@ struct Eval {
 
 impl Eval {
     fn from_env() -> Self {
-        if let Ok(model) = std::env::var("CONSTRUCT_EVAL_CLAUDE_CODE") {
+        // Claude Code on this computer is the default; an API address picks the key route.
+        if std::env::var("CONSTRUCT_EVAL_URL").is_err() {
+            let model =
+                std::env::var("CONSTRUCT_EVAL_CLAUDE_CODE").unwrap_or_else(|_| "sonnet".into());
             assert!(
                 ["sonnet", "opus", "haiku"].contains(&model.as_str()),
                 "CONSTRUCT_EVAL_CLAUDE_CODE is sonnet, opus or haiku"
@@ -663,7 +667,7 @@ fn run_case(
 }
 
 #[test]
-#[ignore = "starts PostgreSQL and the Construct host and calls a model: set CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY, or CONSTRUCT_EVAL_CLAUDE_CODE"]
+#[ignore = "starts PostgreSQL and the Construct host and calls a model: Claude Code signed in, or CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
 fn the_memory_meets_the_level_of_each_type() {
     let eval = Arc::new(Eval::from_env());
     let planner_tokens = Arc::new(Tokens::default());
