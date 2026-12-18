@@ -179,6 +179,10 @@ pub fn absolute_env_path(var: &str) -> Option<PathBuf> {
 /// # Errors
 /// Fails when that variable is not set to an absolute path.
 pub fn runtime_dir() -> io::Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if let Some(dir) = absolute_env_path("CONSTRUCT_RUNTIME") {
+        return Ok(dir);
+    }
     let var = RUNTIME_VAR;
     let dir = absolute_env_path(var)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{var} is not set")))?;
@@ -197,6 +201,17 @@ pub const RUNTIME_VAR: &str = if cfg!(target_os = "macos") {
 /// # Errors
 /// Fails when the runtime directory is not set, see [`runtime_dir`].
 pub fn socket_path() -> io::Result<PathBuf> {
+    if crate::vault::worker_root().is_some() {
+        let name =
+            std::env::var("CONSTRUCT_WORKER_SOCKET").map_err(|_| io::ErrorKind::InvalidInput)?;
+        if name.len() != 17
+            || !name.starts_with('w')
+            || !name[1..].bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        return Ok(runtime_dir()?.join(name));
+    }
     Ok(runtime_dir()?.join(SOCKET_NAME))
 }
 

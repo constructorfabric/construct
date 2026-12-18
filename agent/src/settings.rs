@@ -563,6 +563,9 @@ pub fn config_dir_from(
 /// # Errors
 /// Fails when `HOME` is not set to an absolute path and `XDG_CONFIG_HOME` does not help.
 pub fn config_dir() -> io::Result<PathBuf> {
+    if let Some(mount) = crate::vault::worker_mount() {
+        return Ok(mount.join("config/construct"));
+    }
     config_dir_from(
         absolute_env_path("XDG_CONFIG_HOME"),
         absolute_env_path("HOME"),
@@ -902,6 +905,7 @@ impl Settings {
     pub fn collects(&self, tool: &str) -> bool {
         let c = self.collection();
         self.collection_on()
+            && crate::vault::allows(tool)
             && match tool {
                 "claude-code" => c.claude_code,
                 "codex" => c.codex,

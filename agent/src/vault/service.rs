@@ -1,0 +1,295 @@
+//! The control socket is always available. Only one serialized operation owns
+//! the worker and mounts. Status and cancellation never wait on a system prompt.
+use super::{
+    Space, Storage, Vault,
+    worker::{self, Worker},
+};
+use crate::{ipc, sync::lock};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    fs::{self, Permissions},
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+const POLL: Duration = Duration::from_millis(250);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unlock {
+    space: Space,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Action {
+    Lock,
+    Unlock(Space),
+}
+
+fn parse(line: &str) -> Option<Action> {
+    if line == "memory-lock" {
+        return Some(Action::Lock);
+    }
+    let body = line.strip_prefix("memory-unlock ")?;
+    let request = serde_json::from_str::<Unlock>(body).ok()?;
+    (request.space != Space::Review).then_some(Action::Unlock(request.space))
+}
+
+#[derive(Default)]
+struct Control {
+    status: Mutex<Value>,
+    epoch: AtomicU64,
+    stopping: AtomicBool,
+}
+
+impl Control {
+    fn cancel(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+    fn current(&self, epoch: u64) -> bool {
+        self.epoch.load(Ordering::SeqCst) == epoch && !self.stopping.load(Ordering::SeqCst)
+    }
+}
+
+struct Service<S: Storage> {
+    worker: Option<Worker>,
+    vault: Vault<S>,
+    control: Arc<Control>,
+}
+
+impl<S: Storage> Service<S> {
+    fn publish(&self, state: &str, error: Option<&str>) {
+        let space = self.vault.active.filter(|_| state == "unlocked");
+        let mut status = json!({"state":state, "space":space, "migration":false, "routes":{}});
+        if let Some(message) = error {
+            status["error"] = json!(message);
+        }
+        *lock(&self.control.status) = status;
+    }
+
+    fn close(&mut self) -> io::Result<()> {
+        self.publish("locking", None);
+        drop(self.worker.take());
+        if let Err(e) = self.vault.recover() {
+            self.publish(
+                "error",
+                Some("Encrypted memory could not be ejected. Close open files and retry."),
+            );
+            return Err(e);
+        }
+        self.publish("locked", None);
+        Ok(())
+    }
+
+    fn unlock(&mut self, space: Space, epoch: u64) -> io::Result<()> {
+        self.publish("unlocking", None);
+        self.vault.open(space)?;
+        if !self.control.current(epoch) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.worker = Some(Worker::start(&self.vault.root, space)?);
+        if !self.control.current(epoch) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.publish("unlocked", None);
+        Ok(())
+    }
+
+    fn apply(&mut self, action: Action, epoch: u64) {
+        if self.close().is_err() {
+            return;
+        }
+        if let Action::Unlock(space) = action
+            && self.control.current(epoch)
+            && let Err(e) = self.unlock(space, epoch)
+            && self.close().is_ok()
+        {
+            let message = match e.kind() {
+                io::ErrorKind::PermissionDenied | io::ErrorKind::Interrupted => {
+                    "Authentication was cancelled or denied."
+                }
+                _ => "Could not open encrypted memory.",
+            };
+            self.publish("locked", Some(message));
+        }
+    }
+
+    fn unhealthy(&mut self) -> bool {
+        self.worker.as_mut().is_some_and(|w| !w.alive())
+            || self
+                .vault
+                .active
+                .is_some_and(|s| !worker::mounted(&self.vault.root, s))
+    }
+}
+
+fn listen(path: &Path) -> io::Result<UnixListener> {
+    if let Ok(meta) = path.symlink_metadata() {
+        if !meta.file_type().is_socket() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        match UnixStream::connect(path) {
+            Ok(_) => return Err(io::ErrorKind::AddrInUse.into()),
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => fs::remove_file(path)?,
+            Err(e) => return Err(e),
+        }
+    }
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+fn handle<S: Storage>(
+    mut stream: UnixStream,
+    service: &Mutex<Service<S>>,
+    control: &Control,
+) -> io::Result<()> {
+    let timeout = Some(Duration::from_secs(2));
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    let mut line = String::new();
+    BufReader::new((&stream).take(4096)).read_line(&mut line)?;
+    let line = line.strip_suffix('\n').ok_or(io::ErrorKind::InvalidData)?;
+    if line == "status" {
+        return writeln!(
+            stream,
+            "{}",
+            json!({"status":"running","pid":std::process::id(),"memory":lock(&control.status)["state"]})
+        );
+    }
+    if line == "memory-lock-status" {
+        return writeln!(stream, "{}", lock(&control.status));
+    }
+    let action = parse(line).ok_or(io::ErrorKind::InvalidInput)?;
+    let epoch = control.epoch.load(Ordering::SeqCst);
+    let mut service = if action == Action::Lock {
+        control.cancel();
+        lock(service)
+    } else {
+        service.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?
+    };
+    service.apply(action, epoch);
+    let result = writeln!(stream, "{}", lock(&control.status));
+    if result.is_err() {
+        service.close()?;
+    }
+    result
+}
+
+/// # Errors
+/// Refuses a second agent, unsafe paths, or an unavailable signal handler.
+pub fn run<S: Storage + 'static>(storage: S, should_lock: fn() -> bool) -> io::Result<()> {
+    let runtime = ipc::runtime_dir()?;
+    ipc::create_private_dir(&runtime)?;
+    let root = crate::records::data_dir()?.with_file_name("construct-vaults");
+    if root.is_symlink() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    ipc::create_private_dir(&root)?;
+    let guard = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("service.lock"))?;
+    guard.try_lock().map_err(|_| io::ErrorKind::AddrInUse)?;
+    let socket = runtime.join("vault.sock");
+    let listener = listen(&socket)?;
+    let public = ipc::socket_path()?;
+    if UnixStream::connect(&public).is_ok() {
+        return Err(io::ErrorKind::AddrInUse.into());
+    }
+    if public.is_symlink()
+        || public
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_socket())
+    {
+        fs::remove_file(public)?;
+    }
+    let control = Arc::new(Control::default());
+    let mut service = Service {
+        worker: None,
+        vault: Vault::new(root, storage),
+        control: control.clone(),
+    };
+    let _ = service.close();
+    let service = Arc::new(Mutex::new(service));
+    let (requests, view) = (service.clone(), control.clone());
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (requests, view) = (requests.clone(), view.clone());
+            thread::spawn(move || {
+                let _ = handle(stream, &requests, &view);
+            });
+        }
+    });
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate())?;
+        let mut int = signal(SignalKind::interrupt())?;
+        loop {
+            tokio::select! {
+                _=term.recv()=>break,
+                _=int.recv()=>break,
+                ()=tokio::time::sleep(POLL)=>{}
+            }
+            let state = lock(&control.status)["state"].clone();
+            if state == "locked" {
+                continue;
+            }
+            let expire = should_lock();
+            if expire {
+                control.cancel();
+            }
+            if let Ok(mut s) = service.try_lock()
+                && (expire || s.unhealthy())
+            {
+                let _ = s.close();
+            }
+        }
+        control.stopping.store(true, Ordering::SeqCst);
+        control.cancel();
+        let _ = fs::remove_file(socket);
+        lock(&service).close()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn review_cannot_start_a_worker_and_unknown_commands_are_rejected() {
+        for line in [
+            "memory-unlock {}",
+            "memory-unlock {\"space\":\"review\"}",
+            "memory-unlock {\"space\":\"personal\",\"path\":\"/tmp\"}",
+            "memory-lock extra",
+        ] {
+            assert!(parse(line).is_none());
+        }
+        assert_eq!(
+            parse("memory-unlock {\"space\":\"work\"}"),
+            Some(Action::Unlock(Space::Work))
+        );
+    }
+    #[test]
+    fn lock_supersedes_an_outstanding_authentication() {
+        let c = Control::default();
+        assert!(c.current(0));
+        c.cancel();
+        assert!(!c.current(0));
+    }
+}

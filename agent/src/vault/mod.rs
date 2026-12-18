@@ -85,11 +85,14 @@ impl<S: Storage> Vault<S> {
     /// # Errors
     /// One or more volumes remained accessible.
     pub fn recover(&mut self) -> io::Result<()> {
+        let active = self.active;
+        let mut result = self.close();
         for space in Space::ALL {
-            self.storage.close(&self.root, space)?;
+            if Some(space) != active {
+                result = result.and(self.storage.close(&self.root, space));
+            }
         }
-        self.active = None;
-        Ok(())
+        result
     }
 }
 
@@ -112,3 +115,18 @@ pub mod macos;
 
 #[cfg(unix)]
 pub mod queue;
+
+#[cfg(unix)]
+pub mod service;
+#[cfg(unix)]
+pub mod worker;
+
+#[must_use]
+pub(crate) fn worker_mount() -> Option<PathBuf> {
+    WORKER.get().map(|(root, space)| root.join(space.name()))
+}
+
+#[cfg(unix)]
+pub(crate) fn allows(tool: &str) -> bool {
+    worker_root().is_none() || tool == crate::chat::SOURCE
+}

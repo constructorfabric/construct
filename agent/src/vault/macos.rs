@@ -1,14 +1,18 @@
-//! Attach one encrypted APFS sparse bundle. The short-lived native helper
+//! Attach one encrypted APFS sparse bundle. A native helper watches the lease,
 //! performs authentication and supplies the secret directly to hdiutil.
 use super::{Space, Storage};
+use crate::sync::lock;
 use std::fs::{self, Permissions};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-pub struct MacStorage;
+#[derive(Default)]
+pub struct MacStorage(Mutex<Option<(Space, Child)>>);
 
 /// A stale directory, a symlink and an actual mount are different states.
 /// Never detach an arbitrary path or start the worker on the underlying disk.
@@ -25,31 +29,73 @@ fn mounted(root: &Path, mount: &Path) -> io::Result<bool> {
     }
 }
 
-fn authenticate(root: &Path, space: Space) -> io::Result<()> {
-    let helper = std::env::current_exe()?.with_file_name("construct-memory");
-    let mut child = Command::new(helper)
+fn helper(root: &Path, space: Space) -> io::Result<Command> {
+    let path = std::env::current_exe()?.with_file_name("construct-memory");
+    let mut helper = Command::new(path);
+    // Keep the watcher out of the launch agent's process group so that it
+    // can still eject the disk after an abrupt supervisor termination.
+    helper
         .arg(root)
         .arg(space.name())
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(helper)
+}
+
+fn authenticate(root: &Path, space: Space) -> io::Result<Child> {
+    let mut child = helper(root, space)?
+        .arg("open")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(90);
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait()? {
-            return match status.code() {
-                Some(0) => Ok(()),
-                Some(77) => Err(io::Error::new(
+    let mut ready = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut byte = [0];
+        if ready.read_exact(&mut byte).is_ok() {
+            let _ = tx.send(byte[0]);
+        }
+    });
+    match rx.recv_timeout(Duration::from_secs(90)) {
+        Ok(1) => Ok(child),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let _ = child.kill();
+            child.wait()?;
+            Err(io::ErrorKind::TimedOut.into())
+        }
+        _ => {
+            drop(child.stdin.take());
+            if child.wait()?.code() == Some(77) {
+                return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "memory authentication did not succeed",
-                )),
-                _ => Err(io::Error::other("could not open encrypted memory")),
+                ));
+            }
+            Err(io::Error::other("could not open encrypted memory"))
+        }
+    }
+}
+
+fn wait_for_eject(mut child: Child) -> io::Result<()> {
+    drop(child.stdin.take());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other("could not confirm ejection"))
             };
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let _ = child.kill();
-    child.wait()?;
+    // Do not kill an ongoing detach. The image lock prevents reuse, and a
+    // subsequent close can retry when outstanding file handles go away.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Err(io::ErrorKind::TimedOut.into())
 }
 
@@ -65,7 +111,11 @@ impl Storage for MacStorage {
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
             _ => return Err(io::Error::other("unexpected memory image")),
         }
-        authenticate(root, space)?;
+        let mut watcher = lock(&self.0);
+        if watcher.is_some() {
+            return Err(io::Error::other("another memory space is open"));
+        }
+        *watcher = Some((space, authenticate(root, space)?));
         if !mounted(root, &mount)? {
             return Err(io::Error::other("encrypted memory did not mount"));
         }
@@ -80,15 +130,17 @@ impl Storage for MacStorage {
 
     fn close(&self, root: &Path, space: Space) -> io::Result<()> {
         let mount = root.join(space.name());
-        if !mounted(root, &mount)? {
-            return Ok(());
+        let mut watcher = lock(&self.0);
+        if let Some((_, child)) = watcher.take_if(|(active, _)| *active == space) {
+            wait_for_eject(child)?;
+        } else if mounted(root, &mount)?
+            || root
+                .join(format!("{}.sparsebundle", space.name()))
+                .try_exists()?
+        {
+            wait_for_eject(helper(root, space)?.arg("close").spawn()?)?;
         }
-        let status = Command::new("/usr/bin/hdiutil")
-            .args(["detach", "-quiet"])
-            .arg(&mount)
-            .stdin(Stdio::null())
-            .status()?;
-        if !status.success() || mounted(root, &mount)? {
+        if mounted(root, &mount)? {
             return Err(io::Error::other("encrypted memory remains mounted"));
         }
         Ok(())
@@ -106,16 +158,17 @@ mod tests {
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, Permissions::from_mode(0o700)).unwrap();
         let mount = root.join("work");
+        let storage = MacStorage::default();
         for _ in 0..2 {
-            MacStorage.close(&root, Space::Work).unwrap();
+            storage.close(&root, Space::Work).unwrap();
         }
         fs::create_dir(&mount).unwrap();
-        assert!(MacStorage.open(&root, Space::Work).is_err());
-        assert!(MacStorage.close(&root, Space::Work).is_err());
+        assert!(storage.open(&root, Space::Work).is_err());
+        assert!(storage.close(&root, Space::Work).is_err());
         fs::remove_dir(&mount).unwrap();
         std::os::unix::fs::symlink(&root, &mount).unwrap();
-        assert!(MacStorage.open(&root, Space::Work).is_err());
-        assert!(MacStorage.close(&root, Space::Work).is_err());
+        assert!(storage.open(&root, Space::Work).is_err());
+        assert!(storage.close(&root, Space::Work).is_err());
         fs::remove_file(&mount).unwrap();
         fs::remove_dir(&root).unwrap();
     }

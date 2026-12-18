@@ -27,6 +27,10 @@ fn main() -> ExitCode {
         Some("status") => return status(),
         Some("backfill") => return backfill(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("run") => run_in_foreground(),
+        #[cfg(target_os = "macos")]
+        Some("memory-worker") => {
+            construct_agent::vault::worker::initialize().and_then(|()| run_in_foreground())
+        }
         Some("mcp") => return mcp(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
@@ -51,7 +55,17 @@ fn main() -> ExitCode {
 #[cfg(target_os = "macos")]
 fn run_in_foreground() -> std::io::Result<()> {
     // The main thread's stack size, which the agent was written for.
-    let worker = std::thread::Builder::new().stack_size(8 << 20).spawn(run)?;
+    let worker = std::thread::Builder::new().stack_size(8 << 20).spawn(|| {
+        use construct_agent::{mac_signals, vault};
+        if vault::worker_root().is_some() {
+            run()
+        } else {
+            vault::service::run(vault::macos::MacStorage::default(), || {
+                mac_signals::screen_locked_or_off(None)
+                    || mac_signals::idle_seconds().is_some_and(|s| s >= 15 * 60)
+            })
+        }
+    })?;
     construct_agent::mac_signals::run_main_loop_until(|| worker.is_finished());
     worker
         .join()
@@ -1320,7 +1334,13 @@ fn run() -> std::io::Result<()> {
 #[cfg(unix)]
 fn status() -> ExitCode {
     let reply = construct_agent::ipc::socket_path()
-        .and_then(|p| construct_agent::ipc::query_status(&p))
+        .and_then(|p| {
+            let reply = construct_agent::ipc::query_status(&p);
+            #[cfg(target_os = "macos")]
+            let reply = reply
+                .or_else(|_| construct_agent::ipc::query_status(&p.with_file_name("vault.sock")));
+            reply
+        })
         .and_then(|line| running_reply(&line));
     match reply {
         Ok(line) => {
@@ -1389,6 +1409,10 @@ fn mcp(args: &[String]) -> ExitCode {
     // The server of the chat is started with the token the agent wants in each of its commands.
     let token = (set == Set::Chat)
         .then(|| std::env::var(construct_agent::mcp::TOKEN_VAR).unwrap_or_default());
+    // Bind the external MCP server to its first worker, so a switch cannot
+    // silently put the other space's records in the same model context.
+    #[cfg(target_os = "macos")]
+    let bound = std::sync::OnceLock::<std::path::PathBuf>::new();
     let ask = |line: &str| {
         let line = match &token {
             Some(token) => construct_agent::mcp::with_token(line, token),
@@ -1396,6 +1420,11 @@ fn mcp(args: &[String]) -> ExitCode {
         };
         construct_agent::ipc::socket_path()
             .and_then(|path| {
+                #[cfg(target_os = "macos")]
+                let path = {
+                    let target = std::fs::read_link(&path).or_else(|_| path.canonicalize())?;
+                    bound.get_or_init(|| target).clone()
+                };
                 construct_agent::ipc::request_all(&path, &line, std::time::Duration::from_secs(30))
             })
             .map_err(|e| match e.kind() {
