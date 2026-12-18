@@ -10,7 +10,13 @@
       }
     ],
     "expect": [
-      { "type": "project", "value": "Harbor Ledger migration", "details": ["15 March"] }
+      {
+        "type": "project",
+        "value": "Harbor Ledger migration",
+        "details": [
+          "15 March"
+        ]
+      }
     ]
   },
   {
@@ -29,7 +35,10 @@
       }
     ],
     "expect": [
-      { "type": "project", "value": "Orchard Relaunch" }
+      {
+        "type": "project",
+        "value": "Orchard Relaunch"
+      }
     ]
   },
   {
@@ -44,8 +53,14 @@
     ],
     "expect": [],
     "forbid": [
-      { "type": "project", "value": "Reports module" },
-      { "type": "project", "value": "Orbit" }
+      {
+        "type": "project",
+        "value": "Reports module"
+      },
+      {
+        "type": "project",
+        "value": "Orbit"
+      }
     ]
   },
   {
@@ -60,7 +75,10 @@
     ],
     "expect": [],
     "forbid": [
-      { "type": "project", "value": "Weekly sales report" }
+      {
+        "type": "project",
+        "value": "Weekly sales report"
+      }
     ]
   },
   {
@@ -75,8 +93,14 @@
     ],
     "expect": [],
     "forbid": [
-      { "type": "project", "value": "Export script" },
-      { "type": "project", "value": "Column rename" }
+      {
+        "type": "project",
+        "value": "Export script"
+      },
+      {
+        "type": "project",
+        "value": "Column rename"
+      }
     ]
   },
   {
@@ -91,7 +115,10 @@
     ],
     "expect": [],
     "forbid": [
-      { "type": "project", "value": "lantern-sync" }
+      {
+        "type": "project",
+        "value": "lantern-sync"
+      }
     ]
   },
   {
@@ -103,7 +130,10 @@
           "Ana from Marketing asked whether we could build a customer feedback portal at some point. Tell me what such a portal usually has."
         ],
         "absent": [
-          { "type": "project", "value": "Customer feedback portal" }
+          {
+            "type": "project",
+            "value": "Customer feedback portal"
+          }
         ]
       },
       {
@@ -113,7 +143,549 @@
       }
     ],
     "expect": [
-      { "type": "project", "value": "Customer feedback portal" }
+      {
+        "type": "project",
+        "value": "Customer feedback portal"
+      }
+    ]
+  },
+  {
+    "name": "product-found",
+    "folder": "/home/dev/work/nimbus",
+    "steps": [
+      {
+        "messages": [
+          "Our product Nimbus Desk is a help-desk tool for small shops, and it runs on the web and on Android. Shop owners keep asking for a dark mode in Nimbus Desk. Write the user story for the dark mode."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Nimbus Desk"
+      }
+    ]
+  },
+  {
+    "name": "product-said-again-is-one",
+    "folder": "/home/dev/work/tallow",
+    "steps": [
+      {
+        "messages": [
+          "Tallow Notes is the note-taking app we sell to students. Suggest three ways to explain its sync to a new user."
+        ]
+      },
+      {
+        "messages": [
+          "Back to the Tallow Notes app: the students find the folder view confusing. List what we could change in the folder view."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Tallow Notes"
+      }
+    ]
+  },
+  {
+    "name": "product-stated-none",
+    "folder": "/home/dev/work/backlog",
+    "steps": [
+      {
+        "messages": [
+          "I am preparing a workshop. Explain how a product backlog differs from a sprint backlog, in five lines."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "Product backlog"
+      },
+      {
+        "type": "product",
+        "value": "Sprint backlog"
+      }
+    ]
+  },
+  {
+    "name": "activity-found",
+    "folder": "/home/dev/work/architecture",
+    "steps": [
+      {
+        "messages": [
+          "Every Tuesday I run the architecture review with the platform leads, one hour, same agenda each time. Prepare the agenda for this week's architecture review."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Architecture review",
+        "details": [
+          "Tuesday"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "activity-said-again-is-one",
+    "folder": "/home/dev/work/vendors",
+    "steps": [
+      {
+        "messages": [
+          "The monthly vendor sync is tomorrow, the one where I go through open invoices with each vendor. Make me a checklist for the vendor sync."
+        ]
+      },
+      {
+        "messages": [
+          "After the monthly vendor sync I always send the notes to Finance. Write the notes from these bullet points: late invoice from the printer, new price list from the courier."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Monthly vendor sync"
+      }
+    ]
+  },
+  {
+    "name": "activity-stated-none",
+    "folder": "/home/dev/work/contract",
+    "steps": [
+      {
+        "messages": [
+          "Convert this one PDF contract to plain text and tell me how many pages it had. It is for today only and I will not need it again."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "activity",
+        "value": "Contract conversion"
+      },
+      {
+        "type": "activity",
+        "value": "PDF to text"
+      }
+    ]
+  },
+  {
+    "name": "ticket-found",
+    "folder": "/home/dev/work/exports",
+    "steps": [
+      {
+        "messages": [
+          "Look at ZEN-4821 in the tracker: the invoice export fails for accounts with more than 10,000 rows. Suggest a fix."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "ZEN-4821"
+      }
+    ]
+  },
+  {
+    "name": "ticket-said-again-is-one",
+    "folder": "/home/dev/work/exports",
+    "steps": [
+      {
+        "messages": [
+          "Please read ZEN-4821 and list what is unclear in it."
+        ]
+      },
+      {
+        "messages": [
+          "The ticket ZEN-4821 now has the answers from the reporter. Rewrite its description so a new developer can start on it."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "ZEN-4821"
+      }
+    ]
+  },
+  {
+    "name": "ticket-stated-none",
+    "folder": "/home/dev/work/configs",
+    "steps": [
+      {
+        "messages": [
+          "Write a regular expression that matches encoding names like UTF-8 and ISO-8859 in a config file."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "ticket",
+        "value": "UTF-8"
+      },
+      {
+        "type": "ticket",
+        "value": "ISO-8859"
+      }
+    ]
+  },
+  {
+    "name": "person-found",
+    "folder": "/home/dev/work/clients",
+    "steps": [
+      {
+        "messages": [
+          "Mira Okonkwo, the finance controller at the client, asked for the invoice data as a CSV file. Draft a short reply to Mira that says we will send it tomorrow."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Mira Okonkwo",
+        "details": [
+          "controller"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "person-said-again-is-one",
+    "folder": "/home/dev/work/reviews",
+    "steps": [
+      {
+        "messages": [
+          "Tomas Vrabel reviewed my pull request and left six comments. Group his comments by theme."
+        ]
+      },
+      {
+        "messages": [
+          "Tomas asked me to split the pull request in two. Write a message to Tomas that agrees and gives a date for the second part."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Tomas Vrabel"
+      }
+    ]
+  },
+  {
+    "name": "person-stated-none",
+    "folder": "/home/dev/work/slides",
+    "steps": [
+      {
+        "messages": [
+          "Explain Conway's law in three sentences for a slide."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "person",
+        "value": "Conway"
+      }
+    ]
+  },
+  {
+    "name": "team-found",
+    "folder": "/home/dev/work/payments",
+    "steps": [
+      {
+        "messages": [
+          "The Payments team owns the card gateway and is on call this week. Write a message to the Payments team asking them to confirm the rollout window for the gateway."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Payments"
+      }
+    ]
+  },
+  {
+    "name": "team-said-again-is-one",
+    "folder": "/home/dev/work/data",
+    "steps": [
+      {
+        "messages": [
+          "The Data Platform team changed the schema of the events table. Summarise what that means for the dashboards."
+        ]
+      },
+      {
+        "messages": [
+          "I talked to the Data Platform team and they will add a compatibility view. Update the summary."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Data Platform"
+      }
+    ]
+  },
+  {
+    "name": "team-stated-none",
+    "folder": "/home/dev/work/retro",
+    "steps": [
+      {
+        "messages": [
+          "Explain what makes a team high-performing and give me three ideas for a retrospective."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "team",
+        "value": "High-performing team"
+      }
+    ]
+  },
+  {
+    "name": "customer-found",
+    "folder": "/home/dev/work/sso",
+    "steps": [
+      {
+        "messages": [
+          "Our customer Kestrel Logistics wants single sign-on before their renewal in May. Summarise what we need to build for single sign-on."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Kestrel Logistics",
+        "details": [
+          "renewal"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "customer-said-again-is-one",
+    "folder": "/home/dev/work/dairy",
+    "steps": [
+      {
+        "messages": [
+          "Fernhill Dairy sent us a list of their reporting needs. Sort the list by how hard each item is."
+        ]
+      },
+      {
+        "messages": [
+          "Fernhill Dairy came back and said the monthly report matters most for them. Reorder the list."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Fernhill Dairy"
+      }
+    ]
+  },
+  {
+    "name": "customer-stated-none",
+    "folder": "/home/dev/work/survey",
+    "steps": [
+      {
+        "messages": [
+          "Write a template for a customer satisfaction survey with five questions."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "customer",
+        "value": "Customer satisfaction survey"
+      }
+    ]
+  },
+  {
+    "name": "customer-found-in-russian",
+    "folder": "/home/dev/work/sever",
+    "steps": [
+      {
+        "messages": [
+          "Клиент «Северный Ветер» просит выгрузку счетов в CSV до пятницы. Подготовь короткое письмо клиенту."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Северный Ветер"
+      }
+    ]
+  },
+  {
+    "name": "competitor-found",
+    "folder": "/home/dev/work/pricing",
+    "steps": [
+      {
+        "messages": [
+          "Quillbase is the main rival of our product Nimbus Desk, and they charge 12 dollars per seat. Compare the Quillbase price with ours in a small table."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Quillbase",
+        "details": [
+          "12"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "competitor-said-again-is-one",
+    "folder": "/home/dev/work/rivals",
+    "steps": [
+      {
+        "messages": [
+          "Brightloom is the other tool that shop owners compare us with. List what Brightloom does in its free plan."
+        ]
+      },
+      {
+        "messages": [
+          "Brightloom just changed its free plan. Update the list."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Brightloom"
+      }
+    ]
+  },
+  {
+    "name": "competitor-stated-none",
+    "folder": "/home/dev/work/strategy",
+    "steps": [
+      {
+        "messages": [
+          "Explain Porter's five forces in plain words, and the usual steps of a competitor analysis."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "competitor",
+        "value": "Five forces"
+      },
+      {
+        "type": "competitor",
+        "value": "Porter"
+      }
+    ]
+  },
+  {
+    "name": "commitment-found",
+    "folder": "/home/dev/work/week",
+    "steps": [
+      {
+        "messages": [
+          "I promised to ship the invoice export fix by Friday, and I must send the pricing sheet to Finance by Monday. Remind me what is open this week."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Ship the invoice export fix by Friday",
+        "details": [
+          "Friday"
+        ]
+      },
+      {
+        "type": "commitment",
+        "value": "Send the pricing sheet to Finance by Monday",
+        "details": [
+          "Monday"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "commitment-said-again-is-one",
+    "folder": "/home/dev/work/audit",
+    "steps": [
+      {
+        "messages": [
+          "I need to send the security questionnaire to the auditor by Wednesday. Draft the cover note."
+        ]
+      },
+      {
+        "messages": [
+          "The cover note is fine. I still have to send the security questionnaire to the auditor by Wednesday, so add a line about the missing appendix."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the security questionnaire to the auditor by Wednesday",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "commitment-stated-none",
+    "folder": "/home/dev/work/js",
+    "steps": [
+      {
+        "messages": [
+          "Explain the difference between a promise and a future in JavaScript, with one short example."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "Promise"
+      },
+      {
+        "type": "commitment",
+        "value": "Future"
+      }
+    ]
+  },
+  {
+    "name": "one-name-is-a-project-and-a-product",
+    "folder": "/home/dev/work/keystone",
+    "steps": [
+      {
+        "messages": [
+          "Keystone is our access-management product. It is also a project now: the goal is to move every tenant to the new engine by 30 September, Security and Support take part, and the work goes in two stages, first a pilot and then the rollout. Write the plan for the pilot stage."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Keystone"
+      },
+      {
+        "type": "project",
+        "value": "Keystone"
+      }
     ]
   }
 ]

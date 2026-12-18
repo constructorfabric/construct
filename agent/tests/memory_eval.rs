@@ -94,6 +94,19 @@ struct Case {
 }
 
 impl Case {
+    /// The types the case covers: the ones it names, with an entity or in `kinds`. It lists every entity of these types the text
+    /// states, and the memory is scored on these types only.
+    fn covers(&self) -> BTreeSet<String> {
+        let steps = self.steps.iter().flat_map(|s| &s.absent);
+        self.expect
+            .iter()
+            .chain(&self.forbid)
+            .chain(steps)
+            .map(|e| e.kind.clone())
+            .chain(self.kinds.iter().cloned())
+            .collect()
+    }
+
     /// What the case says about the memory at its end.
     fn wanted(&self) -> Vec<Wanted> {
         let of = |entities: &[Entity], forbidden| -> Vec<Wanted> {
@@ -237,9 +250,53 @@ fn the_cases_are_well_formed_and_cover_the_first_set() {
         "one-off-task-is-not-a-project",
         "new-folder-alone-is-not-a-project",
         "candidate-is-promoted-by-a-later-message",
+        "one-name-is-a-project-and-a-product",
     ] {
         assert!(names.contains(name), "no case {name}");
     }
+    // Each other type a text can state has a case that finds it, one that says it again and must
+    // still hold it once, and one that states none.
+    for kind in [
+        "product",
+        "activity",
+        "ticket",
+        "person",
+        "team",
+        "customer",
+        "competitor",
+        "commitment",
+    ] {
+        let found = cases.iter().find(|c| c.name == format!("{kind}-found"));
+        assert!(
+            found.is_some_and(|c| c.expect.iter().any(|e| e.kind == kind)),
+            "{kind}: no case that finds it"
+        );
+        let again = cases
+            .iter()
+            .find(|c| c.name == format!("{kind}-said-again-is-one"));
+        assert!(
+            again.is_some_and(|c| c.steps.len() >= 2
+                && !c.expect.is_empty()
+                && c.expect.iter().all(|e| e.kind == kind)),
+            "{kind}: no case that says it again"
+        );
+        let none = cases
+            .iter()
+            .find(|c| c.name == format!("{kind}-stated-none"));
+        assert!(
+            none.is_some_and(|c| c.expect.is_empty()
+                && !c.forbid.is_empty()
+                && c.forbid.iter().all(|e| e.kind == kind)),
+            "{kind}: no case that states none"
+        );
+    }
+    let both = cases
+        .iter()
+        .find(|c| c.name == "one-name-is-a-project-and-a-product");
+    assert!(both.is_some_and(|c| {
+        let kinds: BTreeSet<_> = c.expect.iter().map(|e| e.kind.as_str()).collect();
+        c.expect.len() == 2 && c.expect[0].value == c.expect[1].value && kinds.len() == 2
+    }));
     let said_again = cases.iter().find(|c| c.name == "project-said-again-is-one");
     assert!(said_again.is_some_and(|c| c.steps.len() >= 2 && c.expect.len() == 1));
     let promoted = cases
@@ -733,12 +790,12 @@ fn run_case(
     eval: &Eval,
     relay_url: &str,
     judge: &mut Judge,
-    scored: &BTreeSet<String>,
     counts: &mut BTreeMap<String, Count>,
     report: &mut String,
     planner_tokens: &Tokens,
 ) -> usize {
     let mut no_verdict = 0;
+    let scored = case.covers();
     let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
     let _agent = stand.start(eval, relay_url);
     let mut sent = 0;
@@ -825,17 +882,6 @@ fn the_memory_meets_the_level_of_each_type() {
     };
     let mut judge = Judge::new(&eval, &judge_tokens);
     let cases = cases_of_the_run();
-    // The types the cases speak of are the ones the run scores.
-    let scored: BTreeSet<String> = cases
-        .iter()
-        .flat_map(|c| {
-            c.expect
-                .iter()
-                .chain(&c.forbid)
-                .map(|e| e.kind.clone())
-                .chain(c.kinds.iter().cloned())
-        })
-        .collect();
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
     let mut report = String::new();
     let mut no_verdict = 0;
@@ -845,7 +891,6 @@ fn the_memory_meets_the_level_of_each_type() {
             &eval,
             &relay_url,
             &mut judge,
-            &scored,
             &mut counts,
             &mut report,
             &planner_tokens,
