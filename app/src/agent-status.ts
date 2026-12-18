@@ -41,6 +41,26 @@ function isModelState(value: unknown): value is ModelState {
   return modelStates.some((state) => state === value);
 }
 
+/** Whether the cap on the background work's spending is off, not reached, or reached. */
+export type SpendCapState = 'off' | 'under' | 'reached';
+
+const spendCapStates: readonly SpendCapState[] = ['off', 'under', 'reached'];
+
+function isSpendCapState(value: unknown): value is SpendCapState {
+  return spendCapStates.some((state) => state === value);
+}
+
+/** The `spend_cap` field of the status answer: the cap, what the last hour cost, and when it frees. */
+export interface SpendCap {
+  readonly state: SpendCapState;
+  /** Dollars an hour; 0 is no cap. */
+  readonly capUsdPerHour: number;
+  /** What the agent's calls on Claude Code cost in the last hour, in dollars. */
+  readonly spentUsd: number;
+  /** When the spend falls under the cap, in milliseconds since the epoch; only while it is reached. */
+  readonly freesAt?: number;
+}
+
 /** The state of a part the agent runs: its database or the Construct gear. */
 export type PartState = 'ready' | 'starting' | 'failed';
 
@@ -111,6 +131,8 @@ export type AgentStatus =
       readonly chat?: ChatHarness;
       /** Whether the person's own model is set; absent from an older agent. */
       readonly modelState?: ModelState;
+      /** The cap on the background work's spending; absent from an older agent. */
+      readonly spendCap?: SpendCap;
       /** Absent when the agent does not tell it, or tells it in a way the window does not know. */
       readonly database?: Part;
       readonly construct?: Part;
@@ -177,6 +199,7 @@ export function parseStatusReply(line: string): AgentStatus {
   const grants = 'screen' in reply ? parseGrants(reply.screen) : undefined;
   const screen = 'screen' in reply ? parseScreen(reply.screen) : undefined;
   const connectors = 'connectors' in reply ? parseConnectors(reply.connectors) : undefined;
+  const spendCap = 'spend_cap' in reply ? parseSpendCap(reply.spend_cap) : undefined;
   return {
     state: 'running',
     version: reply.version,
@@ -187,11 +210,34 @@ export function parseStatusReply(line: string): AgentStatus {
     ...('model_state' in reply && isModelState(reply.model_state)
       ? { modelState: reply.model_state }
       : {}),
+    ...(spendCap === undefined ? {} : { spendCap }),
     ...(database === undefined ? {} : { database }),
     ...(construct === undefined ? {} : { construct }),
     ...(grants === undefined ? {} : { grants }),
     ...(screen === undefined ? {} : { screen }),
     ...(connectors === undefined ? {} : { connectors }),
+  };
+}
+
+/**
+ * The `spend_cap` field. One the window does not know (another shape, another state, an amount that
+ * is no number) is skipped, as the rest of the status still shows.
+ */
+export function parseSpendCap(value: unknown): SpendCap | undefined {
+  if (
+    !isRecord(value) ||
+    !isSpendCapState(value.state) ||
+    !isCount(value.cap_usd_per_hour) ||
+    !isCount(value.spent_usd)
+  ) {
+    return undefined;
+  }
+  const freesAt = typeof value.frees_at === 'string' ? Date.parse(value.frees_at) : Number.NaN;
+  return {
+    state: value.state,
+    capUsdPerHour: value.cap_usd_per_hour,
+    spentUsd: value.spent_usd,
+    ...(value.state === 'reached' && !Number.isNaN(freesAt) ? { freesAt } : {}),
   };
 }
 

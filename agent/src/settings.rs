@@ -185,7 +185,49 @@ fn lenient_models<'de, D: serde::Deserializer<'de>>(d: D) -> Result<FlowModels, 
         .collect())
 }
 
-/// The chat's settings, and the Claude Code model of each flow of the agent.
+/// What the agent's own calls on Claude Code may cost in an hour, in dollars: a finite number, 0 or
+/// more. 0 is no cap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "f64", into = "f64")]
+struct SpendCap(f64);
+
+// The number is finite, so it equals itself.
+impl Eq for SpendCap {}
+
+impl TryFrom<f64> for SpendCap {
+    type Error = &'static str;
+
+    fn try_from(dollars: f64) -> Result<Self, Self::Error> {
+        if dollars.is_finite() && dollars >= 0.0 {
+            Ok(Self(dollars))
+        } else {
+            Err("the spend cap is not a number of dollars, 0 or more")
+        }
+    }
+}
+
+impl From<SpendCap> for f64 {
+    fn from(cap: SpendCap) -> Self {
+        cap.0
+    }
+}
+
+impl SpendCap {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // the signature `skip_serializing_if` wants
+    fn is_off(&self) -> bool {
+        self.0 == 0.0
+    }
+}
+
+/// The cap as the file holds it: a value that is no number of dollars, 0 or more, reads as no cap,
+/// so the file stays readable.
+fn lenient_spend_cap<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SpendCap, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// The chat's settings, the Claude Code model of each flow of the agent, and the cap on what the
+/// agent's background work may spend on Claude Code.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Chat {
@@ -196,6 +238,11 @@ struct Chat {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     models: FlowModels,
+    #[serde(
+        deserialize_with = "lenient_spend_cap",
+        skip_serializing_if = "SpendCap::is_off"
+    )]
+    spend_cap_usd_per_hour: SpendCap,
 }
 
 impl Chat {
@@ -450,6 +497,8 @@ struct ChatUpdate {
     harness: Option<Harness>,
     /// The flows whose model changes; the others keep theirs.
     models: Option<FlowModels>,
+    /// Dollars per hour; 0 takes the cap off.
+    spend_cap_usd_per_hour: Option<SpendCap>,
 }
 
 #[derive(Default, Deserialize)]
@@ -634,6 +683,9 @@ fn merged(data: &Data, update: Update, seen: &Seen) -> Result<Data, Error> {
         if let Some(harness) = chat.harness {
             next.chat.harness = harness;
         }
+        if let Some(cap) = chat.spend_cap_usd_per_hour {
+            next.chat.spend_cap_usd_per_hour = cap;
+        }
         // The file keeps only the choices that differ from the defaults, so a flow set back to its
         // default follows a later change of that default.
         for (flow, model) in chat.models.unwrap_or_default() {
@@ -804,6 +856,13 @@ impl Settings {
     #[must_use]
     pub fn claude_model(&self, flow: Flow) -> ClaudeModelName {
         self.lock().chat.model_of(flow)
+    }
+
+    /// What the background work may spend on Claude Code in an hour, in dollars; 0 is no cap. Read
+    /// for every pass, so a change applies to the next one.
+    #[must_use]
+    pub fn spend_cap(&self) -> f64 {
+        self.lock().chat.spend_cap_usd_per_hour.into()
     }
 
     #[must_use]
@@ -1031,6 +1090,7 @@ impl Settings {
             },
             "chat": {
                 "harness": data.chat.harness.as_str(),
+                "spend_cap_usd_per_hour": f64::from(data.chat.spend_cap_usd_per_hour),
                 // The Claude Code model of every flow, in the order Settings shows them.
                 "models": Flow::ALL.map(|flow| {
                     let default = flow.default_model();
@@ -1624,6 +1684,72 @@ mod tests {
             let again = Settings::open(&dir).unwrap();
             assert_eq!(models(&again), all("sonnet", "haiku"), "{odd}");
             assert!(again.collection().enabled, "{odd}");
+            assert!(!dir.join("settings.json.corrupt").exists(), "{odd}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_spend_cap_is_none_until_set_and_is_kept_and_a_value_that_is_no_dollars_is_refused() {
+        let dir = scratch("spend-cap");
+        let s = Settings::open(&dir).unwrap();
+        let in_answer = |s: &Settings| {
+            let v: serde_json::Value = serde_json::from_str(&s.get_response()).unwrap();
+            v["chat"]["spend_cap_usd_per_hour"].clone()
+        };
+        let in_file = || {
+            let file: serde_json::Value =
+                serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
+            file["chat"]["spend_cap_usd_per_hour"].clone()
+        };
+        let cap_is = |s: &Settings, dollars: f64| {
+            assert!((s.spend_cap() - dollars).abs() < 1e-9, "{dollars}");
+        };
+        cap_is(&s, 0.0);
+        assert_eq!(in_answer(&s), serde_json::json!(0.0));
+
+        let reader = s.clone();
+        s.apply(update(r#"{"chat":{"spend_cap_usd_per_hour":2.5}}"#))
+            .unwrap();
+        cap_is(&reader, 2.5);
+        assert_eq!(in_answer(&s), serde_json::json!(2.5));
+        // Another change of the chat leaves it, and a restart reads it.
+        s.apply(update(r#"{"chat":{"harness":"claude-code"}}"#))
+            .unwrap();
+        cap_is(&Settings::open(&dir).unwrap(), 2.5);
+        s.apply(update(r#"{"chat":{"spend_cap_usd_per_hour":3}}"#))
+            .unwrap();
+        cap_is(&s, 3.0);
+
+        // A value that is no number of dollars, 0 or more, is refused and changes nothing.
+        for odd in ["-0.5", r#""5""#, "true", "[1]", "1e999"] {
+            let line = format!(r#"{{"chat":{{"spend_cap_usd_per_hour":{odd}}}}}"#);
+            assert_eq!(
+                Update::parse(&line).unwrap_err(),
+                Error::InvalidRequest,
+                "{odd}"
+            );
+        }
+        cap_is(&s, 3.0);
+
+        // 0 takes the cap off, and the file holds none.
+        s.apply(update(r#"{"chat":{"spend_cap_usd_per_hour":0}}"#))
+            .unwrap();
+        cap_is(&s, 0.0);
+        assert!(in_file().is_null());
+
+        // In the file such a value reads as no cap and the rest is read.
+        for odd in ["-3", r#""5""#, "null", "[1]"] {
+            fs::write(
+                dir.join(FILE_NAME),
+                format!(
+                    r#"{{"version":1,"chat":{{"harness":"claude-code","spend_cap_usd_per_hour":{odd}}}}}"#
+                ),
+            )
+            .unwrap();
+            let again = Settings::open(&dir).unwrap();
+            cap_is(&again, 0.0);
+            assert_eq!(again.harness(), Harness::ClaudeCode, "{odd}");
             assert!(!dir.join("settings.json.corrupt").exists(), "{odd}");
         }
         let _ = fs::remove_dir_all(dir);

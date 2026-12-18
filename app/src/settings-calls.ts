@@ -5,6 +5,7 @@ import {
   harnessSetLine,
   parseFlowModelInput,
   parseHarness,
+  parseSpendCapInput,
   parseCollectionAnswer,
   parseCollectionInput,
   parseModelInput,
@@ -16,6 +17,7 @@ import {
   settingsGetLine,
   settingsSetLine,
   settingsTestLine,
+  spendCapSetLine,
 } from './agent-settings';
 import { claudeCodeCheckLine, parseClaudeCodeReply } from './claude-code-protocol';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
@@ -137,6 +139,7 @@ export interface SettingsHandlers {
   readonly saveReads: (value: unknown) => Promise<SettingsResult>;
   readonly saveHarness: (value: unknown) => Promise<SettingsResult>;
   readonly saveFlowModel: (value: unknown) => Promise<SettingsResult>;
+  readonly saveSpendCap: (value: unknown) => Promise<SettingsResult>;
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly answerCollection: (value: unknown) => Promise<SettingsResult>;
 }
@@ -204,6 +207,13 @@ export function createSettingsHandlers(
         return { ok: false, error: invalidInput };
       }
       return settingsCall(where, flowModelSetLine(input));
+    },
+    saveSpendCap: async (value) => {
+      const dollars = parseSpendCapInput(value);
+      if (dollars === null) {
+        return { ok: false, error: invalidInput };
+      }
+      return settingsCall(where, spendCapSetLine(dollars));
     },
     checkClaudeCode: async () => {
       try {

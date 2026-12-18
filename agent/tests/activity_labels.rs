@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use connectors::{Author, Record, Role, Turn};
@@ -20,9 +21,14 @@ use construct_agent::activity::rules::{
 };
 use construct_agent::records::{FileSink, Sink};
 use construct_agent::settings::{Settings, Update};
+use construct_agent::spend::{Spend, WINDOW};
 use construct_agent::workspace::Workspace;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+
+mod common;
+
+use common::step_clock::StepClock;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -288,6 +294,48 @@ async fn a_session_labelled_already_is_not_asked_again() {
     let again = rig.labeller(model.clone()).pass(now()).await;
     assert_eq!(again, Outcome::default());
     assert_eq!(model.users().len(), 2);
+}
+
+/// A labeller of a rig with one session to label, and the record of a spend of `dollars` dollars in
+/// the last hour that it is held by, with the clock that tells its time.
+fn labeller_with_spend(
+    rig: &mut Rig,
+    model: &Arc<Fake>,
+    dollars: f64,
+) -> (Labeller, Arc<StepClock>) {
+    rig.say(
+        "plan",
+        "2026-11-11T09:00:00Z",
+        Author::Person,
+        "prepare the weekly review",
+    );
+    let clock = Arc::new(StepClock(Mutex::new(SystemTime::UNIX_EPOCH + WINDOW)));
+    let spend = Spend::with_clock(clock.clone());
+    spend.add(dollars);
+    (rig.labeller(model.clone()).with_spend(spend), clock)
+}
+
+#[tokio::test]
+async fn a_pass_labels_nothing_over_the_cap_and_labels_once_the_hour_has_freed_it() {
+    let mut rig = Rig::new();
+    rig.settings
+        .apply(Update::parse(r#"{"chat":{"spend_cap_usd_per_hour":1.5}}"#).unwrap())
+        .unwrap();
+    let model = Arc::new(Fake::default());
+    let (mut labeller, clock) = labeller_with_spend(&mut rig, &model, 1.5);
+    assert_eq!(labeller.pass(now()).await, Outcome::default());
+    assert!(model.users().is_empty(), "a pass asked over the cap");
+    clock.advance(WINDOW);
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
+    assert_eq!(model.users().len(), 1);
+}
+
+#[tokio::test]
+async fn with_no_cap_set_a_pass_labels_however_much_was_spent() {
+    let mut rig = Rig::new();
+    let model = Arc::new(Fake::default());
+    let (mut labeller, _clock) = labeller_with_spend(&mut rig, &model, 500.0);
+    assert_eq!(labeller.pass(now()).await.labelled, 1);
 }
 
 #[tokio::test]

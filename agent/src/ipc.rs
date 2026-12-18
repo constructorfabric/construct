@@ -11,7 +11,9 @@
 //! `claude-code` harness chosen (the `chat.harness` setting) it
 //! answers one line for Claude Code instead, without tokens (see `claude_code`): `result` is
 //! `works`, `not installed`, `not signed in` or `does not start`. `status` has a `chat` object
-//! with the `harness` and a `label` such as `Claude Code (Max)`. With the suggester on, `status`
+//! with the `harness` and a `label` such as `Claude Code (Max)`, and a `spend_cap` object: `state`
+//! (`off`, `under` or `reached`), `cap_usd_per_hour`, `spent_usd` in the last hour and, while the
+//! cap is reached, `frees_at` (see `spend`). With the suggester on, `status`
 //! has a `suggestions` object: what the last passes did, as counts and times (see
 //! `suggest::Suggester::status`).
 //! `backfill [JSON object]` sends the prompts of the past to Construct (see `manage`).
@@ -92,6 +94,7 @@ pub fn status_response(
     connectors: &serde_json::Value,
     model: &str,
     model_state: &str,
+    spend_cap: &serde_json::Value,
     chat: &serde_json::Value,
     service_registered: Option<bool>,
     facts: Option<serde_json::Value>,
@@ -108,6 +111,7 @@ pub fn status_response(
         "connectors": connectors,
         "model": model,
         "model_state": model_state,
+        "spend_cap": spend_cap,
         "chat": chat,
     });
     if let Some(facts) = facts {
@@ -972,6 +976,11 @@ mod unix {
         );
         match (command, settings) {
             ("status", _) if argument.is_empty() => {
+                let spend_cap = shared
+                    .model
+                    .spend()
+                    .check(settings.map_or(0.0, Settings::spend_cap))
+                    .to_json();
                 let (model_name, chat) = chat_status(
                     settings.map(Settings::harness),
                     model_name,
@@ -985,6 +994,7 @@ mod unix {
                     &shared.connectors.to_json(),
                     &model_name,
                     model_state.as_str(),
+                    &spend_cap,
                     &chat,
                     (shared.service)(),
                     shared.manage.map(Manager::status),
@@ -1467,6 +1477,7 @@ mod tests {
             &serde_json::json!({}),
             "not set",
             "not_configured",
+            &serde_json::json!({ "state": "off" }),
             &serde_json::json!({ "harness": "model" }),
             None,
             None,
@@ -1494,6 +1505,7 @@ mod tests {
             &serde_json::json!({}),
             "m",
             "configured",
+            &serde_json::json!({ "state": "off" }),
             &serde_json::json!({ "harness": "model" }),
             Some(true),
             None,

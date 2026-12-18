@@ -117,6 +117,8 @@ pub mod session_notes;
 #[cfg(unix)]
 pub mod settings;
 #[cfg(unix)]
+pub mod spend;
+#[cfg(unix)]
 pub mod suggest;
 mod sync;
 pub mod window_walk;

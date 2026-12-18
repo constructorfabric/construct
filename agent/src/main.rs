@@ -406,12 +406,14 @@ fn run() -> std::io::Result<()> {
         .zip(screen_texts.as_ref())
         .zip(sent_records.as_ref())
         .map(|((settings, texts), sent)| {
-            construct_agent::screen_records::ScreenRecords::new(
+            let records = construct_agent::screen_records::ScreenRecords::new(
                 settings.clone(),
                 texts.clone(),
                 sent.clone(),
                 link.clone(),
-            )
+            );
+            records.set_spend(model_state.spend().clone());
+            records
         });
     let (records_observer, records_alive) = match records
         .as_ref()
@@ -1015,6 +1017,7 @@ fn open_suggest(
         claude_dir: construct_agent::rules_files::Roots::from_env().map(|r| r.claude),
         generic_folder: std::env::home_dir(),
     });
+    suggest.set_spend(model.spend().clone());
     handle.spawn(suggest.clone().run());
     Some(suggest)
 }
@@ -1255,6 +1258,7 @@ async fn start_activity(
                                 settings.clone(),
                                 std::sync::Arc::new(gateway),
                             )
+                            .with_spend(state.spend().clone())
                             .with_feed(feed.clone())
                             .with_profile(std::sync::Arc::new(
                                 construct_agent::activity::label::HostProfile::new(link),
