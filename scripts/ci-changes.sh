@@ -25,6 +25,7 @@ else
       docs/* | mobile/* | .cf-studio/* | README.md | AGENTS.md | CLAUDE.md) ;;
       .github/workflows/mobile.yml | .github/workflows/mobile-release.yml) ;;
       .github/workflows/release.yml | .github/workflows/feedback-server-image.yml) ;;
+      .github/workflows/memory-check.yml) ;;
       app/native/* | app/package.json | app/package-lock.json) app=true passkeys=true ;;
       app/*) app=true ;;
       # Built into the agent (pgvector) and bundled with the agent and the app (the tools).
