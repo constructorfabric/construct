@@ -4,8 +4,10 @@
 //!
 //! The REST interface listens on `127.0.0.1` on a port the agent picks, and every call needs
 //! the token the agent keeps in a user-only file. The app learns the port and the token from
-//! `connection.json` in the runtime directory. Graph storage uses the agent's PostgreSQL on
-//! its Unix socket; Construct's own tables are a `SQLite` file in the data directory.
+//! `connection.json` in the runtime directory. A second token, made at every start and kept in
+//! memory only, is the window-reader connector's, which sends the window texts as records.
+//! Graph storage uses the agent's PostgreSQL on its Unix socket; Construct's own tables are a
+//! `SQLite` file in the data directory.
 
 // The gears are found through `inventory`: linking their crates is what registers them.
 use api_gateway as _;
@@ -35,7 +37,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use toolkit::bootstrap::AppConfig;
 use toolkit::runtime::{ClientRegistration, DbOptions, RunOptions, ShutdownOptions};
-use toolkit_security::constants::DEFAULT_SUBJECT_ID;
+use toolkit_security::constants::{DEFAULT_SUBJECT_ID, DEFAULT_TENANT_ID};
 
 use crate::database::{Paths as DatabasePaths, SOCKET_PORT, SUPERUSER};
 use crate::ipc::{absolute_env_path, create_private_dir, runtime_dir};
@@ -54,6 +56,8 @@ const FILE_MODE: u32 = 0o600;
 const TOKEN_BYTES: usize = 32;
 /// The service account Construct runs its profile reads and writes as. It is not a person.
 const PROCESSING_IDENTITY: &str = "22222222-0000-4000-8000-000000000001";
+/// The connector the agent sends window texts as; not a person.
+const WINDOW_READER_IDENTITY: &str = "22222222-0000-4000-8000-000000000002";
 /// The tokens the planner may use on one prompt, over all its rounds, every prompt token counted,
 /// read from the cache or not; the same on Claude Code and on My model. Every round sends the whole
 /// profile, so the gear's default of 32 000 drops almost every prompt once a profile has grown, and
@@ -131,9 +135,21 @@ impl Paths {
 pub struct Connection {
     pub port: u16,
     pub token: String,
+    /// The token of the window-reader connector, which sends records. It is made when the host
+    /// starts and is never written to a file.
+    pub connector_token: String,
 }
 
 impl Connection {
+    /// The URL a connector sends a record to, for the host's one tenant.
+    #[must_use]
+    pub fn records_url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/construct/v1/records?tenant={DEFAULT_TENANT_ID}",
+            self.port
+        )
+    }
+
     /// The URL of the profile read of the static identity.
     #[must_use]
     pub fn profile_url(&self) -> String {
@@ -207,12 +223,14 @@ impl Host {
         remove_if_present(&connection_file)?;
         create_private_dir(&paths.home_dir)?;
         let token = read_or_create_token(&paths.token_file())?;
+        let connector_token = generate_token()?;
         let port = free_loopback_port()?;
         let config = build_config(
             &paths.home_dir,
             &database.socket_dir,
             port,
             &token,
+            &connector_token,
             model.is_some(),
         )?;
         let figment = Figment::new().merge(Serialized::defaults(&config));
@@ -238,7 +256,11 @@ impl Host {
         let mut task = tokio::spawn(toolkit::runtime::run(options));
         // Any other way out of this function (a panic, an early return) still stops the host.
         let guard = cancel.clone().drop_guard();
-        let connection = Connection { port, token };
+        let connection = Connection {
+            port,
+            token,
+            connector_token,
+        };
 
         let ready = tokio::select! {
             res = &mut task => {
@@ -333,9 +355,10 @@ fn log_gear_warnings() {
 
 /// The toolkit configuration of the host, built in memory.
 ///
-/// The token goes into the static authn plugin as a literal: the plugin expands `${NAME}`
+/// The tokens go into the static authn plugin as literals: the plugin expands `${NAME}`
 /// from the environment only for values that contain it, and the agent does not change
-/// its own environment.
+/// its own environment. `token` is the person's; `connector_token` is the window-reader
+/// connector's.
 ///
 /// # Errors
 /// Fails when the toolkit refuses the configuration.
@@ -344,6 +367,7 @@ pub fn build_config(
     socket_dir: &Path,
     port: u16,
     token: &str,
+    connector_token: &str,
     with_model: bool,
 ) -> anyhow::Result<AppConfig> {
     let mut value = json!({
@@ -382,7 +406,10 @@ pub fn build_config(
                 "vendor": "constructorfabric",
                 "priority": 100,
                 "mode": "static_tokens",
-                "tokens": [ { "token": token, "identity": {} } ],
+                "tokens": [
+                    { "token": token, "identity": {} },
+                    { "token": connector_token, "identity": { "subject_id": WINDOW_READER_IDENTITY } },
+                ],
             } },
             "static-authz-plugin": { "config": { "vendor": "constructorfabric", "priority": 100 } },
             // The gear's deletion job, which runs an erasure and removes what is past retention,
@@ -509,6 +536,18 @@ pub(crate) fn loopback_agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+/// Whether a failed call never reached the host: nothing listens on its port.
+pub(crate) fn no_connection(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => true,
+        ureq::Error::Io(e) => matches!(
+            e.kind(),
+            io::ErrorKind::ConnectionRefused | io::ErrorKind::AddrNotAvailable
+        ),
+        _ => false,
+    }
+}
+
 /// The HTTP status of the host's answer to an authenticated profile read of the static
 /// identity, or `None` while the host does not answer.
 async fn profile_status(connection: &Connection) -> Option<u16> {
@@ -607,6 +646,7 @@ mod tests {
             Path::new("/run/construct/pg"),
             4321,
             &"ab".repeat(32),
+            &"cd".repeat(32),
             false,
         )
         .unwrap();
@@ -624,6 +664,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_connector_token_is_a_second_identity_that_is_not_the_person() {
+        let config = build_config(
+            Path::new("/data/host"),
+            Path::new("/run/construct/pg"),
+            4321,
+            &"ab".repeat(32),
+            &"cd".repeat(32),
+            false,
+        )
+        .unwrap();
+        let tokens = &config.gears["static-authn-plugin"]["config"]["tokens"];
+        assert_eq!(tokens[0]["token"], "ab".repeat(32));
+        assert_eq!(tokens[0]["identity"], json!({}));
+        assert_eq!(tokens[1]["token"], "cd".repeat(32));
+        assert_eq!(tokens[1]["identity"]["subject_id"], WINDOW_READER_IDENTITY);
+        assert_ne!(WINDOW_READER_IDENTITY, PROCESSING_IDENTITY);
+        assert_ne!(WINDOW_READER_IDENTITY, DEFAULT_SUBJECT_ID.to_string());
+    }
+
     #[tokio::test]
     async fn a_host_that_ends_by_itself_takes_its_connection_file_with_it() {
         let dir = scratch("stopped");
@@ -631,6 +691,7 @@ mod tests {
         let connection = Connection {
             port: 1,
             token: "t".into(),
+            connector_token: "u".into(),
         };
         write_private(&file, connection.to_json().as_bytes()).unwrap();
         let mut host = Host {
@@ -652,6 +713,7 @@ mod tests {
             Path::new("/run/construct/pg"),
             4321,
             &"ab".repeat(32),
+            &"cd".repeat(32),
             true,
         )
         .unwrap();
@@ -674,7 +736,7 @@ mod tests {
 
     #[test]
     fn without_a_model_the_config_has_no_model_and_no_switch() {
-        let config = build_config(Path::new("/d"), Path::new("/s"), 1, "t", false).unwrap();
+        let config = build_config(Path::new("/d"), Path::new("/s"), 1, "t", "u", false).unwrap();
         let construct = &config.gears["construct"]["config"];
         assert!(construct.get("model").is_none());
         assert!(construct.get("processing").is_none());
@@ -685,10 +747,26 @@ mod tests {
         let connection = Connection {
             port: 4321,
             token: "t".into(),
+            connector_token: "connector-secret".into(),
         };
         let v: serde_json::Value = serde_json::from_str(&connection.to_json()).unwrap();
         assert_eq!(v["port"], 4321);
         assert_eq!(v["token"], "t");
         assert_eq!(v["url"], "http://127.0.0.1:4321");
+        // The connector's token stays in memory.
+        assert!(!connection.to_json().contains("connector-secret"));
+    }
+
+    #[test]
+    fn the_records_url_names_the_default_tenant() {
+        let connection = Connection {
+            port: 4321,
+            token: "t".into(),
+            connector_token: "u".into(),
+        };
+        assert_eq!(
+            connection.records_url(),
+            format!("http://127.0.0.1:4321/construct/v1/records?tenant={DEFAULT_TENANT_ID}")
+        );
     }
 }

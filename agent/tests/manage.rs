@@ -1299,6 +1299,7 @@ fn a_refused_connection_leaves_the_prompt_unsent_and_it_goes_out_when_the_host_r
     stand.link.set(Connection {
         port,
         token: TOKEN.into(),
+        connector_token: String::new(),
     });
     let manage = stand.manager();
     manage.spawn();
@@ -1642,6 +1643,7 @@ impl BusyHost {
         Connection {
             port: self.port,
             token: TOKEN.into(),
+            connector_token: String::new(),
         }
     }
 

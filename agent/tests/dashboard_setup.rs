@@ -1400,6 +1400,7 @@ fn a_host_that_is_not_running_does_not_undo_the_run() {
     stand.rig.link.set(Connection {
         port: 1,
         token: "unused".into(),
+        connector_token: String::new(),
     });
     stand.ask("dashboard-setup-start");
     let done = stand.wait_for_state("done");

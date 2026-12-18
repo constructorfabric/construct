@@ -396,14 +396,47 @@ fn run() -> std::io::Result<()> {
     let screen_texts = construct_agent::records::data_dir()
         .ok()
         .map(|dir| construct_agent::screen_text::ScreenTexts::new(&dir));
-    // Every text kept from a window goes to the suggester, whole, as a chat message does.
-    if let (Some(texts), Some(suggest)) = (&screen_texts, &suggest) {
-        texts.set_observer(suggest.screen_text_observer());
+    // Every text kept from a window goes to the suggester, whole, as a chat message does, and to
+    // the gatherer, which sends the lines that are new in it to the host as screen text records.
+    let records = settings
+        .as_ref()
+        .zip(screen_texts.as_ref())
+        .map(|(settings, texts)| {
+            construct_agent::screen_records::ScreenRecords::new(
+                settings.clone(),
+                texts.clone(),
+                link.clone(),
+            )
+        });
+    let (records_observer, records_alive) = match records
+        .as_ref()
+        .map(construct_agent::screen_records::ScreenRecords::spawn)
+    {
+        Some((observer, alive)) => (Some(observer), Some(alive)),
+        None => (None, None),
+    };
+    if let Some(texts) = &screen_texts {
+        let suggester = suggest
+            .as_ref()
+            .map(construct_agent::suggest::Suggester::screen_text_observer);
+        texts.set_observer(std::sync::Arc::new(move |read| {
+            if let Some(observer) = &suggester {
+                observer(read);
+            }
+            if let Some(observer) = &records_observer {
+                observer(read);
+            }
+        }));
     }
     // What the person no longer allows to be read is forgotten: now, for what was kept before the
     // lists existed, and at every change of them.
     if let Some(settings) = &settings {
-        construct_agent::forget::keep_forgetting(settings, screen_texts.clone(), suggest.clone());
+        construct_agent::forget::keep_forgetting(
+            settings,
+            screen_texts.clone(),
+            suggest.clone(),
+            records.clone(),
+        );
     }
     let server = match (&settings, &screen_texts) {
         (Some(settings), Some(store)) => {
@@ -607,6 +640,7 @@ fn run() -> std::io::Result<()> {
     drop(screen_alive);
     drop(looks_alive);
     drop(screen_reads_alive);
+    drop(records_alive);
     result
 }
 
