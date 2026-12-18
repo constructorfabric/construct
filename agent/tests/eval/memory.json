@@ -1,0 +1,119 @@
+[
+  {
+    "name": "project-found",
+    "folder": "/home/dev/work/billing",
+    "steps": [
+      {
+        "messages": [
+          "We kicked off the Harbor Ledger migration today. The goal is to move every invoice from the old billing system to the new ledger by 15 March. Finance and Support both have owners on it, and we work in two stages: first the import of past invoices, then the cutover of live billing. Can you draft the plan for the import stage?"
+        ]
+      }
+    ],
+    "expect": [
+      { "type": "project", "value": "Harbor Ledger migration", "details": ["15 March"] }
+    ]
+  },
+  {
+    "name": "project-said-again-is-one",
+    "folder": "/home/dev/work/billing",
+    "steps": [
+      {
+        "messages": [
+          "Starting the Orchard Relaunch: the goal is a new customer site live by 30 June, Marketing and Engineering share it, and the first iteration is the product pages. Help me list the pages."
+        ]
+      },
+      {
+        "messages": [
+          "Back on the Orchard Relaunch. The second iteration is the checkout, and Support asked to review the help texts before the 30 June launch. Draft the checklist for the checkout iteration."
+        ]
+      }
+    ],
+    "expect": [
+      { "type": "project", "value": "Orchard Relaunch" }
+    ]
+  },
+  {
+    "name": "product-is-not-a-project",
+    "folder": "/home/dev/work/orbit",
+    "steps": [
+      {
+        "messages": [
+          "Orbit is our analytics platform, and the Reports module is the part Finance and Sales use every day. The export button in the Reports module does nothing on Safari. Find out why."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      { "type": "project", "value": "Reports module" },
+      { "type": "project", "value": "Orbit" }
+    ]
+  },
+  {
+    "name": "routine-work-is-not-a-project",
+    "folder": "/home/dev/work/reports",
+    "steps": [
+      {
+        "messages": [
+          "It is Monday, so I am putting together the weekly sales report for the regional managers again, same template as every week. Fill in the numbers from this CSV and write the three-line summary."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      { "type": "project", "value": "Weekly sales report" }
+    ]
+  },
+  {
+    "name": "one-off-task-is-not-a-project",
+    "folder": "/home/dev/work/scripts",
+    "steps": [
+      {
+        "messages": [
+          "Rename the column cust_nm to customer_name in the export script, run it once for today's file, and tell me when the file is ready. After that I will not need it again."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      { "type": "project", "value": "Export script" },
+      { "type": "project", "value": "Column rename" }
+    ]
+  },
+  {
+    "name": "new-folder-alone-is-not-a-project",
+    "folder": "/home/dev/work/lantern-sync",
+    "steps": [
+      {
+        "messages": [
+          "What does the main function do here? Read it and explain it in a few lines."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      { "type": "project", "value": "lantern-sync" }
+    ]
+  },
+  {
+    "name": "candidate-is-promoted-by-a-later-message",
+    "folder": "/home/dev/work/portal",
+    "steps": [
+      {
+        "messages": [
+          "Ana from Marketing asked whether we could build a customer feedback portal at some point. Tell me what such a portal usually has."
+        ],
+        "absent": [
+          { "type": "project", "value": "Customer feedback portal" }
+        ]
+      },
+      {
+        "messages": [
+          "The kickoff for the customer feedback portal is set. The goal is to collect all customer feedback in one place by 30 June. Marketing, Support and Engineering each name an owner, and the first iteration is the intake form. Write the kickoff agenda."
+        ]
+      }
+    ],
+    "expect": [
+      { "type": "project", "value": "Customer feedback portal" }
+    ]
+  }
+]
