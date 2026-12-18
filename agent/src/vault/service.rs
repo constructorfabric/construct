@@ -1,7 +1,9 @@
 //! The control socket is always available. Only one serialized operation owns
 //! the worker and mounts. Status and cancellation never wait on a system prompt.
 use super::{
-    Space, Storage, Vault, queue,
+    Space, Storage, Vault,
+    migration::Legacy,
+    queue,
     routes::{Map, Routes},
     worker::{self, Worker},
 };
@@ -37,9 +39,17 @@ enum Action {
     Lock,
     Unlock(Space),
     Routes(Map),
+    Migrate,
+    Review,
 }
 
 fn parse(line: &str) -> Option<Action> {
+    if line == "memory-migrate" {
+        return Some(Action::Migrate);
+    }
+    if line == "memory-review" {
+        return Some(Action::Review);
+    }
     if line == "memory-lock" {
         return Some(Action::Lock);
     }
@@ -70,6 +80,7 @@ impl Control {
 }
 
 struct Service<S: Storage> {
+    legacy: Legacy,
     worker: Option<Worker>,
     vault: Vault<S>,
     control: Arc<Control>,
@@ -78,7 +89,12 @@ struct Service<S: Storage> {
 impl<S: Storage> Service<S> {
     fn publish(&self, state: &str, error: Option<&str>) {
         let space = self.vault.active.filter(|_| state == "unlocked");
-        let mut status = json!({"state":state, "space":space, "migration":false, "routes":{}});
+        let migration = self.legacy.needed().unwrap_or(true);
+        let archive = self.vault.root.join("review.sparsebundle").is_dir();
+        let mut status = json!({"state":state, "space":space, "migration":migration,"archive":archive, "routes":{}});
+        if space == Some(Space::Review) {
+            status["archivePath"] = json!(self.vault.root.join("review/earlier"));
+        }
         if space.is_some_and(|s| s != Space::Review)
             && let Ok(routes) = Routes::read(&self.vault.root)
         {
@@ -119,7 +135,30 @@ impl<S: Storage> Service<S> {
         Ok(())
     }
 
-    fn unlock(&mut self, space: Space, epoch: u64) -> io::Result<()> {
+    fn open(&mut self, action: &Action, epoch: u64) -> io::Result<()> {
+        let needed = self.legacy.needed()?;
+        if *action == Action::Migrate && needed {
+            self.publish("unlocking", None);
+            let mount = self.vault.open(Space::Review)?;
+            self.legacy
+                .transfer(&mount, || self.control.current(epoch))?;
+            return self.close();
+        }
+        if needed {
+            return Err(io::Error::other("migration required"));
+        }
+        if *action == Action::Review && self.vault.root.join("review.sparsebundle").is_dir() {
+            self.publish("unlocking", None);
+            let mount = self.vault.open(Space::Review)?;
+            if !self.control.current(epoch) || !mount.join("earlier").is_dir() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            self.publish("unlocked", None);
+            return Ok(());
+        }
+        let Action::Unlock(space) = *action else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
         self.publish("unlocking", None);
         let mount = self.vault.open(space)?;
         let root = &self.vault.root;
@@ -152,9 +191,9 @@ impl<S: Storage> Service<S> {
         if self.close().is_err() {
             return;
         }
-        if let Action::Unlock(space) = action
+        if action != Action::Lock
             && self.control.current(epoch)
-            && let Err(e) = self.unlock(space, epoch)
+            && let Err(e) = self.open(&action, epoch)
             && self.close().is_ok()
         {
             let message = match e.kind() {
@@ -280,6 +319,7 @@ pub fn run<S: Storage + 'static>(storage: S, should_lock: fn() -> bool) -> io::R
     }
     let control = Arc::new(Control::default());
     let mut service = Service {
+        legacy: Legacy::current()?,
         worker: None,
         vault: Vault::new(root, storage),
         control: control.clone(),
