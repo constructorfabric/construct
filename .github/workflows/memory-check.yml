@@ -1,0 +1,99 @@
+name: memory check
+
+# Runs the memory check (agent/tests/memory_eval.rs) every night and on demand: each synthetic case
+# goes through the real agent to its final memory, a judge scores it, and the run fails when a type
+# is under its level. It prints the precision and the recall of each type and the tokens used.
+#
+# The model is an API, read from three repository secrets that a maintainer adds:
+# CONSTRUCT_EVAL_URL (a chat completions address), CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY.
+# CONSTRUCT_EVAL_API_KEY_HEADER, CONSTRUCT_EVAL_PRICE_IN and CONSTRUCT_EVAL_PRICE_OUT are optional.
+# Without them the run skips with a notice and does not fail.
+#
+# A workflow can be started by hand only once it is on the default branch.
+on:
+  schedule:
+    # 02:30 UTC every day.
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-check
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  memory-check:
+    name: memory check
+    # A fork has no secrets, so a scheduled run there would only skip.
+    if: github.repository == 'constructorfabric/construct' || github.event_name == 'workflow_dispatch'
+    # The bundled PostgreSQL needs glibc 2.36, which Ubuntu 22.04 lacks.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CONSTRUCT_EVAL_URL: ${{ secrets.CONSTRUCT_EVAL_URL }}
+      CONSTRUCT_EVAL_MODEL: ${{ secrets.CONSTRUCT_EVAL_MODEL }}
+      CONSTRUCT_EVAL_API_KEY: ${{ secrets.CONSTRUCT_EVAL_API_KEY }}
+      CONSTRUCT_EVAL_API_KEY_HEADER: ${{ secrets.CONSTRUCT_EVAL_API_KEY_HEADER }}
+      CONSTRUCT_EVAL_PRICE_IN: ${{ secrets.CONSTRUCT_EVAL_PRICE_IN }}
+      CONSTRUCT_EVAL_PRICE_OUT: ${{ secrets.CONSTRUCT_EVAL_PRICE_OUT }}
+    steps:
+      - name: Check that the model is set
+        id: model
+        shell: bash
+        run: |
+          missing=()
+          for name in CONSTRUCT_EVAL_URL CONSTRUCT_EVAL_MODEL CONSTRUCT_EVAL_API_KEY; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if ((${#missing[@]} > 0)); then
+            message="Memory check skipped: no model. Add the repository secret(s) ${missing[*]} (Settings, Secrets and variables, Actions), then run this workflow again."
+            echo "::notice title=Memory check skipped::$message"
+            printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.model.outputs.run == 'true'
+        with:
+          persist-credentials: false
+      - name: Install protobuf packages
+        if: steps.model.outputs.run == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends protobuf-compiler libprotobuf-dev
+      - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        if: steps.model.outputs.run == 'true'
+        with:
+          # Keep in step with ARG PROTOC_VERSION in feedback-server/Dockerfile.
+          version: '25.8'
+          repo-token: ${{ github.token }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.model.outputs.run == 'true'
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Run the memory check
+        if: steps.model.outputs.run == 'true'
+        shell: bash
+        env:
+          # The bundled PostgreSQL build queries the GitHub releases API.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          cargo test --locked -p construct-agent --test memory_eval -- \
+            --ignored --nocapture the_memory_meets_the_level_of_each_type 2>&1 | tee memory-check.log
+      - name: Show the scores
+        # The scores and the tokens, from the run's report: the table, the tokens, the cost.
+        if: always() && steps.model.outputs.run == 'true'
+        shell: bash
+        run: |
+          {
+            echo '### Memory check'
+            echo '```'
+            sed -n '/^type  */,/^cost:/p' memory-check.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
