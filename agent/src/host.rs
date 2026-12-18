@@ -150,6 +150,15 @@ impl Connection {
         )
     }
 
+    /// The URL a connector forgets the records it sent by, for the host's one tenant.
+    #[must_use]
+    pub fn forget_url(&self) -> String {
+        format!(
+            "http://127.0.0.1:{}/construct/v1/records/forget?tenant={DEFAULT_TENANT_ID}",
+            self.port
+        )
+    }
+
     /// The URL of the profile read of the static identity.
     #[must_use]
     pub fn profile_url(&self) -> String {
@@ -767,6 +776,19 @@ mod tests {
         assert_eq!(
             connection.records_url(),
             format!("http://127.0.0.1:4321/construct/v1/records?tenant={DEFAULT_TENANT_ID}")
+        );
+    }
+
+    #[test]
+    fn the_forget_url_names_the_default_tenant() {
+        let connection = Connection {
+            port: 4321,
+            token: "t".into(),
+            connector_token: "u".into(),
+        };
+        assert_eq!(
+            connection.forget_url(),
+            format!("http://127.0.0.1:4321/construct/v1/records/forget?tenant={DEFAULT_TENANT_ID}")
         );
     }
 }

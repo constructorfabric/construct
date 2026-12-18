@@ -252,7 +252,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Test the agent with the real PostgreSQL and the Construct gear
         env: *postgresql-download
-        run: cargo test --locked -p construct-agent --test manage_host --test screen_records_host -- --ignored
+        run: cargo test --locked -p construct-agent --test manage_host --test screen_records_host --test screen_records_forget_host -- --ignored
 
   feedback-server-tests:
     name: Feedback server tests

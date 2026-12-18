@@ -109,6 +109,13 @@ gathered per window and sent as one record when you leave the window or after fi
 private browser tab, from a window or website you switched off, or from the app's own windows. Switching the screen
 off, erasing your data or switching a window off drops what was gathered and not yet sent.
 
+The agent keeps a ledger of the records it sent, with each record's window (application, window title and website,
+never the text) and the time. When you switch an app or a website off, or narrow an app to some chats, the gear is
+told to forget the records sent from the windows that are no longer allowed, and told once more ten minutes later for
+a record that was still waiting there to be processed. A fact the gear learned only from those windows leaves
+your profile; a fact that also came from elsewhere, or that you wrote yourself, stays. The ledger is erased with your
+data.
+
 A session that nobody typed in, one a script started (`claude -p`, the SDKs, the jobs of other agents), is not kept
 in Memory, is not counted in the time of the Time tracker and starts no suggestion: not by `backfill`, not as a live
 prompt. The log tells who wrote a prompt, and a session whose prompts all come from scripts is left out; a session whose
