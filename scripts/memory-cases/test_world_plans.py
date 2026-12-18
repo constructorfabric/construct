@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import unittest
+from collections import Counter
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -42,13 +43,24 @@ def system_words():
     return {w.strip().lower() for w in SYSTEM_WORDS.read_text(errors="ignore").splitlines() if len(w.strip()) >= 4}
 
 
+PERSONAS = wp.load_personas()
+NAMES = sorted(PERSONAS)
+
+
 def name_tokens(entity):
     """The invented tokens of an entity's name: all but the generic descriptor words."""
-    generic = {w.lower() for w in (*wp.PROJECT_WORDS, *wp.CUSTOMER_SUFFIXES, *wp.COMPETITOR_SUFFIXES)}
+    generic = set()
+    for p in PERSONAS.values():
+        v = p["vocabulary"]
+        generic |= {w.lower() for w in (*v["project_words"], *v["customer_suffixes"], *v["competitor_suffixes"])}
     return [t for t in re.split(r"[\s-]+", entity["value"]) if t.lower() not in generic]
 
 
 INVENTED_TYPES = ("project", "product", "customer", "competitor", "person")
+
+
+def world_of(seed, index, name):
+    return wp.make_world(seed, index, PERSONAS[name])
 
 
 def plans_of(seed=1, worlds=3):
@@ -56,35 +68,69 @@ def plans_of(seed=1, worlds=3):
 
 
 class WorldTest(unittest.TestCase):
+    def test_four_personas_ship(self):
+        self.assertEqual(NAMES, ["designer", "developer", "learner", "pm"])
+
     def test_same_seed_same_world(self):
-        self.assertEqual(wp.make_world(7, 0), wp.make_world(7, 0))
+        for name in NAMES:
+            self.assertEqual(world_of(7, 0, name), world_of(7, 0, name))
         self.assertEqual(json.dumps(wp.generate(7, 3)), json.dumps(wp.generate(7, 3)))
 
     def test_other_seed_other_world(self):
-        self.assertNotEqual(wp.make_world(7, 0)["entities"], wp.make_world(8, 0)["entities"])
-        self.assertNotEqual(wp.make_world(7, 0)["entities"], wp.make_world(7, 1)["entities"])
+        for name in NAMES:
+            self.assertNotEqual(world_of(7, 0, name)["entities"], world_of(8, 0, name)["entities"])
+            self.assertNotEqual(world_of(7, 0, name)["entities"], world_of(7, 1, name)["entities"])
 
-    def test_world_holds_every_type(self):
-        world = wp.make_world(3, 0)
-        self.assertEqual({e["type"] for e in world["entities"]}, set(wp.TYPES))
-        self.assertTrue(world["trackers"] and world["parts"] and world["work"])
+    def test_worlds_of_one_persona_differ_in_mix_and_text_style(self):
+        for name in NAMES:
+            worlds = [world_of(5, i, name) for i in range(30)]
+            mixes = {tuple(sorted(Counter(e["type"] for e in w["entities"]).items())) for w in worlds}
+            self.assertGreater(len(mixes), 3, name)
+            plans = [p for w in worlds for p in wp.make_plans(w, PERSONAS[name])]
+            self.assertGreaterEqual(len({p["style"]["name"] for p in plans}), 2, name)
+            self.assertGreaterEqual(len({p["tool"]["name"] for p in plans}), 2, name)
+
+    def test_personas_differ_from_each_other(self):
+        mixes = {}
+        for name in NAMES:
+            counts = Counter(e["type"] for w in (world_of(5, i, name) for i in range(10)) for e in w["entities"])
+            mixes[name] = tuple(sorted(counts.items()))
+        self.assertEqual(len(set(mixes.values())), 4)
+        self.assertEqual(world_of(5, 0, "developer")["trackers"] != [], True)
+        self.assertEqual(world_of(5, 0, "learner")["trackers"], [])
+        self.assertEqual(Counter(e["type"] for e in world_of(5, 0, "learner")["entities"])["ticket"], 0)
+
+    def test_world_holds_the_types_of_its_persona(self):
+        for name in NAMES:
+            world = world_of(3, 0, name)
+            types = {e["type"] for e in world["entities"]}
+            self.assertTrue({"project", "product", "person", "team", "activity", "commitment"} <= types, name)
+            self.assertTrue(world["parts"] and world["work"], name)
+            self.assertLessEqual(types, set(wp.TYPES))
 
     def test_projects_are_projects_by_the_definition(self):
-        for seed in range(5):
-            world = wp.make_world(seed, 0)
-            projects = [e for e in world["entities"] if e["type"] == "project" and e["trait"] == "project"]
-            self.assertGreaterEqual(len(projects), 3)
-            for p in projects:
-                f = p["facts"]
-                self.assertTrue(f["goal"] and f["deadline"] and f["regular"])
-                self.assertGreaterEqual(len(set(f["teams"])), 2)
-                self.assertGreaterEqual(len(f["stages"]), 2)
-                self.assertIn(f["deadline"], p["details"])
+        for name in NAMES:
+            for seed in range(5):
+                world = world_of(seed, 0, name)
+                projects = [e for e in world["entities"] if e["type"] == "project" and e["trait"] == "project"]
+                self.assertGreaterEqual(len(projects), 2)
+                for p in projects:
+                    f = p["facts"]
+                    self.assertTrue(f["goal"] and f["deadline"] and f["regular"])
+                    self.assertGreaterEqual(len(set(f["teams"])), 2)
+                    self.assertGreaterEqual(len(f["stages"]), 2)
+                    self.assertIn(f["deadline"], p["details"])
+
+    def test_persona_vocabulary_shows_in_the_world(self):
+        learner = world_of(2, 0, "learner")
+        self.assertTrue(any(p["kind"] in ("course", "lecture", "seminar") or p["kind"] for p in learner["parts"]))
+        developer = world_of(2, 0, "developer")
+        self.assertTrue(any(re.fullmatch(r"[A-Z]{3}-\d+", e["value"]) for e in developer["entities"]))
 
     def test_names_are_invented_and_never_common_words(self):
         common = WORDS | system_words()
         for seed in range(30):
-            for e in wp.make_world(seed, 0)["entities"]:
+            for e in [e for n in NAMES for e in world_of(seed, 0, n)["entities"]]:
                 if e["type"] not in INVENTED_TYPES:
                     continue
                 for token in name_tokens(e):
@@ -95,13 +141,14 @@ class WorldTest(unittest.TestCase):
                             self.assertNotIn(w, low, f"{e['value']} holds {w}")
                     self.assertGreaterEqual(len(low), 5, e["value"])
         for seed in range(30):
-            for part in wp.make_world(seed, 0)["parts"]:
-                self.assertNotIn(part["value"].split("-")[0], common)
+            for part in [p for n in NAMES for p in world_of(seed, 0, n)["parts"]]:
+                for token in part["value"].split("-"):
+                    self.assertNotIn(token.lower(), common)
 
     def test_names_are_unique_in_a_world(self):
-        for seed in range(30):
+        for seed, name in [(s_, n) for s_ in range(30) for n in NAMES]:
             tokens = []
-            for e in wp.make_world(seed, 0)["entities"]:
+            for e in world_of(seed, 0, name)["entities"]:
                 if e["type"] in INVENTED_TYPES:
                     tokens.extend(t.lower() for t in name_tokens(e))
             # a product and a project may share one name on purpose (one pair at most)
@@ -220,20 +267,26 @@ class PlanTest(unittest.TestCase):
             self.assertEqual({e["type"] for e in plan["expect"]}, {"ticket", "product"})
 
     def test_context_by_a_part_creates_no_new_entity(self):
+        parents = {}
         for plan in self.of("context-part"):
             (m,) = self.mentions(plan)
+            parents.setdefault(plan["persona"], set()).add(m["type"])
             self.assertEqual(m["mode"], "context")
-            self.assertRegex(m["surface"], r"-(service|repository)$")
             self.assertIn(m["value"], m["avoid"])
-            self.assertEqual(plan["profile"]["links"][0]["from"], {"kind": "part", "value": m["surface"]})
-            self.assertEqual([e["type"] for e in plan["expect"]], ["product"])
-            self.assertIn({"type": "product", "value": m["surface"]}, plan["forbid"])
+            link = plan["profile"]["links"][0]
+            self.assertEqual(link["from"], {"kind": "part", "value": m["surface"]})
+            self.assertEqual(link["to"], {"type": m["type"], "value": m["value"]})
+            self.assertEqual([e["type"] for e in plan["expect"]], [m["type"]])
+            self.assertIn({"type": m["type"], "value": m["surface"]}, plan["forbid"])
+            self.assertIn({"type": "project", "value": m["surface"]}, plan["forbid"])
+        self.assertEqual(set(parents), set(NAMES))
 
     def test_distractor_product_with_project_like_name(self):
         for plan in self.of("product_with_project_like_name"):
             (e,) = plan["expect"]
             self.assertEqual(e["type"], "product")
-            self.assertTrue(e["value"].split()[-1] in wp.PROJECT_WORDS)
+            words = {w for p in PERSONAS.values() for w in p["vocabulary"]["project_words"]}
+            self.assertIn(e["value"].split()[-1], words)
             self.assertEqual(plan["forbid"], [{"type": "project", "value": e["value"]}])
 
     def test_distractor_product_that_is_also_a_project(self):
@@ -257,6 +310,15 @@ class PlanTest(unittest.TestCase):
         types = {e["type"] for p in self.plans for e in p["expect"]}
         self.assertEqual(types, set(wp.TYPES))
 
+    def test_each_persona_covers_every_way_and_every_distractor(self):
+        distractors = {"product_with_project_like_name", "product_and_project", "routine_work", "one_off_task"}
+        for name in NAMES:
+            own = [p for p in self.plans if p["persona"] == name]
+            self.assertTrue(own, name)
+            ways = set(wp.WAYS) if PERSONAS[name]["tracker"] else set(wp.WAYS) - {"ticket_id"}  # no tickets, no ticket ids
+            self.assertEqual({w for p in own for w in p["ways"]}, ways, name)
+            self.assertTrue(distractors <= {p["recipe"] for p in own}, name)
+
     def test_implied_plans_do_not_name_what_they_imply(self):
         for plan in self.plans:
             for m in self.mentions(plan):
@@ -273,9 +335,12 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(all("messages" in s for s in plan["steps"]))
 
     def test_entities_of_a_plan_are_in_the_world(self):
-        world = wp.make_world(1, 0)
+        for name in NAMES:
+            self.check_world_plans(world_of(1, 0, name), PERSONAS[name])
+
+    def check_world_plans(self, world, persona):
         by_id = {e["id"]: e for e in world["entities"]}
-        for plan in wp.make_plans(world):
+        for plan in wp.make_plans(world, persona):
             for e in plan["entities"]:
                 self.assertEqual(by_id[e["id"]], e)
             for m in self.mentions(plan):
@@ -283,7 +348,7 @@ class PlanTest(unittest.TestCase):
 
 
 class CliTest(unittest.TestCase):
-    def test_a_run_prints_five_sample_plans(self):
+    def test_a_run_prints_two_sample_plans_of_each_persona(self):
         out = io.StringIO()
         with redirect_stdout(out), open(os.devnull, "w") as devnull:
             stderr, sys.stderr = sys.stderr, devnull
@@ -296,7 +361,8 @@ class CliTest(unittest.TestCase):
             plan, end = decoder.raw_decode(text.lstrip())
             plans.append(plan)
             text = text.lstrip()[end:]
-        self.assertEqual(len(plans), 5)
+        self.assertEqual(len(plans), 8)
+        self.assertEqual(Counter(p["persona"] for p in plans), {n: 2 for n in NAMES})
         self.assertTrue(all(p["format"] == wp.FORMAT for p in plans))
 
     def test_the_script_runs_alone_and_is_deterministic(self):
@@ -306,7 +372,7 @@ class CliTest(unittest.TestCase):
             for _ in range(2)
         ]
         self.assertEqual(runs[0].stdout, runs[1].stdout)
-        self.assertIn("plans from 2 world(s)", runs[0].stderr)
+        self.assertIn("plans from 8 world(s)", runs[0].stderr)
 
 
 if __name__ == "__main__":

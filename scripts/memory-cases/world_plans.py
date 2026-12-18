@@ -125,6 +125,9 @@ COMMON = frozenset(
     velvet vertex vista wave willow wind wolf zenith zephyr amazon google apple meta oracle slack
     stripe notion linear figma github gitlab jira asana trello intercom zendesk hubspot salesforce
     shopify twilio datadog snowflake mongo redis kafka docker nginx apache ubuntu fedora android
+    link base mail post cart bank trade market shop store office studio labs works systems software
+    group holdings partners quick smart clever happy simple blue green gold iron wood mountain shadow
+    fire water south east west loom
     """.split()
 )
 
