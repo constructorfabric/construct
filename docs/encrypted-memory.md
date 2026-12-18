@@ -4,13 +4,15 @@ Approved December 18, 2026. Implement on a separate feature branch and commit ea
 
 ## Goal
 
-Someone who gains access to the computer cannot read locked Construct memory. Opening a space requires fresh Touch ID or Mac password authentication. Work and Personal have independent keys, data stores, indexes, histories and retrieval contexts. Only one is open at a time.
+Someone who gains access to the computer cannot read locked Construct memory. When the user enables the lock, opening a space requires fresh Touch ID or Mac password authentication. With the lock off, anyone using the signed-in account can open memory. Work and Personal have independent keys, data stores, indexes, histories and retrieval contexts. Only one is open at a time.
 
 ## Design and user experience
 
 The Rust agent enforces access for all clients. Protect separate AES-256 encrypted APFS disk images with random secrets held by macOS Keychain under user authentication. Keep keys out of the renderer, arguments, logs and config. Use the system prompt, allow password fallback, and verify that prior authentication and other mechanisms do not grant silent access.
 
-Start locked. Show Work and Personal with Unlock actions. Preserve the existing Memory interface after authentication and offer Lock. Lock before switching, on screen lock, sleep, app quit, agent restart or crash, and after 15 minutes of inactivity. Clear UI and cached data, cancel work, close the database, unmount and report failures. Keep other app functions available.
+The supervisor starts with every volume closed. On first launch, offer Touch ID before onboarding or migration. When enabled, show a full-window lock screen with a space selector, an unlock action and a Mac password option. Close the current space before switching and on screen lock, sleep, window close, quit or restart. With the lock on, also close after 10 minutes of inactivity by default. Settings → Privacy supports 1, 5, 10, 30 and 60 minutes. The sidebar lock, ⌘⇧L and Lock now all revoke the same session. Remove private views before the worker stops and confirm the disk has detached.
+
+Choosing Not now on a fresh installation enables automatic opening without a prompt. Disabling an existing lock or turning it back on requires macOS authentication. For automatic opening, the native helper stores a device-bound wrapping credential and individually sealed volume passwords in one login Keychain item. The original protected credentials stay intact. Turning protection on replaces the automatic record. This cannot revoke earlier copies in backups. Missing policy defaults to protected access. A local preferences file stores only the idle interval.
 
 While locked, encrypt incoming records with a public key. Only an authenticated session can decrypt them. Delay model calls, insights and profile updates until then. Assign sources explicitly, with more specific project or session rules taking precedence. Keep ambiguous information encrypted for review. Never silently classify it as Work. Isolate chat, search, trackers, dashboard, suggestions, setup, backfill, MCP, phone sync and all exports.
 

@@ -85,14 +85,23 @@ The window follows the light or dark theme of your system.
 
 ## Encrypted memory on Apple Silicon Macs
 
-Choose **Work** or **Personal** and select **Unlock**. Authenticate in the macOS dialog with Touch ID
-or your Mac password. Each space has its own encrypted disk image, database, chat history, model settings
-and paired phones. Only one space opens at a time. Switching spaces requires another authentication.
+On first launch, **Keep your memory private** offers to turn on Touch ID. Choose **Turn on Touch ID**
+to require a fingerprint or your Mac password. Choose **Not now** to open memory without a prompt.
+If your memory is already protected, macOS asks you to confirm before turning off the lock.
+**Anyone using your signed-in Mac account can open your memory when the lock is off.** Disk encryption
+stays on in either case.
 
-Use **Lock** before handing the Mac to someone else. Memory also locks when you close the window, quit,
-lock your screen, put the Mac to sleep or leave the Mac idle for 15 minutes. While locked, the browser
-remains available. Chat, profile processing, backfill, MCP memory tools and phone sync require an open space.
-If a file prevents ejection, close that file and retry locking. Wait for the lock to finish before leaving the Mac.
+Construct opens Work first. Use the sidebar to switch to Personal. Each space has its own encrypted disk
+image, database, chat history, model settings and paired phones. Only one space opens at a time.
+When protection is on, choose a space on the lock screen and authenticate in the macOS dialog.
+To use a password, select the password option in that dialog. Never type your Mac password into Construct.
+
+Use **Lock Construct** at the top of the expanded sidebar or press **⌘⇧L**. In **Settings → Privacy**,
+change the lock setting, choose **Lock now**, or set **Auto-lock after** to 1, 5, 10, 30 or 60 minutes.
+The default is 10 minutes. Memory also closes when you close the window, quit, lock the screen or put
+your Mac to sleep. The lock screen covers the entire app. The background agent stays running, but chat,
+profile processing, backfill, MCP memory tools and phone sync require an open space. If a file prevents
+ejection, close that file and retry locking. Wait for the lock to finish before leaving the Mac.
 
 Choose sources on first use or under **Settings → Memory spaces**. A source belongs to one space,
 including its history. You can turn it off and on again in that space. Leave a source off if it mixes
