@@ -58,7 +58,7 @@ fn unmount_failure_blocks_switch_until_cleanup() {
 
 #[test]
 fn invalid_and_missing_spaces_never_default_to_work() {
-    for input in [r#"null"#, r#""Work""#, r#""../work""#] {
+    for input in ["null", r#""Work""#, r#""../work""#] {
         assert!(serde_json::from_str::<Space>(input).is_err());
     }
 }

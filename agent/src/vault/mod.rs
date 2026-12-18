@@ -109,3 +109,6 @@ pub fn worker_root() -> Option<&'static Path> {
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+
+#[cfg(unix)]
+pub mod queue;
