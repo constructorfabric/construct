@@ -1,6 +1,6 @@
 import { Alert, Button, Heading, Tabs, TabsList, TabsTrigger } from '@gears-frontx/ui-kit';
 import { Smartphone } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import { withCollectionReply } from '../agent-settings';
@@ -15,13 +15,14 @@ import { ChatHarnessSection } from './ChatHarnessSection';
 import { MemoryClientSection } from './MemoryClientSection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
-import { VaultSettings } from './VaultSettings';
+import { PrivacySection } from './PrivacySection';
+import { ActiveVault, VaultSettings } from './VaultSettings';
 import { YourDataSection } from './YourDataSection';
 import type { Chat } from './useChat';
 import { useDashboardSetup } from './useDashboardSetup';
 import type { Erasing } from './useErasing';
 
-const tabs = ['collection', 'model', 'dashboard', 'data'] as const;
+const tabs = ['collection', 'model', 'dashboard', 'data', 'privacy'] as const;
 type SettingsTab = (typeof tabs)[number];
 
 /** The tab last chosen, kept while the app runs: the page opens on it again. */
@@ -43,7 +44,9 @@ export function SettingsPage({
 }): ReactNode {
   const [loaded, setLoaded] = useState<SettingsResult | null>(null);
   const [pairing, setPairing] = useState(false);
-  const [tab, setTab] = useState<SettingsTab>(lastTab);
+  const vault = useContext(ActiveVault);
+  const available = tabs.filter((name) => name !== 'privacy' || vault !== null);
+  const [tab, setTab] = useState<SettingsTab>(available.includes(lastTab) ? lastTab : 'collection');
   const showTab = (next: SettingsTab): void => {
     lastTab = next;
     setTab(next);
@@ -136,6 +139,7 @@ export function SettingsPage({
               onOpenDashboard={onOpenDashboard}
             />
           ),
+          privacy: <PrivacySection />,
           data: (
             <>
               <Section
@@ -160,7 +164,7 @@ export function SettingsPage({
             </>
           ),
         }
-      : { collection: null, model: null, dashboard: null, data: null };
+      : { collection: null, model: null, dashboard: null, data: null, privacy: null };
   const sections = loaded?.ok === true && (
     <Tabs
       value={tab}
@@ -169,7 +173,7 @@ export function SettingsPage({
       }}
     >
       <TabsList variant="line" aria-label={t('SettingsPage.Tabs')} className={styles.settingsTabs}>
-        {tabs.map((name) => (
+        {available.map((name) => (
           <TabsTrigger key={name} value={name} id={`settings-tab-${name}`}>
             {t(`SettingsPage.Tab.${name}`)}
           </TabsTrigger>

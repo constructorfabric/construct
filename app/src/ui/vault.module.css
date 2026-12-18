@@ -1,54 +1,170 @@
 .shell {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
+  position: relative;
+  height: 100dvh;
+  isolation: isolate;
   overflow: hidden;
   background: var(--background);
 }
 
-.nav {
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  display: grid;
+  grid-template-columns: 15rem 1fr;
+  background: var(--muted);
+}
+
+.backdrop > div {
+  padding: var(--space-3);
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.backdrop strong,
+.backdrop span {
   display: flex;
   align-items: center;
-  padding: var(--space-2) var(--space-3);
-  gap: var(--space-1);
-  border-bottom: 1px solid var(--border);
+  gap: var(--space-2);
+  padding: var(--space-2);
+  font-size: var(--text-body-size);
+}
+
+.backdrop strong svg {
+  margin-left: auto;
+}
+
+.backdrop span svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.backdrop span:first-of-type {
+  background: var(--muted);
+  border-radius: var(--radius-md);
+  margin-block: var(--space-2);
+}
+
+.backdrop > img {
+  justify-self: center;
+  margin-top: 23vh;
+}
+
+.welcome.welcome {
+  width: min(26rem, 100vw - 2rem);
+  max-width: 26rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-4);
+  text-align: center;
+}
+
+.welcome.welcome > * {
+  padding: 0;
+}
+
+.welcome :is(h2, p),
+.prompt :is(h1, p) {
+  margin: 0;
+}
+
+.fingerprint {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  margin-bottom: var(--space-2);
+  border-radius: 50%;
+  background: color-mix(in oklab, #ff375f 10%, var(--card));
+  color: #ff375f;
+}
+
+.actions {
+  display: flex;
+  align-self: stretch;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .center {
+  height: 100%;
   display: flex;
-  flex: 1;
+  flex-direction: column;
   overflow-y: auto;
+  box-sizing: border-box;
   padding: var(--space-6);
+  background: color-mix(in oklab, var(--background) 55%, transparent);
+  backdrop-filter: blur(28px) saturate(1.1);
 }
 
 .prompt {
   margin: auto;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-4);
-  width: min(100%, 26rem);
+  align-items: center;
+  gap: var(--space-3);
+  width: min(100%, 21rem);
+  text-align: center;
+}
+
+.logo {
+  margin-bottom: var(--space-2);
 }
 
 .choices {
-  align-self: stretch;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-}
-
-.space {
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  gap: 2px;
+  background: var(--muted);
+  border-radius: var(--radius-lg);
+  padding: 3px;
+  width: 15rem;
+  box-sizing: border-box;
 }
 
-.space strong {
+.choices button,
+.link {
+  font: inherit;
+  font-size: var(--text-meta-size);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  border: 0;
+  padding: var(--space-1);
+  background: none;
+}
+
+.choices button {
   flex: 1;
+  border-radius: var(--radius-md);
 }
 
-.space + .space {
-  border-top: 1px solid var(--border);
+.choices button[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+.unlock {
+  min-width: 15rem;
+}
+
+.link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link:hover,
+.choices button:hover {
+  color: var(--foreground);
+}
+
+.foot {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-3);
+  font-size: var(--text-meta-size);
 }
 
 .path {

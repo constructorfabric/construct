@@ -1,24 +1,29 @@
 import {
   Alert,
+  Button,
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
   SidebarProvider,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@gears-frontx/ui-kit';
 import {
   Activity,
   ArrowLeftRight,
-  LockKeyhole,
   Brain,
   ChartColumn,
   Compass,
   Globe,
   Lightbulb,
+  Lock,
   Plus,
   Settings,
 } from 'lucide-react';
@@ -401,8 +406,27 @@ export function App(): ReactNode {
           {compact ? null : (
             <div className={styles.brand}>
               <img className={styles.brandSymbol} src={symbol} alt="" />
-              <span className={styles.brandName}>{t('App.Name')}</span>
+              <span className={styles.brandName}>{t(vault ? 'App.Browser' : 'App.Name')}</span>
             </div>
+          )}
+          {!compact && vault && (vault.privacy?.enabled ?? true) && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    id="memory-lock"
+                    variant="ghost"
+                    size="sm"
+                    className={styles.sidebarLock}
+                    icon={<Lock />}
+                    aria-label={t('Privacy.Sidebar')}
+                    aria-keyshortcuts="Meta+Shift+L"
+                    onClick={() => void window.constructAgent.memoryVault({ action: 'lock' })}
+                  />
+                }
+              />
+              <TooltipContent side="bottom">{t('Privacy.Sidebar')} &nbsp;⌘⇧L</TooltipContent>
+            </Tooltip>
           )}
           <SidebarToggle
             collapsed={compact}
@@ -455,26 +479,20 @@ export function App(): ReactNode {
           )}
         </SidebarContent>
         <SidebarFooter>
+          {vault && !compact && (
+            <SidebarGroupLabel id="memory-space">
+              {t(`MemoryPage.Space.${vault.space}`)}
+            </SidebarGroupLabel>
+          )}
           {vault && (
             <SidebarMenu>
               <MenuItem
-                id="memory-lock"
-                icon={<LockKeyhole aria-hidden />}
-                label={t('Vault.Lock', { space: t(`MemoryPage.Space.${vault.space}`) })}
+                id="memory-switch"
+                icon={<ArrowLeftRight aria-hidden />}
+                label={t('Vault.Switch', { space: t(`MemoryPage.Space.${other}`) })}
                 compact={compact}
-                onSelect={() => void window.constructAgent.memoryVault({ action: 'lock' })}
-                action={
-                  compact
-                    ? undefined
-                    : {
-                        icon: <ArrowLeftRight aria-hidden />,
-                        label: t('Vault.Switch', { space: t(`MemoryPage.Space.${other}`) }),
-                        onSelect: () =>
-                          void window.constructAgent.memoryVault({
-                            action: 'unlock',
-                            space: other,
-                          }),
-                      }
+                onSelect={() =>
+                  void window.constructAgent.memoryVault({ action: 'unlock', space: other })
                 }
               />
             </SidebarMenu>

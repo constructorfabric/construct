@@ -84,6 +84,14 @@
   justify-content: space-between;
 }
 
+.sidebarHeader:has(.sidebarLock) {
+  gap: 2px;
+}
+
+.sidebarLock {
+  margin-inline-start: auto;
+}
+
 .skeleton {
   display: grid;
   gap: var(--space-2);
@@ -2616,6 +2624,26 @@
 }
 
 /* The sections of a tab are as far apart as the blocks of a page. */
+.privacyContent.privacyContent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.privacyRows.privacyRows {
+  width: 100%;
+  margin-top: var(--space-2);
+  gap: 0;
+}
+
+.privacyRow.privacyRow {
+  padding-inline: 0;
+}
+
+.privacyRows[data-disabled] .privacyRow:not(:first-child) {
+  opacity: 0.55;
+}
+
 .settingsPanel {
   display: flex;
   flex-direction: column;

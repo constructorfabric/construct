@@ -796,10 +796,44 @@ function startApp(): void {
       powerMonitor.on('lock-screen', lock);
       powerMonitor.on('suspend', lock);
       powerMonitor.on('user-did-resign-active', lock);
+      // A browser tab or a child window may own keyboard focus.
+      app.on('web-contents-created', (_event, contents) => {
+        contents.on('before-input-event', (event, input) => {
+          if (
+            input.type === 'keyDown' &&
+            input.meta &&
+            input.shift &&
+            !input.alt &&
+            !input.control &&
+            input.key.toLowerCase() === 'l' &&
+            control.current.state === 'unlocked' &&
+            control.current.privacy?.enabled !== false
+          ) {
+            event.preventDefault();
+            lock();
+          }
+        });
+      });
+      let awaySince: number | undefined;
+      app.on('browser-window-blur', () => {
+        awaySince ??= Date.now();
+      });
+      const idle = (): boolean => {
+        const { privacy, state } = control.current;
+        if (state !== 'unlocked' || privacy?.enabled === false) return false;
+        const seconds = (privacy?.minutes ?? 10) * 60;
+        return (
+          powerMonitor.getSystemIdleTime() >= seconds ||
+          (awaySince !== undefined && Date.now() - awaySince >= seconds * 1000)
+        );
+      };
+      app.on('browser-window-focus', () => {
+        if (idle()) lock();
+        awaySince = undefined;
+      });
       const timer = setInterval(() => {
         if (quitting) return;
-        if (control.current.state === 'unlocked' && powerMonitor.getSystemIdleTime() >= 15 * 60)
-          lock();
+        if (idle()) lock();
         else void control.poll();
       }, 1000);
       app.once('will-quit', () => clearInterval(timer));

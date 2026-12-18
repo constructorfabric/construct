@@ -21,6 +21,49 @@ describe('memory space controls', () => {
     expect(vaultCommand(null)).toBeNull();
   });
 
+  it('validates privacy policies in requests and responses', () => {
+    for (const minutes of [1, 5, 10, 30, 60]) {
+      expect(vaultCommand({ action: 'privacy', enabled: true, minutes })).toBe(
+        'memory-privacy ' + JSON.stringify({ enabled: true, minutes }),
+      );
+    }
+    for (const invalid of [
+      { enabled: true, minutes: 0 },
+      { enabled: false, minutes: 15 },
+      { enabled: 'false', minutes: 1 },
+      { enabled: true, minutes: '5' },
+    ]) {
+      expect(vaultCommand({ action: 'privacy', ...invalid })).toBeNull();
+      expect(() =>
+        parseVault(JSON.stringify({ ...work, privacy: { asked: true, ...invalid } })),
+      ).toThrow();
+    }
+    const privacy = { enabled: true, minutes: 10, asked: false };
+    expect(parseVault(JSON.stringify({ ...locked, privacy })).privacy).toEqual(privacy);
+    expect(() =>
+      parseVault(JSON.stringify({ ...locked, privacy: { ...privacy, enabled: false } })),
+    ).toThrow();
+  });
+
+  it('accepts first-run consent once and refuses subsequent locked changes', async () => {
+    const privacy = { enabled: true, minutes: 10, asked: false };
+    const calls: string[] = [];
+    const vault = new Vault(
+      async (line) => {
+        calls.push(line);
+        return {
+          ...locked,
+          privacy: line === 'memory-lock-status' ? privacy : { ...privacy, asked: true },
+        };
+      },
+      () => {},
+    );
+    await vault.poll();
+    await vault.run({ action: 'privacy', enabled: true, minutes: 10 });
+    await vault.run({ action: 'privacy', enabled: false, minutes: 10 });
+    expect(calls).toEqual(['memory-lock-status', 'memory-privacy {"enabled":true,"minutes":10}']);
+  });
+
   it('rejects malformed replies and strips unrecognised fields', () => {
     expect(parseVault(JSON.stringify({ ...work, key: 'secret' }))).toEqual(work);
     expect(() => parseVault(JSON.stringify({ ...locked, state: 'unlocked' }))).toThrow();

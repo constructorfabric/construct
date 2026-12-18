@@ -1,11 +1,15 @@
 import path from 'node:path';
 import { isRecord, parseLine } from './agent-json';
 import { agentSocketPath, callSocket } from './agent-socket';
-import { vaultSources } from './vault-protocol';
+import { autoLockMinutes, vaultSources } from './vault-protocol';
 import type { Routes, VaultStatus } from './vault-protocol';
 
 const closed: VaultStatus = { state: 'locked', space: null, migration: false, routes: {} };
 const unavailable: VaultStatus = { ...closed, state: 'error' };
+
+function validMinutes(value: unknown): value is number {
+  return autoLockMinutes.some((minutes) => value === minutes);
+}
 
 function validRoutes(value: unknown): value is Routes {
   return (
@@ -30,6 +34,10 @@ export function vaultCommand(input: unknown): string | null {
       return 'memory-migrate';
     case 'review':
       return 'memory-review';
+    case 'privacy':
+      return typeof input.enabled === 'boolean' && validMinutes(input.minutes)
+        ? 'memory-privacy ' + JSON.stringify({ enabled: input.enabled, minutes: input.minutes })
+        : null;
     case 'unlock':
       return input.space === 'work' || input.space === 'personal'
         ? 'memory-unlock ' + JSON.stringify({ space: input.space })
@@ -41,8 +49,32 @@ export function vaultCommand(input: unknown): string | null {
   }
 }
 
+function parsePrivacy(privacy: unknown): VaultStatus['privacy'] {
+  if (privacy === undefined) return undefined;
+  if (
+    !isRecord(privacy) ||
+    typeof privacy.enabled !== 'boolean' ||
+    typeof privacy.asked !== 'boolean' ||
+    !validMinutes(privacy.minutes) ||
+    (!privacy.asked && !privacy.enabled)
+  )
+    throw new Error('invalid privacy settings');
+  return { enabled: privacy.enabled, asked: privacy.asked, minutes: privacy.minutes };
+}
+
 export function parseVault(line: string): VaultStatus {
-  const { state, space, migration, routes, owners, archive, archivePath, error } = parseLine(line);
+  const {
+    state,
+    space,
+    migration,
+    routes,
+    owners,
+    archive,
+    archivePath,
+    error,
+    privacy,
+    existing,
+  } = parseLine(line);
   if (
     (state !== 'locked' &&
       state !== 'unlocked' &&
@@ -53,6 +85,7 @@ export function parseVault(line: string): VaultStatus {
     (state === 'unlocked' && (space === null || migration)) ||
     (space === 'review' && (typeof archivePath !== 'string' || !path.isAbsolute(archivePath))) ||
     typeof migration !== 'boolean' ||
+    (existing !== undefined && typeof existing !== 'boolean') ||
     !validRoutes(routes) ||
     (owners !== undefined && !validRoutes(owners)) ||
     (archive !== undefined && typeof archive !== 'boolean')
@@ -62,6 +95,8 @@ export function parseVault(line: string): VaultStatus {
     state,
     space: state === 'unlocked' ? space : null,
     migration,
+    privacy: parsePrivacy(privacy),
+    existing,
     routes,
     owners,
     archive,
@@ -130,8 +165,11 @@ export class Vault {
     if (line === null || line === 'memory-lock-status' || (this.pending && line !== 'memory-lock'))
       return this.current;
     const wasOpen = this.current.state === 'unlocked';
-    const saving = line.startsWith('memory-routes ');
-    if (saving && !wasOpen) return this.current;
+    const privacy = line.startsWith('memory-privacy ');
+    const saving = privacy || line.startsWith('memory-routes ');
+    const initial =
+      privacy && this.current.state === 'locked' && this.current.privacy?.asked === false;
+    if (saving && !wasOpen && !initial) return this.current;
     const version = ++this.version;
     this.pending = true;
     if (!saving) {
