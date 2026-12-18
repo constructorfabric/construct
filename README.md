@@ -109,6 +109,20 @@ prompt. The log tells who wrote a prompt, and a session whose prompts all come f
 prompts have no mark stays, since the agent never guesses. A session in which a person typed even once is kept whole,
 the prompts of the scripts before that one and after it included.
 
+## The memory check
+
+`memory-check` asks the running agent to run its committed memory cases on the model you connected (the same
+Claude Code or the same address and key). Each case goes through a second agent on a scratch home, so your own
+memory, logs and settings are not touched, and the connected model judges the memory it ends with. A run is many
+model calls on your own quota, so one runs at a time. It prints a line for each case and each type of entity, and
+last the verdict and the tokens used:
+
+```bash
+construct-agent memory-check   # exit code 0 only when the verdict is "good enough"
+```
+
+The cases are part of the program. No text of a case or of the memory is written to a log.
+
 ## The phone endpoint
 
 The agent can listen for phones on your local network (`agent/src/phone`). A phone pairs once with a one-time secret, shown as a QR payload and as an 8-digit
