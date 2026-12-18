@@ -7,8 +7,6 @@
 //! readable way stays unpaired. A reply that cannot be read is no verdict, and no verdict is never
 //! a pass.
 
-#![allow(clippy::unwrap_used)]
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 

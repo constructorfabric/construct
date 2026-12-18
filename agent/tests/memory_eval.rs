@@ -213,6 +213,22 @@ impl Tokens {
     }
 }
 
+/// The body of a model call with its `model` set to the model of the run, so the planner is
+/// checked on the model the run names and not on a placeholder the host saved.
+fn with_model(body: &str, model: &str) -> String {
+    let mut body: Value = serde_json::from_str(body).unwrap();
+    body["model"] = json!(model);
+    body.to_string()
+}
+
+#[test]
+fn the_relay_forwards_the_model_of_the_run() {
+    let sent = with_model(r#"{"model":"eval","messages":[]}"#, "the-real-one");
+    let sent: Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["model"], "the-real-one");
+    assert_eq!(sent["messages"], json!([]));
+}
+
 /// A relay on loopback: the agent talks to it as to its model, it forwards every call to the model
 /// of the run and counts the tokens the answers report.
 fn relay(eval: Arc<Eval>, tokens: Arc<Tokens>) -> String {
@@ -225,7 +241,7 @@ fn relay(eval: Arc<Eval>, tokens: Arc<Tokens>) -> String {
             let (eval, tokens, agent) = (Arc::clone(&eval), Arc::clone(&tokens), agent.clone());
             thread::spawn(move || {
                 let request = common::read_http(&mut stream);
-                let body = String::from_utf8(request.body).unwrap();
+                let body = with_model(&String::from_utf8(request.body).unwrap(), &eval.model);
                 match eval.post(&agent, &body) {
                     Some((code, text)) => {
                         tokens.add(&text);
@@ -376,14 +392,11 @@ impl Stand {
         }
     }
 
-    /// Waits until the host has taken `total` prompts, stored or not.
+    /// Waits until the host has handled `total` prompts (sent to the planner or failed).
     fn wait_taken(&self, total: u64) {
         self.wait("the prompts", Duration::from_mins(15), |s| {
-            let facts = &s["facts"];
-            let live = &facts["live"];
-            let taken = live["sent"].as_u64().unwrap_or(0)
-                + live["failed"].as_u64().unwrap_or(0)
-                + facts["unsure"].as_u64().unwrap_or(0);
+            let live = &s["facts"]["live"];
+            let taken = live["sent"].as_u64().unwrap_or(0) + live["failed"].as_u64().unwrap_or(0);
             live["queued"] == 0 && taken >= total
         });
     }
