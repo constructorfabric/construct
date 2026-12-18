@@ -41,7 +41,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use construct_agent::activity::label;
+use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
+use construct_agent::model::{ClaudeModelName, Flow};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -231,17 +234,6 @@ impl Tokens {
         }
     }
 
-    /// The `usage` of a `claude -p` result: the prompt counts what the cache read and wrote too.
-    fn add_claude(&self, usage: &Value) {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let n = |name: &str| usage[name].as_u64().unwrap_or(0);
-        self.prompt.fetch_add(
-            n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"),
-            Ordering::SeqCst,
-        );
-        self.answer.fetch_add(n("output_tokens"), Ordering::SeqCst);
-    }
-
     /// Adds the `model: usage` lines of the host's log: one for each Claude Code attempt.
     fn add_host_log(&self, log: &str) {
         for line in log.lines().filter(|l| l.starts_with("model: usage ")) {
@@ -320,61 +312,115 @@ struct Judge {
     eval: Arc<Eval>,
     agent: ureq::Agent,
     tokens: Arc<Tokens>,
+    /// The gateway of the host's Claude Code route, the one the planner uses: with it the judge
+    /// runs with the same isolation flags and the same retries.
+    claude: Option<ClaudeModel>,
+}
+
+impl Judge {
+    fn new(eval: &Arc<Eval>, tokens: &Arc<Tokens>) -> Self {
+        let claude = eval.claude.as_ref().map(|_| {
+            let folder = std::env::temp_dir().join(format!("cb-me-judge-{}", std::process::id()));
+            ClaudeModel::new(folder)
+        });
+        Self::with_claude(eval, tokens, claude)
+    }
+
+    fn with_claude(eval: &Arc<Eval>, tokens: &Arc<Tokens>, claude: Option<ClaudeModel>) -> Self {
+        Self {
+            eval: Arc::clone(eval),
+            agent: http_agent(),
+            tokens: Arc::clone(tokens),
+            claude,
+        }
+    }
+
+    /// The text of a chat completion of the judge's model, from the API or from Claude Code.
+    fn complete(&self, body: &Value) -> Option<(u16, String)> {
+        let Some(claude) = &self.claude else {
+            return self.eval.post(&self.agent, &body.to_string());
+        };
+        let model = match self.eval.model.as_str() {
+            "opus" => ClaudeModelName::Opus,
+            "haiku" => ClaudeModelName::Haiku,
+            _ => ClaudeModelName::Sonnet,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        let (status, answer) = runtime.block_on(claude.complete(
+            body.to_string().as_bytes(),
+            Flow::MemoryMatch,
+            model,
+            3,
+            Duration::from_mins(5),
+            Duration::from_millis(500),
+        ))?;
+        Some((
+            status.as_u16(),
+            String::from_utf8_lossy(&answer).into_owned(),
+        ))
+    }
 }
 
 impl Model for Judge {
     fn ask(&mut self, system: &str, user: &str) -> Option<String> {
-        let body = json!({
-            "model": self.eval.model,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": user },
-            ],
-        });
-        if self.eval.claude.is_some() {
-            return self.ask_claude(system, user);
-        }
-        let (code, text) = self.eval.post(&self.agent, &body.to_string())?;
+        let body = label::request_body(&self.eval.model, system, user);
+        let (code, text) = self.complete(&body)?;
         self.tokens.add(&text);
         if code != 200 {
             return None;
         }
         let reply: Value = serde_json::from_str(&text).ok()?;
-        reply["choices"][0]["message"]["content"]
-            .as_str()
-            .map(str::to_owned)
+        label::reply_text(&reply).map(str::to_owned)
     }
 }
 
-impl Judge {
-    /// One `claude -p` on the model of the run, with no tools and no session kept; the system text
-    /// replaces Claude Code's own, the user text goes in on stdin.
-    fn ask_claude(&mut self, system: &str, user: &str) -> Option<String> {
-        let model = self.eval.claude.as_deref()?;
-        let mut command = Command::new("claude");
-        command
-            .args(["-p", "--output-format", "json", "--no-session-persistence"])
-            .args(["--model", model, "--tools", "", "--system-prompt", system])
-            .current_dir(std::env::temp_dir())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        // A Claude Code session around the test must not leak into this one.
-        for (name, _) in
-            std::env::vars().filter(|(n, _)| n.starts_with("CLAUDE_CODE") || n == "CLAUDECODE")
-        {
-            command.env_remove(name);
-        }
-        let mut child = command.spawn().ok()?;
-        child.stdin.take()?.write_all(user.as_bytes()).ok()?;
-        let output = child.wait_with_output().ok()?;
-        let reply: Value = serde_json::from_slice(&output.stdout).ok()?;
-        self.tokens.add_claude(&reply["usage"]);
-        if reply["is_error"] == json!(true) {
-            return None;
-        }
-        reply["result"].as_str().map(str::to_owned)
+#[test]
+fn the_judge_on_claude_code_goes_through_the_hosts_gateway() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().join(format!("cb-me-fake-claude-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let program = base.join("claude");
+    let result = json!({
+        "type": "result", "subtype": "success", "is_error": false,
+        "result": "{\"ok\": true}",
+        "usage": { "input_tokens": 7, "output_tokens": 3 },
+    });
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}/args.txt'\ncat > /dev/null\nprintf '%s' '{result}'\n",
+            base.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let eval = Arc::new(Eval {
+        claude: Some("sonnet".into()),
+        url: String::new(),
+        model: "sonnet".into(),
+        key: String::new(),
+        key_header: None,
+    });
+    let tokens = Arc::new(Tokens::default());
+    let claude = ClaudeModel::new(base.join("folder")).with_program(program);
+    let mut judge = Judge::with_claude(&eval, &tokens, Some(claude));
+    let answer = judge.ask("the system text", "the user text").unwrap();
+    assert!(answer.contains("\"ok\""));
+    let args = std::fs::read_to_string(base.join("args.txt")).unwrap();
+    for flag in [
+        "--permission-mode",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "--disable-slash-commands",
+    ] {
+        assert!(args.contains(flag), "{flag} missing in {args}");
     }
+    assert_eq!(tokens.get(), (1, 7, 3));
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A scratch user: a home with the tools' logs, and the agent's data, config and runtime directories.
@@ -677,11 +723,7 @@ fn the_memory_meets_the_level_of_each_type() {
     } else {
         relay(Arc::clone(&eval), Arc::clone(&planner_tokens))
     };
-    let mut judge = Judge {
-        eval: Arc::clone(&eval),
-        agent: http_agent(),
-        tokens: Arc::clone(&judge_tokens),
-    };
+    let mut judge = Judge::new(&eval, &judge_tokens);
     let cases = cases();
     // The types the cases speak of are the ones the run scores.
     let scored: BTreeSet<String> = cases
