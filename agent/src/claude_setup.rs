@@ -154,7 +154,12 @@ impl ClaudeSetup {
                 "The app checked the files and found this: {problem} Fix it, then answer with one \
                  short text."
             ))];
-            resume = true;
+            if crate::vault::worker_root().is_some() {
+                content.insert(0, text(instruction));
+                content.insert(1, text(start));
+            } else {
+                resume = true;
+            }
         }
         Ok(SetupOutcome::Done)
     }

@@ -127,6 +127,6 @@ pub(crate) fn worker_mount() -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-pub(crate) fn allows(tool: &str) -> bool {
-    worker_root().is_none() || tool == crate::chat::SOURCE
-}
+mod routes;
+#[cfg(unix)]
+pub(crate) use routes::allows;

@@ -1,7 +1,8 @@
 //! The control socket is always available. Only one serialized operation owns
 //! the worker and mounts. Status and cancellation never wait on a system prompt.
 use super::{
-    Space, Storage, Vault,
+    Space, Storage, Vault, queue,
+    routes::{Map, Routes},
     worker::{self, Worker},
 };
 use crate::{ipc, sync::lock};
@@ -31,15 +32,19 @@ struct Unlock {
     space: Space,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Action {
     Lock,
     Unlock(Space),
+    Routes(Map),
 }
 
 fn parse(line: &str) -> Option<Action> {
     if line == "memory-lock" {
         return Some(Action::Lock);
+    }
+    if let Some(body) = line.strip_prefix("memory-routes ") {
+        return serde_json::from_str(body).ok().map(Action::Routes);
     }
     let body = line.strip_prefix("memory-unlock ")?;
     let request = serde_json::from_str::<Unlock>(body).ok()?;
@@ -51,6 +56,8 @@ struct Control {
     status: Mutex<Value>,
     epoch: AtomicU64,
     stopping: AtomicBool,
+    // Captured on clean lock. Never infer permission from a route alone.
+    pending: Mutex<Vec<(Space, Vec<String>)>>,
 }
 
 impl Control {
@@ -72,6 +79,12 @@ impl<S: Storage> Service<S> {
     fn publish(&self, state: &str, error: Option<&str>) {
         let space = self.vault.active.filter(|_| state == "unlocked");
         let mut status = json!({"state":state, "space":space, "migration":false, "routes":{}});
+        if space.is_some_and(|s| s != Space::Review)
+            && let Ok(routes) = Routes::read(&self.vault.root)
+        {
+            status["routes"] = json!(routes.routes);
+            status["owners"] = json!(routes.owners);
+        }
         if let Some(message) = error {
             status["error"] = json!(message);
         }
@@ -80,7 +93,21 @@ impl<S: Storage> Service<S> {
 
     fn close(&mut self) -> io::Result<()> {
         self.publish("locking", None);
-        drop(self.worker.take());
+        if let Some(worker) = self.worker.take() {
+            drop(worker);
+            if let Some(space) = self.vault.active
+                && worker::mounted(&self.vault.root, space)
+            {
+                let root = &self.vault.root;
+                let mount = root.join(space.name());
+                if let Ok(sources) = Routes::read(root).and_then(|r| r.enabled(space, &mount))
+                    && !sources.is_empty()
+                    && queue::begin(root, space, &mount).is_ok()
+                {
+                    lock(&self.control.pending).push((space, sources));
+                }
+            }
+        }
         if let Err(e) = self.vault.recover() {
             self.publish(
                 "error",
@@ -94,7 +121,11 @@ impl<S: Storage> Service<S> {
 
     fn unlock(&mut self, space: Space, epoch: u64) -> io::Result<()> {
         self.publish("unlocking", None);
-        self.vault.open(space)?;
+        let mount = self.vault.open(space)?;
+        let root = &self.vault.root;
+        lock(&self.control.pending).retain(|(s, _)| *s != space);
+        let sources = Routes::read(root)?.enabled(space, &mount)?;
+        queue::prepare(root, space, &mount, &sources)?;
         if !self.control.current(epoch) {
             return Err(io::ErrorKind::Interrupted.into());
         }
@@ -107,6 +138,17 @@ impl<S: Storage> Service<S> {
     }
 
     fn apply(&mut self, action: Action, epoch: u64) {
+        if let Action::Routes(routes) = action {
+            if self.worker.is_some() && self.control.current(epoch) {
+                let root = &self.vault.root;
+                let result = Routes::read(root).and_then(|r| r.save(root, routes));
+                self.publish(
+                    "unlocked",
+                    result.err().map(|_| "Could not assign these sources."),
+                );
+            }
+            return;
+        }
         if self.close().is_err() {
             return;
         }
@@ -132,6 +174,26 @@ impl<S: Storage> Service<S> {
                 .active
                 .is_some_and(|s| !worker::mounted(&self.vault.root, s))
     }
+}
+
+fn start_collection(root: &Path, control: Arc<Control>) {
+    let root = root.to_owned();
+    thread::spawn(move || {
+        while !control.stopping.load(Ordering::SeqCst) {
+            thread::sleep(crate::follow::POLL_INTERVAL);
+            // No model calls or database access. The collector owns only a
+            // public key and hashed offsets for each previously opened space.
+            for (space, mut sources) in lock(&control.pending).clone() {
+                let Ok(routes) = Routes::read(&root) else {
+                    continue;
+                };
+                sources.retain(|source| routes.routes.get(source) == Some(&space));
+                if queue::collect(&root, space, &sources).is_err() {
+                    eprintln!("a locked memory source could not be collected");
+                }
+            }
+        }
+    });
 }
 
 fn listen(path: &Path) -> io::Result<UnixListener> {
@@ -223,6 +285,7 @@ pub fn run<S: Storage + 'static>(storage: S, should_lock: fn() -> bool) -> io::R
         control: control.clone(),
     };
     let _ = service.close();
+    start_collection(&service.vault.root, control.clone());
     let service = Arc::new(Mutex::new(service));
     let (requests, view) = (service.clone(), control.clone());
     thread::spawn(move || {

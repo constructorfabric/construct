@@ -468,6 +468,9 @@ impl ClaudeSession {
                 session,
             ),
         );
+        if crate::vault::worker_root().is_some() {
+            command.arg("--no-session-persistence");
+        }
         if self.rules.keeps_the_persons_setup {
             command.env("MCP_TIMEOUT", MCP_WAIT_MS);
         }
@@ -671,7 +674,9 @@ impl ClaudeChat {
         };
         let browser = self.session.browser(&ready.search).await;
         let page = browser.as_ref().map(Live::note).unwrap_or_default();
-        let mut resume = turn.resume.is_some();
+        // In a vault the earlier turns come from the encrypted chat, never a
+        // transcript in the external CLI's default project directory.
+        let mut resume = turn.resume.is_some() && crate::vault::worker_root().is_none();
         for _ in 0..2 {
             // A resume with no session the records know (`resume` after the fallback of a new
             // session whose id is taken) is of the id the chat made for a new one: with no marker
