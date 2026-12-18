@@ -155,14 +155,14 @@
     "steps": [
       {
         "messages": [
-          "Our product Nimbus Desk is a help-desk tool for small shops, and it runs on the web and on Android. Shop owners keep asking for a dark mode in Nimbus Desk. Write the user story for the dark mode."
+          "Our product Glimmerpost Desk is a help-desk tool for small shops, and it runs on the web and on Android. Shop owners keep asking for a dark mode in Glimmerpost Desk. Write the user story for the dark mode."
         ]
       }
     ],
     "expect": [
       {
         "type": "product",
-        "value": "Nimbus Desk"
+        "value": "Glimmerpost Desk"
       }
     ]
   },
@@ -172,19 +172,19 @@
     "steps": [
       {
         "messages": [
-          "Tallow Notes is the note-taking app we sell to students. Suggest three ways to explain its sync to a new user."
+          "Wexmarrow Notes is the note-taking app we sell to students. Suggest three ways to explain its sync to a new user."
         ]
       },
       {
         "messages": [
-          "Back to the Tallow Notes app: the students find the folder view confusing. List what we could change in the folder view."
+          "Back to the Wexmarrow Notes app: the students find the folder view confusing. List what we could change in the folder view."
         ]
       }
     ],
     "expect": [
       {
         "type": "product",
-        "value": "Tallow Notes"
+        "value": "Wexmarrow Notes"
       }
     ]
   },
@@ -241,7 +241,7 @@
       },
       {
         "messages": [
-          "After the monthly vendor sync I always send the notes to Finance. Write the notes from these bullet points: late invoice from the printer, new price list from the courier."
+          "Write the notes of the monthly vendor sync from these bullet points: late invoice from the printer, new price list from the courier."
         ]
       }
     ],
@@ -341,14 +341,14 @@
     "steps": [
       {
         "messages": [
-          "Mira Okonkwo, the finance controller at the client, asked for the invoice data as a CSV file. Draft a short reply to Mira that says we will send it tomorrow."
+          "Ondrea Vexholt, the finance controller at the client, asked for the invoice data as a CSV file. Draft a short reply to Ondrea that says we will send it tomorrow."
         ]
       }
     ],
     "expect": [
       {
         "type": "person",
-        "value": "Mira Okonkwo",
+        "value": "Ondrea Vexholt",
         "details": [
           "controller"
         ]
@@ -361,19 +361,19 @@
     "steps": [
       {
         "messages": [
-          "Tomas Vrabel reviewed my pull request and left six comments. Group his comments by theme."
+          "Tamsin Quorlan reviewed my pull request and left six comments. Group their comments by theme."
         ]
       },
       {
         "messages": [
-          "Tomas asked me to split the pull request in two. Write a message to Tomas that agrees and gives a date for the second part."
+          "Tamsin asked me to split the pull request in two. Write a message to Tamsin that agrees and gives a date for the second part."
         ]
       }
     ],
     "expect": [
       {
         "type": "person",
-        "value": "Tomas Vrabel"
+        "value": "Tamsin Quorlan"
       }
     ]
   },
@@ -458,14 +458,14 @@
     "steps": [
       {
         "messages": [
-          "Our customer Kestrel Logistics wants single sign-on before their renewal in May. Summarise what we need to build for single sign-on."
+          "Our customer Quornel Freightworks wants single sign-on before their renewal in May. Summarise what we need to build for single sign-on."
         ]
       }
     ],
     "expect": [
       {
         "type": "customer",
-        "value": "Kestrel Logistics",
+        "value": "Quornel Freightworks",
         "details": [
           "renewal"
         ]
@@ -478,19 +478,19 @@
     "steps": [
       {
         "messages": [
-          "Fernhill Dairy sent us a list of their reporting needs. Sort the list by how hard each item is."
+          "Dornquill Dairy sent us a list of their reporting needs. Sort the list by how hard each item is."
         ]
       },
       {
         "messages": [
-          "Fernhill Dairy came back and said the monthly report matters most for them. Reorder the list."
+          "Dornquill Dairy came back and said the monthly report matters most for them. Reorder the list."
         ]
       }
     ],
     "expect": [
       {
         "type": "customer",
-        "value": "Fernhill Dairy"
+        "value": "Dornquill Dairy"
       }
     ]
   },
@@ -535,14 +535,14 @@
     "steps": [
       {
         "messages": [
-          "Quillbase is the main rival of our product Nimbus Desk, and they charge 12 dollars per seat. Compare the Quillbase price with ours in a small table."
+          "Vorpalnote is the main rival of our product Glimmerpost Desk, and they charge 12 dollars per seat. Compare the Vorpalnote price with ours in a small table."
         ]
       }
     ],
     "expect": [
       {
         "type": "competitor",
-        "value": "Quillbase",
+        "value": "Vorpalnote",
         "details": [
           "12"
         ]
@@ -555,19 +555,19 @@
     "steps": [
       {
         "messages": [
-          "Brightloom is the other tool that shop owners compare us with. List what Brightloom does in its free plan."
+          "Zibberwick is the other tool that shop owners compare us with. List what Zibberwick does in its free plan."
         ]
       },
       {
         "messages": [
-          "Brightloom just changed its free plan. Update the list."
+          "Zibberwick just changed its free plan. Update the list."
         ]
       }
     ],
     "expect": [
       {
         "type": "competitor",
-        "value": "Brightloom"
+        "value": "Zibberwick"
       }
     ]
   },
@@ -673,18 +673,18 @@
     "steps": [
       {
         "messages": [
-          "Keystone is our access-management product. It is also a project now: the goal is to move every tenant to the new engine by 30 September, Security and Support take part, and the work goes in two stages, first a pilot and then the rollout. Write the plan for the pilot stage."
+          "Zanthorpe is our access-management product. It is also a project now: the goal is to move every tenant to the new engine by 30 September, Security and Support take part, and the work goes in two stages, first a pilot and then the rollout. Write the plan for the pilot stage."
         ]
       }
     ],
     "expect": [
       {
         "type": "product",
-        "value": "Keystone"
+        "value": "Zanthorpe"
       },
       {
         "type": "project",
-        "value": "Keystone"
+        "value": "Zanthorpe"
       }
     ]
   }
