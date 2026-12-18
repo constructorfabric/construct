@@ -485,3 +485,4 @@ node_modules/
 
 # Local cases made from real data: never committed.
 /agent/tests/eval/local/
+__pycache__/
