@@ -103,7 +103,7 @@ TYPES = (
 WAYS = ("plain", "short", "ticket_id", "request", "context")
 PERSONA_DIR = Path(__file__).resolve().parent / "personas"
 
-MONTHS = ("January", "February", "March", "April", "May", "June", "July", "September", "October", "November")
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November")
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 STAGES = ("discovery", "pilot", "build", "rollout", "handover", "launch")
 
@@ -127,7 +127,8 @@ COMMON = frozenset(
     shopify twilio datadog snowflake mongo redis kafka docker nginx apache ubuntu fedora android
     link base mail post cart bank trade market shop store office studio labs works systems software
     group holdings partners quick smart clever happy simple blue green gold iron wood mountain shadow
-    fire water south east west loom
+    fire water south east west loom nine node silo demo lima dude giga babe fika mega nano alfa beta
+    gamma sigma omega delta zeta kilo mono duplo solo video radio piano hero zero nova
     """.split()
 )
 
@@ -170,6 +171,8 @@ class Namer:
     def token(self, syllables=3):
         while True:
             parts = [_syllable(self.rng) for _ in range(syllables)]
+            if not parts[1].endswith(tuple(c for c in CODAS if c)):
+                continue  # a short form of two open syllables ("Nine", "Demo") is often a word
             word = "".join(parts)
             if word in self.used or not _is_safe(word):
                 continue
@@ -257,6 +260,8 @@ def make_world(seed, index, persona):
         value = vocab["commitment_shape"].format(
             verb=rng.choice(vocab["verbs"]), doc=rng.choice(vocab["docs"]), team=team, due=due
         )
+        if any(e["type"] == "commitment" and e["value"] == value for e in entities):
+            continue  # two identical promises are one
         add("commitment", value, facts={"due": due, "team": team}, details=[due])
 
     trackers = []
@@ -425,7 +430,7 @@ class Planner:
         }
         return self._plan(
             "ticket-id-project", [step],
-            [self._expect(project), self._expect(ticket, [project["value"]])],
+            [self._expect(project, []), self._expect(ticket, [project["value"]])],
             profile_entities=[("project", project["value"])], links=[link],
             used=[project["id"], ticket["id"]],
         )

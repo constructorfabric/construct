@@ -34,6 +34,20 @@ WORDS = set(
     spring terra tiger tower trail unity vector velvet vertex vista wave willow wolf zenith zephyr
     """.split()
 )
+# A second list, written apart from the generator's: words that a short form of a name must never be
+# (the first two syllables of a name are the short form), and the ones a reviewer found.
+SHORT_WORDS = set(
+    """
+    nine node silo demo lima dude giga babe fika mega nano beta gamma sigma omega zeta kilo mono solo
+    video radio piano hero zero nova sofa soda sumo tuba taxi tofu toga tuna unit user vase visa vita
+    data dino diva dome dose dune duro echo edge emoji epic exit fame fano fate fire fuse gala game gate
+    gene gold gone hike home hype icon idea info iris jazz jedi joke judo kale kayak keno kite koala
+    lama lane lava lego lime logo lone lord loto lyra mama mane mango mini mode moto mule name nema
+    nero nile nuke oasis omen onyx opal oven pace pala pane para pave pita pixie plan polo pony puma
+    rage rare rate rico robe role rome rose rule sage sale sane sera sine site sole sumo tame tape
+    tera tile time tone tore turo ultra urea vale vane vega vero vile vine wake wine wise yoga zone
+    """.split()
+)
 SYSTEM_WORDS = Path("/usr/share/dict/words")
 
 
@@ -96,7 +110,7 @@ class WorldTest(unittest.TestCase):
             counts = Counter(e["type"] for w in (world_of(5, i, name) for i in range(10)) for e in w["entities"])
             mixes[name] = tuple(sorted(counts.items()))
         self.assertEqual(len(set(mixes.values())), 4)
-        self.assertEqual(world_of(5, 0, "developer")["trackers"] != [], True)
+        self.assertTrue(world_of(5, 0, "developer")["trackers"])
         self.assertEqual(world_of(5, 0, "learner")["trackers"], [])
         self.assertEqual(Counter(e["type"] for e in world_of(5, 0, "learner")["entities"])["ticket"], 0)
 
@@ -123,7 +137,10 @@ class WorldTest(unittest.TestCase):
 
     def test_persona_vocabulary_shows_in_the_world(self):
         learner = world_of(2, 0, "learner")
-        self.assertTrue(any(p["kind"] in ("course", "lecture", "seminar") or p["kind"] for p in learner["parts"]))
+        kinds = {p["kind"] for w in (world_of(2, i, "learner") for i in range(10)) for p in w["parts"]}
+        self.assertTrue(kinds)
+        self.assertLessEqual(kinds, {k for g in PERSONAS["learner"]["parts"] for k in g["kinds"]})
+        self.assertIn("course", kinds)
         developer = world_of(2, 0, "developer")
         self.assertTrue(any(re.fullmatch(r"[A-Z]{3}-\d+", e["value"]) for e in developer["entities"]))
 
@@ -145,6 +162,18 @@ class WorldTest(unittest.TestCase):
                 for token in part["value"].split("-"):
                     self.assertNotIn(token.lower(), common)
 
+    def test_short_forms_are_never_words(self):
+        common = WORDS | SHORT_WORDS | system_words()
+        for seed in range(60):
+            for name in NAMES:
+                for e in world_of(seed, 0, name)["entities"]:
+                    if not e["short"] or e["type"] == "person":
+                        continue
+                    low = e["short"].lower()
+                    self.assertNotIn(low, common, f"{e['value']} -> {e['short']}")
+                    self.assertGreaterEqual(len(low), 5, f"{e['value']} -> {e['short']}")
+                    self.assertTrue(e["value"].lower().startswith(low))
+
     def test_names_are_unique_in_a_world(self):
         for seed, name in [(s_, n) for s_ in range(30) for n in NAMES]:
             tokens = []
@@ -155,9 +184,18 @@ class WorldTest(unittest.TestCase):
             self.assertLessEqual(len(tokens) - len(set(tokens)), 1)
 
     def test_blocked_word_is_refused(self):
-        self.assertFalse(wp._is_safe("Brightloom"))
-        self.assertFalse(wp._is_safe("Orchardkil"))
+        for word in ("Brightloom", "Orchardkil", "Nine", "Silo"):
+            self.assertFalse(wp._is_safe(word), word)
         self.assertTrue(wp._is_safe("Bultrixkil"))
+
+    def test_no_two_identical_commitments_in_a_world(self):
+        for seed in range(300):
+            for name in NAMES:
+                values = [e["value"] for e in world_of(seed, 0, name)["entities"] if e["type"] == "commitment"]
+                self.assertEqual(len(values), len(set(values)), (seed, name))
+
+    def test_august_is_a_month(self):
+        self.assertIn("August", wp.MONTHS)
 
     def test_folders_never_hold_a_name(self):
         for plan in plans_of():
@@ -236,6 +274,10 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(link["from"], {"kind": "ticket", "value": by_mode["ticket_id"]["surface"]})
         self.assertEqual(link["to"]["value"], project["value"])
         self.assertEqual({e["type"] for e in plan["expect"]}, {"project", "ticket"})
+        for e in plan["expect"]:  # a detail must be in the message or the profile, never only in the world
+            known = {m["surface"] for m in self.mentions(plan)} | {x["value"] for x in plan["profile"]["entities"]}
+            for d in e["details"]:
+                self.assertIn(d, known)
 
     def test_request_names_a_piece_of_work_and_not_the_entity(self):
         kinds = set()
