@@ -1,4 +1,4 @@
-import { isRecord, parseLine, replyError } from './agent-json';
+import { isCount, isRecord, parseLine, replyError } from './agent-json';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
 /** What the window sees of the model settings. The API key is never part of it. */
 export interface ModelSettings {
@@ -132,6 +132,8 @@ export type SettingsResult =
       readonly harness: Harness;
       /** The Claude Code model of each flow, in order; none from an agent that does not tell. */
       readonly flowModels: readonly FlowModel[];
+      /** What the agent's background work may spend on Claude Code in an hour, in dollars; 0 is no cap. */
+      readonly spendCapUsdPerHour: number;
       readonly collection: CollectionSettings;
       /** Whether this computer can collect the time in apps and websites. */
       readonly supportsScreen: boolean;
@@ -205,6 +207,8 @@ export interface ModelSettingsApi {
   readonly saveHarness: (harness: Harness) => Promise<SettingsResult>;
   /** Chooses the Claude Code model of one flow; it applies from the flow's next call. */
   readonly saveFlowModel: (input: FlowModelInput) => Promise<SettingsResult>;
+  /** Sets what the background work may spend on Claude Code in an hour, in dollars; 0 is no cap. */
+  readonly saveSpendCap: (dollars: number) => Promise<SettingsResult>;
   /** Asks the agent about Claude Code, with it chosen. It spends no tokens. */
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly saveCollection: (input: CollectionInput) => Promise<SettingsResult>;
@@ -229,6 +233,7 @@ export const SETTINGS_COLLECTION_CHANNEL = 'settings:save-collection';
 export const SETTINGS_READS_CHANNEL = 'settings:save-reads';
 export const SETTINGS_HARNESS_CHANNEL = 'settings:save-harness';
 export const SETTINGS_FLOW_MODEL_CHANNEL = 'settings:save-flow-model';
+export const SETTINGS_SPEND_CAP_CHANNEL = 'settings:save-spend-cap';
 export const SETTINGS_CLAUDE_CODE_CHANNEL = 'settings:check-claude-code';
 export const SETTINGS_ANSWER_CHANNEL = 'settings:answer-collection';
 export const SETTINGS_COLLECTION_CHANGED_CHANNEL = 'settings:collection-changed';
@@ -314,6 +319,22 @@ export function parseFlowModelInput(value: unknown): FlowModelInput | null {
 /** `settings-set {"chat":{"models":{"<flow>":"<model>"}}}` */
 export function flowModelSetLine(input: FlowModelInput): string {
   return `settings-set ${JSON.stringify({ chat: { models: { [input.flow]: input.model } } })}`;
+}
+
+/** The input of a spend cap call, which comes from the window and so is checked: dollars, 0 or more. */
+export function parseSpendCapInput(value: unknown): number | null {
+  return isCount(value) ? value : null;
+}
+
+/** What the person typed in the cap field as dollars: empty is 0, no cap; anything but a number of 0 or more is `null`. */
+export function parseSpendCapText(text: string): number | null {
+  const trimmed = text.trim();
+  return trimmed === '' ? 0 : parseSpendCapInput(Number(trimmed));
+}
+
+/** `settings-set {"chat":{"spend_cap_usd_per_hour":<dollars>}}` */
+export function spendCapSetLine(dollars: number): string {
+  return `settings-set ${JSON.stringify({ chat: { spend_cap_usd_per_hour: dollars } })}`;
 }
 
 /** The `models` of a reply's `chat`; an agent that does not send them has none to show. */
@@ -638,6 +659,8 @@ export function parseSettingsReply(line: string): SettingsResult {
     ok: true,
     harness: isRecord(chat) && isHarness(chat.harness) ? chat.harness : 'model',
     flowModels: parseFlowModels(chat),
+    spendCapUsdPerHour:
+      isRecord(chat) && isCount(chat.spend_cap_usd_per_hour) ? chat.spend_cap_usd_per_hour : 0,
     model: {
       baseUrl: model.base_url,
       model: model.model,

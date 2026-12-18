@@ -37,6 +37,8 @@ pub mod spy_intake;
 #[cfg(unix)]
 pub mod stand;
 #[cfg(unix)]
+pub mod step_clock;
+#[cfg(unix)]
 pub mod tools;
 
 use construct_agent::autostart::{CommandRunner, linux, macos};

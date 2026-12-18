@@ -76,6 +76,7 @@ use crate::ipc::error_response;
 use crate::records::{FileSink, fnv};
 use crate::session_files::work_folders;
 use crate::settings::Settings;
+use crate::spend::Spend;
 use crate::sync::lock;
 use profile::Profile;
 use store::{
@@ -246,6 +247,9 @@ struct Inner {
     time_gate: std::sync::Mutex<()>,
     /// When the look that comes on its own was last made.
     time_checked: std::sync::Mutex<Option<std::time::Instant>>,
+    /// What the calls on Claude Code cost, when the host keeps the record: over the cap on it, a
+    /// pass is skipped.
+    spend: std::sync::OnceLock<Spend>,
 }
 
 /// The most places the presence remembers.
@@ -439,6 +443,7 @@ impl Suggester {
                 tracked: std::sync::OnceLock::new(),
                 time_gate: std::sync::Mutex::new(()),
                 time_checked: std::sync::Mutex::new(None),
+                spend: std::sync::OnceLock::new(),
             }),
         };
         suggester.time_log_offer_open();
@@ -457,6 +462,12 @@ impl Suggester {
     /// are not available. Set once; a second call does nothing.
     pub fn set_runner(&self, runner: Runner) {
         let _ = self.inner.runner.set(runner);
+    }
+
+    /// Gives the suggester the record of what the calls on Claude Code cost: while that is at the
+    /// cap the person set, its passes are skipped. Set once; a second call does nothing.
+    pub fn set_spend(&self, spend: Spend) {
+        let _ = self.inner.spend.set(spend);
     }
 
     /// Sets the clock that tells the person's day (tests, or a host that knows the person's zone).
@@ -1237,12 +1248,24 @@ impl Suggester {
         self.settle_verdicts(epoch, batch, &self.known(), found.done, &again, outcome);
     }
 
-    /// Wakes every [`Config::every`] and runs a pass when records are waiting, for ever.
+    /// Whether the calls on Claude Code of the last hour cost the cap the person set, or more.
+    fn over_cap(&self) -> bool {
+        self.inner
+            .spend
+            .get()
+            .is_some_and(|spend| spend.check(self.inner.settings.spend_cap()).reached())
+    }
+
+    /// Wakes every [`Config::every`] and runs a pass when records are waiting, for ever. Over the
+    /// cap on the spend the pass is skipped: the records stay queued for a later wake.
     pub async fn run(self) {
         loop {
             tokio::time::sleep(self.inner.config.every).await;
             // The Time tracker is looked at as often as it is worth, whatever the records hold.
             self.time_log_tick();
+            if self.over_cap() {
+                continue;
+            }
             // Only a pass with records waiting, or a release to count, is one: a quiet minute is
             // no pass, so the short pause costs nothing and fills no history.
             if lock(&self.inner.queue).is_empty()

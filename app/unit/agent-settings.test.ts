@@ -11,7 +11,10 @@ import {
   parseModelInput,
   parseReadsInput,
   parseSettingsReply,
+  parseSpendCapInput,
+  parseSpendCapText,
   readsSetLine,
+  spendCapSetLine,
   parseTestLine,
   removeKeyLine,
   withCollectionReply,
@@ -148,6 +151,7 @@ describe('parseSettingsReply', () => {
       ok: true,
       harness: 'model',
       flowModels: [],
+      spendCapUsdPerHour: 0,
       model: { baseUrl: 'u', model: 'm', apiKeySet: true, keyHeader: '' },
       collection: {
         enabled: false,
@@ -209,6 +213,7 @@ describe('parseSettingsReply', () => {
       ok: true,
       harness: 'model',
       flowModels: [],
+      spendCapUsdPerHour: 0,
       model: { baseUrl: 'u', model: 'm', apiKeySet: true, keyHeader: '' },
       collection: {
         enabled: true,
@@ -478,6 +483,7 @@ describe('withCollectionReply', () => {
     ok: true,
     harness: 'model',
     flowModels: [],
+    spendCapUsdPerHour: 0,
     model: { baseUrl: 'new', model: 'new', apiKeySet: false, keyHeader: '' },
     collection: {
       enabled: true,
@@ -518,6 +524,7 @@ describe('withCollectionReply', () => {
       supportsScreen: true,
       harness: 'model',
       flowModels: [],
+      spendCapUsdPerHour: 0,
       model: { baseUrl: 'new', model: 'new', apiKeySet: false, keyHeader: '' },
       answered: true,
       sources: ['claude_code'],
@@ -725,6 +732,42 @@ describe('the chat harness', () => {
     expect(flowModelSetLine({ flow: 'labeller', model: 'haiku' })).toBe(
       'settings-set {"chat":{"models":{"labeller":"haiku"}}}',
     );
+  });
+
+  it('reads the spend cap of the chat, and has none from an agent that sends none or a bad one', () => {
+    const capOf = (chat: string) => {
+      const result = parseSettingsReply(`{${base},"chat":${chat}}`);
+      return result.ok ? result.spendCapUsdPerHour : null;
+    };
+    expect(capOf('{"harness":"claude-code","spend_cap_usd_per_hour":2.5}')).toBe(2.5);
+    expect(capOf('{"spend_cap_usd_per_hour":0}')).toBe(0);
+    for (const odd of [
+      '{"harness":"model"}',
+      'null',
+      '{"spend_cap_usd_per_hour":-1}',
+      '{"spend_cap_usd_per_hour":"5"}',
+    ]) {
+      expect(capOf(odd), odd).toBe(0);
+    }
+  });
+
+  it('checks the spend cap of the window and writes the line for the agent', () => {
+    expect(parseSpendCapInput(0)).toBe(0);
+    expect(parseSpendCapInput(2.5)).toBe(2.5);
+    for (const odd of [-0.01, Number.NaN, Number.POSITIVE_INFINITY, '5', null, undefined]) {
+      expect(parseSpendCapInput(odd), String(odd)).toBeNull();
+    }
+    expect(spendCapSetLine(2.5)).toBe('settings-set {"chat":{"spend_cap_usd_per_hour":2.5}}');
+  });
+
+  it('reads the cap typed in the field: empty is no cap, and only dollars of 0 or more count', () => {
+    expect(parseSpendCapText('')).toBe(0);
+    expect(parseSpendCapText('  ')).toBe(0);
+    expect(parseSpendCapText('0')).toBe(0);
+    expect(parseSpendCapText(' 12.5 ')).toBe(12.5);
+    for (const odd of ['-1', 'five', '1,5', '2 dollars', 'Infinity', 'NaN']) {
+      expect(parseSpendCapText(odd), odd).toBeNull();
+    }
   });
 });
 

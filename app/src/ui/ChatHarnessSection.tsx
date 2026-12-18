@@ -25,16 +25,20 @@ export function ChatHarnessSection({
   harness,
   settings,
   flowModels,
+  spendCap,
   onHarness,
   onSettings,
   onFlowModels,
+  onSpendCap,
 }: {
   readonly harness: Harness;
   readonly settings: ModelSettings;
   readonly flowModels: readonly FlowModel[];
+  readonly spendCap: number;
   readonly onHarness: (harness: Harness) => void;
   readonly onSettings: (settings: ModelSettings) => void;
   readonly onFlowModels: (flowModels: readonly FlowModel[]) => void;
+  readonly onSpendCap: (dollars: number) => void;
 }): ReactNode {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +92,12 @@ export function ChatHarnessSection({
       {harness === 'claude-code' && (
         <>
           <ClaudeCodeBlock />
-          <FlowModelsSection flowModels={flowModels} onFlowModels={onFlowModels} />
+          <FlowModelsSection
+            flowModels={flowModels}
+            spendCap={spendCap}
+            onFlowModels={onFlowModels}
+            onSpendCap={onSpendCap}
+          />
         </>
       )}
       {/* Kept mounted while hidden, so what was typed and a Save or Test under way survive a switch. */}

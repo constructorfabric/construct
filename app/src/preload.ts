@@ -8,6 +8,7 @@ import {
   TRAY_SHOW_CHANNEL,
   SETTINGS_COLLECTION_CHANGED_CHANNEL,
   SETTINGS_FLOW_MODEL_CHANNEL,
+  SETTINGS_SPEND_CAP_CHANNEL,
   SETTINGS_READS_CHANNEL,
   SETTINGS_GET_CHANNEL,
   SETTINGS_HARNESS_CHANNEL,
@@ -375,6 +376,8 @@ const api: ConstructAgentApi = {
     ipcRenderer.invoke(SETTINGS_HARNESS_CHANNEL, harness) as Promise<SettingsResult>,
   saveFlowModel: (input) =>
     ipcRenderer.invoke(SETTINGS_FLOW_MODEL_CHANNEL, input) as Promise<SettingsResult>,
+  saveSpendCap: (dollars) =>
+    ipcRenderer.invoke(SETTINGS_SPEND_CAP_CHANNEL, dollars) as Promise<SettingsResult>,
   checkClaudeCode: () =>
     ipcRenderer.invoke(SETTINGS_CLAUDE_CODE_CHANNEL) as Promise<ClaudeCodeCheck>,
   saveCollection: (input) =>

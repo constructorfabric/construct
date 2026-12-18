@@ -108,6 +108,7 @@ export function SettingsPage({
                 harness={loaded.harness}
                 settings={loaded.model}
                 flowModels={loaded.flowModels}
+                spendCap={loaded.spendCapUsdPerHour}
                 onHarness={(harness) =>
                   setLoaded((current) => (current?.ok ? { ...current, harness } : current))
                 }
@@ -116,6 +117,11 @@ export function SettingsPage({
                 }
                 onFlowModels={(flowModels) =>
                   setLoaded((current) => (current?.ok ? { ...current, flowModels } : current))
+                }
+                onSpendCap={(spendCapUsdPerHour) =>
+                  setLoaded((current) =>
+                    current?.ok ? { ...current, spendCapUsdPerHour } : current,
+                  )
                 }
               />
               {browserChatAvailable() && <BrowserChatSection />}

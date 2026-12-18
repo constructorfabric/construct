@@ -9,6 +9,7 @@ export function settingsResult(enabled: boolean, answered = true): LoadedSetting
     ok: true,
     harness: 'model',
     flowModels: [],
+    spendCapUsdPerHour: 0,
     model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
     collection: {
       enabled,

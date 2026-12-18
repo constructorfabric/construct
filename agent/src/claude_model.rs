@@ -28,9 +28,10 @@
 //! tried again. The answer's `usage` is the tokens of the attempt that gave it, every token of the
 //! prompt counted, read from the cache or not; each attempt with a result logs its tokens, its cost
 //! and the names of the models it used under the call's [`Flow`] (an attempt that times out has no
-//! result and logs none). The person's text and the text of `claude`'s answer are never logged; the
-//! sign-in is Claude Code's own. The person's Claude Code settings, hooks, memory files and skills
-//! are not loaded (the sign-in is not among them).
+//! result and logs none). The cost of every answered call also goes to the spend (see `spend`);
+//! a run without a result (timed out or killed) is not counted. The person's text and the text of
+//! `claude`'s answer are never logged; the sign-in is Claude Code's own. The person's Claude Code
+//! settings, hooks, memory files and skills are not loaded (the sign-in is not among them).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -51,6 +52,7 @@ use crate::claude_chat::{Group, claude_command, drain_stderr, end_process, stder
 use crate::claude_code::{SIGN_IN_HINT, Search};
 use crate::claude_stream::{signed_out, usage_limit};
 use crate::model::{ClaudeModelName, Flow};
+use crate::spend::Spend;
 
 /// Most bytes of `claude`'s output read for one attempt.
 const OUTPUT_LIMIT: u64 = chat_core::model::ANSWER_LIMIT as u64;
@@ -107,6 +109,9 @@ pub struct ClaudeModel {
     /// answered: the calls made through this `ClaudeModel` (one flow's gateway) run on the default
     /// until the agent starts again.
     unavailable: Arc<Mutex<BTreeSet<ClaudeModelName>>>,
+    /// Where the cost of each attempt that gets a result is added, for the cap on the background
+    /// work; none for the tests that do not look at it.
+    spend: Option<Spend>,
 }
 
 /// The tokens of one `claude` run, as the `usage` of its result object gives them.
@@ -225,7 +230,15 @@ impl ClaudeModel {
             search: None,
             slots: Arc::new(Semaphore::new(CONCURRENT_CALLS)),
             unavailable: Arc::default(),
+            spend: None,
         }
+    }
+
+    /// Add the cost of every attempt that gets a result to `spend`.
+    #[must_use]
+    pub fn with_spend(mut self, spend: Spend) -> Self {
+        self.spend = Some(spend);
+        self
     }
 
     /// Use the program at `path` instead of searching for `claude`; for the tests.
@@ -397,6 +410,9 @@ impl ClaudeModel {
         let spent = result.as_ref().map(Spent::of);
         if let Some(spent) = &spent {
             eprintln!("{}", spent.line(flow, started.elapsed()));
+            if let Some(spend) = &self.spend {
+                spend.add(spent.total_cost_usd);
+            }
         }
         let exited_well = child.try_wait().ok().flatten().is_some_and(|s| s.success());
         (classify(result.as_ref(), &said, exited_well), spent)
