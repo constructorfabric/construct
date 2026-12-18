@@ -111,6 +111,8 @@ STAGES = ("discovery", "pilot", "build", "rollout", "handover", "launch")
 ONSETS = ("b", "d", "f", "g", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "kr", "dr", "tr", "vl", "zh", "sk")
 VOWELS = ("a", "e", "i", "o", "u")
 CODAS = ("", "", "n", "r", "l", "x", "k", "m")
+CLOSED = tuple(c for c in CODAS if c)
+CLUSTERS = tuple(o for o in ONSETS if len(o) == 2)
 
 # Words and company names a generated name must never contain. Not a dictionary: the test holds a
 # bigger list and the machine's own word list when there is one.
@@ -170,9 +172,11 @@ class Namer:
 
     def token(self, syllables=3):
         while True:
-            parts = [_syllable(self.rng) for _ in range(syllables)]
-            if not parts[1].endswith(tuple(c for c in CODAS if c)):
-                continue  # a short form of two open syllables ("Nine", "Demo") is often a word
+            # The first two syllables are the short form. A closed syllable, then one that starts with a
+            # consonant cluster and is closed too ("Dankrim"), cannot spell a word, a brand or a first name.
+            first = self.rng.choice(ONSETS) + self.rng.choice(VOWELS) + self.rng.choice(CLOSED)
+            second = self.rng.choice(CLUSTERS) + self.rng.choice(VOWELS) + self.rng.choice(CLOSED)
+            parts = [first, second] + [_syllable(self.rng) for _ in range(syllables - 2)]
             word = "".join(parts)
             if word in self.used or not _is_safe(word):
                 continue
@@ -255,13 +259,14 @@ def make_world(seed, index, persona):
     for name, cadence in rng.sample(vocab["activities"], count):
         add("activity", name, facts={"cadence": cadence}, details=[cadence.replace("every ", "")])
     for _ in range(_count(rng, persona, "commitment")):
-        due = rng.choice(DAYS)
-        team = rng.choice(teams)
-        value = vocab["commitment_shape"].format(
-            verb=rng.choice(vocab["verbs"]), doc=rng.choice(vocab["docs"]), team=team, due=due
-        )
-        if any(e["type"] == "commitment" and e["value"] == value for e in entities):
-            continue  # two identical promises are one
+        for _attempt in range(50):  # two identical promises are one: draw again
+            due = rng.choice(DAYS)
+            team = rng.choice(teams)
+            value = vocab["commitment_shape"].format(
+                verb=rng.choice(vocab["verbs"]), doc=rng.choice(vocab["docs"]), team=team, due=due
+            )
+            if not any(e["type"] == "commitment" and e["value"] == value for e in entities):
+                break
         add("commitment", value, facts={"due": due, "team": team}, details=[due])
 
     trackers = []

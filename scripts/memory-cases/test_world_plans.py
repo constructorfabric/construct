@@ -164,14 +164,16 @@ class WorldTest(unittest.TestCase):
 
     def test_short_forms_are_never_words(self):
         common = WORDS | SHORT_WORDS | system_words()
-        for seed in range(60):
+        for seed in range(400):
             for name in NAMES:
-                for e in world_of(seed, 0, name)["entities"]:
+                for e in world_of(seed, seed % 3, name)["entities"]:
                     if not e["short"] or e["type"] == "person":
                         continue
                     low = e["short"].lower()
                     self.assertNotIn(low, common, f"{e['value']} -> {e['short']}")
-                    self.assertGreaterEqual(len(low), 5, f"{e['value']} -> {e['short']}")
+                    self.assertGreaterEqual(len(low), 6, f"{e['value']} -> {e['short']}")
+                    # closed syllable, then a cluster-initial closed syllable: no word has this shape
+                    self.assertRegex(low, r"^[a-z]*[aeiou][nrlxkm](kr|dr|tr|vl|zh|sk)[aeiou][nrlxkm]$", e["short"])
                     self.assertTrue(e["value"].lower().startswith(low))
 
     def test_names_are_unique_in_a_world(self):
@@ -193,6 +195,13 @@ class WorldTest(unittest.TestCase):
             for name in NAMES:
                 values = [e["value"] for e in world_of(seed, 0, name)["entities"] if e["type"] == "commitment"]
                 self.assertEqual(len(values), len(set(values)), (seed, name))
+
+    def test_commitments_reach_the_persona_minimum(self):
+        for name in NAMES:
+            low = PERSONAS[name]["counts"].get("commitment", [0, 0])[0]
+            for seed in range(300):
+                held = [e for e in world_of(seed, 0, name)["entities"] if e["type"] == "commitment"]
+                self.assertGreaterEqual(len(held), low, (seed, name))
 
     def test_august_is_a_month(self):
         self.assertIn("August", wp.MONTHS)
