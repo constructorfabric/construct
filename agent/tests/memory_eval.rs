@@ -9,12 +9,17 @@
 //! `memory_eval/judge.rs` pairs the entities and scores them: the recall and the precision for each
 //! type and for all, and it fails when a type is under [`judge::LEVEL`].
 //!
-//! The model is called through a local relay that counts the tokens of the planner. The judge is
-//! the same model with the same key, and its tokens are counted too.
+//! The model is either an API or Claude Code on this computer. With an API the agent's calls go
+//! through a local relay that counts the tokens of the planner; the judge is the same model with
+//! the same key, and its tokens are counted too. With Claude Code the agent runs on the
+//! `claude-code` harness, the setting the app uses (its sign-in is copied into the scratch home),
+//! and the judge is `claude -p` on the same model; the table counts the judge's tokens, and the
+//! planner's are in the host's own log.
 //!
-//! The test that calls a model is ignored: set `CONSTRUCT_EVAL_URL` (a chat completions address),
-//! `CONSTRUCT_EVAL_MODEL` and `CONSTRUCT_EVAL_API_KEY`, and `CONSTRUCT_EVAL_API_KEY_HEADER` when the
-//! key goes in a header of its own instead of `Authorization: Bearer`. `CONSTRUCT_EVAL_PRICE_IN` and
+//! The test that calls a model is ignored. For an API set `CONSTRUCT_EVAL_URL` (a chat completions
+//! address), `CONSTRUCT_EVAL_MODEL` and `CONSTRUCT_EVAL_API_KEY`, and `CONSTRUCT_EVAL_API_KEY_HEADER`
+//! when the key goes in a header of its own instead of `Authorization: Bearer`. For Claude Code set
+//! `CONSTRUCT_EVAL_CLAUDE_CODE` to the model name (`sonnet`, `opus` or `haiku`) and nothing else. `CONSTRUCT_EVAL_PRICE_IN` and
 //! `CONSTRUCT_EVAL_PRICE_OUT` (dollars for a million tokens) make the run print its cost. A planner
 //! call costs about $0.2 on Sonnet and $0.36 on Opus, so the set stays small.
 #![cfg(target_os = "linux")]
@@ -141,6 +146,8 @@ fn the_cases_are_well_formed_and_cover_the_first_set() {
 
 /// Where the model is, and what it costs, from the environment.
 struct Eval {
+    /// Set when the model is Claude Code: its name (`sonnet`, `opus`, `haiku`).
+    claude: Option<String>,
     url: String,
     model: String,
     key: String,
@@ -149,8 +156,22 @@ struct Eval {
 
 impl Eval {
     fn from_env() -> Self {
+        if let Ok(model) = std::env::var("CONSTRUCT_EVAL_CLAUDE_CODE") {
+            assert!(
+                ["sonnet", "opus", "haiku"].contains(&model.as_str()),
+                "CONSTRUCT_EVAL_CLAUDE_CODE is sonnet, opus or haiku"
+            );
+            return Self {
+                claude: Some(model.clone()),
+                url: String::new(),
+                model,
+                key: String::new(),
+                key_header: None,
+            };
+        }
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
         Self {
+            claude: None,
             url: var("CONSTRUCT_EVAL_URL"),
             model: var("CONSTRUCT_EVAL_MODEL"),
             key: var("CONSTRUCT_EVAL_API_KEY"),
@@ -186,6 +207,8 @@ struct Tokens {
     calls: AtomicU64,
     prompt: AtomicU64,
     answer: AtomicU64,
+    /// The dollars Claude Code reports, in millionths.
+    cost: AtomicU64,
 }
 
 impl Tokens {
@@ -201,6 +224,39 @@ impl Tokens {
                 usage["completion_tokens"].as_u64().unwrap_or(0),
                 Ordering::SeqCst,
             );
+        }
+    }
+
+    /// The `usage` of a `claude -p` result: the prompt counts what the cache read and wrote too.
+    fn add_claude(&self, usage: &Value) {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let n = |name: &str| usage[name].as_u64().unwrap_or(0);
+        self.prompt.fetch_add(
+            n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens"),
+            Ordering::SeqCst,
+        );
+        self.answer.fetch_add(n("output_tokens"), Ordering::SeqCst);
+    }
+
+    /// Adds the `model: usage` lines of the host's log: one for each Claude Code attempt.
+    fn add_host_log(&self, log: &str) {
+        for line in log.lines().filter(|l| l.starts_with("model: usage ")) {
+            let field = |name: &str| {
+                line.split(' ')
+                    .find_map(|w| w.strip_prefix(name))
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(0.0)
+            };
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let prompt = field("in=") + field("cache_write=") + field("cache_read=");
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                self.prompt.fetch_add(prompt as u64, Ordering::SeqCst);
+                self.answer
+                    .fetch_add(field("out=") as u64, Ordering::SeqCst);
+                self.cost
+                    .fetch_add((field("cost=") * 1e6) as u64, Ordering::SeqCst);
+            }
         }
     }
 
@@ -271,6 +327,9 @@ impl Model for Judge {
                 { "role": "user", "content": user },
             ],
         });
+        if self.eval.claude.is_some() {
+            return self.ask_claude(system, user);
+        }
         let (code, text) = self.eval.post(&self.agent, &body.to_string())?;
         self.tokens.add(&text);
         if code != 200 {
@@ -280,6 +339,37 @@ impl Model for Judge {
         reply["choices"][0]["message"]["content"]
             .as_str()
             .map(str::to_owned)
+    }
+}
+
+impl Judge {
+    /// One `claude -p` on the model of the run, with no tools and no session kept; the system text
+    /// replaces Claude Code's own, the user text goes in on stdin.
+    fn ask_claude(&mut self, system: &str, user: &str) -> Option<String> {
+        let model = self.eval.claude.as_deref()?;
+        let mut command = Command::new("claude");
+        command
+            .args(["-p", "--output-format", "json", "--no-session-persistence"])
+            .args(["--model", model, "--tools", "", "--system-prompt", system])
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        // A Claude Code session around the test must not leak into this one.
+        for (name, _) in
+            std::env::vars().filter(|(n, _)| n.starts_with("CLAUDE_CODE") || n == "CLAUDECODE")
+        {
+            command.env_remove(name);
+        }
+        let mut child = command.spawn().ok()?;
+        child.stdin.take()?.write_all(user.as_bytes()).ok()?;
+        let output = child.wait_with_output().ok()?;
+        let reply: Value = serde_json::from_slice(&output.stdout).ok()?;
+        self.tokens.add_claude(&reply["usage"]);
+        if reply["is_error"] == json!(true) {
+            return None;
+        }
+        reply["result"].as_str().map(str::to_owned)
     }
 }
 
@@ -313,7 +403,7 @@ impl Stand {
                 .env_remove("CLAUDE_CONFIG_DIR")
                 .env_remove("CODEX_HOME")
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(std::fs::File::create(self.root.join("agent.log")).unwrap())
                 .spawn()
                 .unwrap(),
         )
@@ -346,14 +436,25 @@ impl Stand {
         panic!("timed out waiting for {what}: {:?}", self.status());
     }
 
-    fn start(&self, relay_url: &str) -> Agent {
+    /// Starts the agent on the model of the run: through the relay, or on the `claude-code`
+    /// harness the app has, with the sign-in of this computer copied into the scratch home.
+    fn start(&self, eval: &Eval, relay_url: &str) -> Agent {
+        if eval.claude.is_some() {
+            self.copy_claude_sign_in();
+        }
         let agent = self.agent();
         self.wait("the socket", Duration::from_secs(60), |_| true);
         // Nothing is collected before the person answers the first-start question.
-        let update = json!({
-            "model": { "base_url": relay_url, "model": "eval", "api_key": "relay" },
-            "answered": true,
-        });
+        let update = match &eval.claude {
+            Some(model) => json!({
+                "chat": { "harness": "claude-code", "models": { "planner": model } },
+                "answered": true,
+            }),
+            None => json!({
+                "model": { "base_url": relay_url, "model": "eval", "api_key": "relay" },
+                "answered": true,
+            }),
+        };
         let reply = self.ask(&format!("settings-set {update}"));
         assert!(reply.get("error").is_none(), "{reply}");
         self.wait("construct", Duration::from_mins(5), |s| {
@@ -365,6 +466,18 @@ impl Stand {
                 .all(|tool| s["connectors"][tool]["scanning"] == false)
         });
         agent
+    }
+
+    fn copy_claude_sign_in(&self) {
+        let from = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
+            .expect("no Claude Code folder")
+            .join(".credentials.json");
+        let to = self.root.join("home/.claude/.credentials.json");
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(&from, &to).unwrap_or_else(|e| panic!("Claude Code sign-in not found: {e}"));
+        std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     }
 
     fn log(&self) -> PathBuf {
@@ -464,16 +577,20 @@ impl Drop for Stand {
 }
 
 /// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
+#[allow(clippy::too_many_arguments)]
 fn run_case(
     case: &Case,
+    eval: &Eval,
     relay_url: &str,
     judge: &mut Judge,
     scored: &BTreeSet<String>,
     counts: &mut BTreeMap<String, Count>,
     report: &mut String,
-) {
+    planner_tokens: &Tokens,
+) -> usize {
+    let mut no_verdict = 0;
     let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
-    let _agent = stand.start(relay_url);
+    let _agent = stand.start(eval, relay_url);
     let mut sent = 0;
     for step in &case.steps {
         stand.type_messages(&case.folder, &step.messages);
@@ -497,6 +614,7 @@ fn run_case(
                 })
                 .collect();
             let outcome = judge::judge(judge, &held, &wanted);
+            no_verdict += outcome.no_verdict;
             for note in &outcome.extra {
                 if note.reason.starts_with("the case forbids") {
                     counts
@@ -520,7 +638,11 @@ fn run_case(
         .collect();
     let wanted = case.wanted();
     let outcome = judge::judge(judge, &held, &wanted);
+    no_verdict += outcome.no_verdict;
     judge::score(counts, &outcome, &held, &wanted);
+    for h in &held {
+        writeln!(report, "HELD {}: {} {:?}", case.name, h.kind, h.value).unwrap();
+    }
     for (label, notes) in [("MISSING", &outcome.missing), ("EXTRA", &outcome.extra)] {
         for note in notes {
             writeln!(
@@ -531,15 +653,26 @@ fn run_case(
             .unwrap();
         }
     }
+    // The host's own log of what each Claude Code attempt used (an API run has the relay instead).
+    if eval.claude.is_some() {
+        planner_tokens.add_host_log(
+            &std::fs::read_to_string(stand.root.join("agent.log")).unwrap_or_default(),
+        );
+    }
+    no_verdict
 }
 
 #[test]
-#[ignore = "starts PostgreSQL and the Construct host and calls a model: set CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
+#[ignore = "starts PostgreSQL and the Construct host and calls a model: set CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY, or CONSTRUCT_EVAL_CLAUDE_CODE"]
 fn the_memory_meets_the_level_of_each_type() {
     let eval = Arc::new(Eval::from_env());
     let planner_tokens = Arc::new(Tokens::default());
     let judge_tokens = Arc::new(Tokens::default());
-    let relay_url = relay(Arc::clone(&eval), Arc::clone(&planner_tokens));
+    let relay_url = if eval.claude.is_some() {
+        String::new()
+    } else {
+        relay(Arc::clone(&eval), Arc::clone(&planner_tokens))
+    };
     let mut judge = Judge {
         eval: Arc::clone(&eval),
         agent: http_agent(),
@@ -554,14 +687,17 @@ fn the_memory_meets_the_level_of_each_type() {
         .collect();
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
     let mut report = String::new();
+    let mut no_verdict = 0;
     for case in &cases {
-        run_case(
+        no_verdict += run_case(
             case,
+            &eval,
             &relay_url,
             &mut judge,
             &scored,
             &mut counts,
             &mut report,
+            &planner_tokens,
         );
     }
     writeln!(report, "{:<20} {:>9} {:>7}", "type", "precision", "recall").unwrap();
@@ -587,6 +723,11 @@ fn the_memory_meets_the_level_of_each_type() {
         judge::LEVEL
     )
     .unwrap();
+    writeln!(
+        report,
+        "no verdict (a judge call that failed or could not be read; never a pass): {no_verdict}"
+    )
+    .unwrap();
     let (pc, pp, pa) = planner_tokens.get();
     let (jc, jp, ja) = judge_tokens.get();
     writeln!(
@@ -594,6 +735,12 @@ fn the_memory_meets_the_level_of_each_type() {
         "tokens: planner {pc} calls, {pp} in, {pa} out; judge {jc} calls, {jp} in, {ja} out"
     )
     .unwrap();
+    if eval.claude.is_some() {
+        let cost = planner_tokens.cost.load(Ordering::SeqCst);
+        #[allow(clippy::cast_precision_loss)]
+        let cost = cost as f64 / 1e6;
+        writeln!(report, "planner cost as Claude Code reports it: ${cost:.4}").unwrap();
+    }
     let price = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
     if let (Some(price_in), Some(price_out)) = (
         price("CONSTRUCT_EVAL_PRICE_IN"),

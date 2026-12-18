@@ -57,6 +57,9 @@ pub struct Outcome {
     pub extra: Vec<Note>,
     /// How many held entities were paired with a forbidden one.
     pub forbidden_hits: usize,
+    /// Model calls that gave no verdict: the call failed or the reply could not be read. Their
+    /// entities are not paired and not passed; the table shows the count.
+    pub no_verdict: usize,
 }
 
 /// The counts of one type.
@@ -128,8 +131,9 @@ pub fn judge(model: &mut dyn Model, held: &[Held], wanted: &[Wanted]) -> Outcome
         }
         // What is left goes to the model, once for the type.
         if !held_of.is_empty() && !wanted_of.is_empty() {
-            for (h, w, reason) in ask_pairs(model, kind, &held_of, &wanted_of) {
-                pairs.push((h, w, reason));
+            match ask_pairs(model, kind, &held_of, &wanted_of) {
+                Some(found) => pairs.extend(found),
+                None => out.no_verdict += 1,
             }
             let paired: Vec<&Held> = pairs.iter().map(|p| p.0).collect();
             held_of.retain(|h| !paired.contains(h));
@@ -151,6 +155,9 @@ pub fn judge(model: &mut dyn Model, held: &[Held], wanted: &[Wanted]) -> Outcome
                         reason: format!("{reason}; {note}"),
                     }),
                     Err(note) => {
+                        if note.contains("no readable verdict") {
+                            out.no_verdict += 1;
+                        }
                         out.missing.push(Note {
                             what: what.clone(),
                             reason: note.clone(),
@@ -187,7 +194,7 @@ fn ask_pairs<'a>(
     kind: &str,
     held: &[&'a Held],
     wanted: &[&'a Wanted],
-) -> Vec<(&'a Held, &'a Wanted, String)> {
+) -> Option<Vec<(&'a Held, &'a Wanted, String)>> {
     let mut user = format!("Type: {kind}\n\nExpected entities:\n");
     for (i, w) in wanted.iter().enumerate() {
         writeln!(user, "{}. {}", i + 1, w.value).unwrap();
@@ -196,12 +203,8 @@ fn ask_pairs<'a>(
     for (i, h) in held.iter().enumerate() {
         writeln!(user, "{}. {}", i + 1, h.value).unwrap();
     }
-    let Some(reply) = model.ask(PAIR_SYSTEM, &user) else {
-        return Vec::new();
-    };
-    let Some(answer) = read_object(&reply) else {
-        return Vec::new();
-    };
+    let reply = model.ask(PAIR_SYSTEM, &user)?;
+    let answer = read_object(&reply)?;
     let mut seen_wanted = vec![false; wanted.len()];
     let mut seen_held = vec![false; held.len()];
     let mut pairs = Vec::new();
@@ -226,7 +229,7 @@ fn ask_pairs<'a>(
         seen_held[h] = true;
         pairs.push((held[h], wanted[w], reason.to_owned()));
     }
-    pairs
+    Some(pairs)
 }
 
 const DETAIL_SYSTEM: &str = "You check one entity of an assistant's memory. Say whether the \
@@ -400,6 +403,8 @@ mod tests {
             assert!(out.right.is_empty(), "{reply:?}");
             assert_eq!(out.missing.len(), 1);
             assert_eq!(out.extra.len(), 1);
+            let unread = matches!(reply, None | Some("yes, they match"));
+            assert_eq!(out.no_verdict, usize::from(unread), "{reply:?}");
         }
     }
 

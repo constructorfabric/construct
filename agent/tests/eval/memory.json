@@ -10,7 +10,7 @@
       }
     ],
     "expect": [
-      { "type": "project", "value": "Harbor Ledger migration" }
+      { "type": "project", "value": "Harbor Ledger migration", "details": ["15 March"] }
     ]
   },
   {
