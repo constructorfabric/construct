@@ -16,6 +16,10 @@
 //! and the judge is `claude -p` on the same model; the table counts the judge's tokens, and the
 //! planner's are in the host's own log.
 //!
+//! `CONSTRUCT_EVAL_CASES_DIR` names a local folder of case files (the format of `eval/memory.json`)
+//! that the run adds to the committed cases: real data, never committed. `scripts/memory-cases`
+//! makes the cases of a labelled project set there.
+//!
 //! The test that calls a model is ignored. By default it runs on Claude Code, signed in on this
 //! computer, with no key; `CONSTRUCT_EVAL_CLAUDE_CODE` names the model (`sonnet`, `opus` or
 //! `haiku`; `sonnet` when unset). For an API instead set `CONSTRUCT_EVAL_URL` (a chat completions
@@ -83,6 +87,10 @@ struct Case {
     /// What it must not hold at the end.
     #[serde(default)]
     forbid: Vec<Entity>,
+    /// Types the case speaks of without naming an entity: a case that expects no project at all
+    /// still scores the type `project`, so a project the memory holds counts against it.
+    #[serde(default)]
+    kinds: Vec<String>,
 }
 
 impl Case {
@@ -109,6 +117,98 @@ fn cases() -> Vec<Case> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval/memory.json");
     serde_json::from_str(&std::fs::read_to_string(path).expect("the eval file"))
         .expect("the cases of the memory check")
+}
+
+/// The setting that names the local folder of cases made from real data. The folder is never
+/// committed (`agent/tests/eval/local/` is ignored by git); `scripts/memory-cases` fills it.
+const LOCAL_CASES: &str = "CONSTRUCT_EVAL_CASES_DIR";
+
+/// The cases of every `*.json` file of a folder, in the order of the file names. Each file has the
+/// format of `eval/memory.json`. A name that two cases share, or a case that says nothing, is an
+/// error that names the file.
+fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    files.sort();
+    let mut names = BTreeSet::new();
+    let mut all = Vec::new();
+    for file in files {
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let cases: Vec<Case> =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        for case in cases {
+            if !names.insert(case.name.clone()) {
+                return Err(format!(
+                    "{}: the case {} is twice",
+                    file.display(),
+                    case.name
+                ));
+            }
+            if case.steps.is_empty()
+                || case.steps.iter().any(|s| {
+                    s.messages.is_empty() || s.messages.iter().any(|m| m.trim().is_empty())
+                })
+                || (case.expect.is_empty() && case.forbid.is_empty() && case.kinds.is_empty())
+            {
+                return Err(format!(
+                    "{}: the case {} is not usable",
+                    file.display(),
+                    case.name
+                ));
+            }
+            all.push(case);
+        }
+    }
+    Ok(all)
+}
+
+/// The committed cases, and the local ones when the setting names a folder.
+fn cases_of_the_run() -> Vec<Case> {
+    let mut all = cases();
+    if let Ok(dir) = std::env::var(LOCAL_CASES) {
+        all.extend(local_cases(Path::new(&dir)).unwrap_or_else(|e| panic!("{LOCAL_CASES}: {e}")));
+    }
+    all
+}
+
+#[test]
+fn local_cases_are_read_from_a_folder_and_a_case_with_no_entity_is_scored() {
+    let dir = std::env::temp_dir().join(format!("cb-me-local-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "not a case file").unwrap();
+    std::fs::write(
+        dir.join("b.json"),
+        r#"[{"name":"none","folder":"/home/x","kinds":["project"],"steps":[{"messages":["hi"]}],"expect":[]}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("a.json"),
+        r#"[{"name":"one","folder":"/home/x","steps":[{"messages":["hi"]}],"expect":[{"type":"project","value":"P"}]}]"#,
+    )
+    .unwrap();
+    let cases = local_cases(&dir).unwrap();
+    assert_eq!(
+        cases.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        ["one", "none"]
+    );
+    assert_eq!(cases[1].kinds, ["project"]);
+    // A name used twice, and a case that says nothing, are refused.
+    std::fs::write(dir.join("c.json"), r#"[{"name":"one","folder":"/f","steps":[{"messages":["x"]}],"expect":[{"type":"project","value":"Q"}]}]"#).unwrap();
+    assert!(local_cases(&dir).err().unwrap().contains("twice"));
+    std::fs::remove_file(dir.join("c.json")).unwrap();
+    std::fs::write(
+        dir.join("c.json"),
+        r#"[{"name":"empty","folder":"/f","steps":[{"messages":["x"]}],"expect":[]}]"#,
+    )
+    .unwrap();
+    assert!(local_cases(&dir).err().unwrap().contains("not usable"));
+    assert!(local_cases(&dir.join("missing")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -724,12 +824,17 @@ fn the_memory_meets_the_level_of_each_type() {
         relay(Arc::clone(&eval), Arc::clone(&planner_tokens))
     };
     let mut judge = Judge::new(&eval, &judge_tokens);
-    let cases = cases();
+    let cases = cases_of_the_run();
     // The types the cases speak of are the ones the run scores.
     let scored: BTreeSet<String> = cases
         .iter()
-        .flat_map(|c| c.expect.iter().chain(&c.forbid))
-        .map(|e| e.kind.clone())
+        .flat_map(|c| {
+            c.expect
+                .iter()
+                .chain(&c.forbid)
+                .map(|e| e.kind.clone())
+                .chain(c.kinds.iter().cloned())
+        })
         .collect();
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
     let mut report = String::new();

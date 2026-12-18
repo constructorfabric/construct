@@ -482,3 +482,6 @@
 /target
 node_modules/
 .feedback-server/
+
+# Local cases made from real data: never committed.
+/agent/tests/eval/local/
