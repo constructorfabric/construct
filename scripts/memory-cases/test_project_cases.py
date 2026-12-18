@@ -40,24 +40,31 @@ SAMPLE = [
 
 
 class Convert(unittest.TestCase):
-    def test_two_lines_become_two_cases(self):
+    def test_a_pm_is_one_case_with_its_extracts_in_file_order(self):
         cases = pc.convert(SAMPLE)
-        self.assertEqual([c["name"] for c in cases], ["pm-z-s01-found", "pm-z-s02-none"])
-        found, none = cases
-        self.assertEqual(found["expect"], [{"type": "project", "value": "Maple pilot"}])
-        self.assertEqual(found["steps"], [{"messages": ["Plan the Maple pilot launch.", "Привет, продолжим."]}])
-        self.assertEqual(none["expect"], [])
-        self.assertEqual(none["kinds"], ["project"])
-        self.assertEqual(found["folder"], none["folder"])
-        self.assertNotIn("Maple", found["folder"])
+        self.assertEqual([c["name"] for c in cases], ["pm-z"])
+        case = cases[0]
+        self.assertEqual(case["expect"], [{"type": "project", "value": "Maple pilot"}])
+        self.assertEqual(
+            case["steps"],
+            [
+                {"messages": ["Plan the Maple pilot launch.", "Привет, продолжим."]},
+                {"messages": ["Update the wiki page."]},
+            ],
+        )
+        self.assertEqual(case["kinds"], ["project"])
+        self.assertNotIn("Maple", case["folder"])
 
-    def test_two_extracts_of_one_session_keep_apart(self):
+    def test_pms_keep_apart_and_a_project_is_expected_once(self):
         a = json.loads(SAMPLE[0])
-        b = dict(a, expected_project=None)
-        names = [c["name"] for c in pc.convert([json.dumps(a), json.dumps(b)])]
-        self.assertEqual(names, ["pm-z-s01-found", "pm-z-s01-none"])
-        twice = [c["name"] for c in pc.convert([SAMPLE[0], SAMPLE[0]])]
-        self.assertEqual(twice, ["pm-z-s01-found", "pm-z-s01-found-2"])
+        other = dict(a, pm="PM-Y", expected_project=None)
+        again = dict(a, session="S03")
+        cases = pc.convert([json.dumps(a), json.dumps(other), json.dumps(again)])
+        self.assertEqual([c["name"] for c in cases], ["pm-z", "pm-y"])
+        self.assertEqual(cases[0]["expect"], [{"type": "project", "value": "Maple pilot"}])
+        self.assertEqual(len(cases[0]["steps"]), 2)
+        self.assertEqual(cases[1]["expect"], [])
+        self.assertEqual(cases[1]["kinds"], ["project"])
 
     def test_a_bad_line_names_its_number(self):
         with self.assertRaisesRegex(ValueError, "line 2"):
@@ -71,7 +78,7 @@ class Convert(unittest.TestCase):
             src.write_text("\n".join(SAMPLE) + "\n", encoding="utf-8")
             self.assertEqual(pc.main(["x", str(src), str(out)]), 0)
             written = json.loads((out / "projects.json").read_text(encoding="utf-8"))
-            self.assertEqual(len(written), 2)
+            self.assertEqual(len(written), 1)
 
 
 if __name__ == "__main__":
