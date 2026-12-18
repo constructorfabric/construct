@@ -19,9 +19,20 @@ import {
   VisuallyHidden,
 } from '@gears-frontx/ui-kit';
 import { format } from 'date-fns';
-import { Activity, Bot, Code, Cpu, Database, Monitor, Plug, Power, Sparkles } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  Code,
+  Cpu,
+  Database,
+  Gauge,
+  Monitor,
+  Plug,
+  Power,
+  Sparkles,
+} from 'lucide-react';
 import type { ComponentType, ReactElement, ReactNode } from 'react';
-import type { AgentStatus, Connector, Part, ScreenCollection } from '../agent-status';
+import type { AgentStatus, Connector, Part, ScreenCollection, SpendCap } from '../agent-status';
 import { t } from '../translation';
 import styles from './app.module.css';
 import { useDelayedLoader } from './components/useDelayedLoader';
@@ -189,6 +200,49 @@ function PartRow({
       <Line>{description}</Line>
       {part !== undefined && part.state !== 'ready' && part.reason !== undefined && (
         <Line id={`${id}-reason`}>{part.reason}</Line>
+      )}
+    </Row>
+  );
+}
+
+/** An amount of the spend cap, in dollars. */
+function dollars(amount: number): string {
+  return `$${amount.toFixed(2)}`;
+}
+
+/**
+ * The cap on the background work's spending, shown while one is set: what the last hour cost, and
+ * once it is reached, that the work waits and when it goes on.
+ */
+function SpendCapRow({ cap }: { readonly cap: SpendCap }): ReactElement {
+  const reached = cap.state === 'reached';
+  return (
+    <Row
+      id="spend-cap"
+      icon={Gauge}
+      title={t('StatusPage.SpendCap.Title')}
+      badge={
+        <StateBadge
+          id="spend-cap-state"
+          state={cap.state}
+          variant={reached ? 'warning' : 'success'}
+        >
+          {t(`StatusPage.SpendCapState.${cap.state}`)}
+        </StateBadge>
+      }
+    >
+      <Line id="spend-cap-spent">
+        {t('StatusPage.SpendCap.Spent', {
+          spent: dollars(cap.spentUsd),
+          cap: dollars(cap.capUsdPerHour),
+        })}
+      </Line>
+      {reached && (
+        <Line id="spend-cap-frees">
+          {cap.freesAt === undefined
+            ? t('StatusPage.SpendCap.Waits')
+            : t('StatusPage.SpendCap.Frees', { when: format(cap.freesAt, 'HH:mm') })}
+        </Line>
       )}
     </Row>
   );
@@ -437,6 +491,9 @@ export function StatusPage({ status: answer }: { readonly status: AgentStatus | 
                         />,
                       ]
                     : []),
+                  ...(running?.spendCap === undefined || running.spendCap.state === 'off'
+                    ? []
+                    : [<SpendCapRow key="spend-cap" cap={running.spendCap} />]),
                   <Row
                     key="start-at-login"
                     id="component-start-at-login"

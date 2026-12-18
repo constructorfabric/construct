@@ -34,6 +34,7 @@ use uuid::Uuid;
 #[cfg(unix)]
 use crate::settings::Harness;
 use crate::settings::Settings;
+use crate::spend::Spend;
 pub use chat_core::model::ANSWER_LIMIT;
 pub(crate) use chat_core::model::Target;
 use chat_core::model::{Model, read_capped, refuses_tools_with_reasoning, without_reasoning};
@@ -97,6 +98,8 @@ impl ModelHealth {
 #[derive(Clone, Debug, Default)]
 pub struct ModelState {
     inner: Arc<Mutex<StateInner>>,
+    /// What the calls on Claude Code cost in the last hour, for the cap on the background work.
+    spend: Spend,
     /// The last check of Claude Code, for `status` (see `claude_code`).
     #[cfg(unix)]
     claude: crate::claude_code::Cache,
@@ -117,8 +120,22 @@ impl ModelState {
     pub fn with_claude_search(search: crate::claude_code::Search) -> Self {
         Self {
             inner: Arc::default(),
+            spend: Spend::default(),
             claude: crate::claude_code::Cache::new(search),
         }
+    }
+
+    /// The state with `spend` as the record of the cost of the calls; for the tests, which move
+    /// its clock.
+    #[must_use]
+    pub fn with_spend(self, spend: Spend) -> Self {
+        Self { spend, ..self }
+    }
+
+    /// What the calls on Claude Code cost in the last hour.
+    #[must_use]
+    pub fn spend(&self) -> &Spend {
+        &self.spend
     }
 
     /// The last check of Claude Code, kept so `status` does not start it on every call.
@@ -297,7 +314,7 @@ impl ModelGateway {
     #[cfg(unix)]
     #[must_use]
     pub fn with_claude(mut self, claude: crate::claude_model::ClaudeModel) -> Self {
-        self.claude = Some(claude);
+        self.claude = Some(claude.with_spend(self.state.spend().clone()));
         self
     }
 

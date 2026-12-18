@@ -53,6 +53,7 @@ use crate::chat::setup::LABELLING;
 use crate::dashboard_document::MAX_BYTES;
 use crate::records::FileSink;
 use crate::settings::{Settings, TOOLS};
+use crate::spend::Spend;
 use crate::workspace::{Error, Workspace};
 
 /// The file of the labels in the workspace.
@@ -1020,6 +1021,9 @@ pub struct Labeller {
     /// The sessions answered for since the agent started, also those the file had to drop, so a
     /// full file does not make the same sessions be asked about again.
     answered: BTreeSet<Key>,
+    /// What the calls on Claude Code cost, when the host keeps the record: over the cap on it, a
+    /// pass labels nothing.
+    spend: Option<Spend>,
 }
 
 impl Labeller {
@@ -1043,7 +1047,22 @@ impl Labeller {
             setup_kept: BTreeMap::new(),
             failures: BTreeMap::new(),
             answered: BTreeSet::new(),
+            spend: None,
         }
+    }
+
+    /// Skips the passes while `spend` is at the cap the person set on it.
+    #[must_use]
+    pub fn with_spend(mut self, spend: Spend) -> Self {
+        self.spend = Some(spend);
+        self
+    }
+
+    /// Whether the calls on Claude Code of the last hour cost the cap the person set, or more.
+    fn over_cap(&self) -> bool {
+        self.spend
+            .as_ref()
+            .is_some_and(|spend| spend.check(self.settings.spend_cap()).reached())
     }
 
     /// Tells `feed` when the labels change, so the Time tracker shows them at once.
@@ -1242,8 +1261,16 @@ impl Labeller {
     /// [`Answer::Unavailable`]) ends the pass and counts against none, and the next pass asks
     /// again. A refusal, and an answer that holds no task list, count against their session,
     /// which is left alone after [`MAX_FAILURES`] of them and so does not hold back the ones
-    /// behind it.
+    /// behind it. Over the cap on the spend nothing is asked: the sessions wait for a later pass.
     pub async fn pass(&mut self, now: OffsetDateTime) -> Outcome {
+        if self.over_cap() {
+            return Outcome::default();
+        }
+        self.label_sessions(now).await
+    }
+
+    /// What [`Labeller::pass`] does when the spend is under the cap.
+    async fn label_sessions(&mut self, now: OffsetDateTime) -> Outcome {
         let mut outcome = Outcome::default();
         let (Some(cutoff), Some(quiet), Some((mut known, profile_read))) = (
             before(now, time::Duration::days(DAYS)),

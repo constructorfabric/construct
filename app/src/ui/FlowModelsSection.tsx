@@ -10,10 +10,11 @@ import {
 } from '@gears-frontx/ui-kit';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { claudeModels } from '../agent-settings';
+import { claudeModels, parseSpendCapText } from '../agent-settings';
 import type { ClaudeModelName, FlowModel } from '../agent-settings';
 import { t } from '../translation';
 import { Section } from './components/Section';
+import { TextFieldRow } from './components/TextFieldRow';
 import { OutcomeMessage } from './ModelSettingsForm';
 
 /** The name Settings shows for each flow the agent knows; another flow shows as the agent names it. */
@@ -32,19 +33,32 @@ const modelNames: Readonly<Record<ClaudeModelName, string>> = {
   haiku: 'Haiku',
 };
 
+/** The cap as the field shows it: empty is no cap. */
+function capText(dollars: number): string {
+  return dollars === 0 ? '' : String(dollars);
+}
+
 /**
- * The Claude Code model of each of the agent's own tasks, under Advanced and closed at first. A
- * choice is saved the moment it is made and applies from the task's next call.
+ * The Claude Code model of each of the agent's own tasks, and under them what the background work
+ * may spend an hour, under Advanced and closed at first. A choice is saved the moment it is made
+ * (the cap, when its field is left) and applies from the next call.
  */
 export function FlowModelsSection({
   flowModels,
+  spendCap,
   onFlowModels,
+  onSpendCap,
 }: {
   readonly flowModels: readonly FlowModel[];
+  /** Dollars an hour; 0 is no cap. */
+  readonly spendCap: number;
   readonly onFlowModels: (flowModels: readonly FlowModel[]) => void;
+  readonly onSpendCap: (dollars: number) => void;
 }): ReactNode {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [typedCap, setTypedCap] = useState(capText(spendCap));
+  const [capError, setCapError] = useState<string | null>(null);
 
   if (flowModels.length === 0) {
     return null;
@@ -61,6 +75,28 @@ export function FlowModelsSection({
     if (result.ok) {
       setError(null);
       onFlowModels(result.flowModels);
+    } else {
+      setError(result.error);
+    }
+  };
+
+  const saveCap = async (): Promise<void> => {
+    const dollars = parseSpendCapText(typedCap);
+    if (dollars === null) {
+      setCapError(t('FlowModelsSection.SpendCap.Invalid'));
+      return;
+    }
+    setCapError(null);
+    setTypedCap(capText(dollars));
+    if (dollars === spendCap) {
+      return;
+    }
+    setSaving(true);
+    const result = await window.constructAgent.saveSpendCap(dollars);
+    setSaving(false);
+    if (result.ok) {
+      setError(null);
+      onSpendCap(result.spendCapUsdPerHour);
     } else {
       setError(result.error);
     }
@@ -101,6 +137,17 @@ export function FlowModelsSection({
                 </NativeSelect>
               </Field>
             ))}
+            <TextFieldRow
+              id="flow-spend-cap"
+              label={t('FlowModelsSection.SpendCap')}
+              value={typedCap}
+              placeholder="0"
+              hint={t('FlowModelsSection.SpendCap.Hint')}
+              error={capError ?? undefined}
+              disabled={saving}
+              onChange={setTypedCap}
+              onBlur={() => void saveCap()}
+            />
           </AccordionContent>
         </AccordionItem>
       </Accordion>

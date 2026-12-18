@@ -8,6 +8,10 @@ use std::thread;
 
 use construct_agent::ipc::{Server, query_status};
 
+mod common;
+
+use common::step_clock::StepClock;
+
 fn temp_socket(name: &str) -> std::path::PathBuf {
     std::env::temp_dir()
         .join(format!("construct-agent-{name}-{}", std::process::id()))
@@ -374,6 +378,69 @@ fn status_shows_the_saved_model_name_and_whether_the_settings_hold_a_complete_mo
         (v["model"].as_str(), v["model_state"].as_str()),
         (Some("m1"), Some("configured"))
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn status_shows_the_spend_cap_the_spend_of_the_last_hour_and_when_it_frees() {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, SystemTime};
+
+    use construct_agent::model::ModelState;
+    use construct_agent::settings::Settings;
+    use construct_agent::spend::{Spend, WINDOW};
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+
+    let path = temp_socket("spend-cap");
+    let root = path.parent().unwrap().parent().unwrap().to_path_buf();
+    let start = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
+    let clock = Arc::new(StepClock(Mutex::new(start)));
+    let spend = Spend::with_clock(clock.clone());
+    let server = Server::bind(&path)
+        .unwrap()
+        .with_settings(Settings::open(&root.join("config")).unwrap())
+        .with_model(ModelState::default().with_spend(spend.clone()));
+    thread::spawn(move || server.serve());
+    let cap = || -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&query_status(&path).unwrap()).unwrap()
+            ["spend_cap"]
+            .clone()
+    };
+
+    // No cap is set: the state says so, and the spend is shown all the same.
+    spend.add(0.5);
+    let v = cap();
+    assert_eq!(v["state"], "off");
+    assert_eq!(v["cap_usd_per_hour"], 0.0);
+    assert_eq!(v["spent_usd"], 0.5);
+    assert!(v.get("frees_at").is_none());
+
+    ask(
+        &path,
+        br#"settings-set {"chat":{"spend_cap_usd_per_hour":2.0}}"#,
+    );
+    let v = cap();
+    assert_eq!(v["state"], "under");
+    assert_eq!(v["cap_usd_per_hour"], 2.0);
+    assert!(v.get("frees_at").is_none());
+
+    // The cap is reached by the second cost; it frees when the first has left the hour.
+    clock.advance(Duration::from_mins(10));
+    spend.add(1.5);
+    let v = cap();
+    assert_eq!(v["state"], "reached");
+    assert_eq!(v["spent_usd"], 2.0);
+    let frees = OffsetDateTime::from(start + WINDOW)
+        .format(&Rfc3339)
+        .unwrap();
+    assert_eq!(v["frees_at"], frees);
+
+    clock.advance(Duration::from_mins(50));
+    let v = cap();
+    assert_eq!(v["state"], "under");
+    assert_eq!(v["spent_usd"], 1.5);
+    assert!(v.get("frees_at").is_none());
     let _ = std::fs::remove_dir_all(root);
 }
 

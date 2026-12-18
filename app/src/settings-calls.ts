@@ -5,6 +5,7 @@ import {
   harnessSetLine,
   parseFlowModelInput,
   parseHarness,
+  parseSpendCapInput,
   parseCollectionAnswer,
   parseCollectionInput,
   parseModelInput,
@@ -16,6 +17,7 @@ import {
   settingsGetLine,
   settingsSetLine,
   settingsTestLine,
+  spendCapSetLine,
 } from './agent-settings';
 import { memoryCheckLine, parseMemoryCheckLine } from './memory-check-protocol';
 import type {
@@ -214,6 +216,7 @@ export interface SettingsHandlers {
   readonly saveReads: (value: unknown) => Promise<SettingsResult>;
   readonly saveHarness: (value: unknown) => Promise<SettingsResult>;
   readonly saveFlowModel: (value: unknown) => Promise<SettingsResult>;
+  readonly saveSpendCap: (value: unknown) => Promise<SettingsResult>;
   readonly checkClaudeCode: () => Promise<ClaudeCodeCheck>;
   readonly memoryCheck: () => Promise<MemoryCheckResult>;
   readonly cancelMemoryCheck: () => void;
@@ -301,6 +304,13 @@ export function createSettingsHandlers(
         return { ok: false, error: invalidInput };
       }
       return settingsCall(where, flowModelSetLine(input));
+    },
+    saveSpendCap: async (value) => {
+      const dollars = parseSpendCapInput(value);
+      if (dollars === null) {
+        return { ok: false, error: invalidInput };
+      }
+      return settingsCall(where, spendCapSetLine(dollars));
     },
     checkClaudeCode: async () => {
       try {

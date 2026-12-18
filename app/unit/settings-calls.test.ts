@@ -74,6 +74,7 @@ describe('the settings handlers', () => {
           ok: true,
           harness: 'model',
           flowModels: [],
+          spendCapUsdPerHour: 0,
           model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
           ...collectionOut,
         });
@@ -110,6 +111,21 @@ describe('the settings handlers', () => {
         expect(lines).toEqual(['settings-set {"chat":{"models":{"labeller":"haiku"}}}']);
         expect((await handlers.saveFlowModel({ flow: 'labeller', model: 'gpt' })).ok).toBe(false);
         expect((await handlers.saveFlowModel({ flow: 'a b', model: 'opus' })).ok).toBe(false);
+        expect(lines).toHaveLength(1);
+      },
+    );
+  });
+
+  it('saveSpendCap sends the cap in dollars, and refuses one that is no dollars of 0 or more', async () => {
+    await withFakeAgent(
+      () => saved.replace('{"model"', '{"chat":{"spend_cap_usd_per_hour":2.5},"model"'),
+      async (handlers, lines) => {
+        const result = await handlers.saveSpendCap(2.5);
+        expect(result.ok && result.spendCapUsdPerHour).toBe(2.5);
+        expect(lines).toEqual(['settings-set {"chat":{"spend_cap_usd_per_hour":2.5}}']);
+        for (const odd of [-1, Number.NaN, '5', null]) {
+          expect((await handlers.saveSpendCap(odd)).ok, String(odd)).toBe(false);
+        }
         expect(lines).toHaveLength(1);
       },
     );
@@ -237,6 +253,7 @@ describe('the settings handlers', () => {
           ok: true,
           harness: 'model',
           flowModels: [],
+          spendCapUsdPerHour: 0,
           model: { baseUrl: 'u', model: 'm', apiKeySet: false, keyHeader: '' },
           ...collectionOut,
         });
@@ -253,6 +270,7 @@ describe('the settings handlers', () => {
           ok: true,
           harness: 'model',
           flowModels: [],
+          spendCapUsdPerHour: 0,
           model: { baseUrl: 'https://x/v1', model: 'm', apiKeySet: true, keyHeader: '' },
           ...collectionOut,
         });
