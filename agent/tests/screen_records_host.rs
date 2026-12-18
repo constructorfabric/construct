@@ -4,35 +4,22 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)] // helpers outside #[test] functions use it too
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use connectors::ScreenText;
 use construct_agent::chat::Link;
 use construct_agent::host::{GRAPH_DBNAME, Host, Paths};
 use construct_agent::screen::SystemClock;
-use construct_agent::screen_records::{Answer, HostIntake, Intake, ScreenRecords};
+use construct_agent::screen_records::ScreenRecords;
 use construct_agent::screen_text::ScreenTexts;
+use construct_agent::sent_records::SentRecords;
 use construct_agent::settings::{Settings, Update};
 use tokio_util::sync::CancellationToken;
 
 mod common;
 
 use common::pg_stand::PgStand;
-
-/// The real intake, which keeps the status of every answer.
-struct Spy {
-    statuses: Mutex<Vec<u16>>,
-}
-
-impl Intake for Spy {
-    fn post(&self, connection: &construct_agent::host::Connection, body: &str) -> Answer {
-        let answer = HostIntake.post(connection, body);
-        if let Answer::Status { code, .. } = &answer {
-            self.statuses.lock().unwrap().push(*code);
-        }
-        answer
-    }
-}
+use common::spy_intake::Spy;
 
 fn window(title: &str, text: &str) -> ScreenText {
     ScreenText {
@@ -73,12 +60,11 @@ async fn a_gathered_window_text_is_taken_by_the_gear() {
     settings
         .apply(Update::parse(r#"{"collection":{"screen":true}}"#).unwrap())
         .unwrap();
-    let spy = Arc::new(Spy {
-        statuses: Mutex::new(Vec::new()),
-    });
+    let spy = Spy::new();
     let records = ScreenRecords::with_parts(
         settings,
         ScreenTexts::new(&stand.root.join("data")),
+        SentRecords::new(&stand.root.join("data")),
         link,
         spy.clone(),
         Arc::new(SystemClock),
