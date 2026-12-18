@@ -119,7 +119,10 @@ export function startCollectionTray(
           return { label: item.label, submenu: menu(item.items) };
       }
     });
+  let stopped = false;
   const render = (view: TrayView): void => {
+    // A vault may lock while a settings read is outstanding.
+    if (stopped) return;
     const key =
       `${view.paused ? 'paused' : 'on'}${view.attention ? 'Mark' : ''}` as keyof typeof icons;
     tray.setImage(icons[key]);
@@ -140,6 +143,7 @@ export function startCollectionTray(
   return {
     model,
     stop: () => {
+      stopped = true;
       poller.stop();
       today.stop();
       tray.destroy();

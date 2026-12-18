@@ -33,7 +33,8 @@ import {
   Text,
 } from '@gears-frontx/ui-kit';
 import { BookOpen, Clock } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { ActiveVault } from './VaultSettings';
+import { useContext, useEffect, useRef } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { AgentStatus } from '../agent-status';
 import { isRunning, setupProgress } from '../dashboard-setup-protocol';
@@ -177,6 +178,7 @@ function Pick({
   readonly status: AgentStatus | null;
 }): ReactNode {
   const { sources, chosen, saving, error, starting } = onboarding;
+  const vault = useContext(ActiveVault);
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     void onboarding.answer(true);
@@ -198,7 +200,11 @@ function Pick({
           >
             <QuestionnaireItem name="onboarding-read" multiple required>
               <QuestionnaireTitle>{t('Onboarding.Pick.Question')}</QuestionnaireTitle>
-              <QuestionnaireDescription>{t('Onboarding.Pick.Hint')}</QuestionnaireDescription>
+              <QuestionnaireDescription>
+                {vault
+                  ? t('Vault.ChooseSources', { space: t(`MemoryPage.Space.${vault.space}`) })
+                  : t('Onboarding.Pick.Hint')}
+              </QuestionnaireDescription>
               <QuestionnaireChoices>
                 {sources.map((source) => (
                   <QuestionnaireChoice
@@ -206,11 +212,21 @@ function Pick({
                     value={source}
                     id={`consent-${source.replaceAll('_', '-')}`}
                     checked={chosen[source] ?? false}
-                    disabled={saving}
+                    disabled={saving || onboarding.blocked(source)}
                     onChange={(event) => onboarding.choose(source, event.currentTarget.checked)}
                   >
                     {sourceLabel(source)}
-                    {isKnown(source) ? (
+                    {vault && onboarding.blocked(source) ? (
+                      <QuestionnaireChoiceDescription>
+                        {t('Vault.Owned', {
+                          space: t(
+                            vault.space === 'work'
+                              ? 'MemoryPage.Space.personal'
+                              : 'MemoryPage.Space.work',
+                          ),
+                        })}
+                      </QuestionnaireChoiceDescription>
+                    ) : isKnown(source) ? (
                       <QuestionnaireChoiceDescription>
                         {t(knownSources[source][1])}
                       </QuestionnaireChoiceDescription>
@@ -221,9 +237,19 @@ function Pick({
               <QuestionnaireError />
             </QuestionnaireItem>
             <QuestionnaireActions>
-              <QuestionnaireSubmit id="consent-allow" disabled={saving || starting}>
-                {t('Onboarding.Continue')}
-              </QuestionnaireSubmit>
+              {vault && sources.every(onboarding.blocked) ? (
+                <Button
+                  disabled={saving}
+                  type="button"
+                  onClick={() => void onboarding.answer(false)}
+                >
+                  {t('Vault.NoSources')}
+                </Button>
+              ) : (
+                <QuestionnaireSubmit id="consent-allow" disabled={saving || starting}>
+                  {t('Onboarding.Continue')}
+                </QuestionnaireSubmit>
+              )}
             </QuestionnaireActions>
           </Questionnaire>
         </CardContent>

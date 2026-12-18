@@ -1,3 +1,4 @@
+import type { VaultApi } from './vault-protocol';
 import { isCount, isRecord } from './agent-json';
 import { isHarness } from './agent-settings';
 import type { FeedbackApi } from './feedback-protocol';
@@ -126,7 +127,8 @@ export type AgentStatus =
   /** The app could not find out: a local failure, or an agent that answered wrongly. */
   | { readonly state: 'unknown'; readonly reason: string; readonly startAtLogin: StartAtLogin };
 
-export type ConstructAgentApi = ModelSettingsApi &
+export type ConstructAgentApi = VaultApi &
+  ModelSettingsApi &
   BrowserChatApi &
   ChatApi &
   MemoryClientApi &

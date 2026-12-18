@@ -1,3 +1,5 @@
+import { VAULT_CHANNEL, VAULT_CHANGED } from './vault-protocol';
+import type { VaultStatus } from './vault-protocol';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 import {
@@ -168,6 +170,14 @@ import {
 import type { ChatEvent, DeleteResult, GetResult, ListResult, SendResult } from './chat-protocol';
 
 const api: ConstructAgentApi = {
+  memoryVault: (input) => ipcRenderer.invoke(VAULT_CHANNEL, input) as Promise<VaultStatus | null>,
+  onVaultChanged: (notify) => {
+    const handler = (_event: IpcRendererEvent, status: VaultStatus): void => notify(status);
+    ipcRenderer.on(VAULT_CHANGED, handler);
+    return () => {
+      ipcRenderer.removeListener(VAULT_CHANGED, handler);
+    };
+  },
   openPhonePairing: () => ipcRenderer.invoke(PHONE_OPEN_CHANNEL) as Promise<PairingResult>,
   closePhonePairing: () => ipcRenderer.invoke(PHONE_CLOSE_CHANNEL) as Promise<PhoneActionResult>,
   getPhonePairingStatus: () => ipcRenderer.invoke(PHONE_STATUS_CHANNEL) as Promise<PairingStatus>,

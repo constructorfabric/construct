@@ -24,7 +24,7 @@ import {
   ToggleGroupItem,
 } from '@gears-frontx/ui-kit';
 import { Activity, Building2, Folder, Handshake, Package, Target, User, Users } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import type { ReactNode } from 'react';
 import { reasonAgentNotRunning, reasonNotReady } from '../memory-protocol';
@@ -46,6 +46,7 @@ import type { Book, Card as CardData, Space, Thing } from './memory-model';
 import { tabLabel } from './memory-text';
 import { MemoryTracked } from './MemoryTracked';
 import { MemoryThing } from './MemoryThing';
+import { ActiveVault } from './VaultSettings';
 import { useMemory } from './useMemory';
 
 function unavailableText(reason: string): string {
@@ -458,26 +459,40 @@ export function MemoryPage({
   readonly thing?: string | null;
 }): ReactNode {
   const { state, notice, deleting, remove, readNode } = useMemory();
-  const [space, setSpace] = useState<Space>('work');
+  const active = useContext(ActiveVault)?.space;
+  const [space, setSpace] = useState<Space>(active ?? 'work');
   const [kind, setKind] = useState('');
   /** The pages opened one from another; the last one shows. */
   const [stack, setStack] = useState<readonly string[]>(thing === null ? [] : [thing]);
-  const book = useMemo(
-    () =>
-      state.kind === 'ready' ? buildBook(state.categories, state.tracked, state.matches) : null,
-    [state],
-  );
+  const book = useMemo(() => {
+    if (state.kind !== 'ready') return null;
+    const current = buildBook(state.categories, state.tracked, state.matches);
+    // For a mounted space the agent supplies exactly one isolated profile. Model guesses
+    // about personal facts must never behave like a second, locally switchable space.
+    return active === undefined
+      ? current
+      : { ...current, things: current.things.map((thing) => ({ ...thing, space: active })) };
+  }, [state, active]);
   // The first look lands on the space that has things, when work has none.
   const landed = useRef(false);
   useEffect(() => {
-    if (book !== null && !landed.current) {
+    if (!active && book !== null && !landed.current) {
       landed.current = true;
       if (tabsOf(book, 'work').length === 0 && tabsOf(book, 'personal').length > 0) {
         setSpace('personal');
       }
     }
-  }, [book]);
-  const list: ListState = { space, setSpace, kind, setKind };
+  }, [book, active]);
+  const list: ListState = {
+    space,
+    setSpace: (next) => {
+      if (!active) setSpace(next);
+      else if (next !== active)
+        void window.constructAgent.memoryVault({ action: 'unlock', space: next });
+    },
+    kind,
+    setKind,
+  };
   const open = stack.at(-1);
   const nameOf = (id: string | undefined): string =>
     book?.things.find((thing) => thing.id === id)?.name ?? '';

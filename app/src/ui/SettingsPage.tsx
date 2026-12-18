@@ -15,6 +15,7 @@ import { ChatHarnessSection } from './ChatHarnessSection';
 import { MemoryClientSection } from './MemoryClientSection';
 import { PhonePairingPage } from './PhonePairingPage';
 import { Section } from './components/Section';
+import { VaultSettings } from './VaultSettings';
 import { YourDataSection } from './YourDataSection';
 import type { Chat } from './useChat';
 import { useDashboardSetup } from './useDashboardSetup';
@@ -92,15 +93,18 @@ export function SettingsPage({
     loaded?.ok === true
       ? {
           collection: (
-            <CollectionSettingsForm
-              settings={loaded.collection}
-              reads={loaded.reads}
-              supportsScreen={loaded.supportsScreen}
-              status={status}
-              notice={loaded.notice}
-              resumeRefused={loaded.resumeRefused}
-              onSettings={(reply) => setLoaded((current) => withCollectionReply(current, reply))}
-            />
+            <>
+              <VaultSettings />
+              <CollectionSettingsForm
+                settings={loaded.collection}
+                reads={loaded.reads}
+                supportsScreen={loaded.supportsScreen}
+                status={status}
+                notice={loaded.notice}
+                resumeRefused={loaded.resumeRefused}
+                onSettings={(reply) => setLoaded((current) => withCollectionReply(current, reply))}
+              />
+            </>
           ),
           model: (
             <>
@@ -140,7 +144,11 @@ export function SettingsPage({
                 title={t('PhonePairing.Title')}
                 description={t('PhonePairing.Description')}
                 actions={
-                  <Button id="phone-pairing-open" icon={<Smartphone />} onClick={() => setPairing(true)}>
+                  <Button
+                    id="phone-pairing-open"
+                    icon={<Smartphone />}
+                    onClick={() => setPairing(true)}
+                  >
                     {t('PhonePairing.Open')}
                   </Button>
                 }

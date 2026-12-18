@@ -7,9 +7,13 @@ import {
   dialog,
   ipcMain,
   Menu,
+  powerMonitor,
   shell,
   systemPreferences,
 } from 'electron';
+import { t } from './translation';
+import { Vault, callVault } from './vault';
+import { VAULT_CHANNEL, VAULT_CHANGED } from './vault-protocol';
 import started from 'electron-squirrel-startup';
 import {
   agentBinaryPath,
@@ -184,6 +188,11 @@ import {
 } from './phone-protocol';
 
 let mainWindow: BrowserWindow | null = null;
+let vault: Vault | null = null;
+let memoryGeneration = 0;
+const useVault =
+  process.platform === 'darwin' &&
+  (process.env.CONSTRUCT_TEST_RUN !== '1' || process.env.CONSTRUCT_TEST_VAULT === '1');
 // Kept here: a tray that is garbage-collected leaves the menu bar.
 let collectionTray: ReturnType<typeof startCollectionTray> | null = null;
 let chatHandlers: ChatHandlers | null = null;
@@ -291,7 +300,11 @@ const refreshMenu = (): void => {
         appName: app.name,
         feedbackEnabled: !glasshouseShown,
         sendFeedback: () => {
-          void openFeedbackWindow(mainWindow, () => !glasshouseShown);
+          const generation = memoryGeneration;
+          void openFeedbackWindow(
+            mainWindow,
+            () => !glasshouseShown && generation === memoryGeneration,
+          );
         },
       }),
     ),
@@ -328,6 +341,7 @@ const createWindow = () => {
     rendererReplacing = window.webContents.isCrashed();
   });
   window.webContents.on('render-process-gone', () => {
+    void vault?.run({ action: 'lock' });
     rendererReplacing = true;
     retirePhoneRenderer();
   });
@@ -343,6 +357,7 @@ const createWindow = () => {
   });
   window.on('closed', () => {
     mainWindow = null;
+    if (!quitting) void vault?.run({ action: 'lock' });
     setGlasshouseShown(false);
     windowClosing = false;
     // A forced window destruction can skip the close event.
@@ -416,11 +431,24 @@ function startApp(): void {
     // build allows; first, so that the sessions of the pages made later have the chooser (native-passkeys.ts).
     void startNativePasskeys({ window: () => mainWindow });
     app.on('before-quit', (event) => {
+      const alreadyQuitting = quitting;
       quitting = true;
-      if (quitReady || (phoneShutdown === null && !phone.needsClose())) return;
+      const pairing = phoneShutdown !== null || phone.needsClose();
+      if (quitReady || (vault === null && !pairing)) return;
       event.preventDefault();
-      void finishPhonePairing().then(() => {
+      if (alreadyQuitting) return;
+      void Promise.all([
+        pairing ? finishPhonePairing() : null,
+        vault?.run({ action: 'lock' }),
+      ]).then(([, result]) => {
         if (quitReady) return;
+        if (result?.state === 'error' && result.error) {
+          quitting = false;
+          phoneShutdown = null;
+          showWindow();
+          dialog.showErrorBox(t('Vault.Unavailable'), t('Vault.EjectFailed'));
+          return;
+        }
         quitReady = true;
         app.quit();
       });
@@ -697,9 +725,8 @@ function startApp(): void {
     if (await moveToApplications()) {
       return;
     }
-    void registerAgent();
-    createWindow();
-    if (trayWanted(process.env)) {
+    function startTray(): void {
+      if (!trayWanted(process.env) || collectionTray !== null) return;
       // The icon's own calls, which it does not hear back as the window's.
       const traySettings = createSettingsHandlers({ env: process.env, platform: process.platform });
       const traySetup = createDashboardSetupHandlers({
@@ -743,6 +770,53 @@ function startApp(): void {
         },
       });
     }
+    if (useVault) {
+      const control = new Vault(callVault, (next, previous) => {
+        if (mainWindow && !mainWindow.isDestroyed())
+          mainWindow.webContents.send(VAULT_CHANGED, next);
+        if (previous.state === 'unlocked' && previous.space !== next.space) {
+          // The auxiliary windows and native web views outlive a React tree.
+          memoryGeneration += 1;
+          chat.close();
+          retirePhoneRenderer();
+          mainWindow?.getChildWindows().forEach((child) => child.destroy());
+          linkPanel.close();
+          webBrowser.closeAll();
+          glasshouse.clearTabs();
+          setGlasshouseShown(false);
+          collectionTray?.stop();
+          collectionTray = null;
+        }
+        if (next.state === 'unlocked' && next.space !== 'review' && !quitting) startTray();
+      });
+      vault = control;
+      const lock = (): void => {
+        if (!quitting) void control.run({ action: 'lock' });
+      };
+      powerMonitor.on('lock-screen', lock);
+      powerMonitor.on('suspend', lock);
+      powerMonitor.on('user-did-resign-active', lock);
+      const timer = setInterval(() => {
+        if (quitting) return;
+        if (control.current.state === 'unlocked' && powerMonitor.getSystemIdleTime() >= 15 * 60)
+          lock();
+        else void control.poll();
+      }, 1000);
+      app.once('will-quit', () => clearInterval(timer));
+    }
+    ipcMain.handle(VAULT_CHANNEL, (event, input: unknown) => {
+      if (vault === null) return null;
+      if (
+        event.sender !== mainWindow?.webContents ||
+        event.senderFrame !== event.sender.mainFrame ||
+        quitting
+      )
+        throw new Error('vault unavailable');
+      return vault.run(input);
+    });
+    void registerAgent().then(() => vault?.poll());
+    createWindow();
+    if (vault === null) startTray();
     startupDone = true;
     // An address of the system opens in the Browser page, with its window up front; the page is
     // shown by the window, which is told so when it is on another page.

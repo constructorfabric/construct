@@ -12,6 +12,8 @@ import {
 } from '@gears-frontx/ui-kit';
 import {
   Activity,
+  ArrowLeftRight,
+  LockKeyhole,
   Brain,
   ChartColumn,
   Compass,
@@ -21,11 +23,12 @@ import {
   Settings,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { TrayTarget } from '../agent-settings';
 import { t } from '../translation';
 import { constructPage } from '../construct-pages';
+import { ActiveVault } from './VaultSettings';
 import { AskBar, ChatDock, ChatTab, onMac } from './ChatDock';
 import type { ChatMode } from './ChatDock';
 import { ChatPage } from './ChatPage';
@@ -88,11 +91,13 @@ export function App(): ReactNode {
   // another page is chosen. Whether the column is open, and how wide, is the person's: it is kept
   // between runs. A narrow window has no room for a column beside a page, so there the open chat is
   // the page, and a page that is chosen closes it.
-  const [page, setPage] = useState<Page>('browser');
+  const vault = useContext(ActiveVault);
+  const other = vault?.space === 'work' ? 'personal' : 'work';
+  const [page, setPage] = useState<Page>(vault ? 'memory' : 'browser');
   const narrow = useNarrow();
   const [dockPrefs, setDockPrefs] = useState<DockPrefs>(readDockPrefs);
   const [chatMode, setChatMode] = useState<ChatMode>(() =>
-    isNarrow() || !readDockPrefs().open ? 'closed' : 'side',
+    vault || isNarrow() || !readDockPrefs().open ? 'closed' : 'side',
   );
   const rememberDock = (change: Partial<DockPrefs>): void => {
     const next = { ...dockPrefs, ...change };
@@ -450,6 +455,30 @@ export function App(): ReactNode {
           )}
         </SidebarContent>
         <SidebarFooter>
+          {vault && (
+            <SidebarMenu>
+              <MenuItem
+                id="memory-lock"
+                icon={<LockKeyhole aria-hidden />}
+                label={t('Vault.Lock', { space: t(`MemoryPage.Space.${vault.space}`) })}
+                compact={compact}
+                onSelect={() => void window.constructAgent.memoryVault({ action: 'lock' })}
+                action={
+                  compact
+                    ? undefined
+                    : {
+                        icon: <ArrowLeftRight aria-hidden />,
+                        label: t('Vault.Switch', { space: t(`MemoryPage.Space.${other}`) }),
+                        onSelect: () =>
+                          void window.constructAgent.memoryVault({
+                            action: 'unlock',
+                            space: other,
+                          }),
+                      }
+                }
+              />
+            </SidebarMenu>
+          )}
           {userName === '' ? null : (
             <div id="sidebar-user" className={styles.user} title={userName}>
               <span className={styles.avatar} aria-hidden>
