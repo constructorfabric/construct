@@ -11,6 +11,9 @@ commands:
   status             ask the running agent for its status
   backfill           send the prompts already collected to Construct (costs a model call each):
                      backfill [--days N] [--limit N] [--dry-run]
+  memory-check       run the memory check on the connected model and print a line for each case and
+                     type of entity, then the verdict and the tokens used (many model calls on
+                     your own quota); the agent must be running
   run                run the agent in the foreground (the service runs this)
   mcp                serve the person's memory, Time tracker, suggestions and chats, read-only, to
                      a tool such as Claude Code, as an MCP server on stdin and stdout; the agent
@@ -26,6 +29,7 @@ fn main() -> ExitCode {
         Some("uninstall-service") => uninstall(),
         Some("status") => return status(),
         Some("backfill") => return backfill(&std::env::args().skip(2).collect::<Vec<_>>()),
+        Some("memory-check") => return memory_check(),
         Some("run") => run_in_foreground(),
         Some("mcp") => return mcp(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("-h" | "--help" | "help") => {
@@ -1332,6 +1336,37 @@ fn status() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `memory-check`: ask the running agent to run the committed memory cases on the connected model,
+/// and print each line of its answer as it comes. The exit code is 0 only for a "good enough"
+/// verdict.
+#[cfg(unix)]
+fn memory_check() -> ExitCode {
+    // A case takes minutes before its line comes.
+    let wait = std::time::Duration::from_mins(30);
+    let mut verdict = false;
+    let streamed = construct_agent::ipc::socket_path().and_then(|path| {
+        construct_agent::ipc::request_stream(&path, "memory-check", wait, |line| {
+            println!("{line}");
+            verdict |= serde_json::from_str::<serde_json::Value>(line)
+                .is_ok_and(|v| v["result"] == construct_agent::memory_check::GOOD);
+        })
+    });
+    match streamed {
+        Ok(()) if verdict => ExitCode::SUCCESS,
+        Ok(()) => ExitCode::FAILURE,
+        Err(e) => {
+            println!("{}", stopped(&e.to_string()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn memory_check() -> ExitCode {
+    println!("{}", stopped("unsupported platform"));
+    ExitCode::FAILURE
 }
 
 /// `backfill [--days N] [--limit N] [--dry-run]`: ask the running agent to send the prompts it has

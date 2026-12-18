@@ -66,6 +66,9 @@
 //! `phone-pairing-status` checks if the offer is usable, and `phone-pairing-close` closes it.
 //! `phone-list` answers the paired phones and `phone-unpair` removes one (see `phone::service`).
 //! `settings-test` answers with several JSON lines when its request has `"progress": true`.
+//! `memory-check` runs the committed memory cases on the connected model and answers with a line
+//! for each case and each type of entity, then the verdict and the tokens used (see
+//! `memory_check`); one run at a time.
 //! The chat commands (see `chat`) answer with several JSON lines: `chat-send <JSON object>`
 //! streams an answer, `chat-get` sends one line per record. A request line is at most
 //! `MAX_REQUEST` bytes, and a `chat-send` or `chat-tool-call` line at most `chat::MAX_REQUEST`.
@@ -201,7 +204,9 @@ pub fn socket_path() -> io::Result<PathBuf> {
 }
 
 #[cfg(unix)]
-pub use unix::{Server, ToolAccess, create_private_dir, query_status, request, request_all};
+pub use unix::{
+    Server, ToolAccess, create_private_dir, query_status, request, request_all, request_stream,
+};
 
 #[cfg(unix)]
 mod unix {
@@ -1220,6 +1225,9 @@ mod unix {
                 if let Some(test_reply) = settings_test_command(&line, shared, &mut stream)? {
                     return Ok(test_reply);
                 }
+                if let Some(check_reply) = memory_check_command(&line, shared, &mut stream)? {
+                    return Ok(check_reply);
+                }
                 reply(&line, shared)
             }
             Request::TooLong {
@@ -1276,6 +1284,33 @@ mod unix {
             crate::model_test::DEADLINE,
             &mut line_writer(&mut out),
         );
+        Ok(Some(()))
+    }
+
+    /// Serve `memory-check`; `None` when the line is not one. It runs the committed memory cases on
+    /// the model the person connected and answers with a line for each case and each type of
+    /// entity, then the verdict with the tokens used (see `memory_check`). A run is many model
+    /// calls, so only one goes at a time; a client that is gone is found by a failed write. Never
+    /// log, or return in an error, any part of `line`.
+    fn memory_check_command(
+        line: &[u8],
+        shared: &Shared,
+        stream: &mut UnixStream,
+    ) -> io::Result<Option<()>> {
+        let Ok(line) = std::str::from_utf8(line) else {
+            return Ok(None);
+        };
+        if split_command(line).1 != "memory-check" {
+            return Ok(None);
+        }
+        let Some(settings) = shared.settings else {
+            writeln!(stream, "{}", error_response("settings are not available"))?;
+            return Ok(Some(()));
+        };
+        stream.set_read_timeout(None)?;
+        stream.set_write_timeout(Some(chat::WRITE_TIMEOUT))?;
+        let mut out = stream.try_clone()?;
+        crate::memory_check::real::serve(settings, &mut line_writer(&mut out));
         Ok(Some(()))
     }
 
@@ -1414,6 +1449,23 @@ mod unix {
             io::ErrorKind::UnexpectedEof,
             "the agent closed the connection without a reply",
         )
+    }
+
+    /// Send one request line to the agent on `path` and give each line of its answer to `each` as
+    /// it comes, up to the end of the connection. The agent gets `timeout` for each read.
+    ///
+    /// # Errors
+    /// Fails when nothing listens on `path`, or a read fails or times out.
+    pub fn request_stream(
+        path: &Path,
+        line: &str,
+        timeout: Duration,
+        mut each: impl FnMut(&str),
+    ) -> io::Result<()> {
+        for answer in BufReader::new(send(path, line, timeout)?).lines() {
+            each(&answer?);
+        }
+        Ok(())
     }
 
     /// The most bytes of an answer [`request_all`] reads.

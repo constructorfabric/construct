@@ -197,11 +197,11 @@ fn ask_pairs<'a>(
 ) -> Option<Vec<(&'a Held, &'a Wanted, String)>> {
     let mut user = format!("Type: {kind}\n\nExpected entities:\n");
     for (i, w) in wanted.iter().enumerate() {
-        writeln!(user, "{}. {}", i + 1, w.value).unwrap();
+        let _ = writeln!(user, "{}. {}", i + 1, w.value);
     }
     user.push_str("\nEntities in the memory:\n");
     for (i, h) in held.iter().enumerate() {
-        writeln!(user, "{}. {}", i + 1, h.value).unwrap();
+        let _ = writeln!(user, "{}. {}", i + 1, h.value);
     }
     let reply = model.ask(PAIR_SYSTEM, &user)?;
     let answer = read_object(&reply)?;
