@@ -15,6 +15,12 @@ on:
     # 02:30 UTC every day.
     - cron: '30 2 * * *'
   workflow_dispatch:
+    inputs:
+      set:
+        description: 'Which part of the generated set to run'
+        type: choice
+        options: [smoke, full]
+        default: smoke
 
 permissions:
   contents: read
@@ -33,8 +39,9 @@ jobs:
     if: github.repository == 'constructorfabric/construct' || github.event_name == 'workflow_dispatch'
     # The bundled PostgreSQL needs glibc 2.36, which Ubuntu 22.04 lacks.
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.set == 'full' && 360 || 90 }}
     env:
+      CONSTRUCT_EVAL_SET: ${{ inputs.set || 'smoke' }}
       CONSTRUCT_EVAL_URL: ${{ secrets.CONSTRUCT_EVAL_URL }}
       CONSTRUCT_EVAL_MODEL: ${{ secrets.CONSTRUCT_EVAL_MODEL }}
       CONSTRUCT_EVAL_API_KEY: ${{ secrets.CONSTRUCT_EVAL_API_KEY }}

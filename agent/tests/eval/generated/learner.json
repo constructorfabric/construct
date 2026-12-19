@@ -1,0 +1,2066 @@
+[
+  {
+    "name": "s1-learner-w0-context-part-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "commitment",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "i'm stuck on the balzhirpem course, can you change it so the weekly plan has fewer lessons per day? i keep falling behind and my goal is to finish the practice test by the end of the month"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Finish the practice test by Thursday",
+        "details": [
+          "balzhirpem course"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "balzhirpem course"
+      },
+      {
+        "type": "project",
+        "value": "balzhirpem course"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w0-plain-activity-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: Mock exam is still every second Saturday, and I got through the first half of it last time. Why do I keep running out of time on the second half, and how should I change what I do before the next one?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Mock exam",
+        "details": [
+          "second Saturday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w0-plain-team-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does our Study group keep falling behind on the weekly plan? I'm trying to figure out how to split the exercises better between us."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Study group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w0-request-project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you make me a checklist for the week three exercises? I want to finish them by Friday, and I still haven't started the last two"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vlenvlulkrok study",
+        "details": [
+          "week three exercises"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "week three exercises"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w0-routine_work-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so I do Copying new vocabulary to cards every day, and I'm doing it again now but I got stuck on the part where I have to sort the cards after. can you tell me how to set up the routine again so I don't skip it?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Copying new vocabulary to cards"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w0-short-form-person-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Started on the Lab group stuff today, Muktrurbux Zhuxdrulkrax is the one in our Lab group who explains things to me. Why does the loop thing I wrote only work when I run it twice? Need to ask how that actually works."
+        ]
+      },
+      {
+        "messages": [
+          "Back to Muktrurbux, what should I do next with the loop thing, and how would they want me to test it?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Muktrurbux Zhuxdrulkrax",
+        "details": [
+          "Lab group"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w1-context-part-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "commitment",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you move the dokkrerbin course up in my list for this week? I still have to get through it before the end of Friday, so put it right after the typography module"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Revise for the midterm quiz by Tuesday",
+        "details": [
+          "dokkrerbin course"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "dokkrerbin course"
+      },
+      {
+        "type": "project",
+        "value": "dokkrerbin course"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w1-one_off_task-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: stuck again on the exercise where I have to Look up one definition, done it once, asked once and still not getting it. Can you give me a hint on what I'm missing?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Look up one definition"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w1-plain-activity-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me plan my week? Evening practice every day, an hour after dinner, and I want it all locked in by Sunday."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Evening practice",
+        "details": [
+          "day"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w1-plain-team-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Our Study group has to hand in the wireframe exercise on Friday and I'm stuck on the grid part, my columns keep breaking when I resize. Can you give me a hint without just solving it?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Study group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w1-request-project-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need a checklist for the model fitting notebook, going through it by Friday. Thinking: first the data cleaning cells, then the fit and the plots, and write up what each step does."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Rakvlonze capstone",
+        "details": [
+          "model fitting notebook"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "model fitting notebook"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w1-routine_work-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Keeping the study notes in order is on me every week, so can you redo my notes tidy-up again like last time? Same sorting as before, then list what's still left to read."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the study notes in order"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w1-short-form-person-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Week plan: Mon-Tue finish the typography module, Wed prep my part of the critique for Lab group, Thu send Skekzhaxzhe Galskurnu my wireframes for feedback, Fri portfolio case study draft done. Can you turn this into a day-by-day schedule?"
+        ]
+      },
+      {
+        "messages": [
+          "Skekzhaxzhe sent comments on my wireframes, mostly about spacing and hierarchy. What should I fix first so I'm ready by Friday?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Skekzhaxzhe Galskurnu",
+        "details": [
+          "Lab group"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w1-short-form-product-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on Skerdrilsko today, my study tool. Can you help me list what to build in it this week and by when? I want the layout done by Wednesday."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Skerdril, the study tool I'm building. Layout is done, so what should I do next and by Friday?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Skerdrilsko",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w1-short-form-project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so Vlinzhaxzhi is my course project and the final presentation has to be ready by 1 March. I'm working on it with my Study group and the Lab group, pilot first and then rollout, and we do a progress review every two weeks. can you help me make a list of what to do this week and by when?"
+        ]
+      },
+      {
+        "messages": [
+          "back on Vlinzhax, what should I do next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vlinzhaxzhi",
+        "details": [
+          "1 March"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w2-context-part-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "commitment",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: still stuck on the last exercise in the dukskekre course, my answer keeps coming out wrong and I can't see why. Can you give me a hint about the practice test I want to pass by Wednesday?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Pass the practice test by Wednesday",
+        "details": [
+          "dukskekre course"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "dukskekre course"
+      },
+      {
+        "type": "project",
+        "value": "dukskekre course"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w2-plain-activity-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Evening practice every day this week, need to fit it in around lectures. Can you help me plan it so I actually stick to it?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Evening practice",
+        "details": [
+          "day"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w2-product_with_project_like_name-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Zhuxkrikpu capstone keeps freezing when I open the exercise on pivot tables, I use it every day just to practice, no deadline or anything. Can you give me a hint what could be wrong?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Zhuxkrikpu capstone",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Zhuxkrikpu capstone"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w2-request-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "stuck on the reading list again, my notes say I finished the first half but the checklist part still fails and I can't see why. can you give me a hint on what to check next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Baxkrarzhox portfolio",
+        "details": [
+          "reading list"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "reading list"
+      }
+    ]
+  },
+  {
+    "name": "s1-learner-w2-short-form-person-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: started the regression exercise with Sunvlumsu Monvlorto from the Lab group, my residuals plot looks totally off and I can't see why. Can you give me a hint where to look?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to where I left off with Sunvlumsu, the fit now runs but the p-values still look wrong. What should I try next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Sunvlumsu Monvlorto",
+        "details": [
+          "Lab group"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-learner-w2-short-form-project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm starting on Trixdrixdek today, my goal is to finish the thesis draft by 12 October. Why does the plan have a pilot and then a rollout, and how should I split my time? I also have a fortnightly progress review with the Faculty and my Mentors."
+        ]
+      },
+      {
+        "messages": [
+          "I'm back on Trixdrix, what should I do next and why that first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Trixdrixdek",
+        "details": [
+          "12 October"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w0-context-part-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "commitment",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does the drimdrilfek course keep sending me back to the same module? Can you tweak my notes so it's clear that's the thing I'm trying to finish, and how do I plan what's next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Pass the practice test by Thursday",
+        "details": [
+          "drimdrilfek course"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "drimdrilfek course"
+      },
+      {
+        "type": "project",
+        "value": "drimdrilfek course"
+      }
+    ]
+  },
+  {
+    "name": "s2-learner-w0-one_off_task-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Look up one definition for me, I only do this once and ask once: what does \"kerning\" mean exactly? I keep mixing it up with tracking in my exercise and I'm stuck."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Look up one definition"
+      }
+    ]
+  },
+  {
+    "name": "s2-learner-w0-plain-activity-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "note to self: Quiz review every Friday, keeping it that way. can you help me tighten the study routine around it so the rest of the week fits?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Quiz review",
+        "details": [
+          "Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w0-product_and_project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Skaktrixkri started as the study tool I use for my design lessons, but now it's also my course project, and I'm wondering how I should plan it. The goal is to write the course report by 3 November, and I have to coordinate Faculty and my Study group. Why should I split it into a pilot and then a rollout, and how do I fit in the weekly study group meanwhile?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Skaktrixkri",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Skaktrixkri",
+        "details": [
+          "3 November"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w0-request-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you make me a checklist for the model fitting notebook? I want to finish it by Friday, so split it into small things I can tick off each day this week"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Parzhurbir thesis",
+        "details": [
+          "model fitting notebook"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "model fitting notebook"
+      }
+    ]
+  },
+  {
+    "name": "s2-learner-w0-short-form-person-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Plan for this week: finish the typography exercise by Tuesday, then the color theory quiz Thursday. Also Friday I'm meeting my Lab group and Zurtrendru Naxkrirtran to go over the wireframe critique, can you help me list what to prepare?"
+        ]
+      },
+      {
+        "messages": [
+          "Zurtrendru gave me feedback on my wireframes, so what should I fix first before the weekend?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Zurtrendru Naxkrirtran",
+        "details": [
+          "Lab group"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w0-short-form-product-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on Doxvlamzor today, the study tool I'm building. Why do I feel like the onboarding screens should come first, and how do I even log that in my notes as the starting point?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Doxvlam, my study tool. I finished the first wireframes last time, so what should I tackle next, and why that one?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Doxvlamzor",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w1-mixed-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm stuck on the Vlukvluxsum portfolio, the thesis draft is due 6 November and my part keeps failing. Dekskixzham Manvlolpom from our Lab group said to run it through Zurvlanvom first, but the weekly study group is tomorrow and Faculty wants the handover after discovery before launch. Can you give me a hint where to start?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vlukvluxsum portfolio",
+        "details": [
+          "6 November"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Dekskixzham Manvlolpom",
+        "details": [
+          "Lab group"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zurvlanvom",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w1-plain-team-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "My exercise for Study group keeps failing, the one where I loop over the list and count words, and I get 0 every time. Can you give me a hint where to look?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Study group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w1-routine_work-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does Keeping the study notes in order feel so much easier when I do it every week instead of in a big batch? Can you do it again for this folder, same as last time?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the study notes in order"
+      }
+    ]
+  },
+  {
+    "name": "s2-learner-w1-short-form-person-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Plan for this week: finish the recursion exercises by Wednesday, then read the chapter on dicts. Lab group meets Friday and Dekskixzham Manvlolpom is walking us through the sorting homework, so I need my notes ready before that."
+        ]
+      },
+      {
+        "messages": [
+          "Dekskixzham sent back my solution and said it works but is slow. What should I study next to fix that, and can you fit it in my list before Friday?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Dekskixzham Manvlolpom",
+        "details": [
+          "Lab group"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w2-mixed-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why do I keep falling behind on Gekdrunner? I need the thesis draft done by 14 February, so I'm splitting it into the pilot and then the rollout, and the Lab group wants a fortnightly progress review. Also, how should I ask Tirzholskux Durdrokno from the Mentors for feedback, and is Skikkrurvir actually a good study tool for keeping track of all this?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gekdrunner",
+        "details": [
+          "14 February"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Tirzholskux Durdrokno",
+        "details": [
+          "Mentors"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Skikkrurvir",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w2-one_off_task-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: Look up one definition, that's my study routine, one a day, and today's is stuck. I did it once and asked once, but the exercise still fails. Can you give me a hint?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Look up one definition"
+      }
+    ]
+  },
+  {
+    "name": "s2-learner-w2-product_and_project-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Gekdrunner started as my study tool, but now it's also my thesis project, and I want to finish the thesis draft by 14 February. Why does it feel so tangled, and how should I plan it? There's a pilot and then a rollout, the Lab group and Mentors both need to see it, and I have a fortnightly progress review to keep up with."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Gekdrunner",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Gekdrunner",
+        "details": [
+          "14 February"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-learner-w2-product_with_project_like_name-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Kordrormon study keeps freezing on me when I open the exercises tab, I use it every day for my lessons so it's getting annoying. Not sure if it's my code or the app, any hint where to look?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Kordrormon study",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Kordrormon study"
+      }
+    ]
+  },
+  {
+    "name": "s2-learner-w2-routine_work-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Keeping the study notes in order: redo it again like last time, every week, sort what I covered and what's still open. Put it in the same file."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the study notes in order"
+      }
+    ]
+  },
+  {
+    "name": "s2-learner-w2-short-form-product-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does my study tool Vlextralkun keep re-rendering the card list every time I flip a card? I'm just starting on it today and want to understand how to track that down."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Vlextral after yesterday's notes. What should I tackle next, and why that first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Vlextralkun",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w0-context-part-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "commitment",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok notes for today: finished the first two modules of the nakzhanru course, but the exercise on grid layouts keeps failing and I don't get why. I want this done before my next review, so can you give me a hint on what I'm missing?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Revise for the lab report by Wednesday",
+        "details": [
+          "nakzhanru course"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "nakzhanru course"
+      },
+      {
+        "type": "project",
+        "value": "nakzhanru course"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w0-mixed-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "note to self: Trakdrarzhil capstone, thesis draft has to be done by 10 November and I'm stuck on the pilot part. Weekly check-in with my tutor is still on, but Dukzhamruk Vlultrervlem from the Lab group wants the Faculty and Study group on board before handover. Zhontraxgon, the study tool I use for my research board, keeps messing up my exercise export. Can you give me a hint on what to try next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Trakdrarzhil capstone",
+        "details": [
+          "10 November"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Dukzhamruk Vlultrervlem",
+        "details": [
+          "Lab group"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zhontraxgon",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w0-one_off_task-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Convert the lecture slides to notes. I only need it done once, so why does it work better when I ask for it all in one go, and how would I do the same thing next week?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Convert the lecture slides to notes"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w0-plain-activity-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does Quiz review every Friday keep slipping for me? How do I make that study routine actually stick, since I keep skipping it by the weekend?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Quiz review",
+        "details": [
+          "Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w0-product_with_project_like_name-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so the Gaxtralsem capstone keeps breaking on me, I open it every day to do the exercises but no goal, no deadline, just there. today the layout exercise won't load past step 2 and I just get a blank screen. any hint what I should check first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Gaxtralsem capstone",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Gaxtralsem capstone"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w0-short-form-person-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "note to self: started the wireframe exercise with Dukzhamruk Vlultrervlem from my Lab group, we're paired on it. my flow keeps falling apart at the checkout screen and I can't see why, any hint?"
+        ]
+      },
+      {
+        "messages": [
+          "back to the exercise with Dukzhamruk, still stuck on the checkout flow. what should I try next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Dukzhamruk Vlultrervlem",
+        "details": [
+          "Lab group"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w0-short-form-project-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm starting on my Trakdrarzhil capstone today and the goal is to finish the thesis draft by 10 November. I have a weekly check-in with my tutor, and I'm working with the Lab group and the Faculty and Study group. Why would I split it into a pilot and then a handover, and how should I plan those two stages?"
+        ]
+      },
+      {
+        "messages": [
+          "I'm back on Trakdrar, what should I do as the next step, and why that one first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Trakdrarzhil capstone",
+        "details": [
+          "10 November"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w1-mixed-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I have to finish the Nenzhompax capstone by 27 August, the final presentation, and I'm not sure how to split the time between build, rollout and launch. Why do we need a fortnightly progress review, and how should I prepare for it? Driktrargox Vleldrulgim from the Faculty is my tutor, and the Study group wants me to show the results in Krunzhoxmo, so how would I do that?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nenzhompax capstone",
+        "details": [
+          "27 August"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Driktrargox Vleldrulgim",
+        "details": [
+          "Faculty"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Krunzhoxmo",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w1-one_off_task-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Look up one definition for me: what exactly is a p-value? I only need it once, to put in my notes today."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Look up one definition"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w1-product_with_project_like_name-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: Vulvloxzhi thesis keeps crashing when I open my saved notebooks, I use it every day for practice, no goal or deadline for it, just daily habit. Need to figure out why it freezes on large csv files."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Vulvloxzhi thesis",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Vulvloxzhi thesis"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w1-request-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you make me a checklist for the data cleaning lab? I'm not sure why we handle missing values before checking outliers, and how I should order the steps."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nenzhompax capstone",
+        "details": [
+          "data cleaning lab"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "data cleaning lab"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w1-routine_work-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does Keeping the study notes in order always slip for me? I want to do it again, every week, so can you go through my notes in the folder and tidy them up like last time?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the study notes in order"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w1-short-form-person-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm starting on the regression exercise and I'm not sure why my residuals look so skewed. Could I ask Driktrargox Vleldrulgim from Faculty about it, and how should I phrase the question?"
+        ]
+      },
+      {
+        "messages": [
+          "I talked with Driktrargox yesterday and the residuals make sense now, so what should I do next with the exercise?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Driktrargox Vleldrulgim",
+        "details": [
+          "Faculty"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w1-short-form-product-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on Krunzhoxmo today, my study tool. Why does my cleaning script drop so many rows before the first plot, and how do I check that?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Krunzhox, my study tool, after finishing the cleaning part yesterday. What should I do next, and why that first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Krunzhoxmo",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w2-mixed-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: Tixzhongul is my small portfolio piece for the course, due 14 September, pilot with the Study group first, then rollout to Faculty. Weekly check-in with my tutor is still on, but the exercise in Kixzhurdun, the tool I study with, keeps failing at the last step and I'm stuck. My classmate Vumzhirskak Vorzhixze from the Lab group got through it, can you give me a hint?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Tixzhongul",
+        "details": [
+          "14 September"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Vumzhirskak Vorzhixze",
+        "details": [
+          "Lab group"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Kixzhurdun",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w2-one_off_task-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Look up one definition — did this once already in my study routine and asked once, still stuck on the exercise that fails. Can you give me a hint?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Look up one definition"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w2-plain-team-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does my Lab group keep splitting the critique session into two halves, and how do I plan my week around it? I'm still new to design and I'm not sure how to prepare for the Lab group meetings."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Lab group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w2-request-project-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a checklist for the reading list, what to get through this week and what can wait till next Friday. start from the top of it"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gaxzharpek thesis",
+        "details": [
+          "reading list"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "reading list"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w2-routine_work-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why do I keep losing track of things when I skip a week? Can you redo Keeping the study notes in order for this week, same as every week, so I can see what's next?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the study notes in order"
+      }
+    ]
+  },
+  {
+    "name": "s3-learner-w2-short-form-person-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: this week I need to finish the type hierarchy exercises and send my wireframes to Mixdramno Peldrilkral from Lab group by Friday. Then portfolio case study draft by Sunday."
+        ]
+      },
+      {
+        "messages": [
+          "Sent the wireframes. Asking Mixdramno what I should tackle next, probably the color system or the user flows before Sunday?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Mixdramno Peldrilkral",
+        "details": [
+          "Lab group"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-learner-w2-short-form-product-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on Kixzhurdun today, it's the study tool I'm building for my design course notes. Can you help me list what I should get done on it this week and by when?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Kixzhur, the study tool from yesterday. I finished the first screen, so what should I do next and by what day?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Kixzhurdun",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w0-context-part-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "commitment",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does my lalkrixbi course keep feeling harder every week? I want to pass the final exam, so how should I change the plan for the next few days?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Pass the final exam by Thursday",
+        "details": [
+          "lalkrixbi course"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "lalkrixbi course"
+      },
+      {
+        "type": "project",
+        "value": "lalkrixbi course"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w0-plain-activity-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you help me set up my study routine? Quiz review every Friday, i keep skipping it so want it in the weekly list with a deadline"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Quiz review",
+        "details": [
+          "Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w0-plain-team-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Our Study group has to hand in the loops exercise on Friday and I'm stuck, my for loop keeps printing the last item only. Can you give me a hint?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Study group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w0-product_with_project_like_name-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Gakvlumfam study keeps freezing on me when I open a lesson, I use it every day for my practice and it's getting annoying. Any idea what to check?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Gakvlumfam study",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Gakvlumfam study"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w0-request-project-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you make me a checklist for the week three exercises? I want to understand why each one matters, not just tick them off."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Gilvlexrul capstone",
+        "details": [
+          "week three exercises"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "week three exercises"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w0-short-form-product-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Notes to self: got the login page working on Femdronnim today, the study tool I'm building. Why does the session cookie vanish when I refresh? Need to figure that out next."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Femdron, the study tool. Cookie thing is fixed, so what should I do next, and how do I decide?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Femdronnim",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w1-mixed-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Note to self: Mokvlukska capstone is due 17 May and I'm stuck on the discovery part, the exercise where I have to clean the data keeps failing and I don't know what to try next, hint? Rollout I haven't touched yet. Fortnightly progress review is coming, so I need to ask Foltrolman Nekvlalben from the study group to look at it, and mentors want to see it too. Trumdraxpar keeps crashing when I load the file, so I can't even check my steps there."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Mokvlukska capstone",
+        "details": [
+          "17 May"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Foltrolman Nekvlalben",
+        "details": [
+          "Study group"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Trumdraxpar",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w1-one_off_task-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Fix the formula in one exercise. I fixed it once in my study routine and asked once, so why does it keep breaking when I copy it down the column?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Fix the formula in one exercise"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w1-product_with_project_like_name-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "the Zhaxskoxkun capstone keeps crashing on me when I open my exercise on groupby, I just use it every day to practice, no deadline or anything. it shows a blank page after I hit submit. what should I check first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Zhaxskoxkun capstone",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Zhaxskoxkun capstone"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w1-routine_work-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Same again as last week: Copying new vocabulary to cards, every day, no skipping this time. Can you put it back in my plan for the week?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Copying new vocabulary to cards"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w1-short-form-project-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "my Mokvlukska capstone is due 17 May and I'm stuck, I want a small portfolio piece out of it but the discovery stage exercise keeps failing on my groupby. Study group and Mentors both look at it at the fortnightly progress review, can you give me a hint before the next one?"
+        ]
+      },
+      {
+        "messages": [
+          "ok back to Mokvluk, discovery is done and the groupby works now, what should I do next for the rollout?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Mokvlukska capstone",
+        "details": [
+          "17 May"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w2-context-part-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "commitment",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm stuck on the exercise in the tontrolder course, the loop one keeps failing and I don't get why. Can you change the plan so I get more time on it before I move on? Just a hint is fine, not the answer."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Finish the practice test by Wednesday",
+        "details": [
+          "tontrolder course"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "commitment",
+        "value": "tontrolder course"
+      },
+      {
+        "type": "project",
+        "value": "tontrolder course"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w2-mixed-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm stuck on my Druxdrulmal, it's my portfolio piece and it's due 4 July. The Faculty and the Mentors want a pilot first and then the rollout, plus a fortnightly progress review, and my loop that parses the lesson list keeps returning an empty list. Doxzhomrir Pankroxdru from my Lab group said to check it in Zirkrerla, my study tool, but I still don't see why, can you give me a hint?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Druxdrulmal",
+        "details": [
+          "4 July"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Doxzhomrir Pankroxdru",
+        "details": [
+          "Lab group"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zirkrerla",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w2-plain-team-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Why does our Lab group meet every Thursday to go over exercises together, and how should I prepare for it? I'd like to plan my week around it."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Lab group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-learner-w2-product_with_project_like_name-1",
+    "folder": "/home/eval/study",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Dronvlakkar study keeps freezing on me when I open the loops exercise, I use it every day for practice but no deadline or anything. I'm stuck, the for loop prints the list twice and I don't get why. Can you give me a hint?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Dronvlakkar study",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Dronvlakkar study"
+      }
+    ]
+  },
+  {
+    "name": "s4-learner-w2-routine_work-1",
+    "folder": "/home/eval/courses",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Keeping the study notes in order, same as last week: go through them again every week, sort the new stuff in and cut what I don't need anymore."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the study notes in order"
+      }
+    ]
+  }
+]

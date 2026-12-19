@@ -1,0 +1,2060 @@
+[
+  {
+    "name": "s1-developer-w0-context-tracker-ticket-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Going through the diff for QNF-6878, the title is \"export fails for large accounts\" and I reproduced it locally, the spinner just hangs once the list gets big. The change is all inside our export component, so I'm not sure the pagination tweak is enough. Can you check whether the chunking in this diff actually covers the big-account case?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "QNF-6878",
+        "details": [
+          "Pikvlalvuk"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Pikvlalvuk",
+        "details": [
+          "QNF-6878"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "QNF"
+      },
+      {
+        "type": "project",
+        "value": "QNF"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w0-product_with_project_like_name-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "the Koxkrirza migration component is broken again, the one we all use every day. getting undefined on render, can you look at it"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Koxkrirza migration",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Koxkrirza migration"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w0-request-product-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Could you put together a review checklist for the usage dashboard component in this diff? It should cover loading and empty states, keyboard access for the date range filter, and that the chart re-renders correctly when the range changes. I will approve once every item is verified."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Zenzhemfin",
+        "details": [
+          "usage dashboard"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "usage dashboard"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w0-routine_work-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Rotating the staging data again pls, same as every month. check the seed script in the diff still points at the right fixtures"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Rotating the staging data"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w0-ticket-id-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "what's left on CMH-6063, the one titled login page loses the session, that the whole auth rework hangs under?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vurtrarvi",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "CMH-6063",
+        "details": [
+          "Vurtrarvi"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "In the review of the diff for FQJ-9640, please check the export flow, since the title is \"export fails for large accounts\". Acceptance: the export completes for a large account without a timeout and the existing unit tests still pass."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "FQJ-9640",
+        "details": [
+          "Loxvlamgu"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Loxvlamgu",
+        "details": [
+          "FQJ-9640"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "FQJ"
+      },
+      {
+        "type": "project",
+        "value": "FQJ"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w1-plain-activity-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Could you help me prepare the agenda for Code review hour? It runs every Wednesday, and I want to go through the open diffs on the checkout form there, with each one either approved or assigned a follow-up by the end of the session."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Code review hour",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w1-plain-commitment-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I still owe Operations the release summary by Thursday, so please help me finish it. Go through the changes in /home/eval/code since the last tag and draft the summary, with each user-facing change in one line, so I can send it before Thursday."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the release summary to Operations by Thursday",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w1-plain-customer-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "the Koxdrikkrol Holdings dashboard is our client's account, they want the sidebar collapse fixed by friday. look at src/components/Sidebar.tsx, it throws 'Cannot read properties of undefined (reading 'width')' on toggle"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Koxdrikkrol Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w1-plain-team-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you look at how Support gets the escalation flag in the sidebar, they keep asking me why it doesn't show up"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Support",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w1-request-product-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need a checklist for the onboarding emails before i push the diff, the template pieces keep breaking in the preview"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Luldrunbi",
+        "details": [
+          "onboarding emails"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "onboarding emails"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w1-routine_work-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Keeping the shared runbook up to date, do it again like last time. needs to happen every week"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the shared runbook up to date"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w1-short-form-customer-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please review the diff for the invoice table in the account dashboard that we are building for Koxdrikkrol Holdings, our client. The sort handler must keep the selected column after pagination, and the acceptance line is that the existing snapshot tests still pass."
+        ]
+      },
+      {
+        "messages": [
+          "Back on the Koxdrik pull request: I fixed the sort handler, so please check the new commit and tell me what is still needed before I ask for approval from their team."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Koxdrikkrol Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w1-short-form-person-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "reviewing the diff from Tenkrarpi Vlonzhanbon, she's on the Support team. can you check the modal focus trap in Modal.tsx"
+        ]
+      },
+      {
+        "messages": [
+          "ok Tenkrarpi's pr done, what next"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Tenkrarpi Vlonzhanbon",
+        "details": [
+          "Support"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w2-one_off_task-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Bump one library in a side tool. did it once, asked once, not doing it again, so just bump the lib in package.json and tell me if the diff looks ok"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Bump one library in a side tool"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w2-plain-activity-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "On-call handover keeps getting skipped, last Monday nobody posted the notes and I only found out when the checkout alert fired. We're supposed to do it every Monday. Can you look at this diff and tell me if the reminder bot change actually fixes that?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "On-call handover",
+        "details": [
+          "Monday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-developer-w2-product_with_project_like_name-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "users keep hitting a broken state in the Manzhansur rollout, the thing everyone opens daily. no goal or deadline on it, just keep it stable. can you check src/components/Rollout.tsx, getting 'cannot read properties of undefined (reading map)'"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Manzhansur rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Manzhansur rollout"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w2-request-product-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "the access report component keeps re-rendering every time the filters change, even when the data is the same. tried memoizing the rows but no luck. can you give me a checklist of what to go through to find the cause?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Falskixskik",
+        "details": [
+          "access report"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "access report"
+      }
+    ]
+  },
+  {
+    "name": "s1-developer-w2-short-form-person-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "starting on the invoice export page for Paxskelsker Bolskenzix from Finance, they want the csv button in src/pages/Invoices.tsx to include vat column. where do i start"
+        ]
+      },
+      {
+        "messages": [
+          "ok Paxskelsker replied, vat column is fine but wants it before total. whats next"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Paxskelsker Bolskenzix",
+        "details": [
+          "Finance"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w0-mixed-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so the import job kept dying last night and I think it's the old flow, which is why we're doing the Trurkrilfen migration, goal is to replace it entirely by 22 April. Security and Engineering are both on it, we're in discovery now, then build, then handover, and we do a weekly status review. Bervlakdrin Sikzhukkrix from Engineering says the Rextrexkrok component is what chokes on the big batches, can you grep for where it's called in /home/eval/code and tell me what to rip out first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Trurkrilfen migration",
+        "details": [
+          "22 April"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Bervlakdrin Sikzhukkrix",
+        "details": [
+          "Engineering"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Rextrexkrok",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w0-one_off_task-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Rename the exported files with a small script. This is a one-off job, so I'll only run it once; put it in /home/eval/code/scripts and make sure it leaves the originals untouched."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Rename the exported files with a small script"
+      }
+    ]
+  },
+  {
+    "name": "s2-developer-w0-plain-commitment-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need to get the audit checklist diff reviewed and fixed, i promised Finance i'd send it by Thursday. can you go through the changes and flag whatever's still broken"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the audit checklist to Finance by Thursday",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w0-plain-team-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Our deploy pipeline kept timing out last night, rollouts to the staging cluster hung and the on-call had to restart them by hand twice. I think it's the health check config in the Helm values. Can you look through the charts in this folder and tell the Engineering team what to change?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Engineering",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w0-request-product-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Was looking at this diff and the retry change in the billing sync keeps bugging me. Last week it double-posted after a timeout and nobody caught it in review. Can you write me a review checklist for the billing sync so we check idempotency and backoff every time?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Rextrexkrok",
+        "details": [
+          "billing sync"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "billing sync"
+      }
+    ]
+  },
+  {
+    "name": "s2-developer-w0-short-form-person-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Our deploy pipeline kept failing on the vault token rotation last night and I think the access policy got changed without anyone telling us. Girkremsur Taxskomda from Security owns those policies, so I need to figure out what to ask them. Can you grep the terraform in here for recent changes to the vault policy files?"
+        ]
+      },
+      {
+        "messages": [
+          "ok the grep showed the policy wildcard got narrowed two weeks ago. Girkremsur hasn't replied yet, so what should I send next to get this moving?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Girkremsur Taxskomda",
+        "details": [
+          "Security"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w0-ticket-id-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Export timed out for the big accounts again last night, and all the work around it hangs off ZTT-9613, the one titled export fails for large accounts. What's still left under it?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Trurkrilfen migration",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "ZTT-9613",
+        "details": [
+          "Trurkrilfen migration"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w1-plain-activity-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need help with the On-call handover doc, we do it every monday and the template in docs/ is a mess. can you clean it up into a checklist"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "On-call handover",
+        "details": [
+          "Monday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w1-plain-commitment-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so I told Engineering I'd get the audit checklist done by Friday and I've barely touched it. the a11y items in src/components keep failing on focus order and I lost half a day on the modal. can you go through the checklist with me and fix what's left so I can hand it over Friday?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Finish the audit checklist to Engineering by Friday",
+        "details": [
+          "Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w1-plain-competitor-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please review the diff for the Nuxskunvi Cloud comparison in the pricing page. Their app shows the plan toggle as a segmented control, while ours still uses the old dropdown. Acceptance: the review notes call out any accessibility gaps in our toggle compared with theirs."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Nuxskunvi Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w1-product_with_project_like_name-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "The Melzhonsak rollout screen is showing a blank panel after login on every session, and I need it fixed in the component under /home/eval/code. It's the one our team uses every day and there's no deadline, but it should render the dashboard cards again after login."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Melzhonsak rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Melzhonsak rollout"
+      }
+    ]
+  },
+  {
+    "name": "s2-developer-w1-routine_work-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Rotating the staging data again, same as last time. it's every month so just rerun it and tell me what changed"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Rotating the staging data"
+      }
+    ]
+  },
+  {
+    "name": "s2-developer-w1-short-form-competitor-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Looking at this diff, their checkout flow lazy-loads the whole payment form and the skeleton never flashes, while ours does on every route change. I tried copying their Suspense boundary placement and it still flickers. Can you go through the diff and tell me what Nuxskunvi Cloud is doing differently with the loading state?"
+        ]
+      },
+      {
+        "messages": [
+          "Ok so I applied the prefetch change in the PR, flicker is mostly gone but the bundle grew by 14kb. Nuxskun obviously gets away with it somehow. What should I look at next in the review?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Nuxskunvi Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w1-short-form-customer-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please start on the Verkrembu Holdings work in /home/eval/code: their account manager asked for the invoice export button on the billing page to be fixed. Acceptance: clicking it downloads a CSV with all rows and the unit tests for InvoiceExport pass."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Verkrem, the export now downloads, so please take the next step: add the date range filter to the InvoiceExport component. Acceptance: the filter limits the CSV rows and the existing tests still pass."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Verkrembu Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w1-short-form-person-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm starting a review of the diff that Zimdrannun Nenkraksi from Support opened for the ticket form. Please check the validation changes first; acceptance is that empty submissions show the inline error and nothing is posted."
+        ]
+      },
+      {
+        "messages": [
+          "I've finished the validation part of the review, so what should I look at next in Zimdrannun's pull request?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Zimdrannun Nenkraksi",
+        "details": [
+          "Support"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w1-short-form-product-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "starting on the Zhelzhekmel component, can you look at the diff in src/components/Zhelzhekmel.tsx? props type looks off, onChange is typed as any"
+        ]
+      },
+      {
+        "messages": [
+          "back on Zhelzhek, fixed the onChange type. whats next before i request review"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Zhelzhekmel",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w2-context-tracker-ticket-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please fix GMJ-2814 in the reporting module: report totals do not add up when line items have discounts. Acceptance: the summary total equals the sum of the rows, and the existing tests in tests/reports still pass."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "GMJ-2814",
+        "details": [
+          "Gonkrakvum"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Gonkrakvum",
+        "details": [
+          "GMJ-2814"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "GMJ"
+      },
+      {
+        "type": "project",
+        "value": "GMJ"
+      }
+    ]
+  },
+  {
+    "name": "s2-developer-w2-plain-activity-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please help me prepare the agenda for Incident review, which we hold every Thursday. I want the open action items from the last session listed first, followed by the new incidents from the PR queue, and the agenda should fit into 45 minutes."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Incident review",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w2-product_and_project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Zulzhiltel is the component we already ship in the backend, and it is now also a project with the goal of bringing the partner portal to every region, due 28 November. Engineering and Security both own parts of it, with two stages, pilot and rollout, and a weekly status review as the regular work. Please draft a plan covering both stages, and I will accept it once each stage has an owner and the review is on the calendar."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Zulzhiltel",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Zulzhiltel",
+        "details": [
+          "28 November"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-developer-w2-ticket-id-project-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "FMS-3794 is the umbrella for the whole workstream, and its own title is \"email digest repeats items\". Go through the sub-tasks linked to it and the code in /home/eval/src, and list what is still open; I want a clear done/not done for each one."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Zulzhiltel",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "FMS-3794",
+        "details": [
+          "Zulzhiltel"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w0-mixed-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "customer",
+      "person",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please review the diff for the Vliltrelvli relaunch, whose goal is to launch self-service onboarding by 12 June, with the pilot first and then the launch, and check that the onboarding form changes match what Operations and Support agreed in the weekly planning session. Remskurpak Holdings is our account and the first pilot user, so the form must render correctly for them. Nurskoxkir Virskelve from Support will test it afterwards, so acceptance is that the form passes without console errors."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vliltrelvli relaunch",
+        "details": [
+          "12 June"
+        ]
+      },
+      {
+        "type": "customer",
+        "value": "Remskurpak Holdings",
+        "details": []
+      },
+      {
+        "type": "person",
+        "value": "Nurskoxkir Virskelve",
+        "details": [
+          "Support"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w0-one_off_task-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Bump one library in a side tool: I did it once by hand last time and it was fine, so now I'm asking you once. Can you bump the date lib in the tool's package.json and check the diff doesn't touch anything else?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Bump one library in a side tool"
+      }
+    ]
+  },
+  {
+    "name": "s3-developer-w0-plain-commitment-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I promised Operations the release summary by Friday, so please draft it from the commits merged since the last tag and save it as RELEASE_SUMMARY.md in /home/eval/src. Acceptance: it lists every user-facing change in plain language and is ready to send by Friday."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the release summary to Operations by Friday",
+        "details": [
+          "Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w0-product_and_project-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "So Pertraxsi was just a component in our UI kit, but now it's also a whole project: self-service onboarding has to launch by 21 February, Operations and Support both involved. Two stages, pilot then rollout, plus a fortnightly demo for the stakeholders. Can you sketch a plan for the Pertraxsi work in /home/eval/src?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Pertraxsi",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Pertraxsi",
+        "details": [
+          "21 February"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w0-short-form-customer-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm starting on the onboarding flow for our client Remskurpak Holdings, so please open the checkout summary component in src/components/CheckoutSummary.tsx and list every place it hardcodes currency formatting. Done when I have the full list with line numbers."
+        ]
+      },
+      {
+        "messages": [
+          "Back on the Remskur work for our client: what should I tackle next after the currency formatting fix? Done when you give me one concrete next step in the CheckoutSummary component."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Remskurpak Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w0-short-form-person-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm reviewing the diff for the new ticket assignment dropdown in the helpdesk queue view, and it was written by Krintranvlom Serdrukrul from Support. Please check that the dropdown handles an empty agent list without throwing, and that the selected agent persists after a refresh."
+        ]
+      },
+      {
+        "messages": [
+          "Back to the pull request from Krintranvlom: I've left my comments on the dropdown component. What should I do next so that it can be merged, given that acceptance means the empty state test passes?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Krintranvlom Serdrukrul",
+        "details": [
+          "Support"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w0-ticket-id-project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "LTW-4838 is the umbrella for the whole effort, and the email digest repeats items bug is filed under the same number. Please go through the open work under LTW-4838 and list what is still left. Acceptance: I get a checklist of remaining items with the file or component each one touches."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vliltrelvli relaunch",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "LTW-4838",
+        "details": [
+          "Vliltrelvli relaunch"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please review the diff for FNV-2836, \"email digest repeats items\". The change in that component should dedupe items before the digest is rendered, and I need a test that fails on the old code when the same item appears twice. Acceptance: one digest never lists an item more than once."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "FNV-2836",
+        "details": [
+          "Nirvlokskax"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Nirvlokskax",
+        "details": [
+          "FNV-2836"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "FNV"
+      },
+      {
+        "type": "project",
+        "value": "FNV"
+      }
+    ]
+  },
+  {
+    "name": "s3-developer-w1-mixed-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "customer",
+      "person",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "heads up for review: Rakzhilfa has to replace the old import flow by 13 October, pilot first then rollout. Security and Finance both need to sign off, and we do a weekly planning session on it. Sektrakler Group is our client and they're waiting on it, so ping Mantrumva Pankrolgor from Support before merging, they handle the tickets from that account."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Rakzhilfa",
+        "details": [
+          "13 October"
+        ]
+      },
+      {
+        "type": "customer",
+        "value": "Sektrakler Group",
+        "details": []
+      },
+      {
+        "type": "person",
+        "value": "Mantrumva Pankrolgor",
+        "details": [
+          "Support"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w1-plain-activity-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Code review hour is every Wednesday and last time we burned the whole slot on one huge diff nobody had read beforehand. Can you help me set it up so people actually skim the PRs first and we get through more than one?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Code review hour",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w1-plain-customer-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Was looking at this diff and the retry loop in the export job hammers the endpoint again after a 500, so Sektrakler Group's nightly sync fell over twice this week. They're our biggest account and I told their ops lead it'd be sorted by Friday. Can you review the backoff change and tell me if it actually caps the retries?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Sektrakler Group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w1-plain-team-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Could you review the diff in /home/eval/src with the Security team in mind? They asked for input validation on every new endpoint, so please flag any handler that skips it. Acceptance: each endpoint either validates its payload or has a comment explaining why not."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Security",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w1-short-form-customer-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Reviewing the diff for Sektrakler Group's invoice export and the retry loop keeps hammering their endpoint after a 429, no backoff at all. Our client has been complaining about timeouts since Monday. Can you look over the change and tell me where the backoff should go?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on the Sektrak PR, I pushed the backoff fix but the reviewer says the jitter is off. Our account there wants this by Friday, so what should I change next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Sektrakler Group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w1-short-form-product-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Looking at this diff and the retry logic in Gukkrelpar is a mess, the timeout gets swallowed and the caller never sees it. Can you review the changes and tell me where the exception should be rethrown?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on the component, I fixed the rethrow but the tests in Gukkrel still fail on the mock clock. What should I do next in this PR?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Gukkrelpar",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w2-mixed-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok so Burvluktro has to go live by 28 August and the goal is cutting the support backlog in half, we do a pilot first and then rollout. Security and Support are both on it, and we have a weekly planning session where it keeps slipping. Skoxskaltruk Kirvlaxfum from Engineering says the Bamvlamper component is what's blocking the pilot build, can you look through /home/eval/src and tell me where Bamvlamper gets imported?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Burvluktro",
+        "details": [
+          "28 August"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Skoxskaltruk Kirvlaxfum",
+        "details": [
+          "Engineering"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Bamvlamper",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w2-plain-commitment-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I still owe Security the audit checklist by Monday, so please go through the open diff and flag every place where the form components skip input sanitization or aria labelling. Acceptance: each flagged spot has a one-line fix suggestion, so I can close the checklist before Monday."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Finish the audit checklist to Security by Monday",
+        "details": [
+          "Monday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w2-plain-team-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you help me with the team stuff, Engineering wants the sidebar refactor reviewed before friday"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Engineering",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-developer-w2-product_and_project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "The Burvluktro component in our frontend is now also the name of a project, so please keep the two apart in your review notes. The Burvluktro project has to cut the support backlog in half by 28 August, with the Security and Support teams working through a pilot stage and then a rollout stage, and a weekly planning session as the regular work. Please draft a plan for it that I can attach to the pull request, and the acceptance line is a plan that covers both stages with the 28 August date visible."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Burvluktro",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Burvluktro",
+        "details": [
+          "28 August"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w0-plain-commitment-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Reviewing the diff for the schema change and the rollout kept tripping on the old column rename, so I never finished the write-up. I told Engineering I'd send the migration note by Friday, so can you help me draft it from this diff?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the migration note to Engineering by Friday",
+        "details": [
+          "Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w0-product_with_project_like_name-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "The Nikvlunkik study component is throwing an error on load in the staging build, and our team uses it every day, so please trace the failure in its initialization code under /home/eval/code. Acceptance: the component loads cleanly in staging with no console errors and the existing tests still pass."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Nikvlunkik study",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Nikvlunkik study"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w0-request-product-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please write a pre-release checklist for our usage dashboard component, covering data freshness, permission checks and empty-state rendering. Acceptance: every item is verifiable by a command or a manual check I can run in staging."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Dakkrorkem",
+        "details": [
+          "usage dashboard"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "usage dashboard"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w0-short-form-competitor-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Memdrirzen Cloud's rate limiter kept dropping our health checks last night, so I'm trying to see how their ingress config differs from ours. Can you diff our ingress/values.yaml against what we'd need to match their setup?"
+        ]
+      },
+      {
+        "messages": [
+          "ok so Memdrir still handles bursts better than our gateway even after I bumped the limits. What should I try next in ingress/values.yaml?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Memdrirzen Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please pick up KJX-7732, \"report totals do not add up\", and fix it in our component that renders the report summary. Acceptance: the totals row equals the sum of the line items, and the existing component tests still pass."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "KJX-7732",
+        "details": [
+          "Pexzhaxpen"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Pexzhaxpen",
+        "details": [
+          "KJX-7732"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "KJX"
+      },
+      {
+        "type": "project",
+        "value": "KJX"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w1-one_off_task-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Bump one library in a side tool. did it once, only asking once: bump dayjs to latest in tools/changelog-gen/package.json, nothing else in the diff"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Bump one library in a side tool"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w1-plain-competitor-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please look at how Skemvlunkran Systems handles the checkout form on their pricing page and compare it with our CheckoutForm component in src/components/CheckoutForm.tsx. Acceptance: a short list of differences in validation and error states, which I can paste into the review."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Skemvlunkran Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w1-plain-team-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please look at the Finance team's request for the invoice table in the frontend and make the amount column right-aligned with two decimals. Done when the table renders correctly and the existing snapshot tests pass."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Finance",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w1-product_and_project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Nenzhexran is the shared component we ship in our app, and it is now also a project: the goal is to bring the partner portal to every region by 2 August. Operations and Finance are the two teams involved, with a pilot stage first and then the rollout, and a weekly status review as the regular work. Please draft a plan in PLAN.md covering both stages, with the review dates up to 2 August, and I'll accept it when each stage has an owner team and a end date."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Nenzhexran",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Nenzhexran",
+        "details": [
+          "2 August"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w1-request-project-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please write a checklist for the audit trail feature in /home/eval/code, covering the event logging, the filter panel and the CSV export. Acceptance: every item must be verifiable by a reviewer without asking me."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Temtremkrik pilot",
+        "details": [
+          "audit trail"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "audit trail"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w1-routine_work-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "redo Keeping the shared runbook up to date, same as last time. need it every week"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the shared runbook up to date"
+      }
+    ]
+  },
+  {
+    "name": "s4-developer-w1-short-form-competitor-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ok starting on the pricing page redesign for Skemvlunkran Systems, they're the other vendor in our space. pull up how their pricing table is laid out in /home/eval/work/refs and compare to ours"
+        ]
+      },
+      {
+        "messages": [
+          "ok so Skemvlun does the toggle for monthly/yearly above the cards, ours is below. what should i change in PricingTable.tsx"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Skemvlunkran Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w2-plain-activity-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please help me prepare the Incident review we run every Thursday. Add a short agenda template in docs/incident-review.md with sections for timeline, root cause and follow-ups, and the done criterion is that it renders correctly in the docs preview."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Incident review",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w2-plain-competitor-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please review the diff for the Kroxvlervle Cloud comparison page and check that our pricing table matches their layout on mobile widths. Acceptance: the plan cards stack in a single column below 600px and the CTA buttons keep the same height as on their page."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Kroxvlervle Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w2-plain-team-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "can you help me with the Operations team dashboard, they want the table filters fixed in src/components/OpsTable.tsx"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Operations",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w2-product_and_project-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Reviewing the diff for Vlarkrernex, the component we ship in our UI kit, and it turns out it's also a project now: goal is to cut the support backlog in half by 5 September, with Finance and Operations on board. Two stages, pilot then rollout, plus a weekly planning session. Can you draft a plan that fits around the PR changes?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Vlarkrernex",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Vlarkrernex",
+        "details": [
+          "5 September"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w2-short-form-competitor-1",
+    "folder": "/home/eval/src",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm starting on the Kroxvlervle Cloud comparison today: please open their onboarding flow screenshots in /home/eval/src/docs/compare and list every step where their signup form differs from our SignupForm component. Acceptance: a table with one row per differing step, saved as compare-onboarding.md."
+        ]
+      },
+      {
+        "messages": [
+          "Back to the Kroxvler comparison: using compare-onboarding.md, please propose the next change to our SignupForm component so its step count matches theirs. Acceptance: a diff for SignupForm.tsx that keeps the existing tests passing."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Kroxvlervle Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-developer-w2-short-form-customer-1",
+    "folder": "/home/eval/code",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "starting on the Zuktrinpi Group dashboard today, their login page in src/pages/Login.tsx is broken on safari. can you look at it"
+        ]
+      },
+      {
+        "messages": [
+          "back on Zuktrin, login is fixed. what should i do next for their dashboard"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Zuktrinpi Group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  }
+]

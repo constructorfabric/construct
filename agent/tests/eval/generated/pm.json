@@ -1,0 +1,2074 @@
+[
+  {
+    "name": "s1-pm-w0-mixed-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "customer",
+      "person",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "notes from today: Vunvlakkrik migration replaces the old import flow, due 26 July. Finance + Sales both on it. build, handover, launch. fortnightly demo for stakeholders. Trenzhulzor Partners want the status update, and Zhokdraksel Sikskirror from Operations needs a heads up too. draft something pls"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vunvlakkrik migration",
+        "details": [
+          "26 July"
+        ]
+      },
+      {
+        "type": "customer",
+        "value": "Trenzhulzor Partners",
+        "details": []
+      },
+      {
+        "type": "person",
+        "value": "Zhokdraksel Sikskirror",
+        "details": [
+          "Operations"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w0-one_off_task-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Write one summary for a visiting guest. Maria Keller from the partner team joins our Thursday sync on 14 January only this once, so I need a single page on the decisions and owners so far, and I won't be asking for it again."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Write one summary for a visiting guest"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w0-plain-activity-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "notes from today's Estimation session, it's every Thursday so pls put it in the same notes doc as last week. owners and dates still tbd"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Estimation session",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w0-plain-commitment-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "notes from the call: I owe Finance the budget draft review by Thursday, need to block time for it. can you add it to the action list with me as owner?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Review the budget draft to Finance by Thursday",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w0-plain-team-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "after the sync w/ Finance, need a short summary for the plan, they want the budget numbers locked by Friday and I said yes. can you draft it"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Finance",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w0-product_with_project_like_name-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft a follow-up message after today's call? Timtrilvlil migration is the thing our team uses every day, no goal and no deadline for it, just need owners listed for the open issues."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Timtrilvlil migration",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Timtrilvlil migration"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w0-request-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Following the call with Marta Ilves and the finance team on 18 December 2026, I need a checklist for the permission checks, since Marta promised sign-off by 15 January 2027. Please list the open items with an owner next to each."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Limkramfek migration",
+        "details": [
+          "permission checks"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "permission checks"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w0-routine_work-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please set up the Updating the onboarding checklist session again, since the team has agreed to hold it every month, and the next one needs to be on the calendar with the notes owner named. I'm asking because Dana's group depends on it to stay aligned with the account managers, and the date for the first run should be stated in the notes as 2027-01-15."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Updating the onboarding checklist"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w0-short-form-customer-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Fimkrakdi Holdings call done. they want the reporting module before Q3, we said yes. draft a recap for Marta and Joe, short"
+        ]
+      },
+      {
+        "messages": [
+          "back to Fimkrak - what's next for us? need follow-up list for the team + date for the demo we promised them"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Fimkrakdi Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call, Dana Whitcombe from QA confirmed that VMM-4379, where the report totals do not add up, is still open and she will retest it by January 8. Please add that to the notes with Dana as owner."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "VMM-4379",
+        "details": [
+          "Vextrixtra"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Vextrixtra",
+        "details": [
+          "VMM-4379"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "VMM"
+      },
+      {
+        "type": "project",
+        "value": "VMM"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w1-plain-activity-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please draft the notes template for our Customer interview round, which Dana and I run every Tuesday with the research team, so each call ends with owners and due dates listed for the follow-ups."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Customer interview round",
+        "details": [
+          "Tuesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w1-routine_work-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Updating the onboarding checklist - same slot again, every month. Can you draft the invite and a short agenda for the team?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Updating the onboarding checklist"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w1-short-form-person-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft a follow-up to Tekvlakzum Dikzhekfi in Legal after today's call, asking for the redline back by Friday. Put them down as owner in the notes."
+        ]
+      },
+      {
+        "messages": [
+          "Ok, now a 30 min agenda for the sync with Tekvlakzum next week."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Tekvlakzum Dikzhekfi",
+        "details": [
+          "Legal"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w2-routine_work-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Following our call today, please set up Keeping the shared knowledge base up to date as a recurring meeting for the whole team, every week, so that Dana and the support leads can review what changed and who owns each update."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the shared knowledge base up to date"
+      }
+    ]
+  },
+  {
+    "name": "s1-pm-w2-short-form-competitor-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft a one-pager on how our app stacks up against Lerzhaxnu Software, their pricing and onboarding flow vs ours. Going to share it with the sales leads on Monday."
+        ]
+      },
+      {
+        "messages": [
+          "Back to the Lerzhax comparison, what should I add next before sales sees it? Maybe a section on where they beat us?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Lerzhaxnu Software",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w2-short-form-customer-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft notes from today's call with Skoxdrilso Partners: owners and dates for each action, and a short recap we can send them by Friday."
+        ]
+      },
+      {
+        "messages": [
+          "Back to Skoxdril, they still haven't confirmed the rollout dates we promised them. Can you write a plan for the next step and a quick message to their lead?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Skoxdrilso Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-pm-w2-short-form-person-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call on 19 December 2026, I want to start the notes on Druxkrelral Korzhiksun, who sits in our Operations team and owns the follow-up on the rollout checklist with me."
+        ]
+      },
+      {
+        "messages": [
+          "I am coming back to Druxkrelral today, 19 December 2026, because I need to know what the next step is for them after our call."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Druxkrelral Korzhiksun",
+        "details": [
+          "Operations"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w0-context-tracker-ticket-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call on 19 December 2026, please draft a short brief on VZD-212, where the login page loses the session in our app, which the platform team owns and which we promised to fix by 23 December 2026."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "VZD-212",
+        "details": [
+          "Golskumper"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Golskumper",
+        "details": [
+          "VZD-212"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "VZD"
+      },
+      {
+        "type": "project",
+        "value": "VZD"
+      }
+    ]
+  },
+  {
+    "name": "s2-pm-w0-mixed-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "customer",
+      "person",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call, Vloxskelvlem Zhimskokdrax from Marketing will own the Lixvlarvem pilot update for Fimkrortror Partners, our account that is waiting on it. The Lixvlarvem pilot is meant to replace the old import flow, and Sales, Marketing and Legal all have to sign off before the pilot hands over to the next stage on 8 October. Until then I want a weekly status review on the calendar so everyone stays aligned."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Lixvlarvem pilot",
+        "details": [
+          "8 October"
+        ]
+      },
+      {
+        "type": "customer",
+        "value": "Fimkrortror Partners",
+        "details": []
+      },
+      {
+        "type": "person",
+        "value": "Vloxskelvlem Zhimskokdrax",
+        "details": [
+          "Marketing"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w0-short-form-competitor-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "notes from call: Momvluxnek Systems demoed their new dashboard to the analysts, ours still lags on export. Me to compare their feature list vs ours by Fri."
+        ]
+      },
+      {
+        "messages": [
+          "ok back to Momvlux, what should I do next with the comparison? need something for Tues sync"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Momvluxnek Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w0-ticket-id-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "QRQ-2212 \"export fails for large accounts\" - what's still open on it? need to know for tomorrow's sync"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Konskuxfur",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "QRQ-2212",
+        "details": [
+          "Konskuxfur"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "KTK-4427 search is slow for long queries, Dana owns it, fix goes in our next build by Fri."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "KTK-4427",
+        "details": [
+          "Trukdrulrir"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Trukdrulrir",
+        "details": [
+          "KTK-4427"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "KTK"
+      },
+      {
+        "type": "project",
+        "value": "KTK"
+      }
+    ]
+  },
+  {
+    "name": "s2-pm-w1-mixed-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "customer",
+      "person",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "notes from call: Keltrexgel goal = self-service onboarding live by 20 March, Support + Eng own it. pilot first then rollout, fortnightly demo for stakeholders. Gekzhumgem Holdings (our account) wants a preview, I owe them a date. Vexskokfa Semvlungam from Finance to sign off budget"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Keltrexgel",
+        "details": [
+          "20 March"
+        ]
+      },
+      {
+        "type": "customer",
+        "value": "Gekzhumgem Holdings",
+        "details": []
+      },
+      {
+        "type": "person",
+        "value": "Vexskokfa Semvlungam",
+        "details": [
+          "Finance"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w1-plain-activity-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Customer interview round every Tuesday, need a short agenda + invite text for the team. Can you draft it, keep it tight, 30 min"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Customer interview round",
+        "details": [
+          "Tuesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w1-plain-commitment-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call, I need to record that I promised Finance I would share the pricing sheet by Wednesday, and I am the owner of that. Can you draft the meeting note entry with the owner and the date stated clearly?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Share the pricing sheet to Finance by Wednesday",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w1-product_with_project_like_name-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "after standup: Krolskurvlel pilot still crashing on export, ops team uses it every day so it's annoying. no date to fix, just log it and draft a quick note to eng"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Krolskurvlel pilot",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Krolskurvlel pilot"
+      }
+    ]
+  },
+  {
+    "name": "s2-pm-w1-short-form-competitor-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I'm starting on Rukskaktron Cloud today, 19 December 2026, because our sales team and the product leads want to know how their offering stacks up against ours before the January planning review. Please draft a one-page comparison brief of Rukskaktron Cloud against our own platform for them."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Rukskak: the sales team and the product leads have now read the first comparison brief, and they want to see where their offering beats ours. Can you draft the next step, a short summary of the gaps we should raise at the review?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Rukskaktron Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w1-short-form-customer-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call with Gekzhumgem Holdings, our account, I need notes written up: Marta from our side owns the revised rollout plan, and she promised their ops lead we would send it by 8 January 2027."
+        ]
+      },
+      {
+        "messages": [
+          "Coming back to Gekzhum, since we owe them that rollout plan, what is the next step I should put in the follow-up notes for the team today, 19 December 2026?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Gekzhumgem Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w2-plain-commitment-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call, I need to record that I promised Finance the pricing sheet, and I owe it to them by Tuesday. Can you add that to the notes with me as owner and the date stated?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Prepare the pricing sheet to Finance by Tuesday",
+        "details": [
+          "Tuesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w2-request-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "after sync: need a checklist for the partner API, eng says rollout slips unless we lock scope. can you draft one?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Trendraktak pilot",
+        "details": [
+          "partner API"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "partner API"
+      }
+    ]
+  },
+  {
+    "name": "s2-pm-w2-short-form-competitor-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call on 19 December 2026, I need notes drafted on Renskoxmo Systems, the other vendor our sales team keeps running into. Dana's team compared their rollout plan against ours, and I want the gaps written up for the stakeholders."
+        ]
+      },
+      {
+        "messages": [
+          "Coming back to Renskox: Dana's team finished the side-by-side of their rollout plan against ours on 19 December 2026, and I would like to know what you suggest we do next with those gaps before I brief the stakeholders."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Renskoxmo Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w2-short-form-customer-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft a follow-up message to Gemdrulzum Holdings after today's call, with owners and dates for the open items, we promised them the revised rollout plan by Friday."
+        ]
+      },
+      {
+        "messages": [
+          "Back to Gemdrul, can you put together a plan for the next step with them, who owns what and by when?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Gemdrulzum Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w2-short-form-person-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call, I need to write up the notes for Bimdruxva Rokzhokku from Support, who agreed on 19 December 2026 to own the escalation follow-ups with the team. Please start a summary of what she committed to and why it matters for the rest of us."
+        ]
+      },
+      {
+        "messages": [
+          "Coming back to Bimdruxva: what should the next step be for the notes, and who needs to be told about it before the end of the week?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Bimdruxva Rokzhokku",
+        "details": [
+          "Support"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-pm-w2-ticket-id-project-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "XJH-3692 - export fails for large accounts. what's left on it? need to know before Fri sync, owners + dates"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Trelskemskim relaunch",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "XJH-3692",
+        "details": [
+          "Trelskemskim relaunch"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w0-mixed-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "customer",
+      "person",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need a kickoff agenda for the Vlaxtrixlim pilot, goal is to cut the support backlog in half by 8 May. Security, Finance and Engineering all need to be in the room, and I want it to cover discovery, handover and launch, plus keep our weekly planning session. Also draft a short note to Nalskomtar Kaxzhulrem in Sales asking them to loop in Momtromsex Group, since it's their account we're building this for."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vlaxtrixlim pilot",
+        "details": [
+          "8 May"
+        ]
+      },
+      {
+        "type": "customer",
+        "value": "Momtromsex Group",
+        "details": []
+      },
+      {
+        "type": "person",
+        "value": "Nalskomtar Kaxzhulrem",
+        "details": [
+          "Sales"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w0-one_off_task-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Fix the typo on the pricing page. Done once, asked once, so don't need to redo it later."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Fix the typo on the pricing page"
+      }
+    ]
+  },
+  {
+    "name": "s3-pm-w0-plain-activity-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft an agenda for the Roadmap sync? It runs every Monday, 30 min, and I need it to cover open risks and the dependencies the PMs flagged last week."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Roadmap sync",
+        "details": [
+          "Monday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w0-plain-commitment-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Today is 19 December 2026, and I promised Security that I would review the requirements list with them by Monday, so they can sign off before the holiday break. Could you help me draft a short summary of the open points on that list, and a note to Security confirming the Monday review?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Review the requirements list to Security by Monday",
+        "details": [
+          "Monday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w0-plain-team-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Today is 19 December 2026, and I need a short planning brief for the Engineering team, who owe me their capacity estimates before the January kickoff. Please draft a summary of what I should ask them for and why, so that the stakeholders reading it understand the dependency."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Engineering",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w0-routine_work-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please set up Keeping the shared knowledge base up to date again for every week, starting Monday 21 December 2026, with the same attendees as before. The product owners and the support leads need to be in the room, since they rely on the updated pages for their own reporting."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the shared knowledge base up to date"
+      }
+    ]
+  },
+  {
+    "name": "s3-pm-w1-plain-commitment-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft a short note to Engineering: I'll share the requirements list with them by Thursday, and I need them to confirm they can look at it Friday."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Share the requirements list to Engineering by Thursday",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w1-routine_work-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft the agenda for Weekly sales report again? We hold it every Monday, so put the owners and due dates on the action items from last call."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Weekly sales report"
+      }
+    ]
+  },
+  {
+    "name": "s3-pm-w1-short-form-competitor-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Met w/ sales re Mimdromver Cloud. They keep winning on onboarding speed vs our app, pricing page cleaner too. Draft a short comparison for leadership."
+        ]
+      },
+      {
+        "messages": [
+          "ok back to Mimdrom. what do we do next, how do we counter their onboarding flow?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Mimdromver Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w1-short-form-customer-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "On 19 December 2026 I am starting the renewal brief for Fumzhonper Partners, who are our account and have asked for a written plan before the new year. Please draft a one-page summary for Dana in sales and Priya in support, who both need to sign off on what we promise them."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Fumzhon today, 19 December: Dana and Priya have both replied to the draft, so what should be our next step with the client before we send anything over?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Fumzhonper Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w1-ticket-id-project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "after call: FMV-7129 umbrella for the whole thing, login page loses the session is the bug under it. what's still open there? owners + dates pls"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Salvlumska study",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "FMV-7129",
+        "details": [
+          "Salvlumska study"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w2-plain-activity-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Backlog grooming every Wednesday, can you draft a short agenda template for it? Notes after each one need owners + dates"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Backlog grooming",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w2-plain-team-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please help me draft a note for the Sales team. We need to align on next quarter's launch plan before the review on 8 January 2027."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Sales",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w2-product_with_project_like_name-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Notes from the sync: Zhildrekgum rollout is the thing the team uses daily, no goal and no deadline on it. Users keep hitting the same bug after login, Dima to look into it. Pls log it under Zhildrekgum rollout."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Zhildrekgum rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Zhildrekgum rollout"
+      }
+    ]
+  },
+  {
+    "name": "s3-pm-w2-request-product-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "post-call notes: need checklist for the onboarding emails. Dana owns copy, I send final to legal by Friday"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Nilzhekpak",
+        "details": [
+          "onboarding emails"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "onboarding emails"
+      }
+    ]
+  },
+  {
+    "name": "s3-pm-w2-short-form-competitor-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Following the call on 18 December, please draft notes on Tromzhirgam Software: Dana's team compared their offering with ours in front of our buyers, and I want to log who owns the rebuttal and the date we respond."
+        ]
+      },
+      {
+        "messages": [
+          "Coming back to Tromzhir today, 19 December: what should be our next step on the rebuttal, given that we're the ones being compared against them?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Tromzhirgam Software",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w2-short-form-customer-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call with Vundrunzhik Partners, I need the notes written up: Dana from our solutions team owes them the revised pricing proposal by January 9, 2027, and I promised their head of operations a status update the week before. Please list owners and dates."
+        ]
+      },
+      {
+        "messages": [
+          "On December 19 I spoke again with the Vundrun account team, since we sell to them and they are waiting on our answer. What should be our next step with them, and who on our side should own it?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Vundrunzhik Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-pm-w2-short-form-person-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft a short message to Deltrurvlek Talskokvlam in Engineering asking if they can take the estimate for the sprint scope by Thursday, I need it before the planning sync."
+        ]
+      },
+      {
+        "messages": [
+          "Deltrurvlek replied with a rough estimate, can you put together an agenda for our 1:1 to go through the open questions?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Deltrurvlek Talskokvlam",
+        "details": [
+          "Engineering"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w0-context-tracker-ticket-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After the call on 19 December 2026, Dana from QA confirmed that WZN-6423, where the login page loses the session, is still open in the app we ship. I promised our account's team an update on the fix by 22 December."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "WZN-6423",
+        "details": [
+          "Mekskonkram"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Mekskonkram",
+        "details": [
+          "WZN-6423"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "WZN"
+      },
+      {
+        "type": "project",
+        "value": "WZN"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w0-one_off_task-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Write one summary for a visiting guest"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Write one summary for a visiting guest"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w0-plain-activity-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "notes from today: Roadmap sync is every Monday, keep it 30 min. can you draft the agenda template + owners column so I can reuse it each week"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Roadmap sync",
+        "details": [
+          "Monday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w0-plain-team-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft the follow-up notes from today's call? Legal owes us the redline by Friday, so put that in with owners and dates."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Legal",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w0-product_and_project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After today's call, Trukzhixgek, the product we ship to our users, is also becoming a project for Support and Security, with the goal of replacing the old import flow by 7 November. Please draft a plan with two stages, pilot and rollout, and a weekly status review as the regular work, and note who owns each stage."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Trukzhixgek",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Trukzhixgek",
+        "details": [
+          "7 November"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w0-product_with_project_like_name-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft a short note to the team about the Nuxskurdi rollout? It's the thing everyone uses every day, no goal or deadline on it, so I just want to flag that a few things have been breaking lately and ask for owners."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Nuxskurdi rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Nuxskurdi rollout"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w0-request-product-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "after call w/ Dana: need checklist for the access report, she wants it by Fri. I own the draft, Tom reviews"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Drexdrektrin",
+        "details": [
+          "access report"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "access report"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w0-short-form-customer-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After the call on 19 December 2026, I need to write up the notes for our account Muxdrakguk Holdings, where Tamsin owns the renewal paperwork and I promised their team a revised timeline by 9 January. Can you start a notes file for them in the folder?"
+        ]
+      },
+      {
+        "messages": [
+          "Today, 19 December 2026, I am back on Muxdrak because their team is waiting on the timeline I promised for 9 January, so what should be the next step on our side and who should own it?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Muxdrakguk Holdings",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w0-short-form-person-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft notes from today's call with Valvlurvlal Vumtroldul from Legal: she owes us the contract review by Friday, and I'll send the redlines to her by Wednesday."
+        ]
+      },
+      {
+        "messages": [
+          "Valvlurvlal still hasn't replied, what should my next step be?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Valvlurvlal Vumtroldul",
+        "details": [
+          "Legal"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft the notes from today's call and put owners and dates on each action. Need to cover the open items on PMK-930, the fix for large account exports, and Dana owns the retest by Friday."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "PMK-930",
+        "details": [
+          "Rinskumskor"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Rinskumskor",
+        "details": [
+          "PMK-930"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "PMK"
+      },
+      {
+        "type": "project",
+        "value": "PMK"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w1-plain-team-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Following today's call on 19 December 2026, Security agreed to send us their review of the access list so the rollout can stay on schedule. Please help me draft the follow-up note to them with the owners and the dates we agreed."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Security",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w1-product_and_project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Vleltrunskel is our product, but now it's also a whole project: replace the old import flow, deadline 3 Sept, Legal + Ops on it, two stages - pilot then rollout, weekly planning session every week. Can you draft a plan from this?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Vleltrunskel",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Vleltrunskel",
+        "details": [
+          "3 September"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w1-product_with_project_like_name-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "On 19 December 2026 I am writing up where we stand with the Draxvlokkum relaunch, which our support team and the account managers use every day, although nobody has set a goal or a deadline for it. Could you draft a short summary for Priya in operations and Tomas in finance explaining why that gap matters and what we should ask them to decide?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Draxvlokkum relaunch",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Draxvlokkum relaunch"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w1-short-form-competitor-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "On 19 December 2026 I am starting the competitive review of Pinzhixskik Software, the rival vendor that our sales team keeps meeting in deals, and I need a draft outline for Dana in product and the sales leads that sets their offering against ours."
+        ]
+      },
+      {
+        "messages": [
+          "Back to the Pinzhix comparison today, 19 December: the outline is agreed with Dana and the sales leads, so please tell me what I should cover next before we present it to them."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Pinzhixskik Software",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w1-short-form-customer-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Draft a kickoff agenda for Vlixtrelkrin Partners, we're building their onboarding portal and Dana from our delivery team will join. One hour, goal is to agree scope and the go-live date."
+        ]
+      },
+      {
+        "messages": [
+          "Back to Vlixtrel, I promised them the revised requirements by Friday. Can you outline the plan for getting that done?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Vlixtrelkrin Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w1-short-form-person-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "After the call today, 2026-12-19, I need to write up notes for Verkraxdru Zokskomvli from Finance, who asked for the revised budget figures and will own the sign-off. Please open a fresh notes file for this."
+        ]
+      },
+      {
+        "messages": [
+          "Coming back to the notes from today's call: Verkraxdru still owes me the approval, so what should I put as the next step?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Verkraxdru Zokskomvli",
+        "details": [
+          "Finance"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w2-one_off_task-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "need one summary for the visiting guest, Write one summary for a visiting guest. just once, not a recurring thing. from the sync notes, keep it short"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Write one summary for a visiting guest"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w2-plain-commitment-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please help me draft the release summary for Security, which I promised their team lead I would deliver by Tuesday, December 22, 2026. It should cover what changed in this release and the open risks, and I will review it with the engineering owners before it goes out."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Prepare the release summary to Security by Tuesday",
+        "details": [
+          "Tuesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w2-plain-team-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft a follow-up to Marketing from today's call? They own the launch checklist, due Friday, and I need their copy review by Jan 8."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Marketing",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w2-product_and_project-1",
+    "folder": "/home/eval/notes",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "after call: Ganzhonbix is our product, but now it's also a whole push, self-service onboarding live by 3 Nov. Marketing + Eng own it, pilot then rollout, fortnightly demo for stakeholders. can you draft a plan?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Ganzhonbix",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Ganzhonbix",
+        "details": [
+          "3 November"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w2-request-project-1",
+    "folder": "/home/eval/workspace",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Please draft a launch readiness checklist for the partner API, which Dana Whitlock on the platform team and I are presenting to the steering group on 14 January 2027. I need it by 8 January so the stakeholders can review it first."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Delzhamkra study",
+        "details": [
+          "partner API"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "partner API"
+      }
+    ]
+  },
+  {
+    "name": "s4-pm-w2-short-form-competitor-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Notes from today's call: Dana owns the side-by-side of our onboarding vs Falkrumkrek Cloud, due Thursday. Can you draft the summary message to the team with that owner and date?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to the Falkrum comparison. Dana sent her first pass, so what should the next step be before Thursday? Please draft an agenda for the review call."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Falkrumkrek Cloud",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-pm-w2-ticket-id-project-1",
+    "folder": "/home/eval/second-brain",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you draft a status note on what's left on WBZ-8700 as the umbrella for the whole effort, with owners and dates? WBZ-8700 is titled report totals do not add up, so list what's still open on that one first."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Tilkramkri pilot",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "WBZ-8700",
+        "details": [
+          "Tilkramkri pilot"
+        ]
+      }
+    ],
+    "forbid": []
+  }
+]

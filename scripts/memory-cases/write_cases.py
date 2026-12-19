@@ -458,7 +458,7 @@ def run(plans, writer, reader, writer_jobs=2, reader_jobs=2):
             found = reader_pool.submit(read_case, texts, reader, 1).result()
             if found is None:  # no verdict: read it once more (two reads in all) before it is given up
                 found = reader_pool.submit(read_case, texts, reader, 1).result()
-            return {"plan": plan, "case": to_case(plan, texts), "note": "", "result": compare(plan, found)}
+            return {"plan": plan, "case": to_case(plan, texts), "note": "", "result": compare(plan, found), "found": found}
 
         outcomes = list(writers.map(one, plans))
     reader_pool.shutdown()
@@ -529,6 +529,21 @@ def report(outcomes):
     return "\n".join(out) + "\n"
 
 
+def mentions_of(plan):
+    """How each expected entity is mentioned: [{type, value, ways}], the ways of every mention of it."""
+    by_id = {e["id"]: e for e in plan["entities"]}
+    ways = defaultdict(set)
+    for step in plan["steps"]:
+        for message in step["messages"]:
+            for m in message["mentions"]:
+                ways[m["entity"]].add(m["mode"])
+    expected = {(e["type"], e["value"]) for e in plan["expect"]}
+    return [
+        {"type": by_id[i]["type"], "value": by_id[i]["value"], "ways": sorted(w)}
+        for i, w in sorted(ways.items()) if (by_id[i]["type"], by_id[i]["value"]) in expected
+    ]
+
+
 def write_outputs(outcomes, out):
     out = Path(out)
     (out / "ambiguous").mkdir(parents=True, exist_ok=True)
@@ -539,7 +554,9 @@ def write_outputs(outcomes, out):
         plan, result = o["plan"], o["result"]
         meta.append(json.dumps({
             "case": plan["id"], "persona": plan["persona"], "recipe": plan["recipe"],
+            "ways": plan["ways"], "steps": len(plan["steps"]), "mentions": mentions_of(plan),
             "verdict": result["verdict"] if result else "dropped",
+            "reader": [{"type": f["type"], "value": f["value"]} for f in o.get("found") or []],
             "problems": result["problems"] if result else [o["note"]],
         }, ensure_ascii=False))
         if o["case"] is None:
