@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -99,17 +100,31 @@ def sandboxed(command, folder, home=None, binaries=()):
     return argv + command
 
 
-def keep_refreshed_login(real, copy):
-    """Codex may refresh its token in the copy; the old one may then be dead, so a changed, valid copy goes back."""
+LOGIN_LOCK = threading.Lock()
+
+
+def keep_refreshed_login(real, copy, snapshot):
+    """Codex may refresh its token in its copy of the login, and the old token may then be dead. A copy that
+    changed from `snapshot` (the bytes it started with) goes back, but only while the real file still holds
+    `snapshot` (no other run has put a newer login there) and only when it is a login of the same shape."""
     try:
-        if copy.exists() and real.exists() and copy.read_bytes() != real.read_bytes():
-            json.loads(copy.read_text(encoding="utf-8"))
-            tmp = real.with_name(real.name + ".new")
-            tmp.write_bytes(copy.read_bytes())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, real)
-    except (OSError, ValueError):
-        pass
+        with LOGIN_LOCK:
+            if not copy.exists() or not real.exists():
+                return
+            new, current = copy.read_bytes(), real.read_bytes()
+            if new == snapshot or current != snapshot:
+                return
+            old, fresh = json.loads(snapshot), json.loads(new)
+            if not isinstance(old, dict) or not isinstance(fresh, dict) or set(old) != set(fresh):
+                print("write_cases: the login copy changed shape, so it was not kept", file=sys.stderr)
+                return
+            fd, name = tempfile.mkstemp(dir=real.parent, prefix=real.name + ".")
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(new)
+            os.chmod(name, 0o600)
+            os.replace(name, real)
+    except (OSError, ValueError) as error:
+        print(f"write_cases: the refreshed login was not kept ({type(error).__name__})", file=sys.stderr)
 
 
 def run_codex(prompt):
@@ -122,8 +137,9 @@ def run_codex(prompt):
     auth = Path.home() / ".codex" / "auth.json"
     with tempfile.TemporaryDirectory(prefix="reader-") as folder, tempfile.TemporaryDirectory(prefix="reader-home-") as home:
         try:
-            if auth.exists():
-                shutil.copyfile(auth, Path(home) / "auth.json")
+            snapshot = auth.read_bytes() if auth.exists() else None
+            if snapshot is not None:
+                (Path(home) / "auth.json").write_bytes(snapshot)
                 os.chmod(Path(home) / "auth.json", 0o600)
             answer = Path(folder) / "answer.txt"
             done = subprocess.run(
@@ -140,7 +156,8 @@ def run_codex(prompt):
                 env={"PATH": "/usr/bin:/bin"},
             )
             text = answer.read_text(encoding="utf-8") if answer.exists() else ""
-            keep_refreshed_login(auth, Path(home) / "auth.json")
+            if snapshot is not None:
+                keep_refreshed_login(auth, Path(home) / "auth.json", snapshot)
         except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired) as error:
             raise CallFailed(f"codex: {type(error).__name__}") from None
     if done.returncode != 0 or not text.strip():

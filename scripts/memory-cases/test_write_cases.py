@@ -349,5 +349,41 @@ class ReaderGuardTest(unittest.TestCase):
                 wc.run_codex("hello")
 
 
+class KeepLoginTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        d = Path(self.dir.name)
+        self.real, self.a, self.b = d / "real.json", d / "a.json", d / "b.json"
+        self.old = b'{"token": "old", "id": 1}'
+        for f in (self.real, self.a, self.b):
+            f.write_bytes(self.old)
+
+    def test_an_unchanged_copy_leaves_the_login(self):
+        wc.keep_refreshed_login(self.real, self.a, self.old)
+        self.assertEqual(self.real.read_bytes(), self.old)
+
+    def test_a_refreshed_copy_goes_back(self):
+        self.a.write_bytes(b'{"token": "new", "id": 1}')
+        wc.keep_refreshed_login(self.real, self.a, self.old)
+        self.assertEqual(self.real.read_bytes(), b'{"token": "new", "id": 1}')
+        self.assertEqual(oct(self.real.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(sorted(p.name for p in Path(self.dir.name).glob("real.json*")), ["real.json"])
+
+    def test_a_stale_copy_never_overwrites_a_newer_login(self):
+        self.a.write_bytes(b'{"token": "new", "id": 1}')
+        wc.keep_refreshed_login(self.real, self.a, self.old)  # reader A finishes first
+        wc.keep_refreshed_login(self.real, self.b, self.old)  # reader B never refreshed
+        self.assertEqual(self.real.read_bytes(), b'{"token": "new", "id": 1}')
+
+    def test_a_copy_of_another_shape_is_not_kept(self):
+        self.a.write_bytes(b"{}")
+        wc.keep_refreshed_login(self.real, self.a, self.old)
+        self.assertEqual(self.real.read_bytes(), self.old)
+        self.a.write_bytes(b"not json")
+        wc.keep_refreshed_login(self.real, self.a, self.old)
+        self.assertEqual(self.real.read_bytes(), self.old)
+
+
 if __name__ == "__main__":
     unittest.main()
