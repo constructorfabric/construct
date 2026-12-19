@@ -30,8 +30,13 @@ export type MemoryCheckResult =
       readonly noVerdict: number;
       readonly checks: readonly MemoryCheckRow[];
     }
-  | { readonly result: 'failed'; readonly error: string }
-  | { readonly result: 'cancelled' };
+  /** `checks`: the kinds that had ended when the run did, so a stopped run still shows them. */
+  | {
+      readonly result: 'failed';
+      readonly error: string;
+      readonly checks: readonly MemoryCheckRow[];
+    }
+  | { readonly result: 'cancelled'; readonly checks: readonly MemoryCheckRow[] };
 
 export type MemoryCheckLine =
   | { readonly kind: 'progress'; readonly progress: MemoryCheckProgress }
@@ -71,7 +76,7 @@ export function parseMemoryCheckLine(
   }
   const error = replyError(reply);
   if (error !== null) {
-    return { kind: 'last', result: { result: 'failed', error } };
+    return { kind: 'last', result: { result: 'failed', error, checks: ended(checks) } };
   }
   if (reply.result !== good && reply.result !== notGood) {
     throw new Error('the agent gave an unknown memory check result');
@@ -91,6 +96,11 @@ export function parseMemoryCheckLine(
       checks,
     },
   };
+}
+
+/** The rows that ended: a kind still waiting is not shown once the run is over. */
+export function ended(rows: readonly MemoryCheckRow[]): readonly MemoryCheckRow[] {
+  return rows.filter((row) => row.good !== null);
 }
 
 /** The rows after `progress`: the names open the list, a check line fills its row. */

@@ -49,7 +49,7 @@ describe('a memory-check line', () => {
   it('gives an error line as a failed run', () => {
     expect(parseMemoryCheckLine('{"error":"a memory check is already running"}', [])).toEqual({
       kind: 'last',
-      result: { result: 'failed', error: 'a memory check is already running' },
+      result: { result: 'failed', error: 'a memory check is already running', checks: [] },
     });
   });
 

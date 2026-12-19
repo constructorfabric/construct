@@ -441,13 +441,14 @@ describe('the settings handlers', () => {
       expect(await handlers.memoryCheck()).toEqual({
         result: 'failed',
         error: 'a memory check is already running',
+        checks: [],
       });
       handlers.cancelMemoryCheck();
-      expect(await first).toEqual({ result: 'cancelled' });
+      expect(await first).toEqual({ result: 'cancelled', checks: [] });
       // The way is free again.
       const again = handlers.memoryCheck();
       handlers.cancelMemoryCheck();
-      expect(await again).toEqual({ result: 'cancelled' });
+      expect(await again).toEqual({ result: 'cancelled', checks: [] });
     } finally {
       await agent.close();
     }
@@ -460,6 +461,7 @@ describe('the settings handlers', () => {
         expect(await handlers.memoryCheck()).toEqual({
           result: 'failed',
           error: 'the agent closed the socket without an answer',
+          checks: [],
         });
       },
     );

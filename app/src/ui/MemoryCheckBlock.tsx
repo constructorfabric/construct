@@ -63,7 +63,7 @@ export function MemoryCheckBlock({ connected }: { readonly connected: boolean })
     setState({
       kind: 'ended',
       result,
-      rows: result.result === 'finished' ? result.checks : rows.filter((row) => row.good !== null),
+      rows: result.checks,
     });
   };
 

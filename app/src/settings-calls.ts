@@ -23,7 +23,7 @@ import type {
   MemoryCheckResult,
   MemoryCheckRow,
 } from './memory-check-protocol';
-import { memoryRowsAfter } from './memory-check-protocol';
+import { ended, memoryRowsAfter } from './memory-check-protocol';
 import { claudeCodeCheckLine, parseClaudeCodeReply } from './claude-code-protocol';
 import type { ClaudeCodeCheck } from './claude-code-protocol';
 import type {
@@ -145,7 +145,7 @@ function memoryCheckCall(
     try {
       path = agentSocketPath(where.env, where.platform);
     } catch (error) {
-      resolve({ result: 'failed', error: failureText(error) });
+      resolve({ result: 'failed', error: failureText(error), checks: [] });
       return;
     }
     let rows: readonly MemoryCheckRow[] = [];
@@ -168,7 +168,7 @@ function memoryCheckCall(
           }
         } catch (error) {
           stream.close();
-          resolve({ result: 'failed', error: failureText(error) });
+          resolve({ result: 'failed', error: failureText(error), checks: ended(rows) });
         }
       },
       (error) => {
@@ -179,13 +179,14 @@ function memoryCheckCall(
             result: 'failed',
             error:
               error === null ? 'the agent closed the socket without an answer' : failureText(error),
+            checks: ended(rows),
           });
         }
       },
     );
     started(() => {
       stream.close();
-      resolve({ result: 'cancelled' });
+      resolve({ result: 'cancelled', checks: ended(rows) });
     });
   });
 }
@@ -274,7 +275,7 @@ export function createSettingsHandlers(
     removeKey: () => settingsCall(where, removeKeyLine),
     memoryCheck: async () => {
       if (stopMemoryCheck !== null) {
-        return { result: 'failed', error: memoryCheckAlreadyRunning };
+        return { result: 'failed', error: memoryCheckAlreadyRunning, checks: [] };
       }
       try {
         return await memoryCheckCall(where, onMemoryCheckProgress, (stop) => {
