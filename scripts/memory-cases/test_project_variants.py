@@ -107,7 +107,7 @@ class Renaming(unittest.TestCase):
     def test_the_residue_check_needs_no_detector(self):
         source = ["Ping Ivanov about Kestrel, and Ångström too."]
         empty = {}
-        self.assertEqual(pv.residue(source, ["Ping Ivanov now"], empty, set(), set()), {"Ping", "Ivanov"})
+        self.assertEqual(pv.residue(source, ["Ping Ivanov now"], empty, set(), set()), {"Ivanov"})
         self.assertEqual(pv.residue(source, ["the ångström unit"], empty, set(), set()), {"ångström"})
         self.assertEqual(pv.residue(source, ["greet someone"], empty, set(), set()), set())
 
@@ -121,13 +121,42 @@ class Renaming(unittest.TestCase):
         self.assertEqual(pv.residue(rows[0]["excerpt_user_prompts"], ["a skill-progress note"], mapping, strict, set()),
                          {"skill", "progress"})
 
+    def test_a_lone_name_that_starts_a_sentence_is_a_residue_when_a_model_says_it_is_a_name(self):
+        source = ["Dana said she would ship it on Friday. We agreed.", "Priya will do it", "Check it today."]
+        text = ["Dana said so", "ask priya", "Check it"]
+        self.assertEqual(pv.residue(source, text, {}, set(), set(), {"dana", "priya"}), {"Dana", "priya"})
+        self.assertEqual(pv.residue(source, text, {}, set(), set(), set()), set())
+        rows = [{"pm": "P", "session": "S", "expected_project": None, "excerpt_user_prompts": source}]
+        mapping, _ = pv.build_map(rows, [None], random.Random(2), {"dana", "priya"})
+        self.assertTrue({"Dana", "Priya"} <= set(mapping))
+        self.assertNotIn("Check", mapping)
+
+    def test_the_starters_a_model_calls_names_are_asked_by_bare_word_and_fail_closed(self):
+        rows = [{"pm": "P", "session": "S", "expected_project": None,
+                 "excerpt_user_prompts": ["Dubois is out today. Rename it. Dana said so."]}]
+        asked = []
+
+        def model(prompt):
+            asked.append(prompt)
+            return json.dumps({"names": ["Dubois", "Dana"]})
+
+        self.assertEqual(pv.name_words(rows, model), {"dubois", "dana"})
+        self.assertIn("Rename", asked[0])
+        self.assertNotIn("out today", asked[0])
+
+        def broken(prompt):
+            raise pv.wc.CallFailed("down")
+
+        self.assertEqual(pv.name_words(rows, broken), {"dubois", "rename", "dana"})
+        self.assertEqual(pv.name_words(rows, lambda p: "no json"), {"dubois", "rename", "dana"})
+
     def test_a_listed_name_still_in_lower_case_is_a_residue(self):
         self.assertEqual(pv.residue(["Open quiz."], ["open the quiz"], {}, {"quiz"}, {"quiz"}), {"quiz"})
 
 
 class Variants(unittest.TestCase):
     def make(self, per_extract=6, call=echo):
-        return pv.make_variants(ROWS, FOUNDS, per_extract, call)
+        return pv.make_variants(ROWS, FOUNDS, per_extract, call, starters=frozenset())
 
     def test_each_extract_gets_its_variants_with_the_label_kept(self):
         cases, meta, dropped = self.make()
@@ -187,6 +216,34 @@ class Variants(unittest.TestCase):
         # a paraphrase that says it again with the names kept stays
         _, again, _ = self.make()
         self.assertTrue(any("paraphrase" in m["recipe"] for m in again))
+
+    def test_a_variant_that_still_holds_a_lone_starting_name_is_dropped(self):
+        rows = [{"id": "y-1", "pm": "P", "session": "S", "expected_project": None,
+                 "excerpt_user_prompts": ["Dubois is out today.", "Priya will do it"]}]
+        for starters, kept in ((frozenset(), 6), (frozenset({"dubois", "priya"}), 6)):
+            cases, _, dropped = pv.make_variants(rows, [None], 6, echo, starters=starters)
+            self.assertEqual(len(cases), kept)
+            self.assertEqual(dropped["leak"], 0)
+            blob = json.dumps(cases)
+            if starters:
+                self.assertNotIn("Dubois", blob)
+                self.assertNotIn("Priya", blob)
+        # told nothing, every starter counts as a name: the same text is renamed, and the name leaves
+        cases, _, _ = pv.make_variants(rows, [None], 6, echo)
+        self.assertNotIn("Dubois", json.dumps(cases))
+
+    def test_a_name_the_set_also_writes_in_lower_case_is_renamed_in_both_forms_when_judged_a_name(self):
+        rows = [{"id": "z-1", "pm": "P", "session": "S", "expected_project": None,
+                 "excerpt_user_prompts": ["Dana said she would ship it on Friday. We agreed.", "Please ask dana again.",
+                                          "Dubois is out today.", "Ivanov called me. Then we met."]}]
+        judged = {"dana", "dubois", "ivanov"}
+        cases, _, dropped = pv.make_variants(rows, [None], 6, echo, starters=judged)
+        self.assertEqual((len(cases), dropped["leak"]), (6, 0))
+        blob = json.dumps(cases).lower()
+        for word in judged:
+            self.assertIsNone(re.search(rf"\b{word}\b", blob), word)
+        # an ordinary word that starts a sentence and that nobody judged a name is not renamed
+        self.assertIn("said she would ship it", blob)
 
     def test_the_same_seed_gives_the_same_variants(self):
         self.assertEqual(self.make()[0], self.make()[0])

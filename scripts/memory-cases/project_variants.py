@@ -51,7 +51,9 @@ GENERIC = frozenset(
 COMMON = frozenset(
     "i i'm i'll i've ok okay monday tuesday wednesday thursday friday saturday sunday january february march april may "
     "june july august september october november december html css json api ui ux ai sso pdf url faq prd mvp qa ci "
-    "yes no please thanks the a an and or but if so also add make write use make based".split()
+    "yes no please thanks the a an and or but if so also add make write use based then now what which this we you "
+    "for at can give keep list move put run show take test update check build great hello hi hey sure now here there "
+    "when how why who where let lets could would should do does did is are was were be have has had it its they".split()
 )
 NAMES = (
     "Orchid Lantern Quill Harvest Juniper Falcon Maple Cobalt Ember Willow Saffron Meadow Garnet Thistle Breeze "
@@ -144,7 +146,7 @@ def is_id(token):
     return bool(ID.match(token)) or (any(c.isdigit() for c in token) and any(c.isalpha() for c in token) and "-" in token)
 
 
-def candidate_names(row, found):
+def candidate_names(row, found, starters=frozenset()):
     """(strict, soft) names of an extract. Strict: the label and what the reader listed, which are names whatever
     the case. Soft: what looks like a name (an id such as ABC-12, a capitalised word inside a sentence, a
     capitalised word that starts a sentence and is followed by another one or by 's)."""
@@ -162,7 +164,7 @@ def candidate_names(row, found):
                     soft.add(base)
                 elif base[0].isupper() and base.lower() not in COMMON and not base.isupper():
                     following = tokens[i + 1] if i + 1 < len(tokens) else ""
-                    if i > 0 or tail or following[:1].isupper() and not is_id(following):
+                    if i > 0 or tail or base.lower() in starters or following[:1].isupper() and not is_id(following):
                         soft.add(base)
     return strict, soft
 
@@ -182,12 +184,51 @@ def lowercase_words(rows):
     return seen
 
 
-def build_map(rows, founds, rng):
+def ambiguous_words(rows):
+    """The capitalised words that may be a name or an ordinary word: one that starts a sentence, and one inside a
+    sentence that the set also writes in lower case. Common words and ids are not among them."""
+    lower = lowercase_words(rows)
+    words = set()
+    for row in rows:
+        for prompt in row["excerpt_user_prompts"]:
+            for sentence in re.split(r"(?<=[.!?:\n])\s+|\n", prompt):
+                for i, tok in enumerate(TOKEN.findall(sentence)):
+                    base, _ = possessive(tok)
+                    if base[0].isupper() and not base.isupper() and not is_id(base) and base.lower() not in COMMON:
+                        if i == 0 or base.lower() in lower:
+                            words.add(base)
+    return words
+
+
+def name_words(rows, model_call):
+    """The lower-cased ambiguous words that are a name. A lone name that starts a sentence, or one the set also
+    writes in lower case, looks like an ordinary word, so a model is asked about the bare words. Anything it
+    does not answer is a name (the safe side: the variants that hold it are dropped)."""
+    words = sorted(ambiguous_words(rows))
+    if not words:
+        return frozenset()
+    prompt = (
+        "Each word below was capitalised in a chat. Which of them are the name of a person, a company, a "
+        "product, a project or a place, and not an ordinary word? Answer with ONE JSON object and nothing else: "
+        "{\"names\": [...]} holding the words that are names, spelled as given.\n\n"
+        + json.dumps(words, ensure_ascii=False)
+    )
+    try:
+        data = wc.extract_json(model_call(prompt))
+        names = data.get("names") if isinstance(data, dict) else None
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise wc.CallFailed("no list of names")
+    except wc.CallFailed:
+        return frozenset(w.lower() for w in words)
+    return frozenset(n.lower() for n in names)
+
+
+def build_map(rows, founds, rng, starters=frozenset()):
     """(mapping, strict): {real word: invented word} for the distinctive words of every name in the rows (one
     PM), and the set of lower-cased words that are names whatever their case. Ids keep their shape."""
     real, strict = [], set()
     for row, found in zip(rows, founds):
-        names, soft = candidate_names(row, found)
+        names, soft = candidate_names(row, found, starters)
         for name in sorted(names):
             for w in distinctive(name):
                 strict.add(w.lower())
@@ -196,6 +237,8 @@ def build_map(rows, founds, rng):
         for w in sorted(soft):
             if w not in real and w.lower() not in strict:
                 real.append(w)
+            if w.lower() in starters:
+                strict.add(w.lower())
     text = " ".join(p for row in rows for p in row["excerpt_user_prompts"]).lower()
     pool = [n for n in NAMES if n.lower() not in text]
     rng.shuffle(pool)
@@ -235,11 +278,10 @@ def rename(text, mapping, lower, strict=frozenset()):
     return TOKEN.sub(swap, text)
 
 
-def residue(sources, texts, mapping, strict, lower):
+def residue(sources, texts, mapping, strict, lower, starters=frozenset()):
     """The words of the sources that still stand in the texts, found without the detector: a word that looks like
     a name (capitalised in any script, other than an acronym, or an id) is a leak when it is still there, and so is every
-    strict word in any case. Only a capitalised word that the set also writes in lower case, or a common one,
-    is let go."""
+    strict word in any case. A common word is let go. A word that starts a sentence is a name when `starters` has it."""
     flagged, loud = set(), set(strict)
     for text in sources:
         for sentence in re.split(r"(?<=[.!?:\n])\s+|\n", text):
@@ -250,9 +292,10 @@ def residue(sources, texts, mapping, strict, lower):
                     continue
                 if is_id(base):
                     loud.add(base.lower())
-                elif base[0].isupper() and not base.isupper() and base.lower() not in lower:
-                    following = tokens[i + 1] if i + 1 < len(tokens) else ""
-                    if i > 0 or tail or following[:1].isupper() and not is_id(following):
+                elif base[0].isupper() and not base.isupper():
+                    # inside a sentence a capitalised word is a name; at its start it is one only when `starters`
+                    # (the words a model judged to be names, see `name_words`) says so
+                    if base.lower() in starters or (i > 0 or tail) and base.lower() not in lower:
                         flagged.add(base.lower())
     out = set()
     for text in texts:
@@ -307,10 +350,12 @@ def paraphrased(messages, names, model_call, attempts=2):
     return None
 
 
-def make_variants(rows, founds, per_extract, model_call, seed=1):
+def make_variants(rows, founds, per_extract, model_call, seed=1, starters=None):
     """(cases, meta, dropped): the variants of every row. `dropped` counts variants lost to a leak or a paraphrase
     that did not hold the names."""
     lower = lowercase_words(rows)
+    if starters is None:  # not told which starters are names: every one is
+        starters = frozenset(w.lower() for w in ambiguous_words(rows))
     order = []
     for row in rows:
         if row["pm"] not in order:
@@ -321,7 +366,7 @@ def make_variants(rows, founds, per_extract, model_call, seed=1):
         for pm in order:
             idx = [i for i, r in enumerate(rows) if r["pm"] == pm]
             rng = random.Random(f"{seed}:{k}:{pm}")
-            mapping, strict = build_map([rows[i] for i in idx], [founds[i] for i in idx], rng)
+            mapping, strict = build_map([rows[i] for i in idx], [founds[i] for i in idx], rng, starters)
             for i in idx:
                 row = rows[i]
                 label = row.get("expected_project")
@@ -338,7 +383,7 @@ def make_variants(rows, founds, per_extract, model_call, seed=1):
                     texts = texts[:-1] + [texts[-1] + " " + distractor(bool(label), new_label, rng)]
                 if "typos" in recipe:
                     texts = [add_typos(t, names, rng) for t in texts]
-                if residue(sources, texts + [new_label or ""], mapping, strict, lower) or (
+                if residue(sources, texts + [new_label or ""], mapping, strict, lower, starters) or (
                     label and re.search(re.escape(label), " ".join(texts), re.IGNORECASE)
                 ):
                     dropped["leak"] += 1
@@ -392,7 +437,8 @@ def main(argv):
     args = parser.parse_args(argv[1:])
     rows, out = load_rows(args.source), Path(args.out)
     if in_unignored_work_tree(out):
-        parser.error("OUT_DIR is inside a git work tree and not ignored: real names would be one `git add` from a commit")
+        parser.error("OUT_DIR is inside a git work tree and not ignored: real names would be one `git add` from a commit; "
+                     "ignore it or choose another folder")
     out.mkdir(parents=True, exist_ok=True)
     reading = out / "reader.jsonl"
     if args.command == "calibrate":
@@ -409,7 +455,8 @@ def main(argv):
         founds = [json.loads(line) for line in reading.read_text(encoding="utf-8").splitlines()]
         if len(founds) != len(rows):
             parser.error("reader.jsonl does not match the set: run `calibrate` again")
-    cases, meta, dropped = make_variants(rows, founds, args.per_extract, reader_for(args.model or "sonnet"), args.seed)
+    model = reader_for(args.model or "sonnet")
+    cases, meta, dropped = make_variants(rows, founds, args.per_extract, model, args.seed, name_words(rows, model))
     (out / "variants.json").write_text(json.dumps(cases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "variants-meta.jsonl").write_text("\n".join(json.dumps(m) for m in meta) + "\n", encoding="utf-8")
     print(f"{len(cases)} variants of {len(rows)} extracts; dropped: {dropped['leak']} for a leaked name, {dropped['paraphrase']} for a paraphrase")
