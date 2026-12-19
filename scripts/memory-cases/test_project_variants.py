@@ -111,6 +111,16 @@ class Renaming(unittest.TestCase):
         self.assertEqual(pv.residue(source, ["the ångström unit"], empty, set(), set()), {"ångström"})
         self.assertEqual(pv.residue(source, ["greet someone"], empty, set(), set()), set())
 
+    def test_a_name_inside_a_hyphenated_word_is_renamed(self):
+        rows = [{"pm": "P", "session": "S", "expected_project": "Skill Progress",
+                 "excerpt_user_prompts": ["See skill-progress insights and Skill-Progress notes."]}]
+        mapping, strict = pv.build_map(rows, [None], random.Random(2))
+        text = pv.rename(rows[0]["excerpt_user_prompts"][0], mapping, set(), strict)
+        self.assertNotIn("skill", text.lower())
+        self.assertNotIn("progress", text.lower())
+        self.assertEqual(pv.residue(rows[0]["excerpt_user_prompts"], ["a skill-progress note"], mapping, strict, set()),
+                         {"skill", "progress"})
+
     def test_a_listed_name_still_in_lower_case_is_a_residue(self):
         self.assertEqual(pv.residue(["Open quiz."], ["open the quiz"], {}, {"quiz"}, {"quiz"}), {"quiz"})
 

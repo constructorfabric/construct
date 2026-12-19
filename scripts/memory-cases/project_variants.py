@@ -38,7 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import project_cases as pc  # noqa: E402
 import write_cases as wc  # noqa: E402
 
-TOKEN = re.compile(r"[^\W_](?:[\w'’-]*\w)?")
+# A word, or an id such as ABC-12. A hyphen between letters splits the word, so `skill-progress` holds two.
+TOKEN = re.compile(r"[^\W_]+-\d+\b|[^\W_](?:[\w'’]*\w)?")
 ID = re.compile(r"^[^\W\d_]{2,}-\d+$")
 # Words that say what a thing is, not which one it is: they stay when a name is changed.
 GENERIC = frozenset(
