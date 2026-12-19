@@ -7,6 +7,7 @@ A scripted writer and a scripted reader stand in for the models: no test starts 
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -318,6 +319,25 @@ class ReaderGuardTest(unittest.TestCase):
                 self.assertNotIn("SECRET-CANARY", done.stdout + done.stderr)
         done = self.run_guarded("ls -A /home /mnt /root 2>/dev/null; ls -A /tmp")
         self.assertEqual(done.stdout.split(), [])
+
+    def test_the_environment_of_the_host_is_not_readable(self):
+        with mock.patch.dict(os.environ, {"READER_TEST_CANARY_TOKEN": "SECRET-ENV-CANARY"}):
+            with tempfile.TemporaryDirectory() as folder:
+                with mock.patch.object(wc.subprocess, "run", wraps=subprocess.run) as run:
+                    # run_codex's own environment argument is what is checked, then a shell is run the same way.
+                    with mock.patch.object(wc.shutil, "which", side_effect=lambda n: "/usr/bin/true"):
+                        try:
+                            wc.run_codex("x")
+                        except wc.CallFailed:
+                            pass
+                    given = run.call_args.kwargs["env"]
+                self.assertEqual(given, {"PATH": "/usr/bin:/bin"})
+                done = subprocess.run(
+                    wc.sandboxed(["/usr/bin/sh", "-c", "cat /proc/1/environ /proc/self/environ"], folder),
+                    capture_output=True, text=True, timeout=60, check=False, env=given,
+                )
+        self.assertNotIn("SECRET-ENV-CANARY", done.stdout + done.stderr)
+        self.assertNotIn("READER_TEST_CANARY_TOKEN", done.stdout + done.stderr)
 
     def test_the_working_folder_is_there_and_can_be_written(self):
         done = self.run_guarded("cat /work/inside.txt && echo x > /work/new.txt")

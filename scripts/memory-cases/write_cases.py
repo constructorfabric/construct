@@ -99,6 +99,19 @@ def sandboxed(command, folder, home=None, binaries=()):
     return argv + command
 
 
+def keep_refreshed_login(real, copy):
+    """Codex may refresh its token in the copy; the old one may then be dead, so a changed, valid copy goes back."""
+    try:
+        if copy.exists() and real.exists() and copy.read_bytes() != real.read_bytes():
+            json.loads(copy.read_text(encoding="utf-8"))
+            tmp = real.with_name(real.name + ".new")
+            tmp.write_bytes(copy.read_bytes())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, real)
+    except (OSError, ValueError):
+        pass
+
+
 def run_codex(prompt):
     """One `codex exec` turn, hard-guarded: inside `sandboxed`, so it sees an empty working folder and a home
     that holds only the login of this box. Without `bwrap` or `codex` there is no call. No session is kept."""
@@ -123,8 +136,11 @@ def run_codex(prompt):
                     folder, home, [binary],
                 ),
                 input=prompt, capture_output=True, text=True, timeout=TIMEOUT, check=False,
+                # bwrap itself must not hold the secrets of this host: /proc/1/environ would show them.
+                env={"PATH": "/usr/bin:/bin"},
             )
             text = answer.read_text(encoding="utf-8") if answer.exists() else ""
+            keep_refreshed_login(auth, Path(home) / "auth.json")
         except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired) as error:
             raise CallFailed(f"codex: {type(error).__name__}") from None
     if done.returncode != 0 or not text.strip():
@@ -328,7 +344,7 @@ def parse_reader(answer, texts):
 
 
 def read_case(texts, reader, attempts=2):
-    """The reader's list for a case, or None: a call that fails twice is no verdict."""
+    """The reader's list for a case, or None: a call that fails all its attempts is no verdict."""
     for _ in range(attempts):
         try:
             found = parse_reader(reader(reader_prompt(texts)), texts)
@@ -422,9 +438,9 @@ def run(plans, writer, reader, writer_jobs=2, reader_jobs=2):
             texts, note = write_plan(plan, writer)
             if texts is None:
                 return {"plan": plan, "case": None, "note": note, "result": None}
-            found = reader_pool.submit(read_case, texts, reader).result()
-            if found is None:  # no verdict: read it once more before it is given up
-                found = reader_pool.submit(read_case, texts, reader).result()
+            found = reader_pool.submit(read_case, texts, reader, 1).result()
+            if found is None:  # no verdict: read it once more (two reads in all) before it is given up
+                found = reader_pool.submit(read_case, texts, reader, 1).result()
             return {"plan": plan, "case": to_case(plan, texts), "note": "", "result": compare(plan, found)}
 
         outcomes = list(writers.map(one, plans))
