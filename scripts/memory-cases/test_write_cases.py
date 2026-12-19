@@ -7,10 +7,13 @@ A scripted writer and a scripted reader stand in for the models: no test starts 
 """
 
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -283,8 +286,47 @@ class Run(unittest.TestCase):
             meta = [json.loads(line) for line in (out / "meta.jsonl").read_text().splitlines()]
             self.assertEqual(len(meta), len(plans))
             self.assertNotIn(failing, names)
+            # A case with no verdict is not an agreed case: it sits in unread/, never in the persona file.
+            lone_name = by_id[lone_down]["case"]["name"]
+            self.assertNotIn(lone_name, names)
+            unread = [c["name"] for f in (out / "unread").glob("*.json") for c in json.loads(f.read_text())]
+            self.assertEqual(unread, [lone_name])
             self.assertIn("| developer |", (out / "report.md").read_text())
             self.assertIn("How the personas read", (out / "report.md").read_text())
+
+
+@unittest.skipUnless(shutil.which("bwrap"), "bwrap is not installed")
+class ReaderGuardTest(unittest.TestCase):
+    """The reader's shell must not see the disk: a known file outside its folder cannot be read."""
+
+    def run_guarded(self, script):
+        with tempfile.TemporaryDirectory() as work:
+            (Path(work) / "inside.txt").write_text("INSIDE", encoding="utf-8")
+            done = subprocess.run(
+                wc.sandboxed(["/usr/bin/sh", "-c", script], work), capture_output=True, text=True, timeout=60, check=False
+            )
+        return done
+
+    def test_a_file_outside_the_folder_cannot_be_read(self):
+        # The canary sits in /tmp and in $HOME: the two places an extract or a session could be.
+        for base in (Path(tempfile.gettempdir()), Path.home()):
+            with tempfile.TemporaryDirectory(dir=base) as outside:
+                canary = Path(outside) / "canary.txt"
+                canary.write_text("SECRET-CANARY", encoding="utf-8")
+                done = self.run_guarded(f"cat {canary}")
+                self.assertNotEqual(done.returncode, 0)
+                self.assertNotIn("SECRET-CANARY", done.stdout + done.stderr)
+        done = self.run_guarded("ls -A /home /mnt /root 2>/dev/null; ls -A /tmp")
+        self.assertEqual(done.stdout.split(), [])
+
+    def test_the_working_folder_is_there_and_can_be_written(self):
+        done = self.run_guarded("cat /work/inside.txt && echo x > /work/new.txt")
+        self.assertEqual((done.returncode, done.stdout), (0, "INSIDE"))
+
+    def test_the_reader_never_runs_without_the_guard(self):
+        with mock.patch.object(wc.shutil, "which", return_value=None):
+            with self.assertRaises(wc.CallFailed):
+                wc.run_codex("hello")
 
 
 if __name__ == "__main__":
