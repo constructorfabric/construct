@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "cases": 300,
+  "by_persona": {
+    "designer": 75,
+    "developer": 75,
+    "learner": 75,
+    "pm": 75
+  },
+  "by_type": {
+    "activity": 24,
+    "commitment": 25,
+    "competitor": 23,
+    "customer": 29,
+    "person": 43,
+    "product": 80,
+    "project": 148,
+    "team": 24,
+    "ticket": 29
+  },
+  "interesting": 134,
+  "several_steps": 76,
+  "state_none": 40,
+  "smoke": 48
+}

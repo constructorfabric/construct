@@ -106,13 +106,227 @@ fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
     Ok(all)
 }
 
-/// The committed cases, and the local ones when the setting names a folder.
-fn cases_of_the_run() -> Vec<Case> {
-    let mut all = cases();
+/// Which part of the generated set (`tests/eval/generated/`) a run takes: `smoke` (the default: about
+/// fifty cases, the nightly run), `full` (all of them) or `none`.
+const SET: &str = "CONSTRUCT_EVAL_SET";
+
+fn generated_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval/generated")
+}
+
+/// A case and where it comes from, for the report.
+struct Labelled {
+    case: Case,
+    /// `committed` (`memory.json`), `generated` or `local` (real data, never committed).
+    set: &'static str,
+    /// The persona of a generated case; empty for the others.
+    persona: String,
+    /// The ways each expected entity is mentioned, `(type, value)` to ways: only generated cases have them.
+    ways: BTreeMap<(String, String), Vec<String>>,
+}
+
+/// The lines of `meta.jsonl` of the generated set, by case name.
+fn generated_meta(dir: &Path) -> Result<BTreeMap<String, Value>, String> {
+    let file = dir.join("meta.jsonl");
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut meta = BTreeMap::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let row: Value =
+            serde_json::from_str(line).map_err(|e| format!("{}: {e}", file.display()))?;
+        let name = row["case"]
+            .as_str()
+            .ok_or("a line of meta.jsonl has no case")?
+            .to_owned();
+        meta.insert(name, row);
+    }
+    Ok(meta)
+}
+
+/// The names of the smoke cases.
+fn smoke_names(dir: &Path) -> Result<BTreeSet<String>, String> {
+    let file = dir.join("smoke.txt");
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The cases of the generated set: all of them, or the smoke subset.
+fn generated_cases(dir: &Path, smoke_only: bool) -> Result<Vec<Labelled>, String> {
+    let meta = generated_meta(dir)?;
+    let smoke = smoke_names(dir)?;
+    let mut out = Vec::new();
+    for case in local_cases(dir)? {
+        let row = meta
+            .get(&case.name)
+            .ok_or_else(|| format!("{}: no line in meta.jsonl", case.name))?;
+        if smoke_only && !smoke.contains(&case.name) {
+            continue;
+        }
+        let mut ways = BTreeMap::new();
+        for m in row["mentions"].as_array().into_iter().flatten() {
+            let ways_of: Vec<String> = m["ways"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.as_str().map(str::to_owned))
+                .collect();
+            ways.insert(
+                (
+                    m["type"].as_str().unwrap_or_default().to_owned(),
+                    m["value"].as_str().unwrap_or_default().to_owned(),
+                ),
+                ways_of,
+            );
+        }
+        out.push(Labelled {
+            persona: row["persona"].as_str().unwrap_or_default().to_owned(),
+            case,
+            set: "generated",
+            ways,
+        });
+    }
+    Ok(out)
+}
+
+/// The committed cases, the generated set (the smoke subset unless `CONSTRUCT_EVAL_SET` says `full` or
+/// `none`), and the local ones when the setting names a folder.
+fn cases_of_the_run() -> Vec<Labelled> {
+    let plain = |case, set| Labelled {
+        case,
+        set,
+        persona: String::new(),
+        ways: BTreeMap::new(),
+    };
+    let mut all: Vec<Labelled> = cases().into_iter().map(|c| plain(c, "committed")).collect();
+    match std::env::var(SET).as_deref() {
+        Err(_) | Ok("smoke") => all.extend(
+            generated_cases(&generated_dir(), true).unwrap_or_else(|e| panic!("{SET}: {e}")),
+        ),
+        Ok("full") => all.extend(
+            generated_cases(&generated_dir(), false).unwrap_or_else(|e| panic!("{SET}: {e}")),
+        ),
+        Ok("none") => {}
+        Ok(other) => panic!("{SET} is smoke, full or none, not {other:?}"),
+    }
     if let Ok(dir) = std::env::var(LOCAL_CASES) {
-        all.extend(local_cases(Path::new(&dir)).unwrap_or_else(|e| panic!("{LOCAL_CASES}: {e}")));
+        all.extend(
+            local_cases(Path::new(&dir))
+                .unwrap_or_else(|e| panic!("{LOCAL_CASES}: {e}"))
+                .into_iter()
+                .map(|c| plain(c, "local")),
+        );
     }
     all
+}
+
+#[test]
+fn the_generated_set_has_the_spread_it_promises() {
+    let dir = generated_dir();
+    let all = generated_cases(&dir, false).expect("the generated set");
+    let smoke = generated_cases(&dir, true).expect("its smoke subset");
+    let version: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("VERSION")).expect("VERSION"))
+            .expect("VERSION is JSON");
+    assert_eq!(
+        version["cases"].as_u64(),
+        Some(all.len() as u64),
+        "VERSION counts the cases"
+    );
+    assert_eq!(
+        version["smoke"].as_u64(),
+        Some(smoke.len() as u64),
+        "VERSION counts the smoke cases"
+    );
+    assert_eq!(
+        smoke_names(&dir).unwrap().len(),
+        smoke.len(),
+        "a smoke name has no case"
+    );
+    let committed: BTreeSet<String> = cases().into_iter().map(|c| c.name).collect();
+    let mut names = BTreeSet::new();
+    for l in &all {
+        assert!(names.insert(&l.case.name), "{}: twice", l.case.name);
+        assert!(
+            !committed.contains(&l.case.name),
+            "{}: also in memory.json",
+            l.case.name
+        );
+        assert!(Path::new(&l.case.folder).is_absolute(), "{}", l.case.name);
+    }
+    // Every type has at least 20 cases, and each persona at least 5 for each type it has.
+    let personas: BTreeSet<&str> = all.iter().map(|l| l.persona.as_str()).collect();
+    assert_eq!(personas.len(), 4, "four personas: {personas:?}");
+    let mut by_type: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_persona_type: BTreeMap<(&str, String), usize> = BTreeMap::new();
+    for l in &all {
+        for kind in l.case.covers() {
+            *by_type.entry(kind.clone()).or_default() += 1;
+            *by_persona_type
+                .entry((l.persona.as_str(), kind))
+                .or_default() += 1;
+        }
+    }
+    for kind in [
+        "project",
+        "product",
+        "activity",
+        "ticket",
+        "person",
+        "team",
+        "customer",
+        "competitor",
+        "commitment",
+    ] {
+        assert!(
+            by_type.get(kind).copied().unwrap_or(0) >= 20,
+            "{kind}: under 20 cases: {by_type:?}"
+        );
+    }
+    for ((persona, kind), n) in &by_persona_type {
+        assert!(*n >= 5, "{persona} has {n} cases of {kind}, under 5");
+    }
+    // Each persona has about a quarter of the cases, and a third at least are the interesting ones.
+    for persona in &personas {
+        let n = all.iter().filter(|l| l.persona == *persona).count();
+        #[allow(clippy::cast_precision_loss)]
+        let share = n as f64 / all.len() as f64;
+        assert!(
+            (0.2..=0.3).contains(&share),
+            "{persona} has {n} of {} cases",
+            all.len()
+        );
+        let in_smoke = smoke.iter().filter(|l| l.persona == *persona).count();
+        assert!(
+            (8..=16).contains(&in_smoke),
+            "{persona} has {in_smoke} smoke cases"
+        );
+    }
+    let interesting = all
+        .iter()
+        .filter(|l| {
+            l.ways
+                .values()
+                .flatten()
+                .any(|w| ["short", "ticket_id", "request", "context"].contains(&w.as_str()))
+        })
+        .count();
+    assert!(
+        interesting * 3 >= all.len(),
+        "{interesting} of {} cases are interesting",
+        all.len()
+    );
+    assert!(
+        all.iter().any(|l| l.case.steps.len() > 1),
+        "no case with several messages in steps"
+    );
+    assert!(
+        all.iter().any(|l| l.case.expect.is_empty()),
+        "no case that states none"
+    );
 }
 
 #[test]
@@ -710,6 +924,13 @@ impl Drop for Stand {
     }
 }
 
+/// What a case came to, besides the counts: the calls of the judge that gave no verdict, and for each
+/// entity the case expects whether the memory holds it.
+struct CaseResult {
+    no_verdict: usize,
+    entities: Vec<(String, String, bool)>,
+}
+
 /// Runs a case to its final memory. The memories at the checkpoints of the steps go in `notes`.
 #[allow(clippy::too_many_arguments)]
 fn run_case(
@@ -720,7 +941,7 @@ fn run_case(
     counts: &mut BTreeMap<String, Count>,
     report: &mut String,
     planner_tokens: &Tokens,
-) -> usize {
+) -> CaseResult {
     let mut no_verdict = 0;
     let scored = case.covers();
     let stand = Stand::new(&case.name.chars().take(12).collect::<String>());
@@ -793,10 +1014,44 @@ fn run_case(
             &std::fs::read_to_string(stand.root.join("agent.log")).unwrap_or_default(),
         );
     }
-    no_verdict
+    let entities = wanted
+        .iter()
+        .filter(|w| !w.forbidden)
+        .map(|w| {
+            let tail = format!(" ~ {:?}", w.value);
+            let right = outcome
+                .right
+                .iter()
+                .any(|n| n.what.starts_with(&format!("{} ", w.kind)) && n.what.ends_with(&tail));
+            (w.kind.clone(), w.value.clone(), right)
+        })
+        .collect();
+    CaseResult {
+        no_verdict,
+        entities,
+    }
+}
+
+/// A table of precision and recall: one row for each name.
+fn quality_table(title: &str, rows: &BTreeMap<String, Count>) -> String {
+    let mut out = format!(
+        "{title:<28} {:>9} {:>7} {:>7}\n",
+        "precision", "recall", "wanted"
+    );
+    for (name, count) in rows {
+        let _ = writeln!(
+            out,
+            "{name:<28} {:>9.2} {:>7.2} {:>7}",
+            count.precision(),
+            count.recall(),
+            count.wanted
+        );
+    }
+    out
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 #[ignore = "starts PostgreSQL and the Construct host and calls a model: Claude Code signed in, or CONSTRUCT_EVAL_URL, CONSTRUCT_EVAL_MODEL and CONSTRUCT_EVAL_API_KEY"]
 fn the_memory_meets_the_level_of_each_type() {
     let eval = Arc::new(Eval::from_env());
@@ -810,18 +1065,69 @@ fn the_memory_meets_the_level_of_each_type() {
     let mut judge = Judge::new(&eval, &judge_tokens);
     let cases = cases_of_the_run();
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
+    let mut by_set: BTreeMap<String, Count> = BTreeMap::new();
+    let mut by_persona: BTreeMap<String, Count> = BTreeMap::new();
+    let mut by_set_type: BTreeMap<String, Count> = BTreeMap::new();
+    let mut by_persona_type: BTreeMap<String, Count> = BTreeMap::new();
+    // Only the recall: a memory entity that no case expects has no way of mention.
+    let mut by_way: BTreeMap<String, Count> = BTreeMap::new();
     let mut report = String::new();
     let mut no_verdict = 0;
-    for case in &cases {
-        no_verdict += run_case(
-            case,
+    for labelled in &cases {
+        let mut own: BTreeMap<String, Count> = BTreeMap::new();
+        let result = run_case(
+            &labelled.case,
             &eval,
             &relay_url,
             &mut judge,
-            &mut counts,
+            &mut own,
             &mut report,
             &planner_tokens,
         );
+        no_verdict += result.no_verdict;
+        let add = |into: &mut BTreeMap<String, Count>, key: String, count: Count| {
+            let sum = into.entry(key).or_default();
+            sum.right += count.right;
+            sum.said += count.said;
+            sum.wanted += count.wanted;
+        };
+        for (kind, count) in &own {
+            add(&mut counts, kind.clone(), *count);
+            add(&mut by_set, labelled.set.to_owned(), *count);
+            add(
+                &mut by_set_type,
+                format!("{}: {kind}", labelled.set),
+                *count,
+            );
+            if !labelled.persona.is_empty() {
+                add(&mut by_persona, labelled.persona.clone(), *count);
+                add(
+                    &mut by_persona_type,
+                    format!("{}: {kind}", labelled.persona),
+                    *count,
+                );
+            }
+        }
+        for (kind, value, right) in &result.entities {
+            if let Some(ways) = labelled.ways.get(&(kind.clone(), value.clone())) {
+                // The way that makes the entity interesting counts; an entity only named plainly is `named`.
+                let way = ["context", "request", "ticket_id", "short"]
+                    .into_iter()
+                    .find(|w| ways.iter().any(|x| x == w))
+                    .map_or("named", |w| match w {
+                        "short" => "short form",
+                        "ticket_id" => "ticket id",
+                        "request" => "request",
+                        _ => "implied by context",
+                    });
+                let count = Count {
+                    right: usize::from(*right),
+                    said: 0,
+                    wanted: 1,
+                };
+                add(&mut by_way, way.to_owned(), count);
+            }
+        }
     }
     writeln!(report, "{:<20} {:>9} {:>7}", "type", "precision", "recall").unwrap();
     let mut total = Count::default();
@@ -846,6 +1152,23 @@ fn the_memory_meets_the_level_of_each_type() {
         judge::LEVEL
     )
     .unwrap();
+    writeln!(
+        report,
+        "\nBy set (committed cases, the generated set, real data kept local)"
+    )
+    .unwrap();
+    report.push_str(&quality_table("set", &by_set));
+    report.push_str(&quality_table("set: type", &by_set_type));
+    if !by_persona.is_empty() {
+        writeln!(
+            report,
+            "\nGenerated set, by persona and by way of mention (recall only)"
+        )
+        .unwrap();
+        report.push_str(&quality_table("persona", &by_persona));
+        report.push_str(&quality_table("persona: type", &by_persona_type));
+        report.push_str(&quality_table("way of mention", &by_way));
+    }
     writeln!(
         report,
         "no verdict (a judge call that failed or could not be read; never a pass): {no_verdict}"
