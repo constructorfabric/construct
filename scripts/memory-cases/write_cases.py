@@ -10,16 +10,17 @@ For each plan of `world_plans.py` (the plans are made here, from the seed):
   2. a program checks that each supporting sentence is a verbatim part of its message, holds the text the
      plan asks for (`surface`), that no message holds a text the plan forbids (`avoid`), and that every
      mention is supported. A plan that fails is written once more, then dropped;
-  3. the blind reader (`codex exec`) gets the messages only, never the plan, and lists the entities by type
+  3. the blind reader (`codex exec`, inside `bwrap`: it sees an empty folder, no $HOME and no /tmp) gets the messages only, never the plan, and lists the entities by type
      with the sentence it relied on. A call that fails is tried once more; then the case has NO verdict,
-     which is never an agreement;
+     which is never an agreement. It is read once more; if there is still none, it goes to `unread/` and
+     never into the committed set;
   4. a program compares the list with the plan, by type and then by name. A planned project not found, or a
      project found that is not planned, is a clear disagreement: the case goes to `ambiguous/` and is not
      counted. Entities the text only implies (a ticket id, a request, a context) cannot be named by a blind
      reader and are not compared; a reader that lists a forbidden entity disagrees.
 
 OUT_DIR gets `<persona>.json` (cases in the format of `agent/tests/eval/memory.json`; the file name and the
-case name, which starts with the persona, mark the persona), `ambiguous/<persona>.json`, `meta.jsonl` (one
+case name, which starts with the persona, mark the persona), `ambiguous/<persona>.json`, `unread/<persona>.json`, `meta.jsonl` (one
 line for each case: persona, recipe, verdict) and `report.md` (the agreement by type and by persona, and
 how the personas read). Point `CONSTRUCT_EVAL_CASES_DIR` at OUT_DIR. Only generated text is sent to either
 model; the names are invented. Only the standard library is used.
@@ -27,11 +28,13 @@ model; the names are invented. Only the standard library is used.
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -75,19 +78,86 @@ def run_claude(prompt, model="sonnet"):
     return result["result"]
 
 
+def sandboxed(command, folder, home=None, binaries=()):
+    """`command` run inside `bwrap`: no network namespace other than the host's, and a filesystem that holds only
+    the system programs (read-only), `folder` (the working folder), an empty /tmp, the `binaries` and, when
+    given, `home` (a folder made for the run). The real $HOME, /tmp, /home and /mnt are not there at all, so a
+    shell of the reader cannot read a session, an extract or any other file of the box."""
+    argv = [
+        "bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--clearenv",
+        "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/nonexistent",
+        "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+        "--symlink", "usr/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+        "--ro-bind", "/etc/ssl", "/etc/ssl", "--ro-bind", "/etc/ca-certificates", "/etc/ca-certificates",
+        "--ro-bind", "/etc/hosts", "/etc/hosts", "--ro-bind", "/etc/nsswitch.conf", "/etc/nsswitch.conf",
+        "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf",
+        "--bind", str(folder), "/work", "--chdir", "/work",
+    ]
+    if home is not None:
+        argv += ["--bind", str(home), "/codexhome", "--setenv", "CODEX_HOME", "/codexhome"]
+    for path in binaries:
+        argv += ["--ro-bind", str(path), f"/opt/{Path(path).name}"]
+    return argv + command
+
+
+LOGIN_LOCK = threading.Lock()
+
+
+def keep_refreshed_login(real, copy, snapshot):
+    """Codex may refresh its token in its copy of the login, and the old token may then be dead. A copy that
+    changed from `snapshot` (the bytes it started with) goes back, but only while the real file still holds
+    `snapshot` (no other run has put a newer login there) and only when it is a login of the same shape."""
+    try:
+        with LOGIN_LOCK:
+            if not copy.exists() or not real.exists():
+                return
+            new, current = copy.read_bytes(), real.read_bytes()
+            if new == snapshot or current != snapshot:
+                return
+            old, fresh = json.loads(snapshot), json.loads(new)
+            if not isinstance(old, dict) or not isinstance(fresh, dict) or set(old) != set(fresh):
+                print("write_cases: the login copy changed shape, so it was not kept", file=sys.stderr)
+                return
+            fd, name = tempfile.mkstemp(dir=real.parent, prefix=real.name + ".")
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(new)
+            os.chmod(name, 0o600)
+            os.replace(name, real)
+    except (OSError, ValueError) as error:
+        print(f"write_cases: the refreshed login was not kept ({type(error).__name__})", file=sys.stderr)
+
+
 def run_codex(prompt):
-    """One `codex exec` turn: read-only, no session kept, an empty folder, the answer in a file."""
-    with tempfile.TemporaryDirectory(prefix="reader-") as folder:
-        answer = Path(folder) / "answer.txt"
+    """One `codex exec` turn, hard-guarded: inside `sandboxed`, so it sees an empty working folder and a home
+    that holds only the login of this box. Without `bwrap` or `codex` there is no call. No session is kept."""
+    binary = shutil.which("codex")
+    if binary is None or shutil.which("bwrap") is None:
+        raise CallFailed("codex: no codex or no bwrap, and the reader never runs unguarded")
+    binary = os.path.realpath(binary)
+    auth = Path.home() / ".codex" / "auth.json"
+    with tempfile.TemporaryDirectory(prefix="reader-") as folder, tempfile.TemporaryDirectory(prefix="reader-home-") as home:
         try:
+            snapshot = auth.read_bytes() if auth.exists() else None
+            if snapshot is not None:
+                (Path(home) / "auth.json").write_bytes(snapshot)
+                os.chmod(Path(home) / "auth.json", 0o600)
+            answer = Path(folder) / "answer.txt"
             done = subprocess.run(
-                [
-                    "codex", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
-                    "--sandbox", "read-only", "--color", "never", "-C", folder, "-o", str(answer), "-",
-                ],
+                sandboxed(
+                    [
+                        f"/opt/{Path(binary).name}", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+                        "--skip-git-repo-check", "--sandbox", "danger-full-access", "--color", "never",
+                        "-C", "/work", "-o", "/work/answer.txt", "-",
+                    ],
+                    folder, home, [binary],
+                ),
                 input=prompt, capture_output=True, text=True, timeout=TIMEOUT, check=False,
+                # bwrap itself must not hold the secrets of this host: /proc/1/environ would show them.
+                env={"PATH": "/usr/bin:/bin"},
             )
             text = answer.read_text(encoding="utf-8") if answer.exists() else ""
+            if snapshot is not None:
+                keep_refreshed_login(auth, Path(home) / "auth.json", snapshot)
         except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired) as error:
             raise CallFailed(f"codex: {type(error).__name__}") from None
     if done.returncode != 0 or not text.strip():
@@ -291,7 +361,7 @@ def parse_reader(answer, texts):
 
 
 def read_case(texts, reader, attempts=2):
-    """The reader's list for a case, or None: a call that fails twice is no verdict."""
+    """The reader's list for a case, or None: a call that fails all its attempts is no verdict."""
     for _ in range(attempts):
         try:
             found = parse_reader(reader(reader_prompt(texts)), texts)
@@ -385,7 +455,9 @@ def run(plans, writer, reader, writer_jobs=2, reader_jobs=2):
             texts, note = write_plan(plan, writer)
             if texts is None:
                 return {"plan": plan, "case": None, "note": note, "result": None}
-            found = reader_pool.submit(read_case, texts, reader).result()
+            found = reader_pool.submit(read_case, texts, reader, 1).result()
+            if found is None:  # no verdict: read it once more (two reads in all) before it is given up
+                found = reader_pool.submit(read_case, texts, reader, 1).result()
             return {"plan": plan, "case": to_case(plan, texts), "note": "", "result": compare(plan, found)}
 
         outcomes = list(writers.map(one, plans))
@@ -460,7 +532,8 @@ def report(outcomes):
 def write_outputs(outcomes, out):
     out = Path(out)
     (out / "ambiguous").mkdir(parents=True, exist_ok=True)
-    kept, ambiguous = defaultdict(list), defaultdict(list)
+    (out / "unread").mkdir(parents=True, exist_ok=True)
+    kept, ambiguous, unread = defaultdict(list), defaultdict(list), defaultdict(list)
     meta = []
     for o in outcomes:
         plan, result = o["plan"], o["result"]
@@ -471,8 +544,9 @@ def write_outputs(outcomes, out):
         }, ensure_ascii=False))
         if o["case"] is None:
             continue
-        (ambiguous if result["verdict"] == "ambiguous" else kept)[plan["persona"]].append(o["case"])
-    for folder, groups in ((out, kept), (out / "ambiguous", ambiguous)):
+        group = {"ambiguous": ambiguous, "none": unread}.get(result["verdict"], kept)
+        group[plan["persona"]].append(o["case"])
+    for folder, groups in ((out, kept), (out / "ambiguous", ambiguous), (out / "unread", unread)):
         for persona, cases in groups.items():
             (folder / f"{persona}.json").write_text(json.dumps(cases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "meta.jsonl").write_text("\n".join(meta) + "\n", encoding="utf-8")
