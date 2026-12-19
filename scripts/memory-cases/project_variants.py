@@ -28,6 +28,7 @@ import argparse
 import json
 import random
 import re
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,8 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import project_cases as pc  # noqa: E402
 import write_cases as wc  # noqa: E402
 
-TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9'-]*")
-ID = re.compile(r"^[A-Za-z]{2,}-\d+$")
+TOKEN = re.compile(r"[^\W_](?:[\w'’-]*\w)?")
+ID = re.compile(r"^[^\W\d_]{2,}-\d+$")
 # Words that say what a thing is, not which one it is: they stay when a name is changed.
 GENERIC = frozenset(
     "app apps pilot research study interviews interview discovery mobile at of the and for in on to "
@@ -130,99 +131,135 @@ def calibration_table(rows, readings):
 # ---- the variants ------------------------------------------------------------------------------------------
 
 
-def words_of(text):
-    return TOKEN.findall(text)
+def possessive(token):
+    """(base, suffix): `Dana's` is (`Dana`, `'s`)."""
+    for tail in ("'s", "’s"):
+        if token.endswith(tail):
+            return token[: -len(tail)], tail
+    return token, ""
+
+
+def is_id(token):
+    return bool(ID.match(token)) or (any(c.isdigit() for c in token) and any(c.isalpha() for c in token) and "-" in token)
 
 
 def candidate_names(row, found):
-    """Phrases that name an entity of an extract: the label, what the reader listed, and what looks like a name
-    (a capitalised word inside a sentence, an id such as ABC-12)."""
-    names = set()
+    """(strict, soft) names of an extract. Strict: the label and what the reader listed, which are names whatever
+    the case. Soft: what looks like a name (an id such as ABC-12, a capitalised word inside a sentence, a
+    capitalised word that starts a sentence and is followed by another one or by 's)."""
+    strict = set()
     if row.get("expected_project"):
-        names.add(row["expected_project"])
-    names.update(f["value"] for f in found or [] if f["type"] != "context")
+        strict.add(row["expected_project"])
+    strict.update(f["value"] for f in found or [] if f["type"] != "context")
+    soft = set()
     for prompt in row["excerpt_user_prompts"]:
         for sentence in re.split(r"(?<=[.!?:\n])\s+|\n", prompt):
-            tokens = words_of(sentence)
+            tokens = TOKEN.findall(sentence)
             for i, tok in enumerate(tokens):
-                if ID.match(tok):
-                    names.add(tok)
-                elif i > 0 and tok[0].isupper() and tok.lower() not in COMMON and not tok.isupper():
-                    names.add(tok)
-    return names
+                base, tail = possessive(tok)
+                if is_id(base):
+                    soft.add(base)
+                elif base[0].isupper() and base.lower() not in COMMON and not base.isupper():
+                    following = tokens[i + 1] if i + 1 < len(tokens) else ""
+                    if i > 0 or tail or following[:1].isupper() and not is_id(following):
+                        soft.add(base)
+    return strict, soft
 
 
 def distinctive(name):
     """The words of a name that tell which thing it is."""
-    return [w for w in words_of(name) if w.lower() not in GENERIC and w.lower() not in COMMON and len(w) > 1]
+    return [w for w in TOKEN.findall(name) if w.lower() not in GENERIC and w.lower() not in COMMON and len(w) > 1]
 
 
 def lowercase_words(rows):
-    """Words that the set also writes in lower case: they are ordinary words too, so only their capitalised
-    forms are a name."""
+    """Words that the set also writes in lower case: ordinary words, so only their capitalised forms count as a
+    name, unless a word is part of the label or was listed by the reader."""
     seen = set()
     for row in rows:
         for prompt in row["excerpt_user_prompts"]:
-            seen.update(w for w in words_of(prompt) if w.islower())
+            seen.update(w for w in TOKEN.findall(prompt) if w.islower())
     return seen
 
 
 def build_map(rows, founds, rng):
-    """{real word: invented word} for the distinctive words of every name in the rows (one PM). Ids keep their
-    shape (letters, dash, number)."""
-    real = []
+    """(mapping, strict): {real word: invented word} for the distinctive words of every name in the rows (one
+    PM), and the set of lower-cased words that are names whatever their case. Ids keep their shape."""
+    real, strict = [], set()
     for row, found in zip(rows, founds):
-        for name in sorted(candidate_names(row, found)):
+        names, soft = candidate_names(row, found)
+        for name in sorted(names):
             for w in distinctive(name):
+                strict.add(w.lower())
                 if w not in real:
                     real.append(w)
+        for w in sorted(soft):
+            if w not in real and w.lower() not in strict:
+                real.append(w)
     text = " ".join(p for row in rows for p in row["excerpt_user_prompts"]).lower()
     pool = [n for n in NAMES if n.lower() not in text]
     rng.shuffle(pool)
     mapping, used = {}, set()
     for w in real:
-        if ID.match(w):
-            new = f"{rng.choice(['KIT', 'WRK', 'NOV'])}-{rng.randint(100, 899)}"
+        new = None
+        if is_id(w):
+            while new is None or new in used:
+                new = f"{rng.choice(['KIT', 'WRK', 'NOV'])}-{rng.randint(100, 899)}"
         else:
-            new = next((n for n in pool if n not in used), None) or f"{rng.choice(NAMES)}{rng.randint(2, 9)}"
-            used.add(new)
+            new = next((n for n in pool if n not in used), None)
+            while new is None or new in used:
+                new = f"{rng.choice(NAMES)}{rng.randint(2, 99)}"
+        used.add(new)
         mapping[w] = new
-    return mapping
+    return mapping, strict
 
 
-def rename(text, mapping, lower):
+def rename(text, mapping, lower, strict=frozenset()):
     """The text with every mapped word replaced. A word that the set also writes in lower case is replaced only
-    in its capitalised forms."""
+    in its capitalised forms, unless it is `strict` (part of a label or listed by the reader)."""
     by_lower = {w.lower(): w for w in mapping}
 
     def swap(match):
         tok = match.group(0)
-        if tok in mapping:
-            return mapping[tok]
-        base = tok[:-2] if tok.endswith("'s") else tok
-        suffix = tok[len(base):]
-        if base in mapping:
-            return mapping[base] + suffix
-        key = by_lower.get(base.lower())
-        if key and not (base.islower() and key.lower() in lower) and (base.isupper() or base.islower() or base.istitle()):
-            new = mapping[key]
-            return (new.upper() if base.isupper() and len(base) > 1 else new.lower() if base.islower() else new) + suffix
-        return tok
+        base, tail = possessive(tok)
+        key = base if base in mapping else by_lower.get(base.lower())
+        if key is None:
+            return tok
+        if key != base and key.lower() not in strict and base.islower() and key.lower() in lower:
+            return tok
+        new = mapping[key]
+        if key != base:
+            new = new.upper() if base.isupper() and len(base) > 1 else new.lower() if base.islower() else new
+        return new + tail
 
     return TOKEN.sub(swap, text)
 
 
-def leaks(texts, mapping, lower):
-    """The real words that still stand in the texts (a capitalised form always counts; a lower-case form only
-    for a word the set never writes in lower case)."""
-    found = set()
+def residue(sources, texts, mapping, strict, lower):
+    """The words of the sources that still stand in the texts, found without the detector: a word that looks like
+    a name (capitalised in any script, other than an acronym, or an id) is a leak when it is still there, and so is every
+    strict word in any case. Only a capitalised word that the set also writes in lower case, or a common one,
+    is let go."""
+    flagged, loud = set(), set(strict)
+    for text in sources:
+        for sentence in re.split(r"(?<=[.!?:\n])\s+|\n", text):
+            tokens = TOKEN.findall(sentence)
+            for i, tok in enumerate(tokens):
+                base, tail = possessive(tok)
+                if base.lower() in COMMON:
+                    continue
+                if is_id(base):
+                    loud.add(base.lower())
+                elif base[0].isupper() and not base.isupper() and base.lower() not in lower:
+                    following = tokens[i + 1] if i + 1 < len(tokens) else ""
+                    if i > 0 or tail or following[:1].isupper() and not is_id(following):
+                        flagged.add(base.lower())
+    out = set()
     for text in texts:
-        for tok in words_of(text):
-            base = tok[:-2] if tok.endswith("'s") else tok
-            for real in mapping:
-                if base == real or (base.lower() == real.lower() and not (base.islower() and real.lower() in lower)):
-                    found.add(real)
-    return found
+        for tok in TOKEN.findall(text):
+            base, _ = possessive(tok)
+            if base.lower() in flagged or base.lower() in loud:
+                out.add(base)
+    return out
 
 
 def add_typos(text, protected, rng, count=2):
@@ -283,23 +320,24 @@ def make_variants(rows, founds, per_extract, model_call, seed=1):
         for pm in order:
             idx = [i for i, r in enumerate(rows) if r["pm"] == pm]
             rng = random.Random(f"{seed}:{k}:{pm}")
-            mapping = build_map([rows[i] for i in idx], [founds[i] for i in idx], rng)
+            mapping, strict = build_map([rows[i] for i in idx], [founds[i] for i in idx], rng)
             for i in idx:
                 row = rows[i]
                 label = row.get("expected_project")
-                texts = [rename(p, mapping, lower) for p in row["excerpt_user_prompts"]]
-                new_label = rename(label, mapping, lower) if label else None
-                names = sorted(set(mapping.values()))
+                sources = row["excerpt_user_prompts"] + ([label] if label else [])
+                texts = [rename(p, mapping, lower, strict) for p in row["excerpt_user_prompts"]]
+                new_label = rename(label, mapping, lower, strict) if label else None
+                names = set(mapping.values()) | set(TOKEN.findall(new_label or ""))
                 if "paraphrase" in recipe:
-                    texts = paraphrased(texts, names, model_call)
+                    texts = paraphrased(texts, sorted(names), model_call)
                     if texts is None:
                         dropped["paraphrase"] += 1
                         continue
                 if "distractor" in recipe:
                     texts = texts[:-1] + [texts[-1] + " " + distractor(bool(label), new_label, rng)]
                 if "typos" in recipe:
-                    texts = [add_typos(t, set(names), rng) for t in texts]
-                if leaks(texts + [new_label or ""], mapping, lower) or (
+                    texts = [add_typos(t, names, rng) for t in texts]
+                if residue(sources, texts + [new_label or ""], mapping, strict, lower) or (
                     label and re.search(re.escape(label), " ".join(texts), re.IGNORECASE)
                 ):
                     dropped["leak"] += 1
@@ -321,10 +359,24 @@ def load_rows(path):
     for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
-        row = json.loads(line)
-        pc.convert([line])  # the same checks as the converter, naming the line on a bad one
-        rows.append(row)
+        try:
+            pc.convert([line])
+        except ValueError as error:
+            raise ValueError(f"{error} (line {number} of the set)") from None
+        rows.append(json.loads(line))
     return rows
+
+
+def in_unignored_work_tree(folder):
+    """True when `folder` is inside a git work tree and git does not ignore it."""
+    probe = folder
+    while not probe.exists():
+        probe = probe.parent
+    inside = subprocess.run(["git", "-C", str(probe), "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True, check=False)
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        return False
+    ignored = subprocess.run(["git", "-C", str(probe), "check-ignore", "-q", str(folder.resolve())], check=False)
+    return ignored.returncode != 0
 
 
 def main(argv):
@@ -338,6 +390,8 @@ def main(argv):
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args(argv[1:])
     rows, out = load_rows(args.source), Path(args.out)
+    if in_unignored_work_tree(out):
+        parser.error("OUT_DIR is inside a git work tree and not ignored: real names would be one `git add` from a commit")
     out.mkdir(parents=True, exist_ok=True)
     reading = out / "reader.jsonl"
     if args.command == "calibrate":
@@ -346,7 +400,11 @@ def main(argv):
         print(calibration_table(rows, readings))
         return 0
     founds = [None] * len(rows)
-    if reading.exists():
+    if not reading.exists():
+        print("warning: no reader.jsonl in OUT_DIR (run `calibrate` first): only what looks like a name is renamed, "
+              "so a lower-case name the detector cannot see is not renamed; variants that still hold one are "
+              "dropped only when it is in the label", file=sys.stderr)
+    else:
         founds = [json.loads(line) for line in reading.read_text(encoding="utf-8").splitlines()]
         if len(founds) != len(rows):
             parser.error("reader.jsonl does not match the set: run `calibrate` again")

@@ -5,6 +5,8 @@
 """
 
 import json
+import random
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -42,55 +44,75 @@ def echo(prompt):
 
 class Renaming(unittest.TestCase):
     def setUp(self):
-        import random
         self.lower = pv.lowercase_words(ROWS)
-        self.map = pv.build_map(ROWS, FOUNDS, random.Random(1))
+        self.map, self.strict = pv.build_map(ROWS, FOUNDS, random.Random(1))
 
     def test_every_entity_word_is_mapped_and_ordinary_words_are_not(self):
         for word in ("Maple", "Dana", "Tern", "ZED-77"):
             self.assertIn(word, self.map)
-        for word in ("pilot", "College", "launch", "Friday", "Plan"):
+        for word in ("pilot", "launch", "Friday", "Plan", "Ticket"):
             self.assertNotIn(word, self.map)
 
     def test_no_real_name_survives_and_the_label_is_renamed_the_same_way(self):
-        text = pv.rename(ROWS[0]["excerpt_user_prompts"][0], self.map, self.lower)
-        self.assertEqual(pv.leaks([text], self.map, self.lower), set())
-        label = pv.rename("Maple pilot", self.map, self.lower)
+        source = ROWS[0]["excerpt_user_prompts"]
+        text = pv.rename(source[0], self.map, self.lower, self.strict)
+        self.assertEqual(pv.residue(source + ["Maple pilot"], [text], self.map, self.strict, self.lower), set())
+        label = pv.rename("Maple pilot", self.map, self.lower, self.strict)
         self.assertEqual(label, f"{self.map['Maple']} pilot")
         self.assertIn(label, text)
-        self.assertNotEqual(label, "Maple pilot")
 
     def test_one_name_is_one_new_name_across_lines(self):
-        a = pv.rename(ROWS[0]["excerpt_user_prompts"][0], self.map, self.lower)
-        b = pv.rename(ROWS[1]["excerpt_user_prompts"][0], self.map, self.lower)
+        a = pv.rename(ROWS[0]["excerpt_user_prompts"][0], self.map, self.lower, self.strict)
+        b = pv.rename(ROWS[1]["excerpt_user_prompts"][0], self.map, self.lower, self.strict)
         self.assertIn(self.map["Tern"], a)
         self.assertIn(self.map["Tern"], b)
 
-    def test_new_names_are_not_words_of_the_set(self):
+    def test_new_names_are_not_words_of_the_set_and_never_repeat(self):
         text = " ".join(p for r in ROWS for p in r["excerpt_user_prompts"]).lower()
         for new in self.map.values():
             self.assertNotIn(new.lower(), text)
+        self.assertEqual(len(set(self.map.values())), len(self.map))
 
     def test_the_words_of_a_label_are_names_even_when_they_read_like_ordinary_words(self):
-        import random
         rows = [{"pm": "P", "session": "S", "expected_project": "Practice Quiz", "excerpt_user_prompts": ["Open Practice Quiz."]}]
-        mapping = pv.build_map(rows, [None], random.Random(2))
-        self.assertEqual(set(mapping), {"Practice", "Quiz"})
+        mapping, strict = pv.build_map(rows, [None], random.Random(2))
+        self.assertTrue({"Practice", "Quiz"} <= set(mapping))
+        self.assertEqual(strict, {"practice", "quiz"})
 
-    def test_a_leak_is_seen(self):
-        self.assertEqual(pv.leaks(["the Maple plan"], self.map, self.lower), {"Maple"})
-        self.assertEqual(pv.leaks(["MAPLE's plan"], self.map, self.lower), {"Maple"})
-
-    def test_a_word_the_set_also_writes_in_lower_case_is_not_a_name_in_lower_case(self):
+    def test_a_label_word_is_renamed_in_lower_case_too(self):
         rows = [{"pm": "P", "session": "S", "expected_project": "Skill Progress",
                  "excerpt_user_prompts": ["Skill Progress is late; track the skill and the progress."]}]
-        import random
         lower = pv.lowercase_words(rows)
-        mapping = pv.build_map(rows, [None], random.Random(2))
-        text = pv.rename(rows[0]["excerpt_user_prompts"][0], mapping, lower)
-        self.assertIn("track the skill and the progress", text)
-        self.assertNotIn("Skill", text)
-        self.assertEqual(pv.leaks([text], mapping, lower), set())
+        mapping, strict = pv.build_map(rows, [None], random.Random(2))
+        text = pv.rename(rows[0]["excerpt_user_prompts"][0], mapping, lower, strict)
+        self.assertNotIn("skill", text.lower())
+        self.assertNotIn("progress", text.lower())
+
+    def test_a_name_at_the_start_of_a_sentence_is_found(self):
+        rows = [{"pm": "P", "session": "S", "expected_project": None,
+                 "excerpt_user_prompts": ["Olivia Brandt wrote it. Brandt's team agrees."]}]
+        mapping, _ = pv.build_map(rows, [None], random.Random(2))
+        self.assertIn("Olivia", mapping)
+        self.assertIn("Brandt", mapping)
+
+    def test_a_name_with_a_letter_beyond_ascii_is_found_and_renamed(self):
+        rows = [{"pm": "P", "session": "S", "expected_project": None,
+                 "excerpt_user_prompts": ["Ask Zoë Łukasz about it."]}]
+        mapping, _ = pv.build_map(rows, [None], random.Random(2))
+        self.assertTrue({"Zoë", "Łukasz"} <= set(mapping))
+        text = pv.rename(rows[0]["excerpt_user_prompts"][0], mapping, set(), set())
+        self.assertNotIn("Zoë", text)
+        self.assertNotIn("Łukasz", text)
+
+    def test_the_residue_check_needs_no_detector(self):
+        source = ["Ping Ivanov about Kestrel, and Ångström too."]
+        empty = {}
+        self.assertEqual(pv.residue(source, ["Ping Ivanov now"], empty, set(), set()), {"Ping", "Ivanov"})
+        self.assertEqual(pv.residue(source, ["the ångström unit"], empty, set(), set()), {"ångström"})
+        self.assertEqual(pv.residue(source, ["greet someone"], empty, set(), set()), set())
+
+    def test_a_listed_name_still_in_lower_case_is_a_residue(self):
+        self.assertEqual(pv.residue(["Open quiz."], ["open the quiz"], {}, {"quiz"}, {"quiz"}), {"quiz"})
 
 
 class Variants(unittest.TestCase):
@@ -103,6 +125,8 @@ class Variants(unittest.TestCase):
         self.assertEqual(len(meta), 12)
         with_project = [c for c in cases if c["name"].startswith("x-001")]
         without = [c for c in cases if c["name"].startswith("x-002")]
+        self.assertEqual(len(with_project), 6)
+        self.assertEqual(len(without), 6)
         for case in with_project:
             self.assertEqual(len(case["expect"]), 1)
             self.assertEqual(case["expect"][0]["type"], "project")
@@ -111,17 +135,19 @@ class Variants(unittest.TestCase):
 
     def test_the_expected_project_stands_in_the_text_unless_the_text_was_said_again(self):
         cases, meta, _ = self.make()
+        checked = 0
         for case, m in zip(cases, meta):
             if case["expect"] and "typos" not in m["recipe"]:
+                checked += 1
                 joined = " ".join(case["steps"][0]["messages"])
                 self.assertIn(case["expect"][0]["value"].split()[0], joined)
+        self.assertGreater(checked, 0)
 
     def test_no_variant_holds_a_real_name(self):
         cases, _, _ = self.make()
         blob = json.dumps(cases, ensure_ascii=False)
         for word in REAL:
-            self.assertNotIn(word, blob)
-            self.assertNotIn(word.lower(), blob.lower())
+            self.assertIsNone(re.search(rf"\b{re.escape(word)}\b", blob, re.IGNORECASE), word)
 
     def test_the_distractor_is_never_the_expected_project(self):
         cases, meta, _ = self.make()
@@ -136,7 +162,6 @@ class Variants(unittest.TestCase):
         self.assertGreater(seen, 0)
 
     def test_typos_change_ordinary_words_and_never_a_name(self):
-        import random
         text = "Please summarise the quarterly numbers for Orchid today."
         changed = pv.add_typos(text, {"Orchid"}, random.Random(3))
         self.assertNotEqual(changed, text)
