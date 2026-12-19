@@ -1,0 +1,2100 @@
+[
+  {
+    "name": "s1-designer-w0-context-tracker-ticket-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "CFD-7444 \"button states are missing\", writing the handoff for the devs now. For our design system, CFD-7444 needs: default, hover, pressed, focus, disabled, loading, 40px min height, 8px radius, label stays on one line. Can you check the checklist covers every state?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "CFD-7444",
+        "details": [
+          "Drenkrirgak"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Drenkrirgak",
+        "details": [
+          "CFD-7444"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "CFD"
+      },
+      {
+        "type": "project",
+        "value": "CFD"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w0-mixed-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Quick brief on the Vixzholren redesign: we're unifying the settings screens so they all share one layout, same 24px gutters, same grey section headers, toggles in the primary blue. It has to be done by 1 November, with a pilot first and then the launch, and Support and Engineering are both in on it. We also have a fortnightly review with the developers, and I want a short agenda for the next one. Vlumskimsi Vlaltralgim from Engineering will check the empty and error states, and every screen should use the Larzhirzi buttons and inputs."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vixzholren redesign",
+        "details": [
+          "1 November"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Vlumskimsi Vlaltralgim",
+        "details": [
+          "Engineering"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Larzhirzi",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w0-one_off_task-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Fix the colour of one icon on the settings screen: the gear in the top right is a dull grey on the white header, and it should match the other icons, the dark blue at 80% opacity. Just that one, please."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Fix the colour of one icon"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w0-product_and_project-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Krikdrirnax is a product we ship, but it's a project now too, so I need a plan. The goal is to unify the settings screens, and it has to land by 21 September. Research and Design own it, with a pilot first and then the rollout, plus a fortnightly review with the developers."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Krikdrirnax",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Krikdrirnax",
+        "details": [
+          "21 September"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w0-short-form-competitor-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff for the Birkromvlan Systems comparison screen: 1) states: default, hover, selected, disabled. 2) card sizes 320 / 240 on mobile. 3) behaviour: tap opens details, no auto-close. Their onboarding is slower than ours, so I want that visible in the table. Can you turn this into a checklist for the dev?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to the Birkrom comparison. What's left on the handoff checklist: empty state, error state, loading skeleton sizes?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Birkromvlan Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "ZNF-6317 dark theme loses contrast, and it's showing up all over our design system, the grey secondary text on dark surfaces is the worst. The card and form fields hold up okay, but what should I try first, lifting the text tokens or adding a stronger border?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "ZNF-6317",
+        "details": [
+          "Krolzhexnol"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Krolzhexnol",
+        "details": [
+          "ZNF-6317"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "ZNF"
+      },
+      {
+        "type": "project",
+        "value": "ZNF"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w1-plain-commitment-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need to get the usability summary over to Design by Wednesday and I'm still sorting it. Can you help me structure it as what worked in the flows, what didn't, and what to try next in the revised screens?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Prepare the usability summary to Design by Wednesday",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w1-product_and_project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Vaktralrom is our design system, the buttons, inputs and toggles in the library, but now it's also a job for Design and Research: we want to unify the settings screens, so the left nav, the section headers and the spacing between rows all match. Everything has to be done by 4 June, in two stages, pilot first and then rollout, with a weekly planning session on the calendar. Can you draft a plan?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Vaktralrom",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Vaktralrom",
+        "details": [
+          "4 June"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w1-request-project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you put together a checklist for the onboarding screens? I want to run it against the empty state and the error state before I send my review notes round."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vlulskamkrol rollout",
+        "details": [
+          "onboarding screens"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "onboarding screens"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w1-short-form-competitor-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Looking at how Mimzhonki Studio does their onboarding screen next to ours: their empty state has a big centred illustration, about 48px of air above the headline, one soft purple button. Ours is cramped by comparison, so can you list what they do better in spacing and hierarchy?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to the Mimzhon screens. Their loading state fades the card in with a lot more breathing room than ours, so what should we change first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Mimzhonki Studio",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w1-short-form-customer-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Review for Vinvloxrek Partners, onboarding screen, empty state: illustration is too big on mobile, cap it at 160px. Handoff list for the dev: CTA sticky at the bottom, disabled until the form is valid, error text in red under the field. They're our client, so I need this checked before Friday."
+        ]
+      },
+      {
+        "messages": [
+          "Back to Vinvlox, dashboard in the loading state: skeleton rows instead of a spinner, 48px row height. What's left on the handoff list for their screens?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Vinvloxrek Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w1-short-form-person-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Kinvlimsem Bumzholdrux sent over the new mock-up for the empty state of the inbox. What works: the illustration is friendly and the CTA is obvious. What doesn't: the copy is too long. Try cutting it to one line. Can you put together my notes for the Engineering team, since that's where Kinvlimsem sits?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to the mock-up from Kinvlimsem, the error state this time. The red banner works, but the retry button is lost. What should I ask for next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Kinvlimsem Bumzholdrux",
+        "details": [
+          "Engineering"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w2-context-tracker-ticket-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "GFM-1437 icon set has duplicates, so in our design system I want one icon per name. Can you draft the handoff checklist for the dev: sizes 16/20/24, states default, hover, disabled, and what happens to the old duplicates in the library?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "GFM-1437",
+        "details": [
+          "Trarzhimvo"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Trarzhimvo",
+        "details": [
+          "GFM-1437"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "GFM"
+      },
+      {
+        "type": "project",
+        "value": "GFM"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w2-one_off_task-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Fix the colour of one icon: on the settings screen, empty state, the gear in the top right is grey on a grey bar and disappears. Make it the same dark navy as the back arrow next to it. Just that one, nothing else on the bar."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Fix the colour of one icon"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w2-plain-activity-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Review for the mock-up, empty state: Accessibility audit goes every second Friday, so the checklist for dev needs a recurring-date row. Please list the states (empty, scheduled, overdue), the sizes for the date chip, and what happens on focus."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Accessibility audit",
+        "details": [
+          "second Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w2-plain-commitment-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I owe Marketing the spec sheet review by Wednesday, so can you help me turn it into a dev checklist? I need states (default, hover, disabled, error), sizes and behaviour on resize for each component."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Review the spec sheet to Marketing by Wednesday",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w2-plain-team-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff for Research: please check the empty state, loading skeleton and error state on the settings screen. Sizes stay 8px grid, tap targets min 44px."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Research",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w2-product_with_project_like_name-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Skurtrolvix study is broken in the empty state: the illustration is clipped at 320px and the CTA wraps onto two lines. Checklist for dev: default, hover, focus and disabled states for the CTA, min height 44px, and the layout shouldn't shift when the list loads. People open it every day, so these small glitches add up."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Skurtrolvix study",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Skurtrolvix study"
+      }
+    ]
+  },
+  {
+    "name": "s1-designer-w2-short-form-customer-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Started on the Ranskaxson Group onboarding mock-up, empty state of the dashboard. The illustration works and the headline is clear, but the CTA gets lost under it and the grey helper text is too faint. Can you pull the spacing from the last round and suggest what to try next for their account?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Ranskax, the error state of the same screen. The red banner works, but the copy blames the user and it pushes the form down. What should I try next before I send it to them?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Ranskaxson Group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s1-designer-w2-ticket-id-project-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "What's left on GFM-1437, the one titled \"icon set has duplicates\", which is the umbrella for the whole icon cleanup? List what's still open per state and size, I'll check it against the mock-ups."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vlalvlirdruk",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "GFM-1437",
+        "details": [
+          "Vlalvlirdruk"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w0-plain-activity-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me prep the Handoff review for tomorrow? We do it every Monday and I want to critique what works and what doesn't in the spacing on the checkout screen, then suggest what to try next."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Handoff review",
+        "details": [
+          "Monday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w0-plain-commitment-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Still owe Engineering the style guide update, due Friday. Can you help me write up the review notes on the mock-up so I can send it with that: what works, what doesn't, what to try next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the style guide update to Engineering by Friday",
+        "details": [
+          "Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w0-plain-team-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you look at the empty state on the dashboard and tell me what works and what doesn't? Also want to loop in Research on what to try next, they ran the last round of sessions with us."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Research",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w0-short-form-competitor-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Going through Fexvlimvom Systems' onboarding flow against ours. Checklist for the dev: empty state, loading state, error state on each step, min tap target 44px, and what happens on back."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Fexvlim. Their step 3 has a skip link under the primary button, so next step for me: list the states and sizes for ours so we can compare."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Fexvlimvom Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w0-short-form-person-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Feedback on the onboarding mock-up: Pelkrixzhul Triltrenfan from Design sent over the new empty state, and the illustration sits too close to the headline, maybe 8px of air where it needs 24. The grey on the helper text looks washed out against the white card."
+        ]
+      },
+      {
+        "messages": [
+          "Okay, back to Pelkrixzhul's mock-up, the loading state this time: the spinner floats dead centre but the card below jumps up when content arrives. What should I ask them to change next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Pelkrixzhul Triltrenfan",
+        "details": [
+          "Design"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "VKC-1777 is on our design system, spacing is off on small screens: on the phone width the card padding drops to about 8px and the gutter looks cramped under the heading. Can you check which spacing tokens the card uses in the folder?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "VKC-1777",
+        "details": [
+          "Giktrelpek"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Giktrelpek",
+        "details": [
+          "VKC-1777"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "VKC"
+      },
+      {
+        "type": "project",
+        "value": "VKC"
+      }
+    ]
+  },
+  {
+    "name": "s2-designer-w1-one_off_task-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Fix the colour of one icon: the trash icon in the row actions on the table screen is still grey (#9A9A9A) in the hover state, it should be the same red as the delete button. Just that one, nothing else on the screen needs touching."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Fix the colour of one icon"
+      }
+    ]
+  },
+  {
+    "name": "s2-designer-w1-plain-activity-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me draft the notes for Accessibility audit? It runs every second Friday, and I want to go through the checkout mock-up in its error state and write up what works, what doesn't, and what to try next."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Accessibility audit",
+        "details": [
+          "second Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w1-plain-team-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me with the Design team? I need to write up feedback on their latest mock-up: what works, what doesn't, and what to try next."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Design",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w1-product_and_project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Kruxdrukzhim, our design system with the button and input components, is now also a project: we want to redesign the onboarding flow by 16 September, Design and Marketing together. Can you sketch a plan with a pilot stage, then a rollout, plus a weekly planning session on the calendar?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Kruxdrukzhim",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Kruxdrukzhim",
+        "details": [
+          "16 September"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w1-short-form-customer-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on the dashboard mockups for Dekkrandel Partners today. Their header is a dark navy bar, 64px tall, with the logo hard left and a lot of empty space on the right. Can you help me list what states the nav needs: default, hover, active, collapsed on mobile?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Dekkran. The nav is done, so what's next for the handoff? The cards on the overview screen have 24px padding and a light grey border, and the empty state is still just a plain white box."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Dekkrandel Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w2-mixed-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer",
+      "person",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff for Mamtroxgik, goal is the redesigned onboarding flow, due 4 August. Checklist for devs: empty, loading, error and done states on every step, tap targets min 44px, back button keeps entered data. Two stages, pilot first then rollout. Research and Marketing both need to sign off on copy, and we do a fortnightly review with the developers, so list open questions for the next one. Bekkraxna Partners is our client on this, so keep their brand colours in the header. Tokzhemkul Zamkruxdril from Engineering owns the API for step 3, please flag anything that needs his team to change."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Mamtroxgik",
+        "details": [
+          "4 August"
+        ]
+      },
+      {
+        "type": "customer",
+        "value": "Bekkraxna Partners",
+        "details": []
+      },
+      {
+        "type": "person",
+        "value": "Tokzhemkul Zamkruxdril",
+        "details": [
+          "Engineering"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w2-plain-activity-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me plan the next User testing day? We run it every Thursday, and I need the prototype screens in the right state for each session: empty list first, then the filled one with the blue highlight on the selected row."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "User testing day",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w2-plain-commitment-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "I still owe Engineering the style guide update by Wednesday. Can you help me put together the handoff? The buttons page has the default and disabled states with 8px spacing, and the colour swatches are still in the old grey."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the style guide update to Engineering by Wednesday",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w2-plain-customer-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff checklist for the Bekkraxna Partners dashboard, our client since spring: empty state, loading skeleton, error state with retry, 8px grid, min width 320. Can you tighten it up for the devs?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Bekkraxna Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w2-product_with_project_like_name-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Review of the Pikkrulkul rollout, main screen, empty state: the whole thing is something people open every day, but there's no goal anywhere and no deadline, so the empty state just sits there. Please add a short line saying what to do first, keep the CTA 48px high, and show the same text in the loading state too."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Pikkrulkul rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Pikkrulkul rollout"
+      }
+    ]
+  },
+  {
+    "name": "s2-designer-w2-request-project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you put together a checklist for the empty states? I want to run through each screen before the next review, covering what shows when there's no data, what the CTA says, and whether the illustration still fits."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Droxzhaxku redesign",
+        "details": [
+          "empty states"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "empty states"
+      }
+    ]
+  },
+  {
+    "name": "s2-designer-w2-short-form-competitor-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Pulled up the onboarding flow of Vlervlexgal Studio next to ours: their first screen is a big white card with a single purple button centred, 24px padding all round, no nav bar at all. Ours has the tab bar and three competing CTAs. Can you break down what they do differently in the empty state?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to Vlervlex, their error state is much calmer than ours: soft red text under the field, no icon, lots of air above the button. What should I change in our form to get the same feel?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Vlervlexgal Studio",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w2-short-form-customer-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Looking at the Bekkraxna Partners onboarding mock-up, empty state first. The illustration and the single CTA work well, but the helper copy is too long and the grey on grey is hard to read. Try cutting it to one line and bumping the contrast before we show their team."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Bekkrax, the dashboard with filters open: what should I fix first before I send it to them?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Bekkraxna Partners",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s2-designer-w2-ticket-id-project-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "What's still open under RSD-4015, the \"icon set has duplicates\" one that all the icon rework hangs off? I want to know before I write up feedback on the settings screen mock-up."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Mamtroxgik",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "RSD-4015",
+        "details": [
+          "Mamtroxgik"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w0-mixed-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Kixvlaxsum is about unifying the settings screens, and the pilot has to wrap by 27 May before rollout starts. Support and Engineering both sit in our weekly planning session, and Burdrelrem Nokdrultok from Support flagged that the toggles read inconsistently next to the Pexkrermax components. Can you critique what works and what doesn't in the pilot flow, and what to try next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Kixvlaxsum",
+        "details": [
+          "27 May"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Burdrelrem Nokdrultok",
+        "details": [
+          "Support"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Pexkrermax",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w0-plain-activity-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me set up the User testing day for this week? Same as always, every Thursday: 5 sessions, 45 min each, 15 min buffer between, and the dev needs the checklist of states to have ready on the build before we start."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "User testing day",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w0-plain-team-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me with the Marketing team's handoff? The hero banner on the pricing screen has the headline sitting too tight to the CTA, maybe 8px of gap in the default state, and the muted grey on the subtext looks washed out."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Marketing",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w1-context-tracker-ticket-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Picking up QMP-1077 \"button states are missing\" for our design system, can you draft the handoff checklist for the dev? Default, hover, pressed, focus, disabled, loading, sizes S/M/L, min tap area 44px."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "QMP-1077",
+        "details": [
+          "Kamvlomven"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Kamvlomven",
+        "details": [
+          "QMP-1077"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "QMP"
+      },
+      {
+        "type": "project",
+        "value": "QMP"
+      }
+    ]
+  },
+  {
+    "name": "s3-designer-w1-plain-commitment-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need to get the handoff note to Design by Wednesday. Can you draft it as a checklist for the dev: states (default, hover, disabled, error), sizes, and what happens on tap?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Send the handoff note to Design by Wednesday",
+        "details": [
+          "Wednesday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w1-plain-team-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you look at how the onboarding flow is working for the Marketing folks? Critique what works and what doesn't on the signup screen, and tell me what to try next before handoff."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Marketing",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w1-product_with_project_like_name-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Riltrurzu refresh still has the same spacing problem on the settings screen, and the empty states feel off. People are in it every day, so these little things add up, but nobody has asked for a fix and there's no date on it. What would you try first?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Riltrurzu refresh",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Riltrurzu refresh"
+      }
+    ]
+  },
+  {
+    "name": "s3-designer-w1-routine_work-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Same as last time please: Exporting the icon set. Every month, so run it again and drop the files in the usual folder."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Exporting the icon set"
+      }
+    ]
+  },
+  {
+    "name": "s3-designer-w1-short-form-competitor-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Looking at how Serzhilskik Studio does their onboarding: the welcome screen is a big hero illustration on a soft beige background, one fat green button pinned at the bottom with lots of air around it. Can you help me break down why it feels calmer than our version?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to Serzhil, their empty state after signup has a tiny grey hint under the illustration and no secondary action at all. What should I try next in our empty state, cut the secondary link too?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Serzhilskik Studio",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w1-ticket-id-project-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "What's left under CFM-6302, 'icon set has duplicates'? It's the umbrella for the whole batch of mock-up work, so I want to see which screens are still open."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Skurvlamvu refresh",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "CFM-6302",
+        "details": [
+          "Skurvlamvu refresh"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w2-context-tracker-ticket-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "NJM-4438 review on the dark theme mock-up, settings screen, default state: text and icons lose contrast against the dark surface. Checklist for dev: min 4.5:1 for body text, 3:1 for icons, check hover, focus and disabled states, and the touch targets stay at 44px."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "NJM-4438",
+        "details": [
+          "Lexdrorpa"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Lexdrorpa",
+        "details": [
+          "NJM-4438"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "NJM"
+      },
+      {
+        "type": "project",
+        "value": "NJM"
+      }
+    ]
+  },
+  {
+    "name": "s3-designer-w2-plain-commitment-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "commitment"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Need to get the usability summary to Support by Thursday, can you draft it as a checklist for them? Per finding: screen, state (empty/error/loading), what the participant did, and what Support should expect to hear from users."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "commitment",
+        "value": "Prepare the usability summary to Support by Thursday",
+        "details": [
+          "Thursday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w2-plain-customer-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff checklist for the Skakzholvlak Group onboarding screen: default, loading, error and empty states, 44px min tap targets, and what the primary button does on slow connections. Can you draft it so I can send it to the devs for our client's review on Friday?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Skakzholvlak Group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w2-plain-team-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "team"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Review of the checkout mock-up, empty cart state: the Support chat bubble sits right on top of the promo field, which is a problem. The copy and spacing work well. Can you ask Support if the bubble can be moved up, and draft what I should try next in the layout?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "team",
+        "value": "Support",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w2-request-product-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Review of the mock-up, screen: dashboard, state: nothing loaded yet. Need a checklist for the dev on the empty states: which ones we have, icon/illustration size, copy length, what the CTA does on click, and what happens on narrow widths."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Bixdrukskan",
+        "details": [
+          "empty states"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "empty states"
+      }
+    ]
+  },
+  {
+    "name": "s3-designer-w2-routine_work-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Same pass as last time please: Keeping the component library tidy, every week, so run it again and tell me what changed."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the component library tidy"
+      }
+    ]
+  },
+  {
+    "name": "s3-designer-w2-short-form-customer-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "customer"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on Skakzholvlak Group today, they're our account and the onboarding flow mock-up is in the folder. Empty state of the dashboard: the headline reads clearly and the single CTA works, but the illustration pushes the action below the fold. Try pulling the CTA up and cutting the illustration height by a third."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Skakzhol, our client. Next step: write up the critique of the error state on the invoice screen, what works, what doesn't, and what to try."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "customer",
+        "value": "Skakzholvlak Group",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w2-short-form-person-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on the onboarding mock-up review with Nexzhintok Maxtranzham from Support, since they'll be the ones fielding the tickets when this ships. Can you pull together my notes on the empty state screen so I can walk them through what works and what doesn't?"
+        ]
+      },
+      {
+        "messages": [
+          "Okay, Nexzhintok left comments on the error state. What should I try next on the copy?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Nexzhintok Maxtranzham",
+        "details": [
+          "Support"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s3-designer-w2-ticket-id-project-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "What's still open under TRS-7825, the umbrella for the whole small-screen cleanup, titled \"spacing is off on small screens\"? In the narrow mock-up the card sits tight under the header with almost no gap, and the grey divider feels squeezed."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Makdralzhox rollout",
+        "details": []
+      },
+      {
+        "type": "ticket",
+        "value": "TRS-7825",
+        "details": [
+          "Makdralzhox rollout"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w0-context-tracker-ticket-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "product",
+      "project",
+      "ticket"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "JHV-7221 is titled \"dark theme loses contrast\", and in our design system the secondary grey text sits on the charcoal card almost invisible, with the helper line under the toggle fading out. Can you look at which tokens it uses and tell me what to lift?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "ticket",
+        "value": "JHV-7221",
+        "details": [
+          "Zumkrolkex"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Zumkrolkex",
+        "details": [
+          "JHV-7221"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "product",
+        "value": "JHV"
+      },
+      {
+        "type": "project",
+        "value": "JHV"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w0-plain-activity-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "activity"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you help me set up the Accessibility audit? We run it every second Friday, and I want a checklist for reviewing the mock-up screens: contrast, tap target size, focus states, and how the spacing holds up on the small-screen layout."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "activity",
+        "value": "Accessibility audit",
+        "details": [
+          "second Friday"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w0-product_with_project_like_name-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Something's off in the Varvlirzi rollout: the spacing on the cards drifts between screens and the empty state is missing on half of them. We use it every day and there's no deadline for the fix, so I'll write it up as a checklist for the devs: states, sizes, behaviour."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Varvlirzi rollout",
+        "details": []
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Varvlirzi rollout"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w0-short-form-competitor-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Started going through Vintrixzhil Systems' onboarding flow vs ours, empty state first. Their empty state has a big illustration, 240px, one CTA, no skip link. Ours has three CTAs and it's too busy, so please list what to cut in a checklist for the dev: default, loading, empty states and the sizes."
+        ]
+      },
+      {
+        "messages": [
+          "Back to Vintrix: now the error state of their upload screen. They show an inline message under the field, red, 14px, with a retry. Next step: write up the same for ours as a handoff checklist, states, sizes, behaviour on retry."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Vintrixzhil Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w0-short-form-product-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "product"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on Zhilvlulskom today, our design system that the whole team builds screens from. On the buttons page the default state looks off: the primary button has 12px padding on top and bottom but the label sits too high, and the blue is a bit washed out against the white card. Can you check the spacing tokens?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Zhilvlul. The buttons are fixed, the padding and the blue look right now in the default state. What should I tackle next, the hover state or the form fields?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Zhilvlulskom",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w1-request-project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you put together a checklist for the onboarding screens? I'm looking at the empty state on the first one, with the big illustration centered, 24px of spacing under the headline and a pale grey skip link in the corner, and I want to make sure we cover the loading and error states before handoff."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Drakzhukzhu rollout",
+        "details": [
+          "onboarding screens"
+        ]
+      }
+    ],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "onboarding screens"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w1-routine_work-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Can you run Exporting the icon set again? Same as before, we do it every month, so the new glyphs from the last round should be in the sheet with the same spacing and the same 24px grid."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Exporting the icon set"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w1-short-form-competitor-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Looking at the onboarding empty state in Krimvlolfon Studio next to ours. Their empty state works because the single CTA sits right under the illustration, while ours buries it below the fold. Can you pull together what to try next for our version?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Krimvlol: their error state after a failed import is clearer than ours, with plain wording and a retry button. What should I mock up next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Krimvlolfon Studio",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w1-short-form-person-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff for Dralkrortren Morkrolfe from Marketing, they need the banner spec by Friday: sizes 320/768/1280, states default, hover, focus, dismissed, and the close button stays 44px tap target. Can you tidy this into a checklist?"
+        ]
+      },
+      {
+        "messages": [
+          "ok, back to Dralkrortren, what's the next step on the banner handoff, do I send the checklist first or the redlines?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Dralkrortren Morkrolfe",
+        "details": [
+          "Marketing"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w2-mixed-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "person",
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Handoff checklist for the Nokskomzhuk rollout, goal is getting the app onto the new visual language, due 16 February. Stages: discovery, pilot, build, and we do a fortnightly review with the developers. Support and Research are both in on it; Zordrinsax Kruxtrelden from Research owns the states and sizes list. Everything should pull from Kintronzhe, our design system, so check buttons, inputs and empty states against it."
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Nokskomzhuk rollout",
+        "details": [
+          "16 February"
+        ]
+      },
+      {
+        "type": "person",
+        "value": "Zordrinsax Kruxtrelden",
+        "details": [
+          "Research"
+        ]
+      },
+      {
+        "type": "product",
+        "value": "Kintronzhe",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w2-one_off_task-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Resize one banner for a campaign: I only need it done once, so please just do the single one and I'll ask again if another size comes up. Can you also tell me what works and what doesn't in the crop before I send it on?"
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Resize one banner for a campaign"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w2-product_and_project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "product",
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Vuxkranko is our product, but it's a project now too: goal is to redesign the onboarding flow, due 7 October, Marketing and Design both on it. Two stages, pilot then rollout, and a weekly planning session as the regular work. Can you draft a plan for that?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "product",
+        "value": "Vuxkranko",
+        "details": []
+      },
+      {
+        "type": "project",
+        "value": "Vuxkranko",
+        "details": [
+          "7 October"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w2-routine_work-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Same pass as before please: Keeping the component library tidy, every week. Go through the buttons, inputs and cards again and flag where the spacing has drifted or a grey doesn't match the rest."
+        ]
+      }
+    ],
+    "expect": [],
+    "forbid": [
+      {
+        "type": "project",
+        "value": "Keeping the component library tidy"
+      }
+    ]
+  },
+  {
+    "name": "s4-designer-w2-short-form-competitor-1",
+    "folder": "/home/eval/work",
+    "kinds": [
+      "competitor"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Went through Sixdrokfix Systems' onboarding flow against ours this morning. Their empty state does a better job of telling people what to do first, ours just dumps you on a blank dashboard. What should I try next to test that?"
+        ]
+      },
+      {
+        "messages": [
+          "Back on Sixdrok, their tooltips on the setup checklist work well but the progress bar is confusing. What do I try next for ours?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "competitor",
+        "value": "Sixdrokfix Systems",
+        "details": []
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w2-short-form-person-1",
+    "folder": "/home/eval/figures",
+    "kinds": [
+      "person"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on the review for Zharkramka Lektrarvu from our Research team: she is on the empty-state mock-up, the one with the big grey illustration centred and 48px of space above the button. Can you pull what we have from her so far?"
+        ]
+      },
+      {
+        "messages": [
+          "Back to Zharkramka, what should I ask next about the loading state, where the spinner sits too close to the header and the blue looks washed out?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "person",
+        "value": "Zharkramka Lektrarvu",
+        "details": [
+          "Research"
+        ]
+      }
+    ],
+    "forbid": []
+  },
+  {
+    "name": "s4-designer-w2-short-form-project-1",
+    "folder": "/home/eval/design",
+    "kinds": [
+      "project"
+    ],
+    "steps": [
+      {
+        "messages": [
+          "Starting on Vuxkranko, the onboarding redesign, which has to ship by 7 October. Marketing and Design are both on it, and we run a pilot first and then the rollout. Can you set up notes for the weekly planning session? On the welcome screen in the empty state I see a big gap, around 48px, between the logo and the headline, and the grey helper text looks too faint on the white card."
+        ]
+      },
+      {
+        "messages": [
+          "Back on Vuxkran. The step 2 screen in its loading state still has a cramped button row, and the spinner sits off-centre in the blue header. What should I review next?"
+        ]
+      }
+    ],
+    "expect": [
+      {
+        "type": "project",
+        "value": "Vuxkranko",
+        "details": [
+          "7 October"
+        ]
+      }
+    ],
+    "forbid": []
+  }
+]
