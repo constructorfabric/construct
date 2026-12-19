@@ -173,6 +173,11 @@ import {
 } from './memory-protocol';
 import { offerMoveToApplications } from './move-to-applications';
 import { startNativePasskeys } from './native-passkeys';
+import {
+  MEMORY_CHECK_CANCEL_CHANNEL,
+  MEMORY_CHECK_CHANNEL,
+  MEMORY_CHECK_PROGRESS_CHANNEL,
+} from './memory-check-protocol';
 import { createSettingsHandlers } from './settings-calls';
 import { createPhoneHandlers } from './phone-calls';
 import {
@@ -471,6 +476,11 @@ function startApp(): void {
       (result) => {
         collectionTray?.model.seen(result);
       },
+      (progress) => {
+        if (mainWindow !== null && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(MEMORY_CHECK_PROGRESS_CHANNEL, progress);
+        }
+      },
     );
     // Only the main window's page shows the target: the feedback window has the same preload.
     ipcMain.handle(TRAY_LISTENING_CHANNEL, (event) =>
@@ -480,6 +490,10 @@ function startApp(): void {
     ipcMain.handle(SETTINGS_SAVE_CHANNEL, (_event, input: unknown) => settings.save(input));
     ipcMain.handle(SETTINGS_TEST_CHANNEL, (_event, input: unknown) => settings.test(input));
     ipcMain.handle(SETTINGS_REMOVE_KEY_CHANNEL, () => settings.removeKey());
+    ipcMain.handle(MEMORY_CHECK_CHANNEL, () => settings.memoryCheck());
+    ipcMain.handle(MEMORY_CHECK_CANCEL_CHANNEL, () => {
+      settings.cancelMemoryCheck();
+    });
     // The answer's events go to the window that is open; with no window there is no one to tell.
     const chat = createChatHandlers({ env: process.env, platform: process.platform }, (event) => {
       if (mainWindow !== null && !mainWindow.isDestroyed()) {
