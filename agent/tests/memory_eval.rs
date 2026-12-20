@@ -110,6 +110,10 @@ fn local_cases(dir: &Path) -> Result<Vec<Case>, String> {
 /// fifty cases, the nightly run), `full` (all of them) or `none`.
 const SET: &str = "CONSTRUCT_EVAL_SET";
 
+/// Takes only the generated cases of one persona (`developer`, `pm`, `learner`, `designer`), so a full run
+/// can be split into runs short enough for one sitting. Unset takes every persona.
+const PERSONA: &str = "CONSTRUCT_EVAL_PERSONA";
+
 fn generated_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval/generated")
 }
@@ -158,12 +162,19 @@ fn smoke_names(dir: &Path) -> Result<BTreeSet<String>, String> {
 fn generated_cases(dir: &Path, smoke_only: bool) -> Result<Vec<Labelled>, String> {
     let meta = generated_meta(dir)?;
     let smoke = smoke_names(dir)?;
+    let only = std::env::var(PERSONA).ok();
     let mut out = Vec::new();
     for case in local_cases(dir)? {
         let row = meta
             .get(&case.name)
             .ok_or_else(|| format!("{}: no line in meta.jsonl", case.name))?;
         if smoke_only && !smoke.contains(&case.name) {
+            continue;
+        }
+        if only
+            .as_deref()
+            .is_some_and(|p| row["persona"].as_str() != Some(p))
+        {
             continue;
         }
         let mut ways = BTreeMap::new();
