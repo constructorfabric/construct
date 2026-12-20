@@ -419,9 +419,6 @@ pub fn build_config(
         config["processing"] = json!({
             "run_without_sensitive_data_checks": true,
             "max_tokens": PLANNER_TOKENS,
-            // The gear holds a new entity until a second message says it again; the agent shows it
-            // from the first message, as it did before the gear held candidates.
-            "promotion_signals": 1,
         });
     }
     Ok(serde_json::from_value(value)?)
@@ -672,7 +669,8 @@ mod tests {
         );
         // Over the gear's default of 32 000, which drops a prompt once the profile has grown.
         assert_eq!(construct["processing"]["max_tokens"], 256_000);
-        assert_eq!(construct["processing"]["promotion_signals"], 1);
+        // The gear's own promotion rule applies: the agent sets no value for it.
+        assert!(construct["processing"].get("promotion_signals").is_none());
         assert_eq!(construct["processing_identity"], PROCESSING_IDENTITY);
     }
 
