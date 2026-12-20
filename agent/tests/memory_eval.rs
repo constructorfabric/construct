@@ -48,6 +48,7 @@ use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
 use construct_agent::memory_check::Case;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
+use construct_agent::memory_check::real::{SignIn, copy_claude_sign_in};
 use construct_agent::model::{ClaudeModelName, Flow};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -758,7 +759,28 @@ struct Stand {
 }
 
 impl Stand {
+    /// Removes the scratch homes of runs that were killed (they cannot clean up after themselves):
+    /// the ones nobody has touched for a day.
+    fn sweep_old() {
+        let old = Duration::from_hours(24);
+        for entry in std::fs::read_dir(std::env::temp_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let stale = entry.file_name().to_string_lossy().starts_with("cb-me-")
+                && entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > old));
+            if stale {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
     fn new(name: &str) -> Self {
+        Self::sweep_old();
         let root = std::env::temp_dir().join(format!("cb-me-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("run")).unwrap();
@@ -848,15 +870,18 @@ impl Stand {
     }
 
     fn copy_claude_sign_in(&self) {
-        let from = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
-            .expect("no Claude Code folder")
-            .join(".credentials.json");
-        let to = self.root.join("home/.claude/.credentials.json");
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::copy(&from, &to).unwrap_or_else(|e| panic!("Claude Code sign-in not found: {e}"));
-        std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        // Without a refresh token, so the copy cannot sign the person's own login out; a run that
+        // outlives the access token fails at its next case and goes on from the progress file.
+        let minutes = std::env::var("CONSTRUCT_EVAL_SIGN_IN_MINUTES")
+            .ok()
+            .and_then(|m| m.parse::<u64>().ok())
+            .unwrap_or(60);
+        let to = self.root.join("home");
+        match copy_claude_sign_in(&to, Duration::from_mins(minutes)) {
+            Ok(SignIn::Missing) => panic!("Claude Code sign-in not found"),
+            Ok(_) => {}
+            Err(e) => panic!("{e}"),
+        }
     }
 
     fn log(&self) -> PathBuf {

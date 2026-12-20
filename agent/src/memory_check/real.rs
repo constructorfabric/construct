@@ -13,7 +13,7 @@
 //! of a case, of the memory or of a model answer is logged.
 
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -266,13 +266,16 @@ impl Live {
                 return Err(e.kind().to_string());
             }
         }
-        if matches!(setup, Setup::ClaudeCode(_)) {
-            copy_claude_sign_in(&root);
-        }
         let gone = |e: std::io::Error| {
             let _ = std::fs::remove_dir_all(&root);
             e.kind().to_string()
         };
+        if matches!(setup, Setup::ClaudeCode(_))
+            && let Err(e) = copy_claude_sign_in(&root.join("home"), SIGN_IN_MIN_LEFT)
+        {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(e);
+        }
         let log = std::fs::File::create(root.join("agent.log")).map_err(gone)?;
         let child = Command::new(exe)
             .arg("run")
@@ -459,24 +462,79 @@ impl Drop for Live {
     }
 }
 
-/// Gives the scratch home the sign-in of Claude Code when it is a file (on a Mac it is in the
-/// keychain, which the scratch home does not hide).
-fn copy_claude_sign_in(root: &Path) {
+/// What [`copy_claude_sign_in`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SignIn {
+    /// `CLAUDE_CODE_OAUTH_TOKEN` is set: the scratch `claude` inherits it and nothing is copied.
+    Inherited,
+    /// The sign-in file was copied with its refresh token emptied.
+    Copied,
+    /// There is no sign-in file (on a Mac it is in the keychain, which the scratch home does not hide).
+    Missing,
+}
+
+/// How long the access token of a copied sign-in has to last, at the least.
+pub const SIGN_IN_MIN_LEFT: Duration = Duration::from_mins(60);
+
+/// Gives the scratch home the sign-in of Claude Code.
+///
+/// A refresh token is single use: when a copy refreshes the access token first, the token of the
+/// person's own login is dead and Claude Code asks them to sign in again. So the copy carries no
+/// refresh token. It cannot refresh, only work until the access token ends, and a run that would
+/// outlive it is refused here, before it starts, and not half way. With `CLAUDE_CODE_OAUTH_TOKEN`
+/// set nothing is copied.
+///
+/// # Errors
+///
+/// The sign-in file cannot be read or written, or its access token ends in less than `min_left`.
+pub fn copy_claude_sign_in(to_home: &Path, min_left: Duration) -> Result<SignIn, String> {
+    if std::env::var_os("CLAUDE_CODE_OAUTH_TOKEN").is_some_and(|t| !t.is_empty()) {
+        return Ok(SignIn::Inherited);
+    }
     let Some(from) = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
         .map(|dir| dir.join(".credentials.json"))
     else {
-        return;
+        return Ok(SignIn::Missing);
     };
-    let to = root.join("home/.claude/.credentials.json");
-    let copied = to
-        .parent()
-        .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-        && std::fs::copy(&from, &to).is_ok();
-    if copied {
-        let _ = std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600));
+    copy_sign_in_file(&from, to_home, min_left)
+}
+
+fn copy_sign_in_file(from: &Path, to_home: &Path, min_left: Duration) -> Result<SignIn, String> {
+    let Ok(text) = std::fs::read_to_string(from) else {
+        return Ok(SignIn::Missing);
+    };
+    let mut file: Value =
+        serde_json::from_str(&text).map_err(|_| "the Claude Code sign-in file is not JSON")?;
+    let login = match file.get_mut("claudeAiOauth") {
+        Some(inner) => inner,
+        None => &mut file,
+    };
+    let ends = login["expiresAt"].as_i64().unwrap_or(0);
+    let now = OffsetDateTime::now_utc().unix_timestamp() * 1000;
+    let left = u64::try_from(ends - now).unwrap_or(0);
+    if Duration::from_millis(left) < min_left {
+        return Err(format!(
+            "the Claude Code sign-in ends in {} minutes, a run needs {}: sign in again first",
+            left / 60_000,
+            min_left.as_secs() / 60
+        ));
     }
+    login["refreshToken"] = Value::String(String::new());
+    let to = to_home.join(".claude/.credentials.json");
+    let dir = to.parent().ok_or("no folder for the sign-in")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.kind().to_string())?;
+    let mut out = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&to)
+        .map_err(|e| e.kind().to_string())?;
+    out.write_all(file.to_string().as_bytes())
+        .map_err(|e| e.kind().to_string())?;
+    Ok(SignIn::Copied)
 }
 
 #[cfg(test)]
@@ -484,6 +542,48 @@ mod tests {
     use super::*;
     use std::io::Read as _;
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn a_copied_sign_in_has_no_refresh_token_and_is_private() {
+        let dir = std::env::temp_dir().join(format!("cb-si-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("from.json");
+        let ends = OffsetDateTime::now_utc().unix_timestamp() * 1000 + 3 * 3_600_000;
+        let file =
+            json!({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": ends}});
+        std::fs::write(&from, file.to_string()).unwrap();
+        let home = dir.join("home");
+        let done = copy_sign_in_file(&from, &home, Duration::from_mins(60));
+        assert_eq!(done, Ok(SignIn::Copied));
+        let to = home.join(".claude/.credentials.json");
+        let copy: Value = serde_json::from_str(&std::fs::read_to_string(&to).unwrap()).unwrap();
+        assert_eq!(copy["claudeAiOauth"]["refreshToken"], "");
+        assert_eq!(copy["claudeAiOauth"]["accessToken"], "a");
+        let mode =
+            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&to).unwrap().permissions())
+                & 0o777;
+        assert_eq!(mode, 0o600);
+        // The original keeps its refresh token.
+        assert!(std::fs::read_to_string(&from).unwrap().contains("\"r\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sign_in_that_ends_too_soon_is_refused() {
+        let dir = std::env::temp_dir().join(format!("cb-si-soon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("from.json");
+        let ends = OffsetDateTime::now_utc().unix_timestamp() * 1000 + 10 * 60_000;
+        std::fs::write(
+            &from,
+            json!({"claudeAiOauth": {"refreshToken": "r", "expiresAt": ends}}).to_string(),
+        )
+        .unwrap();
+        let done = copy_sign_in_file(&from, &dir.join("home"), Duration::from_mins(60));
+        assert!(done.is_err_and(|e| e.contains("sign in again")));
+        assert!(!dir.join("home").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// What the socket answers to `memory-check`, as the lines it sends.
     fn ask_over_the_socket(socket: &Path) -> Vec<Value> {
