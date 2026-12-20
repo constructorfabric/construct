@@ -48,6 +48,9 @@ use construct_agent::claude_model::ClaudeModel;
 use construct_agent::ipc::request;
 use construct_agent::memory_check::Case;
 use construct_agent::memory_check::judge::{self, Count, Held, Model, Wanted};
+use construct_agent::memory_check::real::{
+    apply_claude_sign_in, claude_sign_in, sweep_old_scratch,
+};
 use construct_agent::model::{ClaudeModelName, Flow};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -759,6 +762,7 @@ struct Stand {
 
 impl Stand {
     fn new(name: &str) -> Self {
+        sweep_old_scratch("cb-me-");
         let root = std::env::temp_dir().join(format!("cb-me-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("run")).unwrap();
@@ -772,14 +776,15 @@ impl Stand {
     }
 
     fn agent(&self) -> Agent {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_construct-agent"));
+        apply_claude_sign_in(&mut command, &claude_sign_in());
         Agent(
-            Command::new(env!("CARGO_BIN_EXE_construct-agent"))
+            command
                 .arg("run")
                 .env("HOME", self.root.join("home"))
                 .env("XDG_DATA_HOME", self.root.join("data"))
                 .env("XDG_CONFIG_HOME", self.root.join("config"))
                 .env("XDG_RUNTIME_DIR", self.root.join("run"))
-                .env_remove("CLAUDE_CONFIG_DIR")
                 .env_remove("CODEX_HOME")
                 .stdout(Stdio::null())
                 .stderr(std::fs::File::create(self.root.join("agent.log")).unwrap())
@@ -816,11 +821,8 @@ impl Stand {
     }
 
     /// Starts the agent on the model of the run: through the relay, or on the `claude-code`
-    /// harness the app has, with the sign-in of this computer copied into the scratch home.
+    /// harness the app has, with the sign-in of this computer read in place (never copied).
     fn start(&self, eval: &Eval, relay_url: &str) -> Agent {
-        if eval.claude.is_some() {
-            self.copy_claude_sign_in();
-        }
         let agent = self.agent();
         self.wait("the socket", Duration::from_secs(60), |_| true);
         // Nothing is collected before the person answers the first-start question.
@@ -845,18 +847,6 @@ impl Stand {
                 .all(|tool| s["connectors"][tool]["scanning"] == false)
         });
         agent
-    }
-
-    fn copy_claude_sign_in(&self) {
-        let from = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
-            .expect("no Claude Code folder")
-            .join(".credentials.json");
-        let to = self.root.join("home/.claude/.credentials.json");
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::copy(&from, &to).unwrap_or_else(|e| panic!("Claude Code sign-in not found: {e}"));
-        std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     }
 
     fn log(&self) -> PathBuf {
