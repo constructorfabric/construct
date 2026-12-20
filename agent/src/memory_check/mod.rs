@@ -36,6 +36,15 @@ pub struct Entity {
     pub details: Vec<String>,
 }
 
+/// A fact the memory holds before the first message of a case: one property of the person types
+/// and its value, as an administrator adds it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fact {
+    pub property: String,
+    pub value: Value,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -50,6 +59,11 @@ pub struct Step {
 pub struct Case {
     pub name: String,
     pub folder: String,
+    /// What the memory holds before the first message. A case that needs the planner to know
+    /// something it cannot learn from the messages (the product a tracker project belongs to)
+    /// states it here. Most cases have none.
+    #[serde(default)]
+    pub profile: Vec<Fact>,
     pub steps: Vec<Step>,
     /// What the memory must hold at the end.
     pub expect: Vec<Entity>,
@@ -163,6 +177,14 @@ pub trait Session {
     /// # Errors
     /// A fixed text for a run that cannot go on.
     fn say(&mut self, folder: &str, messages: &[String]) -> Result<(), String>;
+
+    /// Puts `facts` into the memory before the first message.
+    ///
+    /// # Errors
+    /// A fixed text for a run that cannot go on.
+    fn seed(&mut self, _facts: &[Fact]) -> Result<(), String> {
+        Ok(())
+    }
 
     /// The memory the person sees.
     ///
@@ -299,6 +321,9 @@ fn run_case(
             .filter(|h| scored.contains(&h.kind))
             .collect())
     };
+    if !case.profile.is_empty() {
+        session.seed(&case.profile)?;
+    }
     for step in &case.steps {
         session.say(&case.folder, &step.messages)?;
         if !step.absent.is_empty() {

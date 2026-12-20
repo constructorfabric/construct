@@ -183,6 +183,15 @@
         "type": "project",
         "value": "permission checks"
       }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Limkramfek migration",
+          "summary": "The permission checks is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -272,6 +281,15 @@
       {
         "type": "project",
         "value": "VMM"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Vextrixtra",
+          "summary": "Its issues are in the tracker project VMM."
+        }
       }
     ]
   },
@@ -493,6 +511,15 @@
         "type": "project",
         "value": "VZD"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Golskumper",
+          "summary": "Its issues are in the tracker project VZD."
+        }
+      }
     ]
   },
   {
@@ -588,7 +615,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Konskuxfur",
+          "summary": "Its umbrella ticket is QRQ-2212."
+        }
+      }
+    ]
   },
   {
     "name": "s2-pm-w1-context-tracker-ticket-1",
@@ -629,6 +665,15 @@
       {
         "type": "project",
         "value": "KTK"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Trukdrulrir",
+          "summary": "Its issues are in the tracker project KTK."
+        }
       }
     ]
   },
@@ -851,6 +896,15 @@
         "type": "project",
         "value": "partner API"
       }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Trendraktak pilot",
+          "summary": "The partner API is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -964,7 +1018,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Trelskemskim relaunch",
+          "summary": "Its umbrella ticket is XJH-3692."
+        }
+      }
+    ]
   },
   {
     "name": "s3-pm-w0-mixed-1",
@@ -1243,7 +1306,16 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Salvlumska study",
+          "summary": "Its umbrella ticket is FMV-7129."
+        }
+      }
+    ]
   },
   {
     "name": "s3-pm-w2-plain-activity-1",
@@ -1345,6 +1417,15 @@
       {
         "type": "product",
         "value": "onboarding emails"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Nilzhekpak",
+          "summary": "The onboarding emails is a piece of its work."
+        }
       }
     ]
   },
@@ -1470,6 +1551,15 @@
       {
         "type": "project",
         "value": "WZN"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Mekskonkram",
+          "summary": "Its issues are in the tracker project WZN."
+        }
       }
     ]
   },
@@ -1625,6 +1715,15 @@
         "type": "product",
         "value": "access report"
       }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Drexdrektrin",
+          "summary": "The access report is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -1722,6 +1821,15 @@
       {
         "type": "project",
         "value": "PMK"
+      }
+    ],
+    "profile": [
+      {
+        "property": "product",
+        "value": {
+          "name": "Rinskumskor",
+          "summary": "Its issues are in the tracker project PMK."
+        }
       }
     ]
   },
@@ -2012,6 +2120,15 @@
         "type": "project",
         "value": "partner API"
       }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Delzhamkra study",
+          "summary": "The partner API is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -2069,6 +2186,15 @@
         ]
       }
     ],
-    "forbid": []
+    "forbid": [],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Tilkramkri pilot",
+          "summary": "Its umbrella ticket is WBZ-8700."
+        }
+      }
+    ]
   }
 ]

@@ -282,7 +282,7 @@ class Run(unittest.TestCase):
                 persona = path.stem
                 for case in json.loads(path.read_text()):
                     self.assertTrue(case["name"].split("-")[1] == persona)
-                    self.assertEqual(set(case), {"name", "folder", "kinds", "steps", "expect", "forbid"})
+                    self.assertEqual(set(case) - {"profile"}, {"name", "folder", "kinds", "steps", "expect", "forbid"})
                     names.add(case["name"])
             meta = [json.loads(line) for line in (out / "meta.jsonl").read_text().splitlines()]
             self.assertEqual(len(meta), len(plans))
@@ -383,6 +383,39 @@ class KeepLoginTest(unittest.TestCase):
         self.a.write_bytes(b"not json")
         wc.keep_refreshed_login(self.real, self.a, self.old)
         self.assertEqual(self.real.read_bytes(), self.old)
+
+
+class StartingProfile(unittest.TestCase):
+    def test_a_plan_with_a_link_gives_its_case_a_profile_that_states_the_link(self):
+        plan = next(p for p in plans_of() if p["recipe"] == "context-tracker-ticket")
+        case = wc.to_case(plan, [["text"]])
+        self.assertEqual(case["profile"][0]["property"], "product")
+        key = plan["profile"]["links"][0]["from"]["value"]
+        self.assertIn(key, case["profile"][0]["value"]["summary"])
+
+    def test_a_plan_without_a_link_gives_its_case_no_profile(self):
+        plan = next(p for p in plans_of() if p["recipe"].startswith("plain-"))
+        self.assertNotIn("profile", wc.to_case(plan, [["text"]]))
+
+    def test_a_commitment_is_seeded_as_an_activity_with_the_link_in_its_summary(self):
+        facts = wc.profile_facts(
+            [{"type": "commitment", "value": "Finish the test by Friday"}],
+            [{"from": {"kind": "part", "value": "maths course"}, "to": {"type": "commitment", "value": "Finish the test by Friday"}}],
+        )
+        self.assertEqual(facts[0]["property"], "activity")
+        self.assertEqual(facts[0]["value"]["name"], "Finish the test by Friday")
+        self.assertIn("maths course", facts[0]["value"]["summary"])
+
+    def test_the_committed_cases_of_the_implied_ways_have_a_profile_and_no_other_does(self):
+        directory = Path(__file__).resolve().parents[2] / "agent/tests/eval/generated"
+        recipes = {}
+        for line in (directory / "meta.jsonl").read_text().splitlines():
+            meta = json.loads(line)
+            recipes[meta["case"]] = meta["recipe"]
+        for persona in ("designer", "developer", "pm", "learner"):
+            for case in json.loads((directory / f"{persona}.json").read_text()):
+                implied = recipes[case["name"]].startswith(("context-", "ticket-id-", "request-"))
+                self.assertEqual("profile" in case, implied, case["name"])
 
 
 if __name__ == "__main__":

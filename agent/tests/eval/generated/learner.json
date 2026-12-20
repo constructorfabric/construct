@@ -31,6 +31,15 @@
         "type": "project",
         "value": "balzhirpem course"
       }
+    ],
+    "profile": [
+      {
+        "property": "activity",
+        "value": {
+          "name": "Finish the practice test by Thursday",
+          "summary": "It includes the balzhirpem course."
+        }
+      }
     ]
   },
   {
@@ -105,6 +114,15 @@
       {
         "type": "project",
         "value": "week three exercises"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Vlenvlulkrok study",
+          "summary": "The week three exercises is a piece of its work."
+        }
       }
     ]
   },
@@ -189,6 +207,15 @@
       {
         "type": "project",
         "value": "dokkrerbin course"
+      }
+    ],
+    "profile": [
+      {
+        "property": "activity",
+        "value": {
+          "name": "Revise for the midterm quiz by Tuesday",
+          "summary": "It includes the dokkrerbin course."
+        }
       }
     ]
   },
@@ -285,6 +312,15 @@
       {
         "type": "project",
         "value": "model fitting notebook"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Rakvlonze capstone",
+          "summary": "The model fitting notebook is a piece of its work."
+        }
       }
     ]
   },
@@ -426,6 +462,15 @@
         "type": "project",
         "value": "dukskekre course"
       }
+    ],
+    "profile": [
+      {
+        "property": "activity",
+        "value": {
+          "name": "Pass the practice test by Wednesday",
+          "summary": "It includes the dukskekre course."
+        }
+      }
     ]
   },
   {
@@ -506,6 +551,15 @@
       {
         "type": "project",
         "value": "reading list"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Baxkrarzhox portfolio",
+          "summary": "The reading list is a piece of its work."
+        }
       }
     ]
   },
@@ -598,6 +652,15 @@
       {
         "type": "project",
         "value": "drimdrilfek course"
+      }
+    ],
+    "profile": [
+      {
+        "property": "activity",
+        "value": {
+          "name": "Pass the practice test by Thursday",
+          "summary": "It includes the drimdrilfek course."
+        }
       }
     ]
   },
@@ -702,6 +765,15 @@
       {
         "type": "project",
         "value": "model fitting notebook"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Parzhurbir thesis",
+          "summary": "The model fitting notebook is a piece of its work."
+        }
       }
     ]
   },
@@ -1068,6 +1140,15 @@
         "type": "project",
         "value": "nakzhanru course"
       }
+    ],
+    "profile": [
+      {
+        "property": "activity",
+        "value": {
+          "name": "Revise for the lab report by Wednesday",
+          "summary": "It includes the nakzhanru course."
+        }
+      }
     ]
   },
   {
@@ -1353,6 +1434,15 @@
         "type": "project",
         "value": "data cleaning lab"
       }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Nenzhompax capstone",
+          "summary": "The data cleaning lab is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -1540,6 +1630,15 @@
         "type": "project",
         "value": "reading list"
       }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Gaxzharpek thesis",
+          "summary": "The reading list is a piece of its work."
+        }
+      }
     ]
   },
   {
@@ -1651,6 +1750,15 @@
         "type": "project",
         "value": "lalkrixbi course"
       }
+    ],
+    "profile": [
+      {
+        "property": "activity",
+        "value": {
+          "name": "Pass the final exam by Thursday",
+          "summary": "It includes the lalkrixbi course."
+        }
+      }
     ]
   },
   {
@@ -1753,6 +1861,15 @@
       {
         "type": "project",
         "value": "week three exercises"
+      }
+    ],
+    "profile": [
+      {
+        "property": "project",
+        "value": {
+          "name": "Gilvlexrul capstone",
+          "summary": "The week three exercises is a piece of its work."
+        }
       }
     ]
   },
@@ -1951,6 +2068,15 @@
       {
         "type": "project",
         "value": "tontrolder course"
+      }
+    ],
+    "profile": [
+      {
+        "property": "activity",
+        "value": {
+          "name": "Finish the practice test by Wednesday",
+          "summary": "It includes the tontrolder course."
+        }
       }
     ]
   },
